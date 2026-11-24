@@ -45,6 +45,45 @@ test("收藏：我的页显示条数，收藏页列出影片，取消后为空",
   await app.waitFor("还没有收藏");
 });
 
+test("聚合搜索：结果按站分组，失败的站单独标出", async () => {
+  const a = "https://a.example/api.php/provide/vod/";
+  const b = "https://b.example/api.php/provide/vod/";
+  const app = await open("./App.tsx", {
+    storage: {
+      "ntv.sources.v1": JSON.stringify({
+        sources: [
+          { id: "a", name: "甲站", api: a },
+          { id: "b", name: "乙站", api: b },
+        ],
+        currentId: "a",
+      }),
+    },
+    network: {
+      [`${a}*`]: {
+        body: {
+          code: 1,
+          msg: "数据列表",
+          page: 1,
+          pagecount: 1,
+          limit: 20,
+          total: 1,
+          list: [{ vod_id: 1, vod_name: "流浪地球", vod_pic: "", vod_remarks: "HD", type_id: 6 }],
+        },
+      },
+      [`${b}*`]: { status: 500, body: "error" },
+    },
+  });
+  await app.press("role:tab[搜索]");
+  await app.waitFor("同时搜索所有已添加的资源站");
+  await app.type("label:搜索片名", "流浪");
+  await app.press("role:button[搜索]");
+  await app.waitFor("甲站");
+  await app.waitFor("流浪地球");
+  await app.waitFor("乙站");
+  await app.waitFor("失败");
+  await app.waitFor("搜索了 2 个资源站，1 个有结果");
+});
+
 test("播放历史：损坏的数据被丢弃", async () => {
   const app = await open("./App.tsx", { storage: { "ntv.history.v1": "{坏数据" } });
   await app.press("role:tab[我的]");
