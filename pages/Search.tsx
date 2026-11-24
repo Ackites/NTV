@@ -1,6 +1,9 @@
 import { batch, cleanup, List, Scroll, signal, Text, View } from "nsh";
 import { Catalog, type VodSummary } from "ntv-native";
 import { PosterCard } from "../components/PosterCard";
+import { SplitLayout } from "../components/SplitLayout";
+import type { VodRef } from "../components/VodDetail";
+import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
 import { allSources, type Source, sourcesLoaded } from "../store/sources";
@@ -16,6 +19,7 @@ export function Search() {
   const keyword = signal<string | null>(null);
   const searched = signal<Source[]>([]);
   const results = signal<Record<string, SourceResult>>({});
+  const selected = signal<VodRef | null>(null);
   let generation = 0;
   let alive = true;
   cleanup(() => {
@@ -54,8 +58,11 @@ export function Search() {
       : `搜索了 ${searched().length} 个资源站，${hit} 个有结果`;
   };
 
-  const open = (source: Source, vod: VodSummary) =>
-    nav.push({ name: "detail", api: source.api, id: vod.id, title: vod.name });
+  const open = (source: Source, vod: VodSummary) => {
+    const ref = { api: source.api, id: vod.id, title: vod.name };
+    if (isTablet) selected.set(ref);
+    else nav.push({ name: "detail", ...ref });
+  };
 
   return (
     <View class="flex-1">
@@ -86,6 +93,7 @@ export function Search() {
           when={keyword()}
           else={<Empty icon="search" title="聚合搜索" description="同时搜索所有已添加的资源站" class="flex-1" />}
         >
+          <SplitLayout selection={selected()}>
           <Scroll class="flex-1" keyboardDismissMode="on-drag">
             <View class="gap-5 pb-6">
               <Text class="px-4 text-sm text-muted-foreground">{summary()}</Text>
@@ -100,6 +108,7 @@ export function Search() {
               </Each>
             </View>
           </Scroll>
+          </SplitLayout>
         </If>
       </If>
     </View>

@@ -1,6 +1,9 @@
 import { batch, createAnimatedValue, List, resource, signal, Text, untracked, View, windowSize } from "nsh";
 import { Catalog } from "ntv-native";
 import { PosterCard } from "../components/PosterCard";
+import { SplitLayout } from "../components/SplitLayout";
+import type { VodRef } from "../components/VodDetail";
+import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import { pagedList } from "../lib/paged";
 import { nav } from "../nav";
@@ -11,6 +14,7 @@ type CategoryChip = { id: string | null; name: string };
 
 export function Home() {
   const top = signal<string | null>(null);
+  const selected = signal<VodRef | null>(null);
   const sub = signal<string | null>(null);
   let lastApi: string | undefined;
   const api = () => {
@@ -21,6 +25,7 @@ export function Home() {
         batch(() => {
           top.set(null);
           sub.set(null);
+          selected.set(null);
         }),
       );
     }
@@ -53,11 +58,14 @@ export function Home() {
 
   const pull = createAnimatedValue(0);
 
-  const columns = Math.max(3, Math.floor(untracked(windowSize).width / 150));
+  const gridWidth = signal(untracked(windowSize).width);
+  const columns = () => Math.max(3, Math.floor(gridWidth() / 150));
 
   const open = (id: string, title: string) => {
     const source = currentSource();
-    if (source) nav.push({ name: "detail", api: source.api, id, title });
+    if (!source) return;
+    if (isTablet) selected.set({ api: source.api, id, title });
+    else nav.push({ name: "detail", api: source.api, id, title });
   };
 
   const header = (
@@ -140,12 +148,13 @@ export function Home() {
           </Empty>
         }
       >
-        <View class="flex-1">
+        <SplitLayout selection={selected()}>
+        <View class="flex-1" onLayout={({ bounds }) => gridWidth.set(bounds.size.width)}>
         <List
           pullValue={pull}
           refreshIndicator={{ height: REFRESH_INDICATOR_HEIGHT }}
           each={feed.items()}
-          numColumns={columns}
+          numColumns={columns()}
           keyExtractor={(vod) => vod.id}
           estimatedItemSize={240}
           class="flex-1"
@@ -165,6 +174,7 @@ export function Home() {
         </List>
         <RefreshIndicator pull={pull} refreshing={feed.refreshing()} />
         </View>
+        </SplitLayout>
       </If>
     </If>
   );
