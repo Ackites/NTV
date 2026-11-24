@@ -26,7 +26,8 @@
       "success": "oklch(0.58 0.15 150)",
       "warning": "oklch(0.68 0.16 70)",
       "scrim": "oklch(0 0 0 / 50%)",
-      "scrim-foreground": "oklch(0.99 0 0)"
+      "scrim-foreground": "oklch(0.99 0 0)",
+      "player": "oklch(0 0 0)"
     },
     "dark": {
       "background": "oklch(0.16 0.006 260)",
@@ -50,7 +51,8 @@
       "success": "oklch(0.7 0.15 150)",
       "warning": "oklch(0.78 0.15 75)",
       "scrim": "oklch(0 0 0 / 60%)",
-      "scrim-foreground": "oklch(0.99 0 0)"
+      "scrim-foreground": "oklch(0.99 0 0)",
+      "player": "oklch(0 0 0)"
     }
   }
 }

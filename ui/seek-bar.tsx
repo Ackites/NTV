@@ -1,0 +1,31 @@
+import { Slider } from "nsh/base";
+
+/** A Slider's value may be a range while the progress bar uses a single one. */
+const single = (value: number | readonly number[]) => (typeof value === "number" ? value : (value[1] ?? 0));
+
+export function SeekBar(props: {
+  value: number;
+  max: number;
+  disabled?: boolean;
+  onSeeking: (seconds: number) => void;
+  onSeek: (seconds: number) => void;
+  class?: string;
+}) {
+  return (
+    <Slider
+      value={props.value}
+      min={0}
+      max={Math.max(props.max, 0.001)}
+      step={0}
+      disabled={props.disabled}
+      accessibilityLabel="播放进度"
+      onChange={({ value }) => props.onSeeking(single(value))}
+      onChangeEnd={({ value }) => props.onSeek(single(value))}
+      class={`justify-center disabled:opacity-50 ${props.class ?? ""}`}
+      trackClass="h-8 justify-center"
+      indicatorClass="h-1 rounded-full bg-scrim-foreground/30"
+      rangeClass="rounded-full bg-primary"
+      thumbClass="size-4 rounded-full bg-primary"
+    />
+  );
+}

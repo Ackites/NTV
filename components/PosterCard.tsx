@@ -1,0 +1,17 @@
+import { Image, Text, View } from "nsh";
+import type { VodSummary } from "ntv-native";
+import { Pressable } from "../ui";
+
+export function PosterCard(props: { vod: VodSummary; onPress: () => void }) {
+  return (
+    <Pressable onPress={() => props.onPress()} accessibilityLabel={props.vod.name} class="gap-1.5">
+      <View class="overflow-hidden rounded-(--radius) bg-muted" style={{ aspectRatio: 2 / 3 }}>
+        <If when={props.vod.pic}>
+          {(pic) => <Image src={pic()} class="size-full" style={{ objectFit: "cover" }} />}
+        </If>
+      </View>
+      <Text class="text-sm font-medium text-foreground line-clamp-1">{props.vod.name}</Text>
+      <Text class="text-xs text-muted-foreground line-clamp-1">{props.vod.remarks ?? props.vod.year ?? " "}</Text>
+    </Pressable>
+  );
+}

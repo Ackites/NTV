@@ -12,3 +12,5 @@ export { TabBar } from "./tab-bar";
 export type { TabBarItem } from "./tab-bar";
 export { PageHeader } from "./page-header";
 export { confirm } from "./dialog";
+export { Pressable } from "./pressable";
+export { SeekBar } from "./seek-bar";

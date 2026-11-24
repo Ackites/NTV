@@ -1,17 +1,97 @@
-import { resource, Scroll, signal, Text, View } from "nsh";
+import { List, resource, signal, Text, untracked, View, windowSize } from "nsh";
 import { Catalog } from "ntv-native";
+import { PosterCard } from "../components/PosterCard";
 import { errorMessage } from "../lib/error";
+import { pagedList } from "../lib/paged";
 import { nav } from "../nav";
 import { currentSource, sourcesLoaded } from "../store/sources";
 import { Button, Chip, Empty, Icon, Spinner } from "../ui";
 
+type CategoryChip = { id: string | null; name: string };
+
 export function Home() {
-  const categories = resource(
-    () => currentSource()?.api,
-    (api) => Catalog.categories(api),
-  );
-  const topLevel = () => (categories() ?? []).filter((c) => !c.parentId);
   const category = signal<string | null>(null);
+  let lastApi: string | undefined;
+  const api = () => {
+    const next = currentSource()?.api;
+    if (next !== lastApi) {
+      lastApi = next;
+      untracked(() => category.set(null));
+    }
+    return next;
+  };
+
+  const categories = resource(api, (url) => Catalog.categories(url));
+  const chips = (): CategoryChip[] => [
+    { id: null, name: "全部" },
+    ...(categories() ?? []).filter((c) => !c.parentId).map((c) => ({ id: c.id, name: c.name })),
+  ];
+
+  const feed = pagedList(
+    () => {
+      const url = api();
+      return url ? { api: url, category: category() } : null;
+    },
+    (key, page) => Catalog.videos(key.api, page, key.category),
+    (vod) => vod.id,
+  );
+
+  const columns = Math.max(3, Math.floor(untracked(windowSize).width / 150));
+
+  const open = (id: string, title: string) => {
+    const source = currentSource();
+    if (source) nav.push({ name: "detail", api: source.api, id, title });
+  };
+
+  const header = (
+    <View class="gap-2 pb-2">
+      <View class="flex-row items-center gap-2 px-3 pt-3">
+        <Icon name="server" size="sm" tone="muted" />
+        <Text class="flex-1 text-sm text-muted-foreground line-clamp-1">{currentSource()?.name ?? ""}</Text>
+      </View>
+      <If when={chips().length > 1}>
+        <List
+          horizontal
+          each={chips()}
+          keyExtractor={(c) => c.id ?? "all"}
+          estimatedItemSize={80}
+          class="h-12"
+          contentClass="gap-2 px-3"
+          scrollbar={false}
+        >
+          {(c) => (
+            <Chip label={c().name} selected={category() === c().id} onPress={() => category.set(c().id)} />
+          )}
+        </List>
+      </If>
+    </View>
+  );
+
+  const footer = (
+    <View class="items-center p-4 pb-6">
+      <If when={feed.items().length > 0 && feed.loading() && !feed.refreshing()}>
+        <Spinner />
+      </If>
+      <If when={feed.items().length > 0 && !!feed.error()}>
+        <Button label="加载失败，点此重试" variant="secondary" size="sm" onPress={feed.retry} />
+      </If>
+      <If when={feed.items().length > 0 && !feed.hasMore() && !feed.loading()}>
+        <Text class="text-sm text-muted-foreground">没有更多了</Text>
+      </If>
+    </View>
+  );
+
+  const empty = (
+    <View class="items-center p-8">
+      <If when={feed.error()} else={<If when={feed.loading()} else={<Empty icon="film" title="这个分类下暂无影片" />}><Spinner /></If>}>
+        {(error) => (
+          <Empty icon="alert" title="加载失败" description={errorMessage(error())}>
+            <Button label="重试" icon="refresh" variant="secondary" onPress={feed.retry} />
+          </Empty>
+        )}
+      </If>
+    </View>
+  );
 
   return (
     <If
@@ -30,43 +110,26 @@ export function Home() {
           </Empty>
         }
       >
-        {(source) => (
-          <Scroll class="flex-1">
-            <View class="gap-4 p-4">
-              <View class="flex-row items-center gap-2">
-                <Icon name="server" size="sm" tone="muted" />
-                <Text class="flex-1 text-sm text-muted-foreground line-clamp-1">{source().name}</Text>
-              </View>
-              <If when={categories.error()}>
-                {(error) => (
-                  <Empty icon="alert" title="加载失败" description={errorMessage(error())}>
-                    <Button label="重试" icon="refresh" variant="secondary" onPress={() => categories.refetch()} />
-                  </Empty>
-                )}
-              </If>
-              <If when={categories.state() === "pending"}>
-                <View class="items-center p-8">
-                  <Spinner />
-                </View>
-              </If>
-              <If when={topLevel().length > 0}>
-                <Text class="text-base font-semibold text-foreground">分类</Text>
-                <View class="flex-row flex-wrap gap-2">
-                  <Each of={topLevel()} key={(c) => c.id}>
-                    {(c) => (
-                      <Chip
-                        label={c().name}
-                        selected={category() === c().id}
-                        onPress={() => category.set(category() === c().id ? null : c().id)}
-                      />
-                    )}
-                  </Each>
-                </View>
-                <Text class="text-sm text-muted-foreground">影片列表将在下一步提供。</Text>
-              </If>
+        <List
+          each={feed.items()}
+          numColumns={columns}
+          keyExtractor={(vod) => vod.id}
+          estimatedItemSize={240}
+          class="flex-1"
+          contentClass="px-1.5"
+          header={header}
+          footer={footer}
+          empty={empty}
+          refreshing={feed.refreshing()}
+          onRefresh={feed.refresh}
+          onLoadMore={feed.loadMore}
+        >
+          {(vod) => (
+            <View class="flex-1 p-1.5">
+              <PosterCard vod={vod()} onPress={() => open(vod().id, vod().name)} />
             </View>
-          </Scroll>
-        )}
+          )}
+        </List>
       </If>
     </If>
   );
