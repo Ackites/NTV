@@ -1,0 +1,178 @@
+// Icons: line icons drawn on a Canvas in a 24 × 24 grid, colored from theme tokens (following light and dark automatically).
+import { Canvas, type CanvasRenderingContext2D, token } from "nsh";
+
+type Draw = (cx: CanvasRenderingContext2D) => void;
+
+/** A polyline whose points are [x0, y0, x1, y1, ...]. */
+const line = (cx: CanvasRenderingContext2D, points: number[]) => {
+  cx.beginPath();
+  cx.moveTo(points[0], points[1]);
+  for (let i = 2; i < points.length; i += 2) cx.lineTo(points[i], points[i + 1]);
+  cx.stroke();
+};
+
+const rect = (cx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill = false) => {
+  cx.beginPath();
+  cx.roundRect(x, y, w, h, r);
+  if (fill) cx.fill();
+  else cx.stroke();
+};
+
+const circle = (cx: CanvasRenderingContext2D, x: number, y: number, r: number, fill = false) => {
+  cx.beginPath();
+  cx.arc(x, y, r, 0, Math.PI * 2);
+  if (fill) cx.fill();
+  else cx.stroke();
+};
+
+const star = (cx: CanvasRenderingContext2D, fill: boolean) => {
+  cx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? 8.5 : 3.8;
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const x = 12 + r * Math.cos(a);
+    const y = 12.8 + r * Math.sin(a);
+    if (i === 0) cx.moveTo(x, y);
+    else cx.lineTo(x, y);
+  }
+  cx.closePath();
+  if (fill) cx.fill();
+  else cx.stroke();
+};
+
+/** A filled triangle (play). */
+const triangle = (cx: CanvasRenderingContext2D, points: number[]) => {
+  cx.beginPath();
+  cx.moveTo(points[0], points[1]);
+  cx.lineTo(points[2], points[3]);
+  cx.lineTo(points[4], points[5]);
+  cx.closePath();
+  cx.fill();
+};
+
+const GLYPHS = {
+  home: (cx) => {
+    line(cx, [3, 11, 12, 4, 21, 11]);
+    line(cx, [5.5, 9.5, 5.5, 20, 18.5, 20, 18.5, 9.5]);
+    line(cx, [10, 20, 10, 14.5, 14, 14.5, 14, 20]);
+  },
+  search: (cx) => {
+    circle(cx, 11, 11, 6.5);
+    line(cx, [16, 16, 20.5, 20.5]);
+  },
+  user: (cx) => {
+    circle(cx, 12, 8, 4);
+    cx.beginPath();
+    cx.arc(12, 21, 8, Math.PI, Math.PI * 2);
+    cx.stroke();
+  },
+  play: (cx) => triangle(cx, [8, 5, 19, 12, 8, 19]),
+  pause: (cx) => {
+    rect(cx, 7, 5, 3.5, 14, 1, true);
+    rect(cx, 13.5, 5, 3.5, 14, 1, true);
+  },
+  back: (cx) => line(cx, [15, 5, 8, 12, 15, 19]),
+  forward: (cx) => line(cx, [9, 5, 16, 12, 9, 19]),
+  "chevron-down": (cx) => line(cx, [6, 9, 12, 15, 18, 9]),
+  plus: (cx) => {
+    line(cx, [12, 5, 12, 19]);
+    line(cx, [5, 12, 19, 12]);
+  },
+  close: (cx) => {
+    line(cx, [6, 6, 18, 18]);
+    line(cx, [18, 6, 6, 18]);
+  },
+  check: (cx) => line(cx, [5, 12.5, 10, 17.5, 19, 7]),
+  trash: (cx) => {
+    line(cx, [4, 7, 20, 7]);
+    line(cx, [9, 7, 9, 4.5, 15, 4.5, 15, 7]);
+    line(cx, [6.5, 7, 7.5, 20, 16.5, 20, 17.5, 7]);
+  },
+  star: (cx) => star(cx, false),
+  "star-filled": (cx) => star(cx, true),
+  history: (cx) => {
+    circle(cx, 12, 12, 8.5);
+    line(cx, [12, 7.5, 12, 12, 15, 14]);
+  },
+  refresh: (cx) => {
+    cx.beginPath();
+    cx.arc(12, 12, 7.5, -Math.PI * 0.25, Math.PI * 1.5);
+    cx.stroke();
+    line(cx, [9.5, 2, 12, 4.5, 9.5, 7]);
+  },
+  grid: (cx) => {
+    rect(cx, 4, 4, 7, 7, 1.5);
+    rect(cx, 13, 4, 7, 7, 1.5);
+    rect(cx, 4, 13, 7, 7, 1.5);
+    rect(cx, 13, 13, 7, 7, 1.5);
+  },
+  list: (cx) => {
+    for (const y of [6, 12, 18]) {
+      line(cx, [9, y, 20, y]);
+      circle(cx, 4.5, y, 1.2, true);
+    }
+  },
+  server: (cx) => {
+    rect(cx, 4, 4, 16, 7, 2);
+    rect(cx, 4, 13, 16, 7, 2);
+    circle(cx, 8, 7.5, 1.1, true);
+    circle(cx, 8, 16.5, 1.1, true);
+  },
+  fullscreen: (cx) => {
+    line(cx, [4, 9, 4, 4, 9, 4]);
+    line(cx, [15, 4, 20, 4, 20, 9]);
+    line(cx, [20, 15, 20, 20, 15, 20]);
+    line(cx, [9, 20, 4, 20, 4, 15]);
+  },
+  alert: (cx) => {
+    circle(cx, 12, 12, 8.5);
+    line(cx, [12, 7.5, 12, 13]);
+    circle(cx, 12, 16.5, 1.1, true);
+  },
+  film: (cx) => {
+    rect(cx, 3.5, 5, 17, 14, 2.5);
+    triangle(cx, [10, 9, 15, 12, 10, 15]);
+  },
+} satisfies Record<string, Draw>;
+
+/** An icon name. */
+export type IconName = keyof typeof GLYPHS;
+
+/** Every icon name (for the component gallery page). */
+export const ICON_NAMES = Object.keys(GLYPHS) as IconName[];
+
+export type IconTone = "foreground" | "muted" | "primary" | "on-primary" | "on-scrim" | "destructive";
+
+const TONE_TOKEN = {
+  foreground: "foreground",
+  muted: "muted-foreground",
+  primary: "primary",
+  "on-primary": "primary-foreground",
+  "on-scrim": "scrim-foreground",
+  destructive: "destructive",
+} as const;
+
+export type IconSize = "sm" | "md" | "lg";
+
+const SIZE_CLASS: Record<IconSize, string> = { sm: "size-4", md: "size-5", lg: "size-6" };
+
+/** A line icon. Purely decorative and taking no taps; use `IconButton` for a tappable icon. */
+export function Icon(props: { name: IconName; size?: IconSize; tone?: IconTone }) {
+  return (
+    <Canvas
+      class={SIZE_CLASS[props.size ?? "md"]}
+      style={{ pointerEvents: "none" }}
+      draw={(cx, { width }) => {
+        // The tokens and props are read in draw, so a theme or icon change redraws it by itself
+        const color = token(TONE_TOKEN[props.tone ?? "foreground"]);
+        cx.scale(width / 24, width / 24);
+        cx.strokeStyle = color;
+        cx.fillStyle = color;
+        cx.lineWidth = 2;
+        cx.lineCap = "round";
+        cx.lineJoin = "round";
+        GLYPHS[props.name](cx);
+      }}
+    />
+  );
+}
