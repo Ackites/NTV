@@ -1,4 +1,6 @@
 import { type JSX, Scroll, setColorScheme, signal, Text, View } from "nsh";
+import { NavPage } from "nsh/base";
+import { nav } from "../nav";
 import {
   Badge,
   Button,
@@ -13,6 +15,7 @@ import {
   Separator,
   Skeleton,
   Spinner,
+  PageHeader,
   TextField,
 } from "../ui";
 
@@ -46,11 +49,10 @@ export function UiGallery() {
   };
 
   return (
-    <View class="flex-1 bg-background pt-[env(safe-area-inset-top)]">
-    <Scroll class="flex-1">
+    <NavPage title="组件展示" header={<PageHeader title="组件展示" onBack={() => nav.pop()} />}>
+    <Scroll class="flex-1 bg-background">
       <View class="gap-8 p-4 pb-[env(safe-area-inset-bottom)]">
-        <View class="gap-3 pt-4">
-          <Text class="text-2xl font-bold text-foreground">组件展示</Text>
+        <View class="gap-3">
           <View class="flex-row flex-wrap gap-2">
             <Each of={[...SCHEMES]} key={(s) => s.id}>
               {(s) => (
@@ -204,6 +206,6 @@ export function UiGallery() {
         </Section>
       </View>
     </Scroll>
-    </View>
+    </NavPage>
   );
 }

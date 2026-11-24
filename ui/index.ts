@@ -8,3 +8,7 @@ export { Badge, Card, Empty, ListItem, ListSection, Separator } from "./surface"
 export type { BadgeVariant, ListItemProps } from "./surface";
 export { Field, TextField } from "./text-field";
 export type { TextFieldProps } from "./text-field";
+export { TabBar } from "./tab-bar";
+export type { TabBarItem } from "./tab-bar";
+export { PageHeader } from "./page-header";
+export { confirm } from "./dialog";
