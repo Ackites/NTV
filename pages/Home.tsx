@@ -1,11 +1,11 @@
-import { batch, List, resource, signal, Text, untracked, View, windowSize } from "nsh";
+import { batch, createAnimatedValue, List, resource, signal, Text, untracked, View, windowSize } from "nsh";
 import { Catalog } from "ntv-native";
 import { PosterCard } from "../components/PosterCard";
 import { errorMessage } from "../lib/error";
 import { pagedList } from "../lib/paged";
 import { nav } from "../nav";
 import { currentSource, sourcesLoaded } from "../store/sources";
-import { Button, Chip, Empty, Icon, Spinner } from "../ui";
+import { Button, Chip, Empty, Icon, REFRESH_INDICATOR_HEIGHT, RefreshIndicator, Spinner } from "../ui";
 
 type CategoryChip = { id: string | null; name: string };
 
@@ -50,6 +50,8 @@ export function Home() {
     (key, page) => Catalog.videos(key.api, page, key.category),
     (vod) => vod.id,
   );
+
+  const pull = createAnimatedValue(0);
 
   const columns = Math.max(3, Math.floor(untracked(windowSize).width / 150));
 
@@ -138,7 +140,10 @@ export function Home() {
           </Empty>
         }
       >
+        <View class="flex-1">
         <List
+          pullValue={pull}
+          refreshIndicator={{ height: REFRESH_INDICATOR_HEIGHT }}
           each={feed.items()}
           numColumns={columns}
           keyExtractor={(vod) => vod.id}
@@ -158,6 +163,8 @@ export function Home() {
             </View>
           )}
         </List>
+        <RefreshIndicator pull={pull} refreshing={feed.refreshing()} />
+        </View>
       </If>
     </If>
   );
