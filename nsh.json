@@ -1,0 +1,8 @@
+{
+  "name": "NTV",
+  "id": "com.example.ntv",
+  "version": "1.0.0",
+  "build": 1,
+  "rust": ["ext/ntv-native", "ext/ntv-player"],
+  "android": { "targetSdk": 36, "usesCleartextTraffic": true }
+}

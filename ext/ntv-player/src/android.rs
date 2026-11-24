@@ -1,0 +1,245 @@
+//! The Android implementation: the native component `ntv.player`.
+//!
+//! The view is the Java glue class `com.ntv.player.NtvPlayerView` (see `android/java`), which wraps Media3's
+//! ExoPlayer. Rust creates the view, turns props and commands into JNI calls and hands the events Java sends to NSH.
+//!
+//! Lifecycle contract: every call happens on the Android UI thread; `destroy` first has Java release the player
+//! (zeroing the handle it holds at the same time) and then frees the [`ComponentContext`] the handle points at.
+
+use std::rc::Rc;
+
+use nsh::{
+    ComponentContext, NativeComponent,
+    jni::{
+        JNIEnv,
+        errors::Result as JniResult,
+        objects::{GlobalRef, JClass, JObject, JString, JValue},
+        sys::jlong,
+    },
+};
+use nsh_core::JsonValue;
+
+/// The component name TSX declares with `nativeComponent("ntv.player")`.
+pub(crate) const NAME: &str = "ntv.player";
+
+/// The Java glue class (compiled into `android/glue/ntv-player-glue.jar` by `android/build-glue.ps1`).
+const GLUE_CLASS: &str = "com.ntv.player.NtvPlayerView";
+
+/// Registers `ntv.player`.
+pub(crate) fn register(components: &nsh::Components) {
+    components.register(
+        NAME,
+        Rc::new(|context: ComponentContext| -> Box<dyn NativeComponent> {
+            Box::new(Player::create(context))
+        }),
+    );
+}
+
+/// The event outlet handed to Java: a [`ComponentContext`] on the heap, passed as `handle` in pointer form.
+struct EventSink(*mut ComponentContext);
+
+impl EventSink {
+    fn new(context: ComponentContext) -> Self {
+        Self(Box::into_raw(Box::new(context)))
+    }
+
+    fn handle(&self) -> jlong {
+        self.0 as jlong
+    }
+}
+
+impl Drop for EventSink {
+    fn drop(&mut self) {
+        // SAFETY: the pointer comes from the Box of `EventSink::new` and is freed exactly once, here.
+        drop(unsafe { Box::from_raw(self.0) });
+    }
+}
+
+/// One player instance. A `None` sink means the glue class is unavailable and the view is only a blank placeholder.
+struct Player {
+    view: GlobalRef,
+    sink: Option<EventSink>,
+}
+
+impl Player {
+    fn create(context: ComponentContext) -> Self {
+        let sink = EventSink::new(context.clone());
+        match context.with_env(|env| new_glue_view(env, &context, sink.handle())) {
+            Ok(view) => Self {
+                view,
+                sink: Some(sink),
+            },
+            Err(err) => {
+                log::error!("ntv.player: 无法创建 {GLUE_CLASS}：{err}");
+                // The Java object was not created, so nobody holds the handle and it can be freed at once
+                drop(sink);
+                context.emit(
+                    "error",
+                    serde_json::json!({ "message": "播放器不可用", "code": "ERR_PLAYER_UNAVAILABLE" }),
+                );
+                Self {
+                    view: placeholder_view(&context),
+                    sink: None,
+                }
+            }
+        }
+    }
+
+    fn is_ready(&self) -> bool {
+        self.sink.is_some()
+    }
+}
+
+impl NativeComponent for Player {
+    fn view(&self) -> &GlobalRef {
+        &self.view
+    }
+
+    fn set_prop(&mut self, env: &mut JNIEnv<'_>, name: &str, value: Option<&JsonValue>) {
+        if !self.is_ready() {
+            return;
+        }
+        let view = self.view.as_obj();
+        match name {
+            "src" => {
+                let src = value.and_then(JsonValue::as_str).unwrap_or_default();
+                call_with_string(env, view, "setSource", src);
+            }
+            "headers" => {
+                let json = value
+                    .filter(|v| v.is_object())
+                    .map_or_else(|| "{}".to_owned(), JsonValue::to_string);
+                call_with_string(env, view, "setHeaders", &json);
+            }
+            "paused" => {
+                let paused = value.and_then(JsonValue::as_bool).unwrap_or(false);
+                call(env, view, "setPaused", "(Z)V", &[JValue::Bool(u8::from(paused))]);
+            }
+            _ => {}
+        }
+    }
+
+    fn command(&mut self, env: &mut JNIEnv<'_>, name: &str, args: &JsonValue) {
+        if !self.is_ready() {
+            return;
+        }
+        if name == "seek"
+            && let Some(seconds) = seconds_of(args)
+        {
+            call(env, self.view.as_obj(), "seekTo", "(D)V", &[JValue::Double(seconds)]);
+        }
+    }
+
+    fn destroy(&mut self, env: &mut JNIEnv<'_>) {
+        if self.is_ready() {
+            call(env, self.view.as_obj(), "release", "()V", &[]);
+        }
+        // Java has zeroed the handle and no longer calls back, so freeing the event outlet now is safe
+        self.sink = None;
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        // On the normal path destroy has freed the sink. When it is dropped without destroy Java may still hold the handle,
+        // so leaking this small block beats leaving a dangling pointer.
+        if let Some(sink) = self.sink.take() {
+            std::mem::forget(sink);
+        }
+    }
+}
+
+/// The argument of the `seek` command: a number, `[seconds]` or `{ seconds }`.
+fn seconds_of(args: &JsonValue) -> Option<f64> {
+    args.as_f64()
+        .or_else(|| args.get(0).and_then(JsonValue::as_f64))
+        .or_else(|| args.get("seconds").and_then(JsonValue::as_f64))
+        .filter(|s| s.is_finite())
+}
+
+/// Loads the glue class with the app's ClassLoader and creates the view (the system ClassLoader cannot see the app's own classes).
+fn new_glue_view(
+    env: &mut JNIEnv<'_>,
+    context: &ComponentContext,
+    handle: jlong,
+) -> JniResult<GlobalRef> {
+    let android = context.android_context().as_obj();
+    let loader = env
+        .call_method(android, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+        .l()?;
+    let class_name = env.new_string(GLUE_CLASS)?;
+    let class = env
+        .call_method(
+            &loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::from(&class_name)],
+        )?
+        .l()?;
+    let class = JClass::from(class);
+    let view = env.new_object(
+        &class,
+        "(Landroid/content/Context;J)V",
+        &[JValue::Object(android), JValue::Long(handle)],
+    )?;
+    env.new_global_ref(view)
+}
+
+/// The placeholder view used when the glue class is unavailable.
+fn placeholder_view(context: &ComponentContext) -> GlobalRef {
+    context
+        .with_env(|env| {
+            let view = env.new_object(
+                "android/view/View",
+                "(Landroid/content/Context;)V",
+                &[JValue::Object(context.android_context().as_obj())],
+            )?;
+            env.new_global_ref(view)
+        })
+        .unwrap_or_else(|_| context.android_context().clone())
+}
+
+/// Calls a Java method; on failure the pending Java exception is cleared so later JNI calls are not affected.
+fn call(env: &mut JNIEnv<'_>, obj: &JObject<'_>, method: &str, sig: &str, args: &[JValue<'_, '_>]) {
+    if let Err(err) = env.call_method(obj, method, sig, args) {
+        log::warn!("ntv.player: 调用 {method} 失败：{err}");
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_describe();
+            let _ = env.exception_clear();
+        }
+    }
+}
+
+fn call_with_string(env: &mut JNIEnv<'_>, obj: &JObject<'_>, method: &str, value: &str) {
+    match env.new_string(value) {
+        Ok(text) => call(env, obj, method, "(Ljava/lang/String;)V", &[JValue::from(&text)]),
+        Err(err) => log::warn!("ntv.player: 无法创建 Java 字符串：{err}"),
+    }
+}
+
+/// `NtvPlayerView.nativeEvent`: a player event Java sends on the UI thread.
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeEvent<'local>(
+    mut env: JNIEnv<'local>,
+    _: JClass<'local>,
+    handle: jlong,
+    name: JString<'local>,
+    data: JString<'local>,
+) {
+    if handle == 0 {
+        return;
+    }
+    // SAFETY: the handle comes from `EventSink::handle`; Java zeroes it before releasing in `release()`
+    // and both events and `destroy` are on the UI thread, so the pointer here is certainly still valid.
+    let context = unsafe { &*(handle as *const ComponentContext) };
+    let Ok(name) = env.get_string(&name).map(String::from) else {
+        return;
+    };
+    let data = env
+        .get_string(&data)
+        .ok()
+        .map(String::from)
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(JsonValue::Null);
+    context.emit(&name, data);
+}
