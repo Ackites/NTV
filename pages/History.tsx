@@ -13,7 +13,7 @@ export function History() {
     const ok = await confirm({ title: "清空播放历史？", confirmLabel: "清空", destructive: true });
     if (ok) clearHistory();
   };
-  const clearButton = (
+  const clearButton = () => (
     <If when={allHistory().length > 0}>
       <IconButton icon="trash" label="清空播放历史" onPress={clear} />
     </If>
@@ -22,8 +22,8 @@ export function History() {
   return (
     <NavPage
       title="播放历史"
-      header={<PageHeader title="播放历史" onBack={() => nav.pop()} trailing={clearButton} />}
-      headerRight={clearButton}
+      header={<PageHeader title="播放历史" onBack={() => nav.pop()} trailing={clearButton()} />}
+      headerRight={clearButton()}
     >
       <View class="flex-1 bg-background">
         <List

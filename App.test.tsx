@@ -29,6 +29,22 @@ test("播放历史：我的页显示条数，历史页列出进度，删除后�
   await app.waitFor("还没有播放记录");
 });
 
+test("收藏：我的页显示条数，收藏页列出影片，取消后为空", async () => {
+  const app = await open("./App.tsx", {
+    storage: {
+      "ntv.favorites.v1": JSON.stringify([
+        { api: "https://example.com/api.php/provide/vod/", vodId: "9", name: "收藏的影片", pic: null, remarks: "HD", addedAt: 1 },
+        { api: 1, broken: true },
+      ]),
+    },
+  });
+  await app.press("role:tab[我的]");
+  await app.press("收藏");
+  await app.waitFor("收藏的影片");
+  await app.press("role:button[取消收藏收藏的影片]");
+  await app.waitFor("还没有收藏");
+});
+
 test("播放历史：损坏的数据被丢弃", async () => {
   const app = await open("./App.tsx", { storage: { "ntv.history.v1": "{坏数据" } });
   await app.press("role:tab[我的]");

@@ -1,5 +1,6 @@
 import { Scroll, View } from "nsh";
 import { nav } from "../nav";
+import { allFavorites } from "../store/favorites";
 import { allHistory } from "../store/history";
 import { allSources } from "../store/sources";
 import { Icon, ListItem, ListSection, Separator } from "../ui";
@@ -14,6 +15,13 @@ export function Mine() {
             subtitle={allHistory().length > 0 ? `${allHistory().length} 部` : "暂无"}
             leading={<Icon name="history" tone="muted" />}
             onPress={() => nav.push({ name: "history" })}
+          />
+          <Separator inset />
+          <ListItem
+            title="收藏"
+            subtitle={allFavorites().length > 0 ? `${allFavorites().length} 部` : "暂无"}
+            leading={<Icon name="star" tone="muted" />}
+            onPress={() => nav.push({ name: "favorites" })}
           />
           <Separator inset />
           <ListItem

@@ -2,6 +2,7 @@ import { mount, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { nav } from "./nav";
 import { Detail } from "./pages/Detail";
+import { Favorites } from "./pages/Favorites";
 import { History } from "./pages/History";
 import { Main } from "./pages/Main";
 import { Player } from "./pages/Player";
@@ -23,6 +24,8 @@ function App() {
               return <SourceAdd />;
             case "history":
               return <History />;
+            case "favorites":
+              return <Favorites />;
             case "gallery":
               return <UiGallery />;
             case "detail":

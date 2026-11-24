@@ -4,8 +4,9 @@ import { Catalog, type VodDetail } from "ntv-native";
 import { errorMessage } from "../lib/error";
 import { formatDuration } from "../lib/time";
 import { nav } from "../nav";
+import { isFavorite, toggleFavorite } from "../store/favorites";
 import { historyOf, type ResumeTarget, resumeTarget } from "../store/history";
-import { Badge, Button, Chip, Empty, PageHeader, Spinner } from "../ui";
+import { Badge, Button, Chip, Empty, IconButton, PageHeader, Spinner } from "../ui";
 
 export function Detail(props: { api: string; id: string; title: string }) {
   const detail = resource(
@@ -13,9 +14,35 @@ export function Detail(props: { api: string; id: string; title: string }) {
     (id) => Catalog.detail(props.api, id),
   );
   const title = () => detail()?.summary.name ?? props.title;
+  const favorite = () => isFavorite(props.api, props.id);
+
+  const favoriteButton = () => (
+    <If when={detail()}>
+      {(vod) => (
+        <IconButton
+          icon={favorite() ? "star-filled" : "star"}
+          label={favorite() ? "取消收藏" : "收藏"}
+          tone={favorite() ? "primary" : undefined}
+          onPress={() =>
+            toggleFavorite({
+              api: props.api,
+              vodId: props.id,
+              name: vod().summary.name,
+              pic: vod().summary.pic ?? null,
+              remarks: vod().summary.remarks ?? null,
+            })
+          }
+        />
+      )}
+    </If>
+  );
 
   return (
-    <NavPage title={title()} header={<PageHeader title={title()} onBack={() => nav.pop()} />}>
+    <NavPage
+      title={title()}
+      header={<PageHeader title={title()} onBack={() => nav.pop()} trailing={favoriteButton()} />}
+      headerRight={favoriteButton()}
+    >
       <View class="flex-1 bg-background">
         <If
           when={detail()}
