@@ -2,7 +2,9 @@ import { Image, resource, Scroll, signal, Text, View } from "nsh";
 import { NavPage } from "nsh/base";
 import { Catalog, type VodDetail } from "ntv-native";
 import { errorMessage } from "../lib/error";
+import { formatDuration } from "../lib/time";
 import { nav } from "../nav";
+import { historyOf, type ResumeTarget, resumeTarget } from "../store/history";
 import { Badge, Button, Chip, Empty, PageHeader, Spinner } from "../ui";
 
 export function Detail(props: { api: string; id: string; title: string }) {
@@ -34,14 +36,14 @@ export function Detail(props: { api: string; id: string; title: string }) {
             </If>
           }
         >
-          {(vod) => <DetailBody vod={vod()} />}
+          {(vod) => <DetailBody vod={vod()} api={props.api} id={props.id} />}
         </If>
       </View>
     </NavPage>
   );
 }
 
-function DetailBody(props: { vod: VodDetail }) {
+function DetailBody(props: { vod: VodDetail; api: string; id: string }) {
   const lineIndex = signal(0);
   const expanded = signal(false);
   const line = () => props.vod.lines[lineIndex()];
@@ -49,13 +51,26 @@ function DetailBody(props: { vod: VodDetail }) {
     [props.vod.summary.year, props.vod.summary.area, props.vod.summary.typeName].filter(Boolean).join(" · ");
   const firstPlayable = () => props.vod.lines.findIndex((l) => l.playable);
 
-  const play = (line: number, episode: number) =>
+  const resume = (): ResumeTarget | null => {
+    const entry = historyOf(props.api, props.id);
+    return entry ? resumeTarget(props.vod.lines, entry) : null;
+  };
+  const resumeLabel = (r: ResumeTarget) => {
+    const name = props.vod.lines[r.line]?.episodes[r.episode]?.name ?? "";
+    return r.position > 0 ? `继续播放 ${name} ${formatDuration(r.position)}` : `继续播放 ${name}`;
+  };
+
+  const play = (line: number, episode: number, start = 0) =>
     nav.push({
       name: "player",
+      api: props.api,
+      id: props.id,
       title: props.vod.summary.name,
+      pic: props.vod.summary.pic ?? null,
       lines: props.vod.lines,
       line,
       episode,
+      start,
     });
 
   return (
@@ -88,7 +103,20 @@ function DetailBody(props: { vod: VodDetail }) {
           when={firstPlayable() >= 0}
           else={<Text class="text-sm text-warning">这部影片只有网页播放线路，暂不支持播放。</Text>}
         >
-          <Button label="立即播放" icon="play" size="lg" class="self-stretch" onPress={() => play(firstPlayable(), 0)} />
+          <If
+            when={resume()}
+            else={<Button label="立即播放" icon="play" size="lg" class="self-stretch" onPress={() => play(firstPlayable(), 0)} />}
+          >
+            {(r) => (
+              <Button
+                label={resumeLabel(r())}
+                icon="play"
+                size="lg"
+                class="self-stretch"
+                onPress={() => play(r().line, r().episode, r().position)}
+              />
+            )}
+          </If>
         </If>
 
         <If when={props.vod.content}>
@@ -134,6 +162,7 @@ function DetailBody(props: { vod: VodDetail }) {
                   {(episode, index) => (
                     <Chip
                       label={episode().name}
+                      selected={resume()?.line === lineIndex() && resume()?.episode === index()}
                       disabled={!episode().playable}
                       onPress={() => play(lineIndex(), index())}
                     />

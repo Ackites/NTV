@@ -2,6 +2,7 @@ import { mount, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { nav } from "./nav";
 import { Detail } from "./pages/Detail";
+import { History } from "./pages/History";
 import { Main } from "./pages/Main";
 import { Player } from "./pages/Player";
 import { SourceAdd } from "./pages/SourceAdd";
@@ -20,12 +21,25 @@ function App() {
               return <Sources />;
             case "source-add":
               return <SourceAdd />;
+            case "history":
+              return <History />;
             case "gallery":
               return <UiGallery />;
             case "detail":
               return <Detail api={route.api} id={route.id} title={route.title} />;
             case "player":
-              return <Player title={route.title} lines={route.lines} line={route.line} episode={route.episode} />;
+              return (
+                <Player
+                  api={route.api}
+                  id={route.id}
+                  title={route.title}
+                  pic={route.pic}
+                  lines={route.lines}
+                  line={route.line}
+                  episode={route.episode}
+                  start={route.start}
+                />
+              );
           }
         }}
       </NavStack>

@@ -1,5 +1,41 @@
 import { expect, open, test } from "nsh/test";
 
+/** Presets one playback history entry (matching the key and shape of store/history.ts). */
+const HISTORY = {
+  "ntv.history.v1": JSON.stringify([
+    {
+      api: "https://example.com/api.php/provide/vod/",
+      vodId: "1",
+      name: "测试影片",
+      pic: null,
+      lineName: "m3u8",
+      episodeIndex: 1,
+      episodeName: "第02集",
+      position: 754,
+      duration: 2700,
+      updatedAt: 1,
+    },
+  ]),
+};
+
+test("播放历史：我的页显示条数，历史页列出进度，删除后为空", async () => {
+  const app = await open("./App.tsx", { storage: HISTORY });
+  await app.press("role:tab[我的]");
+  await app.waitFor("1 部");
+  await app.press("播放历史");
+  await app.waitFor("测试影片");
+  await app.waitFor("第02集 · 看到 12:34");
+  await app.press("role:button[删除测试影片的记录]");
+  await app.waitFor("还没有播放记录");
+});
+
+test("播放历史：损坏的数据被丢弃", async () => {
+  const app = await open("./App.tsx", { storage: { "ntv.history.v1": "{坏数据" } });
+  await app.press("role:tab[我的]");
+  await app.press("播放历史");
+  await app.waitFor("还没有播放记录");
+});
+
 test("没有资源站时首页引导添加，表单未填地址不能提交", async () => {
   const app = await open("./App.tsx");
   await app.waitFor("还没有添加资源站");

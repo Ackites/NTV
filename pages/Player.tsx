@@ -4,15 +4,32 @@ import type { PlayLine } from "ntv-native";
 import { VideoPlayer } from "../components/VideoPlayer";
 import { formatDuration } from "../lib/time";
 import { nav } from "../nav";
+import { recordHistory } from "../store/history";
 import { Button, Chip, IconButton, SeekBar, Spinner } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
 
+/** The minimum interval (ms) between history records during playback. */
+const SAVE_INTERVAL = 5000;
+
+/** A resume position under this many seconds starts from the beginning and one this close to the end is not seeked to. */
+const RESUME_MARGIN = 5;
+
 /** Not full screen on a phone locks portrait, since merely releasing a landscape lock would leave it sideways without a gravity sensor (or with auto-rotate turned off). A tablet is not locked. */
 const WINDOWED_ORIENTATIONS = platform.idiom === "phone" ? (["portrait"] as const) : undefined;
 
-export function Player(props: { title: string; lines: PlayLine[]; line: number; episode: number }) {
+export function Player(props: {
+  api: string;
+  id: string;
+  title: string;
+  pic: string | null;
+  lines: PlayLine[];
+  line: number;
+  episode: number;
+  /** Where playback starts (seconds), 0 for the beginning. */
+  start: number;
+}) {
   const lineIndex = signal(props.line);
   const episodeIndex = signal(props.episode);
   const paused = signal(false);
@@ -32,9 +49,34 @@ export function Player(props: { title: string; lines: PlayLine[]; line: number; 
   const src = () => (reloading() ? "" : (episode()?.url ?? ""));
   const hasNext = () => episodeIndex() + 1 < (line()?.episodes.length ?? 0);
 
+  let pendingSeek = props.start;
+  /** Whether this episode has loaded: time is still 0 before that, so recording would overwrite the resume position with 0. */
+  let loaded = false;
+  let lastSave = 0;
+
+  /** Records the playback history. */
+  const save = () => {
+    const l = line();
+    const e = episode();
+    if (!loaded || !l || !e) return;
+    lastSave = Date.now();
+    recordHistory({
+      api: props.api,
+      vodId: props.id,
+      name: props.title,
+      pic: props.pic,
+      lineName: l.name,
+      episodeIndex: episodeIndex(),
+      episodeName: e.name,
+      position: time(),
+      duration: duration(),
+    });
+  };
+
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => {
+    save();
     clearTimeout(hideTimer);
     clearTimeout(reloadTimer);
   });
@@ -49,6 +91,9 @@ export function Player(props: { title: string; lines: PlayLine[]; line: number; 
   poke();
 
   const playEpisode = (l: number, e: number) => {
+    save();
+    loaded = false;
+    pendingSeek = 0;
     batch(() => {
       lineIndex.set(l);
       episodeIndex.set(e);
@@ -62,6 +107,8 @@ export function Player(props: { title: string; lines: PlayLine[]; line: number; 
   };
 
   const retry = () => {
+    pendingSeek = time();
+    loaded = false;
     batch(() => {
       error.set(null);
       buffering.set(true);
@@ -72,6 +119,7 @@ export function Player(props: { title: string; lines: PlayLine[]; line: number; 
 
   const togglePaused = () => {
     paused.update((p) => !p);
+    save();
     poke();
   };
 
@@ -102,16 +150,24 @@ export function Player(props: { title: string; lines: PlayLine[]; line: number; 
             paused={paused()}
             style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
             onLoad={(e) => {
+              loaded = true;
               batch(() => {
                 duration.set(e.duration);
                 buffering.set(false);
               });
+              if (pendingSeek > RESUME_MARGIN && (e.duration <= 0 || pendingSeek < e.duration - RESUME_MARGIN)) {
+                player?.command("seek", pendingSeek);
+                time.set(pendingSeek);
+              }
+              pendingSeek = 0;
+              save();
             }}
             onProgress={(e) => {
               batch(() => {
                 if (scrub() === null) time.set(e.currentTime);
                 if (e.duration > 0) duration.set(e.duration);
               });
+              if (Date.now() - lastSave > SAVE_INTERVAL) save();
             }}
             onBuffer={(e) => buffering.set(e.isBuffering)}
             onError={(e) => {
@@ -122,8 +178,10 @@ export function Player(props: { title: string; lines: PlayLine[]; line: number; 
               });
             }}
             onEnd={() => {
+              time.set(duration());
               if (hasNext()) playEpisode(lineIndex(), episodeIndex() + 1);
               else {
+                save();
                 paused.set(true);
                 controls.set(true);
               }
@@ -183,6 +241,7 @@ export function Player(props: { title: string; lines: PlayLine[]; line: number; 
                       time.set(seconds);
                       scrub.set(null);
                     });
+                    save();
                     poke();
                   }}
                 />
