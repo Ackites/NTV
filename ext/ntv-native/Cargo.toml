@@ -8,4 +8,6 @@ publish = false
 
 [dependencies]
 nsh-core = { path = "../../../nsh-src/crates/nsh-core" }
-nsh-base = { path = "../../../nsh-src/crates/nsh-base" }
+serde_json = "1.0.154"
+roxmltree = "0.21.2"
+form_urlencoded = "1.2.3"
