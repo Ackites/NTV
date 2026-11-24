@@ -1,4 +1,4 @@
-import { List, resource, signal, Text, untracked, View, windowSize } from "nsh";
+import { batch, List, resource, signal, Text, untracked, View, windowSize } from "nsh";
 import { Catalog } from "ntv-native";
 import { PosterCard } from "../components/PosterCard";
 import { errorMessage } from "../lib/error";
@@ -10,13 +10,19 @@ import { Button, Chip, Empty, Icon, Spinner } from "../ui";
 type CategoryChip = { id: string | null; name: string };
 
 export function Home() {
-  const category = signal<string | null>(null);
+  const top = signal<string | null>(null);
+  const sub = signal<string | null>(null);
   let lastApi: string | undefined;
   const api = () => {
     const next = currentSource()?.api;
     if (next !== lastApi) {
       lastApi = next;
-      untracked(() => category.set(null));
+      untracked(() =>
+        batch(() => {
+          top.set(null);
+          sub.set(null);
+        }),
+      );
     }
     return next;
   };
@@ -26,6 +32,15 @@ export function Home() {
     { id: null, name: "全部" },
     ...(categories() ?? []).filter((c) => !c.parentId).map((c) => ({ id: c.id, name: c.name })),
   ];
+  const childrenOf = (id: string | null): CategoryChip[] =>
+    id === null ? [] : (categories() ?? []).filter((c) => c.parentId === id).map((c) => ({ id: c.id, name: c.name }));
+  const subChips = () => childrenOf(top());
+  const selectTop = (id: string | null) =>
+    batch(() => {
+      top.set(id);
+      sub.set(childrenOf(id)[0]?.id ?? null);
+    });
+  const category = () => sub() ?? top();
 
   const feed = pagedList(
     () => {
@@ -60,8 +75,21 @@ export function Home() {
           scrollbar={false}
         >
           {(c) => (
-            <Chip label={c().name} selected={category() === c().id} onPress={() => category.set(c().id)} />
+            <Chip label={c().name} selected={top() === c().id} onPress={() => selectTop(c().id)} />
           )}
+        </List>
+      </If>
+      <If when={subChips().length > 0}>
+        <List
+          horizontal
+          each={subChips()}
+          keyExtractor={(c) => c.id ?? "none"}
+          estimatedItemSize={80}
+          class="h-12"
+          contentClass="gap-2 px-3"
+          scrollbar={false}
+        >
+          {(c) => <Chip label={c().name} selected={sub() === c().id} onPress={() => sub.set(c().id)} />}
         </List>
       </If>
     </View>
