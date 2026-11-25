@@ -35,6 +35,20 @@
 
 `tests/fixtures/` 是 18 份真实资源站响应样本（量子、非凡、暴风、红牛、看看、光速等）。
 
+### 媒体库与扩展（`Library`）
+
+媒体库数据来自元数据扩展（写法见 [extensions.md](extensions.md)）：
+
+| 位置 | 内容 |
+|---|---|
+| `domain/media.rs` | `Media`、`MediaDetail`、`Person`、`MediaList`、`MediaPage`：既导出给 TSX，也是扩展返回值的格式，带整理规则 |
+| `domain/extension.rs` | 扩展清单（`// ==NTVExtension==` 声明块）解析 |
+| `infrastructure/script/` | Boa 沙箱：每次调用新建 `Context`，只提供受域名白名单限制的 `http.get`；用自己的 `SimpleJobExecutor::run_jobs_async` 驱动 Promise（`Context::run_jobs` 会阻塞引擎线程） |
+| `application/library.rs` | 导出模块 `Library`：`builtins`、`manifest`、`lists`、`list`、`detail`、`search`；扩展源码每次由 TSX 传入，无状态 |
+| `extensions/douban.js` | 内置豆瓣扩展（`m.douban.com` 移动端接口） |
+
+Boa 关掉了默认 feature（`temporal` 会带入 ICU 日历数据）；加入后 APK 由 53.6 MB 增到 70.7 MB（两个 ABI）。
+
 ## ntv-player（`ext/ntv-player`）
 
 Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java 视图 `com.ntv.player.NtvPlayerView` 并把属性、命令转成 JNI 调用；Java 发来的事件（JSON）原样交给 NSH。所有调用都在 Android UI 线程。

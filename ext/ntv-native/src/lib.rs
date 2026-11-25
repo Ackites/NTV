@@ -6,31 +6,17 @@ mod infrastructure;
 
 use nsh_core::prelude::*;
 
-pub use domain::{Category, Episode, PlayLine, VodDetail, VodPage, VodSummary};
+pub use domain::{
+    Category, Episode, ExtensionManifest, Media, MediaDetail, MediaList, MediaPage, Person,
+    PlayLine, VodDetail, VodPage, VodSummary,
+};
 
-use application::{catalog, extension};
+use application::{catalog, library};
 
 #[native_module("ntv-native")]
 fn native(registry: &mut Registry) {
     registry.module::<Catalog>();
-    registry.module::<Extension>();
-}
-
-#[module]
-pub struct Extension;
-
-#[module]
-impl Extension {
-    pub async fn call(
-        source: String,
-        allowed_hosts: Vec<String>,
-        name: String,
-        args_json: String,
-    ) -> Result<String, String> {
-        extension::call(&source, &allowed_hosts, &name, &args_json)
-            .await
-            .map_err(|e| e.to_string())
-    }
+    registry.module::<Library>();
 }
 
 #[module]
@@ -66,4 +52,48 @@ impl Catalog {
     pub async fn detail(api: String, id: String) -> Result<Option<VodDetail>, String> {
         catalog::detail(&api, &id).await.map_err(|e| e.to_string())
     }
+}
+
+#[module]
+pub struct Library;
+
+#[module]
+impl Library {
+    pub fn builtins() -> Vec<String> {
+        library::BUILTINS.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    pub fn manifest(source: String) -> Result<ExtensionManifest, String> {
+        ExtensionManifest::parse(&source).map_err(|e| e.to_string())
+    }
+
+    pub async fn lists(source: String) -> Result<Vec<MediaList>, String> {
+        library::lists(&source, fetcher())
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Page `page` of a ranking (starting at 1).
+    pub async fn list(source: String, list_id: String, page: u32) -> Result<MediaPage, String> {
+        library::list(&source, fetcher(), &list_id, page)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn detail(source: String, id: String) -> Result<Option<MediaDetail>, String> {
+        library::detail(&source, fetcher(), &id)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Page `page` of a keyword search (starting at 1).
+    pub async fn search(source: String, keyword: String, page: u32) -> Result<MediaPage, String> {
+        library::search(&source, fetcher(), &keyword, page)
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn fetcher() -> std::rc::Rc<dyn infrastructure::script::Fetcher> {
+    std::rc::Rc::new(infrastructure::script::NshFetcher)
 }

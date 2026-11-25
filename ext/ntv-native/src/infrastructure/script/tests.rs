@@ -1,26 +1,10 @@
 //! Runtime tests: they use a fake Fetcher and go online for nothing.
 
-use std::{
-    cell::RefCell,
-    future::Future,
-    pin::pin,
-    rc::Rc,
-    task::{Context as TaskCx, Poll, Waker},
-};
+use std::{cell::RefCell, rc::Rc};
 
 use serde_json::{Value, json};
 
-use super::{FetchFuture, Fetcher, call, host::is_allowed};
-
-fn block_on<F: Future>(future: F) -> F::Output {
-    let mut future = pin!(future);
-    let mut cx = TaskCx::from_waker(Waker::noop());
-    loop {
-        if let Poll::Ready(v) = future.as_mut().poll(&mut cx) {
-            return v;
-        }
-    }
-}
+use super::{FetchFuture, Fetcher, block_on, call, host::is_allowed};
 
 /// One recorded request: the URL and the headers.
 type Request = (String, Vec<(String, String)>);
@@ -36,7 +20,10 @@ impl Fetcher for Fake {
         let body = if url.contains("fail") {
             Err("请求超时".to_owned())
         } else {
-            Ok(r#"{"items":[{"id":"1","title":"肖申克的救赎"},{"id":"2","title":"霸王别姬"}]}"#.to_owned())
+            Ok(
+                r#"{"items":[{"id":"1","title":"肖申克的救赎"},{"id":"2","title":"霸王别姬"}]}"#
+                    .to_owned(),
+            )
         };
         Box::pin(async move { body })
     }
@@ -76,7 +63,10 @@ fn 调用异步导出并经宿主联网() {
     let requests = fake.requests.borrow();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].0, "https://m.douban.com/rexxar/api/v2/top250");
-    assert_eq!(requests[0].1, vec![("Referer".to_owned(), "https://m.douban.com/".to_owned())]);
+    assert_eq!(
+        requests[0].1,
+        vec![("Referer".to_owned(), "https://m.douban.com/".to_owned())]
+    );
 }
 
 #[test]

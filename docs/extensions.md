@@ -1,0 +1,81 @@
+# 元数据扩展
+
+媒体库（榜单、影视资料、搜索）的数据来自**元数据扩展**：一个 JavaScript ES 模块文件，在 Rust 里的 Boa 沙箱中执行。内置扩展在 `ext/ntv-native/extensions/`（目前是豆瓣），以后可以按地址订阅更多扩展，不用改应用。
+
+播放源（苹果 CMS 资源站）不走扩展。
+
+## 文件结构
+
+```js
+// ==NTVExtension==
+// @id           douban
+// @name         豆瓣
+// @version      1
+// @description  豆瓣电影与剧集榜单、影视资料与搜索
+// @hosts        m.douban.com
+// @imageReferer https://m.douban.com/
+// ==/NTVExtension==
+
+export function lists() { … }
+export async function list(id, page) { … }
+export async function detail(id) { … }
+export async function search(keyword, page) { … }
+```
+
+### 清单
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `@id` | 是 | 小写字母、数字、`-`、`_`、`.`；同 id 的扩展视为同一个 |
+| `@name` | 是 | 显示名 |
+| `@version` | 是 | 正整数，更新订阅时比较 |
+| `@description` | 否 | 说明 |
+| `@hosts` | 否 | 脚本可访问的域名（含子域名），空格分隔，可写多行；不写就不能联网 |
+| `@imageReferer` | 否 | 加载扩展给出的图片时带的 Referer（豆瓣图片不带会返回 418） |
+
+声明块必须全是 `//` 注释行，前面可以有其他注释。不认识的字段会被忽略。
+
+### 导出函数
+
+都可以是同步或 `async`，参数与返回值是 JSON 能表示的值。
+
+| 函数 | 返回 |
+|---|---|
+| `lists()` | `[{ id, title, group? }]`：榜单；`group` 如「热门」「排行榜」「分类」，首页按它分区 |
+| `list(id, page)` | `{ items: Media[], hasMore }`，`page` 从 1 开始 |
+| `detail(id)` | `MediaDetail`，没有这一条时 `null` |
+| `search(keyword, page)` | `{ items: Media[], hasMore }` |
+
+`Media`：
+
+| 字段 | 说明 |
+|---|---|
+| `id` | 扩展内唯一，原样交回 `detail`；可以带类型前缀（豆瓣用 `movie/1292052`） |
+| `kind` | `"movie"` 或 `"tv"`（剧集、综艺、动画都算 tv） |
+| `title` | 片名 |
+| `originalTitle`、`year`、`rating`（0～10）、`poster`（竖图）、`backdrop`（横图）、`subtitle`（卡片副标题）、`overview`（简介） | 可选 |
+
+`MediaDetail` 是 `Media` 的字段再加：`genres`、`countries`（字符串数组）、`runtime`、`episodeCount`、`directors`、`cast`（`[{ name, role?, avatar? }]`）、`backdrops`（横版剧照）。
+
+返回值由宿主整理：字符串去首尾空白，空串当作没有；`id`、`year` 写成数字也接受；评分不在 (0, 10] 的去掉；缺少 `id` / `title`、`kind` 不认识的条目**单独丢弃**，不影响同页其他条目。整体形状不对（比如 `list` 返回数组）会报错。
+
+## 宿主提供的能力
+
+只有一个全局对象：
+
+```js
+const text = await http.get(url, { Referer: "…", "User-Agent": "…" });
+```
+
+- 返回响应文本，自己 `JSON.parse`；
+- 只能访问 `@hosts` 里的域名，只允许 http / https；
+- 超时 15 秒；非 2xx 状态、网络错误都会抛出 `Error`，`message` 是中文原因（如「服务器返回 HTTP 404」），可以 `try/catch`；
+- 没给 `User-Agent` 时用应用默认 UA。
+
+除 `http.get` 外没有其他宿主能力：没有 `fetch`、定时器、文件。JavaScript 标准库（`JSON`、正则、`Promise.all`、`encodeURIComponent` 等）可用。单个循环的迭代次数和递归深度有上限，死循环会报错结束。
+
+每次调用都新建一个环境：顶层变量不会在两次调用之间保留，不要依赖缓存。
+
+## 测试
+
+参考 `ext/ntv-native/src/application/library/tests.rs`：用假的 `Fetcher` 按地址返回 `tests/fixtures/` 里的真实接口样本，`cargo test` 不联网。

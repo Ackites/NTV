@@ -1,0 +1,290 @@
+
+use std::{cell::RefCell, rc::Rc};
+
+use super::{BUILTINS, LibraryError, detail, list, lists, search};
+use crate::{
+    domain::ExtensionManifest,
+    infrastructure::script::{FetchFuture, Fetcher, block_on},
+};
+
+const API: &str = "https://m.douban.com/rexxar/api/v2";
+
+/// A Fetcher returning sample files by URL; a URL without a sample counts as a 404.
+#[derive(Default)]
+struct Fixtures {
+    requests: RefCell<Vec<String>>,
+}
+
+impl Fetcher for Fixtures {
+    fn get(&self, url: &str, headers: Vec<(String, String)>) -> FetchFuture {
+        self.requests.borrow_mut().push(url.to_owned());
+        assert!(
+            headers.iter().any(|(k, _)| k == "Referer"),
+            "豆瓣接口需要 Referer"
+        );
+        let path = url.strip_prefix(API).unwrap_or(url);
+        let path = path.split('?').next().unwrap_or(path);
+        let file = match path {
+            "/subject_collection/movie_top250/items" => Some("collection-movie_top250"),
+            "/subject_collection/tv_hot/items" => Some("collection-tv_hot"),
+            "/movie/1292052" => Some("movie-1292052"),
+            "/movie/1292052/credits" => Some("movie-1292052-credits"),
+            "/movie/1292052/photos" => Some("movie-1292052-photos"),
+            "/tv/35235320" => Some("tv-35235320"),
+            "/search/movie" => Some("search-movie"),
+            _ => None,
+        };
+        let result = match file {
+            Some(name) => {
+                let path = format!(
+                    "{}/tests/fixtures/douban/{name}.json",
+                    env!("CARGO_MANIFEST_DIR")
+                );
+                Ok(std::fs::read_to_string(path).expect("读样本"))
+            }
+            None => Err("服务器返回 HTTP 404".to_owned()),
+        };
+        Box::pin(async move { result })
+    }
+}
+
+fn douban() -> &'static str {
+    BUILTINS[0]
+}
+
+fn fixtures() -> Rc<Fixtures> {
+    Rc::new(Fixtures::default())
+}
+
+#[test]
+fn 内置豆瓣扩展的清单() {
+    let m = ExtensionManifest::parse(douban()).unwrap();
+    assert_eq!((m.id.as_str(), m.name.as_str()), ("douban", "豆瓣"));
+    assert_eq!(m.hosts, ["m.douban.com"]);
+    assert_eq!(m.image_referer.as_deref(), Some("https://m.douban.com/"));
+}
+
+#[test]
+fn 榜单列表() {
+    let lists = block_on(lists(douban(), fixtures())).unwrap();
+    assert_eq!(lists.len(), 15);
+    assert_eq!(lists[0].id, "movie_real_time_hotest");
+    let groups: Vec<_> = lists.iter().filter_map(|l| l.group.as_deref()).collect();
+    assert!(groups.contains(&"热门") && groups.contains(&"排行榜") && groups.contains(&"分类"));
+}
+
+#[test]
+fn 电影榜单分页() {
+    let f = fixtures();
+    let page = block_on(list(douban(), f.clone(), "movie_top250", 1)).unwrap();
+    assert_eq!(page.items.len(), 20);
+    assert!(page.has_more);
+    let first = &page.items[0];
+    assert_eq!(
+        (first.id.as_str(), first.kind.as_str(), first.title.as_str()),
+        ("movie/1292052", "movie", "肖申克的救赎")
+    );
+    assert_eq!(first.rating, Some(9.7));
+    assert_eq!(first.year.as_deref(), Some("1994"));
+    assert!(
+        first
+            .poster
+            .as_deref()
+            .unwrap()
+            .contains("/view/photo/m_ratio_poster/public/")
+    );
+    assert!(
+        first
+            .backdrop
+            .as_deref()
+            .unwrap()
+            .contains("/view/photo/l/public/")
+    );
+    block_on(list(douban(), f.clone(), "movie_top250", 3)).unwrap();
+    assert!(
+        f.requests.borrow()[1]
+            .ends_with("/subject_collection/movie_top250/items?start=40&count=20")
+    );
+}
+
+#[test]
+fn 剧集榜单_未开分没有评分() {
+    let page = block_on(list(douban(), fixtures(), "tv_hot", 1)).unwrap();
+    let first = &page.items[0];
+    assert_eq!(
+        (first.id.as_str(), first.kind.as_str()),
+        ("tv/35235320", "tv")
+    );
+    assert_eq!(first.rating, None);
+    assert_eq!(first.subtitle.as_deref(), Some("更新至12集"));
+}
+
+#[test]
+fn 未知榜单报错() {
+    let e = block_on(list(douban(), fixtures(), "nope", 1)).unwrap_err();
+    assert!(e.to_string().contains("HTTP 404"), "{e}");
+}
+
+#[test]
+fn 电影详情() {
+    let d = block_on(detail(douban(), fixtures(), "movie/1292052"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(d.media.title, "肖申克的救赎");
+    assert_eq!(
+        d.media.original_title.as_deref(),
+        Some("The Shawshank Redemption")
+    );
+    assert!(
+        d.media
+            .overview
+            .as_deref()
+            .unwrap()
+            .starts_with("一场谋杀案")
+    );
+    assert_eq!(d.genres, ["剧情", "犯罪"]);
+    assert_eq!(d.countries, ["美国"]);
+    assert_eq!(d.runtime.as_deref(), Some("142分钟"));
+    assert_eq!(d.episode_count, None);
+    assert_eq!(d.directors[0].name, "弗兰克·德拉邦特");
+    assert_eq!(d.directors[0].role, None);
+    assert_eq!(d.cast[0].name, "蒂姆·罗宾斯");
+    assert_eq!(d.cast[0].role.as_deref(), Some("安迪·杜佛兰 Andy Dufresne"));
+    assert!(d.cast[0].avatar.is_some());
+    // Only landscape images are kept and a signed small one is rewritten into the normal large URL
+    assert_eq!(d.backdrops.len(), 2);
+    assert!(
+        d.backdrops
+            .iter()
+            .all(|u| u.starts_with("https://img3.doubanio.com/view/photo/l/public/p"))
+    );
+    assert_eq!(d.media.backdrop.as_ref(), d.backdrops.first());
+}
+
+#[test]
+fn 剧集详情_演职员与剧照失败不影响() {
+    let d = block_on(detail(douban(), fixtures(), "tv/35235320"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (d.media.kind.as_str(), d.media.title.as_str()),
+        ("tv", "两京十五日")
+    );
+    assert_eq!(d.episode_count, Some(26));
+    assert!(d.cast.is_empty() && d.backdrops.is_empty());
+}
+
+#[test]
+fn 不存在或无效的详情为空() {
+    assert!(
+        block_on(detail(douban(), fixtures(), "movie/1"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        block_on(detail(douban(), fixtures(), "book/1"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        block_on(detail(douban(), fixtures(), "movie/abc"))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn 搜索() {
+    let f = fixtures();
+    let page = block_on(search(douban(), f.clone(), " 霸王别姬 ", 1)).unwrap();
+    assert_eq!(page.items[0].title, "霸王别姬");
+    assert_eq!(page.items[0].id, "movie/1291546");
+    assert_eq!(page.items[1].kind, "tv");
+    assert_eq!(
+        page.items[0].poster.as_deref(),
+        Some("https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2911205318.jpg")
+    );
+    assert!(f.requests.borrow()[0].contains("q=%E9%9C%B8%E7%8E%8B%E5%88%AB%E5%A7%AC&start=0"));
+    let f = fixtures();
+    assert!(
+        block_on(search(douban(), f.clone(), "  ", 1))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(f.requests.borrow().is_empty());
+}
+
+const HEAD: &str =
+    "// ==NTVExtension==\n// @id t\n// @name 测试\n// @version 1\n// ==/NTVExtension==\n";
+
+fn custom(body: &str) -> String {
+    format!("{HEAD}{body}")
+}
+
+#[test]
+fn 宽松整理扩展返回的条目() {
+    let src = custom(
+        r#"export function list() { return { hasMore: true, items: [
+            { id: 1, kind: "Movie", title: " 片 ", year: 2020, rating: 0, poster: "", originalTitle: "片" },
+            { id: "2", kind: "anime", title: "类型不认识" },
+            { id: "3", kind: "tv" },
+            "不是对象",
+            { id: "4", kind: "tv", title: "剧", rating: 8.5 },
+        ] }; }"#,
+    );
+    let page = block_on(list(&src, fixtures(), "x", 1)).unwrap();
+    assert!(page.has_more);
+    let ids: Vec<_> = page.items.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["1", "4"]);
+    let m = &page.items[0];
+    assert_eq!(
+        (m.kind.as_str(), m.title.as_str(), m.year.as_deref()),
+        ("movie", "片", Some("2020"))
+    );
+    assert_eq!(
+        (m.rating, m.poster.as_deref(), m.original_title.as_deref()),
+        (None, None, None)
+    );
+}
+
+#[test]
+fn 返回格式不对时报错() {
+    let e = block_on(list(
+        &custom("export function list() { return []; }"),
+        fixtures(),
+        "x",
+        1,
+    ))
+    .unwrap_err();
+    assert_eq!(
+        e,
+        LibraryError::Invalid("list 应返回 { items, hasMore }".to_owned())
+    );
+    let e = block_on(lists(
+        &custom("export function lists() { return {}; }"),
+        fixtures(),
+    ))
+    .unwrap_err();
+    assert!(e.to_string().contains("lists 应返回数组"));
+    let e = block_on(detail(
+        &custom("export function detail() { return { id: 1 }; }"),
+        fixtures(),
+        "1",
+    ))
+    .unwrap_err();
+    assert!(e.to_string().starts_with("扩展返回的数据无效"), "{e}");
+    let e = block_on(lists("export function lists() {}", fixtures())).unwrap_err();
+    assert!(matches!(e, LibraryError::Manifest(_)));
+}
+
+#[test]
+fn 声明域名之外不能访问() {
+    let src = custom(
+        r#"export async function lists() { await http.get("https://m.douban.com/x"); return []; }"#,
+    );
+    let f = fixtures();
+    let e = block_on(lists(&src, f.clone())).unwrap_err();
+    assert!(e.to_string().contains("不在扩展声明的域名内"));
+    assert!(f.requests.borrow().is_empty());
+}

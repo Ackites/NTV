@@ -31,7 +31,11 @@ pub(super) fn install(
         fetcher,
     });
     let http = ObjectInitializer::new(context)
-        .function(NativeFunction::from_async_fn(http_get), js_string!("get"), 2)
+        .function(
+            NativeFunction::from_async_fn(http_get),
+            js_string!("get"),
+            2,
+        )
         .build();
     context.register_global_property(js_string!("http"), http, Attribute::all())
 }
@@ -44,7 +48,10 @@ async fn http_get(
 ) -> JsResult<JsValue> {
     let (url, headers, host) = {
         let context = &mut context.borrow_mut();
-        let url = args.get_or_undefined(0).to_string(context)?.to_std_string_escaped();
+        let url = args
+            .get_or_undefined(0)
+            .to_string(context)?
+            .to_std_string_escaped();
         let headers = match args.get_or_undefined(1).to_json(context)? {
             Some(Value::Object(map)) => map
                 .into_iter()

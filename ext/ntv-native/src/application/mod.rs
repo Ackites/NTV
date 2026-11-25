@@ -1,3 +1,3 @@
 
 pub mod catalog;
-pub mod extension;
+pub mod library;

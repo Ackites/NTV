@@ -1126,6 +1126,7 @@ dependencies = [
  "form_urlencoded",
  "nsh-core",
  "roxmltree",
+ "serde",
  "serde_json",
 ]
 

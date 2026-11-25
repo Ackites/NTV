@@ -35,7 +35,10 @@ pub async fn get_text(url: &str) -> Result<String, HttpError> {
 
 pub async fn get_text_with(url: &str, headers: &[(String, String)]) -> Result<String, HttpError> {
     let mut request = HttpRequest::get(url);
-    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("user-agent")) {
+    if !headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+    {
         request = request.header("User-Agent", USER_AGENT);
     }
     for (key, value) in headers {

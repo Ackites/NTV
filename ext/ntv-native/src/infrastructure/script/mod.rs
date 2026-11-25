@@ -1,6 +1,7 @@
 //!
 
 mod host;
+mod net;
 #[cfg(test)]
 mod tests;
 
@@ -16,6 +17,20 @@ use boa_engine::{
 use serde_json::Value;
 
 pub use host::{FetchFuture, Fetcher};
+pub use net::NshFetcher;
+
+/// A minimal executor for tests: it only polls and never waits, which suits a fake Fetcher that is ready at once.
+#[cfg(test)]
+pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    use std::task::{Context as TaskCx, Poll, Waker};
+    let mut future = std::pin::pin!(future);
+    let mut cx = TaskCx::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(v) = future.as_mut().poll(&mut cx) {
+            return v;
+        }
+    }
+}
 
 const LOOP_ITERATION_LIMIT: u64 = 1_000_000;
 const RECURSION_LIMIT: usize = 400;
@@ -45,8 +60,12 @@ pub async fn call(
         .job_executor(executor.clone())
         .build()
         .map_err(|e| fail("创建脚本环境失败", e))?;
-    context.runtime_limits_mut().set_loop_iteration_limit(LOOP_ITERATION_LIMIT);
-    context.runtime_limits_mut().set_recursion_limit(RECURSION_LIMIT);
+    context
+        .runtime_limits_mut()
+        .set_loop_iteration_limit(LOOP_ITERATION_LIMIT);
+    context
+        .runtime_limits_mut()
+        .set_recursion_limit(RECURSION_LIMIT);
     host::install(&mut context, allowed_hosts, fetcher).map_err(|e| fail("创建脚本环境失败", e))?;
 
     let module = Module::parse(Source::from_bytes(source), None, &mut context)
@@ -68,7 +87,10 @@ pub async fn call(
     let mut result = function
         .call(&JsValue::undefined(), &js_args, &mut context)
         .map_err(|e| fail(&what, e))?;
-    if let Some(promise) = result.as_object().and_then(|o| JsPromise::from_object(o).ok()) {
+    if let Some(promise) = result
+        .as_object()
+        .and_then(|o| JsPromise::from_object(o).ok())
+    {
         result = settle(&executor, &mut context, promise, &what).await?;
     }
     result
@@ -85,11 +107,17 @@ async fn settle(
 ) -> Result<JsValue, ScriptError> {
     {
         let cell = RefCell::new(&mut *context);
-        executor.clone().run_jobs_async(&cell).await.map_err(|e| fail(what, e))?;
+        executor
+            .clone()
+            .run_jobs_async(&cell)
+            .await
+            .map_err(|e| fail(what, e))?;
     }
     match promise.state() {
         PromiseState::Fulfilled(value) => Ok(value),
         PromiseState::Rejected(reason) => Err(fail(what, reason.display())),
-        PromiseState::Pending => Err(ScriptError(format!("{what}：没有完成（等待的操作没有结果）"))),
+        PromiseState::Pending => Err(ScriptError(format!(
+            "{what}：没有完成（等待的操作没有结果）"
+        ))),
     }
 }
