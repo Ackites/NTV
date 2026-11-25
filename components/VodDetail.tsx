@@ -38,7 +38,8 @@ export function FavoriteButton(props: { api: string; id: string; vod: VodDetail 
         <IconButton
           icon={favorite() ? "star-filled" : "star"}
           label={favorite() ? "取消收藏" : "收藏"}
-          tone={favorite() ? "primary" : undefined}
+          variant="glass"
+          tone={favorite() ? "highlight" : undefined}
           onPress={() =>
             toggleFavorite({
               api: props.api,

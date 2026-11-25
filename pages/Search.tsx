@@ -7,7 +7,7 @@ import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
 import { allSources, type Source, sourcesLoaded } from "../store/sources";
-import { Badge, Button, Empty, Spinner, TextField } from "../ui";
+import { Badge, Button, Empty, Spinner, TextField, TabBarSpacer } from "../ui";
 
 type SourceResult =
   | { state: "pending" }
@@ -107,6 +107,7 @@ export function Search() {
                   />
                 )}
               </Each>
+              <TabBarSpacer />
             </View>
           </Scroll>
           </SplitLayout>

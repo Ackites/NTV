@@ -135,6 +135,17 @@ const GLYPHS = {
     line(cx, [12, 7.5, 12, 13]);
     circle(cx, 12, 16.5, 1.1, true);
   },
+  more: (cx) => {
+    for (const x of [6, 12, 18]) circle(cx, x, 12, 1.6, true);
+  },
+  gear: (cx) => {
+    circle(cx, 12, 12, 3);
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      line(cx, [12 + 6 * Math.cos(a), 12 + 6 * Math.sin(a), 12 + 8.5 * Math.cos(a), 12 + 8.5 * Math.sin(a)]);
+    }
+    circle(cx, 12, 12, 6);
+  },
   film: (cx) => {
     rect(cx, 3.5, 5, 17, 14, 2.5);
     triangle(cx, [10, 9, 15, 12, 10, 15]);
@@ -147,20 +158,20 @@ export type IconName = keyof typeof GLYPHS;
 /** Every icon name (for the component gallery page). */
 export const ICON_NAMES = Object.keys(GLYPHS) as IconName[];
 
-export type IconTone = "foreground" | "muted" | "primary" | "on-primary" | "on-scrim" | "destructive";
+export type IconTone = "foreground" | "muted" | "highlight" | "on-primary" | "destructive";
 
 const TONE_TOKEN = {
   foreground: "foreground",
   muted: "muted-foreground",
-  primary: "primary",
+  highlight: "highlight",
   "on-primary": "primary-foreground",
-  "on-scrim": "scrim-foreground",
   destructive: "destructive",
 } as const;
 
-export type IconSize = "sm" | "md" | "lg";
+/** The icon sizes: sm 16, md 20, lg 24 and xl 32 points. */
+export type IconSize = "sm" | "md" | "lg" | "xl";
 
-const SIZE_CLASS: Record<IconSize, string> = { sm: "size-4", md: "size-5", lg: "size-6" };
+const SIZE_CLASS: Record<IconSize, string> = { sm: "size-4", md: "size-5", lg: "size-6", xl: "size-8" };
 
 /** A line icon. Purely decorative and taking no taps; use `IconButton` for a tappable icon. */
 export function Icon(props: { name: IconName; size?: IconSize; tone?: IconTone }) {

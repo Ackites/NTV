@@ -1,10 +1,9 @@
 import { cleanup, Scroll, signal, View } from "nsh";
-import { NavPage } from "nsh/base";
 import { Catalog } from "ntv-native";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
 import { addSource, hasSourceApi } from "../store/sources";
-import { Button, Field, PageHeader, TextField } from "../ui";
+import { Button, Field, Page, TextField } from "../ui";
 
 export function SourceAdd() {
   const api = signal("");
@@ -45,8 +44,8 @@ export function SourceAdd() {
   };
 
   return (
-    <NavPage title="添加资源站" header={<PageHeader title="添加资源站" onBack={() => nav.pop()} />}>
-      <Scroll class="flex-1 bg-background">
+    <Page title="添加资源站" onBack={() => nav.pop()}>
+      <Scroll class="flex-1">
         <View class="gap-5 p-4 pb-[env(safe-area-inset-bottom)]">
           <Field label="接口地址" hint="苹果 CMS V10 采集接口，JSON 或 XML 均可" error={error()}>
             <TextField
@@ -89,6 +88,6 @@ export function SourceAdd() {
           />
         </View>
       </Scroll>
-    </NavPage>
+    </Page>
   );
 }

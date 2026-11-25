@@ -1,7 +1,9 @@
 // The system TabBar is not used, since its icons on Android need drawable resources while ours are drawn on a Canvas.
-import { Text, View } from "nsh";
+import { View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
+import { GLASS_CLASS, GLASS_STYLE } from "./glass";
 import { Icon, type IconName } from "./icon";
+import { PRESS_TRANSITION } from "./press";
 
 export interface TabBarItem<T extends string> {
   id: T;
@@ -15,30 +17,32 @@ export function TabBar<T extends string>(props: {
   onSelect: (id: T) => void;
 }) {
   return (
-    <View class="border-t border-border bg-card pb-[env(safe-area-inset-bottom)]">
-      <Tabs orientation="horizontal" accessibilityLabel="主导航" class="h-16 flex-row">
-        <Each of={[...props.items]} key={(item) => item.id}>
-          {(item) => (
-            <Tab
-              selected={props.selected === item().id}
-              accessibilityLabel={item().label}
-              onPress={() => props.onSelect(item().id)}
-              class="flex-1 items-center justify-center gap-1"
-            >
-              <Icon name={item().icon} tone={props.selected === item().id ? "primary" : "muted"} />
-              <Text
-                class="text-xs"
-                classList={{
-                  "font-medium text-primary": props.selected === item().id,
-                  "text-muted-foreground": props.selected !== item().id,
-                }}
+    <View
+      class="absolute inset-x-0 bottom-0 items-center pb-[env(safe-area-inset-bottom)]"
+      style={{ pointerEvents: "box-none" }}
+    >
+      <View class={`mb-3 rounded-full p-1 ${GLASS_CLASS}`} style={GLASS_STYLE}>
+        <Tabs orientation="horizontal" accessibilityLabel="主导航" class="flex-row gap-1">
+          <Each of={[...props.items]} key={(item) => item.id}>
+            {(item) => (
+              <Tab
+                selected={props.selected === item().id}
+                accessibilityLabel={item().label}
+                onPress={() => props.onSelect(item().id)}
+                class="h-12 w-16 items-center justify-center rounded-full"
+                classList={{ "bg-accent": props.selected === item().id }}
+                style={PRESS_TRANSITION}
               >
-                {item().label}
-              </Text>
-            </Tab>
-          )}
-        </Each>
-      </Tabs>
+                <Icon name={item().icon} size="lg" tone={props.selected === item().id ? "highlight" : "foreground"} />
+              </Tab>
+            )}
+          </Each>
+        </Tabs>
+      </View>
     </View>
   );
+}
+
+export function TabBarSpacer() {
+  return <View class="h-20 mb-[env(safe-area-inset-bottom)]" />;
 }

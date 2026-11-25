@@ -1,26 +1,32 @@
+// Buttons, icon buttons and choice chips (always capsule shaped, a primary button being black text on light grey and one floating over a picture using frosted glass).
 // The caller gives only the semantics (variant, size, state) and the content while `class` only serves the layout (width, flex, margins, alignment).
-import { Text } from "nsh";
+import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { GLASS_CLASS, GLASS_STYLE } from "./glass";
 import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
 import { PRESS_TRANSITION, pressSink, touchSlop } from "./press";
 import { Spinner, type SpinnerTone } from "./spinner";
 
-export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger";
+/**
+ * primary is the screen's single main action (play, continue playing) and secondary an ordinary one;
+ */
+export type ButtonVariant = "primary" | "secondary" | "glass" | "ghost" | "danger";
 
+/** The heights: sm 36, md 44 and lg 50 points, with every tappable area at least 48 points. */
 export type ButtonSize = "sm" | "md" | "lg";
 
 const FRAME: Record<ButtonVariant, string> = {
-  primary: "bg-primary active:bg-primary/85",
+  primary: "bg-primary active:bg-primary/80",
   secondary: "bg-secondary active:bg-accent",
-  outline: "border border-border active:bg-accent",
-  ghost: "active:bg-accent",
-  danger: "bg-destructive/10 active:bg-destructive/20",
+  glass: `${GLASS_CLASS} active:bg-accent`,
+  ghost: "active:bg-secondary",
+  danger: "bg-destructive/15 active:bg-destructive/25",
 };
 
 const LABEL: Record<ButtonVariant, string> = {
   primary: "text-primary-foreground",
-  secondary: "text-secondary-foreground",
-  outline: "text-foreground",
+  secondary: "text-foreground",
+  glass: "text-foreground",
   ghost: "text-foreground",
   danger: "text-destructive",
 };
@@ -28,23 +34,23 @@ const LABEL: Record<ButtonVariant, string> = {
 const ICON_TONE: Record<ButtonVariant, IconTone> = {
   primary: "on-primary",
   secondary: "foreground",
-  outline: "foreground",
+  glass: "foreground",
   ghost: "foreground",
   danger: "destructive",
 };
 
 const SPINNER_TONE: Record<ButtonVariant, SpinnerTone> = {
   primary: "on-primary",
-  secondary: "primary",
-  outline: "primary",
-  ghost: "primary",
+  secondary: "foreground",
+  glass: "foreground",
+  ghost: "foreground",
   danger: "muted",
 };
 
 const SIZE: Record<ButtonSize, { frame: string; label: string; icon: IconSize; height: number }> = {
-  sm: { frame: "h-9 gap-1.5 px-3", label: "text-sm", icon: "sm", height: 36 },
-  md: { frame: "h-11 gap-2 px-4", label: "text-base", icon: "md", height: 44 },
-  lg: { frame: "h-13 gap-2 px-5", label: "text-lg", icon: "md", height: 52 },
+  sm: { frame: "h-9 gap-1.5 px-4", label: "text-[15px]", icon: "sm", height: 36 },
+  md: { frame: "h-11 gap-2 px-5", label: "text-[17px]", icon: "md", height: 44 },
+  lg: { frame: "h-[50px] gap-2 px-6", label: "text-[17px]", icon: "md", height: 50 },
 };
 
 export interface ButtonProps {
@@ -54,6 +60,9 @@ export interface ButtonProps {
   size?: ButtonSize;
   /** The icon before the label. */
   icon?: IconName;
+  /** 0 to 1: a darker fill along the button's bottom from the left showing the progress ("继续播放 00:12:34"). */
+  progress?: number;
+  /** Unavailable: dimmed and ignoring taps. */
   disabled?: boolean;
   busy?: boolean;
   /** The screen reader text (label by default). */
@@ -62,17 +71,11 @@ export interface ButtonProps {
   class?: string;
 }
 
-const DISABLED_FRAME = "bg-muted";
-const DISABLED_LABEL = "text-muted-foreground";
-const tinted = (variant: ButtonVariant) => variant === "primary" || variant === "danger";
-
+/** A capsule button with text. */
 export function Button(props: ButtonProps) {
   const variant = () => props.variant ?? "primary";
   const size = () => SIZE[props.size ?? "md"];
-  const neutralDisabled = () => !!props.disabled && tinted(variant());
-  const frame = () => (neutralDisabled() ? DISABLED_FRAME : `${FRAME[variant()]} disabled:opacity-50`);
-  const label = () => (neutralDisabled() ? DISABLED_LABEL : LABEL[variant()]);
-  const iconTone = (): IconTone => (neutralDisabled() ? "muted" : ICON_TONE[variant()]);
+  const progress = () => Math.min(1, Math.max(0, props.progress ?? 0));
   return (
     <BaseButton
       disabled={props.disabled}
@@ -82,41 +85,39 @@ export function Button(props: ButtonProps) {
       onPress={() => {
         if (!props.busy) props.onPress();
       }}
-      class={`flex-row items-center justify-center rounded-(--radius) ${frame()} ${size().frame} ${props.class ?? ""}`}
-      style={PRESS_TRANSITION}
+      class={`flex-row items-center justify-center overflow-hidden rounded-full disabled:opacity-40 ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
+      style={{ ...PRESS_TRANSITION, ...(variant() === "glass" ? GLASS_STYLE : {}) }}
       activeStyle={pressSink()}
     >
+      <If when={progress() > 0}>
+        <View
+          class="absolute inset-y-0 left-0 bg-primary-foreground/15"
+          style={{ width: `${progress() * 100}%`, pointerEvents: "none" }}
+        />
+      </If>
       <If
         when={props.busy}
-        else={<If when={props.icon}>{(name) => <Icon name={name()} size={size().icon} tone={iconTone()} />}</If>}
+        else={<If when={props.icon}>{(name) => <Icon name={name()} size={size().icon} tone={ICON_TONE[variant()]} />}</If>}
       >
         <Spinner size="sm" tone={SPINNER_TONE[variant()]} />
       </If>
-      <Text class={`font-medium line-clamp-1 ${label()} ${size().label}`}>{props.label}</Text>
+      <Text class={`font-semibold line-clamp-1 ${LABEL[variant()]} ${size().label}`}>{props.label}</Text>
     </BaseButton>
   );
 }
 
-export type IconButtonVariant = "ghost" | "secondary" | "primary" | "overlay";
+export type IconButtonVariant = "glass" | "secondary" | "ghost";
 
 const ICON_FRAME: Record<IconButtonVariant, string> = {
-  ghost: "active:bg-accent",
+  glass: `${GLASS_CLASS} active:bg-accent`,
   secondary: "bg-secondary active:bg-accent",
-  primary: "bg-primary active:bg-primary/85",
-  overlay: "bg-scrim active:bg-scrim/80",
-};
-
-const ICON_BUTTON_TONE: Record<IconButtonVariant, IconTone> = {
-  ghost: "foreground",
-  secondary: "foreground",
-  primary: "on-primary",
-  overlay: "on-scrim",
+  ghost: "active:bg-secondary",
 };
 
 const ICON_BUTTON_SIZE: Record<ButtonSize, { frame: string; icon: IconSize; height: number }> = {
   sm: { frame: "size-9", icon: "md", height: 36 },
   md: { frame: "size-11", icon: "md", height: 44 },
-  lg: { frame: "size-13", icon: "lg", height: 52 },
+  lg: { frame: "size-16", icon: "xl", height: 64 },
 };
 
 /** A round button holding only an icon, with `label` its required screen reader text. */
@@ -126,6 +127,7 @@ export function IconButton(props: {
   onPress: () => void;
   variant?: IconButtonVariant;
   size?: ButtonSize;
+  /** The icon's tone, white by default, with highlight for states such as favorited. */
   tone?: IconTone;
   disabled?: boolean;
   class?: string;
@@ -138,15 +140,16 @@ export function IconButton(props: {
       accessibilityLabel={props.label}
       hitSlop={touchSlop(size().height)}
       onPress={() => props.onPress()}
-      class={`items-center justify-center rounded-full disabled:opacity-50 ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
-      style={PRESS_TRANSITION}
+      class={`items-center justify-center rounded-full disabled:opacity-40 ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
+      style={{ ...PRESS_TRANSITION, ...(variant() === "glass" ? GLASS_STYLE : {}) }}
       activeStyle={pressSink()}
     >
-      <Icon name={props.icon} size={size().icon} tone={props.tone ?? ICON_BUTTON_TONE[variant()]} />
+      <Icon name={props.icon} size={size().icon} tone={props.tone ?? "foreground"} />
     </BaseButton>
   );
 }
 
+/** A selectable capsule chip for "choose one" items such as episodes, lines and categories: light background with black text when selected and dark grey with white text otherwise. */
 export function Chip(props: {
   label: string;
   onPress: () => void;
@@ -162,17 +165,17 @@ export function Chip(props: {
       accessibilityLabel={props.accessibilityLabel}
       hitSlop={touchSlop(36)}
       onPress={() => props.onPress()}
-      class={`h-9 min-w-16 items-center justify-center rounded-(--radius) border px-3.5 disabled:opacity-40 ${props.class ?? ""}`}
+      class={`h-9 min-w-16 items-center justify-center rounded-full px-4 disabled:opacity-35 ${props.class ?? ""}`}
       classList={{
-        "border-primary bg-primary/10": !!props.selected,
-        "border-border active:bg-accent": !props.selected,
+        "bg-primary": !!props.selected,
+        "bg-secondary active:bg-accent": !props.selected,
       }}
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
       <Text
-        class="text-sm line-clamp-1"
-        classList={{ "font-medium text-primary": !!props.selected, "text-foreground": !props.selected }}
+        class="text-[15px] line-clamp-1"
+        classList={{ "font-semibold text-primary-foreground": !!props.selected, "text-foreground": !props.selected }}
       >
         {props.label}
       </Text>

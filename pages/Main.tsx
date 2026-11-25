@@ -1,6 +1,5 @@
 import { signal, View } from "nsh";
-import { NavPage } from "nsh/base";
-import { PageHeader, TabBar, type TabBarItem } from "../ui";
+import { LargeTitle, Page, TabBar, type TabBarItem } from "../ui";
 import { Home } from "./Home";
 import { Mine } from "./Mine";
 import { Search } from "./Search";
@@ -17,8 +16,9 @@ export function Main() {
   const tab = signal<TabId>("home");
   const title = () => TABS.find((t) => t.id === tab())?.label ?? "";
   return (
-    <NavPage title={title()} header={<PageHeader title={title()} />}>
-      <View class="flex-1 bg-background">
+    <Page title={title()} bar="none">
+      <View class="flex-1">
+        <LargeTitle title={title()} class="pt-2" />
         <View class="flex-1" classList={{ hidden: tab() !== "home" }}>
           <Home />
         </View>
@@ -30,6 +30,6 @@ export function Main() {
         </View>
         <TabBar items={TABS} selected={tab()} onSelect={(id) => tab.set(id)} />
       </View>
-    </NavPage>
+    </Page>
   );
 }

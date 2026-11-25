@@ -1,3 +1,4 @@
+// The playback progress bar, used over the video (a translucent white track with a white progress and knob, matching the player). Dragging reports onSeeking and releasing onSeek.
 import { Slider } from "nsh/base";
 
 /** A Slider's value may be a range while the progress bar uses a single one. */
@@ -23,9 +24,9 @@ export function SeekBar(props: {
       onChangeEnd={({ value }) => props.onSeek(single(value))}
       class={`justify-center disabled:opacity-50 ${props.class ?? ""}`}
       trackClass="h-8 justify-center"
-      indicatorClass="h-1 rounded-full bg-scrim-foreground/30"
-      rangeClass="rounded-full bg-primary"
-      thumbClass="size-4 rounded-full bg-primary"
+      indicatorClass="h-1 rounded-full bg-foreground/30"
+      rangeClass="rounded-full bg-foreground"
+      thumbClass="size-3.5 rounded-full bg-foreground"
     />
   );
 }

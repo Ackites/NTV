@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "build": 1,
   "theme": "theme.json",
+  "appearance": "dark",
   "icon": {
     "android": {
       "foreground": "assets/icon/foreground.png",
@@ -11,6 +12,12 @@
       "monochrome": "assets/icon/foreground.png"
     }
   },
-  "rust": ["ext/ntv-native", "ext/ntv-player"],
-  "android": { "targetSdk": 36, "usesCleartextTraffic": true }
+  "rust": [
+    "ext/ntv-native",
+    "ext/ntv-player"
+  ],
+  "android": {
+    "targetSdk": 36,
+    "usesCleartextTraffic": true
+  }
 }

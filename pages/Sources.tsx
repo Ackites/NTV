@@ -1,8 +1,7 @@
 import { Scroll, View } from "nsh";
-import { NavPage } from "nsh/base";
 import { nav } from "../nav";
 import { allSources, currentSource, removeSource, selectSource, type Source } from "../store/sources";
-import { Badge, Button, confirm, Empty, Icon, IconButton, ListItem, ListSection, PageHeader, Separator } from "../ui";
+import { Badge, Button, confirm, Empty, IconButton, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
 
 export function Sources() {
   const add = () => nav.push({ name: "source-add" });
@@ -18,18 +17,12 @@ export function Sources() {
   const isCurrent = (source: Source) => currentSource()?.id === source.id;
 
   return (
-    <NavPage
+    <Page
       title="资源站"
-      header={
-        <PageHeader
-          title="资源站"
-          onBack={() => nav.pop()}
-          trailing={<IconButton icon="plus" label="添加资源站" onPress={add} />}
-        />
-      }
-      headerRight={<IconButton icon="plus" label="添加资源站" onPress={add} />}
+      onBack={() => nav.pop()}
+      actions={<IconButton icon="plus" variant="glass" label="添加资源站" onPress={add} />}
     >
-      <View class="flex-1 bg-background">
+      <View class="flex-1">
         <If
           when={allSources().length > 0}
           else={
@@ -55,11 +48,11 @@ export function Sources() {
                       <ListItem
                         title={source().name}
                         subtitle={source().api}
-                        leading={<Icon name="server" tone={isCurrent(source()) ? "primary" : "muted"} />}
+                        leading={<IconTile icon="server" color={isCurrent(source()) ? "orange" : "gray"} />}
                         trailing={
                           <View class="flex-row items-center gap-1">
                             <If when={isCurrent(source())}>
-                              <Badge label="当前" variant="primary" />
+                              <Badge label="当前" variant="highlight" />
                             </If>
                             <IconButton icon="trash" label={`删除${source().name}`} onPress={() => remove(source())} />
                           </View>
@@ -74,6 +67,6 @@ export function Sources() {
           </Scroll>
         </If>
       </View>
-    </NavPage>
+    </Page>
   );
 }

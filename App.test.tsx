@@ -155,7 +155,7 @@ test("组件展示页可从我的 Tab 打开", async () => {
   const app = await open("./App.tsx");
   await app.press("role:tab[我的]");
   await app.press("组件展示");
-  await app.waitFor("选集芯片");
+  await app.waitFor("芯片");
   await app.type("label:搜索片名", "流浪地球");
   expect(app.value("label:搜索片名")).toBe("流浪地球");
   await app.press("role:button[清除]");

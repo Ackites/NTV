@@ -13,7 +13,7 @@ export function RefreshIndicator(props: { pull: AnimatedNode; refreshing: boolea
       style={{ height: h, pointerEvents: "none" }}
     >
       <View
-        class="size-10 items-center justify-center rounded-full border border-border bg-card"
+        class="size-10 items-center justify-center rounded-full bg-secondary"
         style={{
           opacity: pull.interpolate({ inputRange: [0, 20], outputRange: [0, 1] }),
           transform: [
@@ -30,7 +30,7 @@ export function RefreshIndicator(props: { pull: AnimatedNode; refreshing: boolea
                 transform: [{ rotate: pull.interpolate({ inputRange: [h * 0.5, h], outputRange: ["0deg", "180deg"] }) }],
               }}
             >
-              <Icon name="chevron-down" tone="primary" />
+              <Icon name="chevron-down" />
             </View>
           }
         >

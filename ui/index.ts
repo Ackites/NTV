@@ -1,16 +1,20 @@
+// The app's own ui layer (a dark design): pages import controls only from here, never using nsh/base's controls directly or writing colors, radii and font sizes themselves.
 export { Button, Chip, IconButton } from "./button";
 export type { ButtonProps, ButtonSize, ButtonVariant, IconButtonVariant } from "./button";
+export { GLASS_CLASS, GLASS_STYLE, GlassGroup } from "./glass";
 export { Icon, ICON_NAMES } from "./icon";
 export type { IconName, IconSize, IconTone } from "./icon";
 export { Skeleton, Spinner } from "./spinner";
 export type { SpinnerSize, SpinnerTone } from "./spinner";
-export { Badge, Card, Empty, ListItem, ListSection, Separator } from "./surface";
-export type { BadgeVariant, ListItemProps } from "./surface";
+export { Badge, Card, Empty, IconTile, ListItem, ListSection, Separator } from "./surface";
+export type { BadgeVariant, ListItemProps, TileColor } from "./surface";
 export { Field, TextField } from "./text-field";
 export type { TextFieldProps } from "./text-field";
-export { TabBar } from "./tab-bar";
+export { TabBar, TabBarSpacer } from "./tab-bar";
 export type { TabBarItem } from "./tab-bar";
-export { PageHeader } from "./page-header";
+export { LargeTitle, SectionHeader } from "./typography";
+export { Page } from "./page";
+export type { PageProps } from "./page";
 export { confirm } from "./dialog";
 export { Pressable } from "./pressable";
 export { SeekBar } from "./seek-bar";

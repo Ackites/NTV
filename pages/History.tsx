@@ -1,9 +1,8 @@
 import { Image, List, View } from "nsh";
-import { NavPage } from "nsh/base";
 import { formatDuration } from "../lib/time";
 import { nav } from "../nav";
 import { allHistory, clearHistory, type HistoryEntry, isFinished, removeHistory } from "../store/history";
-import { Card, confirm, Empty, IconButton, ListItem, PageHeader } from "../ui";
+import { Card, confirm, Empty, IconButton, ListItem, Page } from "../ui";
 
 const progressText = (e: HistoryEntry) =>
   `${e.episodeName} · ${isFinished(e) ? "已看完" : `看到 ${formatDuration(e.position)}`}`;
@@ -15,23 +14,19 @@ export function History() {
   };
   const clearButton = () => (
     <If when={allHistory().length > 0}>
-      <IconButton icon="trash" label="清空播放历史" onPress={clear} />
+      <IconButton icon="trash" variant="glass" label="清空播放历史" onPress={clear} />
     </If>
   );
 
   return (
-    <NavPage
-      title="播放历史"
-      header={<PageHeader title="播放历史" onBack={() => nav.pop()} trailing={clearButton()} />}
-      headerRight={clearButton()}
-    >
-      <View class="flex-1 bg-background">
+    <Page title="播放历史" onBack={() => nav.pop()} actions={clearButton()}>
+      <View class="flex-1">
         <List
           each={allHistory()}
           keyExtractor={(e) => `${e.api}|${e.vodId}`}
           estimatedItemSize={104}
           class="flex-1"
-          contentClass="gap-2 p-4"
+          contentClass="gap-2 p-4 pb-[env(safe-area-inset-bottom)]"
           empty={<Empty icon="history" title="还没有播放记录" description="看过的影片会出现在这里" />}
         >
           {/* 单元格会被复用：在用到的地方读 entry()，不在这里存状态 */}
@@ -60,6 +55,6 @@ export function History() {
           )}
         </List>
       </View>
-    </NavPage>
+    </Page>
   );
 }

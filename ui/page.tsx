@@ -1,0 +1,72 @@
+// The page skeleton: the system title bar is hidden and replaced by a transparent top bar (a frosted glass back button on the left, the title in the middle and frosted glass actions on the right).
+import { type JSX, Text, View } from "nsh";
+import { NavPage } from "nsh/base";
+import { IconButton } from "./button";
+
+export interface PageProps {
+  /** The page title, shown in the middle of the top bar and used as the name in the screen reader and the system's task switcher. */
+  title: string;
+  /** A back button is shown; usually `() => nav.pop()`. */
+  onBack?: () => void;
+  /** The right of the top bar: a frosted glass icon button or a `GlassGroup`. */
+  actions?: JSX.Element;
+  /**
+   * standard: the top bar takes its space and the content starts below it;
+   * overlay: the content fills the page (reaching under the status bar) with the top bar floating over it and showing no title (the detail page's large backdrop);
+   */
+  bar?: "standard" | "overlay" | "none";
+  /** What the Android back key does (see NavPage's popOnBack / onBackPress). */
+  popOnBack?: boolean;
+  onBackPress?: () => void;
+  children: JSX.Element;
+}
+
+export function Page(props: PageProps) {
+  const bar = () => props.bar ?? "standard";
+  return (
+    <NavPage
+      title={props.title}
+      headerVisible={false}
+      popOnBack={props.popOnBack}
+      onBackPress={props.onBackPress}
+    >
+      <View class="flex-1 bg-background">
+        <If
+          when={bar() === "overlay"}
+          else={
+            <View class="flex-1 pt-[env(safe-area-inset-top)]">
+              <If when={bar() === "standard"}>
+                <TopBar title={props.title} onBack={props.onBack} actions={props.actions} />
+              </If>
+              <View class="flex-1">{props.children}</View>
+            </View>
+          }
+        >
+          {props.children}
+          <View class="absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)]" style={{ pointerEvents: "box-none" }}>
+            <TopBar onBack={props.onBack} actions={props.actions} />
+          </View>
+        </If>
+      </View>
+    </NavPage>
+  );
+}
+
+/** The top bar: 56 points tall with the title centered (unaffected by the widths of the buttons either side). */
+function TopBar(props: { title?: string; onBack?: () => void; actions?: JSX.Element }) {
+  return (
+    <View class="h-14 flex-row items-center justify-between px-4" style={{ pointerEvents: "box-none" }}>
+      <If when={props.title}>
+        {(title) => (
+          <View class="absolute inset-x-16 inset-y-0 items-center justify-center" style={{ pointerEvents: "none" }}>
+            <Text class="text-[17px] font-semibold text-foreground line-clamp-1">{title()}</Text>
+          </View>
+        )}
+      </If>
+      <If when={props.onBack} else={<View />}>
+        {(onBack) => <IconButton icon="back" label="返回" variant="glass" onPress={() => onBack()()} />}
+      </If>
+      <View class="flex-row items-center gap-2">{props.actions}</View>
+    </View>
+  );
+}

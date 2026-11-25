@@ -1,8 +1,7 @@
 import { Image, List, View } from "nsh";
-import { NavPage } from "nsh/base";
 import { nav } from "../nav";
 import { allFavorites, clearFavorites, removeFavorite } from "../store/favorites";
-import { Card, confirm, Empty, IconButton, ListItem, PageHeader } from "../ui";
+import { Card, confirm, Empty, IconButton, ListItem, Page } from "../ui";
 
 export function Favorites() {
   const clear = async () => {
@@ -11,23 +10,19 @@ export function Favorites() {
   };
   const clearButton = () => (
     <If when={allFavorites().length > 0}>
-      <IconButton icon="trash" label="清空收藏" onPress={clear} />
+      <IconButton icon="trash" variant="glass" label="清空收藏" onPress={clear} />
     </If>
   );
 
   return (
-    <NavPage
-      title="收藏"
-      header={<PageHeader title="收藏" onBack={() => nav.pop()} trailing={clearButton()} />}
-      headerRight={clearButton()}
-    >
-      <View class="flex-1 bg-background">
+    <Page title="收藏" onBack={() => nav.pop()} actions={clearButton()}>
+      <View class="flex-1">
         <List
           each={allFavorites()}
           keyExtractor={(f) => `${f.api}|${f.vodId}`}
           estimatedItemSize={104}
           class="flex-1"
-          contentClass="gap-2 p-4"
+          contentClass="gap-2 p-4 pb-[env(safe-area-inset-bottom)]"
           empty={<Empty icon="star" title="还没有收藏" description="在影片详情页点星标即可收藏" />}
         >
           {/* 单元格会被复用：在用到的地方读 fav()，不在这里存状态 */}
@@ -56,6 +51,6 @@ export function Favorites() {
           )}
         </List>
       </View>
-    </NavPage>
+    </Page>
   );
 }

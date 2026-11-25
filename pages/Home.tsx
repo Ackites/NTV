@@ -8,7 +8,7 @@ import { errorMessage } from "../lib/error";
 import { pagedList } from "../lib/paged";
 import { nav } from "../nav";
 import { currentSource, sourcesLoaded } from "../store/sources";
-import { Button, Chip, Empty, Icon, REFRESH_INDICATOR_HEIGHT, RefreshIndicator, Spinner } from "../ui";
+import { Button, Chip, Empty, Icon, REFRESH_INDICATOR_HEIGHT, RefreshIndicator, Spinner, TabBarSpacer } from "../ui";
 
 type CategoryChip = { id: string | null; name: string };
 
@@ -116,6 +116,7 @@ export function Home() {
       <If when={feed.items().length > 0 && !feed.hasMore() && !feed.loading()}>
         <Text class="text-sm text-muted-foreground">没有更多了</Text>
       </If>
+      <TabBarSpacer />
     </View>
   );
 

@@ -3,7 +3,7 @@
 import { Canvas, token, View } from "nsh";
 
 export type SpinnerSize = "sm" | "md" | "lg";
-export type SpinnerTone = "primary" | "muted" | "on-primary";
+export type SpinnerTone = "foreground" | "muted" | "on-primary";
 
 /** The diameter and the line width (points). */
 const SIZE: Record<SpinnerSize, { diameter: number; stroke: number }> = {
@@ -13,7 +13,7 @@ const SIZE: Record<SpinnerSize, { diameter: number; stroke: number }> = {
 };
 
 const TONE_TOKEN = {
-  primary: "primary",
+  foreground: "foreground",
   muted: "muted-foreground",
   "on-primary": "primary-foreground",
 } as const;
@@ -35,7 +35,7 @@ export function Spinner(props: { size?: SpinnerSize; tone?: SpinnerTone }) {
         }}
         draw={(cx, { width }) => {
           // The tokens are read in draw, so switching light and dark redraws it by itself
-          const color = token(TONE_TOKEN[props.tone ?? "primary"]);
+          const color = token(TONE_TOKEN[props.tone ?? "foreground"]);
           const stroke = size().stroke;
           const r = (width - stroke) / 2;
           const c = width / 2;
@@ -60,7 +60,7 @@ export function Spinner(props: { size?: SpinnerSize; tone?: SpinnerTone }) {
 export function Skeleton(props: { class?: string; round?: boolean }) {
   return (
     <View
-      class={`animate-pulse bg-muted ${props.round ? "rounded-full" : "rounded-(--radius)"} ${props.class ?? ""}`}
+      class={`animate-pulse bg-card ${props.round ? "rounded-full" : "rounded-(--radius)"} ${props.class ?? ""}`}
     />
   );
 }

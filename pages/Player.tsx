@@ -199,7 +199,7 @@ export function Player(props: {
           >
             <If when={buffering() && !error()}>
               <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
-                <Spinner size="lg" tone="on-primary" />
+                <Spinner size="lg" />
               </View>
             </If>
             <If when={error()}>
@@ -212,7 +212,7 @@ export function Player(props: {
             </If>
             <If when={controls()}>
               <View class="absolute inset-x-0 top-0 flex-row items-center gap-1 px-2 py-1">
-                <IconButton icon="back" label="返回" variant="overlay" size="sm" onPress={back} />
+                <IconButton icon="back" label="返回" variant="glass" size="sm" onPress={back} />
                 <Text class="flex-1 text-sm font-medium text-scrim-foreground line-clamp-1">{label()}</Text>
               </View>
               <If when={!error() && !buffering()}>
@@ -220,7 +220,7 @@ export function Player(props: {
                   <IconButton
                     icon={paused() ? "play" : "pause"}
                     label={paused() ? "播放" : "暂停"}
-                    variant="overlay"
+                    variant="glass"
                     size="lg"
                     onPress={togglePaused}
                   />
@@ -254,7 +254,6 @@ export function Player(props: {
                     icon="forward"
                     label="下一集"
                     variant="ghost"
-                    tone="on-scrim"
                     size="sm"
                     onPress={() => playEpisode(lineIndex(), episodeIndex() + 1)}
                   />
@@ -263,7 +262,6 @@ export function Player(props: {
                   icon={fullscreen() ? "fullscreen-exit" : "fullscreen"}
                   label={fullscreen() ? "退出全屏" : "全屏"}
                   variant="ghost"
-                  tone="on-scrim"
                   size="sm"
                   onPress={() => {
                     fullscreen.update((f) => !f);

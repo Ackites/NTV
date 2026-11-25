@@ -41,10 +41,10 @@ export function TextField(props: TextFieldProps) {
         autoCapitalize={props.autoCapitalize}
         autoCorrect={props.autoCorrect}
         accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
-        class="h-11 rounded-(--radius) border bg-card px-3 text-base text-foreground caret-primary placeholder:text-muted-foreground focus:border-primary"
+        class="h-11 rounded-(--radius) border bg-input px-3 text-[17px] text-foreground caret-highlight placeholder:text-muted-foreground"
         classList={{
           "border-destructive": !!props.invalid,
-          "border-input": !props.invalid,
+          "border-transparent": !props.invalid,
           "pl-10": !!props.icon,
           "pr-11": !!props.clearable,
           "opacity-60": !!props.disabled,
@@ -75,10 +75,10 @@ export function Field(props: {
 }) {
   return (
     <View class={`gap-1.5 ${props.class ?? ""}`}>
-      <Text class="text-sm font-medium text-foreground">{props.label}</Text>
+      <Text class="px-1 text-[13px] text-muted-foreground">{props.label}</Text>
       {props.children}
-      <If when={props.error} else={<If when={props.hint}>{(hint) => <Text class="text-sm text-muted-foreground">{hint()}</Text>}</If>}>
-        {(error) => <Text class="text-sm text-destructive">{error()}</Text>}
+      <If when={props.error} else={<If when={props.hint}>{(hint) => <Text class="px-1 text-[13px] text-muted-foreground">{hint()}</Text>}</If>}>
+        {(error) => <Text class="px-1 text-[13px] text-destructive">{error()}</Text>}
       </If>
     </View>
   );

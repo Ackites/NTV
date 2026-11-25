@@ -1,23 +1,17 @@
-import { View } from "nsh";
-import { NavPage } from "nsh/base";
-import { FavoriteButton, loadVodDetail, VodDetailView } from "../components/VodDetail";
+import { loadVodDetail, FavoriteButton, VodDetailView } from "../components/VodDetail";
 import { nav } from "../nav";
-import { PageHeader } from "../ui";
+import { Page } from "../ui";
 
 export function Detail(props: { api: string; id: string; title: string }) {
   const detail = loadVodDetail(() => ({ api: props.api, id: props.id, title: props.title }));
   const title = () => detail()?.summary.name ?? props.title;
-  const favorite = () => <FavoriteButton api={props.api} id={props.id} vod={detail()} />;
-
   return (
-    <NavPage
+    <Page
       title={title()}
-      header={<PageHeader title={title()} onBack={() => nav.pop()} trailing={favorite()} />}
-      headerRight={favorite()}
+      onBack={() => nav.pop()}
+      actions={<FavoriteButton api={props.api} id={props.id} vod={detail()} />}
     >
-      <View class="flex-1 bg-background">
-        <VodDetailView api={props.api} id={props.id} detail={detail} />
-      </View>
-    </NavPage>
+      <VodDetailView api={props.api} id={props.id} detail={detail} />
+    </Page>
   );
 }
