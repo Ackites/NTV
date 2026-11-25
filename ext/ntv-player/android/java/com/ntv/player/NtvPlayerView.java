@@ -14,6 +14,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import java.util.HashMap;
@@ -166,9 +167,23 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
 
     @Override
     public void onPlayerError(PlaybackException error) {
+        // Only the facts are reported: the error code name, the original message and (when there is one) the HTTP status; the text the user sees is TSX's decision
         String message = error.getMessage() != null ? error.getMessage() : error.getErrorCodeName();
         JSONObject data = put(new JSONObject(), "message", message);
-        emit("error", put(data, "code", error.getErrorCodeName()));
+        put(data, "code", error.getErrorCodeName());
+        int status = httpStatus(error);
+        if (status > 0) put(data, "status", status);
+        emit("error", data);
+    }
+
+    /** Walks the cause chain for an HTTP response code exception (404, 503 and the like) and returns the status code, or 0 without one. */
+    private static int httpStatus(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof HttpDataSource.InvalidResponseCodeException) {
+                return ((HttpDataSource.InvalidResponseCodeException) t).responseCode;
+            }
+        }
+        return 0;
     }
 
     @Override

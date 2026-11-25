@@ -14,7 +14,8 @@ export interface VideoPlayerEvents {
   load: { duration: number; size: { width: number; height: number } };
   progress: { currentTime: number; duration: number };
   buffer: { isBuffering: boolean };
-  error: { message: string; code?: string };
+  /** code: ExoPlayer's error code name (such as ERROR_CODE_IO_BAD_HTTP_STATUS); status: the HTTP status code, when there is one. */
+  error: { message: string; code?: string; status?: number };
   end: Record<string, never>;
 }
 

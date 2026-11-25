@@ -2,6 +2,7 @@ import { batch, cleanup, type NativeComponentRef, platform, Scroll, signal, Text
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import { VideoPlayer } from "../components/VideoPlayer";
+import { describePlaybackError } from "../lib/playback-error";
 import { formatDuration } from "../lib/time";
 import { nav } from "../nav";
 import { recordHistory } from "../store/history";
@@ -171,8 +172,10 @@ export function Player(props: {
             }}
             onBuffer={(e) => buffering.set(e.isBuffering)}
             onError={(e) => {
+              // The raw error code and message only go to the log while the UI shows a Chinese explanation
+              console.warn(`ntv.player 播放错误 code=${e.code ?? ""} status=${e.status ?? ""} message=${e.message}`);
               batch(() => {
-                error.set(e.message || e.code || "播放失败");
+                error.set(describePlaybackError(e));
                 buffering.set(false);
                 controls.set(true);
               });
