@@ -84,6 +84,46 @@ test("聚合搜索：结果按站分组，失败的站单独标出", async () =>
   await app.waitFor("搜索了 2 个资源站，1 个有结果");
 });
 
+test("播放页：切换线路时尽量停在同一集，集数不够时落到最后一集", async () => {
+  const api = "https://a.example/api.php/provide/vod/";
+  const body = {
+    code: 1,
+    msg: "数据列表",
+    page: 1,
+    pagecount: 1,
+    limit: 20,
+    total: 1,
+    class: [{ type_id: 6, type_pid: 0, type_name: "电影" }],
+    list: [
+      {
+        vod_id: 1,
+        vod_name: "双线影片",
+        vod_pic: "",
+        vod_remarks: "HD",
+        type_id: 6,
+        vod_play_from: "线路A$$$线路B",
+        vod_play_url:
+          "第01集$https://a.example/a1.m3u8#第02集$https://a.example/a2.m3u8$$$第01集$https://a.example/b1.m3u8",
+      },
+    ],
+  };
+  const app = await open("./App.tsx", {
+    storage: {
+      "ntv.sources.v1": JSON.stringify({ sources: [{ id: "a", name: "甲站", api }], currentId: "a" }),
+    },
+    network: { [`${api}*`]: { body } },
+  });
+  await app.press("双线影片");
+  await app.press("role:button[立即播放]");
+  await app.waitFor("线路A · 第01集");
+  await app.press("第02集");
+  await app.waitFor("线路A · 第02集");
+  await app.press("线路B");
+  await app.waitFor("线路B · 第01集");
+  await app.press("线路A");
+  await app.waitFor("线路A · 第01集");
+});
+
 test("播放历史：损坏的数据被丢弃", async () => {
   const app = await open("./App.tsx", { storage: { "ntv.history.v1": "{坏数据" } });
   await app.press("role:tab[我的]");

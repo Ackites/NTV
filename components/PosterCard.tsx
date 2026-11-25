@@ -10,7 +10,7 @@ export function PosterCard(props: { vod: VodSummary; onPress: () => void }) {
           {(pic) => <Image src={pic()} class="size-full" style={{ objectFit: "cover" }} />}
         </If>
       </View>
-      <Text class="text-sm font-medium text-foreground line-clamp-1">{props.vod.name}</Text>
+      <Text class="h-10 text-sm leading-5 font-medium text-foreground line-clamp-2">{props.vod.name}</Text>
       <Text class="text-xs text-muted-foreground line-clamp-1">{props.vod.remarks ?? props.vod.year ?? " "}</Text>
     </Pressable>
   );
