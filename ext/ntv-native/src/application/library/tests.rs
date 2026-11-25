@@ -29,6 +29,7 @@ impl Fetcher for Fixtures {
         let file = match path {
             "/subject_collection/movie_top250/items" => Some("collection-movie_top250"),
             "/subject_collection/tv_hot/items" => Some("collection-tv_hot"),
+            "/subject_collection/movie_showing/items" => Some("collection-movie_showing"),
             "/movie/1292052" => Some("movie-1292052"),
             "/movie/1292052/credits" => Some("movie-1292052-credits"),
             "/movie/1292052/photos" => Some("movie-1292052-photos"),
@@ -128,6 +129,14 @@ fn 剧集榜单_未开分没有评分() {
     );
     assert_eq!(first.rating, None);
     assert_eq!(first.subtitle.as_deref(), Some("更新至12集"));
+}
+
+#[test]
+fn 只有_cover_的榜单也有海报() {
+    // The entries of "in theaters" and "Douban popular" have no pic, their posters being in cover.url
+    let page = block_on(list(&douban(), fixtures(), "movie_showing", 1)).unwrap();
+    assert!(!page.items.is_empty());
+    assert!(page.items.iter().all(|m| m.poster.as_deref().is_some_and(|p| p.contains("/m_ratio_poster/public/p"))));
 }
 
 #[test]

@@ -97,7 +97,8 @@ export async function detail(id) {
 /** The entry fields shared by list items, search results and details. */
 function media(s, kind) {
   const rating = s.rating && s.rating.count > 0 && s.rating.value > 0 ? s.rating.value : null;
-  const pic = (s.pic && s.pic.large) || s.cover_url;
+  // The poster: most APIs put it in pic.large, some movie lists (in theaters, Douban popular) only have cover.url and search results have cover_url
+  const pic = (s.pic && s.pic.large) || (s.cover && s.cover.url) || s.cover_url;
   return {
     id: `${kind}/${s.id}`,
     kind,

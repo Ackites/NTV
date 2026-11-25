@@ -43,6 +43,11 @@ export function Page(props: PageProps) {
           }
         >
           {props.children}
+          {/* 状态栏下的渐变遮罩：内容滚到状态栏下面时，状态栏的文字仍然看得清 */}
+          <View
+            class="absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)] pb-3 bg-linear-to-b from-background/80 to-transparent"
+            style={{ pointerEvents: "none" }}
+          />
           <View class="absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)]" style={{ pointerEvents: "box-none" }}>
             <TopBar onBack={props.onBack} actions={props.actions} />
           </View>

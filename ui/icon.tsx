@@ -146,6 +146,28 @@ const GLYPHS = {
     }
     circle(cx, 12, 12, 6);
   },
+  tv: (cx) => {
+    rect(cx, 3, 6, 18, 12, 2.5);
+    line(cx, [8, 21, 16, 21]);
+    line(cx, [9, 2.5, 12, 6, 15, 2.5]);
+  },
+  sparkles: (cx) => {
+    cx.beginPath();
+    cx.moveTo(10, 3);
+    cx.quadraticCurveTo(11, 9, 17, 10);
+    cx.quadraticCurveTo(11, 11, 10, 17);
+    cx.quadraticCurveTo(9, 11, 3, 10);
+    cx.quadraticCurveTo(9, 9, 10, 3);
+    cx.fill();
+    circle(cx, 18, 18, 2, true);
+  },
+  mic: (cx) => {
+    rect(cx, 9, 3, 6, 11, 3);
+    cx.beginPath();
+    cx.arc(12, 11, 6.5, 0, Math.PI);
+    cx.stroke();
+    line(cx, [12, 17.5, 12, 21]);
+  },
   film: (cx) => {
     rect(cx, 3.5, 5, 17, 14, 2.5);
     triangle(cx, [10, 9, 15, 12, 10, 15]);

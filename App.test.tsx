@@ -113,7 +113,10 @@ test("播放页：切换线路时尽量停在同一集，集数不够时落到�
     },
     network: { [`${api}*`]: { body } },
   });
-  await app.press("双线影片");
+  await app.press("role:tab[搜索]");
+  await app.type("label:搜索片名", "双线");
+  await app.press("role:button[搜索]");
+  await app.press("label:双线影片");
   await app.press("role:button[立即播放]");
   await app.waitFor("线路A · 第01集");
   await app.press("第02集");
@@ -131,8 +134,65 @@ test("播放历史：损坏的数据被丢弃", async () => {
   await app.waitFor("还没有播放记录");
 });
 
-test("没有资源站时首页引导添加，表单未填地址不能提交", async () => {
+/** A minimal fake of the Douban API: one media per ranking (The Shawshank Redemption for Top250 and the rest named after the ranking id) plus The Shawshank Redemption's detail.
+ * The credits, the stills and the image requests are left out (they fail) and the pages should still display. */
+const DOUBAN = "https://m.douban.com/rexxar/api/v2";
+const DOUBAN_NETWORK = {
+  [`${DOUBAN}/subject_collection/*`]: (request: { url: string }) => {
+    const listId = request.url.split("/subject_collection/")[1].split("/")[0];
+    const top = listId === "movie_top250";
+    return {
+      body: {
+        total: 1,
+        subject_collection_items: [
+          {
+            id: top ? "1292052" : listId,
+            type: "movie",
+            title: top ? "肖申克的救赎" : `片-${listId}`,
+            card_subtitle: "1994 / 美国 / 剧情",
+            rating: { count: 10, value: 9.7 },
+            pic: { large: "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p1.jpg" },
+          },
+        ],
+      },
+    };
+  },
+  [`${DOUBAN}/movie/1292052`]: {
+    body: {
+      id: "1292052",
+      title: "肖申克的救赎",
+      original_title: "The Shawshank Redemption",
+      year: "1994",
+      intro: "一场谋杀案使银行家安迪蒙冤入狱。",
+      genres: ["剧情", "犯罪"],
+      countries: ["美国"],
+      durations: ["142分钟"],
+      rating: { count: 10, value: 9.7 },
+    },
+  },
+};
+
+test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进入选择播放源", async () => {
+  const app = await open("./App.tsx", { network: DOUBAN_NETWORK });
+  await app.waitFor("豆瓣电影 Top250");
+  await app.waitFor("分类");
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
+  await app.waitFor("1994 · 美国 · 剧情 犯罪 · 142分钟");
+  await app.press("role:button[播放]");
+  await app.waitFor("选择播放源");
+  await app.waitFor("还没有添加资源站");
+});
+
+test("媒体库：分类方块进入榜单页", async () => {
+  const app = await open("./App.tsx", { network: DOUBAN_NETWORK });
+  await app.press("label:国产剧");
+  await app.waitFor("片-tv_domestic");
+});
+
+test("没有资源站时搜索页引导添加，表单未填地址不能提交", async () => {
   const app = await open("./App.tsx");
+  await app.press("role:tab[搜索]");
   await app.waitFor("还没有添加资源站");
   await app.press("role:button[添加资源站]");
   await app.waitFor("label:接口地址");

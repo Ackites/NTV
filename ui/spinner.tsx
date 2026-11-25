@@ -1,6 +1,6 @@
 // The spinner and the skeletons showing a load in progress.
 // The spinner draws an arc on a Canvas and rotates the whole canvas with the built-in spin animation, since an Android border colored per side cannot be drawn as a ring.
-import { Canvas, token, View } from "nsh";
+import { Canvas, token, View, type ViewStyle } from "nsh";
 
 export type SpinnerSize = "sm" | "md" | "lg";
 export type SpinnerTone = "foreground" | "muted" | "on-primary";
@@ -57,10 +57,11 @@ export function Spinner(props: { size?: SpinnerSize; tone?: SpinnerTone }) {
 }
 
 /** A skeleton block holding a place before its content loads, sized and laid out by the caller's `class` (such as `h-4 w-24`). */
-export function Skeleton(props: { class?: string; round?: boolean }) {
+export function Skeleton(props: { class?: string; round?: boolean; style?: ViewStyle }) {
   return (
     <View
       class={`animate-pulse bg-card ${props.round ? "rounded-full" : "rounded-(--radius)"} ${props.class ?? ""}`}
+      style={props.style}
     />
   );
 }

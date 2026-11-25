@@ -5,6 +5,9 @@ import { Detail } from "./pages/Detail";
 import { Favorites } from "./pages/Favorites";
 import { History } from "./pages/History";
 import { Main } from "./pages/Main";
+import { Match } from "./pages/Match";
+import { MediaDetail } from "./pages/MediaDetail";
+import { MediaList } from "./pages/MediaList";
 import { Player } from "./pages/Player";
 import { SourceAdd } from "./pages/SourceAdd";
 import { Sources } from "./pages/Sources";
@@ -28,6 +31,14 @@ function App() {
               return <Favorites />;
             case "gallery":
               return <UiGallery />;
+            case "media-list":
+              return <MediaList ext={route.ext} listId={route.listId} title={route.title} />;
+            case "media":
+              return (
+                <MediaDetail ext={route.ext} id={route.id} title={route.title} poster={route.poster} backdrop={route.backdrop} />
+              );
+            case "match":
+              return <Match title={route.title} year={route.year} />;
             case "detail":
               return <Detail api={route.api} id={route.id} title={route.title} />;
             case "player":

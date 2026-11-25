@@ -45,6 +45,8 @@ impl fmt::Display for ScriptError {
 }
 
 fn fail(what: &str, detail: impl fmt::Display) -> ScriptError {
+    let detail = detail.to_string();
+    let detail = detail.strip_prefix("Error: ").unwrap_or(&detail);
     ScriptError(format!("{what}：{detail}"))
 }
 

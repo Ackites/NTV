@@ -3,11 +3,12 @@ import { nav } from "../nav";
 import { allFavorites } from "../store/favorites";
 import { allHistory } from "../store/history";
 import { allSources } from "../store/sources";
-import { IconTile, ListItem, ListSection, Separator, TabBarSpacer } from "../ui";
+import { IconTile, LargeTitle, ListItem, ListSection, Separator, TabBarSpacer } from "../ui";
 
 export function Mine() {
   return (
     <Scroll class="flex-1">
+      <LargeTitle title="我的" class="pt-2" />
       <View class="gap-6 px-4 pt-2">
         <ListSection title="内容">
           <ListItem

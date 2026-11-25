@@ -1,5 +1,5 @@
 import { signal, View } from "nsh";
-import { LargeTitle, Page, TabBar, type TabBarItem } from "../ui";
+import { Page, TabBar, type TabBarItem } from "../ui";
 import { Home } from "./Home";
 import { Mine } from "./Mine";
 import { Search } from "./Search";
@@ -18,7 +18,6 @@ export function Main() {
   return (
     <Page title={title()} bar="none">
       <View class="flex-1">
-        <LargeTitle title={title()} class="pt-2" />
         <View class="flex-1" classList={{ hidden: tab() !== "home" }}>
           <Home />
         </View>

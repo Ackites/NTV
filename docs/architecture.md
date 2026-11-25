@@ -19,6 +19,7 @@
 ```
 
 - **Rust 无状态**：每次调用都传入资源站接口地址；资源站列表、历史、收藏都存在 TSX 侧（`Storage`，上限 5 MB）。
+- **找片与播放分离**：首页、榜单、影视详情来自元数据扩展（`store/library.ts` → `Library`）；点“播放”才用到苹果 CMS 资源站（`pages/Match.tsx` 按片名在各站搜索）。
 - **页面只用 `ui/`**：颜色、圆角、字号只来自 `theme.json` 的 token；`ui/` 组件只接受 variant、size、状态和插槽，`class` 只调布局。
 - **单一导航栈**（`nav.ts`）：根页面是三个 Tab（`pages/Main.tsx`，未选中的 Tab 只隐藏不卸载）；详情、播放等页面压在上面，底栏随之被盖住，Android 返回键逐层退出。
 
@@ -84,6 +85,24 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 已知局限：广告若与正片同目录且在片头或片尾（不夹在中间），不会被识别，以免误删正片的片头片尾。
 
+## 界面
+
+- **只有深色**：`nsh.json` 的 `appearance: "dark"`；`theme.json` 两套色板相同。纯黑底、`#1C1C1E` 分组卡片、浅灰胶囊主按钮配黑字；强调色（`highlight`）只用在“查看全部”、进度、当前 Tab 这类小处。
+- **文字层级**：页面大标题 34 粗体（`LargeTitle`）、分区标题 22 粗体加橙色“查看全部”（`SectionHeader`）、正文 17、卡片标题 15、说明 13。
+- **毛玻璃**（`ui/glass.tsx`）：`backdropFilter: blur(24px)` 加半透明中性灰；底部导航、返回钮、播放钮都用它。Android 12+ 上由 nsh 用 `RenderEffect` 模糊，更早的系统只剩半透明底。
+- **页面骨架**（`ui/page.tsx` 的 `Page`）：隐藏系统标题栏，自绘透明顶栏（毛玻璃返回钮、居中标题、右侧操作）；`bar="overlay"` 时内容铺到状态栏下（详情页大背景图），状态栏处叠一层渐变遮罩；Tab 根页面用 `bar="none"` 加 `LargeTitle`。
+- **底部导航**悬浮在内容上：可滚动页面末尾放 `TabBarSpacer`。
+- **影视图片**（`ui/artwork.tsx` + `lib/remote-image.ts`）：豆瓣图片不带 Referer 返回 418，而 `Image` 不能带请求头，所以用 `fetch` 带 `@imageReferer` 下载成 blob URL；同时最多下载 6 张（一拥而上会被拒），失败重试一次，LRU 缓存 300 张。
+
+## 媒体库页面
+
+| 页面 | 内容 |
+|---|---|
+| `pages/Home.tsx` | 大标题；第一个“热门”榜单做成横版剧照卡（约屏宽 82%）；“分类”榜单做成彩色渐变方块；其余榜单一排海报 |
+| `pages/MediaList.tsx` | 一个榜单的海报网格（手机 3 列、平板 6 列），分页加载 |
+| `pages/MediaDetail.tsx` | 大背景图渐隐到黑、片名与元信息、播放按钮、简介、演职员、剧照 |
+| `pages/Match.tsx` | 选择播放源：按片名在所有资源站搜索，默认只列出片名（与年份）一致的（`lib/title-match.ts`） |
+
 ## 播放页要点（`pages/Player.tsx`）
 
 - 控制层 3 秒无操作自动隐藏；拖动、暂停、出错时保持显示。
@@ -96,7 +115,8 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 | 决定 | 原因 |
 |---|---|
-| 底栏自绘（`ui/tab-bar.tsx`），不用系统 `TabBar` | Android 系统底栏的图标要 drawable 资源，而图标是 Canvas 画的；自绘手机与平板外观一致 |
+| 底部导航自绘（`ui/tab-bar.tsx`），不用系统 `TabBar` | Android 系统底栏的图标要 drawable 资源，而图标是 Canvas 画的；悬浮毛玻璃胶囊也只能自绘 |
+| 横向滚动行的 `contentClass` 要写 `flex-row` | nsh 的 `Scroll horizontal` 只改变滚动方向，内容容器仍按列排 |
 | 下拉刷新指示器自绘 | nsh 在 Android 上用系统强调色画刷新圈，不跟主题；`pullValue` + `refreshIndicator` 可替换 |
 | 加载圈用 Canvas 画圆弧再整体旋转 | Android 上分边着色的边框画不成圆环 |
 | 两级分类 | 苹果 CMS 按一级分类查询只返回直接挂在它下面的影片（常为 0～1 部） |
