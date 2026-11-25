@@ -16,6 +16,8 @@ export interface TextFieldProps {
   /** Invalid content: a red border (with `Field` showing the error text). */
   invalid?: boolean;
   disabled?: boolean;
+  /** Hides the content (tokens, keys). */
+  masked?: boolean;
   autoFocus?: boolean;
   keyboardType?: InputProps["keyboardType"];
   returnKeyType?: InputProps["returnKeyType"];
@@ -35,6 +37,7 @@ export function TextField(props: TextFieldProps) {
         onSubmit={() => props.onSubmit?.()}
         placeholder={props.placeholder}
         readonly={props.disabled}
+        masked={props.masked}
         autoFocus={props.autoFocus}
         keyboardType={props.keyboardType}
         returnKeyType={props.returnKeyType}

@@ -1,6 +1,8 @@
 import { mount, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { nav } from "./nav";
+import { ExtensionDetail } from "./pages/ExtensionDetail";
+import { Extensions } from "./pages/Extensions";
 import { Favorites } from "./pages/Favorites";
 import { History } from "./pages/History";
 import { Main } from "./pages/Main";
@@ -30,6 +32,10 @@ function App() {
               return <Favorites />;
             case "gallery":
               return <UiGallery />;
+            case "extensions":
+              return <Extensions />;
+            case "extension":
+              return <ExtensionDetail id={route.id} />;
             case "media-list":
               return <MediaList ext={route.ext} listId={route.listId} title={route.title} />;
             case "media":

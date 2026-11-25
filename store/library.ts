@@ -1,4 +1,11 @@
-import { type ExtensionManifest, Library, type MediaDetail, type MediaList, type MediaPage } from "ntv-native";
+import {
+  type EnvSpec,
+  type ExtensionManifest,
+  Library,
+  type MediaDetail,
+  type MediaList,
+  type MediaPage,
+} from "ntv-native";
 import { persisted } from "./persist";
 
 export interface Extension {
@@ -17,8 +24,6 @@ export interface MediaRef {
 const builtins: Extension[] = Library.builtins().map((source) => ({ source, manifest: Library.manifest(source) }));
 
 export const allExtensions = (): Extension[] => builtins;
-
-export const primaryExtension = (): Extension => builtins[0];
 
 export const extensionById = (id: string): Extension | undefined => builtins.find((e) => e.manifest.id === id);
 
@@ -42,6 +47,31 @@ export function setEnv(ext: Extension, name: string, value: string) {
     else delete current[name];
     return { ...all, [ext.manifest.id]: current };
   });
+}
+
+export const missingEnv = (ext: Extension): EnvSpec[] => ext.manifest.env.filter((spec) => !envOf(ext)[spec.name]);
+
+const settings = persisted<{ primary: string | null }>("ntv.library.v1", { primary: null }, (raw) => {
+  const primary = (raw as { primary?: unknown } | null)?.primary;
+  return typeof primary === "string" || primary === null ? { primary } : null;
+});
+
+export function primaryExtension(): Extension {
+  const chosen = settings.get().primary;
+  const ext = chosen ? extensionById(chosen) : undefined;
+  return ext && missingEnv(ext).length === 0 ? ext : builtins[0];
+}
+
+export const isPrimary = (ext: Extension) => primaryExtension().manifest.id === ext.manifest.id;
+
+export function setPrimaryExtension(ext: Extension) {
+  settings.set({ primary: ext.manifest.id });
+}
+
+/** The identity of the home source and its settings, which recreates the home page and search when it changes (a new source or a changed token both need a reload). */
+export function primaryKey(): string {
+  const ext = primaryExtension();
+  return `${ext.manifest.id}|${JSON.stringify(envOf(ext))}`;
 }
 
 export const fetchLists = (ext: Extension): Promise<MediaList[]> => Library.lists(ext.source, envOf(ext));

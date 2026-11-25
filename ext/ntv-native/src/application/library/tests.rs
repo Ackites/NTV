@@ -136,7 +136,11 @@ fn 只有_cover_的榜单也有海报() {
     // The entries of "in theaters" and "Douban popular" have no pic, their posters being in cover.url
     let page = block_on(list(&douban(), fixtures(), "movie_showing", 1)).unwrap();
     assert!(!page.items.is_empty());
-    assert!(page.items.iter().all(|m| m.poster.as_deref().is_some_and(|p| p.contains("/m_ratio_poster/public/p"))));
+    assert!(page.items.iter().all(|m| {
+        m.poster
+            .as_deref()
+            .is_some_and(|p| p.contains("/m_ratio_poster/public/p"))
+    }));
 }
 
 #[test]

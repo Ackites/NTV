@@ -10,7 +10,10 @@ use crate::{
     infrastructure::script::{self, Fetcher, ScriptError},
 };
 
-pub const BUILTINS: &[&str] = &[include_str!("../../extensions/douban.js")];
+pub const BUILTINS: &[&str] = &[
+    include_str!("../../extensions/douban.js"),
+    include_str!("../../extensions/tmdb.js"),
+];
 
 pub struct ExtensionInput<'a> {
     pub source: &'a str,
@@ -157,3 +160,5 @@ fn parse<T: DeserializeOwned>(value: Value, export: &str) -> Result<T, LibraryEr
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tmdb_tests;

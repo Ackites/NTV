@@ -1,6 +1,6 @@
 # 元数据扩展
 
-媒体库（榜单、影视资料、搜索）的数据来自**元数据扩展**：一个 JavaScript ES 模块文件，在 Rust 里的 Boa 沙箱中执行。内置扩展在 `ext/ntv-native/extensions/`（目前是豆瓣），以后可以按地址订阅更多扩展，不用改应用。
+媒体库（榜单、影视资料、搜索）的数据来自**元数据扩展**：一个 JavaScript ES 模块文件，在 Rust 里的 Boa 沙箱中执行。内置扩展在 `ext/ntv-native/extensions/`：豆瓣（默认，不用配置）与 TMDB（需要填写读访问令牌）。用户在「我的 → 资料来源」中选择首页用哪个，扩展的配置项也在那里填写；以后可以按地址订阅更多扩展，不用改应用。
 
 播放源（苹果 CMS 资源站）不走扩展。
 
@@ -54,7 +54,7 @@ export async function search(keyword, page) { … }
 | `id` | 扩展内唯一，原样交回 `detail`；可以带类型前缀（豆瓣用 `movie/1292052`） |
 | `kind` | `"movie"` 或 `"tv"`（剧集、综艺、动画都算 tv） |
 | `title` | 片名 |
-| `originalTitle`、`year`、`rating`（0～10）、`poster`（竖图）、`backdrop`（横图）、`subtitle`（卡片副标题）、`overview`（简介） | 可选 |
+| `originalTitle`、`year`、`rating`（0～10）、`poster`（竖图）、`backdrop`（横图）、`logo`（透明底的片名 Logo，详情页有它时代替大字片名）、`subtitle`（卡片副标题）、`overview`（简介） | 可选 |
 
 `MediaDetail` 是 `Media` 的字段再加：`genres`、`countries`（字符串数组）、`runtime`、`episodeCount`、`directors`、`cast`（`[{ name, role?, avatar? }]`）、`backdrops`（横版剧照）。
 
@@ -72,6 +72,8 @@ const text = await http.get(url, { Referer: "…", "User-Agent": "…" });
 - 只能访问 `@hosts` 里的域名，只允许 http / https；
 - 超时 15 秒；非 2xx 状态、网络错误都会抛出 `Error`，`message` 是中文原因（如「服务器返回 HTTP 404」），可以 `try/catch`；
 - 没给 `User-Agent` 时用应用默认 UA。
+
+片名要拿去资源站匹配播放源，应尽量给中文：TMDB 扩展在简体译名缺失时，从新加坡、台湾、香港的中文译名里补。
 
 另有全局只读对象 `env`：用户填写的配置项，如 `env.TMDB_TOKEN`。只含清单 `@env` 声明过且用户填了的项，没填时是 `undefined`，脚本应给出中文提示或降级。
 

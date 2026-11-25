@@ -2,6 +2,7 @@ import { Scroll, View } from "nsh";
 import { nav } from "../nav";
 import { allFavorites } from "../store/favorites";
 import { allHistory } from "../store/history";
+import { primaryExtension } from "../store/library";
 import { allSources } from "../store/sources";
 import { IconTile, LargeTitle, ListItem, ListSection, Separator, TabBarSpacer } from "../ui";
 
@@ -23,6 +24,13 @@ export function Mine() {
             subtitle={allFavorites().length > 0 ? `${allFavorites().length} 部` : "暂无"}
             leading={<IconTile icon="star" color="orange" />}
             onPress={() => nav.push({ name: "favorites" })}
+          />
+          <Separator inset />
+          <ListItem
+            title="资料来源"
+            subtitle={primaryExtension().manifest.name}
+            leading={<IconTile icon="film" color="indigo" />}
+            onPress={() => nav.push({ name: "extensions" })}
           />
           <Separator inset />
           <ListItem

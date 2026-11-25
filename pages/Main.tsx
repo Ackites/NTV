@@ -1,4 +1,5 @@
 import { signal, View } from "nsh";
+import { primaryKey } from "../store/library";
 import { Page, TabBar, type TabBarItem } from "../ui";
 import { Home } from "./Home";
 import { Mine } from "./Mine";
@@ -19,10 +20,15 @@ export function Main() {
     <Page title={title()} bar="none">
       <View class="flex-1">
         <View class="flex-1" classList={{ hidden: tab() !== "home" }}>
-          <Home />
+          {/* 换了首页来源（或改了它的配置项）时整页重建，重新加载 */}
+          <Each of={[primaryKey()]} key={(k) => k}>
+            {() => <Home />}
+          </Each>
         </View>
         <View class="flex-1" classList={{ hidden: tab() !== "search" }}>
-          <Search />
+          <Each of={[primaryKey()]} key={(k) => k}>
+            {() => <Search />}
+          </Each>
         </View>
         <View class="flex-1" classList={{ hidden: tab() !== "mine" }}>
           <Mine />

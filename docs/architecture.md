@@ -101,6 +101,7 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 | `pages/Home.tsx` | 大标题；第一个“热门”榜单做成横版剧照卡（约屏宽 82%）；“分类”榜单做成彩色渐变方块；其余榜单一排海报 |
 | `pages/MediaList.tsx` | 一个榜单的海报网格（手机 3 列、平板 6 列），分页加载 |
 | `pages/MediaDetail.tsx` | 大背景图渐隐到黑、片名与元信息、播放区（`components/PlaybackSection.tsx`）、简介、演职员、剧照；右上角星标收藏 |
+| `pages/Extensions.tsx`、`pages/ExtensionDetail.tsx` | 资料来源：扩展列表（使用中、需要配置），扩展页填写配置项（隐藏输入，只存本机 `ntv.extension-env.v1`）、保存并测试连接、设为首页来源（`ntv.library.v1`）。配置项没填全的扩展不会被用作首页来源；换来源或改配置项时首页与搜索整页重建 |
 | `pages/Search.tsx` | 在豆瓣（首页用的扩展）中搜索，海报网格（`components/MediaGrid.tsx`，与榜单页共用） |
 | `pages/History.tsx`、`pages/Favorites.tsx` | 按影视记录的播放历史与收藏（`store/history.ts` 的 `ntv.history.v2`、`store/favorites.ts` 的 `ntv.favorites.v2`，条目是 `store/snapshot.ts` 的影视快照）；旧的按资源站影片记录的 v1 数据不再读取 |
 | `pages/Match.tsx` | 手动选择播放源：按片名在所有资源站搜索，默认只列出片名（与年份）一致的（`lib/title-match.ts`）；点选后记住并返回详情 |

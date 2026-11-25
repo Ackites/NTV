@@ -54,7 +54,16 @@ export function MediaDetail(props: MediaRef) {
         <Artwork src={backdrop()} referer={referer} ratio={isTablet ? 16 / 9 : 4 / 5} class="w-full">
           <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={{ pointerEvents: "none" }} />
           <View class="absolute inset-x-0 bottom-0 items-center gap-1.5 px-6 pb-3">
-            <Text class="text-[32px] leading-[38px] font-bold text-foreground text-center line-clamp-2">{title()}</Text>
+            <If
+              when={media()?.logo}
+              else={<Text class="text-[32px] leading-[38px] font-bold text-foreground text-center line-clamp-2">{title()}</Text>}
+            >
+              {(logo) => (
+                <View accessibilityLabel={title()} class="h-24 w-4/5 items-center">
+                  <Artwork src={logo()} referer={referer} fit="contain" class="size-full" />
+                </View>
+              )}
+            </If>
             <If when={detail()}>{(d) => <Text class="text-[15px] text-muted-foreground text-center line-clamp-2">{metaLine(d())}</Text>}</If>
             <If when={media()?.rating}>
               {(rating) => (

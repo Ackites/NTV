@@ -233,6 +233,37 @@ test("搜索：在豆瓣中搜索，点结果进详情", async () => {
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
 });
 
+test("资料来源：填写 TMDB 令牌、测试连接后设为首页来源", async () => {
+  const app = await open("./App.tsx", {
+    network: {
+      ...DOUBAN_NETWORK,
+      // Every TMDB endpoint returns the same page: one film
+      "https://api.themoviedb.org/3/*": {
+        body: {
+          page: 1,
+          total_pages: 1,
+          results: [{ id: 278, media_type: "movie", title: "TMDB 的片", release_date: "1994-09-23", vote_average: 8.7, vote_count: 100 }],
+        },
+      },
+    },
+  });
+  await app.press("role:tab[我的]");
+  await app.press("资料来源");
+  await app.waitFor("需要配置");
+  await app.press("TMDB");
+  expect(app.enabled("role:button[设为首页来源]")).toBe(false);
+  await app.type("label:API 读访问令牌", "test-token");
+  await app.press("role:button[保存并测试连接]");
+  await app.waitFor("连接成功");
+  await app.press("role:button[设为首页来源]");
+  await app.waitFor("首页正在使用这个来源");
+  await app.back();
+  await app.back();
+  await app.press("role:tab[首页]");
+  await app.waitFor("今日热门");
+  await app.waitFor("TMDB 的片");
+});
+
 test("媒体库：分类方块进入榜单页", async () => {
   const app = await open("./App.tsx", { network: DOUBAN_NETWORK });
   await app.press("label:国产剧");

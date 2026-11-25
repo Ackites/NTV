@@ -17,7 +17,7 @@ const LOOKS: Record<string, TileLook> = {
   tv_animation: { gradient: "bg-linear-to-br from-tile-green to-tile-teal", icon: "sparkles" },
   show_hot: { gradient: "bg-linear-to-br from-tile-purple to-tile-indigo", icon: "mic" },
 };
-const FALLBACK_LOOKS: TileLook[] = Object.values(LOOKS);
+const FALLBACK_LOOKS: TileLook[] = Object.values(LOOKS).map((look) => ({ ...look, icon: "film" }));
 
 export function Home() {
   const ext = primaryExtension();
@@ -37,7 +37,10 @@ export function Home() {
         </If>
         <If when={!lists.error()} else={
           <Empty icon="alert" title="加载失败" description={errorMessage(lists.error())}>
-            <Button label="重试" icon="refresh" variant="secondary" onPress={() => lists.refetch()} />
+            <View class="flex-row gap-2">
+              <Button label="重试" icon="refresh" variant="secondary" onPress={() => lists.refetch()} />
+              <Button label="资料来源" variant="ghost" onPress={() => nav.push({ name: "extensions" })} />
+            </View>
           </Empty>
         }>
           <If when={lists()} else={<View class="items-center p-8"><Spinner /></View>}>

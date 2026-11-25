@@ -28,6 +28,9 @@ pub struct Media {
     /// The landscape backdrop URL.
     #[serde(default)]
     pub backdrop: Option<String>,
+    /// The title logo (an image with a transparent background); the detail page shows it instead of a     /// large title when present.
+    #[serde(default)]
+    pub logo: Option<String>,
     /// The card subtitle, such as "更新至12集" or "2026 / 中国大陆 / 古装".
     #[serde(default)]
     pub subtitle: Option<String>,
@@ -52,6 +55,7 @@ impl Media {
             &mut self.year,
             &mut self.poster,
             &mut self.backdrop,
+            &mut self.logo,
             &mut self.subtitle,
             &mut self.overview,
         ] {
