@@ -87,8 +87,8 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 ## 界面
 
-- **只有深色**：`nsh.json` 的 `appearance: "dark"`；`theme.json` 两套色板相同。纯黑底、`#1C1C1E` 分组卡片、浅灰胶囊主按钮配黑字；强调色（`highlight`）只用在“查看全部”、进度、当前 Tab 这类小处。
-- **文字层级**：页面大标题 34 粗体（`LargeTitle`）、分区标题 22 粗体加橙色“查看全部”（`SectionHeader`）、正文 17、卡片标题 15、说明 13。
+- **只有深色**：`nsh.json` 的 `appearance: "dark"`；`theme.json` 两套色板相同。纯黑底、`#1C1C1E` 分组卡片、浅灰胶囊主按钮配黑字；柔和蓝 `#4C8DFF`（`highlight`）是唯一强调色（橙色与黑灰底不协调，换成蓝），只用在“查看全部”、进度、当前 Tab 这类小处。
+- **文字层级**：页面大标题 34 粗体（`LargeTitle`）、分区标题 22 粗体加强调色“查看全部”（`SectionHeader`）、正文 17、卡片标题 15、说明 13。
 - **毛玻璃**（`ui/glass.tsx`）：`backdropFilter: blur(24px)` 加半透明中性灰；底部导航、返回钮、播放钮都用它。Android 12+ 上由 nsh 用 `RenderEffect` 模糊，更早的系统只剩半透明底。
 - **页面骨架**（`ui/page.tsx` 的 `Page`）：隐藏系统标题栏，自绘透明顶栏（毛玻璃返回钮、居中标题、右侧操作）；`bar="overlay"` 时内容铺到状态栏下（详情页大背景图），状态栏处叠一层渐变遮罩；Tab 根页面用 `bar="none"` 加 `LargeTitle`。
 - **底部导航**悬浮在内容上：可滚动页面末尾放 `TabBarSpacer`。
