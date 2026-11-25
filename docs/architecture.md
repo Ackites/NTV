@@ -1,0 +1,80 @@
+# 架构
+
+## 分层
+
+```
+┌──────────── TSX（QuickJS）────────────┐
+│ pages/      页面与交互               │
+│ components/ 懂业务数据的组件         │
+│ ui/         设计系统（只认 token）   │
+│ store/      持久化状态               │
+│ lib/        纯逻辑                   │
+└──────┬──────────────────────┬────────┘
+       │ Catalog（async 方法） │ nativeComponent("ntv.player")
+┌──────▼────────┐      ┌──────▼──────────────────────┐
+│ ntv-native    │      │ ntv-player                  │
+│ Rust，无状态  │      │ Rust（JNI）+ Java 胶水      │
+│ 请求与解析    │      │ NtvPlayerView → ExoPlayer   │
+└───────────────┘      └─────────────────────────────┘
+```
+
+- **Rust 无状态**：每次调用都传入资源站接口地址；资源站列表、历史、收藏都存在 TSX 侧（`Storage`，上限 5 MB）。
+- **页面只用 `ui/`**：颜色、圆角、字号只来自 `theme.json` 的 token；`ui/` 组件只接受 variant、size、状态和插槽，`class` 只调布局。
+- **单一导航栈**（`nav.ts`）：根页面是三个 Tab（`pages/Main.tsx`，未选中的 Tab 只隐藏不卸载）；详情、播放等页面压在上面，底栏随之被盖住，Android 返回键逐层退出。
+
+## ntv-native（`ext/ntv-native`，领域驱动分层）
+
+| 层 | 内容 |
+|---|---|
+| `domain/` | `Category`、`VodSummary`、`VodDetail`、`PlayLine`、`Episode`、分页结果；直接导出给 TSX（camelCase，可选字段为 `?: T \| null`） |
+| `infrastructure/maccms/` | 接口地址规范化（去查询串与 `/at/格式/`，保留 `/from/线路/`）；按响应内容识别 JSON / XML（含海洋 CMS 的 xmlsea）；数字/字符串两种字段写法；一级/两级分类；播放串解析 |
+| `infrastructure/http.rs` | 基于 nsh `fetch`，统一 UA 与 15 秒超时 |
+| `application/catalog.rs` | 导出模块 `Catalog`：`normalizeApi`、`categories`、`videos`、`search`、`detail` |
+
+播放串：线路间 `$$$`、集间 `#`、集内取**最后一个含 `://` 的段**为地址（兼容 `集名$地址$线路名` 与集名含 `$`）。`/share/`、`/play/`、`.html` 等网页播放页线路标为不可直接播放并排在后面。
+
+`tests/fixtures/` 是 18 份真实资源站响应样本（量子、非凡、暴风、红牛、看看、光速等）。
+
+## ntv-player（`ext/ntv-player`）
+
+Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java 视图 `com.ntv.player.NtvPlayerView` 并把属性、命令转成 JNI 调用；Java 发来的事件（JSON）原样交给 NSH。所有调用都在 Android UI 线程。
+
+| 属性 | 类型 | 说明 |
+|---|---|---|
+| `src` | string | 播放地址（m3u8 / mp4 等），空串停止 |
+| `headers` | object | 请求头（Referer、User-Agent），作用于播放列表与全部分片 |
+| `paused` | boolean | 默认 `false` |
+
+命令：`seek(seconds)`。事件：
+
+| 事件 | 数据 |
+|---|---|
+| `loadStart` | — |
+| `load` | `{ duration, size: { width, height } }` |
+| `progress` | `{ currentTime, duration }` |
+| `buffer` | `{ isBuffering }` |
+| `error` | `{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码（沿 cause 链找 `InvalidResponseCodeException`） |
+| `end` | — |
+
+**错误文案在 TSX**：`lib/playback-error.ts` 把 `code` / `status` 转成中文（常见码逐个对应，其余按前缀归类，未知为「未知错误」；404/410 资源失效、401/403 无权限、5xx 服务器出错）。原始信息只写日志（`ntv.player 播放错误 code=… status=… message=…`）。
+
+## 播放页要点（`pages/Player.tsx`）
+
+- 控制层 3 秒无操作自动隐藏；拖动、暂停、出错时保持显示。
+- 手机上非全屏锁竖屏、全屏锁横屏（模拟器/关了自动旋转时只解锁会停在横屏）；平板不限制方向。
+- 续播与重试都用「本集加载完成后跳转一次」（`pendingSeek`）；本集加载前不记录历史，免得把续播位置覆盖成 0。
+- 剩余不到 15 秒视为看完，续播从下一集开头开始。
+- 换线路时尽量停在同一集，集数不够时落到最后一集。
+
+## 关键决定
+
+| 决定 | 原因 |
+|---|---|
+| 底栏自绘（`ui/tab-bar.tsx`），不用系统 `TabBar` | Android 系统底栏的图标要 drawable 资源，而图标是 Canvas 画的；自绘手机与平板外观一致 |
+| 下拉刷新指示器自绘 | nsh 在 Android 上用系统强调色画刷新圈，不跟主题；`pullValue` + `refreshIndicator` 可替换 |
+| 加载圈用 Canvas 画圆弧再整体旋转 | Android 上分边着色的边框画不成圆环 |
+| 两级分类 | 苹果 CMS 按一级分类查询只返回直接挂在它下面的影片（常为 0～1 部） |
+| 聚合搜索按站分组、不按片名合并 | 同名不同片、译名不同时合并容易出错 |
+| 平板两栏不用 `SplitView` | `SplitView` 要求每栏独立导航栈，与单一导航栈冲突；改为首页/搜索内左右两栏，播放仍压全屏页 |
+| 平板判断用 `platform.idiom`（最短边 ≥ 600dp） | 手机横屏宽度也有 640dp，不能用 `horizontalSizeClass` |
+| 海报标题固定两行高 | 赛事类片名公共前缀长；固定高度让一行卡片底部对齐 |
