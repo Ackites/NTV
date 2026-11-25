@@ -12,6 +12,11 @@ use crate::{
 
 pub const BUILTINS: &[&str] = &[include_str!("../../extensions/douban.js")];
 
+pub struct ExtensionInput<'a> {
+    pub source: &'a str,
+    pub env: &'a Value,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LibraryError {
     /// The manifest is invalid.
@@ -42,8 +47,11 @@ impl From<ScriptError> for LibraryError {
     }
 }
 
-pub async fn lists(source: &str, fetcher: Rc<dyn Fetcher>) -> Result<Vec<MediaList>, LibraryError> {
-    let value = call(source, fetcher, "lists", &[]).await?;
+pub async fn lists(
+    ext: &ExtensionInput<'_>,
+    fetcher: Rc<dyn Fetcher>,
+) -> Result<Vec<MediaList>, LibraryError> {
+    let value = call(ext, fetcher, "lists", &[]).await?;
     let lists = array(value, "lists")?
         .into_iter()
         .filter_map(|v| serde_json::from_value::<MediaList>(v).ok())
@@ -54,23 +62,17 @@ pub async fn lists(source: &str, fetcher: Rc<dyn Fetcher>) -> Result<Vec<MediaLi
 
 /// Page `page` (starting at 1) of the list `list_id`.
 pub async fn list(
-    source: &str,
+    ext: &ExtensionInput<'_>,
     fetcher: Rc<dyn Fetcher>,
     list_id: &str,
     page: u32,
 ) -> Result<MediaPage, LibraryError> {
-    let value = call(
-        source,
-        fetcher,
-        "list",
-        &[json!(list_id), json!(page.max(1))],
-    )
-    .await?;
+    let value = call(ext, fetcher, "list", &[json!(list_id), json!(page.max(1))]).await?;
     page_of(value, "list")
 }
 
 pub async fn search(
-    source: &str,
+    ext: &ExtensionInput<'_>,
     fetcher: Rc<dyn Fetcher>,
     keyword: &str,
     page: u32,
@@ -80,7 +82,7 @@ pub async fn search(
         return Ok(MediaPage::default());
     }
     let value = call(
-        source,
+        ext,
         fetcher,
         "search",
         &[json!(keyword), json!(page.max(1))],
@@ -90,11 +92,11 @@ pub async fn search(
 }
 
 pub async fn detail(
-    source: &str,
+    ext: &ExtensionInput<'_>,
     fetcher: Rc<dyn Fetcher>,
     id: &str,
 ) -> Result<Option<MediaDetail>, LibraryError> {
-    match call(source, fetcher, "detail", &[json!(id)]).await? {
+    match call(ext, fetcher, "detail", &[json!(id)]).await? {
         Value::Null => Ok(None),
         value => {
             let detail: MediaDetail = parse(value, "detail")?;
@@ -107,13 +109,21 @@ pub async fn detail(
 }
 
 async fn call(
-    source: &str,
+    ext: &ExtensionInput<'_>,
     fetcher: Rc<dyn Fetcher>,
     export: &str,
     args: &[Value],
 ) -> Result<Value, LibraryError> {
-    let manifest = ExtensionManifest::parse(source)?;
-    Ok(script::call(source, &manifest.hosts, fetcher, export, args).await?)
+    let manifest = ExtensionManifest::parse(ext.source)?;
+    let env: Vec<(String, String)> = manifest
+        .env
+        .iter()
+        .filter_map(|spec| {
+            let value = ext.env.get(&spec.name)?.as_str()?.trim();
+            (!value.is_empty()).then(|| (spec.name.clone(), value.to_owned()))
+        })
+        .collect();
+    Ok(script::call(ext.source, &manifest.hosts, &env, fetcher, export, args).await?)
 }
 
 /// `{ items: Media[], hasMore }` → a page; invalid entries are dropped.

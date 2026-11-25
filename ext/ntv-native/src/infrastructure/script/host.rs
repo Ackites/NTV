@@ -1,4 +1,3 @@
-//!
 
 use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
 
@@ -24,8 +23,21 @@ struct Host {
 pub(super) fn install(
     context: &mut Context,
     allowed_hosts: &[String],
+    env: &[(String, String)],
     fetcher: Rc<dyn Fetcher>,
 ) -> JsResult<()> {
+    let mut config = ObjectInitializer::new(context);
+    for (name, value) in env {
+        config.property(
+            JsString::from(name.as_str()),
+            JsString::from(value.as_str()),
+            Attribute::READONLY | Attribute::ENUMERABLE,
+        );
+    }
+    let config = config.build();
+    config.set_integrity_level(boa_engine::object::IntegrityLevel::Frozen, context)?;
+    context.register_global_property(js_string!("env"), config, Attribute::READONLY)?;
+
     context.insert_data(Host {
         allowed_hosts: allowed_hosts.into(),
         fetcher,

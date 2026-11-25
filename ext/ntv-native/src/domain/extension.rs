@@ -30,6 +30,13 @@ pub struct ExtensionManifest {
     pub hosts: Vec<String>,
     /// The Referer sent when loading images.
     pub image_referer: Option<String>,
+    pub env: Vec<EnvSpec>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct EnvSpec {
+    pub name: String,
+    pub label: String,
 }
 
 /// Why a manifest is invalid.
@@ -87,6 +94,9 @@ impl ExtensionManifest {
                 "imageReferer" => {
                     manifest.image_referer = Some(value.to_owned()).filter(|s| !s.is_empty())
                 }
+                "env" => manifest.env.push(
+                    env_spec(value).ok_or_else(|| err("@env 名称应由大写字母、数字、_ 组成"))?,
+                ),
                 _ => {}
             }
         }
@@ -116,6 +126,19 @@ impl ExtensionManifest {
     }
 }
 
+fn env_spec(value: &str) -> Option<EnvSpec> {
+    let (name, label) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+    let valid = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    let label = label.trim();
+    valid.then(|| EnvSpec {
+        name: name.to_owned(),
+        label: if label.is_empty() { name } else { label }.to_owned(),
+    })
+}
+
 /// The text of a `// text` line.
 fn comment(line: &str) -> Option<&str> {
     line.strip_prefix("//").map(str::trim)
@@ -130,7 +153,7 @@ mod tests {
     #[test]
     fn 读出清单() {
         let src = format!(
-            "{HEAD}// @description  说明\n// @hosts m.douban.com\n// @hosts  API.example.com x.org\n// @imageReferer https://m.douban.com/\n// @future 忽略\n// ==/NTVExtension==\nexport function lists() {{}}"
+            "{HEAD}// @description  说明\n// @hosts m.douban.com\n// @hosts  API.example.com x.org\n// @imageReferer https://m.douban.com/\n// @env TMDB_TOKEN TMDB 读访问令牌\n// @env KEY\n// @future 忽略\n// ==/NTVExtension==\nexport function lists() {{}}"
         );
         let m = ExtensionManifest::parse(&src).unwrap();
         assert_eq!(
@@ -140,6 +163,12 @@ mod tests {
         assert_eq!(m.description.as_deref(), Some("说明"));
         assert_eq!(m.hosts, ["m.douban.com", "api.example.com", "x.org"]);
         assert_eq!(m.image_referer.as_deref(), Some("https://m.douban.com/"));
+        let env: Vec<_> = m
+            .env
+            .iter()
+            .map(|e| (e.name.as_str(), e.label.as_str()))
+            .collect();
+        assert_eq!(env, [("TMDB_TOKEN", "TMDB 读访问令牌"), ("KEY", "KEY")]);
     }
 
     #[test]
@@ -175,6 +204,14 @@ mod tests {
             (
                 "// ==NTVExtension==\n// @id d\n// @name n\nconst a = 1;\n// ==/NTVExtension==",
                 "注释行",
+            ),
+            (
+                "// ==NTVExtension==\n// @id d\n// @name n\n// @version 1\n// @env token 小写\n// ==/NTVExtension==",
+                "@env",
+            ),
+            (
+                "// ==NTVExtension==\n// @id d\n// @name n\n// @version 1\n// @env\n// ==/NTVExtension==",
+                "@env",
             ),
         ];
         for (src, expected) in cases {

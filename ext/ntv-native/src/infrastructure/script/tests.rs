@@ -42,6 +42,12 @@ export async function failing() {
   try { await http.get(BASE + "/fail"); } catch (e) { return "捕获：" + e.message; }
 }
 export function spin() { while (true) {} }
+// A module is in strict mode: writing a read-only property throws a TypeError
+export function config() {
+  let written = true;
+  try { env.TOKEN = "改"; } catch (e) { written = !(e instanceof TypeError); }
+  return [env.TOKEN, written, env.OTHER ?? null, Object.keys(env)];
+}
 export function boom() { throw new Error("坏了"); }
 export async function rejected() { throw new Error("异步坏了"); }
 "#;
@@ -49,7 +55,15 @@ export async function rejected() { throw new Error("异步坏了"); }
 fn run(export: &str, args: &[Value]) -> (Result<Value, String>, Rc<Fake>) {
     let fake = Rc::new(Fake::default());
     let hosts = ["douban.com".to_owned()];
-    let result = block_on(call(SCRIPT, &hosts, fake.clone(), export, args)).map_err(|e| e.0);
+    let result = block_on(call(
+        SCRIPT,
+        &hosts,
+        &[("TOKEN".to_owned(), "abc".to_owned())],
+        fake.clone(),
+        export,
+        args,
+    ))
+    .map_err(|e| e.0);
     (result, fake)
 }
 
@@ -109,7 +123,7 @@ fn 缺少导出与语法错误() {
     let (result, _) = run("missing", &[]);
     assert_eq!(result.unwrap_err(), "扩展没有导出函数 missing");
     let fake: Rc<dyn Fetcher> = Rc::new(Fake::default());
-    let result = block_on(call("export function (", &[], fake, "x", &[]));
+    let result = block_on(call("export function (", &[], &[], fake, "x", &[]));
     assert!(result.unwrap_err().0.starts_with("扩展脚本有语法错误"));
 }
 
@@ -124,4 +138,10 @@ fn 域名白名单() {
     assert!(!is_allowed("https://user@evil.com/douban.com", &hosts));
     assert!(!is_allowed("file:///etc/passwd", &hosts));
     assert!(!is_allowed("https://x.com/", &[]));
+}
+
+#[test]
+fn 配置项只读() {
+    let (result, _) = run("config", &[]);
+    assert_eq!(result.unwrap(), json!(["abc", false, null, ["TOKEN"]]));
 }

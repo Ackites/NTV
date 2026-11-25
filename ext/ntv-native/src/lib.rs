@@ -7,11 +7,15 @@ mod infrastructure;
 use nsh_core::prelude::*;
 
 pub use domain::{
-    Category, Episode, ExtensionManifest, Media, MediaDetail, MediaList, MediaPage, Person,
-    PlayLine, VodDetail, VodPage, VodSummary,
+    Category, EnvSpec, Episode, ExtensionManifest, Media, MediaDetail, MediaList, MediaPage,
+    Person, PlayLine, VodDetail, VodPage, VodSummary,
 };
 
-use application::{catalog, library};
+use application::{
+    catalog,
+    library::{self, ExtensionInput},
+};
+use nsh_core::JsonValue;
 
 #[native_module("ntv-native")]
 fn native(registry: &mut Registry) {
@@ -67,28 +71,58 @@ impl Library {
         ExtensionManifest::parse(&source).map_err(|e| e.to_string())
     }
 
-    pub async fn lists(source: String) -> Result<Vec<MediaList>, String> {
-        library::lists(&source, fetcher())
+    pub async fn lists(source: String, env: JsonValue) -> Result<Vec<MediaList>, String> {
+        let ext = ExtensionInput {
+            source: &source,
+            env: &env,
+        };
+        library::lists(&ext, fetcher())
             .await
             .map_err(|e| e.to_string())
     }
 
     /// Page `page` of a ranking (starting at 1).
-    pub async fn list(source: String, list_id: String, page: u32) -> Result<MediaPage, String> {
-        library::list(&source, fetcher(), &list_id, page)
+    pub async fn list(
+        source: String,
+        env: JsonValue,
+        list_id: String,
+        page: u32,
+    ) -> Result<MediaPage, String> {
+        let ext = ExtensionInput {
+            source: &source,
+            env: &env,
+        };
+        library::list(&ext, fetcher(), &list_id, page)
             .await
             .map_err(|e| e.to_string())
     }
 
-    pub async fn detail(source: String, id: String) -> Result<Option<MediaDetail>, String> {
-        library::detail(&source, fetcher(), &id)
+    pub async fn detail(
+        source: String,
+        env: JsonValue,
+        id: String,
+    ) -> Result<Option<MediaDetail>, String> {
+        let ext = ExtensionInput {
+            source: &source,
+            env: &env,
+        };
+        library::detail(&ext, fetcher(), &id)
             .await
             .map_err(|e| e.to_string())
     }
 
     /// Page `page` of a keyword search (starting at 1).
-    pub async fn search(source: String, keyword: String, page: u32) -> Result<MediaPage, String> {
-        library::search(&source, fetcher(), &keyword, page)
+    pub async fn search(
+        source: String,
+        env: JsonValue,
+        keyword: String,
+        page: u32,
+    ) -> Result<MediaPage, String> {
+        let ext = ExtensionInput {
+            source: &source,
+            env: &env,
+        };
+        library::search(&ext, fetcher(), &keyword, page)
             .await
             .map_err(|e| e.to_string())
     }

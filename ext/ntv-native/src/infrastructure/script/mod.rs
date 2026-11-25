@@ -51,6 +51,7 @@ fn fail(what: &str, detail: impl fmt::Display) -> ScriptError {
 pub async fn call(
     source: &str,
     allowed_hosts: &[String],
+    env: &[(String, String)],
     fetcher: Rc<dyn Fetcher>,
     export: &str,
     args: &[Value],
@@ -66,7 +67,8 @@ pub async fn call(
     context
         .runtime_limits_mut()
         .set_recursion_limit(RECURSION_LIMIT);
-    host::install(&mut context, allowed_hosts, fetcher).map_err(|e| fail("创建脚本环境失败", e))?;
+    host::install(&mut context, allowed_hosts, env, fetcher)
+        .map_err(|e| fail("创建脚本环境失败", e))?;
 
     let module = Module::parse(Source::from_bytes(source), None, &mut context)
         .map_err(|e| fail("扩展脚本有语法错误", e))?;

@@ -1,7 +1,9 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use super::{BUILTINS, LibraryError, detail, list, lists, search};
+use serde_json::{Value, json};
+
+use super::{BUILTINS, ExtensionInput, LibraryError, detail, list, lists, search};
 use crate::{
     domain::ExtensionManifest,
     infrastructure::script::{FetchFuture, Fetcher, block_on},
@@ -48,8 +50,17 @@ impl Fetcher for Fixtures {
     }
 }
 
-fn douban() -> &'static str {
-    BUILTINS[0]
+static NO_ENV: Value = Value::Null;
+
+fn douban() -> ExtensionInput<'static> {
+    ext(BUILTINS[0])
+}
+
+fn ext(source: &str) -> ExtensionInput<'_> {
+    ExtensionInput {
+        source,
+        env: &NO_ENV,
+    }
 }
 
 fn fixtures() -> Rc<Fixtures> {
@@ -58,7 +69,7 @@ fn fixtures() -> Rc<Fixtures> {
 
 #[test]
 fn 内置豆瓣扩展的清单() {
-    let m = ExtensionManifest::parse(douban()).unwrap();
+    let m = ExtensionManifest::parse(douban().source).unwrap();
     assert_eq!((m.id.as_str(), m.name.as_str()), ("douban", "豆瓣"));
     assert_eq!(m.hosts, ["m.douban.com"]);
     assert_eq!(m.image_referer.as_deref(), Some("https://m.douban.com/"));
@@ -66,7 +77,7 @@ fn 内置豆瓣扩展的清单() {
 
 #[test]
 fn 榜单列表() {
-    let lists = block_on(lists(douban(), fixtures())).unwrap();
+    let lists = block_on(lists(&douban(), fixtures())).unwrap();
     assert_eq!(lists.len(), 15);
     assert_eq!(lists[0].id, "movie_real_time_hotest");
     let groups: Vec<_> = lists.iter().filter_map(|l| l.group.as_deref()).collect();
@@ -76,7 +87,7 @@ fn 榜单列表() {
 #[test]
 fn 电影榜单分页() {
     let f = fixtures();
-    let page = block_on(list(douban(), f.clone(), "movie_top250", 1)).unwrap();
+    let page = block_on(list(&douban(), f.clone(), "movie_top250", 1)).unwrap();
     assert_eq!(page.items.len(), 20);
     assert!(page.has_more);
     let first = &page.items[0];
@@ -100,7 +111,7 @@ fn 电影榜单分页() {
             .unwrap()
             .contains("/view/photo/l/public/")
     );
-    block_on(list(douban(), f.clone(), "movie_top250", 3)).unwrap();
+    block_on(list(&douban(), f.clone(), "movie_top250", 3)).unwrap();
     assert!(
         f.requests.borrow()[1]
             .ends_with("/subject_collection/movie_top250/items?start=40&count=20")
@@ -109,7 +120,7 @@ fn 电影榜单分页() {
 
 #[test]
 fn 剧集榜单_未开分没有评分() {
-    let page = block_on(list(douban(), fixtures(), "tv_hot", 1)).unwrap();
+    let page = block_on(list(&douban(), fixtures(), "tv_hot", 1)).unwrap();
     let first = &page.items[0];
     assert_eq!(
         (first.id.as_str(), first.kind.as_str()),
@@ -121,13 +132,13 @@ fn 剧集榜单_未开分没有评分() {
 
 #[test]
 fn 未知榜单报错() {
-    let e = block_on(list(douban(), fixtures(), "nope", 1)).unwrap_err();
+    let e = block_on(list(&douban(), fixtures(), "nope", 1)).unwrap_err();
     assert!(e.to_string().contains("HTTP 404"), "{e}");
 }
 
 #[test]
 fn 电影详情() {
-    let d = block_on(detail(douban(), fixtures(), "movie/1292052"))
+    let d = block_on(detail(&douban(), fixtures(), "movie/1292052"))
         .unwrap()
         .unwrap();
     assert_eq!(d.media.title, "肖申克的救赎");
@@ -163,7 +174,7 @@ fn 电影详情() {
 
 #[test]
 fn 剧集详情_演职员与剧照失败不影响() {
-    let d = block_on(detail(douban(), fixtures(), "tv/35235320"))
+    let d = block_on(detail(&douban(), fixtures(), "tv/35235320"))
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -177,17 +188,17 @@ fn 剧集详情_演职员与剧照失败不影响() {
 #[test]
 fn 不存在或无效的详情为空() {
     assert!(
-        block_on(detail(douban(), fixtures(), "movie/1"))
+        block_on(detail(&douban(), fixtures(), "movie/1"))
             .unwrap()
             .is_none()
     );
     assert!(
-        block_on(detail(douban(), fixtures(), "book/1"))
+        block_on(detail(&douban(), fixtures(), "book/1"))
             .unwrap()
             .is_none()
     );
     assert!(
-        block_on(detail(douban(), fixtures(), "movie/abc"))
+        block_on(detail(&douban(), fixtures(), "movie/abc"))
             .unwrap()
             .is_none()
     );
@@ -196,7 +207,7 @@ fn 不存在或无效的详情为空() {
 #[test]
 fn 搜索() {
     let f = fixtures();
-    let page = block_on(search(douban(), f.clone(), " 霸王别姬 ", 1)).unwrap();
+    let page = block_on(search(&douban(), f.clone(), " 霸王别姬 ", 1)).unwrap();
     assert_eq!(page.items[0].title, "霸王别姬");
     assert_eq!(page.items[0].id, "movie/1291546");
     assert_eq!(page.items[1].kind, "tv");
@@ -207,7 +218,7 @@ fn 搜索() {
     assert!(f.requests.borrow()[0].contains("q=%E9%9C%B8%E7%8E%8B%E5%88%AB%E5%A7%AC&start=0"));
     let f = fixtures();
     assert!(
-        block_on(search(douban(), f.clone(), "  ", 1))
+        block_on(search(&douban(), f.clone(), "  ", 1))
             .unwrap()
             .items
             .is_empty()
@@ -233,7 +244,7 @@ fn 宽松整理扩展返回的条目() {
             { id: "4", kind: "tv", title: "剧", rating: 8.5 },
         ] }; }"#,
     );
-    let page = block_on(list(&src, fixtures(), "x", 1)).unwrap();
+    let page = block_on(list(&ext(&src), fixtures(), "x", 1)).unwrap();
     assert!(page.has_more);
     let ids: Vec<_> = page.items.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["1", "4"]);
@@ -251,7 +262,7 @@ fn 宽松整理扩展返回的条目() {
 #[test]
 fn 返回格式不对时报错() {
     let e = block_on(list(
-        &custom("export function list() { return []; }"),
+        &ext(&custom("export function list() { return []; }")),
         fixtures(),
         "x",
         1,
@@ -262,19 +273,19 @@ fn 返回格式不对时报错() {
         LibraryError::Invalid("list 应返回 { items, hasMore }".to_owned())
     );
     let e = block_on(lists(
-        &custom("export function lists() { return {}; }"),
+        &ext(&custom("export function lists() { return {}; }")),
         fixtures(),
     ))
     .unwrap_err();
     assert!(e.to_string().contains("lists 应返回数组"));
     let e = block_on(detail(
-        &custom("export function detail() { return { id: 1 }; }"),
+        &ext(&custom("export function detail() { return { id: 1 }; }")),
         fixtures(),
         "1",
     ))
     .unwrap_err();
     assert!(e.to_string().starts_with("扩展返回的数据无效"), "{e}");
-    let e = block_on(lists("export function lists() {}", fixtures())).unwrap_err();
+    let e = block_on(lists(&ext("export function lists() {}"), fixtures())).unwrap_err();
     assert!(matches!(e, LibraryError::Manifest(_)));
 }
 
@@ -284,7 +295,23 @@ fn 声明域名之外不能访问() {
         r#"export async function lists() { await http.get("https://m.douban.com/x"); return []; }"#,
     );
     let f = fixtures();
-    let e = block_on(lists(&src, f.clone())).unwrap_err();
+    let e = block_on(lists(&ext(&src), f.clone())).unwrap_err();
     assert!(e.to_string().contains("不在扩展声明的域名内"));
     assert!(f.requests.borrow().is_empty());
+}
+
+#[test]
+fn 只交出清单声明过的配置项() {
+    let src = "// ==NTVExtension==\n// @id t\n// @name 测试\n// @version 1\n// @env TOKEN 令牌\n// @env EMPTY\n// ==/NTVExtension==\n\
+        export function lists() { return [{ id: \"a\", title: [env.TOKEN, env.EMPTY ?? \"-\", env.OTHER ?? \"-\"].join(\"|\") }]; }";
+    let env = json!({ "TOKEN": " k ", "EMPTY": "  ", "OTHER": "x" });
+    let lists = block_on(lists(
+        &ExtensionInput {
+            source: src,
+            env: &env,
+        },
+        fixtures(),
+    ))
+    .unwrap();
+    assert_eq!(lists[0].title, "k|-|-");
 }

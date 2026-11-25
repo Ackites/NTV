@@ -32,6 +32,7 @@ export async function search(keyword, page) { … }
 | `@description` | 否 | 说明 |
 | `@hosts` | 否 | 脚本可访问的域名（含子域名），空格分隔，可写多行；不写就不能联网 |
 | `@imageReferer` | 否 | 加载扩展给出的图片时带的 Referer（豆瓣图片不带会返回 418） |
+| `@env` | 否 | `@env 名称 说明`：需要用户在应用里填写的配置项（如 API key），名称为大写字母、数字、`_`，可写多行 |
 
 声明块必须全是 `//` 注释行，前面可以有其他注释。不认识的字段会被忽略。
 
@@ -72,7 +73,11 @@ const text = await http.get(url, { Referer: "…", "User-Agent": "…" });
 - 超时 15 秒；非 2xx 状态、网络错误都会抛出 `Error`，`message` 是中文原因（如「服务器返回 HTTP 404」），可以 `try/catch`；
 - 没给 `User-Agent` 时用应用默认 UA。
 
-除 `http.get` 外没有其他宿主能力：没有 `fetch`、定时器、文件。JavaScript 标准库（`JSON`、正则、`Promise.all`、`encodeURIComponent` 等）可用。单个循环的迭代次数和递归深度有上限，死循环会报错结束。
+另有全局只读对象 `env`：用户填写的配置项，如 `env.TMDB_TOKEN`。只含清单 `@env` 声明过且用户填了的项，没填时是 `undefined`，脚本应给出中文提示或降级。
+
+**密钥不进代码、不进安装包**：需要 key 的扩展一律用 `@env` 声明，由用户在应用里填写，值只存在设备本地。仓库里的 `keys/tmdb.token` 只供开发时手动填入测试设备，没有任何代码引用它。
+
+除 `http.get` 与 `env` 外没有其他宿主能力：没有 `fetch`、定时器、文件。JavaScript 标准库（`JSON`、正则、`Promise.all`、`encodeURIComponent` 等）可用。单个循环的迭代次数和递归深度有上限，死循环会报错结束。
 
 每次调用都新建一个环境：顶层变量不会在两次调用之间保留，不要依赖缓存。
 
