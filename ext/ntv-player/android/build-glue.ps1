@@ -42,7 +42,7 @@ try {
 
     $glue = Join-Path $root 'glue'
     New-Item -ItemType Directory -Force $glue | Out-Null
-    & $jar cf (Join-Path $glue 'ntv-player-glue.jar') -C (Join-Path $work 'classes') .
+    & $jar --create --file (Join-Path $glue 'ntv-player-glue.jar') --date '1980-01-02T00:00:00Z' -C (Join-Path $work 'classes') .
     if ($LASTEXITCODE -ne 0) { throw 'jar 打包失败' }
     Write-Output "已生成 $(Join-Path $glue 'ntv-player-glue.jar')"
 } finally {
