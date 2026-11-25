@@ -31,10 +31,11 @@ libraries = [
 [workspace]
 
 [dependencies]
-nsh-core = { path = "../../../nsh-src/crates/nsh-core" }
+# Exactly the same version as the stable nsh CLI (the CLI, the host and the crates must come from one source); change it together when upgrading the CLI
+nsh-core = "=0.7.0"
 
 # The Android backend: a dependency on Android only, used to register the native components (JNI)
 [target.'cfg(target_os = "android")'.dependencies]
 log = "0.4.35"
-nsh-platform-android = { path = "../../../nsh-src/crates/nsh-platform-android", default-features = false }
+nsh-platform-android = { version = "=0.7.0", default-features = false }
 serde_json = "1.0.154"
