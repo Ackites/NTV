@@ -40,8 +40,8 @@ CLI、宿主与 crate 必须是同一版本：
 
 ## 主题与图标
 
-- 颜色只写在 `theme.json`（`light` / `dark` 两套，额外 token：`success`、`warning`、`scrim`、`scrim-foreground`、`player`）。
-- 应用图标是 Android 自适应图标：前景 `assets/icon/foreground.png`（白色圆角播放三角，兼作主题图标单色层），背景色写在 `nsh.json`。改主色后运行 `node tools/gen-icon.mjs`，把打印出的 `background` 填回 `nsh.json`，并查看 `.nsh/icon-preview.png`。
+- 颜色只写在 `theme.json`（`light` / `dark` 两套，色值相同、只有深色；额外 token：`highlight`（唯一强调色）、`success`、`warning`、`scrim`、`scrim-foreground`、`glass`、`glass-border`、`player`、分类方块的 `tile-*`），格式为 `#rrggbb` / `#rrggbbaa`。
+- 应用图标是 Android 自适应图标：前景 `assets/icon/foreground.png`（`highlight` 色、自上而下由浅到深的圆角播放三角，兼作主题图标单色层），背景为 `card` 深灰。改了这两个 token 后运行 `node tools/gen-icon.mjs`：重新生成前景、把背景色写回 `nsh.json`，并输出圆形遮罩预览 `.nsh/icon-preview.png`。
 
 ## 约定
 

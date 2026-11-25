@@ -8,7 +8,7 @@
   "icon": {
     "android": {
       "foreground": "assets/icon/foreground.png",
-      "background": "#de3f25",
+      "background": "#1c1c1e",
       "monochrome": "assets/icon/foreground.png"
     }
   },

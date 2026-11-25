@@ -16,32 +16,17 @@ const TRIANGLE = [
 const CORNER = 3;
 
 
-function primaryColor() {
-  const theme = JSON.parse(readFileSync(join(ROOT, "theme.json"), "utf8"));
-  const value = theme.cssVars.light.primary;
-  const m = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/.exec(value);
-  if (!m) throw new Error(`无法解析 primary：${value}`);
-  return m.slice(1).map(Number);
+const THEME = JSON.parse(readFileSync(join(ROOT, "theme.json"), "utf8"));
+
+function tokenRgb(name) {
+  const value = THEME.cssVars.dark[name];
+  const m = /^#([0-9a-f]{6})$/i.exec(value ?? "");
+  if (!m) throw new Error(`theme.json 的 ${name} 不是 #rrggbb：${value}`);
+  return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
 }
 
-function oklchToHex([L, C, H]) {
-  const a = C * Math.cos((H * Math.PI) / 180);
-  const b = C * Math.sin((H * Math.PI) / 180);
-  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
-  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
-  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-  const linear = [
-    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-  ];
-  const encode = (x) => {
-    const v = Math.min(1, Math.max(0, x));
-    const g = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
-    return Math.round(g * 255);
-  };
-  return "#" + linear.map((x) => encode(x).toString(16).padStart(2, "0")).join("");
-}
+const toHex = (rgb) => "#" + rgb.map((c) => c.toString(16).padStart(2, "0")).join("");
+const mix = (a, b, t) => a.map((c, i) => Math.round(c + (b[i] - c) * t));
 
 
 const sub = (p, q) => [p[0] - q[0], p[1] - q[1]];
@@ -113,22 +98,24 @@ function encodePng(rgba, size) {
 }
 
 
-const background = oklchToHex(primaryColor());
-const [br, bg, bb] = [1, 3, 5].map((i) => parseInt(background.slice(i, i + 2), 16));
+const background = tokenRgb("card");
+const accent = tokenRgb("highlight");
+const accentTop = mix(accent, [255, 255, 255], 0.35);
+const [top, bottom] = [TRIANGLE[0][1] * DP, TRIANGLE[1][1] * DP];
 
 const foreground = Buffer.alloc(SIZE * SIZE * 4);
 const preview = Buffer.alloc(SIZE * SIZE * 4);
 const maskRadius = 36 * DP;
 for (let y = 0; y < SIZE; y++) {
+  const color = mix(accentTop, accent, clamp01((y - top) / (bottom - top)));
   for (let x = 0; x < SIZE; x++) {
     const i = (y * SIZE + x) * 4;
     const a = coverage(x, y);
-    foreground.set([255, 255, 255, Math.round(a * 255)], i);
+    foreground.set([...color, Math.round(a * 255)], i);
     const dx = x + 0.5 - SIZE / 2;
     const dy = y + 0.5 - SIZE / 2;
     const mask = clamp01(maskRadius - Math.hypot(dx, dy) + 0.5);
-    const mix = (c) => Math.round(c * (1 - a) + 255 * a);
-    preview.set([mix(br), mix(bg), mix(bb), Math.round(mask * 255)], i);
+    preview.set([...mix(background, color, a), Math.round(mask * 255)], i);
   }
 }
 
@@ -136,5 +123,11 @@ mkdirSync(join(ROOT, "assets/icon"), { recursive: true });
 writeFileSync(join(ROOT, "assets/icon/foreground.png"), encodePng(foreground, SIZE));
 mkdirSync(join(ROOT, ".nsh"), { recursive: true });
 writeFileSync(join(ROOT, ".nsh/icon-preview.png"), encodePng(preview, SIZE));
+
+const manifestPath = join(ROOT, "nsh.json");
+const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+manifest.icon.android.background = toHex(background);
+writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+
 console.log(`assets/icon/foreground.png（${SIZE}×${SIZE}）`);
-console.log(`background: ${background}`);
+console.log(`nsh.json icon.android.background = ${toHex(background)}`);

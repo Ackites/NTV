@@ -49,7 +49,7 @@ NTV/
 ├── ui/                      # 应用自己的设计系统：按钮、图标、输入框、底栏、加载圈等；页面只从这里取控件
 ├── store/                   # 持久化状态：资源站、播放历史、收藏（Storage + signal）
 ├── lib/                     # 纯逻辑：分页、播放错误文案、时间格式、设备形态
-├── assets/icon/             # 自适应图标前景（tools/gen-icon.mjs 生成）
+├── assets/icon/             # 自适应图标前景：深灰底上的蓝色播放三角（tools/gen-icon.mjs 生成）
 ├── keys/                    # 发布签名 keystore 与密码（仓库不公开，随仓库保存）
 ├── tools/                   # 脚本：发布、图标生成、真机测试辅助、假资源站、Referer 代理
 ├── docs/                    # 架构、开发、测试、发布文档
