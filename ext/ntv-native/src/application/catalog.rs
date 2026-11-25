@@ -56,15 +56,6 @@ pub async fn categories(api: &str) -> Result<Vec<Category>, CatalogError> {
     Ok(request(api, &[("ac", "list")]).await?.categories)
 }
 
-pub async fn videos(api: &str, page: u32, category: Option<&str>) -> Result<VodPage, CatalogError> {
-    let page = page.max(1).to_string();
-    let mut query = vec![("ac", "detail"), ("pg", page.as_str())];
-    if let Some(category) = category.map(str::trim).filter(|c| !c.is_empty()) {
-        query.push(("t", category));
-    }
-    Ok(request(api, &query).await?.into_page())
-}
-
 pub async fn search(api: &str, keyword: &str, page: u32) -> Result<VodPage, CatalogError> {
     let keyword = keyword.trim();
     if keyword.is_empty() {

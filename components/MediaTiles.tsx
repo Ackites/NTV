@@ -5,7 +5,7 @@ import { Artwork, GLASS_CLASS, GLASS_STYLE, Icon, type IconName, Pressable } fro
 
 export type TileMedia = Pick<Media, "title" | "poster" | "backdrop" | "year" | "rating"> & { subtitle?: string | null };
 
-export function mediaCaption(media: TileMedia): string {
+function mediaCaption(media: TileMedia): string {
   return [media.year, media.rating ? media.rating.toFixed(1) : null].filter(Boolean).join(" · ");
 }
 
@@ -23,10 +23,12 @@ export function PosterTile(props: {
   onPress: () => void;
   caption?: string;
   progress?: number;
+  selected?: boolean;
   class?: string;
 }) {
+  const label = () => (props.selected ? `${props.media.title}，已选中` : props.media.title);
   return (
-    <Pressable onPress={() => props.onPress()} accessibilityLabel={props.media.title} class={`gap-1.5 ${props.class ?? ""}`}>
+    <Pressable onPress={() => props.onPress()} accessibilityLabel={label()} class={`gap-1.5 ${props.class ?? ""}`}>
       <Artwork
         src={props.media.poster}
         referer={props.referer}
@@ -35,6 +37,9 @@ export function PosterTile(props: {
       >
         <If when={(props.progress ?? 0) > 0}>
           <ProgressBar value={props.progress ?? 0} class="inset-x-2 bottom-2 h-1" />
+        </If>
+        <If when={props.selected}>
+          <View class="absolute inset-0 rounded-[10px] border-[3px] border-highlight" style={{ pointerEvents: "none" }} />
         </If>
       </Artwork>
       <View class="gap-0.5">

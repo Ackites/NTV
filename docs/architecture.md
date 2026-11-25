@@ -30,7 +30,7 @@
 | `domain/` | `Category`、`VodSummary`、`VodDetail`、`PlayLine`、`Episode`、分页结果；直接导出给 TSX（camelCase，可选字段为 `?: T \| null`） |
 | `infrastructure/maccms/` | 接口地址规范化（去查询串与 `/at/格式/`，保留 `/from/线路/`）；按响应内容识别 JSON / XML（含海洋 CMS 的 xmlsea）；数字/字符串两种字段写法；一级/两级分类；播放串解析 |
 | `infrastructure/http.rs` | 基于 nsh `fetch`，统一 UA 与 15 秒超时 |
-| `application/catalog.rs` | 导出模块 `Catalog`：`normalizeApi`、`categories`、`videos`、`search`、`detail` |
+| `application/catalog.rs` | 导出模块 `Catalog`：`normalizeApi`、`categories`（添加资源站时测试连接）、`search`、`detail`（播放源匹配） |
 
 播放串：线路间 `$$$`、集间 `#`、集内取**最后一个含 `://` 的段**为地址（兼容 `集名$地址$线路名` 与集名含 `$`）。`/share/`、`/play/`、`.html` 等网页播放页线路标为不可直接播放并排在后面。
 
@@ -129,12 +129,9 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 |---|---|
 | 底部导航自绘（`ui/tab-bar.tsx`），不用系统 `TabBar` | Android 系统底栏的图标要 drawable 资源，而图标是 Canvas 画的；悬浮毛玻璃胶囊也只能自绘 |
 | 横向滚动行的 `contentClass` 要写 `flex-row` | nsh 的 `Scroll horizontal` 只改变滚动方向，内容容器仍按列排 |
-| 下拉刷新指示器自绘 | nsh 在 Android 上用系统强调色画刷新圈，不跟主题；`pullValue` + `refreshIndicator` 可替换 |
 | 加载圈用 Canvas 画圆弧再整体旋转 | Android 上分边着色的边框画不成圆环 |
-| 两级分类 | 苹果 CMS 按一级分类查询只返回直接挂在它下面的影片（常为 0～1 部） |
 | 选择播放源的结果按站分组、不按片名合并 | 同名不同片、译名不同时合并容易出错；自动匹配只认片名归一化后相同且年份一致的 |
 | 播放历史与收藏按影视记录，不按资源站影片 | 换播放源后进度与收藏不丢；续播时线路按名字、选集按名字或下标在新源上找回 |
 | 平板判断用 `platform.idiom`（最短边 ≥ 600dp） | 手机横屏宽度也有 640dp，不能用 `horizontalSizeClass` |
-| 海报标题固定两行高 | 赛事类片名公共前缀长；固定高度让一行卡片底部对齐 |
 | 去广告用自定义播放列表解析器，不用本地代理 | 播放器是自己的 ExoPlayer，可直接替换解析器；规则放 Rust 便于用真实样本测试 |
 | 播放中换线路只有无头测试 | 实测 12 个资源站都只有一条可直接播放的 m3u8 线路，真机上测不了；换线路与「下一集」走同一个 `playEpisode`，后者已真机验证 |

@@ -19,4 +19,3 @@ export type { PageProps } from "./page";
 export { confirm } from "./dialog";
 export { Pressable } from "./pressable";
 export { SeekBar } from "./seek-bar";
-export { REFRESH_INDICATOR_HEIGHT, RefreshIndicator } from "./refresh-indicator";

@@ -8,13 +8,14 @@ export interface Page<T> {
 
 export interface PagedList<T> {
   items: () => T[];
+  /** Loading (the first page, the next one or a reload). */
   loading: () => boolean;
-  refreshing: () => boolean;
   /** The error of the last load, cleared on success. */
   error: () => unknown;
   hasMore: () => boolean;
   /** Called at the bottom: loads the next page (ignored while loading, on an error or with no more). */
   loadMore: () => void;
+  /** Reloads page 1 (searching the same keyword again, say), keeping the current content until it finishes. */
   refresh: () => void;
   /** Retries after an error: page 1 when there is no content and the next page otherwise. */
   retry: () => void;
@@ -29,7 +30,6 @@ export function pagedList<T, K>(
   const page = signal(0);
   const pageCount = signal(1);
   const loading = signal(false);
-  const refreshing = signal(false);
   const error = signal<unknown>(null);
   let generation = 0;
   let currentKey: K | null = null;
@@ -60,10 +60,7 @@ export function pagedList<T, K>(
       if (gen === generation) error.set(e);
     } finally {
       if (gen === generation) {
-        batch(() => {
-          loading.set(false);
-          refreshing.set(false);
-        });
+        loading.set(false);
       }
     }
   }
@@ -80,7 +77,6 @@ export function pagedList<T, K>(
         pageCount.set(1);
         error.set(null);
         loading.set(false);
-        refreshing.set(false);
       });
       if (k !== null) void run(k, 1, true);
     });
@@ -96,7 +92,6 @@ export function pagedList<T, K>(
   const refresh = () => {
     if (currentKey === null) return;
     generation++;
-    refreshing.set(true);
     void run(currentKey, 1, true);
   };
 
@@ -109,7 +104,6 @@ export function pagedList<T, K>(
   return {
     items: () => items(),
     loading: () => loading(),
-    refreshing: () => refreshing(),
     error: () => error(),
     hasMore,
     loadMore,

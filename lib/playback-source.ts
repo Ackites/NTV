@@ -12,7 +12,7 @@ export type Playback =
 
 const MAX_CANDIDATES_PER_SOURCE = 2;
 
-export const isPlayable = (vod: VodDetail | null | undefined): vod is VodDetail =>
+const isPlayable = (vod: VodDetail | null | undefined): vod is VodDetail =>
   !!vod && vod.lines.some((l) => l.playable && l.episodes.length > 0);
 
 export async function resolvePlayback(

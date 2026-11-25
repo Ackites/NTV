@@ -3,7 +3,7 @@ import type { VodSummary } from "ntv-native";
 import type { SourceResult } from "../lib/source-search";
 import type { Source } from "../store/sources";
 import { Badge, Spinner } from "../ui";
-import { PosterCard } from "./PosterCard";
+import { PosterTile } from "./MediaTiles";
 
 export function SourceSection(props: {
   source: Source;
@@ -40,13 +40,19 @@ export function SourceSection(props: {
           each={items()}
           keyExtractor={(vod) => vod.id}
           estimatedItemSize={124}
-          class="h-56"
+          class="h-60"
           contentClass="gap-3 px-4"
           scrollbar={false}
         >
           {(vod) => (
             <View class="w-28">
-              <PosterCard vod={vod()} selected={props.selectedId === vod().id} onPress={() => props.onOpen(vod())} />
+              <PosterTile
+                media={{ title: vod().name, poster: vod().pic ?? null, backdrop: null, year: vod().year ?? null, rating: null }}
+                referer={null}
+                caption={vod().remarks ?? vod().year ?? " "}
+                selected={props.selectedId === vod().id}
+                onPress={() => props.onOpen(vod())}
+              />
             </View>
           )}
         </List>

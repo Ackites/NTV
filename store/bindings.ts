@@ -24,14 +24,6 @@ export function setBinding(m: MediaKey, binding: Binding) {
   state.update((all) => ({ ...all, [keyOf(m)]: binding }));
 }
 
-export function clearBinding(m: MediaKey) {
-  state.update((all) => {
-    const next = { ...all };
-    delete next[keyOf(m)];
-    return next;
-  });
-}
-
 function parseBindings(raw: unknown): Record<string, Binding> | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const result: Record<string, Binding> = {};

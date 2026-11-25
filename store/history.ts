@@ -45,7 +45,7 @@ export function clearHistory() {
 }
 
 /** Whether this episode is finished. */
-export const isFinished = (e: HistoryEntry) => e.duration > 0 && e.position >= e.duration - FINISH_MARGIN;
+const isFinished = (e: HistoryEntry) => e.duration > 0 && e.position >= e.duration - FINISH_MARGIN;
 
 /** The share of this episode seen (0 to 1), 0 while the duration is unknown. */
 export const progressOf = (e: HistoryEntry) => (e.duration > 0 ? Math.min(1, e.position / e.duration) : 0);

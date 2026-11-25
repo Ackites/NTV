@@ -1,5 +1,5 @@
 
-export function normalizeTitle(title: string): string {
+function normalizeTitle(title: string): string {
   return title
     .replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
     .toLowerCase()

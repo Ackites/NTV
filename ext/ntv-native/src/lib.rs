@@ -36,16 +36,6 @@ impl Catalog {
         catalog::categories(&api).await.map_err(|e| e.to_string())
     }
 
-    pub async fn videos(
-        api: String,
-        page: u32,
-        category: Option<String>,
-    ) -> Result<VodPage, String> {
-        catalog::videos(&api, page, category.as_deref())
-            .await
-            .map_err(|e| e.to_string())
-    }
-
     /// Page `page` of a keyword search (starting at 1).
     pub async fn search(api: String, keyword: String, page: u32) -> Result<VodPage, String> {
         catalog::search(&api, &keyword, page)
