@@ -1,133 +1,107 @@
+// Generates the Android adaptive icons by rendering the SVG sources in assets/icon/ into PNGs of the same name (864×864, 108dp × 8).
+// - monochrome.svg → monochrome.png: the themed icon's silhouette (Android 13+ taking only its transparency and tinting it).
+//
+// Rendering uses Microsoft Edge's headless mode (bundled with Windows, drawing SVG gradients, filters and masks to the browser standards) with no npm dependency.
+// Without Edge, NTV_EDGE names the path of msedge.exe (or any Chromium based browser).
 // Usage: node tools/gen-icon.mjs
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { deflateSync } from "node:zlib";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SIZE = 432;
-const DP = SIZE / 108;
+const ICON_DIR = join(ROOT, "assets/icon");
+const WORK_DIR = join(ROOT, ".nsh/icon");
+/** The output's side length (pixels). */
+const SIZE = 864;
+const LAYERS = ["foreground", "background", "monochrome"];
 
-const TRIANGLE = [
-  [44.6, 36],
-  [44.6, 72],
-  [75.8, 54],
-];
-const CORNER = 3;
-
-
-const THEME = JSON.parse(readFileSync(join(ROOT, "theme.json"), "utf8"));
-
-function tokenRgb(name) {
-  const value = THEME.cssVars.dark[name];
-  const m = /^#([0-9a-f]{6})$/i.exec(value ?? "");
-  if (!m) throw new Error(`theme.json 的 ${name} 不是 #rrggbb：${value}`);
-  return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+/** Finding Edge: the environment variable first and then Windows' two default install locations. */
+function findBrowser() {
+  const candidates = [
+    process.env.NTV_EDGE,
+    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+    "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+  ].filter(Boolean);
+  const found = candidates.find((p) => existsSync(p));
+  if (!found) throw new Error("找不到 Microsoft Edge：请用环境变量 NTV_EDGE 指定浏览器路径");
+  return found;
 }
 
-const toHex = (rgb) => "#" + rgb.map((c) => c.toString(16).padStart(2, "0")).join("");
-const mix = (a, b, t) => a.map((c, i) => Math.round(c + (b[i] - c) * t));
+const BROWSER = findBrowser();
 
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-const sub = (p, q) => [p[0] - q[0], p[1] - q[1]];
-const dot = (p, q) => p[0] * q[0] + p[1] * q[1];
-const clamp01 = (x) => Math.min(1, Math.max(0, x));
-
-function sdTriangle(p, [p0, p1, p2]) {
-  const edges = [sub(p1, p0), sub(p2, p1), sub(p0, p2)];
-  const verts = [p0, p1, p2];
-  const orient = Math.sign(edges[0][0] * edges[2][1] - edges[0][1] * edges[2][0]);
-  let dist2 = Infinity;
-  let side = Infinity;
-  for (let i = 0; i < 3; i++) {
-    const e = edges[i];
-    const v = sub(p, verts[i]);
-    const t = clamp01(dot(v, e) / dot(e, e));
-    const pq = [v[0] - e[0] * t, v[1] - e[1] * t];
-    dist2 = Math.min(dist2, dot(pq, pq));
-    side = Math.min(side, orient * (v[0] * e[1] - v[1] * e[0]));
+/** Waits for `path` to appear and stop growing, since msedge.exe returns at once and the child writes the screenshot later. */
+function waitForFile(path, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let lastSize = -1;
+  while (Date.now() < deadline) {
+    if (existsSync(path)) {
+      const size = statSync(path).size;
+      if (size > 0 && size === lastSize) return true;
+      lastSize = size;
+    }
+    sleep(200);
   }
-  return -Math.sqrt(dist2) * Math.sign(side);
+  return false;
 }
 
-function coverage(x, y) {
-  const p = [(x + 0.5) / DP, (y + 0.5) / DP];
-  const d = (sdTriangle(p, TRIANGLE) - CORNER) * DP;
-  return clamp01(0.5 - d);
-}
-
-
-const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-
-function crc32(buf) {
-  let c = 0xffffffff;
-  for (const byte of buf) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function chunk(type, data) {
-  const head = Buffer.alloc(8);
-  head.writeUInt32BE(data.length, 0);
-  head.write(type, 4, "ascii");
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
-  return Buffer.concat([head, data, crc]);
-}
-
-function encodePng(rgba, size) {
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
-  ihdr.set([8, 6, 0, 0, 0], 8); // 8 位、RGBA、默认压缩/过滤/不隔行
-  const raw = Buffer.alloc((size * 4 + 1) * size);
-  for (let y = 0; y < size; y++) {
-    raw[y * (size * 4 + 1)] = 0; // 过滤类型 None
-    rgba.copy(raw, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4);
-  }
-  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  return Buffer.concat([
-    signature,
-    chunk("IHDR", ihdr),
-    chunk("IDAT", deflateSync(raw, { level: 9 })),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
-}
-
-
-const background = tokenRgb("card");
-const accent = tokenRgb("highlight");
-const accentTop = mix(accent, [255, 255, 255], 0.35);
-const [top, bottom] = [TRIANGLE[0][1] * DP, TRIANGLE[1][1] * DP];
-
-const foreground = Buffer.alloc(SIZE * SIZE * 4);
-const preview = Buffer.alloc(SIZE * SIZE * 4);
-const maskRadius = 36 * DP;
-for (let y = 0; y < SIZE; y++) {
-  const color = mix(accentTop, accent, clamp01((y - top) / (bottom - top)));
-  for (let x = 0; x < SIZE; x++) {
-    const i = (y * SIZE + x) * 4;
-    const a = coverage(x, y);
-    foreground.set([...color, Math.round(a * 255)], i);
-    const dx = x + 0.5 - SIZE / 2;
-    const dy = y + 0.5 - SIZE / 2;
-    const mask = clamp01(maskRadius - Math.hypot(dx, dy) + 0.5);
-    preview.set([...mix(background, color, a), Math.round(mask * 255)], i);
+/** Renders a piece of HTML to a PNG with the headless browser (transparent background, the window being the canvas). */
+function screenshot(name, html, width, height, out) {
+  const page = join(WORK_DIR, `${name}.html`);
+  writeFileSync(page, html);
+  rmSync(out, { force: true });
+  const result = spawnSync(
+    BROWSER,
+    [
+      "--headless=new",
+      // A separate user directory, so the profile is not contended with a running browser (which would take the task over and exit at once)
+      `--user-data-dir=${join(WORK_DIR, "profile")}`,
+      "--no-first-run",
+      "--disable-gpu",
+      "--hide-scrollbars",
+      "--force-device-scale-factor=1",
+      "--default-background-color=00000000",
+      `--window-size=${width},${height}`,
+      `--screenshot=${out}`,
+      pathToFileURL(page).href,
+    ],
+    { stdio: "pipe", timeout: 60_000 },
+  );
+  if (result.status !== 0 || !waitForFile(out, 30_000)) {
+    throw new Error(`渲染 ${name} 失败（退出码 ${result.status}）：${result.stderr?.toString() || result.error || ""}`);
   }
 }
 
-mkdirSync(join(ROOT, "assets/icon"), { recursive: true });
-writeFileSync(join(ROOT, "assets/icon/foreground.png"), encodePng(foreground, SIZE));
-mkdirSync(join(ROOT, ".nsh"), { recursive: true });
-writeFileSync(join(ROOT, ".nsh/icon-preview.png"), encodePng(preview, SIZE));
+const PAGE_STYLE = "<style>html,body{margin:0;background:transparent;overflow:hidden}img{display:block}</style>";
+const fileUrl = (path) => pathToFileURL(path).href;
 
-const manifestPath = join(ROOT, "nsh.json");
-const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-manifest.icon.android.background = toHex(background);
-writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+mkdirSync(WORK_DIR, { recursive: true });
 
-console.log(`assets/icon/foreground.png（${SIZE}×${SIZE}）`);
-console.log(`nsh.json icon.android.background = ${toHex(background)}`);
+// The three layers
+for (const layer of LAYERS) {
+  const svg = join(ICON_DIR, `${layer}.svg`);
+  if (!existsSync(svg)) throw new Error(`缺少 ${svg}`);
+  const out = join(ICON_DIR, `${layer}.png`);
+  screenshot(layer, `<!doctype html>${PAGE_STYLE}<img src="${fileUrl(svg)}" width="${SIZE}" height="${SIZE}">`, SIZE, SIZE, out);
+  console.log(`assets/icon/${layer}.png（${SIZE}×${SIZE}）`);
+}
+
+// The preview: the launcher only shows the central 72dp (2/3), masked once as a rounded square and once as a circle, with the themed icon beside them
+const TILE = 320;
+const layer = (name) =>
+  `<img src="${fileUrl(join(ICON_DIR, `${name}.png`))}" style="position:absolute;width:${TILE * 1.5}px;height:${TILE * 1.5}px;left:${-TILE / 4}px;top:${-TILE / 4}px">`;
+const tile = (radius, layers, bg = "") =>
+  `<div style="position:relative;width:${TILE}px;height:${TILE}px;border-radius:${radius};overflow:hidden;${bg}">${layers}</div>`;
+/** The themed icon, which the system tints by the silhouette's transparency and which shows as a white silhouette on the dark background of the preview. */
+const themed = layer("monochrome");
+const previewHtml = `<!doctype html>${PAGE_STYLE}
+<div style="display:flex;gap:40px;padding:40px;background:#2b2f3a">
+  ${tile("24%", layer("background") + layer("foreground"))}
+  ${tile("50%", layer("background") + layer("foreground"))}
+  ${tile("50%", `<div style="position:absolute;inset:0;background:#3a4256"></div>${themed}`)}
+</div>`;
+const preview = join(ROOT, ".nsh/icon-preview.png");
+screenshot("preview", previewHtml, TILE * 3 + 160, TILE + 80, preview);
+console.log(".nsh/icon-preview.png（预览）");

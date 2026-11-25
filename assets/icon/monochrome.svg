@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+<defs>
+  <mask id="cut"><rect width="108" height="108" fill="#fff"/>
+    <g fill="#000"><circle cx="66" cy="35" r="4.2"/><circle cx="66" cy="73" r="4.2"/><ellipse cx="40" cy="52" rx="3.1" ry="4.4"/><ellipse cx="52" cy="52" rx="3.1" ry="4.4"/><polygon points="71.2,50.6 71.2,57.4 77,54" stroke="#000" stroke-width="2.2" stroke-linejoin="round"/></g>
+    <path d="M43.6 59.4 Q46 61.7 48.4 59.4" stroke="#000" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+    <line x1="66" y1="40.8" x2="66" y2="67.2" stroke="#000" stroke-width="1.3" stroke-dasharray="2.1 2.1" stroke-linecap="round"/>
+  </mask>
+</defs>
+<g transform="translate(54 54) scale(0.88) translate(-54 -54) rotate(-12 54 54)" mask="url(#cut)"><rect x="27" y="35" width="54" height="38" rx="6" fill="#fff"/></g>
+</svg>

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+<defs>
+  <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffaf1"/><stop offset="1" stop-color="#f4e2c4"/></linearGradient>
+  <linearGradient id="stub" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd95c"/><stop offset="1" stop-color="#ffbf2e"/></linearGradient>
+  <clipPath id="shape"><rect x="27" y="35" width="54" height="38" rx="6"/></clipPath>
+  <mask id="cut"><rect width="108" height="108" fill="#fff"/><g fill="#000"><circle cx="66" cy="35" r="4.2"/><circle cx="66" cy="73" r="4.2"/></g></mask>
+  <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+    <feDropShadow dx="0" dy="2.6" stdDeviation="2.6" flood-color="#7a1d0b" flood-opacity="0.42"/>
+  </filter>
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="1.6" numOctaves="2" seed="7"/>
+    <feColorMatrix values="0 0 0 0 0.45  0 0 0 0 0.3  0 0 0 0 0.15  0 0 0 0.35 0"/>
+    <feComposite in2="SourceGraphic" operator="in"/>
+  </filter>
+</defs>
+<g transform="translate(54 54) scale(0.88) translate(-54 -54) rotate(-12 54 54)">
+  <g filter="url(#shadow)">
+    <g mask="url(#cut)">
+      <g clip-path="url(#shape)">
+        <rect x="27" y="35" width="54" height="38" fill="url(#paper)"/>
+        <rect x="66" y="35" width="15" height="38" fill="url(#stub)"/>
+      </g>
+    </g>
+  </g>
+  <g mask="url(#cut)" clip-path="url(#shape)" opacity="0.5">
+    <rect x="27" y="35" width="54" height="38" fill="#fff" filter="url(#grain)"/>
+  </g>
+  <path d="M33 36.2 H61.5" stroke="#fff" stroke-width="0.9" stroke-linecap="round" opacity="0.9"/>
+  <path d="M33 71.8 H61.5" stroke="#d8bf98" stroke-width="0.8" stroke-linecap="round" opacity="0.7"/>
+  <line x1="66" y1="40.8" x2="66" y2="67.2" stroke="#d6b98d" stroke-width="1.3" stroke-dasharray="2.1 2.1" stroke-linecap="round"/>
+  <ellipse cx="40" cy="52" rx="3.1" ry="4.4" fill="#2b211c"/><circle cx="41.1" cy="50" r="1.05" fill="#fff"/><ellipse cx="52" cy="52" rx="3.1" ry="4.4" fill="#2b211c"/><circle cx="53.1" cy="50" r="1.05" fill="#fff"/>
+  <ellipse cx="36" cy="58.6" rx="2.6" ry="1.4" fill="#ff8a6a" opacity="0.55"/><ellipse cx="56" cy="58.6" rx="2.6" ry="1.4" fill="#ff8a6a" opacity="0.55"/>
+  <path d="M43.6 59.4 Q46 61.7 48.4 59.4" stroke="#2b211c" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+  <polygon points="71.2,50.6 71.2,57.4 77,54" fill="#ec4a2c" stroke="#ec4a2c" stroke-width="2.2" stroke-linejoin="round"/>
+</g>
+</svg>

@@ -8,8 +8,8 @@
   "icon": {
     "android": {
       "foreground": "assets/icon/foreground.png",
-      "background": "#1c1c1e",
-      "monochrome": "assets/icon/foreground.png"
+      "background": "assets/icon/background.png",
+      "monochrome": "assets/icon/monochrome.png"
     }
   },
   "rust": [

@@ -41,7 +41,7 @@ CLI、宿主与 crate 必须是同一版本：
 ## 主题与图标
 
 - 颜色只写在 `theme.json`（`light` / `dark` 两套，色值相同、只有深色；额外 token：`highlight`（唯一强调色）、`success`、`warning`、`scrim`、`scrim-foreground`、`glass`、`glass-border`、`player`、分类方块的 `tile-*`），格式为 `#rrggbb` / `#rrggbbaa`。
-- 应用图标是 Android 自适应图标：前景 `assets/icon/foreground.png`（`highlight` 色、自上而下由浅到深的圆角播放三角，兼作主题图标单色层），背景为 `card` 深灰。改了这两个 token 后运行 `node tools/gen-icon.mjs`：重新生成前景、把背景色写回 `nsh.json`，并输出圆形遮罩预览 `.nsh/icon-preview.png`。
+- 应用图标是 Android 自适应图标（电影票角色：番茄红底，斜放的奶油色电影票，票面一张小脸，黄色票根上是播放键）。设计源文件是 `assets/icon/` 下的三个 SVG（108×108dp 画布，主体在中心半径 33dp 的安全圆内）：`foreground.svg`、`background.svg`、`monochrome.svg`（Android 13+ 主题图标，只取透明度）。改了 SVG 后运行 `node tools/gen-icon.mjs`：用 Microsoft Edge 无头模式渲染成同名 864×864 PNG（`nsh.json` 引用的就是这三张），并输出合成预览 `.nsh/icon-preview.png`；找不到 Edge 时用环境变量 `NTV_EDGE` 指定浏览器路径。图标配色独立于应用主题，不读 `theme.json`。
 
 ## 约定
 
