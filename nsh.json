@@ -1,9 +1,16 @@
 {
   "name": "NTV",
-  "id": "com.example.ntv",
+  "id": "com.ntv.app",
   "version": "1.0.0",
   "build": 1,
   "theme": "theme.json",
+  "icon": {
+    "android": {
+      "foreground": "assets/icon/foreground.png",
+      "background": "#de3f25",
+      "monochrome": "assets/icon/foreground.png"
+    }
+  },
   "rust": ["ext/ntv-native", "ext/ntv-player"],
   "android": { "targetSdk": 36, "usesCleartextTraffic": true }
 }
