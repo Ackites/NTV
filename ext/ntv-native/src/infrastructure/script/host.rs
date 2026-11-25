@@ -1,0 +1,96 @@
+//!
+
+use std::{cell::RefCell, future::Future, pin::Pin, rc::Rc};
+
+use boa_engine::{
+    Context, JsArgs, JsNativeError, JsResult, JsString, JsValue, NativeFunction, js_string,
+    object::ObjectInitializer, property::Attribute,
+};
+use serde_json::Value;
+
+pub type FetchFuture = Pin<Box<dyn Future<Output = Result<String, String>>>>;
+
+/// The side that really sends requests: nsh's `fetch` in the app and fake data in tests.
+pub trait Fetcher {
+    fn get(&self, url: &str, headers: Vec<(String, String)>) -> FetchFuture;
+}
+
+#[derive(Clone)]
+struct Host {
+    allowed_hosts: Rc<[String]>,
+    fetcher: Rc<dyn Fetcher>,
+}
+
+pub(super) fn install(
+    context: &mut Context,
+    allowed_hosts: &[String],
+    fetcher: Rc<dyn Fetcher>,
+) -> JsResult<()> {
+    context.insert_data(Host {
+        allowed_hosts: allowed_hosts.into(),
+        fetcher,
+    });
+    let http = ObjectInitializer::new(context)
+        .function(NativeFunction::from_async_fn(http_get), js_string!("get"), 2)
+        .build();
+    context.register_global_property(js_string!("http"), http, Attribute::all())
+}
+
+/// `http.get(url, headers?)`.
+async fn http_get(
+    _this: &JsValue,
+    args: &[JsValue],
+    context: &RefCell<&mut Context>,
+) -> JsResult<JsValue> {
+    let (url, headers, host) = {
+        let context = &mut context.borrow_mut();
+        let url = args.get_or_undefined(0).to_string(context)?.to_std_string_escaped();
+        let headers = match args.get_or_undefined(1).to_json(context)? {
+            Some(Value::Object(map)) => map
+                .into_iter()
+                .filter_map(|(k, v)| v.as_str().map(|v| (k, v.to_owned())))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let host = context
+            .get_data::<Host>()
+            .cloned()
+            .ok_or_else(|| JsNativeError::error().with_message("宿主未初始化"))?;
+        (url, headers, host)
+    };
+    if !is_allowed(&url, &host.allowed_hosts) {
+        return Err(JsNativeError::error()
+            .with_message(format!("不允许访问 {url}：不在扩展声明的域名内"))
+            .into());
+    }
+    let text = host
+        .fetcher
+        .get(&url, headers)
+        .await
+        .map_err(|e| JsNativeError::error().with_message(e))?;
+    Ok(JsString::from(text.as_str()).into())
+}
+
+fn host_of(url: &str) -> Option<String> {
+    let lower = url.trim().to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_owned())
+}
+
+pub(super) fn is_allowed(url: &str, allowed_hosts: &[String]) -> bool {
+    let Some(host) = host_of(url) else {
+        return false;
+    };
+    allowed_hosts.iter().any(|allowed| {
+        let allowed = allowed.trim().trim_start_matches("*.").to_ascii_lowercase();
+        !allowed.is_empty()
+            && (host == allowed
+                || host
+                    .strip_suffix(allowed.as_str())
+                    .is_some_and(|prefix| prefix.ends_with('.')))
+    })
+}

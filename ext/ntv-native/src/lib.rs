@@ -8,11 +8,29 @@ use nsh_core::prelude::*;
 
 pub use domain::{Category, Episode, PlayLine, VodDetail, VodPage, VodSummary};
 
-use application::catalog;
+use application::{catalog, extension};
 
 #[native_module("ntv-native")]
 fn native(registry: &mut Registry) {
     registry.module::<Catalog>();
+    registry.module::<Extension>();
+}
+
+#[module]
+pub struct Extension;
+
+#[module]
+impl Extension {
+    pub async fn call(
+        source: String,
+        allowed_hosts: Vec<String>,
+        name: String,
+        args_json: String,
+    ) -> Result<String, String> {
+        extension::call(&source, &allowed_hosts, &name, &args_json)
+            .await
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[module]
