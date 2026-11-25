@@ -4,10 +4,12 @@ import { SourceSection } from "../components/SourceResults";
 import { sourceSearch } from "../lib/source-search";
 import { sameTitle } from "../lib/title-match";
 import { nav } from "../nav";
+import { bindingOf, setBinding } from "../store/bindings";
 import { allSources, type Source, sourcesLoaded } from "../store/sources";
 import { Button, Chip, Empty, Page } from "../ui";
 
-export function Match(props: { title: string; year: string | null }) {
+export function Match(props: { ext: string; id: string; title: string; year: string | null }) {
+  const key = { ext: props.ext, id: props.id };
   const search = sourceSearch();
   const showAll = signal(false);
   let started = false;
@@ -16,8 +18,11 @@ export function Match(props: { title: string; year: string | null }) {
     started = true;
     untracked(() => search.run(props.title, allSources()));
   });
-  const open = (source: Source, vod: VodSummary) =>
-    nav.push({ name: "detail", api: source.api, id: vod.id, title: vod.name });
+  const choose = (source: Source, vod: VodSummary) => {
+    setBinding(key, { api: source.api, vodId: vod.id, name: vod.name });
+    nav.pop();
+  };
+  const current = () => bindingOf(key);
 
   return (
     <Page title="选择播放源" onBack={() => nav.pop()}>
@@ -46,8 +51,9 @@ export function Match(props: { title: string; year: string | null }) {
                 <SourceSection
                   source={source()}
                   result={search.results()[source().id]}
+                  selectedId={current()?.api === source().api ? current()?.vodId : undefined}
                   filter={showAll() ? undefined : (vod) => sameTitle(vod, props.title, props.year)}
-                  onOpen={(vod) => open(source(), vod)}
+                  onOpen={(vod) => choose(source(), vod)}
                 />
               )}
             </Each>

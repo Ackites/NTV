@@ -10,7 +10,7 @@ export type Route =
   | { name: "gallery" }
   | { name: "media-list"; ext: string; listId: string; title: string }
   | { name: "media"; ext: string; id: string; title: string; poster?: string | null; backdrop?: string | null }
-  | { name: "match"; title: string; year: string | null }
+  | { name: "match"; ext: string; id: string; title: string; year: string | null }
   | { name: "detail"; api: string; id: string; title: string }
   | {
       name: "player";

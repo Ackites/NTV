@@ -1,5 +1,6 @@
 import { resource, Scroll, signal, Text, View } from "nsh";
 import type { MediaDetail as Detail, Person } from "ntv-native";
+import { PlaybackSection } from "../components/PlaybackSection";
 import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
@@ -18,7 +19,11 @@ export function MediaDetail(props: MediaRef) {
   const media = () => detail()?.media;
   const title = () => media()?.title ?? props.title;
   const backdrop = () => media()?.backdrop ?? props.backdrop ?? media()?.poster ?? props.poster ?? null;
-  const play = () => nav.push({ name: "match", title: title(), year: media()?.year ?? null });
+  const target = () => {
+    const m = media();
+    if (m) return { title: m.title, year: m.year ?? null };
+    return detail.loading() ? null : { title: props.title, year: null };
+  };
 
   return (
     <Page title={title()} bar="overlay" onBack={() => nav.pop()}>
@@ -37,7 +42,7 @@ export function MediaDetail(props: MediaRef) {
         </Artwork>
 
         <View class="gap-7 px-4 pt-3 pb-[env(safe-area-inset-bottom)]">
-          <Button label="播放" icon="play" size="lg" class="self-stretch" onPress={play} />
+          <PlaybackSection media={props} target={target()} poster={media()?.poster ?? props.poster ?? null} />
           <If when={!detail.error()} else={
             <Empty icon="alert" title="资料加载失败" description={errorMessage(detail.error())}>
               <Button label="重试" icon="refresh" variant="secondary" onPress={() => detail.refetch()} />

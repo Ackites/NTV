@@ -179,9 +179,58 @@ test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进�
   await app.press("label:肖申克的救赎");
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
   await app.waitFor("1994 · 美国 · 剧情 犯罪 · 142分钟");
+  await app.waitFor("播放需要先添加苹果 CMS 资源站");
+  await app.press("role:button[添加资源站]");
+  await app.waitFor("label:接口地址");
+});
+
+function cmsWith(name: string, year: string) {
+  const api = "https://a.example/api.php/provide/vod/";
+  const body = {
+    code: 1,
+    msg: "数据列表",
+    page: 1,
+    pagecount: 1,
+    limit: 20,
+    total: 1,
+    list: [
+      {
+        vod_id: 7,
+        vod_name: name,
+        vod_year: year,
+        vod_pic: "",
+        vod_remarks: "HD",
+        type_id: 6,
+        vod_play_from: "线路A",
+        vod_play_url: "第01集$https://a.example/1.m3u8#第02集$https://a.example/2.m3u8",
+      },
+    ],
+  };
+  return {
+    storage: { "ntv.sources.v1": JSON.stringify({ sources: [{ id: "a", name: "甲站", api }], currentId: "a" }) },
+    network: { ...DOUBAN_NETWORK, [`${api}*`]: { body } },
+  };
+}
+
+test("播放源：片名与年份一致时自动选中，直接播放", async () => {
+  const app = await open("./App.tsx", cmsWith("肖申克的救赎", "1994"));
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("播放源：甲站 · 线路A");
+  await app.waitFor("选集（2）");
   await app.press("role:button[播放]");
-  await app.waitFor("选择播放源");
-  await app.waitFor("还没有添加资源站");
+  await app.waitFor("线路A · 第01集");
+});
+
+test("播放源：没有同名影片时手动选择，选中后记住", async () => {
+  const app = await open("./App.tsx", cmsWith("肖申克", "1994"));
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("没有找到片名一致的播放源");
+  await app.press("role:button[选择播放源]");
+  await app.waitFor("无同名（共 1 条）");
+  await app.press("全部结果");
+  await app.press("label:肖申克");
+  await app.waitFor("播放源：甲站 · 线路A");
+  await app.waitFor("role:button[播放]");
 });
 
 test("媒体库：分类方块进入榜单页", async () => {

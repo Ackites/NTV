@@ -38,7 +38,7 @@ function App() {
                 <MediaDetail ext={route.ext} id={route.id} title={route.title} poster={route.poster} backdrop={route.backdrop} />
               );
             case "match":
-              return <Match title={route.title} year={route.year} />;
+              return <Match ext={route.ext} id={route.id} title={route.title} year={route.year} />;
             case "detail":
               return <Detail api={route.api} id={route.id} title={route.title} />;
             case "player":
