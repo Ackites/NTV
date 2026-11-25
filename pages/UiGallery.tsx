@@ -2,6 +2,7 @@
 import { type JSX, Scroll, signal, Text, View } from "nsh";
 import { nav } from "../nav";
 import {
+  Artwork,
   Badge,
   Button,
   Chip,
@@ -22,6 +23,11 @@ import {
   Spinner,
   TextField,
 } from "../ui";
+
+/** A Douban poster and still (The Shawshank Redemption) to check the loading of images needing a Referer. */
+const DOUBAN_REFERER = "https://m.douban.com/";
+const DOUBAN_POSTER = "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2936346968.jpg";
+const DOUBAN_STILL = "https://img3.doubanio.com/view/photo/l/public/p490576110.jpg";
 
 /** One section of the gallery. */
 function Section(props: { title: string; children: JSX.Element }) {
@@ -66,6 +72,18 @@ export function UiGallery() {
             <Text class="text-[17px] text-foreground">正文 17：一场谋杀案使银行家安迪蒙冤入狱。</Text>
             <Text class="text-[15px] text-foreground">卡片标题 15：肖申克的救赎</Text>
             <Text class="text-[13px] text-muted-foreground">说明 13：1994 · 剧情 犯罪</Text>
+          </Section>
+
+          <Section title="影视图片">
+            <Text class="text-[13px] text-muted-foreground">
+              豆瓣图片不带 Referer 会被拒绝：剧照与第一张海报带 Referer；第二张不带、第三张没有地址，都应是空白占位
+            </Text>
+            <Artwork src={DOUBAN_STILL} referer={DOUBAN_REFERER} ratio={16 / 9} class="w-full rounded-(--radius)" />
+            <View class="flex-row gap-3">
+              <Artwork src={DOUBAN_POSTER} referer={DOUBAN_REFERER} ratio={2 / 3} class="w-24 rounded-(--radius)" />
+              <Artwork src={DOUBAN_POSTER} ratio={2 / 3} class="w-24 rounded-(--radius)" />
+              <Artwork src="" ratio={2 / 3} class="w-24 rounded-(--radius)" />
+            </View>
           </Section>
 
           <Section title="按钮">
