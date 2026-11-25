@@ -100,7 +100,9 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 |---|---|
 | `pages/Home.tsx` | 大标题；第一个“热门”榜单做成横版剧照卡（约屏宽 82%）；“分类”榜单做成彩色渐变方块；其余榜单一排海报 |
 | `pages/MediaList.tsx` | 一个榜单的海报网格（手机 3 列、平板 6 列），分页加载 |
-| `pages/MediaDetail.tsx` | 大背景图渐隐到黑、片名与元信息、播放按钮、简介、演职员、剧照 |
+| `pages/MediaDetail.tsx` | 大背景图渐隐到黑、片名与元信息、播放区（`components/PlaybackSection.tsx`）、简介、演职员、剧照；右上角星标收藏 |
+| `pages/Search.tsx` | 在豆瓣（首页用的扩展）中搜索，海报网格（`components/MediaGrid.tsx`，与榜单页共用） |
+| `pages/History.tsx`、`pages/Favorites.tsx` | 按影视记录的播放历史与收藏（`store/history.ts` 的 `ntv.history.v2`、`store/favorites.ts` 的 `ntv.favorites.v2`，条目是 `store/snapshot.ts` 的影视快照）；旧的按资源站影片记录的 v1 数据不再读取 |
 | `pages/Match.tsx` | 手动选择播放源：按片名在所有资源站搜索，默认只列出片名（与年份）一致的（`lib/title-match.ts`）；点选后记住并返回详情 |
 
 ### 播放源匹配（找片与播放的衔接）
@@ -128,10 +130,9 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 | 下拉刷新指示器自绘 | nsh 在 Android 上用系统强调色画刷新圈，不跟主题；`pullValue` + `refreshIndicator` 可替换 |
 | 加载圈用 Canvas 画圆弧再整体旋转 | Android 上分边着色的边框画不成圆环 |
 | 两级分类 | 苹果 CMS 按一级分类查询只返回直接挂在它下面的影片（常为 0～1 部） |
-| 聚合搜索按站分组、不按片名合并 | 同名不同片、译名不同时合并容易出错 |
-| 平板两栏不用 `SplitView` | `SplitView` 要求每栏独立导航栈，与单一导航栈冲突；改为首页/搜索内左右两栏，播放仍压全屏页 |
+| 选择播放源的结果按站分组、不按片名合并 | 同名不同片、译名不同时合并容易出错；自动匹配只认片名归一化后相同且年份一致的 |
+| 播放历史与收藏按影视记录，不按资源站影片 | 换播放源后进度与收藏不丢；续播时线路按名字、选集按名字或下标在新源上找回 |
 | 平板判断用 `platform.idiom`（最短边 ≥ 600dp） | 手机横屏宽度也有 640dp，不能用 `horizontalSizeClass` |
 | 海报标题固定两行高 | 赛事类片名公共前缀长；固定高度让一行卡片底部对齐 |
 | 去广告用自定义播放列表解析器，不用本地代理 | 播放器是自己的 ExoPlayer，可直接替换解析器；规则放 Rust 便于用真实样本测试 |
-| 平板上从历史/收藏进入仍打开单独的详情页 | 这两页没有左侧海报墙，两栏没有意义 |
 | 播放中换线路只有无头测试 | 实测 12 个资源站都只有一条可直接播放的 m3u8 线路，真机上测不了；换线路与「下一集」走同一个 `playEpisode`，后者已真机验证 |

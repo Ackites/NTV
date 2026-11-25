@@ -1,7 +1,6 @@
 import { mount, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { nav } from "./nav";
-import { Detail } from "./pages/Detail";
 import { Favorites } from "./pages/Favorites";
 import { History } from "./pages/History";
 import { Main } from "./pages/Main";
@@ -39,15 +38,12 @@ function App() {
               );
             case "match":
               return <Match ext={route.ext} id={route.id} title={route.title} year={route.year} />;
-            case "detail":
-              return <Detail api={route.api} id={route.id} title={route.title} />;
             case "player":
               return (
                 <Player
+                  media={route.media}
                   api={route.api}
-                  id={route.id}
-                  title={route.title}
-                  pic={route.pic}
+                  vodId={route.vodId}
                   lines={route.lines}
                   line={route.line}
                   episode={route.episode}

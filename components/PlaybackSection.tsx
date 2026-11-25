@@ -5,23 +5,21 @@ import { type Playback, resolvePlayback } from "../lib/playback-source";
 import { formatDuration } from "../lib/time";
 import { nav } from "../nav";
 import { bindingOf, bindingsLoaded, setBinding } from "../store/bindings";
-import { historyOf, resumeTarget, type ResumeTarget } from "../store/history";
-import type { MediaRef } from "../store/library";
+import { historyOf, progressOf, resumeTarget, type ResumeTarget } from "../store/history";
+import type { MediaSnapshot } from "../store/snapshot";
 import { allSources, sourcesLoaded } from "../store/sources";
 import { Button, Chip, Pressable, SectionHeader, Spinner } from "../ui";
 
 export function PlaybackSection(props: {
-  media: MediaRef;
+  media: MediaSnapshot;
   target: { title: string; year: string | null } | null;
-  poster: string | null;
 }) {
   const key = { ext: props.media.ext, id: props.media.id };
   let last: Extract<Playback, { state: "ready" }> | null = null;
   const playback = resource(
     () => {
       if (!props.target || !sourcesLoaded() || !bindingsLoaded()) return null;
-      const binding = bindingOf(key);
-      return { target: props.target, binding, sources: allSources() };
+      return { target: props.target, binding: bindingOf(key), sources: allSources() };
     },
     async ({ target, binding, sources }) => {
       if (last && binding && last.source.api === binding.api && last.vod.summary.id === binding.vodId) return last;
@@ -40,10 +38,12 @@ export function PlaybackSection(props: {
     const p = playback();
     return p?.state === "ready" ? p : null;
   };
+  /** This media's history (kept across a source change, the line and episode being found again by name). */
+  const entry = () => historyOf(key);
   const resume = (): ResumeTarget | null => {
     const r = ready();
-    const entry = r ? historyOf(r.source.api, r.vod.summary.id) : null;
-    return r && entry ? resumeTarget(r.vod.lines, entry) : null;
+    const e = entry();
+    return r && e ? resumeTarget(r.vod.lines, e) : null;
   };
   const firstLine = (vod: VodDetail) => Math.max(0, vod.lines.findIndex((l) => l.playable && l.episodes.length > 0));
   const line = () => {
@@ -53,16 +53,15 @@ export function PlaybackSection(props: {
   const episodes = () => ready()?.vod.lines[line()]?.episodes ?? [];
 
   const choose = () =>
-    nav.push({ name: "match", ext: props.media.ext, id: props.media.id, title: props.target?.title ?? props.media.title, year: props.target?.year ?? null });
+    nav.push({ name: "match", ext: key.ext, id: key.id, title: props.target?.title ?? props.media.title, year: props.target?.year ?? null });
   const play = (episode: number, start: number) => {
     const r = ready();
     if (!r) return;
     nav.push({
       name: "player",
+      media: props.media,
       api: r.source.api,
-      id: r.vod.summary.id,
-      title: props.target?.title ?? props.media.title,
-      pic: props.poster,
+      vodId: r.vod.summary.id,
       lines: r.vod.lines,
       line: line(),
       episode,
@@ -86,16 +85,15 @@ export function PlaybackSection(props: {
       case "ready": {
         const r = resume();
         if (!r) return "播放";
-        const name = episodes()[r.episode]?.name ?? "";
-        const many = episodes().length > 1;
-        return [`继续播放`, many ? name : "", r.position > 0 ? formatDuration(r.position) : ""].filter(Boolean).join(" ");
+        const name = episodes().length > 1 ? (episodes()[r.episode]?.name ?? "") : "";
+        return ["继续播放", name, r.position > 0 ? formatDuration(r.position) : ""].filter(Boolean).join(" ");
       }
     }
   };
+  /** The progress on the button, shown only when resuming partway into this episode. */
   const progress = () => {
-    const r = ready();
-    const entry = r ? historyOf(r.source.api, r.vod.summary.id) : null;
-    return resume() && entry && entry.duration > 0 && resume()!.position > 0 ? entry.position / entry.duration : 0;
+    const e = entry();
+    return e && (resume()?.position ?? 0) > 0 ? progressOf(e) : 0;
   };
   const press = () => {
     const p = playback();
@@ -117,7 +115,13 @@ export function PlaybackSection(props: {
         class="self-stretch"
         onPress={press}
       />
-      <SourceLine playback={playback()} error={playback.error()} searching={searching()} lineName={ready()?.vod.lines[line()]?.name} onChoose={choose} />
+      <SourceLine
+        playback={playback()}
+        error={playback.error()}
+        searching={searching()}
+        lineName={ready()?.vod.lines[line()]?.name}
+        onChoose={choose}
+      />
       <If when={episodes().length > 1}>
         <View class="-mx-4 gap-3 pt-4">
           <SectionHeader title={`选集（${episodes().length}）`} />

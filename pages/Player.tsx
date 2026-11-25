@@ -6,6 +6,7 @@ import { describePlaybackError } from "../lib/playback-error";
 import { formatDuration } from "../lib/time";
 import { nav } from "../nav";
 import { recordHistory } from "../store/history";
+import type { MediaSnapshot } from "../store/snapshot";
 import { Button, Chip, IconButton, SeekBar, Spinner } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
@@ -21,10 +22,9 @@ const RESUME_MARGIN = 5;
 const WINDOWED_ORIENTATIONS = platform.idiom === "phone" ? (["portrait"] as const) : undefined;
 
 export function Player(props: {
+  media: MediaSnapshot;
   api: string;
-  id: string;
-  title: string;
-  pic: string | null;
+  vodId: string;
   lines: PlayLine[];
   line: number;
   episode: number;
@@ -62,10 +62,9 @@ export function Player(props: {
     if (!loaded || !l || !e) return;
     lastSave = Date.now();
     recordHistory({
+      media: props.media,
       api: props.api,
-      vodId: props.id,
-      name: props.title,
-      pic: props.pic,
+      vodId: props.vodId,
       lineName: l.name,
       episodeIndex: episodeIndex(),
       episodeName: e.name,
@@ -129,11 +128,11 @@ export function Player(props: {
     else nav.pop();
   };
 
-  const label = () => `${props.title} ${episode()?.name ?? ""}`;
+  const label = () => `${props.media.title} ${episode()?.name ?? ""}`;
 
   return (
     <NavPage
-      title={props.title}
+      title={props.media.title}
       headerVisible={false}
       popOnBack={!fullscreen()}
       onBackPress={() => {
@@ -277,7 +276,7 @@ export function Player(props: {
           <Scroll class="flex-1 bg-background">
             <View class="gap-5 p-4 pb-[env(safe-area-inset-bottom)]">
               <View class="gap-1">
-                <Text class="text-lg font-semibold text-foreground">{props.title}</Text>
+                <Text class="text-lg font-semibold text-foreground">{props.media.title}</Text>
                 <Text class="text-sm text-muted-foreground">{`${line()?.name ?? ""} · ${episode()?.name ?? ""}`}</Text>
               </View>
               <If when={props.lines.filter((l) => l.playable).length > 1}>

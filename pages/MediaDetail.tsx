@@ -4,8 +4,10 @@ import { PlaybackSection } from "../components/PlaybackSection";
 import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
+import { isFavorite, toggleFavorite } from "../store/favorites";
 import { extensionById, fetchDetail, imageReferer, type MediaRef } from "../store/library";
-import { Artwork, Button, Empty, Page, SectionHeader, Skeleton } from "../ui";
+import { type MediaSnapshot, snapshotOf } from "../store/snapshot";
+import { Artwork, Button, Empty, IconButton, Page, SectionHeader, Skeleton } from "../ui";
 
 const OVERVIEW_FOLD_LENGTH = 90;
 
@@ -19,6 +21,12 @@ export function MediaDetail(props: MediaRef) {
   const media = () => detail()?.media;
   const title = () => media()?.title ?? props.title;
   const backdrop = () => media()?.backdrop ?? props.backdrop ?? media()?.poster ?? props.poster ?? null;
+  const snapshot = (): MediaSnapshot => {
+    const m = media();
+    if (m) return snapshotOf(props.ext, m);
+    return { ext: props.ext, id: props.id, title: props.title, poster: props.poster ?? null, backdrop: props.backdrop ?? null, year: null, rating: null };
+  };
+  const favorite = () => isFavorite(props);
   const target = () => {
     const m = media();
     if (m) return { title: m.title, year: m.year ?? null };
@@ -26,7 +34,22 @@ export function MediaDetail(props: MediaRef) {
   };
 
   return (
-    <Page title={title()} bar="overlay" onBack={() => nav.pop()}>
+    <Page
+      title={title()}
+      bar="overlay"
+      onBack={() => nav.pop()}
+      actions={
+        <If when={media()}>
+          <IconButton
+            icon={favorite() ? "star-filled" : "star"}
+            label={favorite() ? "取消收藏" : "收藏"}
+            variant="glass"
+            tone={favorite() ? "highlight" : undefined}
+            onPress={() => toggleFavorite(snapshot())}
+          />
+        </If>
+      }
+    >
       <Scroll class="flex-1">
         <Artwork src={backdrop()} referer={referer} ratio={isTablet ? 16 / 9 : 4 / 5} class="w-full">
           <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={{ pointerEvents: "none" }} />
@@ -42,7 +65,7 @@ export function MediaDetail(props: MediaRef) {
         </Artwork>
 
         <View class="gap-7 px-4 pt-3 pb-[env(safe-area-inset-bottom)]">
-          <PlaybackSection media={props} target={target()} poster={media()?.poster ?? props.poster ?? null} />
+          <PlaybackSection media={snapshot()} target={target()} />
           <If when={!detail.error()} else={
             <Empty icon="alert" title="资料加载失败" description={errorMessage(detail.error())}>
               <Button label="重试" icon="refresh" variant="secondary" onPress={() => detail.refetch()} />

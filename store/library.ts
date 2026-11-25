@@ -24,6 +24,11 @@ export const extensionById = (id: string): Extension | undefined => builtins.fin
 
 export const imageReferer = (ext: Extension): string | null => ext.manifest.imageReferer ?? null;
 
+export function refererFor(extId: string): string | null {
+  const ext = extensionById(extId);
+  return ext ? imageReferer(ext) : null;
+}
+
 const env = persisted<Record<string, Record<string, string>>>("ntv.extension-env.v1", {}, (raw) =>
   raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, Record<string, string>>) : null,
 );
@@ -43,6 +48,9 @@ export const fetchLists = (ext: Extension): Promise<MediaList[]> => Library.list
 
 export const fetchList = (ext: Extension, listId: string, page: number): Promise<MediaPage> =>
   Library.list(ext.source, envOf(ext), listId, page);
+
+export const fetchSearch = (ext: Extension, keyword: string, page: number): Promise<MediaPage> =>
+  Library.search(ext.source, envOf(ext), keyword, page);
 
 export const fetchDetail = (ext: Extension, id: string): Promise<MediaDetail | null> =>
   Library.detail(ext.source, envOf(ext), id);

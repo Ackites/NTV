@@ -1,11 +1,12 @@
+// A different source keeps the same entry: resuming finds the line by name and the episode by name or index on the new source.
 import type { PlayLine } from "ntv-native";
 import { persisted } from "./persist";
+import { isSnapshot, type MediaKey, type MediaSnapshot, sameMedia } from "./snapshot";
 
 export interface HistoryEntry {
+  media: MediaSnapshot;
   api: string;
   vodId: string;
-  name: string;
-  pic: string | null;
   lineName: string;
   episodeIndex: number;
   episodeName: string;
@@ -21,23 +22,21 @@ const MAX_ENTRIES = 200;
 /** Less than this many seconds left counts as watched. */
 const FINISH_MARGIN = 15;
 
-const state = persisted<HistoryEntry[]>("ntv.history.v1", [], parseEntries);
-
-const same = (e: HistoryEntry, api: string, vodId: string) => e.api === api && e.vodId === vodId;
+const state = persisted<HistoryEntry[]>("ntv.history.v2", [], parseEntries);
 
 /** The whole history, most recent first. */
 export const allHistory = () => state.get();
 
-export const historyOf = (api: string, vodId: string) => state.get().find((e) => same(e, api, vodId)) ?? null;
+export const historyOf = (m: MediaKey) => state.get().find((e) => sameMedia(e.media, m)) ?? null;
 
 export function recordHistory(entry: Omit<HistoryEntry, "updatedAt">) {
   state.update((list) =>
-    [{ ...entry, updatedAt: Date.now() }, ...list.filter((e) => !same(e, entry.api, entry.vodId))].slice(0, MAX_ENTRIES),
+    [{ ...entry, updatedAt: Date.now() }, ...list.filter((e) => !sameMedia(e.media, entry.media))].slice(0, MAX_ENTRIES),
   );
 }
 
-export function removeHistory(api: string, vodId: string) {
-  state.update((list) => list.filter((e) => !same(e, api, vodId)));
+export function removeHistory(m: MediaKey) {
+  state.update((list) => list.filter((e) => !sameMedia(e.media, m)));
 }
 
 export function clearHistory() {
@@ -46,6 +45,9 @@ export function clearHistory() {
 
 /** Whether this episode is finished. */
 export const isFinished = (e: HistoryEntry) => e.duration > 0 && e.position >= e.duration - FINISH_MARGIN;
+
+/** The share of this episode seen (0 to 1), 0 while the duration is unknown. */
+export const progressOf = (e: HistoryEntry) => (e.duration > 0 ? Math.min(1, e.position / e.duration) : 0);
 
 export interface ResumeTarget {
   line: number;
@@ -74,10 +76,9 @@ function isEntry(value: unknown): value is HistoryEntry {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   return (
+    isSnapshot(v.media) &&
     typeof v.api === "string" &&
     typeof v.vodId === "string" &&
-    typeof v.name === "string" &&
-    (typeof v.pic === "string" || v.pic === null) &&
     typeof v.lineName === "string" &&
     typeof v.episodeIndex === "number" &&
     typeof v.episodeName === "string" &&

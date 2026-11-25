@@ -47,5 +47,5 @@ CLI、宿主与 crate 必须是同一版本：
 
 - `"rust"` 里的每个 crate 都要有 `#[native_module]`；`ntv-player` 只注册原生组件，导出一个空的 UI 集。
 - 页面只从 `ui/` 引入控件；新控件先在 `ui/` 实现，并加到 `pages/UiGallery.tsx`（「我的 → 组件展示」）。
-- 存储键带版本号（如 `ntv.history.v1`）；存的数据坏了就丢弃回默认值，不做迁移。
+- 存储键带版本号（如 `ntv.history.v2`）；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
 - 提交信息中文，前缀 `feat:` / `fix:` / `chore:` / `docs:`。

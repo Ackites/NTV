@@ -3,11 +3,13 @@ import { Text, View } from "nsh";
 import type { Media } from "ntv-native";
 import { Artwork, GLASS_CLASS, GLASS_STYLE, Icon, type IconName, Pressable } from "../ui";
 
-export function mediaCaption(media: Media): string {
+export type TileMedia = Pick<Media, "title" | "poster" | "backdrop" | "year" | "rating"> & { subtitle?: string | null };
+
+export function mediaCaption(media: TileMedia): string {
   return [media.year, media.rating ? media.rating.toFixed(1) : null].filter(Boolean).join(" · ");
 }
 
-export function PosterTile(props: { media: Media; referer: string | null; onPress: () => void; class?: string }) {
+export function PosterTile(props: { media: TileMedia; referer: string | null; onPress: () => void; class?: string }) {
   return (
     <Pressable onPress={() => props.onPress()} accessibilityLabel={props.media.title} class={`gap-1.5 ${props.class ?? ""}`}>
       <Artwork
@@ -25,7 +27,9 @@ export function PosterTile(props: { media: Media; referer: string | null; onPres
 }
 
 export function BackdropTile(props: {
-  media: Media;
+  media: TileMedia;
+  /** The caption under the title; without one the short subtitle, or the year and the rating. */
+  caption?: string;
   referer: string | null;
   onPress: () => void;
   progress?: number;
@@ -53,7 +57,7 @@ export function BackdropTile(props: {
       <View class="gap-0.5">
         <Text class="text-[15px] text-foreground line-clamp-1">{props.media.title}</Text>
         <Text class="text-[13px] text-muted-foreground line-clamp-1">
-          {props.media.subtitle && props.media.subtitle.length <= 12 ? props.media.subtitle : mediaCaption(props.media) || " "}
+          {props.caption ?? (props.media.subtitle && props.media.subtitle.length <= 12 ? props.media.subtitle : mediaCaption(props.media) || " ")}
         </Text>
       </View>
     </Pressable>

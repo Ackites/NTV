@@ -1,14 +1,10 @@
 import { persisted } from "./persist";
+import type { MediaKey } from "./snapshot";
 
 export interface Binding {
   api: string;
   vodId: string;
   name: string;
-}
-
-export interface MediaKey {
-  ext: string;
-  id: string;
 }
 
 const keyOf = (m: MediaKey) => `${m.ext}|${m.id}`;
