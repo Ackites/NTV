@@ -2,12 +2,12 @@ import { batch, cleanup, type NativeComponentRef, platform, Scroll, signal, Text
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import { VideoPlayer } from "../components/VideoPlayer";
+import { PlayerControls } from "../components/PlayerControls";
 import { describePlaybackError } from "../lib/playback-error";
-import { formatDuration } from "../lib/time";
 import { nav } from "../nav";
 import { recordHistory } from "../store/history";
 import type { MediaSnapshot } from "../store/snapshot";
-import { Button, Chip, IconButton, SeekBar, Spinner } from "../ui";
+import { Button, Chip, SectionHeader, Spinner } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
@@ -123,12 +123,23 @@ export function Player(props: {
     poke();
   };
 
+  const skip = (delta: number) => {
+    const d = duration();
+    if (d <= 0) return;
+    const target = Math.min(Math.max(time() + delta, 0), d);
+    player?.command("seek", target);
+    time.set(target);
+    save();
+    poke();
+  };
+
   const back = () => {
     if (fullscreen()) fullscreen.set(false);
     else nav.pop();
   };
 
-  const label = () => `${props.media.title} ${episode()?.name ?? ""}`;
+  const subtitle = () => `${line()?.name ?? ""} · ${episode()?.name ?? ""}`;
+  const playableLines = () => props.lines.filter((l) => l.playable).length;
 
   return (
     <NavPage
@@ -196,7 +207,8 @@ export function Player(props: {
               else poke();
             }}
           >
-            <If when={buffering() && !error()}>
+            {/* 控制层隐藏时仍显示缓冲圈 */}
+            <If when={buffering() && !error() && !controls()}>
               <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
                 <Spinner size="lg" />
               </View>
@@ -210,79 +222,54 @@ export function Player(props: {
               )}
             </If>
             <If when={controls()}>
-              <View class="absolute inset-x-0 top-0 flex-row items-center gap-1 px-2 py-1">
-                <IconButton icon="back" label="返回" variant="glass" size="sm" onPress={back} />
-                <Text class="flex-1 text-sm font-medium text-scrim-foreground line-clamp-1">{label()}</Text>
-              </View>
-              <If when={!error() && !buffering()}>
-                <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "box-none" }}>
-                  <IconButton
-                    icon={paused() ? "play" : "pause"}
-                    label={paused() ? "播放" : "暂停"}
-                    variant="glass"
-                    size="lg"
-                    onPress={togglePaused}
-                  />
-                </View>
-              </If>
-              <View class="absolute inset-x-0 bottom-0 flex-row items-center gap-2 bg-scrim px-3 py-1">
-                <Text class="text-xs text-scrim-foreground">{formatDuration(scrub() ?? time())}</Text>
-                <SeekBar
-                  value={scrub() ?? time()}
-                  max={duration()}
-                  disabled={duration() <= 0}
-                  class="flex-1"
-                  onSeeking={(seconds) => {
-                    scrub.set(seconds);
-                    controls.set(true);
-                    clearTimeout(hideTimer);
-                  }}
-                  onSeek={(seconds) => {
-                    player?.command("seek", seconds);
-                    batch(() => {
-                      time.set(seconds);
-                      scrub.set(null);
-                    });
-                    save();
-                    poke();
-                  }}
-                />
-                <Text class="text-xs text-scrim-foreground">{formatDuration(duration())}</Text>
-                <If when={hasNext()}>
-                  <IconButton
-                    icon="forward"
-                    label="下一集"
-                    variant="ghost"
-                    size="sm"
-                    onPress={() => playEpisode(lineIndex(), episodeIndex() + 1)}
-                  />
-                </If>
-                <IconButton
-                  icon={fullscreen() ? "fullscreen-exit" : "fullscreen"}
-                  label={fullscreen() ? "退出全屏" : "全屏"}
-                  variant="ghost"
-                  size="sm"
-                  onPress={() => {
-                    fullscreen.update((f) => !f);
-                    poke();
-                  }}
-                />
-              </View>
+              <PlayerControls
+                title={props.media.title}
+                subtitle={subtitle()}
+                paused={paused()}
+                buffering={buffering()}
+                error={!!error()}
+                time={scrub() ?? time()}
+                duration={duration()}
+                hasNext={hasNext()}
+                fullscreen={fullscreen()}
+                onBack={back}
+                onTogglePaused={togglePaused}
+                onSkip={skip}
+                onNext={() => playEpisode(lineIndex(), episodeIndex() + 1)}
+                onToggleFullscreen={() => {
+                  fullscreen.update((f) => !f);
+                  poke();
+                }}
+                onSeeking={(seconds) => {
+                  scrub.set(seconds);
+                  controls.set(true);
+                  clearTimeout(hideTimer);
+                }}
+                onSeek={(seconds) => {
+                  player?.command("seek", seconds);
+                  batch(() => {
+                    time.set(seconds);
+                    scrub.set(null);
+                  });
+                  save();
+                  poke();
+                }}
+              />
             </If>
           </View>
         </View>
 
         <If when={!fullscreen()}>
           <Scroll class="flex-1 bg-background">
-            <View class="gap-5 p-4 pb-[env(safe-area-inset-bottom)]">
-              <View class="gap-1">
-                <Text class="text-lg font-semibold text-foreground">{props.media.title}</Text>
-                <Text class="text-sm text-muted-foreground">{`${line()?.name ?? ""} · ${episode()?.name ?? ""}`}</Text>
+            <View class="gap-6 pt-4 pb-[env(safe-area-inset-bottom)]">
+              <View class="gap-1 px-4">
+                <Text role="header" class="text-[22px] leading-7 font-bold text-foreground line-clamp-2">{props.media.title}</Text>
+                <Text class="text-[15px] text-muted-foreground line-clamp-1">{subtitle()}</Text>
               </View>
-              <If when={props.lines.filter((l) => l.playable).length > 1}>
+              <If when={playableLines() > 1}>
                 <View class="gap-3">
-                  <Text class="text-base font-semibold text-foreground">线路</Text>
-                  <View class="flex-row flex-wrap gap-2">
+                  <SectionHeader title="线路" />
+                  <Scroll horizontal scrollbar={false} contentClass="flex-row gap-2 px-4">
                     <Each of={props.lines}>
                       {(l, index) => (
                         <If when={l().playable}>
@@ -298,18 +285,19 @@ export function Player(props: {
                         </If>
                       )}
                     </Each>
-                  </View>
+                  </Scroll>
                 </View>
               </If>
               <View class="gap-3">
-                <Text class="text-base font-semibold text-foreground">{`选集（${line()?.episodes.length ?? 0}）`}</Text>
-                <View class="flex-row flex-wrap gap-2">
+                <SectionHeader title={`选集（${line()?.episodes.length ?? 0}）`} />
+                <View class="flex-row flex-wrap gap-2 px-4">
                   <Each of={line()?.episodes ?? []}>
                     {(e, index) => (
                       <Chip
                         label={e().name}
                         selected={episodeIndex() === index()}
                         disabled={!e().playable}
+                        class="max-w-56"
                         onPress={() => {
                           if (episodeIndex() !== index()) playEpisode(lineIndex(), index());
                         }}

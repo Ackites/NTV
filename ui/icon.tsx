@@ -40,6 +40,25 @@ const star = (cx: CanvasRenderingContext2D, fill: boolean) => {
   else cx.stroke();
 };
 
+/** A 10 second skip: a large arc with its gap at the top left holding an arrow and "10" in the middle. Forward is the horizontal mirror of back (with the digits not mirrored). */
+const skip = (cx: CanvasRenderingContext2D, back: boolean) => {
+  cx.save();
+  if (!back) {
+    cx.translate(24, 0);
+    cx.scale(-1, 1);
+  }
+  cx.beginPath();
+  cx.arc(12, 13, 8.5, -Math.PI * 0.6, Math.PI * 1.25);
+  cx.stroke();
+  // The arrow sits at the top of the gap (the arc's start) pointing counterclockwise
+  line(cx, [12.5, 1.8, 9.5, 4.5, 12.5, 7.2]);
+  cx.restore();
+  cx.font = "bold 7.5px sans-serif";
+  cx.textAlign = "center";
+  cx.textBaseline = "middle";
+  cx.fillText("10", 12, 13.5);
+};
+
 /** A filled triangle (play). */
 const triangle = (cx: CanvasRenderingContext2D, points: number[]) => {
   cx.beginPath();
@@ -71,6 +90,8 @@ const GLYPHS = {
     rect(cx, 7, 5, 3.5, 14, 1, true);
     rect(cx, 13.5, 5, 3.5, 14, 1, true);
   },
+  "skip-back": (cx) => skip(cx, true),
+  "skip-forward": (cx) => skip(cx, false),
   back: (cx) => line(cx, [15, 5, 8, 12, 15, 19]),
   forward: (cx) => line(cx, [9, 5, 16, 12, 9, 19]),
   "chevron-down": (cx) => line(cx, [6, 9, 12, 15, 18, 9]),
