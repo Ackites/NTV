@@ -26,7 +26,8 @@
 nsh check; nsh build; nsh test
 # 3. 打正式包（先重新生成播放器胶水 jar，再用发布密钥签名，最后校验证书）
 pwsh tools/release-android.ps1            # 产物：.nsh/out/NTV.apk
-pwsh tools/release-android.ps1 -Install   # 同时 adb 覆盖安装到当前设备
+pwsh tools/release-android.ps1 -Install   # 同时 adb 覆盖安装到设备
+pwsh tools/release-android.ps1 -Install -Serial 127.0.0.1:16448   # adb 连着多台设备时指定（或设 NTV_ADB_SERIAL / ANDROID_SERIAL）
 ```
 
 脚本从 `keys/ntv-release.password` 读取密码，只通过环境变量 `NSH_KEYSTORE_PASSWORD` 交给本次 `nsh package`，结束即清除，不打印。签名校验输出的证书应为 `CN=NTV`；若是 `CN=Android Debug` 脚本会报错。

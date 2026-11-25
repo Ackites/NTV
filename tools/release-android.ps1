@@ -5,7 +5,9 @@ param(
     [string]$Keystore = (Join-Path $PSScriptRoot '../keys/ntv-release.p12'),
     [string]$PasswordFile = (Join-Path $PSScriptRoot '../keys/ntv-release.password'),
     [string]$Alias = 'ntv',
-    [switch]$Install
+    [switch]$Install,
+    # Which device to install on (required with several connected); NTV_ADB_SERIAL first and ANDROID_SERIAL after
+    [string]$Serial = $(if ($env:NTV_ADB_SERIAL) { $env:NTV_ADB_SERIAL } else { $env:ANDROID_SERIAL })
 )
 $ErrorActionPreference = 'Stop'
 foreach ($f in $Keystore, $PasswordFile) { if (-not (Test-Path $f)) { throw "找不到 $f" } }
@@ -38,6 +40,11 @@ Write-Output "已生成正式包：$apk"
 
 if ($Install) {
     $adb = Join-Path $sdk 'platform-tools/adb.exe'
-    & $adb install -r $apk
-    if ($LASTEXITCODE -ne 0) { throw '安装失败：若设备上装着调试签名的同包名应用，先卸载它' }
+    $target = if ($Serial) { @('-s', $Serial) } else { @() }
+    $out = & $adb @target install -r $apk 2>&1
+    $out | Select-Object -Last 2
+    if ($LASTEXITCODE -ne 0) {
+        # INSTALL_FAILED_UPDATE_INCOMPATIBLE: the device holds a debug signed app of the same package, which has to be uninstalled first (clearing its data)
+        throw "安装失败：$($out | Select-Object -Last 1)"
+    }
 }
