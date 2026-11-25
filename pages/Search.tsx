@@ -102,6 +102,7 @@ export function Search() {
                   <SourceSection
                     source={source()}
                     result={results()[source().id]}
+                    selectedId={selected()?.api === source().api ? selected()?.id : undefined}
                     onOpen={(vod) => open(source(), vod)}
                   />
                 )}
@@ -115,7 +116,12 @@ export function Search() {
   );
 }
 
-function SourceSection(props: { source: Source; result: SourceResult | undefined; onOpen: (vod: VodSummary) => void }) {
+function SourceSection(props: {
+  source: Source;
+  result: SourceResult | undefined;
+  selectedId?: string;
+  onOpen: (vod: VodSummary) => void;
+}) {
   const items = () => (props.result?.state === "ready" ? props.result.items : []);
   const failure = () => (props.result?.state === "error" ? props.result.message : null);
   const status = () => {
@@ -148,7 +154,7 @@ function SourceSection(props: { source: Source; result: SourceResult | undefined
         >
           {(vod) => (
             <View class="w-28">
-              <PosterCard vod={vod()} onPress={() => props.onOpen(vod())} />
+              <PosterCard vod={vod()} selected={props.selectedId === vod().id} onPress={() => props.onOpen(vod())} />
             </View>
           )}
         </List>

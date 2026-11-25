@@ -168,7 +168,11 @@ export function Home() {
         >
           {(vod) => (
             <View class="flex-1 p-1.5">
-              <PosterCard vod={vod()} onPress={() => open(vod().id, vod().name)} />
+              <PosterCard
+                vod={vod()}
+                selected={selected()?.api === currentSource()?.api && selected()?.id === vod().id}
+                onPress={() => open(vod().id, vod().name)}
+              />
             </View>
           )}
         </List>

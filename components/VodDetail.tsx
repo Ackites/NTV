@@ -7,6 +7,8 @@ import { isFavorite, toggleFavorite } from "../store/favorites";
 import { historyOf, type ResumeTarget, resumeTarget } from "../store/history";
 import { Badge, Button, Chip, Empty, IconButton, Spinner } from "../ui";
 
+const SUMMARY_FOLD_LENGTH = 60;
+
 export interface VodRef {
   api: string;
   id: string;
@@ -167,9 +169,12 @@ function DetailBody(props: { vod: VodDetail; api: string; id: string }) {
               >
                 {content()}
               </Text>
-              <Text class="text-sm text-primary" onPress={() => expanded.update((e) => !e)}>
-                {expanded() ? "收起" : "展开"}
-              </Text>
+              {/* 短简介（三行以内放得下）不显示展开 */}
+              <If when={content().length > SUMMARY_FOLD_LENGTH}>
+                <Text class="text-sm text-primary" onPress={() => expanded.update((e) => !e)}>
+                  {expanded() ? "收起" : "展开"}
+                </Text>
+              </If>
             </View>
           )}
         </If>
