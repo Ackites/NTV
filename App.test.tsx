@@ -270,6 +270,130 @@ test("资料来源：填写 TMDB 令牌、测试连接后设为首页来源", as
   await app.waitFor("TMDB 的片");
 });
 
+const EXT_URL = "https://ext.example/demo.js";
+function demoExtension(version: number, hosts = "api.demo.example", id = "demo") {
+  return [
+    "// ==NTVExtension==",
+    `// @id ${id}`,
+    "// @name 示例来源",
+    `// @version ${version}`,
+    "// @description 测试用扩展",
+    `// @hosts ${hosts}`,
+    "// ==/NTVExtension==",
+    'export function lists() { return [{ id: "hot", title: "示例热门", group: "热门" }]; }',
+    'export function list(id, page) { return { items: [{ id: "1", kind: "movie", title: "示例的片" }], hasMore: false }; }',
+    "export function detail(id) { return null; }",
+    "export function search(keyword, page) { return { items: [], hasMore: false }; }",
+  ].join("\n");
+}
+
+/** Presets one subscription (matching the key and shape of store/subscriptions.ts). */
+const subscribed = (version: number, extra: Record<string, string> = {}) => ({
+  "ntv.subscriptions.v1": JSON.stringify([
+    { url: EXT_URL, source: demoExtension(version), addedAt: 1, checkedAt: 0, pendingVersion: null },
+  ]),
+  ...extra,
+});
+
+test("扩展订阅：按地址下载，确认版本与域名后添加，设为首页来源", async () => {
+  const app = await open("./App.tsx", { network: { ...DOUBAN_NETWORK, [EXT_URL]: { body: demoExtension(1) } } });
+  app.onDialog((d) => (d.title === "添加「示例来源」？" ? "添加" : null));
+  await app.press("role:tab[我的]");
+  await app.press("资料来源");
+  await app.press("role:button[添加扩展]");
+  await app.type("label:扩展地址", EXT_URL);
+  await app.press("role:button[下载并添加]");
+  await app.waitFor("版本 1 · 订阅");
+  expect(app.dialogs()[0].message).toContain("可访问：api.demo.example");
+  await app.waitFor(`text:${EXT_URL}`);
+  await app.press("role:button[设为首页来源]");
+  await app.waitFor("首页正在使用这个来源");
+  await app.back();
+  await app.waitFor("已订阅");
+  await app.back();
+  await app.press("role:tab[首页]");
+  await app.waitFor("示例的片");
+});
+
+test("扩展订阅：取消确认不添加；重名、不是扩展、下载失败都给出原因", async () => {
+  const app = await open("./App.tsx", {
+    network: {
+      ...DOUBAN_NETWORK,
+      [EXT_URL]: { body: demoExtension(1) },
+      "https://ext.example/douban.js": { body: demoExtension(1, "x.example", "douban") },
+      "https://ext.example/page.html": { body: "<html>不是扩展</html>" },
+      "https://ext.example/gone.js": { status: 404, body: "" },
+    },
+  });
+  // No answer is set, so the confirmation box is cancelled
+  await app.press("role:tab[我的]");
+  await app.press("资料来源");
+  await app.press("role:button[添加扩展]");
+  const tryAdd = async (url: string) => {
+    await app.clear("label:扩展地址");
+    await app.type("label:扩展地址", url);
+    await app.press("role:button[下载并添加]");
+  };
+  await tryAdd(EXT_URL);
+  await app.waitUntil(() => app.dialogs().length === 1);
+  await app.waitFor("label:扩展地址");
+  await tryAdd("https://ext.example/douban.js");
+  await app.waitFor("扩展 id「douban」与内置扩展重名");
+  await tryAdd("https://ext.example/page.html");
+  await app.waitFor("不是有效的 NTV 扩展：扩展清单无效：缺少 // ==NTVExtension== 声明块");
+  await tryAdd("https://ext.example/gone.js");
+  await app.waitFor("下载失败：服务器返回 HTTP 404");
+  await app.back();
+  expect(app.count("已订阅")).toBe(0);
+});
+
+test("扩展订阅：启动时自动更新没有新增域名的新版本", async () => {
+  const app = await open("./App.tsx", {
+    storage: subscribed(1),
+    network: { ...DOUBAN_NETWORK, [EXT_URL]: { body: demoExtension(2) } },
+  });
+  await app.press("role:tab[我的]");
+  await app.press("资料来源");
+  await app.press("示例来源");
+  await app.waitFor("版本 2 · 订阅");
+});
+
+test("扩展订阅：新增域名的新版本要确认后才更新", async () => {
+  const app = await open("./App.tsx", {
+    storage: subscribed(1),
+    network: { ...DOUBAN_NETWORK, [EXT_URL]: { body: demoExtension(3, "api.demo.example cdn.other.example") } },
+  });
+  await app.press("role:tab[我的]");
+  await app.press("资料来源");
+  await app.waitFor("有更新");
+  await app.press("示例来源");
+  await app.waitFor("版本 1 · 订阅");
+  await app.waitFor("有新版本 3：需要访问新的域名，确认后才会更新");
+  app.onDialog((d) => (d.title === "更新「示例来源」到版本 3？" ? "更新" : null));
+  await app.press("role:button[更新扩展]");
+  await app.waitFor("已更新到版本 3");
+  await app.waitFor("版本 3 · 订阅");
+  expect(app.dialogs()[0].message).toContain("新版本需要访问新的域名：cdn.other.example");
+});
+
+test("扩展订阅：删除正在使用的扩展，首页退回豆瓣", async () => {
+  const app = await open("./App.tsx", {
+    storage: subscribed(1, { "ntv.library.v1": JSON.stringify({ primary: "demo" }) }),
+    network: { ...DOUBAN_NETWORK, [EXT_URL]: { body: demoExtension(1) } },
+  });
+  await app.waitFor("示例的片");
+  app.onDialog((d) => (d.title === "删除「示例来源」？" ? "删除" : null));
+  await app.press("role:tab[我的]");
+  await app.press("资料来源");
+  await app.press("示例来源");
+  await app.press("role:button[删除扩展]");
+  await app.waitFor("内置");
+  expect(app.count("已订阅")).toBe(0);
+  await app.back();
+  await app.press("role:tab[首页]");
+  await app.waitFor("豆瓣电影 Top250");
+});
+
 test("媒体库：分类方块进入榜单页", async () => {
   const app = await open("./App.tsx", { network: DOUBAN_NETWORK });
   await app.press("label:国产剧");

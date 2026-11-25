@@ -11,6 +11,7 @@ export type Route =
   | { name: "gallery" }
   | { name: "extensions" }
   | { name: "extension"; id: string }
+  | { name: "extension-add" }
   | { name: "media-list"; ext: string; listId: string; title: string }
   | { name: "media"; ext: string; id: string; title: string; poster?: string | null; backdrop?: string | null }
   | { name: "match"; ext: string; id: string; title: string; year: string | null }

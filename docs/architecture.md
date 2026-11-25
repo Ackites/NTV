@@ -102,6 +102,8 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 | `pages/MediaList.tsx` | 一个榜单的海报网格（手机 3 列、平板 6 列），分页加载 |
 | `pages/MediaDetail.tsx` | 大背景图渐隐到黑、片名与元信息、播放区（`components/PlaybackSection.tsx`）、简介、演职员、剧照；右上角星标收藏 |
 | `pages/Extensions.tsx`、`pages/ExtensionDetail.tsx` | 资料来源：扩展列表（使用中、需要配置），扩展页填写配置项（隐藏输入，只存本机 `ntv.extension-env.v1`）、保存并测试连接、设为首页来源（`ntv.library.v1`）。配置项没填全的扩展不会被用作首页来源；换来源或改配置项时首页与搜索整页重建 |
+| `pages/ExtensionAdd.tsx` | 按地址订阅第三方扩展：`lib/extension-source.ts` 整理地址（GitHub 文件页转原始地址）、下载（≤ 512 KB）并读出清单，列出版本与可访问的域名请用户确认；订阅存 `store/subscriptions.ts`（`ntv.subscriptions.v1`，含源码）。启动后每天自动检查一次更新：没有新增域名的直接替换，新增域名的标「有更新」，在扩展页确认；扩展页还有手动检查更新与删除。规则见 [extensions.md](extensions.md#发布与订阅) |
+| `pages/Main.tsx` | 来源设置、配置项与订阅都从存储读出后（`libraryReady`）才加载首页与搜索，免得先按默认来源加载一遍再换 |
 | `pages/Search.tsx` | 在豆瓣（首页用的扩展）中搜索，海报网格（`components/MediaGrid.tsx`，与榜单页共用） |
 | `pages/History.tsx`、`pages/Favorites.tsx` | 海报网格（`components/SnapshotGrid.tsx`，历史的海报底部带本集进度）；顶栏“编辑”后海报右上角出现删除钮，并可清空。按影视记录的播放历史与收藏（`store/history.ts` 的 `ntv.history.v2`、`store/favorites.ts` 的 `ntv.favorites.v2`，条目是 `store/snapshot.ts` 的影视快照）；旧的按资源站影片记录的 v1 数据不再读取 |
 | `pages/Match.tsx` | 手动选择播放源：按片名在所有资源站搜索，默认只列出片名（与年份）一致的（`lib/title-match.ts`）；点选后记住并返回详情 |

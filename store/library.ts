@@ -7,10 +7,12 @@ import {
   type MediaPage,
 } from "ntv-native";
 import { persisted } from "./persist";
+import { allSubscriptions, manifestOf, removeSubscription, subscriptionsLoaded } from "./subscriptions";
 
 export interface Extension {
   manifest: ExtensionManifest;
   source: string;
+  url: string | null;
 }
 
 export interface MediaRef {
@@ -21,11 +23,26 @@ export interface MediaRef {
   backdrop?: string | null;
 }
 
-const builtins: Extension[] = Library.builtins().map((source) => ({ source, manifest: Library.manifest(source) }));
+const builtins: Extension[] = Library.builtins().map((source) => ({ source, manifest: Library.manifest(source), url: null }));
 
-export const allExtensions = (): Extension[] => builtins;
+export const isBuiltinId = (id: string) => builtins.some((e) => e.manifest.id === id);
 
-export const extensionById = (id: string): Extension | undefined => builtins.find((e) => e.manifest.id === id);
+const subscribed = new Map<string, Extension>();
+
+export const subscribedExtensions = (): Extension[] =>
+  allSubscriptions().map((s) => {
+    const key = `${s.url}\n${s.source}`;
+    let ext = subscribed.get(key);
+    if (!ext) {
+      ext = { source: s.source, manifest: manifestOf(s.source), url: s.url };
+      subscribed.set(key, ext);
+    }
+    return ext;
+  });
+
+export const allExtensions = (): Extension[] => [...builtins, ...subscribedExtensions()];
+
+export const extensionById = (id: string): Extension | undefined => allExtensions().find((e) => e.manifest.id === id);
 
 export const imageReferer = (ext: Extension): string | null => ext.manifest.imageReferer ?? null;
 
@@ -66,6 +83,21 @@ export const isPrimary = (ext: Extension) => primaryExtension().manifest.id === 
 
 export function setPrimaryExtension(ext: Extension) {
   settings.set({ primary: ext.manifest.id });
+}
+
+/** The source setting, the settings and the subscriptions are all read from storage, and the home page holds off until then so it does not load once with the default source and then switch. */
+export const libraryReady = () => settings.loaded() && env.loaded() && subscriptionsLoaded();
+
+export function removeExtension(ext: Extension) {
+  if (!ext.url) return;
+  const id = ext.manifest.id;
+  removeSubscription(ext.url);
+  env.update((all) => {
+    const next = { ...all };
+    delete next[id];
+    return next;
+  });
+  if (settings.get().primary === id) settings.set({ primary: null });
 }
 
 /** The identity of the home source and its settings, which recreates the home page and search when it changes (a new source or a changed token both need a reload). */
