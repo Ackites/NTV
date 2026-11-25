@@ -9,7 +9,22 @@ export function mediaCaption(media: TileMedia): string {
   return [media.year, media.rating ? media.rating.toFixed(1) : null].filter(Boolean).join(" · ");
 }
 
-export function PosterTile(props: { media: TileMedia; referer: string | null; onPress: () => void; class?: string }) {
+function ProgressBar(props: { value: number; class: string }) {
+  return (
+    <View class={`absolute overflow-hidden rounded-full bg-foreground/30 ${props.class}`} style={{ pointerEvents: "none" }}>
+      <View class="h-full rounded-full bg-highlight" style={{ width: `${Math.min(1, Math.max(0, props.value)) * 100}%` }} />
+    </View>
+  );
+}
+
+export function PosterTile(props: {
+  media: TileMedia;
+  referer: string | null;
+  onPress: () => void;
+  caption?: string;
+  progress?: number;
+  class?: string;
+}) {
   return (
     <Pressable onPress={() => props.onPress()} accessibilityLabel={props.media.title} class={`gap-1.5 ${props.class ?? ""}`}>
       <Artwork
@@ -17,10 +32,14 @@ export function PosterTile(props: { media: TileMedia; referer: string | null; on
         referer={props.referer}
         ratio={2 / 3}
         class="rounded-[10px] border border-border"
-      />
+      >
+        <If when={(props.progress ?? 0) > 0}>
+          <ProgressBar value={props.progress ?? 0} class="inset-x-2 bottom-2 h-1" />
+        </If>
+      </Artwork>
       <View class="gap-0.5">
         <Text class="text-[15px] text-foreground line-clamp-1">{props.media.title}</Text>
-        <Text class="text-[13px] text-muted-foreground line-clamp-1">{mediaCaption(props.media) || " "}</Text>
+        <Text class="text-[13px] text-muted-foreground line-clamp-1">{props.caption ?? (mediaCaption(props.media) || " ")}</Text>
       </View>
     </Pressable>
   );
@@ -49,9 +68,7 @@ export function BackdropTile(props: {
           </View>
         </View>
         <If when={(props.progress ?? 0) > 0}>
-          <View class="absolute inset-x-0 bottom-0 h-1 bg-foreground/25">
-            <View class="h-full bg-highlight" style={{ width: `${Math.min(1, props.progress ?? 0) * 100}%` }} />
-          </View>
+          <ProgressBar value={props.progress ?? 0} class="inset-x-3 bottom-3 h-1.5" />
         </If>
       </Artwork>
       <View class="gap-0.5">

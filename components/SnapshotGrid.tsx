@@ -1,0 +1,76 @@
+// In edit mode every poster carries a delete button at its top right, stacked outside the poster rather than nested inside the poster's button. The top bar's "编辑 / 完成 / 清空" is in EditActions.
+import { type JSX, List, View } from "nsh";
+import { POSTER_COLUMNS } from "../lib/device";
+import { openMedia } from "../nav";
+import { refererFor } from "../store/library";
+import type { MediaSnapshot } from "../store/snapshot";
+import { Button, IconButton } from "../ui";
+import { PosterTile } from "./MediaTiles";
+
+export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
+  items: T[];
+  /** Edit mode: the delete buttons show. */
+  editing: boolean;
+  caption?: (item: T) => string;
+  progress?: (item: T) => number;
+  /** The delete button's screen reader text, such as "删除某某的记录". */
+  removeLabel: (item: T) => string;
+  onRemove: (item: T) => void;
+  /** Shown when there is nothing at all. */
+  empty: JSX.Element;
+}) {
+  return (
+    <List
+      each={props.items}
+      numColumns={POSTER_COLUMNS}
+      keyExtractor={(e) => `${e.media.ext}|${e.media.id}`}
+      estimatedItemSize={220}
+      class="flex-1"
+      contentClass="px-2.5 pt-2 pb-[env(safe-area-inset-bottom)]"
+      empty={<View class="items-center p-8">{props.empty}</View>}
+    >
+      {/* 单元格会被复用：在用到的地方读 item()，不在这里存状态 */}
+      {(item) => (
+        <View class="flex-1 p-1.5">
+          <PosterTile
+            media={item().media}
+            referer={refererFor(item().media.ext)}
+            caption={props.caption?.(item())}
+            progress={props.progress?.(item())}
+            onPress={() => openMedia(item().media.ext, item().media)}
+          />
+          <If when={props.editing}>
+            <View class="absolute top-0 right-0">
+              <IconButton
+                icon="close"
+                label={props.removeLabel(item())}
+                variant="glass"
+                size="sm"
+                onPress={() => props.onRemove(item())}
+              />
+            </View>
+          </If>
+        </View>
+      )}
+    </List>
+  );
+}
+
+/** The right of the top bar: "编辑" when there is content and, while editing, "清空" (a frosted glass bin) and "完成". */
+export function EditActions(props: {
+  count: number;
+  editing: boolean;
+  /** The clear button's screen reader text. */
+  clearLabel: string;
+  onToggle: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <If when={props.count > 0}>
+      <If when={props.editing}>
+        <IconButton icon="trash" variant="glass" label={props.clearLabel} onPress={() => props.onClear()} />
+      </If>
+      <Button label={props.editing ? "完成" : "编辑"} variant="glass" size="sm" onPress={() => props.onToggle()} />
+    </If>
+  );
+}

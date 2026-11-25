@@ -3,9 +3,8 @@ import type { MediaList } from "ntv-native";
 import { BackdropTile, CategoryTile, PosterTile, type TileLook } from "../components/MediaTiles";
 import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
-import { formatDuration } from "../lib/time";
 import { nav, openMedia } from "../nav";
-import { allHistory, type HistoryEntry, isFinished, progressOf } from "../store/history";
+import { allHistory, progressCaption, progressOf } from "../store/history";
 import { type Extension, fetchList, fetchLists, imageReferer, primaryExtension, refererFor } from "../store/library";
 import { Button, Empty, LargeTitle, SectionHeader, Skeleton, Spinner, TabBarSpacer } from "../ui";
 
@@ -87,7 +86,7 @@ function ContinueRow() {
               <BackdropTile
                 media={entry().media}
                 referer={refererFor(entry().media.ext)}
-                caption={continueCaption(entry())}
+                caption={progressCaption(entry())}
                 progress={progressOf(entry())}
                 onPress={() => openMedia(entry().media.ext, entry().media)}
               />
@@ -97,11 +96,6 @@ function ContinueRow() {
       </Scroll>
     </View>
   );
-}
-
-function continueCaption(e: HistoryEntry): string {
-  if (isFinished(e)) return `${e.episodeName} · 已看完`;
-  return e.duration > 0 ? `${e.episodeName} · 剩余 ${formatDuration(e.duration - e.position)}` : e.episodeName;
 }
 
 function HeroRow(props: { ext: Extension; list: MediaList }) {

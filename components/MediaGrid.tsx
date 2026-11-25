@@ -1,6 +1,6 @@
 import { type JSX, List, View } from "nsh";
 import type { Media } from "ntv-native";
-import { isTablet } from "../lib/device";
+import { POSTER_COLUMNS } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import type { PagedList } from "../lib/paged";
 import { openMedia } from "../nav";
@@ -41,7 +41,7 @@ export function MediaGrid(props: {
   return (
     <List
       each={feed.items()}
-      numColumns={isTablet ? 6 : 3}
+      numColumns={POSTER_COLUMNS}
       keyExtractor={(m) => m.id}
       estimatedItemSize={220}
       class="flex-1"

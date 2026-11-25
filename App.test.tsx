@@ -20,19 +20,24 @@ const HISTORY = {
   ]),
 };
 
-test("播放历史：首页继续观看，我的页显示条数，历史页列出进度，删除后为空", async () => {
+test("播放历史：首页继续观看，我的页显示条数，历史页列出进度，编辑后删除，删光为空", async () => {
   const app = await open("./App.tsx", { storage: HISTORY });
   await app.waitFor("继续观看");
   await app.waitFor("第02集 · 剩余 32:26");
   await app.press("role:tab[我的]");
   await app.waitFor("1 部");
   await app.press("播放历史");
-  await app.waitFor("第02集 · 看到 12:34");
+  await app.waitFor("测试影片");
+  await app.waitFor("第02集");
+  // The delete buttons only show while editing and "编辑" disappears once everything is deleted
+  expect(app.count("role:button[删除测试影片的记录]")).toBe(0);
+  await app.press("role:button[编辑]");
   await app.press("role:button[删除测试影片的记录]");
   await app.waitFor("还没有播放记录");
+  expect(app.count("role:button[编辑]")).toBe(0);
 });
 
-test("收藏：我的页显示条数，收藏页列出影视，取消后为空", async () => {
+test("收藏：我的页显示条数，收藏页列出影视，编辑后取消，删光为空", async () => {
   const app = await open("./App.tsx", {
     storage: {
       "ntv.favorites.v2": JSON.stringify([
@@ -45,6 +50,7 @@ test("收藏：我的页显示条数，收藏页列出影视，取消后为空",
   await app.press("收藏");
   await app.waitFor("收藏的影片");
   await app.waitFor("1994 · 9.7");
+  await app.press("role:button[编辑]");
   await app.press("role:button[取消收藏收藏的影片]");
   await app.waitFor("还没有收藏");
 });

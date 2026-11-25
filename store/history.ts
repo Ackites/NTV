@@ -1,5 +1,6 @@
 // A different source keeps the same entry: resuming finds the line by name and the episode by name or index on the new source.
 import type { PlayLine } from "ntv-native";
+import { formatDuration } from "../lib/time";
 import { persisted } from "./persist";
 import { isSnapshot, type MediaKey, type MediaSnapshot, sameMedia } from "./snapshot";
 
@@ -48,6 +49,12 @@ export const isFinished = (e: HistoryEntry) => e.duration > 0 && e.position >= e
 
 /** The share of this episode seen (0 to 1), 0 while the duration is unknown. */
 export const progressOf = (e: HistoryEntry) => (e.duration > 0 ? Math.min(1, e.position / e.duration) : 0);
+
+/** The card's caption: "第02集 · 剩余 32:26", or "第02集 · 已看完" once finished. */
+export function progressCaption(e: HistoryEntry): string {
+  if (isFinished(e)) return `${e.episodeName} · 已看完`;
+  return e.duration > 0 ? `${e.episodeName} · 剩余 ${formatDuration(e.duration - e.position)}` : e.episodeName;
+}
 
 export interface ResumeTarget {
   line: number;
