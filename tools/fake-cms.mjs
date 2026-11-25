@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 /** The test HLS directory (generated as docs_zh/testing.md describes), under .nsh and not committed. */
 const ROOT = join(fileURLToPath(new URL("..", import.meta.url)), ".nsh", "hls");
 const BASE = "http://127.0.0.1:8090";
+/** This film's playback URL, the local test HLS by default, and any URL may be passed (a real m3u8 carrying ads, say): node tools/fake-cms.mjs <url>. */
+const PLAY_URL = process.argv[2] ?? `${BASE}/hls/index.m3u8`;
 let down = false;
 const sockets = new Set();
 
@@ -26,7 +28,7 @@ const vod = {
   vod_content: "用于真机测试播放出错重试。",
   vod_time: "2026-11-25 09:00:00",
   vod_play_from: "testm3u8",
-  vod_play_url: `第1集$${BASE}/hls/index.m3u8`,
+  vod_play_url: `第1集$${PLAY_URL}`,
 };
 const api = {
   code: 1,

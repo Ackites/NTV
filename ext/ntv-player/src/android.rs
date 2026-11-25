@@ -14,7 +14,7 @@ use nsh::{
         JNIEnv,
         errors::Result as JniResult,
         objects::{GlobalRef, JClass, JObject, JString, JValue},
-        sys::jlong,
+        sys::{jlong, jstring},
     },
 };
 use nsh_core::JsonValue;
@@ -113,7 +113,13 @@ impl NativeComponent for Player {
             }
             "paused" => {
                 let paused = value.and_then(JsonValue::as_bool).unwrap_or(false);
-                call(env, view, "setPaused", "(Z)V", &[JValue::Bool(u8::from(paused))]);
+                call(
+                    env,
+                    view,
+                    "setPaused",
+                    "(Z)V",
+                    &[JValue::Bool(u8::from(paused))],
+                );
             }
             _ => {}
         }
@@ -126,7 +132,13 @@ impl NativeComponent for Player {
         if name == "seek"
             && let Some(seconds) = seconds_of(args)
         {
-            call(env, self.view.as_obj(), "seekTo", "(D)V", &[JValue::Double(seconds)]);
+            call(
+                env,
+                self.view.as_obj(),
+                "seekTo",
+                "(D)V",
+                &[JValue::Double(seconds)],
+            );
         }
     }
 
@@ -212,9 +224,44 @@ fn call(env: &mut JNIEnv<'_>, obj: &JObject<'_>, method: &str, sig: &str, args: 
 
 fn call_with_string(env: &mut JNIEnv<'_>, obj: &JObject<'_>, method: &str, value: &str) {
     match env.new_string(value) {
-        Ok(text) => call(env, obj, method, "(Ljava/lang/String;)V", &[JValue::from(&text)]),
+        Ok(text) => call(
+            env,
+            obj,
+            method,
+            "(Ljava/lang/String;)V",
+            &[JValue::from(&text)],
+        ),
         Err(err) => log::warn!("ntv.player: 无法创建 Java 字符串：{err}"),
     }
+}
+
+/// `AdFilter.nativeStrip`: removes the ad segments from an HLS on-demand playlist (the rules are in [`crate::ads`]); null when there is nothing to remove.
+/// Called on ExoPlayer's loading thread: only text processing, no component state is touched.
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_AdFilter_nativeStrip<'local>(
+    mut env: JNIEnv<'local>,
+    _: JClass<'local>,
+    uri: JString<'local>,
+    text: JString<'local>,
+) -> jstring {
+    let Ok(uri) = env.get_string(&uri).map(String::from) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(text) = env.get_string(&text).map(String::from) else {
+        return std::ptr::null_mut();
+    };
+    let Some(stripped) = crate::ads::strip(&uri, &text) else {
+        return std::ptr::null_mut();
+    };
+    log::info!(
+        "ntv.player: 去掉 {} 段广告（{} 个分片，{:.1} 秒）：{uri}",
+        stripped.groups,
+        stripped.segments,
+        stripped.seconds
+    );
+    env.new_string(stripped.playlist)
+        .map(JString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// `NtvPlayerView.nativeEvent`: a player event Java sends on the UI thread.

@@ -9,6 +9,7 @@
 | `ext/ntv-native/src/**/tests` | 接口地址规范化、JSON/XML 解析（基于 `tests/fixtures/` 真实样本）、分类、播放串（含 `集名$地址$线路名`、容错） |
 | `App.test.tsx` | 空状态引导、Tab 切换、页面进出、添加表单、播放历史与收藏（预置存储）、聚合搜索（伪造网络：一站成功一站 500）、播放中换线路 |
 | `lib/playback-error.test.tsx` | 播放错误文案：HTTP 状态码、精确对应、前缀归类、未知码 |
+| `ext/ntv-player/src/ads.rs` | 去广告：量子/暴风/非凡真实列表、直播不处理、长分组不误删、片尾保留、密钥补回 |
 
 无头测试可用 `open({ storage, fetch })` 预置存储和伪造网络响应；原生播放器在无头环境中也能挂载。
 
@@ -53,6 +54,19 @@ node tools/fake-cms.mjs                 # 8090：假苹果 CMS 接口 + HLS；80
 
 测完删除这个资源站，`A reverse --remove tcp:8090`。
 
+## 去广告
+
+`tools/fake-cms.mjs` 可以把那部片的播放地址换成任意 m3u8，用来在真机上播放带广告的真实片源：
+
+```powershell
+node tools/fake-cms.mjs https://v.fengbao14.com/video/shiwankuanghuarumenglai/83a54c6b1c74/index.m3u8
+. tools/adb.ps1; A reverse tcp:8090 tcp:8090
+```
+
+添加资源站 `http://127.0.0.1:8090/api.php/provide/vod/` 后播放「重试测试片」：日志应有「去掉 2 段广告（18 个分片，51.5 秒）」，总时长为 45:24（带广告为 46:16）；拖到 4:50 左右，应能越过原广告位置（约 5:03）继续播放。片源地址会过期，失效时用 `ext/ntv-player/tests/fixtures/ads/` 的同类站点重新找一集。
+
+调出控制层时点画面左侧（如 `120,450`）：画面中间是播放/暂停按钮，点中会暂停。
+
 ## 请求头（Referer）
 
 ```powershell
@@ -68,5 +82,5 @@ node tools/referer-proxy.mjs            # 只放行 Referer 为 https://ntv.test
 2. 详情 → 播放：自动播放、拖动进度、全屏锁横屏、返回先退全屏、下一集、自动连播。
 3. 退出再进详情显示「继续播放」，杀进程重启后历史、收藏、资源站都在。
 4. 聚合搜索两个站分组显示，点海报进对应站的详情。
-5. 断流重试（上一节）。
+5. 断流重试、去广告（上面两节）。
 6. 平板尺寸：首页和搜索两栏，选中项有描边。

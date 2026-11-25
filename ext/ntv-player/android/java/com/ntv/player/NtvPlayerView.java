@@ -16,7 +16,9 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.MediaSource;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Locale;
@@ -133,10 +135,12 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         http.setDefaultRequestProperties(props);
 
         MediaItem.Builder item = new MediaItem.Builder().setUri(src);
-        if (src.toLowerCase(Locale.ROOT).contains(".m3u8")) {
-            item.setMimeType(MimeTypes.APPLICATION_M3U8);
-        }
-        player.setMediaSource(new DefaultMediaSourceFactory(http).createMediaSource(item.build()));
+        boolean hls = src.toLowerCase(Locale.ROOT).contains(".m3u8");
+        if (hls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        MediaSource.Factory factory = hls
+                ? new HlsMediaSource.Factory(http).setPlaylistParserFactory(new AdFilter())
+                : new DefaultMediaSourceFactory(http);
+        player.setMediaSource(factory.createMediaSource(item.build()));
         player.prepare();
         emit("loadStart", new JSONObject());
     }

@@ -58,6 +58,18 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 **错误文案在 TSX**：`lib/playback-error.ts` 把 `code` / `status` 转成中文（常见码逐个对应，其余按前缀归类，未知为「未知错误」；404/410 资源失效、401/403 无权限、5xx 服务器出错）。原始信息只写日志（`ntv.player 播放错误 code=… status=… message=…`）。
 
+## 去广告（`ext/ntv-player/src/ads.rs`）
+
+资源站常在 HLS 点播列表里插一段固定广告，用 `#EXT-X-DISCONTINUITY` 前后隔开（实测量子、暴风、非凡每集 1～3 处，每处 17～26 秒）。
+
+- **接入点**：HLS 用 `HlsMediaSource.Factory.setPlaylistParserFactory(new AdFilter())`；`AdFilter`（Java）读出播放列表文本，经 JNI 调 `ads::strip`，再交给 Media3 默认解析器。不需要本地代理，非 HLS 地址不经过它；任何异常都按原样播放。
+- **规则**：只处理带 `#EXT-X-ENDLIST` 的点播列表。按分隔切组，时长最长的组是正片、一定保留；其余组若时长 ≤ 60 秒且不到正片的 1/4，并且「分片目录与正片完全不重合」（量子、暴风）或「前后都还有内容」（非凡，同目录同命名，只能靠位置和时长），判为广告删除。
+- 删除时保留全局标签；被删组里的 `#EXT-X-KEY` / `#EXT-X-MAP` 会在下一个保留的分片前补上，加密片源不受影响；保留的内容组之间仍用 `#EXT-X-DISCONTINUITY` 隔开。
+- 日志：`ntv.player: 去掉 N 段广告（M 个分片，S 秒）：<地址>`。
+- 测试样本在 `ext/ntv-player/tests/fixtures/ads/`（三站各一份真实列表）。
+
+已知局限：广告若与正片同目录且在片头或片尾（不夹在中间），不会被识别，以免误删正片的片头片尾。
+
 ## 播放页要点（`pages/Player.tsx`）
 
 - 控制层 3 秒无操作自动隐藏；拖动、暂停、出错时保持显示。
@@ -78,3 +90,6 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 | 平板两栏不用 `SplitView` | `SplitView` 要求每栏独立导航栈，与单一导航栈冲突；改为首页/搜索内左右两栏，播放仍压全屏页 |
 | 平板判断用 `platform.idiom`（最短边 ≥ 600dp） | 手机横屏宽度也有 640dp，不能用 `horizontalSizeClass` |
 | 海报标题固定两行高 | 赛事类片名公共前缀长；固定高度让一行卡片底部对齐 |
+| 去广告用自定义播放列表解析器，不用本地代理 | 播放器是自己的 ExoPlayer，可直接替换解析器；规则放 Rust 便于用真实样本测试 |
+| 平板上从历史/收藏进入仍打开单独的详情页 | 这两页没有左侧海报墙，两栏没有意义 |
+| 播放中换线路只有无头测试 | 实测 12 个资源站都只有一条可直接播放的 m3u8 线路，真机上测不了；换线路与「下一集」走同一个 `playEpisode`，后者已真机验证 |

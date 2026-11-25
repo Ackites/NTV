@@ -1,5 +1,6 @@
 #
 # The password is read from that file, handed to this run's nsh package through an environment variable only, cleared right after and never printed or put on a command line.
+# Changing the key makes an installed app impossible to update in place, so keys/ must not be deleted or edited.
 #
 param(
     [string]$Keystore = (Join-Path $PSScriptRoot '../keys/ntv-release.p12'),
