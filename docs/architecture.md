@@ -168,10 +168,10 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 - **玻璃材质**（`ui/glass.tsx`）：浮层控件（底部导航、返回钮、播放钮、工具组）第一个子元素放 `GlassBackdrop`。默认毛玻璃：`backdropFilter: blur(24px)` + `glass` 底色 + `glass-border` 细边（Android 12+ 由 nsh 用 `RenderEffect` 模糊，更早的系统只剩半透明底）。主题插件给了着色器时改用 nsh 的 `Shader`（WGSL，`sample_backdrop` 读背后的画面），下面垫一层不模糊的 `glass` 底色：nsh 取到背后画面之前（刚挂上、切回 Tab 的头几帧）`sample_backdrop` 是透明的，着色器按它的透明度输出，就露出底色而不是黑块。设备不支持着色器时仍是毛玻璃；着色器在取主题时先编译检查，编译不过就丢掉。底部导航的选中底块用 `glass-active`（默认不透明深灰，主题可改）。
 - **文字层级**：分区标题 22 粗体加强调色“全部”（`SectionHeader`）、正文 17、卡片标题 15、说明 13。Tab 根页面不放页面大标题。
 - **页面骨架**（`ui/page.tsx`）：隐藏系统标题栏，自绘透明顶栏；`bar="overlay"` 时内容铺到状态栏下。
-- **Tab 导航**（`ui/tab-layout.tsx`）：手机上是悬浮的玻璃胶囊，只有图标；平板（`platform.idiom === "pad"`）上是左侧导航栏。选中底块由原生弹簧动画滑过去，新 Tab 内容淡入。
+- **Tab 导航**（`ui/tab-layout.tsx`）：手机上是悬浮的玻璃胶囊，只有图标；平板（`platform.idiom === "pad"`）上是左侧导航栏。选中底块由原生弹簧动画滑过去，新 Tab 内容淡入（盖一层页面底色再淡出，不改内容的透明度：玻璃采样背后画面时会算上祖先的透明度，整页透明淡入会让页内的玻璃钮先黑一下）。
 - **不显示滚动条**：所有竖向 `Scroll` / `List` 都写 `scrollbar={false}`。
 - **观看进度**（`ui/progress-ring.tsx`）：环形进度画在圆形玻璃播放钮的外圈。
-- **启动画面**：系统启动屏是深石墨底加正中 96dp 的应用图标（`assets/launch/logo@3x.png`，由 `tools/gen-icon.mjs` 生成）；应用第一帧起盖着一模一样的遮罩（`ui/launch-cover.tsx`），首页第一屏就绪时 logo 微微放大、遮罩淡出（插件太慢时 1.5 秒后也退场），从点图标到首页没有黑屏与跳变。
+- **启动画面**：系统启动屏只有深石墨底色（`android.launchScreen.image` 是透明的 `assets/launch/blank.png`；不放图片时 Android 12+ 会显示启动器图标）。应用挂上后由启动遮罩（`ui/launch-cover.tsx`）在同样的底色上淡入正中 96dp 的应用 logo（`assets/launch/logo@3x.png`，由 `tools/gen-icon.mjs` 生成），首页第一屏就绪时 logo 微微放大、遮罩淡出（插件太慢时 1.5 秒后也退场）。系统启动屏不画 logo 是因为它在应用第一帧就撤掉，而遮罩要等 JS 挂上，中间会空几帧，logo 会消失再出现；nsh 没有拖住系统启动屏的办法。
 - **影视图片**（`ui/artwork.tsx` + `lib/remote-image.ts`）：插件声明了 `@imageReferer` 时用 `fetch` 带 Referer 下载成 blob URL；同时最多下载 6 张，失败重试一次，LRU 缓存 300 张。
 
 ## 关键决定

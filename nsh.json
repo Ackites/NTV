@@ -19,7 +19,7 @@
   "android": {
     "launchScreen": {
       "background": "#0e0f13",
-      "image": "assets/launch/logo@3x.png"
+      "image": "assets/launch/blank.png"
     },
     "targetSdk": 36,
     "usesCleartextTraffic": true

@@ -4,6 +4,7 @@
 // - monochrome.svg → monochrome.png: the themed icon's silhouette (Android 13+ taking only its transparency and tinting it).
 // nsh.json's icon.android references these three PNGs.
 // It also writes the launch screen logo assets/launch/logo@3x.png (288×288, that is 96×96dp: the rounded square app icon),
+// shown by the app's own launch cover (ui/launch-cover) while the system splash screen carries no logo (see launch-cover's notes),
 // and a composite preview .nsh/icon-preview.png (masked as a rounded square and as a circle) which is not committed.
 //
 // Rendering uses Microsoft Edge's headless mode (bundled with Windows, drawing SVG gradients, filters and masks to the browser standards) with no npm dependency.
