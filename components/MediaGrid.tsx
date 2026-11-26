@@ -40,6 +40,7 @@ export function MediaGrid(props: {
   );
   return (
     <List
+      scrollbar={false}
       each={feed.items()}
       numColumns={POSTER_COLUMNS}
       keyExtractor={(m) => m.id}

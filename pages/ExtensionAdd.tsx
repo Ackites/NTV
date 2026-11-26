@@ -51,7 +51,7 @@ export function ExtensionAdd() {
 
   return (
     <Page title="添加扩展" onBack={() => nav.pop()}>
-      <Scroll class="flex-1" keyboardDismissMode="on-drag">
+      <Scroll class="flex-1" scrollbar={false} keyboardDismissMode="on-drag">
         <View class="gap-5 p-4 pb-[env(safe-area-inset-bottom)]">
           <Field label="扩展地址" hint="扩展是一个 .js 文件；GitHub 文件页面的链接会自动换成原始文件地址" error={error()}>
             <TextField

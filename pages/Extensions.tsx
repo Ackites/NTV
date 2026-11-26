@@ -8,7 +8,7 @@ export function Extensions() {
   const builtins = () => allExtensions().filter((e) => !e.url);
   return (
     <Page title="资料来源" onBack={() => nav.pop()}>
-      <Scroll class="flex-1">
+      <Scroll class="flex-1" scrollbar={false}>
         <View class="gap-6 p-4 pb-[env(safe-area-inset-bottom)]">
           <ListSection title="内置" footer="首页、榜单、搜索与影视资料来自正在使用的扩展；播放仍使用资源站。">
             <ExtensionRows extensions={builtins()} />

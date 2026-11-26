@@ -7,7 +7,7 @@ import { nav } from "../nav";
 import { isFavorite, toggleFavorite } from "../store/favorites";
 import { extensionById, fetchDetail, imageReferer } from "../store/library";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
-import { Artwork, Button, Empty, IconButton, Page, SectionHeader, Skeleton } from "../ui";
+import { ActionButton, Artwork, Badge, Button, Empty, Page, SectionHeader, Skeleton } from "../ui";
 
 const OVERVIEW_FOLD_LENGTH = 90;
 
@@ -34,23 +34,8 @@ export function MediaDetail(props: MediaRef) {
   };
 
   return (
-    <Page
-      title={title()}
-      bar="overlay"
-      onBack={() => nav.pop()}
-      actions={
-        <If when={media()}>
-          <IconButton
-            icon={favorite() ? "star-filled" : "star"}
-            label={favorite() ? "取消收藏" : "收藏"}
-            variant="glass"
-            tone={favorite() ? "highlight" : undefined}
-            onPress={() => toggleFavorite(snapshot())}
-          />
-        </If>
-      }
-    >
-      <Scroll class="flex-1">
+    <Page title={title()} bar="overlay" onBack={() => nav.pop()}>
+      <Scroll class="flex-1" scrollbar={false}>
         <Artwork src={backdrop()} referer={referer} ratio={isTablet ? 16 / 9 : 4 / 5} class="w-full">
           <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={{ pointerEvents: "none" }} />
           <View class="absolute inset-x-0 bottom-0 items-center gap-1.5 px-6 pb-3">
@@ -64,17 +49,36 @@ export function MediaDetail(props: MediaRef) {
                 </View>
               )}
             </If>
-            <If when={detail()}>{(d) => <Text class="text-[15px] text-muted-foreground text-center line-clamp-2">{metaLine(d())}</Text>}</If>
-            <If when={media()?.rating}>
-              {(rating) => (
-                <Text class="text-[15px] font-semibold text-foreground">{`${ext?.manifest.name ?? ""} ${rating().toFixed(1)}`}</Text>
+            <If when={detail()}>
+              {(d) => (
+                <>
+                  <View class="flex-row flex-wrap items-center justify-center gap-x-2 gap-y-1">
+                    <Text class="text-[15px] text-muted-foreground line-clamp-1">{metaLine(d())}</Text>
+                    <If when={d().media.rating}>
+                      {(rating) => <Badge label={`${ext?.manifest.name ?? ""} ${rating().toFixed(1)}`} variant="outline" />}
+                    </If>
+                  </View>
+                  <If when={d().genres.length > 0}>
+                    <Text class="text-[13px] text-muted-foreground text-center line-clamp-1">{d().genres.slice(0, 4).join(" / ")}</Text>
+                  </If>
+                </>
               )}
             </If>
           </View>
         </Artwork>
 
         <View class="gap-7 px-4 pt-3 pb-[env(safe-area-inset-bottom)]">
-          <PlaybackSection media={snapshot()} target={target()} />
+          <PlaybackSection media={snapshot()} target={target()}>
+            {/* 资料加载出来才能收藏（要存片名与海报） */}
+            <ActionButton
+              icon={favorite() ? "star-filled" : "star"}
+              label={favorite() ? "已收藏" : "收藏"}
+              accessibilityLabel={favorite() ? "取消收藏" : "收藏"}
+              tone={favorite() ? "highlight" : undefined}
+              disabled={!media()}
+              onPress={() => toggleFavorite(snapshot())}
+            />
+          </PlaybackSection>
           <If when={!detail.error()} else={
             <Empty icon="alert" title="资料加载失败" description={errorMessage(detail.error())}>
               <Button label="重试" icon="refresh" variant="secondary" onPress={() => detail.refetch()} />
@@ -102,9 +106,10 @@ export function MediaDetail(props: MediaRef) {
   );
 }
 
+/** Year · country or region · runtime or episode count (the genres on their own line). */
 function metaLine(d: Detail): string {
   const length = d.episodeCount ? `${d.episodeCount} 集` : d.runtime;
-  return [d.media.year, d.countries.slice(0, 2).join(" "), d.genres.slice(0, 3).join(" "), length].filter(Boolean).join(" · ");
+  return [d.media.year, d.countries.slice(0, 2).join(" "), length].filter(Boolean).join(" · ");
 }
 
 function DetailBody(props: { detail: Detail; referer: string | null }) {

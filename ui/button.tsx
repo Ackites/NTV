@@ -149,6 +149,35 @@ export function IconButton(props: {
   );
 }
 
+/**
+ * An action button: a dark grey round icon with a small line of text below (the row of round buttons under the detail page's play button), the icon and text tappable as a whole.
+ */
+export function ActionButton(props: {
+  icon: IconName;
+  label: string;
+  onPress: () => void;
+  accessibilityLabel?: string;
+  tone?: IconTone;
+  disabled?: boolean;
+  class?: string;
+}) {
+  return (
+    <BaseButton
+      disabled={props.disabled}
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      onPress={() => props.onPress()}
+      class={`w-20 items-center gap-1.5 disabled:opacity-40 ${props.class ?? ""}`}
+      style={PRESS_TRANSITION}
+      activeStyle={pressSink()}
+    >
+      <View class="size-12 items-center justify-center rounded-full bg-secondary">
+        <Icon name={props.icon} size="md" tone={props.tone ?? "foreground"} />
+      </View>
+      <Text class="text-[12px] text-muted-foreground text-center line-clamp-1">{props.label}</Text>
+    </BaseButton>
+  );
+}
+
 /** A selectable capsule chip for "choose one" items such as episodes, lines and categories: light background with black text when selected and dark grey with white text otherwise. */
 export function Chip(props: {
   label: string;

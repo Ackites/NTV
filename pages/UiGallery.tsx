@@ -13,10 +13,10 @@ import {
   ICON_NAMES,
   IconButton,
   IconTile,
-  LargeTitle,
   ListItem,
   ListSection,
   Page,
+  ProgressRing,
   SectionHeader,
   Separator,
   Skeleton,
@@ -64,10 +64,9 @@ export function UiGallery() {
 
   return (
     <Page title="组件展示" onBack={() => nav.pop()}>
-      <Scroll class="flex-1">
+      <Scroll class="flex-1" scrollbar={false}>
         <View class="gap-8 p-4 pb-[env(safe-area-inset-bottom)]">
           <Section title="文字层级">
-            <LargeTitle title="首页" class="px-0" />
             <SectionHeader title="今日热门" class="px-0" onAction={() => {}} />
             <Text class="text-[17px] text-foreground">正文 17：一场谋杀案使银行家安迪蒙冤入狱。</Text>
             <Text class="text-[15px] text-foreground">卡片标题 15：肖申克的救赎</Text>
@@ -201,6 +200,16 @@ export function UiGallery() {
               <Spinner size="sm" />
               <Spinner />
               <Spinner size="lg" tone="muted" />
+            </View>
+            <View class="flex-row items-center gap-4">
+              <Each of={[0, 0.25, 0.6, 1]}>
+                {(value) => (
+                  <View class="size-14 items-center justify-center rounded-full bg-secondary">
+                    <ProgressRing value={value()} />
+                    <Icon name="play" size="lg" />
+                  </View>
+                )}
+              </Each>
             </View>
             <View class="flex-row gap-3">
               <Skeleton class="h-36 w-24" />

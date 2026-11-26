@@ -17,7 +17,7 @@ export function SourceAdd() {
   });
 
   const save = async () => {
-    if (busy() || !api().trim()) return;
+    if (busy() || !api().trim() || !name().trim()) return;
     error.set(null);
     let normalized: string;
     try {
@@ -34,7 +34,7 @@ export function SourceAdd() {
     try {
       await Catalog.categories(normalized);
       if (!alive) return;
-      addSource(name().trim() || new URL(normalized).host, normalized);
+      addSource(name().trim(), normalized);
       nav.pop();
     } catch (e) {
       if (alive) error.set(`连接失败：${errorMessage(e)}`);
@@ -45,7 +45,7 @@ export function SourceAdd() {
 
   return (
     <Page title="添加资源站" onBack={() => nav.pop()}>
-      <Scroll class="flex-1">
+      <Scroll class="flex-1" scrollbar={false}>
         <View class="gap-5 p-4 pb-[env(safe-area-inset-bottom)]">
           <Field label="接口地址" hint="苹果 CMS V10 采集接口，JSON 或 XML 均可" error={error()}>
             <TextField
@@ -65,7 +65,7 @@ export function SourceAdd() {
               disabled={busy()}
             />
           </Field>
-          <Field label="名称" hint="可不填，默认使用域名">
+          <Field label="名称" hint="详情页的播放源显示这个名字">
             <TextField
               value={name()}
               onChange={(v) => name.set(v)}
@@ -82,7 +82,7 @@ export function SourceAdd() {
             icon="check"
             size="lg"
             busy={busy()}
-            disabled={!api().trim()}
+            disabled={!api().trim() || !name().trim()}
             class="self-stretch"
             onPress={save}
           />

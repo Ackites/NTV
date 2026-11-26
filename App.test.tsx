@@ -49,7 +49,8 @@ test("收藏：我的页显示条数，收藏页列出影视，编辑后取消�
   await app.press("role:tab[我的]");
   await app.press("收藏");
   await app.waitFor("收藏的影片");
-  await app.waitFor("1994 · 9.7");
+  // Only the title sits under the poster, without the year or the rating
+  expect(app.count("1994 · 9.7")).toBe(0);
   await app.press("role:button[编辑]");
   await app.press("role:button[取消收藏收藏的影片]");
   await app.waitFor("还没有收藏");
@@ -106,7 +107,9 @@ test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进�
   await app.waitFor("分类");
   await app.press("label:肖申克的救赎");
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
-  await app.waitFor("1994 · 美国 · 剧情 犯罪 · 142分钟");
+  await app.waitFor("1994 · 美国 · 142分钟");
+  await app.waitFor("剧情 / 犯罪");
+  await app.waitFor("豆瓣 9.7");
   await app.waitFor("播放需要先添加苹果 CMS 资源站");
   await app.press("role:button[添加资源站]");
   await app.waitFor("label:接口地址");
@@ -135,24 +138,41 @@ function cmsWith(name: string, year: string, from?: string, url?: string) {
   };
 }
 
-test("播放源：片名与年份一致时自动选中，直接播放", async () => {
-  const app = await open("./App.tsx", cmsWith("肖申克的救赎", "1994"));
+test("播放源：打开详情不查找，点播放才查找；片名与年份一致时自动选中并直接播放，之后记住", async () => {
+  let requests = 0;
+  const app = await open("./App.tsx", {
+    storage: { "ntv.sources.v1": JSON.stringify({ sources: [{ id: "a", name: "甲站", api: SITE_A }] }) },
+    network: {
+      ...DOUBAN_NETWORK,
+      [`${SITE_A}*`]: () => {
+        requests += 1;
+        return { body: cmsBody("肖申克的救赎", "1994") };
+      },
+    },
+  });
   await app.press("label:肖申克的救赎");
-  await app.waitFor("播放源：甲站 · 线路A");
-  await app.waitFor("选集（2）");
+  await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
+  expect(requests).toBe(0);
+  expect(app.count("选集（2）")).toBe(0);
   await app.press("role:button[播放]");
   await app.waitFor("线路A · 第01集");
+  expect(requests).toBeGreaterThan(0);
+  // Back in the detail the source is remembered and the episodes list at once
+  await app.back();
+  await app.waitFor("label:更换播放源，当前：甲站 · 线路A");
+  await app.waitFor("选集（2）");
 });
 
 test("播放源：没有同名影片时手动选择，选中后记住", async () => {
   const app = await open("./App.tsx", cmsWith("肖申克", "1994"));
   await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
   await app.waitFor("没有找到片名一致的播放源");
   await app.press("role:button[选择播放源]");
   await app.waitFor("无同名（共 1 条）");
   await app.press("全部结果");
   await app.press("label:肖申克");
-  await app.waitFor("播放源：甲站 · 线路A");
+  await app.waitFor("label:更换播放源，当前：甲站 · 线路A");
   await app.waitFor("role:button[播放]");
 });
 
@@ -173,7 +193,8 @@ test("选择播放源：结果按站分组，失败的站单独标出", async ()
     },
   });
   await app.press("label:肖申克的救赎");
-  await app.press("role:button[选择播放源]");
+  // Picking by hand works without tapping play first
+  await app.press("role:button[更换播放源]");
   await app.waitFor("甲站");
   await app.waitFor("无同名（共 1 条）");
   await app.waitFor("乙站");
@@ -192,7 +213,6 @@ test("播放页：切换线路时尽量停在同一集，集数不够时落到�
     ),
   );
   await app.press("label:肖申克的救赎");
-  await app.waitFor("播放源：甲站 · 线路A");
   await app.press("role:button[播放]");
   await app.waitFor("线路A · 第01集");
   await app.press("第02集");
@@ -232,8 +252,14 @@ test("搜索：在豆瓣中搜索，点结果进详情", async () => {
     },
   });
   await app.press("role:tab[搜索]");
+  // The search starts by itself once typing stops, without the search key
   await app.type("label:搜索片名", "肖申克");
-  await app.press("role:button[搜索]");
+  await app.waitFor("label:搜索到的片");
+  // Clearing goes back to the initial hint
+  await app.press("role:button[清除]");
+  await app.waitFor("搜索影视");
+  await app.type("label:搜索片名", "肖申克");
+  await app.submit("label:搜索片名");
   await app.press("label:搜索到的片");
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
 });
@@ -422,7 +448,39 @@ test("资源站管理：从我的进入添加，表单未填地址不能提交",
   await app.waitFor("label:接口地址");
   expect(app.enabled("role:button[测试并保存]")).toBe(false);
   await app.type("label:接口地址", "https://example.com/api.php/provide/vod/");
+  // The name is required, since the detail page's source shows it
+  expect(app.enabled("role:button[测试并保存]")).toBe(false);
+  await app.type("label:名称", "示例站");
   expect(app.enabled("role:button[测试并保存]")).toBe(true);
+});
+
+test("资源站管理：点按资源站改名，也可在编辑页删除", async () => {
+  const app = await open("./App.tsx", {
+    storage: { "ntv.sources.v1": JSON.stringify({ sources: [{ id: "a", name: "a.example", api: SITE_A }] }) },
+  });
+  await app.press("role:tab[我的]");
+  await app.press("资源站管理");
+  await app.press("a.example");
+  await app.clear("label:名称");
+  expect(app.enabled("role:button[保存]")).toBe(false);
+  await app.type("label:名称", "甲站");
+  await app.press("role:button[保存]");
+  await app.waitFor("甲站");
+  expect(app.count("a.example")).toBe(0);
+  app.onDialog((d) => (d.title === "删除“甲站”？" ? "删除" : null));
+  await app.press("甲站");
+  await app.press("role:button[删除资源站]");
+  await app.waitFor("资源站列表为空");
+});
+
+test("导航：手机上是只有图标的底栏，平板上是写名称的侧边栏", async () => {
+  const phone = await open("./App.tsx");
+  expect(phone.count("role:tab[我的]")).toBe(1);
+  expect(phone.count("text:我的")).toBe(0);
+  const tablet = await open("./App.tsx", { width: 1280, height: 800, modules: { nsh: { "platform.idiom": "pad" } } });
+  await tablet.waitFor("text:我的");
+  await tablet.press("role:tab[我的]");
+  await tablet.waitFor("资源站管理");
 });
 
 test("切到我的 Tab 进入资源站管理并返回", async () => {

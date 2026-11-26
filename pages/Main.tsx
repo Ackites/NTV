@@ -1,14 +1,14 @@
-import { effect, signal, untracked, View } from "nsh";
+import { effect, signal, untracked } from "nsh";
 import { libraryReady, primaryKey } from "../store/library";
 import { autoCheckUpdates } from "../store/subscriptions";
-import { Page, TabBar, type TabBarItem } from "../ui";
+import { Page, type TabItem, TabLayout, TabPane } from "../ui";
 import { Home } from "./Home";
 import { Mine } from "./Mine";
 import { Search } from "./Search";
 
 type TabId = "home" | "search" | "mine";
 
-const TABS: readonly TabBarItem<TabId>[] = [
+const TABS: readonly TabItem<TabId>[] = [
   { id: "home", label: "首页", icon: "home" },
   { id: "search", label: "搜索", icon: "search" },
   { id: "mine", label: "我的", icon: "user" },
@@ -27,23 +27,22 @@ export function Main() {
   });
   return (
     <Page title={title()} bar="none">
-      <View class="flex-1">
-        <View class="flex-1" classList={{ hidden: tab() !== "home" }}>
+      <TabLayout items={TABS} selected={tab()} onSelect={(id) => tab.set(id)}>
+        <TabPane active={tab() === "home"}>
           {/* 换了首页来源（或改了它的配置项）时整页重建，重新加载 */}
           <Each of={keys()} key={(k) => k}>
             {() => <Home />}
           </Each>
-        </View>
-        <View class="flex-1" classList={{ hidden: tab() !== "search" }}>
+        </TabPane>
+        <TabPane active={tab() === "search"}>
           <Each of={keys()} key={(k) => k}>
             {() => <Search />}
           </Each>
-        </View>
-        <View class="flex-1" classList={{ hidden: tab() !== "mine" }}>
+        </TabPane>
+        <TabPane active={tab() === "mine"}>
           <Mine />
-        </View>
-        <TabBar items={TABS} selected={tab()} onSelect={(id) => tab.set(id)} />
-      </View>
+        </TabPane>
+      </TabLayout>
     </Page>
   );
 }

@@ -1,19 +1,10 @@
 import { Scroll, View } from "nsh";
 import { nav } from "../nav";
-import { allSources, removeSource, type Source } from "../store/sources";
-import { Button, confirm, Empty, IconButton, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
+import { allSources } from "../store/sources";
+import { Button, Empty, IconButton, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
 
 export function Sources() {
   const add = () => nav.push({ name: "source-add" });
-  const remove = async (source: Source) => {
-    const ok = await confirm({
-      title: `删除“${source.name}”？`,
-      description: "删除后需要重新添加。",
-      confirmLabel: "删除",
-      destructive: true,
-    });
-    if (ok) removeSource(source.id);
-  };
 
   return (
     <Page
@@ -35,9 +26,9 @@ export function Sources() {
             </Empty>
           }
         >
-          <Scroll class="flex-1">
+          <Scroll class="flex-1" scrollbar={false}>
             <View class="p-4 pb-[env(safe-area-inset-bottom)]">
-              <ListSection title="已添加" footer="打开影视时按这里的顺序在各资源站查找同名影片。">
+              <ListSection title="已添加" footer="点“播放”时按这里的顺序在各资源站查找同名影片。">
                 <Each of={allSources()} key={(s) => s.id}>
                   {(source, index) => (
                     <View>
@@ -48,7 +39,7 @@ export function Sources() {
                         title={source().name}
                         subtitle={source().api}
                         leading={<IconTile icon="server" color="green" />}
-                        trailing={<IconButton icon="trash" label={`删除${source().name}`} onPress={() => remove(source())} />}
+                        onPress={() => nav.push({ name: "source-edit", id: source().id })}
                       />
                     </View>
                   )}

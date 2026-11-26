@@ -1,4 +1,4 @@
-import { batch, cleanup, type NativeComponentRef, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, effect, type NativeComponentRef, Scroll, signal, Text, View } from "nsh";
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import { VideoPlayer } from "../components/VideoPlayer";
@@ -15,6 +15,9 @@ const CONTROLS_TIMEOUT = 3000;
 
 /** The minimum interval (ms) between history records during playback. */
 const SAVE_INTERVAL = 5000;
+
+/** Once playing, the buffering has to last this long (ms) before the spinner shows, so the brief buffering a 10 second seek causes does not flash the play button into a spinner. */
+const STALL_DELAY = 600;
 
 /** A resume position under this many seconds starts from the beginning and one this close to the end is not seeked to. */
 const RESUME_MARGIN = 5;
@@ -76,10 +79,23 @@ export function Player(props: {
 
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => {
     save();
     clearTimeout(hideTimer);
     clearTimeout(reloadTimer);
+    clearTimeout(stallTimer);
+  });
+
+  /** Whether the spinner shows: at once while this episode loads, after STALL_DELAY of buffering once playing and hidden at once when it ends. */
+  const stalled = signal(true);
+  effect(() => {
+    const isBuffering = buffering();
+    const started = duration() > 0;
+    clearTimeout(stallTimer);
+    if (!isBuffering) stalled.set(false);
+    else if (!started) stalled.set(true);
+    else stallTimer = setTimeout(() => stalled.set(true), STALL_DELAY);
   });
 
   const poke = () => {
@@ -209,7 +225,7 @@ export function Player(props: {
             }}
           >
             {/* 控制层隐藏时仍显示缓冲圈 */}
-            <If when={buffering() && !error() && !controls()}>
+            <If when={stalled() && !error() && !controls()}>
               <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
                 <Spinner size="lg" />
               </View>
@@ -227,7 +243,7 @@ export function Player(props: {
                 title={props.media.title}
                 subtitle={subtitle()}
                 paused={paused()}
-                buffering={buffering()}
+                buffering={stalled()}
                 error={!!error()}
                 time={scrub() ?? time()}
                 duration={duration()}
@@ -261,7 +277,7 @@ export function Player(props: {
         </View>
 
         <If when={!fullscreen()}>
-          <Scroll class="flex-1 bg-background">
+          <Scroll class="flex-1 bg-background" scrollbar={false}>
             <View class="gap-6 pt-4 pb-[env(safe-area-inset-bottom)]">
               <View class="gap-1 px-4">
                 <Text role="header" class="text-[22px] leading-7 font-bold text-foreground line-clamp-2">{props.media.title}</Text>

@@ -4,13 +4,12 @@ import { allFavorites } from "../store/favorites";
 import { allHistory } from "../store/history";
 import { primaryExtension } from "../store/library";
 import { allSources } from "../store/sources";
-import { IconTile, LargeTitle, ListItem, ListSection, Separator, TabBarSpacer } from "../ui";
+import { IconTile, ListItem, ListSection, Separator, TabBarSpacer } from "../ui";
 
 export function Mine() {
   return (
-    <Scroll class="flex-1">
-      <LargeTitle title="我的" class="pt-2" />
-      <View class="gap-6 px-4 pt-2">
+    <Scroll class="flex-1" scrollbar={false}>
+      <View class="gap-6 px-4 pt-3">
         <ListSection title="内容">
           <ListItem
             title="播放历史"

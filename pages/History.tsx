@@ -1,3 +1,4 @@
+// The playback history: the recently watched media in a poster grid, each poster carrying a small play button with a progress ring at its bottom right and the episode name below (three columns are too narrow for the remaining time, which only the home page's landscape cards show);
 // a tap opens the detail (where playback continues) and "编辑" allows deleting one entry or clearing everything.
 import { signal } from "nsh";
 import { EditActions, SnapshotGrid } from "../components/SnapshotGrid";

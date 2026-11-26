@@ -1,3 +1,4 @@
+// The containers and lists (grouped lists): dark grey rounded groups, dividers running from the text to the content's right edge, colored icon tiles, badges and empty states.
 import { type JSX, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "./icon";
@@ -12,8 +13,9 @@ export function Card(props: { children: JSX.Element; padded?: boolean; class?: s
   );
 }
 
+/** A thin divider: its right end lines up with the row's content (not reaching the card's edge) and `inset` starts its left end at the row's text (for rows with an icon tile). */
 export function Separator(props: { inset?: boolean }) {
-  return <View class={`h-px bg-border ${props.inset ? "ml-[60px]" : "ml-4"}`} />;
+  return <View class={`mr-4 h-px bg-border ${props.inset ? "ml-[60px]" : "ml-4"}`} />;
 }
 
 /** The icon tile's color. */
@@ -93,13 +95,14 @@ export function ListItem(props: ListItemProps) {
   );
 }
 
+/** A group: a grey header (aligned with the card's left edge without indenting, leaving 4 points of padding like a form field's label) over a dark grey rounded card, with the caller placing a `Separator` between rows. */
 export function ListSection(props: { title?: string; footer?: string; children: JSX.Element; class?: string }) {
   return (
     <View class={`gap-1.5 ${props.class ?? ""}`}>
-      <If when={props.title}>{(title) => <Text class="px-4 text-[15px] text-muted-foreground">{title()}</Text>}</If>
+      <If when={props.title}>{(title) => <Text class="px-1 text-[15px] text-muted-foreground">{title()}</Text>}</If>
       <Card>{props.children}</Card>
       <If when={props.footer}>
-        {(footer) => <Text class="px-4 text-[13px] text-muted-foreground">{footer()}</Text>}
+        {(footer) => <Text class="px-1 text-[13px] text-muted-foreground">{footer()}</Text>}
       </If>
     </View>
   );

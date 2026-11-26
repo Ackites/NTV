@@ -12,6 +12,7 @@ import { MediaDetail } from "./pages/MediaDetail";
 import { MediaList } from "./pages/MediaList";
 import { Player } from "./pages/Player";
 import { SourceAdd } from "./pages/SourceAdd";
+import { SourceEdit } from "./pages/SourceEdit";
 import { Sources } from "./pages/Sources";
 import { UiGallery } from "./pages/UiGallery";
 
@@ -27,6 +28,8 @@ function App() {
               return <Sources />;
             case "source-add":
               return <SourceAdd />;
+            case "source-edit":
+              return <SourceEdit id={route.id} />;
             case "history":
               return <History />;
             case "favorites":

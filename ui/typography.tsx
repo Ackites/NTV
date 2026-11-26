@@ -1,17 +1,8 @@
-import { type JSX, Text, View } from "nsh";
+// The text hierarchy: section titles at 22, body text at 17, card titles at 15 and captions at 13.
+// A tab root page carries no large page title (as commercial media apps do) and its content starts at the top.
+import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { PRESS_TRANSITION, touchSlop } from "./press";
-
-export function LargeTitle(props: { title: string; trailing?: JSX.Element; class?: string }) {
-  return (
-    <View class={`flex-row items-end justify-between gap-3 px-4 pb-2 ${props.class ?? ""}`}>
-      <Text role="header" class="flex-1 text-[34px] leading-[41px] font-bold text-foreground line-clamp-1">
-        {props.title}
-      </Text>
-      {props.trailing}
-    </View>
-  );
-}
 
 export function SectionHeader(props: { title: string; action?: string; onAction?: () => void; class?: string }) {
   return (

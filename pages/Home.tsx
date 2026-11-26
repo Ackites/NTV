@@ -6,17 +6,39 @@ import { errorMessage } from "../lib/error";
 import { nav, openMedia } from "../nav";
 import { allHistory, progressCaption, progressOf } from "../store/history";
 import { type Extension, fetchList, fetchLists, imageReferer, primaryExtension, refererFor } from "../store/library";
-import { Button, Empty, LargeTitle, SectionHeader, Skeleton, Spinner, TabBarSpacer } from "../ui";
+import { Button, Empty, type IconName, SectionHeader, Skeleton, Spinner, TabBarSpacer } from "../ui";
 
-const LOOKS: Record<string, TileLook> = {
-  tv_domestic: { gradient: "bg-linear-to-br from-tile-orange to-tile-red", icon: "tv" },
-  tv_american: { gradient: "bg-linear-to-br from-tile-blue to-tile-teal", icon: "tv" },
-  tv_korean: { gradient: "bg-linear-to-br from-tile-pink to-tile-purple", icon: "tv" },
-  tv_japanese: { gradient: "bg-linear-to-br from-tile-red to-tile-pink", icon: "tv" },
-  tv_animation: { gradient: "bg-linear-to-br from-tile-green to-tile-teal", icon: "sparkles" },
-  show_hot: { gradient: "bg-linear-to-br from-tile-purple to-tile-indigo", icon: "mic" },
+const GRADIENTS = [
+  "bg-linear-to-br from-tile-orange to-tile-red",
+  "bg-linear-to-br from-tile-blue to-tile-teal",
+  "bg-linear-to-br from-tile-pink to-tile-purple",
+  "bg-linear-to-br from-tile-red to-tile-pink",
+  "bg-linear-to-br from-tile-green to-tile-teal",
+  "bg-linear-to-br from-tile-purple to-tile-indigo",
+];
+
+const ICONS: Record<string, IconName> = {
+  tv_domestic: "tv",
+  tv_american: "clapper",
+  tv_korean: "heart",
+  tv_japanese: "sun",
+  tv_animation: "sparkles",
+  show_hot: "mic",
+  genre_action: "bolt",
+  genre_scifi: "rocket",
+  genre_comedy: "smile",
+  genre_horror: "ghost",
+  genre_animation: "sparkles",
+  genre_documentary: "globe",
 };
-const FALLBACK_LOOKS: TileLook[] = Object.values(LOOKS).map((look) => ({ ...look, icon: "film" }));
+const FALLBACK_ICONS: IconName[] = ["film", "clapper", "tv", "sparkles", "globe", "heart"];
+
+function lookOf(list: MediaList, i: number): TileLook {
+  return {
+    gradient: GRADIENTS[i % GRADIENTS.length],
+    icon: ICONS[list.id] ?? FALLBACK_ICONS[i % FALLBACK_ICONS.length],
+  };
+}
 
 export function Home() {
   const ext = primaryExtension();
@@ -28,9 +50,8 @@ export function Home() {
   const openList = (list: MediaList) => nav.push({ name: "media-list", ext: ext.manifest.id, listId: list.id, title: list.title });
 
   return (
-    <Scroll class="flex-1">
-      <View class="gap-7">
-        <LargeTitle title="首页" class="pt-2" />
+    <Scroll class="flex-1" scrollbar={false}>
+      <View class="gap-7 pt-3">
         <If when={continuing()}>
           <ContinueRow />
         </If>
@@ -52,7 +73,7 @@ export function Home() {
                     {(list, i) => (
                       <CategoryTile
                         title={list().title}
-                        look={LOOKS[list().id] ?? FALLBACK_LOOKS[i() % FALLBACK_LOOKS.length]}
+                        look={lookOf(list(), i())}
                         class={isTablet ? "w-48" : "w-36"}
                         onPress={() => openList(list())}
                       />

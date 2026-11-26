@@ -17,6 +17,10 @@
     "ext/ntv-player"
   ],
   "android": {
+    "launchScreen": {
+      "background": "#000000",
+      "image": "assets/launch/blank.png"
+    },
     "targetSdk": 36,
     "usesCleartextTraffic": true
   }

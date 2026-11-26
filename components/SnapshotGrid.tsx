@@ -11,7 +11,9 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
   items: T[];
   /** Edit mode: the delete buttons show. */
   editing: boolean;
+  /** The caption under the poster; only the title without one. */
   caption?: (item: T) => string;
+  /** 0 to 1: the watch progress (the ring at the poster's bottom right). */
   progress?: (item: T) => number;
   /** The delete button's screen reader text, such as "删除某某的记录". */
   removeLabel: (item: T) => string;
@@ -21,6 +23,7 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
 }) {
   return (
     <List
+      scrollbar={false}
       each={props.items}
       numColumns={POSTER_COLUMNS}
       keyExtractor={(e) => `${e.media.ext}|${e.media.id}`}

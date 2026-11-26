@@ -66,7 +66,7 @@ function ExtensionBody(props: { ext: Extension }) {
   };
 
   return (
-    <Scroll class="flex-1" keyboardDismissMode="on-drag">
+    <Scroll class="flex-1" scrollbar={false} keyboardDismissMode="on-drag">
       <View class="gap-6 p-4 pb-[env(safe-area-inset-bottom)]">
         <Card padded class="gap-2">
           <Text class="text-[22px] font-bold text-foreground">{ext().manifest.name}</Text>

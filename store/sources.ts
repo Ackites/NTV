@@ -25,6 +25,12 @@ export function addSource(name: string, api: string): Source {
   return source;
 }
 
+export function renameSource(id: string, name: string) {
+  state.update((s) => ({ sources: s.sources.map((source) => (source.id === id ? { ...source, name } : source)) }));
+}
+
+export const sourceById = (id: string) => state.get().sources.find((s) => s.id === id) ?? null;
+
 export function removeSource(id: string) {
   state.update((s) => ({ sources: s.sources.filter((source) => source.id !== id) }));
 }

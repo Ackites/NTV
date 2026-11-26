@@ -1,7 +1,7 @@
 // The media library's cards: portrait posters, landscape stills and colored category tiles. The images load through Artwork (possibly with a Referer).
 import { Text, View } from "nsh";
 import type { Media } from "ntv-native";
-import { Artwork, GLASS_CLASS, GLASS_STYLE, Icon, type IconName, Pressable } from "../ui";
+import { Artwork, GLASS_CLASS, GLASS_STYLE, Icon, type IconName, Pressable, ProgressRing } from "../ui";
 
 export type TileMedia = Pick<Media, "title" | "poster" | "backdrop" | "year" | "rating"> & { subtitle?: string | null };
 
@@ -9,19 +9,28 @@ function mediaCaption(media: TileMedia): string {
   return [media.year, media.rating ? media.rating.toFixed(1) : null].filter(Boolean).join(" · ");
 }
 
-function ProgressBar(props: { value: number; class: string }) {
+function PlayBadge(props: { progress?: number; class: string; icon: "sm" | "lg"; stroke: number }) {
   return (
-    <View class={`absolute overflow-hidden rounded-full bg-foreground/30 ${props.class}`} style={{ pointerEvents: "none" }}>
-      <View class="h-full rounded-full bg-highlight" style={{ width: `${Math.min(1, Math.max(0, props.value)) * 100}%` }} />
+    <View class={`items-center justify-center rounded-full ${GLASS_CLASS} ${props.class}`} style={{ ...GLASS_STYLE, pointerEvents: "none" }}>
+      <If when={(props.progress ?? 0) > 0}>
+        <ProgressRing value={props.progress ?? 0} stroke={props.stroke} />
+      </If>
+      <Icon name="play" size={props.icon} />
     </View>
   );
 }
 
+/**
+ * A portrait poster: a 2:3 rounded poster with a thin border, the title below it (no year or rating, keeping the poster wall clean) and an optional caption line. The width comes from the caller's `class`.
+ * With watch progress a small play button with a progress ring sits at the poster's bottom right.
+ */
 export function PosterTile(props: {
   media: TileMedia;
   referer: string | null;
   onPress: () => void;
+  /** The caption under the title (such as the episode name in the playback history); only the title without one. */
   caption?: string;
+  /** 0 to 1: the watch progress. */
   progress?: number;
   selected?: boolean;
   class?: string;
@@ -36,7 +45,9 @@ export function PosterTile(props: {
         class="rounded-[10px] border border-border"
       >
         <If when={(props.progress ?? 0) > 0}>
-          <ProgressBar value={props.progress ?? 0} class="inset-x-2 bottom-2 h-1" />
+          <View class="absolute right-1.5 bottom-1.5" style={{ pointerEvents: "none" }}>
+            <PlayBadge progress={props.progress} class="size-8" icon="sm" stroke={2.5} />
+          </View>
         </If>
         <If when={props.selected}>
           <View class="absolute inset-0 rounded-[10px] border-[3px] border-highlight" style={{ pointerEvents: "none" }} />
@@ -44,18 +55,25 @@ export function PosterTile(props: {
       </Artwork>
       <View class="gap-0.5">
         <Text class="text-[15px] text-foreground line-clamp-1">{props.media.title}</Text>
-        <Text class="text-[13px] text-muted-foreground line-clamp-1">{props.caption ?? (mediaCaption(props.media) || " ")}</Text>
+        <If when={props.caption}>
+          {(caption) => <Text class="text-[13px] text-muted-foreground line-clamp-1">{caption()}</Text>}
+        </If>
       </View>
     </Pressable>
   );
 }
 
+/**
+ * A landscape still card: 16:9 with a frosted glass play button in the middle and the title and caption below (the home page's first row). A cropped poster stands in for a missing still.
+ * With watch progress (continue watching) the play button gets a progress ring.
+ */
 export function BackdropTile(props: {
   media: TileMedia;
   /** The caption under the title; without one the short subtitle, or the year and the rating. */
   caption?: string;
   referer: string | null;
   onPress: () => void;
+  /** 0 to 1: the watch progress (the ring around the play button). */
   progress?: number;
   class?: string;
 }) {
@@ -68,13 +86,8 @@ export function BackdropTile(props: {
         class="rounded-[12px]"
       >
         <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
-          <View class={`size-14 items-center justify-center rounded-full ${GLASS_CLASS}`} style={GLASS_STYLE}>
-            <Icon name="play" size="lg" />
-          </View>
+          <PlayBadge progress={props.progress} class="size-14" icon="lg" stroke={3} />
         </View>
-        <If when={(props.progress ?? 0) > 0}>
-          <ProgressBar value={props.progress ?? 0} class="inset-x-3 bottom-3 h-1.5" />
-        </If>
       </Artwork>
       <View class="gap-0.5">
         <Text class="text-[15px] text-foreground line-clamp-1">{props.media.title}</Text>

@@ -6,6 +6,7 @@ export type Route =
   | { name: "main" }
   | { name: "sources" }
   | { name: "source-add" }
+  | { name: "source-edit"; id: string }
   | { name: "history" }
   | { name: "favorites" }
   | { name: "gallery" }

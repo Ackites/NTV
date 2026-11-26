@@ -34,7 +34,7 @@ export function Match(props: { ext: string; id: string; title: string; year: str
           </Empty>
         }
       >
-        <Scroll class="flex-1">
+        <Scroll class="flex-1" scrollbar={false}>
           <View class="gap-5 pb-[env(safe-area-inset-bottom)]">
             <View class="gap-3 px-4">
               <Text class="text-[22px] font-bold text-foreground line-clamp-2">

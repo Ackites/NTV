@@ -1,4 +1,5 @@
 // The player controls: over the video with a gradient scrim at the top and at the bottom.
+// It only displays and reports actions while the playback page holds the playback state.
 import { Text, View } from "nsh";
 import { formatDuration } from "../lib/time";
 import { IconButton, SeekBar, Spinner } from "../ui";
@@ -7,6 +8,7 @@ export function PlayerControls(props: {
   title: string;
   subtitle: string;
   paused: boolean;
+  /** Shows the spinner (the playback page has already filtered out the brief buffering a seek causes). */
   buffering: boolean;
   /** On an error only the top and bottom bars stay (back and full screen still work) and the middle goes to the error message. */
   error: boolean;
@@ -52,7 +54,9 @@ export function PlayerControls(props: {
       {/* 中：后退、播放/暂停、前进 */}
       <If when={!props.error}>
         <View class="absolute inset-0 flex-row items-center justify-center gap-10" style={{ pointerEvents: "box-none" }}>
-          <IconButton icon="skip-back" label="后退 10 秒" variant="glass" disabled={!seekable()} onPress={() => props.onSkip(-10)} />
+          <If when={seekable()}>
+            <IconButton icon="skip-back" label="后退 10 秒" variant="glass" onPress={() => props.onSkip(-10)} />
+          </If>
           <If
             when={!props.buffering}
             else={
@@ -69,30 +73,33 @@ export function PlayerControls(props: {
               onPress={props.onTogglePaused}
             />
           </If>
-          <IconButton icon="skip-forward" label="前进 10 秒" variant="glass" disabled={!seekable()} onPress={() => props.onSkip(10)} />
+          <If when={seekable()}>
+            <IconButton icon="skip-forward" label="前进 10 秒" variant="glass" onPress={() => props.onSkip(10)} />
+          </If>
         </View>
       </If>
 
       {/* 下：时间与进度条 */}
-      <View
-        class="absolute inset-x-0 bottom-0 flex-row items-center gap-3 bg-linear-to-t from-player/80 to-transparent px-4 pt-8 pb-1"
-        style={{ pointerEvents: "box-none" }}
-      >
-        <Text class="min-w-11 text-[13px] text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-          {formatDuration(props.time)}
-        </Text>
-        <SeekBar
-          value={props.time}
-          max={props.duration}
-          disabled={!seekable()}
-          class="flex-1"
-          onSeeking={props.onSeeking}
-          onSeek={props.onSeek}
-        />
-        <Text class="min-w-11 text-right text-[13px] text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-          {seekable() ? `-${formatDuration(Math.max(0, props.duration - props.time))}` : "--:--"}
-        </Text>
-      </View>
+      <If when={seekable()}>
+        <View
+          class="absolute inset-x-0 bottom-0 flex-row items-center gap-3 bg-linear-to-t from-player/80 to-transparent px-4 pt-8 pb-1"
+          style={{ pointerEvents: "box-none" }}
+        >
+          <Text class="min-w-11 text-[13px] text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+            {formatDuration(props.time)}
+          </Text>
+          <SeekBar
+            value={props.time}
+            max={props.duration}
+            class="flex-1"
+            onSeeking={props.onSeeking}
+            onSeek={props.onSeek}
+          />
+          <Text class="min-w-11 text-right text-[13px] text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+            {`-${formatDuration(Math.max(0, props.duration - props.time))}`}
+          </Text>
+        </View>
+      </If>
     </View>
   );
 }

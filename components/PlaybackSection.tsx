@@ -1,4 +1,4 @@
-import { resource, Scroll, Text, untracked, View } from "nsh";
+import { effect, type JSX, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import type { VodDetail } from "ntv-native";
 import { errorMessage } from "../lib/error";
 import { type Playback, resolvePlayback } from "../lib/playback-source";
@@ -8,17 +8,23 @@ import { bindingOf, bindingsLoaded, setBinding } from "../store/bindings";
 import { historyOf, progressOf, resumeTarget, type ResumeTarget } from "../store/history";
 import type { MediaSnapshot } from "../store/snapshot";
 import { allSources, sourcesLoaded } from "../store/sources";
-import { Button, Chip, Pressable, SectionHeader, Spinner } from "../ui";
+import { ActionButton, Button, Chip, SectionHeader } from "../ui";
 
 export function PlaybackSection(props: {
   media: MediaSnapshot;
   target: { title: string; year: string | null } | null;
+  children?: JSX.Element;
 }) {
   const key = { ext: props.media.ext, id: props.media.id };
+  /** The user tapped "播放": a search by title starts. */
+  const requested = signal(false);
+  const pendingPlay = signal(false);
+  const started = () =>
+    requested() || !!bindingOf(key) || (sourcesLoaded() && allSources().length === 0);
   let last: Extract<Playback, { state: "ready" }> | null = null;
   const playback = resource(
     () => {
-      if (!props.target || !sourcesLoaded() || !bindingsLoaded()) return null;
+      if (!sourcesLoaded() || !bindingsLoaded() || !started() || !props.target) return null;
       return { target: props.target, binding: bindingOf(key), sources: allSources() };
     },
     async ({ target, binding, sources }) => {
@@ -68,13 +74,32 @@ export function PlaybackSection(props: {
       start,
     });
   };
+  /** Plays from the resume position (the start of the first episode without a history). */
+  const playResume = () => {
+    const r = resume();
+    play(r?.episode ?? 0, r?.position ?? 0);
+  };
 
-  const searching = () => !props.target || playback.loading() || (!playback() && !playback.error());
+  effect(() => {
+    if (!pendingPlay() || playback.loading()) return;
+    const p = playback();
+    if (!p && !playback.error()) return;
+    untracked(() => {
+      pendingPlay.set(false);
+      if (p?.state === "ready") playResume();
+    });
+  });
+
+  const searching = () => started() && (!props.target || playback.loading() || (!playback() && !playback.error()));
   const label = () => {
     const p = playback();
     if (searching()) return "正在查找播放源";
     if (playback.error()) return "重新查找播放源";
-    if (!p) return "播放";
+    if (!p) {
+      // Not searched yet: with a history it reads "继续播放 12:34"
+      const e = entry();
+      return e && e.position > 0 ? `继续播放 ${formatDuration(e.position)}` : "播放";
+    }
     switch (p.state) {
       case "no-sources":
         return "添加资源站";
@@ -96,34 +121,54 @@ export function PlaybackSection(props: {
     return e && (resume()?.position ?? 0) > 0 ? progressOf(e) : 0;
   };
   const press = () => {
+    if (!started()) {
+      requested.set(true);
+      pendingPlay.set(true);
+      return;
+    }
     const p = playback();
-    if (playback.error() || p?.state === "error") return playback.refetch();
+    if (playback.error() || p?.state === "error") {
+      pendingPlay.set(true);
+      return playback.refetch();
+    }
     if (p?.state === "no-sources") return nav.push({ name: "source-add" });
     if (p?.state === "choose") return choose();
-    const r = resume();
-    play(r?.episode ?? 0, r?.position ?? 0);
+    playResume();
   };
 
+  /** The playback source button's screen reader text, reading out the current site and line when found. */
+  const sourceLabel = () => {
+    const r = ready();
+    if (!r) return "更换播放源";
+    const lineName = r.vod.lines[line()]?.name;
+    return `更换播放源，当前：${r.source.name}${lineName ? ` · ${lineName}` : ""}`;
+  };
+  const canChoose = () => !searching() && playback()?.state !== "no-sources";
+
   return (
-    <View class="gap-3">
+    <View class="gap-4">
+      {/* 宽度随文字：至少 224 点，长的“继续播放 集名 时间”再加宽 */}
       <Button
         label={label()}
         icon={searching() ? undefined : "play"}
-        size="lg"
         busy={searching()}
         progress={progress()}
-        class="self-stretch"
+        class="min-w-56 self-center px-8"
         onPress={press}
       />
-      <SourceLine
-        playback={playback()}
-        error={playback.error()}
-        searching={searching()}
-        lineName={ready()?.vod.lines[line()]?.name}
-        onChoose={choose}
-      />
+      <View class="flex-row justify-center gap-6">
+        <ActionButton
+          icon="server"
+          label={ready()?.source.name ?? "播放源"}
+          accessibilityLabel={sourceLabel()}
+          disabled={!canChoose()}
+          onPress={choose}
+        />
+        {props.children}
+      </View>
+      <SourceNote playback={playback()} error={playback.error()} searching={searching()} />
       <If when={episodes().length > 1}>
-        <View class="-mx-4 gap-3 pt-4">
+        <View class="-mx-4 gap-3 pt-3">
           <SectionHeader title={`选集（${episodes().length}）`} />
           <Scroll horizontal scrollbar={false} contentClass="flex-row gap-2 px-4">
             <Each of={episodes()} key={(e, i) => `${i}-${e.name}`}>
@@ -138,21 +183,15 @@ export function PlaybackSection(props: {
   );
 }
 
-function SourceLine(props: {
-  playback: Playback | undefined;
-  error: unknown;
-  searching: boolean;
-  lineName?: string;
-  onChoose: () => void;
-}) {
+function SourceNote(props: { playback: Playback | undefined; error: unknown; searching: boolean }) {
   const text = () => {
     const p = props.playback;
-    if (props.searching) return "正在各资源站查找同名影片…";
+    if (props.searching) return "";
     if (props.error) return `查找失败：${errorMessage(props.error)}`;
     if (!p) return "";
     switch (p.state) {
       case "ready":
-        return `播放源：${p.source.name}${props.lineName ? ` · ${props.lineName}` : ""}`;
+        return "";
       case "choose":
         return "没有找到片名一致的播放源";
       case "no-sources":
@@ -161,18 +200,9 @@ function SourceLine(props: {
         return `查找失败：${p.message}`;
     }
   };
-  const canChoose = () => props.playback?.state === "ready" || props.playback?.state === "choose";
   return (
-    <View class="min-h-6 flex-row items-center gap-2 px-1">
-      <If when={props.searching}>
-        <Spinner size="sm" tone="muted" />
-      </If>
-      <Text class="flex-1 text-[13px] text-muted-foreground line-clamp-2">{text()}</Text>
-      <If when={canChoose()}>
-        <Pressable onPress={props.onChoose} accessibilityLabel="更换播放源">
-          <Text class="text-[15px] text-highlight">{props.playback?.state === "ready" ? "更换" : "手动选择"}</Text>
-        </Pressable>
-      </If>
-    </View>
+    <If when={text()}>
+      {(t) => <Text class="px-1 text-[13px] text-muted-foreground text-center line-clamp-2">{t()}</Text>}
+    </If>
   );
 }

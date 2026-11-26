@@ -28,10 +28,10 @@ const circle = (cx: CanvasRenderingContext2D, x: number, y: number, r: number, f
 const star = (cx: CanvasRenderingContext2D, fill: boolean) => {
   cx.beginPath();
   for (let i = 0; i < 10; i++) {
-    const r = i % 2 === 0 ? 8.5 : 3.8;
+    const r = i % 2 === 0 ? 11 : 4.9;
     const a = -Math.PI / 2 + (i * Math.PI) / 5;
     const x = 12 + r * Math.cos(a);
-    const y = 12.8 + r * Math.sin(a);
+    const y = 12.9 + r * Math.sin(a);
     if (i === 0) cx.moveTo(x, y);
     else cx.lineTo(x, y);
   }
@@ -192,6 +192,95 @@ const GLYPHS = {
   film: (cx) => {
     rect(cx, 3.5, 5, 17, 14, 2.5);
     triangle(cx, [10, 9, 15, 12, 10, 15]);
+  },
+  // The icons used by the category tiles
+  /** A clapperboard. */
+  clapper: (cx) => {
+    rect(cx, 3.5, 10, 17, 10, 2);
+    cx.beginPath();
+    cx.moveTo(4, 10);
+    cx.lineTo(3.2, 6.6);
+    cx.lineTo(19.2, 2.8);
+    cx.lineTo(20, 6.2);
+    cx.closePath();
+    cx.stroke();
+    line(cx, [8.6, 5.5, 10, 8.6]);
+    line(cx, [13.6, 4.3, 15, 7.4]);
+  },
+  heart: (cx) => {
+    cx.beginPath();
+    cx.moveTo(12, 19.5);
+    cx.bezierCurveTo(5, 15, 3, 11.5, 3, 8.8);
+    cx.bezierCurveTo(3, 6.2, 5, 4.5, 7.4, 4.5);
+    cx.bezierCurveTo(9.4, 4.5, 11, 5.7, 12, 7.4);
+    cx.bezierCurveTo(13, 5.7, 14.6, 4.5, 16.6, 4.5);
+    cx.bezierCurveTo(19, 4.5, 21, 6.2, 21, 8.8);
+    cx.bezierCurveTo(21, 11.5, 19, 15, 12, 19.5);
+    cx.closePath();
+    cx.stroke();
+  },
+  /** The sun: a disc with eight rays. */
+  sun: (cx) => {
+    circle(cx, 12, 12, 4);
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      line(cx, [12 + 7 * Math.cos(a), 12 + 7 * Math.sin(a), 12 + 9 * Math.cos(a), 12 + 9 * Math.sin(a)]);
+    }
+  },
+  /** A lightning bolt. */
+  bolt: (cx) => {
+    cx.beginPath();
+    cx.moveTo(13.5, 2.5);
+    cx.lineTo(5, 13.5);
+    cx.lineTo(11.5, 13.5);
+    cx.lineTo(10.5, 21.5);
+    cx.lineTo(19, 10.5);
+    cx.lineTo(12.5, 10.5);
+    cx.closePath();
+    cx.stroke();
+  },
+  rocket: (cx) => {
+    cx.beginPath();
+    cx.moveTo(12, 2.5);
+    cx.quadraticCurveTo(17.5, 7, 15.5, 15);
+    cx.lineTo(8.5, 15);
+    cx.quadraticCurveTo(6.5, 7, 12, 2.5);
+    cx.closePath();
+    cx.stroke();
+    circle(cx, 12, 8.5, 1.6);
+    line(cx, [7.6, 11, 5, 16, 8.7, 15.2]);
+    line(cx, [16.4, 11, 19, 16, 15.3, 15.2]);
+    line(cx, [10.5, 17.5, 12, 21, 13.5, 17.5]);
+  },
+  /** A smiley face. */
+  smile: (cx) => {
+    circle(cx, 12, 12, 8.5);
+    cx.beginPath();
+    cx.arc(12, 12, 4.8, Math.PI * 0.15, Math.PI * 0.85);
+    cx.stroke();
+    circle(cx, 9, 10, 1.1, true);
+    circle(cx, 15, 10, 1.1, true);
+  },
+  /** A ghost: a dome with a jagged hem and two eyes. */
+  ghost: (cx) => {
+    cx.beginPath();
+    cx.moveTo(5, 20);
+    cx.lineTo(5, 11);
+    cx.arc(12, 11, 7, Math.PI, 0);
+    cx.lineTo(19, 20);
+    for (const [x, y] of [[16.7, 18], [14.3, 20], [12, 18], [9.7, 20], [7.3, 18]]) cx.lineTo(x, y);
+    cx.closePath();
+    cx.stroke();
+    circle(cx, 9.5, 11, 1.2, true);
+    circle(cx, 14.5, 11, 1.2, true);
+  },
+  /** A globe: an outline, the equator and one meridian. */
+  globe: (cx) => {
+    circle(cx, 12, 12, 8.5);
+    line(cx, [3.5, 12, 20.5, 12]);
+    cx.beginPath();
+    cx.ellipse(12, 12, 4, 8.5, 0, 0, Math.PI * 2);
+    cx.stroke();
   },
 } satisfies Record<string, Draw>;
 

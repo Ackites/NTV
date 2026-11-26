@@ -1,8 +1,10 @@
-import { signal, untracked, View } from "nsh";
+import { cleanup, signal, untracked, View } from "nsh";
 import { MediaGrid } from "../components/MediaGrid";
 import { pagedList } from "../lib/paged";
 import { fetchSearch, imageReferer, primaryExtension } from "../store/library";
-import { Button, Empty, LargeTitle, TabBarSpacer, TextField } from "../ui";
+import { Empty, TabBarSpacer, TextField } from "../ui";
+
+const AUTO_SEARCH_DELAY = 500;
 
 export function Search() {
   const ext = primaryExtension();
@@ -13,7 +15,19 @@ export function Search() {
     (kw, page) => fetchSearch(ext, kw, page),
     (m) => m.id,
   );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(timer));
+  const change = (value: string) => {
+    draft.set(value);
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const kw = value.trim();
+      if (kw !== untracked(keyword)) keyword.set(kw || null);
+    }, AUTO_SEARCH_DELAY);
+  };
+  /** The search key: search at once, and pressing it again with the same keyword reloads (after a failure, say). */
   const run = () => {
+    clearTimeout(timer);
     const kw = draft().trim();
     if (!kw) return;
     if (kw === untracked(keyword)) feed.refresh();
@@ -22,11 +36,10 @@ export function Search() {
 
   return (
     <View class="flex-1">
-      <LargeTitle title="搜索" class="pt-2" />
-      <View class="flex-row items-center gap-2 px-4 pb-3">
+      <View class="px-4 pt-2 pb-3">
         <TextField
           value={draft()}
-          onChange={(v) => draft.set(v)}
+          onChange={change}
           onSubmit={run}
           placeholder="电影、剧集、综艺"
           accessibilityLabel="搜索片名"
@@ -34,9 +47,7 @@ export function Search() {
           clearable
           returnKeyType="search"
           autoCorrect={false}
-          class="flex-1"
         />
-        <Button label="搜索" disabled={!draft().trim()} onPress={run} />
       </View>
       <If
         when={keyword()}
