@@ -2,10 +2,27 @@ import { type Episode, type PlayLine, Plugins, Resolvers } from "ntv-native";
 import { type Plugin, pluginsProviding } from "../store/plugins";
 import { isConfigured, refOf } from "../store/settings";
 
+let memo = { key: "", byHost: new Map<string, Plugin | null>() };
+
 export function resolverFor(url: string): Plugin | null {
-  return (
-    pluginsProviding("resolver").find((p) => isConfigured(p) && Plugins.hostAllowed(p.manifest.matches, url)) ?? null
-  );
+  const resolvers = pluginsProviding("resolver").filter(isConfigured);
+  if (resolvers.length === 0) return null;
+  // The scheme counts too: only http(s) is matched
+  let host: string;
+  try {
+    const parsed = new URL(url);
+    host = `${parsed.protocol}//${parsed.hostname}`;
+  } catch {
+    return null;
+  }
+  const key = resolvers.map((p) => `${p.manifest.id}@${p.manifest.version}`).join(",");
+  if (memo.key !== key) memo = { key, byHost: new Map() };
+  let hit = memo.byHost.get(host);
+  if (hit === undefined) {
+    hit = resolvers.find((p) => Plugins.hostAllowed(p.manifest.matches, url)) ?? null;
+    memo.byHost.set(host, hit);
+  }
+  return hit;
 }
 
 /** This episode can play. */

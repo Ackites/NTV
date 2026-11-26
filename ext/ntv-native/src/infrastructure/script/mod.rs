@@ -1,6 +1,8 @@
 //!
 //! - The host capabilities (`http`, `util`, `storage`, `console`, `config`) are in [`host`]; network access is limited to the hosts the plugin declares.
 
+#[cfg(test)]
+mod bench;
 mod host;
 #[cfg(test)]
 mod host_tests;

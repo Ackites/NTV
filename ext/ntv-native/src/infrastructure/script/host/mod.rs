@@ -10,6 +10,7 @@
 
 pub mod console;
 pub mod http;
+mod json;
 pub mod storage;
 pub mod util;
 
@@ -71,6 +72,7 @@ pub(super) fn install(context: &mut Context, sandbox: &Sandbox<'_>) -> JsResult<
         allowed_hosts: sandbox.hosts.into(),
         services: sandbox.services.clone(),
     });
+    json::install(context)?;
     http::install(context)?;
     util::install(context)?;
     storage::install(context)?;

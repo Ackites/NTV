@@ -86,6 +86,13 @@ export function tools() {
     util.resolveUrl("https://a.com/x/index.m3u8", "../seg/1.ts"),
   ];
 }
+export function json() {
+  const v = JSON.parse(' {"a":[1,2.5,-3e2,true,null],"s":"中\\u6587\\n","big":12345678901234567890,"o":{}} ');
+  let syntax = null;
+  try { JSON.parse("{坏"); } catch (e) { syntax = e instanceof SyntaxError; }
+  const revived = JSON.parse('{"n":1}', (k, x) => (typeof x === "number" ? x + 1 : x));
+  return [v.a, v.s, v.big > 1e19, Object.keys(v.o).length, syntax, revived.n, JSON.parse("3"), Array.isArray(JSON.parse("[]"))];
+}
 export function remember(value) {
   const before = storage.get("token");
   storage.set("token", value);
@@ -161,6 +168,15 @@ fn 二进制正文为_base64_非2xx不抛错() {
     let (result, drive) = run(&Rc::default(), "t", "badMethod", &[]);
     assert!(result.unwrap_err().contains("不支持的请求方法"));
     assert!(drive.sent.borrow().is_empty());
+}
+
+#[test]
+fn 原生_json_parse_与标准一致() {
+    assert_eq!(
+        ok("json").0,
+        json!([[1, 2.5, -300, true, null], "中文
+", true, 0, true, 2, 3, true])
+    );
 }
 
 #[test]
