@@ -4,6 +4,8 @@
 #   build/NTV-<version>-arm64-v8a.apk
 #   build/NTV-<version>-armeabi-v7a.apk
 #   build/NTV-<version>-x86_64.apk        (the emulator)
+# Each ABI's nsh package output goes to .nsh/release/<abi> and the whole .nsh/release is deleted once the APKs are taken out (on a failure too).
+# The Rust and cargo build caches (.nsh/rust, target) stay for an incremental build next time.
 #
 # The password is read from that file, handed to this run's nsh package through an environment variable only, cleared right after and never printed or put on a command line.
 # Changing the key makes an installed app impossible to update in place, so keys/ must not be deleted or edited.
@@ -49,11 +51,6 @@ function Assert-ReleaseSigned([string]$apk) {
 Remove-Item $build, $staging -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $build | Out-Null
 try {
-    $js = Join-Path $staging 'js'
-    nsh build --release --out $js
-    if ($LASTEXITCODE -ne 0) { throw "JS 构建失败（退出码 $LASTEXITCODE）" }
-    Move-Item (Join-Path $js 'bundle.js.map') (Join-Path $build "NTV-$version.js.map")
-
     Set-Item -Path Env:NSH_KEYSTORE_PASSWORD -Value (Get-Content $PasswordFile -Raw).Trim()
     foreach ($a in $Abi) {
         $out = Join-Path $staging $a

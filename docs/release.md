@@ -38,7 +38,6 @@ pwsh tools/release-android.ps1 -Install -Serial 127.0.0.1:16448   # adb 连着�
 | `NTV-<version>-arm64-v8a.apk` | 绝大多数手机 |
 | `NTV-<version>-armeabi-v7a.apk` | 老的 32 位手机 |
 | `NTV-<version>-x86_64.apk` | 模拟器 |
-| `NTV-<version>.js.map` | JS 的 source map（各架构共用），用 `nsh symbolicate` 把用户报来的错误堆栈还原到源码；留存、不分发 |
 
 每个架构先打到 `.nsh/release/<abi>`，取出 APK 后整个目录删掉（失败时也删）。Rust / cargo 的编译缓存（`.nsh/rust`、`target/`）保留，下次增量编译；确实要腾空间时手动 `cargo clean`。
 
