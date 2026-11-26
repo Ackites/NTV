@@ -5,8 +5,8 @@ import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
 import { isFavorite, toggleFavorite } from "../store/favorites";
-import { extensionById, fetchDetail, imageReferer, type MediaRef } from "../store/library";
-import { type MediaSnapshot, snapshotOf } from "../store/snapshot";
+import { extensionById, fetchDetail, imageReferer } from "../store/library";
+import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
 import { Artwork, Button, Empty, IconButton, Page, SectionHeader, Skeleton } from "../ui";
 
 const OVERVIEW_FOLD_LENGTH = 90;

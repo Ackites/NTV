@@ -15,14 +15,6 @@ export interface Extension {
   url: string | null;
 }
 
-export interface MediaRef {
-  ext: string;
-  id: string;
-  title: string;
-  poster?: string | null;
-  backdrop?: string | null;
-}
-
 const builtins: Extension[] = Library.builtins().map((source) => ({ source, manifest: Library.manifest(source), url: null }));
 
 export const isBuiltinId = (id: string) => builtins.some((e) => e.manifest.id === id);
@@ -31,11 +23,10 @@ const subscribed = new Map<string, Extension>();
 
 export const subscribedExtensions = (): Extension[] =>
   allSubscriptions().map((s) => {
-    const key = `${s.url}\n${s.source}`;
-    let ext = subscribed.get(key);
-    if (!ext) {
+    let ext = subscribed.get(s.url);
+    if (ext?.source !== s.source) {
       ext = { source: s.source, manifest: manifestOf(s.source), url: s.url };
-      subscribed.set(key, ext);
+      subscribed.set(s.url, ext);
     }
     return ext;
   });
@@ -51,9 +42,7 @@ export function refererFor(extId: string): string | null {
   return ext ? imageReferer(ext) : null;
 }
 
-const env = persisted<Record<string, Record<string, string>>>("ntv.extension-env.v1", {}, (raw) =>
-  raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, Record<string, string>>) : null,
-);
+const env = persisted<Record<string, Record<string, string>>>("ntv.extension-env.v1", {}, parseEnv);
 
 export const envOf = (ext: Extension): Record<string, string> => env.get()[ext.manifest.id] ?? {};
 
@@ -116,3 +105,15 @@ export const fetchSearch = (ext: Extension, keyword: string, page: number): Prom
 
 export const fetchDetail = (ext: Extension, id: string): Promise<MediaDetail | null> =>
   Library.detail(ext.source, envOf(ext), id);
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function parseEnv(raw: unknown): Record<string, Record<string, string>> | null {
+  if (!isRecord(raw)) return null;
+  const result: Record<string, Record<string, string>> = {};
+  for (const [id, values] of Object.entries(raw)) {
+    if (!isRecord(values)) continue;
+    result[id] = Object.fromEntries(Object.entries(values).filter((e): e is [string, string] => typeof e[1] === "string"));
+  }
+  return result;
+}

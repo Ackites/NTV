@@ -130,7 +130,7 @@ const SITE_B = "https://b.example/api.php/provide/vod/";
 /** Site A only, returning `body`, with the Douban API faked as usual. */
 function cmsWith(name: string, year: string, from?: string, url?: string) {
   return {
-    storage: { "ntv.sources.v1": JSON.stringify({ sources: [{ id: "a", name: "甲站", api: SITE_A }], currentId: "a" }) },
+    storage: { "ntv.sources.v1": JSON.stringify({ sources: [{ id: "a", name: "甲站", api: SITE_A }] }) },
     network: { ...DOUBAN_NETWORK, [`${SITE_A}*`]: { body: cmsBody(name, year, from, url) } },
   };
 }
@@ -164,7 +164,6 @@ test("选择播放源：结果按站分组，失败的站单独标出", async ()
           { id: "a", name: "甲站", api: SITE_A },
           { id: "b", name: "乙站", api: SITE_B },
         ],
-        currentId: "a",
       }),
     },
     network: {
@@ -268,6 +267,20 @@ test("资料来源：填写 TMDB 令牌、测试连接后设为首页来源", as
   await app.press("role:tab[首页]");
   await app.waitFor("今日热门");
   await app.waitFor("TMDB 的片");
+});
+
+test("资料来源：存储里损坏的配置项视为没填，首页仍用豆瓣", async () => {
+  const app = await open("./App.tsx", {
+    storage: {
+      "ntv.extension-env.v1": JSON.stringify({ tmdb: { TMDB_TOKEN: 5 }, other: "坏" }),
+      "ntv.library.v1": JSON.stringify({ primary: "tmdb" }),
+    },
+    network: DOUBAN_NETWORK,
+  });
+  await app.waitFor("豆瓣电影 Top250");
+  await app.press("role:tab[我的]");
+  await app.press("资料来源");
+  await app.waitFor("需要配置");
 });
 
 const EXT_URL = "https://ext.example/demo.js";

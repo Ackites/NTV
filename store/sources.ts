@@ -8,38 +8,25 @@ export interface Source {
 
 interface SourcesState {
   sources: Source[];
-  currentId: string | null;
 }
 
-const state = persisted<SourcesState>("ntv.sources.v1", { sources: [], currentId: null }, parseState);
+const state = persisted<SourcesState>("ntv.sources.v1", { sources: [] }, parseState);
 
 /** Whether the read at start-up has finished. */
 export const sourcesLoaded = () => state.loaded();
 
 export const allSources = () => state.get().sources;
 
-export function currentSource(): Source | null {
-  const { sources, currentId } = state.get();
-  return sources.find((s) => s.id === currentId) ?? sources[0] ?? null;
-}
-
 export const hasSourceApi = (api: string) => state.get().sources.some((s) => s.api === api);
 
 export function addSource(name: string, api: string): Source {
   const source: Source = { id: newId(), name, api };
-  state.update((s) => ({ sources: [...s.sources, source], currentId: source.id }));
+  state.update((s) => ({ sources: [...s.sources, source] }));
   return source;
 }
 
 export function removeSource(id: string) {
-  state.update((s) => ({
-    sources: s.sources.filter((source) => source.id !== id),
-    currentId: s.currentId === id ? null : s.currentId,
-  }));
-}
-
-export function selectSource(id: string) {
-  state.update((s) => ({ ...s, currentId: id }));
+  state.update((s) => ({ sources: s.sources.filter((source) => source.id !== id) }));
 }
 
 function newId(): string {
@@ -56,8 +43,5 @@ function parseState(raw: unknown): SourcesState | null {
   if (typeof raw !== "object" || raw === null) return null;
   const r = raw as Record<string, unknown>;
   if (!Array.isArray(r.sources)) return null;
-  return {
-    sources: r.sources.filter(isSource),
-    currentId: typeof r.currentId === "string" ? r.currentId : null,
-  };
+  return { sources: r.sources.filter(isSource) };
 }

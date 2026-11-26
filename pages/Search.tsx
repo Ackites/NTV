@@ -10,10 +10,7 @@ export function Search() {
   const keyword = signal<string | null>(null);
   const feed = pagedList(
     () => keyword(),
-    async (kw, page) => {
-      const result = await fetchSearch(ext, kw, page);
-      return { items: result.items, page, pageCount: result.hasMore ? page + 1 : page };
-    },
+    (kw, page) => fetchSearch(ext, kw, page),
     (m) => m.id,
   );
   const run = () => {

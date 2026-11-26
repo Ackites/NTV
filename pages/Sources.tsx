@@ -1,7 +1,7 @@
 import { Scroll, View } from "nsh";
 import { nav } from "../nav";
-import { allSources, currentSource, removeSource, selectSource, type Source } from "../store/sources";
-import { Badge, Button, confirm, Empty, IconButton, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
+import { allSources, removeSource, type Source } from "../store/sources";
+import { Button, confirm, Empty, IconButton, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
 
 export function Sources() {
   const add = () => nav.push({ name: "source-add" });
@@ -14,7 +14,6 @@ export function Sources() {
     });
     if (ok) removeSource(source.id);
   };
-  const isCurrent = (source: Source) => currentSource()?.id === source.id;
 
   return (
     <Page
@@ -38,7 +37,7 @@ export function Sources() {
         >
           <Scroll class="flex-1">
             <View class="p-4 pb-[env(safe-area-inset-bottom)]">
-              <ListSection title="点按设为当前源">
+              <ListSection title="已添加" footer="打开影视时按这里的顺序在各资源站查找同名影片。">
                 <Each of={allSources()} key={(s) => s.id}>
                   {(source, index) => (
                     <View>
@@ -48,16 +47,8 @@ export function Sources() {
                       <ListItem
                         title={source().name}
                         subtitle={source().api}
-                        leading={<IconTile icon="server" color={isCurrent(source()) ? "orange" : "gray"} />}
-                        trailing={
-                          <View class="flex-row items-center gap-1">
-                            <If when={isCurrent(source())}>
-                              <Badge label="当前" variant="highlight" />
-                            </If>
-                            <IconButton icon="trash" label={`删除${source().name}`} onPress={() => remove(source())} />
-                          </View>
-                        }
-                        onPress={() => selectSource(source().id)}
+                        leading={<IconTile icon="server" color="green" />}
+                        trailing={<IconButton icon="trash" label={`删除${source().name}`} onPress={() => remove(source())} />}
                       />
                     </View>
                   )}

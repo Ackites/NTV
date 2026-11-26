@@ -1,8 +1,9 @@
-import { batch, cleanup, type NativeComponentRef, platform, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, type NativeComponentRef, Scroll, signal, Text, View } from "nsh";
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import { VideoPlayer } from "../components/VideoPlayer";
 import { PlayerControls } from "../components/PlayerControls";
+import { isTablet } from "../lib/device";
 import { describePlaybackError } from "../lib/playback-error";
 import { nav } from "../nav";
 import { recordHistory } from "../store/history";
@@ -19,7 +20,7 @@ const SAVE_INTERVAL = 5000;
 const RESUME_MARGIN = 5;
 
 /** Not full screen on a phone locks portrait, since merely releasing a landscape lock would leave it sideways without a gravity sensor (or with auto-rotate turned off). A tablet is not locked. */
-const WINDOWED_ORIENTATIONS = platform.idiom === "phone" ? (["portrait"] as const) : undefined;
+const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = isTablet ? undefined : ["portrait"];
 
 export function Player(props: {
   media: MediaSnapshot;
@@ -150,7 +151,7 @@ export function Player(props: {
         if (fullscreen()) fullscreen.set(false);
       }}
       statusBar={{ hidden: fullscreen(), foreground: "light" }}
-      android={{ supportedOrientations: fullscreen() ? ["landscape"] : WINDOWED_ORIENTATIONS ? [...WINDOWED_ORIENTATIONS] : undefined }}
+      android={{ supportedOrientations: fullscreen() ? ["landscape"] : WINDOWED_ORIENTATIONS }}
     >
       <View class="flex-1 bg-background" classList={{ "pt-[env(safe-area-inset-top)] bg-player": !fullscreen() }}>
         <View class="relative bg-player" classList={{ "flex-1": fullscreen() }} style={fullscreen() ? undefined : { aspectRatio: 16 / 9 }}>

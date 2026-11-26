@@ -5,6 +5,13 @@ export interface MediaKey {
   id: string;
 }
 
+/** What opening a media detail needs: the location plus the title, poster and backdrop shown before the detail loads (from the card). */
+export interface MediaRef extends MediaKey {
+  title: string;
+  poster?: string | null;
+  backdrop?: string | null;
+}
+
 export interface MediaSnapshot extends MediaKey {
   title: string;
   poster: string | null;

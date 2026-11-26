@@ -5,8 +5,8 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
 if (-not $sdk) { throw '未找到 Android SDK：请设置 ANDROID_HOME' }
-$androidJar = Join-Path $sdk 'platforms/android-35/android.jar'
-if (-not (Test-Path $androidJar)) { throw "缺少 $androidJar：请安装 platforms;android-35" }
+$androidJar = Join-Path $sdk 'platforms/android-36/android.jar'
+if (-not (Test-Path $androidJar)) { throw "缺少 $androidJar：请安装 platforms;android-36" }
 
 $javac = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin/javac' } else { 'javac' }
 $jar = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin/jar' } else { 'jar' }

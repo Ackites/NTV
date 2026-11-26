@@ -178,12 +178,12 @@ export function UiGallery() {
           </Section>
 
           <Section title="分组列表">
-            <ListSection title="资源站" footer="点按设为当前源">
+            <ListSection title="资源站" footer="分组下方的说明文字">
               <ListItem
                 title="量子资源"
                 subtitle="https://cj.lziapi.com/api.php/provide/vod/"
                 leading={<IconTile icon="server" color="green" />}
-                trailing={<Badge label="当前" variant="highlight" />}
+                trailing={<Badge label="可用" variant="success" />}
                 onPress={() => {}}
               />
               <Separator inset />

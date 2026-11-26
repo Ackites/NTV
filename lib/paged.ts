@@ -2,8 +2,8 @@ import { batch, effect, signal, untracked } from "nsh";
 
 export interface Page<T> {
   items: T[];
-  page: number;
-  pageCount: number;
+  /** Whether there is another page. */
+  hasMore: boolean;
 }
 
 export interface PagedList<T> {
@@ -21,14 +21,16 @@ export interface PagedList<T> {
   retry: () => void;
 }
 
+/** `fetchPage`'s `page` starts at 1. */
 export function pagedList<T, K>(
   key: () => K | null,
   fetchPage: (key: K, page: number) => Promise<Page<T>>,
   id: (item: T) => string,
 ): PagedList<T> {
   const items = signal<T[]>([]);
+  /** The page loaded up to; 0 before a successful load. */
   const page = signal(0);
-  const pageCount = signal(1);
+  const hasMore = signal(false);
   const loading = signal(false);
   const error = signal<unknown>(null);
   let generation = 0;
@@ -53,15 +55,13 @@ export function pagedList<T, K>(
           return true;
         });
         items.set([...base, ...fresh]);
-        page.set(result.page > 0 ? result.page : target);
-        pageCount.set(Math.max(result.pageCount, 1));
+        page.set(target);
+        hasMore.set(result.hasMore);
       });
     } catch (e) {
       if (gen === generation) error.set(e);
     } finally {
-      if (gen === generation) {
-        loading.set(false);
-      }
+      if (gen === generation) loading.set(false);
     }
   }
 
@@ -74,15 +74,13 @@ export function pagedList<T, K>(
       batch(() => {
         items.set([]);
         page.set(0);
-        pageCount.set(1);
+        hasMore.set(false);
         error.set(null);
         loading.set(false);
       });
       if (k !== null) void run(k, 1, true);
     });
   });
-
-  const hasMore = () => page() < pageCount();
 
   const loadMore = () => {
     if (currentKey === null || untracked(loading) || untracked(error) || !untracked(hasMore)) return;
@@ -105,7 +103,7 @@ export function pagedList<T, K>(
     items: () => items(),
     loading: () => loading(),
     error: () => error(),
-    hasMore,
+    hasMore: () => hasMore(),
     loadMore,
     refresh,
     retry,

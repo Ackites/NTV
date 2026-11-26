@@ -9,10 +9,7 @@ export function MediaList(props: { ext: string; listId: string; title: string })
   const ext = extensionById(props.ext);
   const feed = pagedList(
     () => (ext ? props.listId : null),
-    async (listId, page) => {
-      const result = await fetchList(ext!, listId, page);
-      return { items: result.items, page, pageCount: result.hasMore ? page + 1 : page };
-    },
+    (listId, page) => fetchList(ext!, listId, page),
     (m) => m.id,
   );
   return (

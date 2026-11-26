@@ -1,6 +1,6 @@
 import { createNavStack } from "nsh/base";
 import type { PlayLine } from "ntv-native";
-import type { MediaSnapshot } from "./store/snapshot";
+import type { MediaRef, MediaSnapshot } from "./store/snapshot";
 
 export type Route =
   | { name: "main" }
@@ -13,7 +13,7 @@ export type Route =
   | { name: "extension"; id: string }
   | { name: "extension-add" }
   | { name: "media-list"; ext: string; listId: string; title: string }
-  | { name: "media"; ext: string; id: string; title: string; poster?: string | null; backdrop?: string | null }
+  | ({ name: "media" } & MediaRef)
   | { name: "match"; ext: string; id: string; title: string; year: string | null }
   | {
       name: "player";
@@ -28,6 +28,6 @@ export type Route =
 
 export const nav = createNavStack<Route>([{ name: "main" }]);
 
-export function openMedia(ext: string, m: { id: string; title: string; poster?: string | null; backdrop?: string | null }) {
+export function openMedia(ext: string, m: Omit<MediaRef, "ext">) {
   nav.push({ name: "media", ext, id: m.id, title: m.title, poster: m.poster ?? null, backdrop: m.backdrop ?? null });
 }
