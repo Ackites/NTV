@@ -590,7 +590,7 @@ test("关于页可从我的 Tab 打开，显示版本", async () => {
   const app = await open("./App.tsx");
   await app.press("role:tab[我的]");
   await app.press("关于");
-  await app.waitFor("版本 1.0.0（1）");
+  await app.waitFor("版本 1.0.0");
 });
 
 // The tests are a development build with the component gallery entry, which a release does not have

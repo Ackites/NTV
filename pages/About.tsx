@@ -4,10 +4,10 @@ import logo from "../assets/launch/logo@3x.png";
 import { nav } from "../nav";
 import { Page } from "../ui";
 
+/** The version for humans, "版本 1.0.0" (the build number only tells the system which is newer and is not shown); empty when the build gives no version. */
 export function versionLabel(): string {
-  const { version, build } = appInfo();
-  if (!version) return "";
-  return build === null ? `版本 ${version}` : `版本 ${version}（${build}）`;
+  const { version } = appInfo();
+  return version ? `版本 ${version}` : "";
 }
 
 export function About() {
