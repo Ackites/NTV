@@ -61,7 +61,7 @@ NTV/
 ├── docs/                    # 架构、开发、测试、发布文档；plugins/ 是插件开发指南与示例插件
 └── ext/
     ├── ntv-native/          # 插件运行时 nshm：清单、各扩展点、QuickJS 沙箱与宿主能力、苹果 CMS（原生插件）；plugins/ 是内置脚本插件
-    └── ntv-player/          # 播放器 nshm：Android 原生组件 `ntv.player`（Media3 ExoPlayer）与去广告
+    └── ntv-player/          # 播放器 nshm：Android 原生组件 `ntv.player`（Media3 ExoPlayer）、去广告、离线下载（前台服务）、投屏（DLNA 与代理）
 ```
 
 ## 文档
