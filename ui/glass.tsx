@@ -24,14 +24,26 @@ export function setGlassLook(next: GlassLook | null) {
 /** The current glass look (subscribed where it is read). */
 export const glassLook = () => look();
 
+/**
+ * The material behind a glass control: it fills the rounded control it sits in and is drawn under the other children.
+ * An unblurred glass base sits under the shader, so that before nsh has sampled the picture behind (the first frames after mounting or after a tab switch back)
+ * `sample_backdrop` reads transparent and, when the shader outputs by that transparency, those frames show the base color instead of a black block.
+ * The base color also enters the picture the shader samples, so a shader theme's glass color should be very faint (liquid glass uses 6% white).
+ */
 export function GlassBackdrop() {
   const frame = "absolute inset-0 rounded-full border border-glass-border";
+  const shader = () => (look().shader && shadersAvailable() ? look().shader : null);
   return (
     <If
-      when={look().shader && shadersAvailable() ? look().shader : null}
+      when={shader()}
       else={<View class={`${frame} bg-glass`} style={{ backdropFilter: `blur(${look().blur}px)`, pointerEvents: "none" }} />}
     >
-      {(source) => <Shader source={source()} uniforms={look().uniforms ?? undefined} class={frame} style={{ pointerEvents: "none" }} />}
+      {(source) => (
+        <View class="absolute inset-0" style={{ pointerEvents: "none" }}>
+          <View class="absolute inset-0 rounded-full bg-glass" />
+          <Shader source={source()} uniforms={look().uniforms ?? undefined} class={frame} />
+        </View>
+      )}
     </If>
   );
 }

@@ -42,7 +42,8 @@ token 名 → 颜色。只写要改的，其余沿用应用自带的主题（`th
 | `destructive`、`success`、`warning` | 删除 / 成功 / 警告 |
 | `border`、`input` | 分隔线 / 输入框底色 |
 | `scrim` / `scrim-foreground` | 画面上的遮罩（播放出错层）与上面的字 |
-| `glass` / `glass-border` | 毛玻璃的半透明底色 / 一圈细亮边 |
+| `glass` / `glass-border` | 玻璃的半透明底色 / 一圈细亮边 |
+| `glass-active` | 玻璃上的选中块（底部导航当前 Tab 后面那块） |
 | `player` | 播放器背后的底色 |
 | `tile-orange` `tile-red` `tile-pink` `tile-purple` `tile-indigo` `tile-blue` `tile-teal` `tile-green` `tile-gray` | 分类方块的渐变色 |
 
@@ -56,7 +57,12 @@ token 名 → 颜色。只写要改的，其余沿用应用自带的主题（`th
 | `shader` | 无 | WGSL 着色器源码（最多 64 KB）；没有时就是毛玻璃 |
 | `uniforms` | 无 | 着色器 `struct Uniforms` 各成员的值，按名称 |
 
-毛玻璃 = 背后画面模糊 `blur` 点 + `glass` 底色 + `glass-border` 细边。着色器玻璃 = 着色器画出的整块 + `glass-border` 细边（`glass` 底色不再画，要着色可以在着色器里混）。
+毛玻璃 = 背后画面模糊 `blur` 点 + `glass` 底色 + `glass-border` 细边。着色器玻璃 = 一层不模糊的 `glass` 底色 + 着色器画出的整块 + `glass-border` 细边。
+
+底色在着色器下面，所以：
+
+- 着色器读到的“背后的画面”也包含这层底色。着色器主题的 `glass` 宜很淡（液态玻璃是 `#ffffff0f`），着色交给着色器自己混；
+- 刚挂上、切回 Tab 的头几帧，nsh 还没取到背后的画面，`sample_backdrop` 返回透明。**着色器应按背后画面的透明度输出**（见下面的示例），这几帧露出的就是底色；总输出不透明的着色器这几帧会是黑块。
 
 **退路**：宿主取主题时先用 nsh 的着色器编译器检查一遍，编译不过就丢掉着色器（日志里写原因），玻璃退回毛玻璃；设备不支持着色器（拿不到 GPU）时也是毛玻璃。不会出现透明、看不清的玻璃。
 
@@ -84,19 +90,25 @@ fn shade(uv: vec2f) -> vec4f
 
 `uniforms` 的值：`f32` 写数字，`vec2f` 写两个数的数组，`vec3f` / `vec4f` 写颜色字符串（`"#ffffff10"`）或数字数组。`struct Uniforms` 最多 4096 字节；源码里还可以写辅助函数、常量与 `var<private>` 变量。
 
-一个最小的“磨砂 + 着色”：
+一个最小的“磨砂 + 着色”。`sample_backdrop` 返回直通 alpha 的颜色，几次采样按**预乘**累加（透明的采样不会把颜色拉黑），最后输出背后画面的透明度：
 
 ```wgsl
 struct Uniforms { tint: vec4f }
 
+fn tap(uv: vec2f, weight: f32) -> vec4f {
+  let s = sample_backdrop(uv);
+  return vec4f(s.rgb * s.a, s.a) * weight;
+}
+
 fn shade(uv: vec2f) -> vec4f {
   let px = vec2f(2.0, 2.0) / max(nsh.size, vec2f(1.0, 1.0));
-  var c = sample_backdrop(uv) * 0.2;
-  c = c + sample_backdrop(uv + vec2f(px.x, 0.0)) * 0.2;
-  c = c + sample_backdrop(uv - vec2f(px.x, 0.0)) * 0.2;
-  c = c + sample_backdrop(uv + vec2f(0.0, px.y)) * 0.2;
-  c = c + sample_backdrop(uv - vec2f(0.0, px.y)) * 0.2;
-  return vec4f(mix(c.rgb, uniforms.tint.rgb, uniforms.tint.a), 1.0);
+  var acc = tap(uv, 0.2);
+  acc = acc + tap(uv + vec2f(px.x, 0.0), 0.2);
+  acc = acc + tap(uv - vec2f(px.x, 0.0), 0.2);
+  acc = acc + tap(uv + vec2f(0.0, px.y), 0.2);
+  acc = acc + tap(uv - vec2f(0.0, px.y), 0.2);
+  if (acc.a <= 0.001) { return vec4f(0.0); }  // 还没有背后的画面：露出底色
+  return vec4f(mix(acc.rgb / acc.a, uniforms.tint.rgb, uniforms.tint.a), acc.a);
 }
 ```
 
