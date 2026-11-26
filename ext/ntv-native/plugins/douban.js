@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id           douban
 // @name         豆瓣
-// @version      2
+// @version      3
 // @api          1
 // @provides     catalog
 // @description  豆瓣电影与剧集榜单、影视资料与搜索（m.douban.com 移动端接口）
@@ -94,6 +94,20 @@ export async function detail(id) {
     cast: people.filter((p) => p.category === "演员").slice(0, 20).map(person),
     backdrops,
   };
+}
+
+/** Related: Douban's "people who like this also like". A few entries have none (the API answers 404), which gives an empty list. */
+export async function related(id) {
+  const [kind, sid] = String(id).split("/");
+  if (!KINDS.includes(kind) || !/^\d+$/.test(sid || "")) return [];
+  let data;
+  try {
+    data = await get(`/${kind}/${sid}/recommendations`);
+  } catch (e) {
+    if (String(e.message).includes("HTTP 404")) return [];
+    throw e;
+  }
+  return (Array.isArray(data) ? data : []).filter((s) => KINDS.includes(s.type)).map((s) => media(s, s.type));
 }
 
 /** The entry fields shared by list items, search results and details. */

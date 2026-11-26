@@ -31,7 +31,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 | 扩展点 | 插件导出 | 框架怎么用 | 内置 |
 |---|---|---|---|
-| `catalog` | `lists`、`list`、`detail`、`search`、`validate?` | 首页（用户选的首页来源）、榜单页、搜索、影视详情 | 豆瓣（默认）、TMDB |
+| `catalog` | `lists`、`list`、`detail`、`search`、`related?`、`validate?` | 首页（用户选的首页来源）、榜单页、搜索、影视详情、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
 | `source` | `search`、`detail`、`validate?` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配 | 苹果 CMS（原生） |
 | `resolver` | `resolve` | 选集不是媒体地址且域名在 `@match` 内时，播放前换成媒体地址与请求头 | — |
 | `theme` | `theme` | 颜色 token 叠在 `theme.json` 上交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
@@ -109,6 +109,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `playability.ts` | 能否播放：可直接播放，或有 `resolver` 的 `@match` 匹配（按协议 + 域名缓存匹配结果）；`playUrlOf` 播放前解析出地址与请求头 |
 | `playback-source.ts` | 播放源匹配（见下） |
 | `source-search.ts` | 在所有实例上并发搜索（“选择播放源”页） |
+| `recommend.ts` | 猜你喜欢：几份相关推荐轮流取、去重、去掉看过与收藏的 |
 | `theme.ts` | 套用主题：颜色叠在 `theme.json` 上 `setTheme`，玻璃交给 `ui/glass`；失败回到默认 |
 
 ### 页面
@@ -116,10 +117,10 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | 页面 | 内容 |
 |---|---|
 | `Main.tsx` | 三个 Tab；首页来源、配置项与订阅都读完后才加载首页与搜索（换来源或改配置项时整页重建）；后台检查订阅更新；套用当前主题 |
-| `Home.tsx` | 按插件给的 `layout` 画：第一排“继续观看”或第一个 `hero` 榜单的横版剧照卡；`tiles` 榜单合成一排分类方块（图标用插件给的 `icon`，不认识时轮换通用图标）；其余每个榜单一排海报 |
+| `Home.tsx` | 按插件给的 `layout` 画：第一排“继续观看”或第一个 `hero` 榜单的横版剧照卡；有历史或收藏时接着“猜你喜欢”（`lib/recommend.ts` 合成）；`tiles` 榜单合成一排分类方块（图标用插件给的 `icon`，不认识时轮换通用图标）；其余每个榜单一排海报 |
 | `MediaList.tsx` | 一个榜单的海报网格（手机 3 列、平板 6 列），分页加载 |
 | `Search.tsx` | 在首页来源中搜索，海报网格 |
-| `MediaDetail.tsx` | 大背景图、片名（Logo）、元信息与评分、播放区（`components/PlaybackSection.tsx`）、简介、演职员、剧照 |
+| `MediaDetail.tsx` | 大背景图、片名（Logo）、元信息与评分、播放区（`components/PlaybackSection.tsx`）、简介、演职员、剧照、相关推荐（`components/MediaRow.tsx`，与首页的海报行共用） |
 | `Match.tsx` | 手动选择播放源：各实例的搜索结果按实例分组（`components/SourceResults.tsx`），默认只列片名一致的 |
 | `Player.tsx` | 播放（见下） |
 | `History.tsx`、`Favorites.tsx` | 海报网格，可编辑删除 |

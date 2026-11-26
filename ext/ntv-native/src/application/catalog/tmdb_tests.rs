@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use super::{detail, list, lists, search};
+use super::{detail, list, lists, related, search};
 use crate::{
     application::{builtins, runtime::PluginRef},
     domain::{FieldKind, ListLayout, PluginManifest},
@@ -41,6 +41,9 @@ impl Fetcher for Fixtures {
             "/tv/1399" => Some("tv-1399"),
             "/tv/171802" => Some("tv-171802"),
             "/search/multi" => Some("search-multi"),
+            "/movie/278/recommendations" => Some("movie-278-recommendations"),
+            "/tv/1399/recommendations" => Some("tv-1399-recommendations"),
+            "/tv/1399/similar" => Some("tv-1399-similar"),
             _ => None,
         };
         let result = match (self.status, file) {
@@ -244,4 +247,22 @@ fn 无效的条目与榜单() {
         None
     );
     assert!(block_on(list(&ext, services(&fixtures()), "nope", 1)).is_err());
+}
+
+#[test]
+fn 相关推荐_去掉自己_没有推荐时退回相似() {
+    let f = fixtures();
+    let items = block_on(related(&tmdb(), services(&f), "movie/278")).unwrap();
+    assert_eq!(items.len(), 7, "样本里第 8 条是它自己");
+    assert!(
+        items
+            .iter()
+            .all(|m| m.kind == "movie" && m.id != "movie/278")
+    );
+    assert_eq!(items[0].title, "繁殖者");
+    let tv = block_on(related(&tmdb(), services(&f), "tv/1399")).unwrap();
+    assert_eq!(tv.len(), 5);
+    assert!(tv.iter().all(|m| m.kind == "tv"));
+    let requests = f.requests.borrow();
+    assert!(requests.iter().any(|r| r.contains("/tv/1399/similar")));
 }

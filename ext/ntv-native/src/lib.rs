@@ -98,6 +98,13 @@ impl Catalog {
             .await
             .map_err(|e| e.to_string())
     }
+
+    /// The media related to an entry (the related items and the recommendations), an empty array when the plugin offers none.
+    pub async fn related(plugin: PluginRef, id: String) -> Result<Vec<Media>, String> {
+        catalog::related(&plugin, services(), &id)
+            .await
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// A playback source (the `source` extension point): searching films on one instance and taking their lines and episodes.

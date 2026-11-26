@@ -1,6 +1,6 @@
 // The media library: which plugin providing catalog serves the home page, the rankings and search (the home source the user picked) and how data is taken through it.
 // Pages take data through the functions here rather than calling Catalog themselves, since this carries the plugin's source and settings along.
-import { Catalog, type MediaDetail, type MediaList, type MediaPage } from "ntv-native";
+import { Catalog, type Media, type MediaDetail, type MediaList, type MediaPage } from "ntv-native";
 import { persisted } from "./persist";
 import { builtinPlugins, type Plugin, pluginById, provides } from "./plugins";
 import { isConfigured, refOf, settingsLoaded, settingsOf } from "./settings";
@@ -55,3 +55,6 @@ export const fetchSearch = (plugin: Plugin, keyword: string, page: number): Prom
   Catalog.search(refOf(plugin), keyword, page);
 
 export const fetchDetail = (plugin: Plugin, id: string): Promise<MediaDetail | null> => Catalog.detail(refOf(plugin), id);
+
+/** The related items, an empty array when the plugin offers none. */
+export const fetchRelated = (plugin: Plugin, id: string): Promise<Media[]> => Catalog.related(refOf(plugin), id);

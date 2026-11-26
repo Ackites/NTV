@@ -5,8 +5,9 @@ import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
 import { isFavorite, toggleFavorite } from "../store/favorites";
-import { fetchDetail } from "../store/catalog";
-import { imageReferer, pluginById } from "../store/plugins";
+import { MediaRow } from "../components/MediaRow";
+import { fetchDetail, fetchRelated } from "../store/catalog";
+import { imageReferer, type Plugin, pluginById } from "../store/plugins";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
 import { ActionButton, Artwork, Badge, Button, Empty, Page, SectionHeader, Skeleton } from "../ui";
 
@@ -100,10 +101,23 @@ export function MediaDetail(props: MediaRef) {
               <Empty icon="film" title="没有找到这部影视的资料" />
             </If>
           </If>
+          <If when={plugin}>{(p) => <RelatedRow plugin={p()} id={props.id} />}</If>
           <View class="h-6" />
         </View>
       </Scroll>
     </Page>
+  );
+}
+
+/** The related items: the row stays hidden when the plugin offers none, fails or comes up empty. */
+function RelatedRow(props: { plugin: Plugin; id: string }) {
+  const items = resource(() => props.id, (id) => fetchRelated(props.plugin, id));
+  return (
+    <If when={!items.error() && (items()?.length ?? 1) > 0}>
+      <View class="-mx-4">
+        <MediaRow title="相关推荐" plugin={props.plugin} items={items()} />
+      </View>
+    </If>
   );
 }
 

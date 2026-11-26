@@ -99,6 +99,13 @@ const DOUBAN_NETWORK = {
       rating: { count: 10, value: 9.7 },
     },
   },
+  // The related items: another film plus itself (which should be dropped)
+  [`${DOUBAN}/movie/1292052/recommendations`]: {
+    body: [
+      { id: "1292064", type: "movie", title: "楚门的世界", rating: { count: 10, value: 9.4 } },
+      { id: "1292052", type: "movie", title: "肖申克的救赎" },
+    ],
+  },
 };
 
 test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进入选择播放源", async () => {
@@ -764,3 +771,41 @@ test("插件页按功能分组：媒体库、播放源、主题，副标题写�
   await app.waitFor("内置 · 1 个播放源");
   await app.waitFor("使用中");
 });
+
+test("相关推荐：详情页列出插件给的推荐，去掉自己；点开进那部的详情", async () => {
+  const truman = { body: { id: "1292064", title: "楚门的世界", year: "1998", intro: "楚门的一生都在镜头前。" } };
+  const app = await open("./App.tsx", { network: { ...DOUBAN_NETWORK, [`${DOUBAN}/movie/1292064`]: truman } });
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("相关推荐");
+  await app.waitFor("label:楚门的世界");
+  await app.press("label:楚门的世界");
+  await app.waitFor("楚门的一生都在镜头前。");
+});
+
+test("猜你喜欢：按看过的影视的相关推荐合成一排，不列看过的", async () => {
+  const seen = {
+    "ntv.history.v3": JSON.stringify([
+      {
+        media: snap("movie/1292052", "肖申克的救赎"),
+        instance: "a",
+        itemId: "1",
+        lineName: "m3u8",
+        episodeIndex: 0,
+        episodeName: "正片",
+        position: 60,
+        duration: 8000,
+        updatedAt: 1,
+      },
+    ]),
+  };
+  const app = await open("./App.tsx", { storage: seen, network: DOUBAN_NETWORK });
+  await app.waitFor("猜你喜欢");
+  await app.waitFor("label:楚门的世界");
+});
+
+test("猜你喜欢：没有看过也没有收藏时不显示", async () => {
+  const app = await open("./App.tsx", { network: DOUBAN_NETWORK });
+  await app.waitFor("豆瓣电影 Top250");
+  expect(app.count("猜你喜欢")).toBe(0);
+});
+

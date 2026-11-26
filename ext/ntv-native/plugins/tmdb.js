@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id           tmdb
 // @name         TMDB
-// @version      2
+// @version      3
 // @api          1
 // @provides     catalog
 // @description  The Movie Database：全球电影与剧集资料，背景图干净、带片名 Logo。令牌在 themoviedb.org 的“设置 → API”中获取（API 读访问令牌）
@@ -121,6 +121,15 @@ export async function detail(id) {
     cast: (credits.cast || []).slice(0, 20).map((c) => person(c, c.character)),
     backdrops,
   };
+}
+
+/** Related: TMDB's recommendations, falling back to "similar" when there are none. */
+export async function related(id) {
+  const [kind, tid] = String(id).split("/");
+  if (!KINDS.includes(kind) || !/^\d+$/.test(tid || "")) return [];
+  const recommended = pageOf(await get(`/${kind}/${tid}/recommendations?page=1`), kind).items;
+  if (recommended.length > 0) return recommended;
+  return pageOf(await get(`/${kind}/${tid}/similar?page=1`), kind).items;
 }
 
 /** Calls the API with the token and the language; an invalid token is reported clearly. */

@@ -1,10 +1,13 @@
 import { effect, resource, Scroll, Text, untracked, View, windowSize } from "nsh";
 import type { MediaList } from "ntv-native";
-import { BackdropTile, CategoryTile, PosterTile, type TileLook } from "../components/MediaTiles";
+import { BackdropTile, CategoryTile, type TileLook } from "../components/MediaTiles";
 import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import { nav, openMedia } from "../nav";
-import { fetchList, fetchLists, primaryCatalog } from "../store/catalog";
+import { MediaRow } from "../components/MediaRow";
+import { mergeRelated } from "../lib/recommend";
+import { fetchList, fetchLists, fetchRelated, primaryCatalog } from "../store/catalog";
+import { allFavorites } from "../store/favorites";
 import { allHistory, progressCaption, progressOf } from "../store/history";
 import { imageReferer, type Plugin, refererFor } from "../store/plugins";
 import { mediaKeyOf } from "../store/snapshot";
@@ -50,6 +53,7 @@ export function Home(props: { onReady?: () => void }) {
         <If when={continuing()}>
           <ContinueRow />
         </If>
+        <GuessRow plugin={plugin} />
         <If when={!lists.error()} else={
           <Empty icon="alert" title="加载失败" description={errorMessage(lists.error())}>
             <View class="flex-row gap-2">
@@ -150,42 +154,50 @@ function PosterRow(props: { plugin: Plugin; list: MediaList; onMore: () => void 
         throw e;
       }),
   );
-  const tile = isTablet ? "w-36" : "w-28";
   return (
-    <View class="gap-3">
-      <SectionHeader title={props.list.title} onAction={props.onMore} />
-      <If
-        when={!page.error()}
-        else={
-          <View class="flex-row items-center gap-3 px-4">
-            <Text class="flex-1 text-[15px] text-muted-foreground">这一排加载失败</Text>
-            <Button label="重试" size="sm" variant="secondary" onPress={() => page.refetch()} />
-          </View>
-        }
-      >
-        <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
-          <If
-            when={page()}
-            else={
-              <Each of={[0, 1, 2, 3]}>{() => <Skeleton class={`${tile} h-48 rounded-[10px]`} />}</Each>
-            }
-          >
-            {(p) => (
-              <Each of={p().items} key={(m) => m.id}>
-                {(media) => (
-                  <PosterTile
-                    media={media()}
-                    referer={imageReferer(props.plugin)}
-                    class={tile}
-                    onPress={() => openMedia(props.plugin.manifest.id, media())}
-                  />
-                )}
-              </Each>
-            )}
-          </If>
-        </Scroll>
-      </If>
-    </View>
+    <MediaRow
+      title={props.list.title}
+      plugin={props.plugin}
+      items={page()?.items}
+      onMore={props.onMore}
+      error={page.error()}
+      onRetry={() => page.refetch()}
+    />
   );
 }
 
+/** The recommendations take the related items of this many recently watched (then favorited) media. */
+const GUESS_SEEDS = 3;
+
+/** The most recommendations in the row. */
+const GUESS_LIMIT = 20;
+
+/** The ids of the watched and favorited media in the home source, most recently watched first and the favorites after. */
+function watchedIds(catalog: string): string[] {
+  const ids = [...allHistory(), ...allFavorites()].filter((e) => e.media.catalog === catalog).map((e) => e.media.id);
+  return [...new Set(ids)];
+}
+
+/**
+ * The recommendations: the related items of several recently watched (then favorited) media composed into one row without what was watched or favorited (lib/recommend).
+ * Only media from the home source seed it, and the row stays hidden when the plugin offers no related items, all fail or the result is empty.
+ */
+function GuessRow(props: { plugin: Plugin }) {
+  const catalog = props.plugin.manifest.id;
+  /** The seeds joined into one string as the resource's key, so only a change to the first few reloads it and progress updates while watching one film do not. */
+  const seeds = () => watchedIds(catalog).slice(0, GUESS_SEEDS).join("\n");
+  const items = resource(
+    () => seeds() || null,
+    async (key) => {
+      const results = await Promise.allSettled(key.split("\n").map((id) => fetchRelated(props.plugin, id)));
+      const lists = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+      const exclude = new Set(untracked(() => watchedIds(catalog)));
+      return mergeRelated(lists, exclude, GUESS_LIMIT);
+    },
+  );
+  return (
+    <If when={seeds() !== "" && !items.error() && (items()?.length ?? 1) > 0}>
+      <MediaRow title="猜你喜欢" plugin={props.plugin} items={items()} />
+    </If>
+  );
+}

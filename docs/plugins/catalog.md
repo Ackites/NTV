@@ -14,6 +14,7 @@
 | `list(id, page)` | `{ items: Media[], hasMore }` | 首页每排取第 1 页；榜单页滑到底加载下一页。`page` 从 1 开始 |
 | `detail(id)` | `MediaDetail \| null` | 打开影视详情；没有这一条时返回 `null`（显示“没有找到这部影视的资料”） |
 | `search(keyword, page)` | `{ items: Media[], hasMore }` | 搜索 Tab：停止输入 0.5 秒后。`keyword` 已去首尾空白，空关键词不会调用 |
+| `related(id)` | `Media[]` | 可选。详情页的“相关推荐”与首页的“猜你喜欢”（最近看过、其次收藏的 3 部各自的推荐轮流合成一排，去掉看过与收藏的）。没导出、返回空数组或出错时那一排不显示；与 `id` 相同的条目自动去掉，最多取 30 条 |
 | `validate()` | 任意 | 可选。插件页“保存并测试连接”时调用，抛错即“连接失败：原因” |
 
 都可以是 `async`。整体形状不对会报错（如 `list` 返回数组：“插件返回的数据无效：list 应返回 { items, hasMore }”）；单个条目无效只丢掉它自己。
@@ -102,6 +103,25 @@ export async function validate() {
 ```
 
 配置项没填全的媒体库插件不能设为首页来源；用户删掉令牌后，首页自动退回默认来源。
+
+## related（可选）
+
+给一部影视的相关推荐，条目格式与榜单相同。没有推荐时返回 `[]`，不要抛错（比如接口对这部片 404）：
+
+```js
+export async function related(id) {
+  const [kind, sid] = String(id).split("/");
+  try {
+    const data = JSON.parse(await http.get(`https://api.example/${kind}/${sid}/recommendations`));
+    return data.items.map((s) => media(s, kind));
+  } catch (e) {
+    if (String(e.message).includes("HTTP 404")) return [];
+    throw e;
+  }
+}
+```
+
+内置豆瓣用 `/{kind}/{id}/recommendations`，TMDB 用 `/recommendations`、为空时退回 `/similar`。
 
 ## 建议
 

@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use super::{detail, list, lists, search};
+use super::{detail, list, lists, related, search};
 use crate::{
     application::{
         builtins,
@@ -42,6 +42,8 @@ impl Fetcher for Fixtures {
             "/movie/1292052/photos" => Some("movie-1292052-photos"),
             "/tv/35235320" => Some("tv-35235320"),
             "/search/movie" => Some("search-movie"),
+            "/movie/1292052/recommendations" => Some("movie-1292052-recommendations"),
+            "/tv/35235320/recommendations" => Some("tv-35235320-recommendations"),
             _ => None,
         };
         let result = match file {
@@ -257,6 +259,47 @@ fn 搜索() {
             .is_empty()
     );
     assert!(f.requests.borrow().is_empty());
+}
+
+#[test]
+fn 相关推荐() {
+    let f = fixtures();
+    let items = block_on(related(&douban(), services(&f), "movie/1292052")).unwrap();
+    assert_eq!(items.len(), 20);
+    assert!(
+        items
+            .iter()
+            .all(|m| m.kind == "movie" && m.id.starts_with("movie/"))
+    );
+    assert!(items.iter().all(|m| m.poster.is_some()));
+    assert!(items.iter().all(|m| m.id != "movie/1292052"));
+    assert!(f.requests.borrow()[0].ends_with("/movie/1292052/recommendations"));
+    let tv = block_on(related(&douban(), services(&f), "tv/35235320")).unwrap();
+    assert!(!tv.is_empty() && tv.iter().all(|m| m.kind == "tv"));
+    // No recommendations (404) and an invalid id: empty, without an error
+    assert!(
+        block_on(related(&douban(), services(&f), "tv/1"))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        block_on(related(&douban(), services(&f), "book/1"))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn 没有_related_导出的插件推荐为空() {
+    let src = custom("export function lists() { return []; }");
+    assert!(
+        block_on(related(&ext(&src), services(&fixtures()), "x"))
+            .unwrap()
+            .is_empty()
+    );
+    // Exported but returning something other than an array: an error
+    let src = custom("export function related() { return {}; }");
+    assert!(block_on(related(&ext(&src), services(&fixtures()), "x")).is_err());
 }
 
 const HEAD: &str = "// ==NTVPlugin==\n// @id t\n// @name 测试\n// @version 1\n// @api 1\n// @provides catalog\n// ==/NTVPlugin==\n";

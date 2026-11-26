@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::runtime::{self, PluginError, PluginRef};
 use crate::{
     domain::{Capability, Media, MediaDetail, MediaList, MediaPage},
-    infrastructure::script::Services,
+    infrastructure::script::{ScriptError, Services},
 };
 
 pub async fn lists(plugin: &PluginRef, services: Services) -> Result<Vec<MediaList>, PluginError> {
@@ -68,6 +68,28 @@ pub async fn detail(
                 .ok_or_else(|| PluginError::Invalid("detail 缺少 id、title 或 kind".to_owned()))
         }
     }
+}
+
+/// At most this many related recommendations are taken.
+const MAX_RELATED: usize = 30;
+
+/// The media related to the entry `id` (the optional `related` export): empty without that export; invalid entries and `id` itself are dropped, at most [`MAX_RELATED`].
+pub async fn related(
+    plugin: &PluginRef,
+    services: Services,
+    id: &str,
+) -> Result<Vec<Media>, PluginError> {
+    let value = match call(plugin, services, "related", &[json!(id)]).await {
+        Err(PluginError::Script(ScriptError::MissingExport(_))) => return Ok(Vec::new()),
+        other => other?,
+    };
+    let items = array(value, "related")?
+        .into_iter()
+        .filter_map(|v| serde_json::from_value::<Media>(v).ok()?.normalize())
+        .filter(|m| m.id != id)
+        .take(MAX_RELATED)
+        .collect();
+    Ok(items)
 }
 
 async fn call(
