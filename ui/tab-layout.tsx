@@ -40,9 +40,14 @@ export function TabLayout<T extends string>(props: NavProps<T> & { children: JSX
 /**
  * One tab's content: unselected it is hidden rather than unmounted (keeping the scroll position and the rest when switched back to) and selected it fades in, growing from 98% to its size.
  * The first showing is not animated (it appears at once on start-up).
+ *
+ * The fade in does not change the content's opacity but covers it with the page's background color (bg-background) and fades that out, which looks the same since that color is what lies beneath.
+ * The reason is that glass (a shader) sampling the picture behind counts an ancestor's opacity and that the shader's result arrives a frame or two after the picture:
+ * with the whole page fading in from transparent, a glass button inside first shows the almost black background sampled at the start of the fade (a black flash). A cover over the content is not behind the glass and never gets sampled.
  */
 export function TabPane(props: { active: boolean; children: JSX.Element }) {
   const motion = createMotion();
+  const curtain = createMotion({ initial: { opacity: 0 } });
   let first = true;
   effect(() => {
     const active = props.active;
@@ -50,11 +55,15 @@ export function TabPane(props: { active: boolean; children: JSX.Element }) {
       first = false;
       return;
     }
-    if (active) void motion.play({ keyframes: { opacity: [0, 1], scale: [0.98, 1] }, duration: 220, easing: "easeOut" });
+    if (!active) return;
+    const transition = { duration: 220, easing: "easeOut" } as const;
+    void motion.play({ keyframes: { scale: [0.98, 1] }, ...transition });
+    void curtain.play({ keyframes: { opacity: [1, 0] }, ...transition });
   });
   return (
     <View class="flex-1" classList={{ hidden: !props.active }} style={motion.style}>
       {props.children}
+      <View class="absolute inset-0 bg-background" style={{ ...curtain.style, pointerEvents: "none" }} accessibilityElementsHidden />
     </View>
   );
 }
