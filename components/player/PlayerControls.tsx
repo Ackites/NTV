@@ -51,7 +51,8 @@ export function PlayerControls(props: {
           <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
           <Text class="text-[13px] text-scrim-foreground/70 line-clamp-1">{props.subtitle}</Text>
         </View>
-        <If when={props.hasNext}>
+        {/* 竖屏时选集就在视频下方，顶栏放不下这么多钮：下一集只在全屏时有 */}
+        <If when={props.hasNext && props.fullscreen}>
           <IconButton icon="forward" label="下一集" variant="glass" size="sm" onPress={props.onNext} />
         </If>
         <If when={props.onEpisodes}>

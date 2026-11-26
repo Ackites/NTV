@@ -17,7 +17,6 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.Cue;
 import androidx.media3.common.text.CueGroup;
-import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -25,7 +24,6 @@ import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 import org.json.JSONException;
@@ -40,8 +38,6 @@ import org.json.JSONObject;
 public final class NtvPlayerView extends FrameLayout implements Player.Listener {
     /** The interval (ms) at which progress is reported during playback. */
     private static final long PROGRESS_INTERVAL_MS = 500;
-    /** The connection and read timeouts (ms). */
-    private static final int HTTP_TIMEOUT_MS = 15_000;
 
     private final ExoPlayer player;
     private final TextureView texture;
@@ -176,22 +172,11 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
             player.clearMediaItems();
             return;
         }
-        Map<String, String> props = new HashMap<>(headers);
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(HTTP_TIMEOUT_MS)
-                .setReadTimeoutMs(HTTP_TIMEOUT_MS);
-        String userAgent = removeIgnoreCase(props, "User-Agent");
-        if (userAgent != null) http.setUserAgent(userAgent);
-        http.setDefaultRequestProperties(props);
-
         MediaItem.Builder item = new MediaItem.Builder().setUri(src);
         boolean hls = src.toLowerCase(Locale.ROOT).contains(".m3u8");
         if (hls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
-        CacheDataSource.Factory source = new CacheDataSource.Factory()
-                .setCache(Downloads.cache(getContext()))
-                .setUpstreamDataSourceFactory(http)
-                .setCacheWriteDataSinkFactory(null);
+        // The download cache is checked first (a downloaded episode is read locally) and only otherwise does it go online
+        CacheDataSource.Factory source = Http.cachedReadOnly(getContext(), headers);
         MediaSource.Factory factory = hls
                 ? new HlsMediaSource.Factory(source).setPlaylistParserFactory(new AdFilter())
                 : new DefaultMediaSourceFactory(source);
@@ -331,29 +316,12 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     }
 
     private static Map<String, String> parseHeaders(String json) {
-        Map<String, String> result = new HashMap<>();
-        if (json == null || json.isEmpty()) return result;
+        if (json == null || json.isEmpty()) return new HashMap<>();
         try {
-            JSONObject object = new JSONObject(json);
-            for (Iterator<String> keys = object.keys(); keys.hasNext(); ) {
-                String key = keys.next();
-                String value = object.optString(key, "");
-                if (!key.isEmpty() && !value.isEmpty()) result.put(key, value);
-            }
+            return Http.headers(new JSONObject(json));
         } catch (JSONException ignored) {
+            return new HashMap<>();
         }
-        return result;
-    }
-
-    static String removeIgnoreCase(Map<String, String> map, String key) {
-        for (Iterator<Map.Entry<String, String>> it = map.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<String, String> entry = it.next();
-            if (entry.getKey().equalsIgnoreCase(key)) {
-                it.remove();
-                return entry.getValue();
-            }
-        }
-        return null;
     }
 
     /** Implemented in Rust (ntv-player's android.rs): hands an event to the NSH app the component lives in. */

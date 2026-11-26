@@ -52,8 +52,6 @@ public final class Downloads {
     private static final int SEGMENT_THREADS = 4;
     /** The interval (ms) at which the progress snapshot is refreshed while a download runs. */
     private static final long TICK_MS = 1000;
-    /** The connection and read timeouts (ms). */
-    private static final int HTTP_TIMEOUT_MS = 15_000;
     /** The stop reason used for pausing (any value other than {@link Download#STOP_REASON_NONE}). */
     private static final int STOP_PAUSED = 1;
 
@@ -283,21 +281,7 @@ public final class Downloads {
 
         @Override
         public Downloader createDownloader(DownloadRequest request) {
-            Map<String, String> headers = new java.util.HashMap<>();
-            JSONObject h = parseData(request.data).optJSONObject("headers");
-            if (h != null) {
-                for (Iterator<String> keys = h.keys(); keys.hasNext(); ) {
-                    String key = keys.next();
-                    headers.put(key, h.optString(key, ""));
-                }
-            }
-            DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(HTTP_TIMEOUT_MS)
-                    .setReadTimeoutMs(HTTP_TIMEOUT_MS);
-            String userAgent = NtvPlayerView.removeIgnoreCase(headers, "User-Agent");
-            if (userAgent != null) http.setUserAgent(userAgent);
-            http.setDefaultRequestProperties(headers);
+            DefaultHttpDataSource.Factory http = Http.http(Http.headers(parseData(request.data).optJSONObject("headers")));
             DataSource.Factory upstream = () -> new AdFreeDataSource(http.createDataSource());
             CacheDataSource.Factory cached = new CacheDataSource.Factory()
                     .setCache(cache)

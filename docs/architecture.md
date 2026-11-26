@@ -176,7 +176,7 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效）、`cues`（`{ text }`）、`levels`（`{ brightness, volume }`，创建时与每次调节后）。播放中保持亮屏。
 
-Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`TrackMenu`（音轨与字幕的列表与切换）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadService` / `AdFreeDataSource`（下载）、`NtvInit`（启动时取应用 Context）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
+Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`TrackMenu`（音轨与字幕的列表与切换）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadService` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
 
 ### Android 库清单（`ext/ntv-player/android/AndroidManifest.xml`）
 
@@ -195,6 +195,16 @@ nsh.json 只能配权限，声明不了服务；但 nsh 打包时会把 AAR 里�
 - **请求头**：TSX 先经 `playUrlOf` 解析出地址与请求头（网页播放页线路也能下），连同元数据（JSON）存在 `DownloadRequest.data`；下载器按它建 HTTP 数据源。
 - **TSX ↔ Java**：Rust 模块经 `src/jvm.rs` 调 Java 静态方法（引擎线程上 `FindClass` 找不到应用的类，用主线程的上下文 ClassLoader 加载并缓存）。`add` 先请求通知权限（拒绝也照常下载）。进度由 Java 在主线程维护快照，有下载进行时每秒刷新；TSX 轮询 `list`（`store/downloads.ts`：有页面在看时，进行中每秒、否则每 5 秒）。
 - 其他平台没有下载：`list` 为空，其余报错。
+
+### 投屏（`Cast` 模块，`src/cast/` + Java `CastProxy`）
+
+DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Play 服务，国内用不了，不做）。
+
+- **发现**（`ssdp.rs`、`device.rs`）：向 `239.255.255.250:1900` 发 M-SEARCH（媒体渲染器与 AVTransport 各两次），4 秒内收应答，并发取描述文档，留下有 AVTransport 的设备（内嵌设备里的服务也找）；搜索期间持有 Wi-Fi 组播锁（`CHANGE_WIFI_MULTICAST_STATE`）。
+- **控制**（`soap.rs`、`http.rs`）：局域网里只有 http，用一个最小的 HTTP/1.1 客户端（Content-Length / chunked）。`SetAVTransportURI` 带 DIDL-Lite 元数据（有的电视没有元数据不播），之后 `Play`；开播后才 `Seek` 到起播位置（很多电视加载中不接受跳转）。应答 XML 不规范（前缀没声明）时按文本取字段。
+- **会话**（`session.rs`）：一个线程，每秒取 `GetTransportInfo` + `GetPositionInfo`，命令（播放、暂停、跳转、音量、结束）经通道发来；连续 5 次取不到状态视为电视失联。模块函数只发命令、读快照，不阻塞引擎线程。
+- **高性能代理**：HLS 交给电视的是手机上 `CastProxy`（Java，`ServerSocket` + 线程池）的地址，会话 id 随机。代理取原列表（与播放器同一套数据源：带请求头、先查下载缓存），经 JNI 调 `cast::rewrite`：主列表的子列表换成代理地址；媒体列表先去广告，再把分片、密钥、初始化分段换成**绝对地址（电视直连 CDN）**——手机只交一份几十 KB 的列表。要带请求头（Referer 等）或这一集已下载在本地时，分片才经代理中转（`/s`，支持 Range）。不需要请求头的 MP4 直接把原地址交给电视。
+- **播放页**（`components/player/cast-control.ts`、`CastPanel.tsx`、`CastOverlay.tsx`）：投屏时本地播放器暂停（保留地址），画面换成投屏控制；投放只在一处发生——当前这一集解析出的地址与上次投出去的不同就投（开始投屏、手动换集、自动下一集都走这里）；电视的进度照常记历史；电视停下时位置离结尾不到 20 秒算播完，投下一集；结束投屏后在手机上从电视的位置接着播；离开播放页即结束投屏（没有别处能控制它）。
 
 **错误文案在 TSX**：`lib/playback-error.ts` 把 `code` / `status` 转成中文；原始信息只写日志。
 

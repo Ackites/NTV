@@ -1,3 +1,5 @@
+// Casting (DLNA): the local player pauses and the picture becomes the casting controls (CastOverlay), a new episode is cast when one is picked, the next is cast when the TV finishes an episode,
+// the progress is recorded as usual, ending the cast carries on from the TV's position on the phone and leaving the page ends the cast.
 import { batch, cleanup, effect, type NativeComponentRef, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
@@ -9,11 +11,16 @@ import { GestureHud } from "../components/player/GestureHud";
 import { gestureState } from "../components/player/gesture-state";
 import { PlayerControls } from "../components/player/PlayerControls";
 import { PlayerGestures } from "../components/player/PlayerGestures";
+import { CastOverlay } from "../components/player/CastOverlay";
+import { CastPanel } from "../components/player/CastPanel";
+import { castControl } from "../components/player/cast-control";
 import { DownloadPanel } from "../components/player/DownloadPanel";
 import { PlayerSettings } from "../components/player/PlayerSettings";
 import { isTablet } from "../lib/device";
 import { describePlaybackError } from "../lib/playback-error";
 import { nav } from "../nav";
+import { castPause, castPlay, castSeek, castStatus, castVolume } from "../store/cast";
+import { downloadOf } from "../store/downloads";
 import { recordHistory } from "../store/history";
 import { playbackRate, resizeMode, setPlaybackRate, setResizeMode, setSkip, skipOf } from "../store/player-prefs";
 import type { MediaSnapshot } from "../store/snapshot";
@@ -63,7 +70,7 @@ export function Player(props: {
   const locked = signal(false);
   /** Speeding up on a long press. */
   const boosting = signal(false);
-  const panel = signal<"settings" | "episodes" | "download" | null>(null);
+  const panel = signal<"settings" | "episodes" | "download" | "cast" | null>(null);
   const tracks = signal<{ audio: Track[]; text: Track[]; textOff: boolean }>({ audio: [], text: [], textOff: true });
   const cue = signal("");
   const levels = signal({ brightness: 0.5, volume: 0.5 });
@@ -228,7 +235,7 @@ export function Player(props: {
     else nav.pop();
   };
 
-  const openPanel = (which: "settings" | "episodes" | "download") => {
+  const openPanel = (which: "settings" | "episodes" | "download" | "cast") => {
     panel.set(which);
     controls.set(true);
     clearTimeout(hideTimer);
@@ -238,6 +245,35 @@ export function Player(props: {
     panel.set(null);
     poke();
   };
+
+  const casting = castControl({
+    current: () => {
+      const url = playUrl();
+      const l = line();
+      const e = episode();
+      if (!url || !l || !e) return null;
+      const local = downloadOf(props.media, l.name, episodeIndex())?.state === "done";
+      return { url: url.url, headers: url.headers, title: `${props.media.title} ${e.name}`, local };
+    },
+    time: () => time(),
+    onProgress: (position, d) => {
+      loaded = true;
+      batch(() => {
+        time.set(position);
+        duration.set(d);
+      });
+      if (Date.now() - lastSave > SAVE_INTERVAL) save();
+    },
+    onEnded: () => {
+      if (untracked(hasNext)) advance();
+    },
+    onEnd: (position) => {
+      time.set(position);
+      player?.command("seek", position);
+      paused.set(false);
+      poke();
+    },
+  });
 
   const subtitle = () => `${line()?.name ?? ""} · ${episode()?.name ?? ""}`;
 
@@ -268,7 +304,7 @@ export function Player(props: {
             ref={player}
             src={src()}
             headers={headers()}
-            paused={paused()}
+            paused={paused() || casting.castingTo() !== null}
             rate={rate()}
             resizeMode={resizeMode()}
             style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
@@ -394,7 +430,12 @@ export function Player(props: {
               }}
               onSettings={() => openPanel("settings")}
               onEpisodes={fullscreen() ? () => openPanel("episodes") : undefined}
-              actions={<IconButton icon="download" label="下载" variant="glass" size="sm" onPress={() => openPanel("download")} />}
+              actions={
+                <>
+                  <IconButton icon="cast" label="投屏" variant="glass" size="sm" onPress={() => openPanel("cast")} />
+                  <IconButton icon="download" label="下载" variant="glass" size="sm" onPress={() => openPanel("download")} />
+                </>
+              }
               onBack={back}
               onTogglePaused={togglePaused}
               onSkip={skipBy}
@@ -409,6 +450,18 @@ export function Player(props: {
                 clearTimeout(hideTimer);
               }}
               onSeek={seekTo}
+            />
+          </If>
+          <If when={casting.castingTo()}>
+            <CastOverlay
+              status={castStatus()}
+              title={props.media.title}
+              onBack={back}
+              onPlay={castPlay}
+              onPause={castPause}
+              onSeek={castSeek}
+              onVolume={castVolume}
+              onStop={casting.end}
             />
           </If>
         </View>
@@ -444,6 +497,14 @@ export function Player(props: {
       </Panel>
       <Panel open={panel() === "episodes"} side="right" title={props.media.title} onClose={closePanel}>
         {episodes()}
+      </Panel>
+      <Panel open={panel() === "cast"} side={fullscreen() ? "right" : "bottom"} title="投屏" onClose={closePanel}>
+        <CastPanel
+          onPick={(device) => {
+            closePanel();
+            casting.begin(device.id);
+          }}
+        />
       </Panel>
       <Panel open={panel() === "download"} side={fullscreen() ? "right" : "bottom"} title="下载" onClose={closePanel}>
         <If when={line()}>

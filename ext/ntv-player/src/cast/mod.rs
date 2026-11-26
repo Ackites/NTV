@@ -1,0 +1,357 @@
+//! Casting (DLNA / UPnP): the `Cast` module exported to TSX.
+//!
+//! - **Discovery** ([`ssdp`] + [`device`]): SSDP searches the LAN for media renderers, fetches their description documents and keeps those with an AVTransport;
+//! - **Control** ([`soap`]): set the URL (with DIDL-Lite metadata), play, pause, seek, volume and stop, polling the progress and state every second ([`session`]);
+//! - **High performance**: what HLS hands the TV is the URL of the casting proxy on the phone (Java `CastProxy`). The proxy only rewrites the playlist (stripping ads and turning URLs into absolute ones,
+//!   [`rewrite`]) and by default the TV fetches segments straight from the CDN so the phone uses almost no traffic; only when headers are needed or the episode is downloaded locally do segments go through the proxy.
+//!
+//! Every network call happens on a background thread; the module functions only send commands and read snapshots while TSX polls `status` every second.
+
+mod device;
+mod http;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod rewrite;
+mod session;
+mod soap;
+mod ssdp;
+
+use std::{
+    collections::BTreeMap,
+    net::UdpSocket,
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Sender},
+    },
+    thread,
+    time::Duration,
+};
+
+use nsh_core::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use device::Renderer;
+use session::{Command, Media, Status};
+
+/// How long one search lasts.
+const SEARCH_TIME: Duration = Duration::from_secs(4);
+
+/// A device that can be cast to.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CastDevice {
+    pub id: String,
+    pub name: String,
+}
+
+/// The devices found and whether the search is still running.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CastDevices {
+    pub searching: bool,
+    pub devices: Vec<CastDevice>,
+    /// Why the search failed (no Wi-Fi, for one); null when it did not.
+    pub error: Option<String>,
+}
+
+/// The episode cast to the TV.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CastRequest {
+    /// The device id (one from `devices`).
+    pub device: String,
+    pub url: String,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    pub title: String,
+    /// Where playback starts (seconds).
+    pub start: f64,
+    /// This episode is downloaded locally: segments are read from the download cache through the proxy.
+    pub local: bool,
+}
+
+/// The current casting state.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CastStatus {
+    pub state: String,
+    pub device: String,
+    pub device_name: String,
+    pub position: f64,
+    pub duration: f64,
+    /// 0 to 100; -1 when unsupported.
+    pub volume: f64,
+    pub error: Option<String>,
+}
+
+struct Discovery {
+    searching: bool,
+    renderers: Vec<Renderer>,
+    error: Option<String>,
+}
+
+struct Active {
+    renderer: Renderer,
+    commands: Sender<Command>,
+    status: Arc<Mutex<Status>>,
+}
+
+static DISCOVERY: Mutex<Discovery> = Mutex::new(Discovery {
+    searching: false,
+    renderers: Vec::new(),
+    error: None,
+});
+static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+
+/// Casting: searching devices, casting, controlling and ending.
+#[module]
+pub struct Cast;
+
+#[module]
+impl Cast {
+    /// Starts a search (about 4 seconds); nothing happens when one is running. The devices found come from `devices`.
+    pub fn discover() {
+        {
+            let Ok(mut d) = DISCOVERY.lock() else { return };
+            if d.searching {
+                return;
+            }
+            d.searching = true;
+            d.error = None;
+        }
+        thread::spawn(discover);
+    }
+
+    /// The devices found.
+    pub fn devices() -> CastDevices {
+        let d = DISCOVERY.lock().ok();
+        CastDevices {
+            searching: d.as_ref().is_some_and(|d| d.searching),
+            devices: d
+                .as_ref()
+                .map(|d| {
+                    d.renderers
+                        .iter()
+                        .map(|r| CastDevice {
+                            id: r.id.clone(),
+                            name: r.name.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            error: d.and_then(|d| d.error.clone()),
+        }
+    }
+
+    pub fn start(request: CastRequest) -> Result<(), String> {
+        let renderer = DISCOVERY
+            .lock()
+            .ok()
+            .and_then(|d| d.renderers.iter().find(|r| r.id == request.device).cloned())
+            .ok_or_else(|| "设备已不在，请重新搜索".to_owned())?;
+        let media = prepare(&renderer, &request)?;
+        Self::stop();
+        let (sender, receiver) = mpsc::channel();
+        let status = Arc::new(Mutex::new(Status::default()));
+        if let Ok(mut active) = ACTIVE.lock() {
+            *active = Some(Active {
+                renderer: renderer.clone(),
+                commands: sender,
+                status: status.clone(),
+            });
+        }
+        thread::spawn(move || {
+            session::run(renderer, media, receiver, status);
+            platform::close_proxy();
+        });
+        Ok(())
+    }
+
+    /// The current casting state; state is idle when not casting.
+    pub fn status() -> CastStatus {
+        let active = ACTIVE.lock().ok();
+        let Some(a) = active.as_ref().and_then(|a| a.as_ref()) else {
+            return CastStatus {
+                state: "idle".to_owned(),
+                volume: -1.0,
+                ..CastStatus::default()
+            };
+        };
+        let s = a.status.lock().map(|s| s.clone()).unwrap_or_default();
+        CastStatus {
+            state: s.state.to_owned(),
+            device: a.renderer.id.clone(),
+            device_name: a.renderer.name.clone(),
+            position: s.position,
+            duration: s.duration,
+            volume: f64::from(s.volume),
+            error: s.error,
+        }
+    }
+
+    /// Resumes playback.
+    pub fn play() {
+        send(Command::Play);
+    }
+
+    /// Pauses.
+    pub fn pause() {
+        send(Command::Pause);
+    }
+
+    /// Seeks to second `seconds`.
+    pub fn seek(seconds: f64) {
+        if seconds.is_finite() {
+            send(Command::Seek(seconds.max(0.0)));
+        }
+    }
+
+    /// The volume, 0 to 100.
+    pub fn volume(volume: f64) {
+        if volume.is_finite() {
+            send(Command::Volume(volume.clamp(0.0, 100.0).round() as u32));
+        }
+    }
+
+    /// Ends casting (the TV stops playing).
+    pub fn stop() {
+        if let Ok(mut active) = ACTIVE.lock()
+            && let Some(a) = active.take()
+        {
+            let _ = a.commands.send(Command::Stop);
+        }
+    }
+}
+
+fn send(command: Command) {
+    if let Ok(active) = ACTIVE.lock()
+        && let Some(a) = active.as_ref()
+    {
+        let _ = a.commands.send(command);
+    }
+}
+
+/// The search thread: after SSDP turns up description document URLs they are fetched and parsed one by one (concurrently) and added in the order they arrived.
+fn discover() {
+    platform::multicast(true);
+    let result = ssdp::search(SEARCH_TIME);
+    platform::multicast(false);
+    let locations = match result {
+        Ok(locations) => locations,
+        Err(e) => {
+            if let Ok(mut d) = DISCOVERY.lock() {
+                d.searching = false;
+                d.error = Some(format!("搜索失败：{e}"));
+            }
+            return;
+        }
+    };
+    let found: Vec<Renderer> = locations
+        .into_iter()
+        .map(|location| {
+            thread::spawn(move || {
+                let response = http::get(&location).ok()?;
+                (response.status == 200)
+                    .then(|| device::parse(&location, &response.body))
+                    .flatten()
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .filter_map(|h| h.join().ok().flatten())
+        .collect();
+    if let Ok(mut d) = DISCOVERY.lock() {
+        d.searching = false;
+        let mut renderers: Vec<Renderer> = Vec::new();
+        for r in found {
+            if !renderers.iter().any(|x| x.id == r.id) {
+                renderers.push(r);
+            }
+        }
+        d.renderers = renderers;
+    }
+}
+
+fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> {
+    let hls = request.url.to_ascii_lowercase().contains(".m3u8");
+    let relay = !request.headers.is_empty() || request.local;
+    let url = if hls || relay {
+        let ip = local_ip_towards(&renderer.av_transport).ok_or("找不到手机在局域网里的地址")?;
+        let base = platform::open_proxy(&ip, &request.headers, relay)?;
+        rewrite::proxied(&base, if hls { "m" } else { "s" }, &request.url)
+    } else {
+        request.url.clone()
+    };
+    Ok(Media {
+        url,
+        mime: if hls {
+            "application/vnd.apple.mpegurl"
+        } else {
+            "video/mp4"
+        },
+        title: request.title.clone(),
+        start: request.start,
+    })
+}
+
+/// The local address the phone uses towards the TV (a UDP connect sends no packet and only makes the system pick the outgoing interface).
+fn local_ip_towards(control_url: &str) -> Option<String> {
+    let (host, port, _) = http::split_url(control_url)?;
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect((host.as_str(), port)).ok()?;
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+
+#[cfg(target_os = "android")]
+mod platform {
+    use std::collections::BTreeMap;
+
+    use crate::jvm::{Arg, call_static};
+
+    const PROXY: &str = "com.ntv.player.CastProxy";
+
+    /// Receiving multicast answers needs the Wi-Fi multicast lock (some devices drop multicast packets without it).
+    pub(super) fn multicast(on: bool) {
+        if let Err(e) = call_static(PROXY, "multicast", "(Z)V", &[Arg::Bool(on)]) {
+            log::warn!("ntv.cast: 组播锁：{e}");
+        }
+    }
+
+    pub(super) fn open_proxy(
+        ip: &str,
+        headers: &BTreeMap<String, String>,
+        relay: bool,
+    ) -> Result<String, String> {
+        let json = serde_json::json!({ "ip": ip, "headers": headers, "relay": relay }).to_string();
+        call_static(
+            PROXY,
+            "open",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            &[Arg::Str(&json)],
+        )?
+        .ok_or_else(|| "投屏代理没有启动".to_owned())
+    }
+
+    pub(super) fn close_proxy() {
+        let _ = call_static(PROXY, "close", "()V", &[]);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+mod platform {
+    use std::collections::BTreeMap;
+
+    pub(super) fn multicast(_: bool) {}
+
+    pub(super) fn open_proxy(
+        _: &str,
+        _: &BTreeMap<String, String>,
+        _: bool,
+    ) -> Result<String, String> {
+        Err("投屏只在 Android 上可用".to_owned())
+    }
+
+    pub(super) fn close_proxy() {}
+}
+
+#[cfg(test)]
+mod tests;

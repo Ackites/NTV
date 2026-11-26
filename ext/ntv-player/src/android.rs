@@ -14,7 +14,7 @@ use nsh::{
         JNIEnv,
         errors::Result as JniResult,
         objects::{GlobalRef, JClass, JObject, JString, JValue},
-        sys::{jlong, jstring},
+        sys::{jboolean, jlong, jstring},
     },
 };
 use nsh_core::JsonValue;
@@ -296,6 +296,25 @@ extern "system" fn Java_com_ntv_player_AdFilter_nativeStrip<'local>(
         stripped.seconds
     );
     env.new_string(stripped.playlist)
+        .map(JString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_CastProxy_nativeRewrite<'local>(
+    mut env: JNIEnv<'local>,
+    _: JClass<'local>,
+    url: JString<'local>,
+    text: JString<'local>,
+    base: JString<'local>,
+    relay: jboolean,
+) -> jstring {
+    let mut read = |s: &JString<'local>| env.get_string(s).map(String::from).ok();
+    let (Some(url), Some(text), Some(base)) = (read(&url), read(&text), read(&base)) else {
+        return std::ptr::null_mut();
+    };
+    let out = crate::cast::rewrite::rewrite(&url, &text, &base, relay != 0);
+    env.new_string(out)
         .map(JString::into_raw)
         .unwrap_or(std::ptr::null_mut())
 }

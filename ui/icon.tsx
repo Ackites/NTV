@@ -228,6 +228,10 @@ const GLYPHS = {
     cx.closePath();
     cx.stroke();
   },
+  /** A minus sign (turning the volume down). */
+  minus: (cx) => {
+    line(cx, [5, 12, 19, 12]);
+  },
   /** A lock (the lock screen): a body with the shackle closed. */
   lock: (cx) => {
     rect(cx, 5, 10.5, 14, 10, 2.5);

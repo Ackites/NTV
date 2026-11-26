@@ -929,3 +929,43 @@ test("下载：播放页加入下载，下载页按影视分组，下载完离�
   expect(app.count("第01集")).toBe(0);
 });
 
+test("投屏：搜到电视后投放当前这一集，电视的进度记进历史，结束后回到手机", async () => {
+  const started: { device: string; url: string; start: number; local: boolean }[] = [];
+  let stopped = 0;
+  const cast = {
+    "Cast.discover": () => {},
+    "Cast.devices": () => ({ searching: false, devices: [{ id: "uuid:tv", name: "客厅的电视" }], error: null }),
+    "Cast.start": (r: { device: string; url: string; start: number; local: boolean }) => {
+      started.push(r);
+    },
+    "Cast.status": () =>
+      started.length > stopped
+        ? { state: "playing", device: "uuid:tv", deviceName: "客厅的电视", position: 600, duration: 2700, volume: 30, error: null }
+        : { state: "idle", device: "", deviceName: "", position: 0, duration: 0, volume: -1, error: null },
+    "Cast.stop": () => {
+      stopped += 1;
+    },
+    "Cast.play": () => {},
+    "Cast.pause": () => {},
+    "Cast.seek": () => {},
+    "Cast.volume": () => {},
+  };
+  const app = await open("./App.tsx", { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": cast } });
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("线路A · 第01集");
+  await app.press("role:button[投屏]");
+  await app.press("客厅的电视");
+  await app.waitFor("客厅的电视 · 播放中");
+  expect(started[0]).toMatchObject({ device: "uuid:tv", url: "https://a.example/1.m3u8", local: false });
+  // The TV's progress goes into the history
+  await app.waitUntil(() => JSON.parse(app.storage()["ntv.history.v3"] ?? "[]")[0]?.position === 600);
+  // A new episode is cast when the episode changes
+  await app.press("第02集");
+  await app.waitUntil(() => started.length === 2);
+  expect(started[1]).toMatchObject({ url: "https://a.example/2.m3u8", start: 0 });
+  await app.press("role:button[结束投屏]");
+  await app.waitUntil(() => app.count("role:button[结束投屏]") === 0);
+  expect(stopped).toBe(1);
+});
+
