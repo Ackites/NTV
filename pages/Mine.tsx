@@ -1,5 +1,6 @@
-import { appInfo, Scroll, View } from "nsh";
+import { appInfo, cleanup, Scroll, View } from "nsh";
 import { nav } from "../nav";
+import { allDownloads, watchDownloads } from "../store/downloads";
 import { allFavorites } from "../store/favorites";
 import { allHistory } from "../store/history";
 import { primaryCatalog } from "../store/catalog";
@@ -8,6 +9,14 @@ import { versionLabel } from "./About";
 import { IconTile, ListItem, ListSection, Separator, TabBarSpacer } from "../ui";
 
 export function Mine() {
+  cleanup(watchDownloads());
+  const downloadCaption = () => {
+    const all = allDownloads();
+    if (all.length === 0) return "暂无";
+    const active = all.filter((d) => d.state === "downloading" || d.state === "queued").length;
+    const done = all.filter((d) => d.state === "done").length;
+    return active > 0 ? `${done} 集 · 下载中 ${active}` : `${done} 集`;
+  };
   return (
     <Scroll class="flex-1" scrollbar={false}>
       <View class="gap-6 px-4 pt-3">
@@ -24,6 +33,13 @@ export function Mine() {
             subtitle={allFavorites().length > 0 ? `${allFavorites().length} 部` : "暂无"}
             leading={<IconTile icon="star" color="orange" />}
             onPress={() => nav.push({ name: "favorites" })}
+          />
+          <Separator inset />
+          <ListItem
+            title="下载"
+            subtitle={downloadCaption()}
+            leading={<IconTile icon="download" color="teal" />}
+            onPress={() => nav.push({ name: "downloads" })}
           />
           <Separator inset />
           <ListItem

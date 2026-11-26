@@ -7,7 +7,7 @@ description = "NTV 的播放器 nshm：Android 上基于 Media3 ExoPlayer 的原
 
 [package.metadata.nsh.android]
 libraries = [
-    "android/glue/ntv-player-glue.jar",
+    "android/glue/ntv-player-glue.aar",
     "android/maven/androidx.media3/media3-exoplayer-1.11.1.aar",
     "android/maven/androidx.media3/media3-exoplayer-hls-1.11.1.aar",
     "android/maven/androidx.exifinterface/exifinterface-1.3.6.aar",
@@ -33,9 +33,10 @@ libraries = [
 [dependencies]
 # Exactly the same version as the stable nsh CLI (the CLI, the host and the crates must come from one source); change it together when upgrading the CLI
 nsh-core = "=0.7.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 
 # The Android backend: a dependency on Android only, used to register the native components (JNI)
 [target.'cfg(target_os = "android")'.dependencies]
 log = "0.4.35"
 nsh-platform-android = { version = "=0.7.1", default-features = false }
-serde_json = "1.0.154"

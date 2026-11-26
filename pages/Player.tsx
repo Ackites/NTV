@@ -9,6 +9,7 @@ import { GestureHud } from "../components/player/GestureHud";
 import { gestureState } from "../components/player/gesture-state";
 import { PlayerControls } from "../components/player/PlayerControls";
 import { PlayerGestures } from "../components/player/PlayerGestures";
+import { DownloadPanel } from "../components/player/DownloadPanel";
 import { PlayerSettings } from "../components/player/PlayerSettings";
 import { isTablet } from "../lib/device";
 import { describePlaybackError } from "../lib/playback-error";
@@ -16,7 +17,7 @@ import { nav } from "../nav";
 import { recordHistory } from "../store/history";
 import { playbackRate, resizeMode, setPlaybackRate, setResizeMode, setSkip, skipOf } from "../store/player-prefs";
 import type { MediaSnapshot } from "../store/snapshot";
-import { Button, Panel, Spinner } from "../ui";
+import { Button, IconButton, Panel, Spinner } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
@@ -62,7 +63,7 @@ export function Player(props: {
   const locked = signal(false);
   /** Speeding up on a long press. */
   const boosting = signal(false);
-  const panel = signal<"settings" | "episodes" | null>(null);
+  const panel = signal<"settings" | "episodes" | "download" | null>(null);
   const tracks = signal<{ audio: Track[]; text: Track[]; textOff: boolean }>({ audio: [], text: [], textOff: true });
   const cue = signal("");
   const levels = signal({ brightness: 0.5, volume: 0.5 });
@@ -227,7 +228,7 @@ export function Player(props: {
     else nav.pop();
   };
 
-  const openPanel = (which: "settings" | "episodes") => {
+  const openPanel = (which: "settings" | "episodes" | "download") => {
     panel.set(which);
     controls.set(true);
     clearTimeout(hideTimer);
@@ -393,6 +394,7 @@ export function Player(props: {
               }}
               onSettings={() => openPanel("settings")}
               onEpisodes={fullscreen() ? () => openPanel("episodes") : undefined}
+              actions={<IconButton icon="download" label="下载" variant="glass" size="sm" onPress={() => openPanel("download")} />}
               onBack={back}
               onTogglePaused={togglePaused}
               onSkip={skipBy}
@@ -442,6 +444,11 @@ export function Player(props: {
       </Panel>
       <Panel open={panel() === "episodes"} side="right" title={props.media.title} onClose={closePanel}>
         {episodes()}
+      </Panel>
+      <Panel open={panel() === "download"} side={fullscreen() ? "right" : "bottom"} title="下载" onClose={closePanel}>
+        <If when={line()}>
+          {(l) => <DownloadPanel media={props.media} instance={props.instance} itemId={props.itemId} line={l()} />}
+        </If>
       </Panel>
     </NavPage>
   );

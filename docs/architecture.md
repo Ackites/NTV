@@ -97,6 +97,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `bindings.ts` | `ntv.bindings.v2` | 影视（媒体库插件 + 条目 id）→ 播放源影片（实例 + 影片 id） |
 | `history.ts`、`favorites.ts` | `ntv.history.v3`、`ntv.favorites.v3` | 按影视记录（条目是 `snapshot.ts` 的影视快照，`catalog` + `id`） |
 | `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例（全局）；跳过片头片尾（按影视，最多 300 部） |
+| `downloads.ts` | —（下载列表在原生的下载数据库里） | 离线下载：一集一个，id 为“影视 + 线路名 + 选集下标”，元数据（影视快照、播放源实例与影片、线路、选集）存在下载里；按影视分组、离线播放的线路 |
 
 存储键带版本号；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
 
@@ -125,6 +126,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `Match.tsx` | 手动选择播放源：各实例的搜索结果按实例分组（`components/SourceResults.tsx`），默认只列片名一致的 |
 | `Player.tsx` | 播放（见下） |
 | `History.tsx`、`Favorites.tsx` | 海报网格，可编辑删除 |
+| `Downloads.tsx`、`DownloadDetail.tsx` | 下载：按影视分组的海报网格（“已下载 3 集 · 下载中 2”），可编辑删除；一部影视的下载按线路列出选集，已下载的点按离线播放（线路只含下载完的集，从历史续播），下载中可暂停、暂停或失败的可继续，每集可删除，删光后返回 |
 | `Plugins.tsx` | 插件列表（内置 / 已订阅，徽章：使用中 / 需要配置 / 有更新）、插件仓库、添加插件 |
 | `PluginDetail.tsx` | 说明、提供的功能与可访问域名；插件级配置项（`components/ConfigForm.tsx` 按清单生成，保存并测试连接）；按扩展点：设为首页来源 / 添加播放源 / 使用这个主题 / 能解析的地址；订阅：检查更新（新增域名要确认）、删除 |
 | `PluginAdd.tsx` | 按地址添加插件或插件仓库（自动识别） |
@@ -152,6 +154,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
   - `gesture-state.ts` 把相对变化换成目标值（起点在手势开始时取一次）并驱动 `GestureHud.tsx`（进度“目标 / 时长”与增量、亮度 / 音量条、加速倍数）；手势中控制层收起，只留提示，松手后提示再留 0.6 秒。
   - `PlayerSettings.tsx` 播放设置：倍速（0.5～3）、画面（适应 / 填充 / 16:9 / 4:3）、跳过片头片尾（“设为当前”取当前位置，片尾取剩余时长）、音轨（多于一条时）、字幕（有时，可关闭）。
   - `EpisodePanel.tsx` 线路与选集：竖屏在视频下方，全屏时在右侧面板里。
+  - `DownloadPanel.tsx` 下载：当前线路的选集芯片写下载状态，点按加入（失败的重新下载），“全部下载”。
   - 面板用 `ui/sheet.tsx` 的 `Panel`：全屏时从右侧滑出，竖屏时从底部。
 - 倍速与画面比例全局记住，跳过片头片尾按影视记住（`store/player-prefs.ts`）：设了片头的从片头之后开始（续播位置在片头之后时照常续播）；播到“剩余 ≤ 片尾”时直接进下一集（只跳一次，最后一集不跳）。
 - 字幕由播放器上报文字（`cues`），TSX 画在画面底部（控制层显示时抬高），跟随主题。
@@ -173,7 +176,25 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效）、`cues`（`{ text }`）、`levels`（`{ brightness, volume }`，创建时与每次调节后）。播放中保持亮屏。
 
-Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`TrackMenu`（音轨与字幕的列表与切换）、`Levels`（亮度与音量）、`AdFilter`（去广告）。
+Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`TrackMenu`（音轨与字幕的列表与切换）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadService` / `AdFreeDataSource`（下载）、`NtvInit`（启动时取应用 Context）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
+
+### Android 库清单（`ext/ntv-player/android/AndroidManifest.xml`）
+
+nsh.json 只能配权限，声明不了服务；但 nsh 打包时会把 AAR 里清单的 `<service>`、`<provider>`、权限合并进应用清单。所以 Java 胶水打成 AAR（`android/build-glue.ps1` 生成 `glue/ntv-player-glue.aar`），清单里有：
+
+- `NtvInit`（ContentProvider，`${applicationId}.ntv-init`）：NSH 应用不跑库的 Application 类，库在进程启动时靠它拿 Context；顺带在后台打开下载缓存；
+- `NtvDownloadService`（`foregroundServiceType="dataSync"`）与 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC` 权限。
+
+改不了的：nsh 的 `AppActivity` 的属性（如画中画的 `supportsPictureInPicture`）。
+
+### 下载（`Downloads` 模块，`src/downloads.rs` + Java `Downloads`）
+
+- **框架**：Media3 的 `DownloadManager` + `HlsDownloader` / `ProgressiveDownloader`（断点续传、分片并发 4、同时 2 个下载），在前台服务里跑，通知栏显示进度，点通知回到应用；没有网络时在服务里等。
+- **缓存**：`getExternalFilesDir()/downloads` 的 `SimpleCache`（不需要存储权限，卸载随应用删除），`NoOpCacheEvictor` 不自动清理；下载与播放共用这一个实例。
+- **去广告**：Media3 下载器只认它自己那个 final 的列表解析器，所以在数据源这一层做：`AdFreeDataSource` 识别播放列表（Content-Type 含 mpegurl、`.m3u8`、或开头是 `#EXTM3U`），整份读出经 `ads::strip` 过滤再交出。缓存里存的是去过广告的列表，下载器不取广告分片，离线播放也干净（实测量子一集 706 片 → 692 片）。
+- **请求头**：TSX 先经 `playUrlOf` 解析出地址与请求头（网页播放页线路也能下），连同元数据（JSON）存在 `DownloadRequest.data`；下载器按它建 HTTP 数据源。
+- **TSX ↔ Java**：Rust 模块经 `src/jvm.rs` 调 Java 静态方法（引擎线程上 `FindClass` 找不到应用的类，用主线程的上下文 ClassLoader 加载并缓存）。`add` 先请求通知权限（拒绝也照常下载）。进度由 Java 在主线程维护快照，有下载进行时每秒刷新；TSX 轮询 `list`（`store/downloads.ts`：有页面在看时，进行中每秒、否则每 5 秒）。
+- 其他平台没有下载：`list` 为空，其余报错。
 
 **错误文案在 TSX**：`lib/playback-error.ts` 把 `code` / `status` 转成中文；原始信息只写日志。
 

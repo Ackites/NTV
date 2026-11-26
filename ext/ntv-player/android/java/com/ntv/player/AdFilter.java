@@ -41,9 +41,14 @@ final class AdFilter implements HlsPlaylistParserFactory {
         return (uri, input) -> parser.parse(uri, new ByteArrayInputStream(filter(uri, readAll(input))));
     }
 
+    /** The playlist bytes without ads, returned unchanged when there is nothing to remove (the downloader's {@link AdFreeDataSource} uses it too). */
+    static byte[] strip(Uri uri, byte[] bytes) {
+        return filter(uri, bytes);
+    }
+
     private static byte[] filter(Uri uri, byte[] bytes) {
         String text = new String(bytes, StandardCharsets.UTF_8);
-        if (!text.contains("#EXT-X-DISCONTINUITY")) return bytes;
+        if (!text.contains("#EXT-X-ENDLIST")) return bytes;
         try {
             String stripped = nativeStrip(uri.toString(), text);
             return stripped == null ? bytes : stripped.getBytes(StandardCharsets.UTF_8);

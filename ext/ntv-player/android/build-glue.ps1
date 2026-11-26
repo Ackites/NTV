@@ -1,4 +1,8 @@
+# Compiles ntv-player's Java glue code into an Android library (an AAR: classes.jar + AndroidManifest.xml + an empty R.txt).
 #
+# NSH packaging only takes ready-made jar/aar/dex files and compiles no Java source, so after changing android/java or android/AndroidManifest.xml
+# rerun this script and commit the generated android/glue/ntv-player-glue.aar.
+# An AAR rather than a jar, because nsh merges the <service>, <provider> and permission entries of an AAR manifest into the app's manifest (the download foreground service and the start-up initialization).
 #
 $ErrorActionPreference = 'Stop'
 
@@ -42,9 +46,17 @@ try {
 
     $glue = Join-Path $root 'glue'
     New-Item -ItemType Directory -Force $glue | Out-Null
-    & $jar --create --file (Join-Path $glue 'ntv-player-glue.jar') --date '1980-01-02T00:00:00Z' -C (Join-Path $work 'classes') .
+    $aar = Join-Path $work 'aar'
+    New-Item -ItemType Directory -Force $aar | Out-Null
+    $date = '1980-01-02T00:00:00Z'
+    & $jar --create --file (Join-Path $aar 'classes.jar') --date $date -C (Join-Path $work 'classes') .
     if ($LASTEXITCODE -ne 0) { throw 'jar 打包失败' }
-    Write-Output "已生成 $(Join-Path $glue 'ntv-player-glue.jar')"
+    Copy-Item (Join-Path $root 'AndroidManifest.xml') $aar
+    New-Item -ItemType File (Join-Path $aar 'R.txt') | Out-Null
+    $out = Join-Path $glue 'ntv-player-glue.aar'
+    & $jar --create --no-manifest --file $out --date $date -C $aar .
+    if ($LASTEXITCODE -ne 0) { throw 'aar 打包失败' }
+    Write-Output "已生成 $out"
 } finally {
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }

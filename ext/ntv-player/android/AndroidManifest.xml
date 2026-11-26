@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Android library manifest of ntv-player: packed into the glue AAR and merged into the app's manifest by nsh when packaging.
+     NtvInit：启动时拿应用 Context（NSH 应用不跑库的 Application 类）；
+     NtvDownloadService：离线下载的前台服务（dataSync）。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ntv.player">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+  <application>
+    <provider
+      android:name="com.ntv.player.NtvInit"
+      android:authorities="${applicationId}.ntv-init"
+      android:exported="false" />
+    <service
+      android:name="com.ntv.player.NtvDownloadService"
+      android:exported="false"
+      android:foregroundServiceType="dataSync" />
+  </application>
+</manifest>

@@ -39,6 +39,13 @@ AppCrash                     # 应用的崩溃记录
 - 设备上装的是正式签名的包时，调试签名的包装不上（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。不想卸载（会清数据）就用发布密钥打到别处：`nsh package --target android --abi x86_64 --out .nsh/devpkg --keystore keys/ntv-release.p12 --key-alias ntv`（密码经 `NSH_KEYSTORE_PASSWORD` 传入，见 `tools/release-android.ps1`），再 `adb install -r`。
 - 平板布局：`A shell wm size 1920x1200; A shell wm density 240`，测完 `wm size reset; wm density reset`。
 
+## 下载
+
+- 下载在 `/sdcard/Android/data/com.ntv.app/files/downloads`（`A shell du -sh …` 看大小，删除后应回到几十 KB）。
+- 下载的列表去没去广告：缓存目录里开头是 `#EXTM3U` 的小 `.exo` 文件就是缓存的播放列表，与线上原列表比分片数与广告目录。
+- 离线播放是否走网络：MuMu 没有 root，不能单独断应用的网；比较播放 30 秒前后 `/proc/net/dev` 里 eth0 / wlan0 的接收字节（离线应只有零点几 MB，在线约 8 MB）。
+- 无头测试用 `open({ modules: { "ntv-player": { "Downloads.list": …, "Downloads.add": … } } })` 替身（替身的调用一律返回 Promise，`store/downloads.ts` 两种都接）。
+
 ## 断流 / 出错重试
 
 不要用 `svc wifi disable` 断网：MuMu 的 adb 也走模拟器网络，会一起断掉。系统代理（`settings put global http_proxy`）对正在播放的 ExoPlayer 不生效。做法是用可控的假资源站：

@@ -2,6 +2,8 @@ import { mount, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { nav } from "./nav";
 import { About } from "./pages/About";
+import { DownloadDetail } from "./pages/DownloadDetail";
+import { Downloads } from "./pages/Downloads";
 import { Favorites } from "./pages/Favorites";
 import { History } from "./pages/History";
 import { Main } from "./pages/Main";
@@ -37,6 +39,10 @@ function App() {
               return <History />;
             case "favorites":
               return <Favorites />;
+            case "downloads":
+              return <Downloads />;
+            case "download-detail":
+              return <DownloadDetail catalog={route.catalog} id={route.id} />;
             case "gallery":
               return <UiGallery />;
             case "about":

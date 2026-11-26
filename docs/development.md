@@ -34,7 +34,8 @@ CLI、宿主与 crate 必须是同一版本：
 
 ## 播放器（Java 胶水与 Android 依赖）
 
-- **nsh 打包不编译 Java**。改了 `ext/ntv-player/android/java/` 后运行 `ext/ntv-player/android/build-glue.ps1`，并提交生成的 `android/glue/ntv-player-glue.jar`；否则装上去的还是旧代码。发布脚本会自动先跑它。
+- **nsh 打包不编译 Java**。改了 `ext/ntv-player/android/java/` 或 `android/AndroidManifest.xml` 后运行 `ext/ntv-player/android/build-glue.ps1`，并提交生成的 `android/glue/ntv-player-glue.aar`；否则装上去的还是旧代码。发布脚本会自动先跑它。
+- 胶水打成 AAR 而不是 jar：nsh 会把 AAR 清单里的 `<service>`、`<provider>`、权限合并进应用清单（下载的前台服务、启动初始化）；清单里可用 `${applicationId}`。nsh.json 本身只能配权限。
 - Media3 等 AAR/JAR 在 `ext/ntv-player/android/maven/`，由 nsh-maven 维护并列在 `Cargo.toml` 的 `[package.metadata.nsh.android] libraries`；第一项是本 crate 自己的胶水 jar。
 - Media3 1.11.1 要求 compileSdk ≥ 36，所以 `nsh.json` 的 `android.targetSdk` 为 36。
 - 资源站接口与 CDN 多为 http，`android.usesCleartextTraffic` 已开启。

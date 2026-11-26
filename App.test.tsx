@@ -878,3 +878,54 @@ test("播放页：右半屏上滑调音量，滑动中显示音量提示", async
   await app.drop();
 });
 
+/** The stand-in for the native downloads module: an added download starts downloading at 45% and becomes downloaded after `finish()`. */
+function fakeDownloads() {
+  const tasks: { id: string; url: string; headers: Record<string, string>; meta: string }[] = [];
+  let done = false;
+  return {
+    tasks,
+    finish: () => (done = true),
+    module: {
+      "Downloads.add": (task: { id: string; url: string; headers: Record<string, string>; meta: string }) => {
+        tasks.push(task);
+      },
+      "Downloads.list": () =>
+        tasks.map((t, i) => ({ ...t, state: done ? "done" : "downloading", percent: done ? 100 : 45, bytes: 300 * 1024 * 1024, addedAt: i })),
+      "Downloads.pause": () => {},
+      "Downloads.resume": () => {},
+      "Downloads.remove": (id: string) => {
+        tasks.splice(tasks.findIndex((t) => t.id === id), 1);
+      },
+    },
+  };
+}
+
+test("下载：播放页加入下载，下载页按影视分组，下载完离线播放", async () => {
+  const fake = fakeDownloads();
+  const app = await open("./App.tsx", { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": fake.module } });
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("线路A · 第01集");
+  await app.press("role:button[下载]");
+  await app.press("label:下载第02集");
+  await app.waitFor("label:第02集，45%");
+  expect(fake.tasks[0].url).toBe("https://a.example/2.m3u8");
+  expect(JSON.parse(fake.tasks[0].meta)).toMatchObject({ lineName: "线路A", episodeIndex: 1, episodeName: "第02集", instance: "a" });
+  // Back to "我的" → downloads
+  await app.back();
+  await app.back();
+  await app.back();
+  await app.press("role:tab[我的]");
+  await app.waitFor("0 集 · 下载中 1");
+  await app.press("下载");
+  await app.waitFor("下载中 1");
+  fake.finish();
+  await app.waitFor("已下载 1 集", { timeout: 8000 });
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("300 MB");
+  await app.press("第02集");
+  // Offline playback: the line holds only the downloaded episode
+  await app.waitFor("线路A · 第02集");
+  expect(app.count("第01集")).toBe(0);
+});
+

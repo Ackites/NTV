@@ -1,9 +1,20 @@
 //!
+//! TSX declares the player with `nativeComponent("ntv.player")` (an empty view on other platforms)
 
 use nsh_core::prelude::*;
 
+mod downloads;
+
+pub use downloads::{DownloadItem, DownloadTask, Downloads};
+
 #[native_module("ntv-player")]
-fn native(_registry: &mut Registry) {}
+fn native(registry: &mut Registry) {
+    registry.module::<Downloads>();
+}
+
+/// Calls the static methods of the Java glue classes (used by downloads and casting).
+#[cfg(target_os = "android")]
+mod jvm;
 
 #[cfg(target_os = "android")]
 mod android;

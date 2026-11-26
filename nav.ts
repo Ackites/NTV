@@ -9,6 +9,9 @@ export type Route =
   | { name: "source-add"; plugin?: string }
   | { name: "source-edit"; id: string }
   | { name: "history" }
+  /** Downloads grouped by media, and one media's downloads (the episodes, pausing, deleting, offline playback). */
+  | { name: "downloads" }
+  | { name: "download-detail"; catalog: string; id: string }
   | { name: "favorites" }
   /** The component gallery, reachable only from a development build's "我的". */
   | { name: "gallery" }

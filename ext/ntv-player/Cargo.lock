@@ -1211,6 +1211,7 @@ dependencies = [
  "log",
  "nsh-core",
  "nsh-platform-android",
+ "serde",
  "serde_json",
 ]
 

@@ -18,6 +18,8 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
   /** The delete button's screen reader text, such as "删除某某的记录". */
   removeLabel: (item: T) => string;
   onRemove: (item: T) => void;
+  /** A poster tap; without one it opens this media's detail. */
+  onPress?: (item: T) => void;
   /** Shown when there is nothing at all. */
   empty: JSX.Element;
 }) {
@@ -40,7 +42,7 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
             referer={refererFor(item().media.catalog)}
             caption={props.caption?.(item())}
             progress={props.progress?.(item())}
-            onPress={() => openMedia(item().media.catalog, item().media)}
+            onPress={() => (props.onPress ? props.onPress(item()) : openMedia(item().media.catalog, item().media))}
           />
           <If when={props.editing}>
             <View class="absolute top-0 right-0">
