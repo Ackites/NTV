@@ -5,10 +5,12 @@ use std::{cell::RefCell, rc::Rc};
 use serde_json::{Value, json};
 
 use super::{FetchFuture, Fetcher, block_on, call, host::allowed_url};
+use crate::infrastructure::http::Reply;
 
 /// One recorded request: the URL and the headers.
 type Request = (String, Vec<(String, String)>);
 
+/// A Fetcher that records requests and returns fixed text; a URL containing `redirect-` returns a redirect.
 #[derive(Default)]
 struct Fake {
     requests: RefCell<Vec<Request>>,
@@ -17,13 +19,20 @@ struct Fake {
 impl Fetcher for Fake {
     fn get(&self, url: &str, headers: Vec<(String, String)>) -> FetchFuture {
         self.requests.borrow_mut().push((url.to_owned(), headers));
+        let redirect = |to: &str| Ok(Reply::Redirect(to.to_owned()));
         let body = if url.contains("fail") {
             Err("请求超时".to_owned())
+        } else if url.ends_with("/redirect-ok") {
+            redirect("https://api.douban.com/top250")
+        } else if url.ends_with("/redirect-evil") {
+            redirect("https://evil.com/steal")
+        } else if url.ends_with("/redirect-loop") {
+            redirect(url)
         } else {
-            Ok(
+            Ok(Reply::Text(
                 r#"{"items":[{"id":"1","title":"肖申克的救赎"},{"id":"2","title":"霸王别姬"}]}"#
                     .to_owned(),
-            )
+            ))
         };
         Box::pin(async move { body })
     }
@@ -41,6 +50,7 @@ export async function forbidden() { return await http.get("https://evil.com/x");
 export async function failing() {
   try { await http.get(BASE + "/fail"); } catch (e) { return "捕获：" + e.message; }
 }
+export async function follow(path) { return JSON.parse(await http.get(BASE + path, { Referer: "r" })).items.length; }
 export function spin() { while (true) {} }
 // A module is in strict mode: writing a read-only property throws a TypeError
 export function config() {
@@ -96,6 +106,30 @@ fn 声明域名之外的请求被拒绝() {
     let (result, fake) = run("forbidden", &[]);
     assert!(result.unwrap_err().contains("不在扩展声明的域名内"));
     assert!(fake.requests.borrow().is_empty());
+}
+
+#[test]
+fn 重定向逐跳检查域名() {
+    // A redirect to a declared subdomain: followed, headers kept
+    let (result, fake) = run("follow", &[json!("/redirect-ok")]);
+    assert_eq!(result.unwrap(), json!(2));
+    let requests = fake.requests.borrow();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].0, "https://api.douban.com/top250");
+    assert_eq!(requests[1].1, vec![("Referer".to_owned(), "r".to_owned())]);
+    drop(requests);
+    // A redirect to an undeclared host: no request is sent
+    let (result, fake) = run("follow", &[json!("/redirect-evil")]);
+    assert!(
+        result
+            .unwrap_err()
+            .contains("不允许访问 https://evil.com/steal")
+    );
+    assert_eq!(fake.requests.borrow().len(), 1);
+    // A redirect loop: there is a limit
+    let (result, fake) = run("follow", &[json!("/redirect-loop")]);
+    assert!(result.unwrap_err().contains("重定向次数过多"));
+    assert_eq!(fake.requests.borrow().len(), 6);
 }
 
 #[test]

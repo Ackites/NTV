@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 use super::{BUILTINS, ExtensionInput, LibraryError, detail, list, lists, search};
 use crate::{
     domain::ExtensionManifest,
-    infrastructure::script::{FetchFuture, Fetcher, block_on},
+    infrastructure::{
+        http::Reply,
+        script::{FetchFuture, Fetcher, block_on},
+    },
 };
 
 const API: &str = "https://m.douban.com/rexxar/api/v2";
@@ -43,7 +46,7 @@ impl Fetcher for Fixtures {
                     "{}/tests/fixtures/douban/{name}.json",
                     env!("CARGO_MANIFEST_DIR")
                 );
-                Ok(std::fs::read_to_string(path).expect("读样本"))
+                Ok(Reply::Text(std::fs::read_to_string(path).expect("读样本")))
             }
             None => Err("服务器返回 HTTP 404".to_owned()),
         };

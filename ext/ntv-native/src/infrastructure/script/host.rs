@@ -8,7 +8,11 @@ use boa_engine::{
 use serde_json::Value;
 use url::Url;
 
-pub type FetchFuture = Pin<Box<dyn Future<Output = Result<String, String>>>>;
+use crate::infrastructure::http::Reply;
+
+pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Reply, String>>>>;
+
+const MAX_REDIRECTS: usize = 5;
 
 /// The side that really sends requests: nsh's `fetch` in the app and fake data in tests.
 pub trait Fetcher {
@@ -78,17 +82,26 @@ async fn http_get(
             .ok_or_else(|| JsNativeError::error().with_message("宿主未初始化"))?;
         (url, headers, host)
     };
-    let Some(url) = allowed_url(&url, &host.allowed_hosts) else {
-        return Err(JsNativeError::error()
-            .with_message(format!("不允许访问 {url}：不在扩展声明的域名内"))
-            .into());
+    let check = |url: &str| {
+        allowed_url(url, &host.allowed_hosts).ok_or_else(|| {
+            JsNativeError::error().with_message(format!("不允许访问 {url}：不在扩展声明的域名内"))
+        })
     };
-    let text = host
-        .fetcher
-        .get(&url, headers)
-        .await
-        .map_err(|e| JsNativeError::error().with_message(e))?;
-    Ok(JsString::from(text.as_str()).into())
+    let mut url = check(&url)?;
+    for _ in 0..=MAX_REDIRECTS {
+        let reply = host
+            .fetcher
+            .get(&url, headers.clone())
+            .await
+            .map_err(|e| JsNativeError::error().with_message(e))?;
+        match reply {
+            Reply::Text(text) => return Ok(JsString::from(text.as_str()).into()),
+            Reply::Redirect(next) => url = check(&next)?,
+        }
+    }
+    Err(JsNativeError::error()
+        .with_message(format!("重定向次数过多：{url}"))
+        .into())
 }
 
 ///

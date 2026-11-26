@@ -69,7 +69,7 @@ const text = await http.get(url, { Referer: "…", "User-Agent": "…" });
 ```
 
 - 返回响应文本，自己 `JSON.parse`；
-- 只能访问 `@hosts` 里的域名，只允许 http / https；
+- 只能访问 `@hosts` 里的域名，只允许 http / https；重定向最多跟随 5 次，每一跳的目标也必须在 `@hosts` 内，否则抛错；
 - 超时 15 秒；非 2xx 状态、网络错误都会抛出 `Error`，`message` 是中文原因（如「服务器返回 HTTP 404」），可以 `try/catch`；
 - 没给 `User-Agent` 时用应用默认 UA。
 

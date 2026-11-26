@@ -29,7 +29,7 @@
 |---|---|
 | `domain/` | `Category`、`VodSummary`、`VodDetail`、`PlayLine`、`Episode`、分页结果；直接导出给 TSX（camelCase，可选字段为 `?: T \| null`） |
 | `infrastructure/maccms/` | 接口地址规范化（去查询串与 `/at/格式/`，保留 `/from/线路/`）；按响应内容识别 JSON / XML（含海洋 CMS 的 xmlsea）；数字/字符串两种字段写法；一级/两级分类；播放串解析 |
-| `infrastructure/http.rs` | 基于 nsh `fetch`，统一 UA 与 15 秒超时 |
+| `infrastructure/http.rs` | 基于 nsh `fetch`，统一 UA 与 15 秒超时；`get_text` 自动跟随重定向（资源站），`get_once` 不跟随、把目标地址交给调用方（扩展） |
 | `application/catalog.rs` | 导出模块 `Catalog`：`normalizeApi`、`categories`（添加资源站时测试连接）、`search`、`detail`（播放源匹配；站点忽略 `ids` 返回一整页时只认 id 相同的一部，没有就当作没有，不拿别的片子充数） |
 
 播放串：线路间 `$$$`、集间 `#`、集内取**最后一个含 `://` 的段**为地址（兼容 `集名$地址$线路名` 与集名含 `$`）。`/share/`、`/play/`、`.html` 等网页播放页线路标为不可直接播放并排在后面。
@@ -44,7 +44,7 @@
 |---|---|
 | `domain/media.rs` | `Media`、`MediaDetail`、`Person`、`MediaList`、`MediaPage`：既导出给 TSX，也是扩展返回值的格式，带整理规则 |
 | `domain/extension.rs` | 扩展清单（`// ==NTVExtension==` 声明块）解析 |
-| `infrastructure/script/` | Boa 沙箱：每次调用新建 `Context`，只提供受域名白名单限制的 `http.get`（地址按 WHATWG URL 规范解析后再比对域名，请求也用同一个解析结果，避免 `https://evil.com\@允许的域名/` 这类写法绕过）；用自己的 `SimpleJobExecutor::run_jobs_async` 驱动 Promise（`Context::run_jobs` 会阻塞引擎线程） |
+| `infrastructure/script/` | Boa 沙箱：每次调用新建 `Context`，只提供受域名白名单限制的 `http.get`（地址按 WHATWG URL 规范解析后再比对域名，请求也用同一个解析结果，避免 `https://evil.com\@允许的域名/` 这类写法绕过；重定向不交给网络栈自动跟随，而是逐跳检查域名后再跟，最多 5 次）；用自己的 `SimpleJobExecutor::run_jobs_async` 驱动 Promise（`Context::run_jobs` 会阻塞引擎线程） |
 | `application/library.rs` | 导出模块 `Library`：`builtins`、`manifest`、`lists`、`list`、`detail`、`search`；扩展源码每次由 TSX 传入，无状态 |
 | `extensions/douban.js` | 内置豆瓣扩展（`m.douban.com` 移动端接口） |
 
