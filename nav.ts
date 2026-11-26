@@ -4,23 +4,26 @@ import type { MediaRef, MediaSnapshot } from "./store/snapshot";
 
 export type Route =
   | { name: "main" }
+  /** The playback source instances, adding one (`plugin` being the plugin providing source, with the plugin picked first when absent) and editing one (rename, delete). */
   | { name: "sources" }
-  | { name: "source-add" }
+  | { name: "source-add"; plugin?: string }
   | { name: "source-edit"; id: string }
   | { name: "history" }
   | { name: "favorites" }
   | { name: "gallery" }
-  | { name: "extensions" }
-  | { name: "extension"; id: string }
-  | { name: "extension-add" }
-  | { name: "media-list"; ext: string; listId: string; title: string }
+  | { name: "plugins" }
+  | { name: "plugin"; id: string }
+  | { name: "plugin-add" }
+  /** A ranking page: the media library plugin id, the ranking id and its name. */
+  | { name: "media-list"; catalog: string; listId: string; title: string }
   | ({ name: "media" } & MediaRef)
-  | { name: "match"; ext: string; id: string; title: string; year: string | null }
+  | { name: "match"; catalog: string; id: string; title: string; year: string | null }
+  /** Playback: the media snapshot (for the history), the matched playback source instance and film, every line, the starting line and episode index and the starting position (seconds, for resuming). */
   | {
       name: "player";
       media: MediaSnapshot;
-      api: string;
-      vodId: string;
+      instance: string;
+      itemId: string;
       lines: PlayLine[];
       line: number;
       episode: number;
@@ -29,6 +32,6 @@ export type Route =
 
 export const nav = createNavStack<Route>([{ name: "main" }]);
 
-export function openMedia(ext: string, m: Omit<MediaRef, "ext">) {
-  nav.push({ name: "media", ext, id: m.id, title: m.title, poster: m.poster ?? null, backdrop: m.backdrop ?? null });
+export function openMedia(catalog: string, m: Omit<MediaRef, "catalog">) {
+  nav.push({ name: "media", catalog, id: m.id, title: m.title, poster: m.poster ?? null, backdrop: m.backdrop ?? null });
 }

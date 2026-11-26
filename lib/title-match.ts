@@ -6,7 +6,7 @@ function normalizeTitle(title: string): string {
     .replace(/[\s·•:;,.!?'"“”‘’()\[\]【】《》<>\-—_～~、。，：；！？（）]/g, "");
 }
 
-export function sameTitle(candidate: { name: string; year?: string | null }, title: string, year?: string | null): boolean {
-  if (normalizeTitle(candidate.name) !== normalizeTitle(title)) return false;
+export function sameTitle(candidate: { title: string; year?: string | null }, title: string, year?: string | null): boolean {
+  if (normalizeTitle(candidate.title) !== normalizeTitle(title)) return false;
   return !year || !candidate.year || candidate.year === year;
 }

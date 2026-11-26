@@ -2,8 +2,8 @@
 import { type JSX, List, View } from "nsh";
 import { POSTER_COLUMNS } from "../lib/device";
 import { openMedia } from "../nav";
-import { refererFor } from "../store/library";
-import type { MediaSnapshot } from "../store/snapshot";
+import { refererFor } from "../store/plugins";
+import { type MediaSnapshot, mediaKeyOf } from "../store/snapshot";
 import { Button, IconButton } from "../ui";
 import { PosterTile } from "./MediaTiles";
 
@@ -26,7 +26,7 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
       scrollbar={false}
       each={props.items}
       numColumns={POSTER_COLUMNS}
-      keyExtractor={(e) => `${e.media.ext}|${e.media.id}`}
+      keyExtractor={(e) => mediaKeyOf(e.media)}
       estimatedItemSize={220}
       class="flex-1"
       contentClass="px-2.5 pt-2 pb-[env(safe-area-inset-bottom)]"
@@ -37,10 +37,10 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
         <View class="flex-1 p-1.5">
           <PosterTile
             media={item().media}
-            referer={refererFor(item().media.ext)}
+            referer={refererFor(item().media.catalog)}
             caption={props.caption?.(item())}
             progress={props.progress?.(item())}
-            onPress={() => openMedia(item().media.ext, item().media)}
+            onPress={() => openMedia(item().media.catalog, item().media)}
           />
           <If when={props.editing}>
             <View class="absolute top-0 right-0">

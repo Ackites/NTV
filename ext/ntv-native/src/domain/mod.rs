@@ -1,8 +1,8 @@
 
-mod extension;
 mod media;
-mod vod;
+mod plugin;
+mod source;
 
-pub use extension::{EnvSpec, ExtensionManifest, ManifestError};
-pub use media::{Media, MediaDetail, MediaList, MediaPage, Person};
-pub use vod::{Category, Episode, PlayLine, VodDetail, VodPage, VodSummary};
+pub use media::{ListLayout, Media, MediaDetail, MediaList, MediaPage, Person};
+pub use plugin::{Capability, ConfigField, FieldKind, ManifestError, PluginManifest};
+pub use source::{Episode, PlayLine, SourceDetail, SourceItem, SourcePage, is_media_url};

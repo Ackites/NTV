@@ -2,8 +2,8 @@
 
 use serde_json::Value;
 
-use super::{ParseError, Response, html, play};
-use crate::domain::{Category, VodDetail, VodSummary};
+use super::{ParseError, Response, play};
+use crate::domain::{SourceDetail, SourceItem};
 
 pub(super) fn parse(text: &str) -> Result<Response, ParseError> {
     let root: Value =
@@ -14,42 +14,24 @@ pub(super) fn parse(text: &str) -> Result<Response, ParseError> {
         let message = string(&root, "msg").unwrap_or_else(|| format!("code {code}"));
         return Err(ParseError::Api(message));
     }
-    let categories = array(&root, "class").filter_map(category).collect();
-    let items: Vec<VodDetail> = array(&root, "list").filter_map(vod).collect();
+    let items: Vec<SourceDetail> = array(&root, "list").filter_map(vod).collect();
     Ok(Response {
         page: number(&root, "page").unwrap_or(1),
         page_count: number(&root, "pagecount").unwrap_or(1),
         total: number(&root, "total").unwrap_or(items.len() as u32),
-        categories,
         items,
     })
 }
 
-fn category(v: &Value) -> Option<Category> {
-    Some(Category {
-        id: string(v, "type_id")?,
-        name: string(v, "type_name")?,
-        parent_id: string(v, "type_pid").filter(|pid| pid != "0"),
-    })
-}
-
-fn vod(v: &Value) -> Option<VodDetail> {
-    let summary = VodSummary {
-        id: string(v, "vod_id")?,
-        name: string(v, "vod_name")?,
-        pic: string(v, "vod_pic"),
-        remarks: string(v, "vod_remarks"),
-        year: string(v, "vod_year").filter(|year| year != "0"),
-        area: string(v, "vod_area"),
-        type_name: string(v, "type_name"),
-        category_id: string(v, "type_id"),
-        updated_at: string(v, "vod_time"),
-    };
-    Some(VodDetail {
-        summary,
-        actor: string(v, "vod_actor"),
-        director: string(v, "vod_director"),
-        content: string(v, "vod_content").and_then(|c| html::plain_text(&c)),
+fn vod(v: &Value) -> Option<SourceDetail> {
+    Some(SourceDetail {
+        item: SourceItem {
+            id: string(v, "vod_id")?,
+            title: string(v, "vod_name")?,
+            poster: string(v, "vod_pic"),
+            remarks: string(v, "vod_remarks"),
+            year: string(v, "vod_year").filter(|year| year != "0"),
+        },
         lines: play::lines(
             string(v, "vod_play_from").as_deref(),
             string(v, "vod_play_url").as_deref(),

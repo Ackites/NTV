@@ -1,3 +1,6 @@
+//! The application layer: the use cases the UI is built on. Every extension point calls plugins through the plugin runtime ([`runtime`]).
 
+pub mod builtins;
 pub mod catalog;
-pub mod library;
+pub mod runtime;
+pub mod source;

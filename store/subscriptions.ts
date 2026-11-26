@@ -1,10 +1,11 @@
-import { type ExtensionManifest, Library } from "ntv-native";
+import { type PluginManifest, Plugins } from "ntv-native";
 import { untracked } from "nsh";
-import { type Downloaded, downloadExtension, type UpdateKind, updateKind } from "../lib/extension-source";
+import { type Downloaded, downloadPlugin, type UpdateKind, updateKind } from "../lib/plugin-source";
 import { persisted } from "./persist";
 
 export interface Subscription {
   url: string;
+  /** The plugin's source. */
   source: string;
   addedAt: number;
   /** When the update was last checked. */
@@ -16,16 +17,16 @@ export interface Subscription {
 /** The minimum interval between automatic update checks. */
 const CHECK_INTERVAL = 24 * 60 * 60 * 1000;
 
-const state = persisted<Subscription[]>("ntv.subscriptions.v1", [], parseSubscriptions);
+const state = persisted<Subscription[]>("ntv.plugins.v1", [], parseSubscriptions);
 
 /** Manifests are cached by source, unchanged source meaning an unchanged manifest, so reading the list does not parse it again every time. */
-const manifests = new Map<string, ExtensionManifest>();
+const manifests = new Map<string, PluginManifest>();
 
 /** Reads the manifest of a source (everything stored has been validated). */
-export function manifestOf(source: string): ExtensionManifest {
+export function manifestOf(source: string): PluginManifest {
   let manifest = manifests.get(source);
   if (!manifest) {
-    manifest = Library.manifest(source);
+    manifest = Plugins.manifest(source);
     manifests.set(source, manifest);
   }
   return manifest;
@@ -59,7 +60,7 @@ export function removeSubscription(url: string) {
 }
 
 export async function checkUpdate(sub: Subscription): Promise<{ kind: UpdateKind; downloaded: Downloaded }> {
-  const downloaded = await downloadExtension(sub.url);
+  const downloaded = await downloadPlugin(sub.url);
   const kind = updateKind(manifestOf(sub.source), downloaded.manifest);
   if (kind === "auto") replaceSource(sub.url, downloaded.source);
   else markChecked(sub.url, kind === "confirm" ? downloaded.manifest.version : null);
@@ -72,7 +73,7 @@ export async function autoCheckUpdates() {
     try {
       await checkUpdate(sub);
     } catch (e) {
-      console.warn(`检查扩展更新失败：${sub.url}`, e);
+      console.warn(`检查插件更新失败：${sub.url}`, e);
     }
   }
 }

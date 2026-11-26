@@ -1,15 +1,15 @@
 import { expect, open, test } from "nsh/test";
 
 /** A media snapshot (the same as store/snapshot.ts). */
-const snap = (id: string, title: string) => ({ ext: "douban", id, title, poster: null, backdrop: null, year: "1994", rating: 9.7 });
+const snap = (id: string, title: string) => ({ catalog: "douban", id, title, poster: null, backdrop: null, year: "1994", rating: 9.7 });
 
 /** Presets one playback history entry (matching the key and shape of store/history.ts). */
 const HISTORY = {
-  "ntv.history.v2": JSON.stringify([
+  "ntv.history.v3": JSON.stringify([
     {
       media: snap("movie/1", "测试影片"),
-      api: "https://example.com/api.php/provide/vod/",
-      vodId: "1",
+      instance: "a",
+      itemId: "1",
       lineName: "m3u8",
       episodeIndex: 1,
       episodeName: "第02集",
@@ -40,9 +40,9 @@ test("播放历史：首页继续观看，我的页显示条数，历史页列�
 test("收藏：我的页显示条数，收藏页列出影视，编辑后取消，删光为空", async () => {
   const app = await open("./App.tsx", {
     storage: {
-      "ntv.favorites.v2": JSON.stringify([
+      "ntv.favorites.v3": JSON.stringify([
         { media: snap("movie/9", "收藏的影片"), addedAt: 1 },
-        { media: { ext: 1 }, broken: true },
+        { media: { catalog: 1 }, broken: true },
       ]),
     },
   });
@@ -57,7 +57,7 @@ test("收藏：我的页显示条数，收藏页列出影视，编辑后取消�
 });
 
 test("播放历史：损坏的数据被丢弃", async () => {
-  const app = await open("./App.tsx", { storage: { "ntv.history.v2": "{坏数据" } });
+  const app = await open("./App.tsx", { storage: { "ntv.history.v3": "{坏数据" } });
   await app.press("role:tab[我的]");
   await app.press("播放历史");
   await app.waitFor("还没有播放记录");
@@ -110,11 +110,12 @@ test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进�
   await app.waitFor("1994 · 美国 · 142分钟");
   await app.waitFor("剧情 / 犯罪");
   await app.waitFor("豆瓣 9.7");
-  await app.waitFor("播放需要先添加苹果 CMS 资源站");
-  await app.press("role:button[添加资源站]");
+  await app.waitFor("播放需要先添加播放源（如苹果 CMS 资源站）");
+  await app.press("role:button[添加播放源]");
   await app.waitFor("label:接口地址");
 });
 
+/** One film of an Apple CMS resource site (search and detail sharing one response). */
 function cmsBody(name: string, year: string, from = "线路A", url = "第01集$https://a.example/1.m3u8#第02集$https://a.example/2.m3u8") {
   return {
     code: 1,
@@ -130,10 +131,15 @@ function cmsBody(name: string, year: string, from = "线路A", url = "第01集$h
 const SITE_A = "https://a.example/api.php/provide/vod/";
 const SITE_B = "https://b.example/api.php/provide/vod/";
 
+/** Presets an Apple CMS playback source instance (matching the key and shape of store/instances.ts). */
+const cmsInstances = (...sites: [id: string, name: string, api: string][]) => ({
+  "ntv.instances.v1": JSON.stringify(sites.map(([id, name, api]) => ({ id, plugin: "maccms", name, config: { api } }))),
+});
+
 /** Site A only, returning `body`, with the Douban API faked as usual. */
 function cmsWith(name: string, year: string, from?: string, url?: string) {
   return {
-    storage: { "ntv.sources.v1": JSON.stringify({ sources: [{ id: "a", name: "甲站", api: SITE_A }] }) },
+    storage: cmsInstances(["a", "甲站", SITE_A]),
     network: { ...DOUBAN_NETWORK, [`${SITE_A}*`]: { body: cmsBody(name, year, from, url) } },
   };
 }
@@ -141,7 +147,7 @@ function cmsWith(name: string, year: string, from?: string, url?: string) {
 test("播放源：打开详情不查找，点播放才查找；片名与年份一致时自动选中并直接播放，之后记住", async () => {
   let requests = 0;
   const app = await open("./App.tsx", {
-    storage: { "ntv.sources.v1": JSON.stringify({ sources: [{ id: "a", name: "甲站", api: SITE_A }] }) },
+    storage: cmsInstances(["a", "甲站", SITE_A]),
     network: {
       ...DOUBAN_NETWORK,
       [`${SITE_A}*`]: () => {
@@ -178,14 +184,7 @@ test("播放源：没有同名影片时手动选择，选中后记住", async ()
 
 test("选择播放源：结果按站分组，失败的站单独标出", async () => {
   const app = await open("./App.tsx", {
-    storage: {
-      "ntv.sources.v1": JSON.stringify({
-        sources: [
-          { id: "a", name: "甲站", api: SITE_A },
-          { id: "b", name: "乙站", api: SITE_B },
-        ],
-      }),
-    },
+    storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]),
     network: {
       ...DOUBAN_NETWORK,
       [`${SITE_A}*`]: { body: cmsBody("别的片", "2020") },
@@ -199,7 +198,7 @@ test("选择播放源：结果按站分组，失败的站单独标出", async ()
   await app.waitFor("无同名（共 1 条）");
   await app.waitFor("乙站");
   await app.waitFor("失败");
-  await app.waitFor("搜索了 2 个资源站，1 个有结果");
+  await app.waitFor("搜索了 2 个播放源，1 个有结果");
 });
 
 test("播放页：切换线路时尽量停在同一集，集数不够时落到最后一集", async () => {
@@ -264,7 +263,7 @@ test("搜索：在豆瓣中搜索，点结果进详情", async () => {
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
 });
 
-test("资料来源：填写 TMDB 令牌、测试连接后设为首页来源", async () => {
+test("插件：填写 TMDB 令牌、测试连接后设为首页来源", async () => {
   const app = await open("./App.tsx", {
     network: {
       ...DOUBAN_NETWORK,
@@ -279,7 +278,7 @@ test("资料来源：填写 TMDB 令牌、测试连接后设为首页来源", as
     },
   });
   await app.press("role:tab[我的]");
-  await app.press("资料来源");
+  await app.press("插件");
   await app.waitFor("需要配置");
   await app.press("TMDB");
   expect(app.enabled("role:button[设为首页来源]")).toBe(false);
@@ -295,142 +294,231 @@ test("资料来源：填写 TMDB 令牌、测试连接后设为首页来源", as
   await app.waitFor("TMDB 的片");
 });
 
-test("资料来源：存储里损坏的配置项视为没填，首页仍用豆瓣", async () => {
+test("插件：存储里损坏的配置项视为没填，首页仍用豆瓣", async () => {
   const app = await open("./App.tsx", {
     storage: {
-      "ntv.extension-env.v1": JSON.stringify({ tmdb: { TMDB_TOKEN: 5 }, other: "坏" }),
-      "ntv.library.v1": JSON.stringify({ primary: "tmdb" }),
+      "ntv.plugin-settings.v1": JSON.stringify({ tmdb: { TMDB_TOKEN: 5 }, other: "坏" }),
+      "ntv.catalog.v1": JSON.stringify({ primary: "tmdb" }),
     },
     network: DOUBAN_NETWORK,
   });
   await app.waitFor("豆瓣电影 Top250");
   await app.press("role:tab[我的]");
-  await app.press("资料来源");
+  await app.press("插件");
   await app.waitFor("需要配置");
 });
 
-const EXT_URL = "https://ext.example/demo.js";
-function demoExtension(version: number, hosts = "api.demo.example", id = "demo") {
+const PLUGIN_URL = "https://ext.example/demo.js";
+function demoPlugin(version: number, hosts = "api.demo.example", id = "demo") {
   return [
-    "// ==NTVExtension==",
+    "// ==NTVPlugin==",
     `// @id ${id}`,
     "// @name 示例来源",
     `// @version ${version}`,
-    "// @description 测试用扩展",
+    "// @api 1",
+    "// @provides catalog",
+    "// @description 测试用插件",
     `// @hosts ${hosts}`,
-    "// ==/NTVExtension==",
-    'export function lists() { return [{ id: "hot", title: "示例热门", group: "热门" }]; }',
-    'export function list(id, page) { return { items: [{ id: "1", kind: "movie", title: "示例的片" }], hasMore: false }; }',
+    "// ==/NTVPlugin==",
+    'export function lists() { return [{ id: "hot", title: "示例热门", layout: "hero" }, { id: "cat", title: "示例分类", layout: "tiles", icon: "不认识" }]; }',
+    'export function list(id, page) { return { items: [{ id: id + "1", kind: "movie", title: "示例的片" + id }], hasMore: false }; }',
     "export function detail(id) { return null; }",
     "export function search(keyword, page) { return { items: [], hasMore: false }; }",
   ].join("\n");
 }
 
 /** Presets one subscription (matching the key and shape of store/subscriptions.ts). */
-const subscribed = (version: number, extra: Record<string, string> = {}) => ({
-  "ntv.subscriptions.v1": JSON.stringify([
-    { url: EXT_URL, source: demoExtension(version), addedAt: 1, checkedAt: 0, pendingVersion: null },
-  ]),
+const subscribed = (source: string, extra: Record<string, string> = {}, url = PLUGIN_URL) => ({
+  "ntv.plugins.v1": JSON.stringify([{ url, source, addedAt: 1, checkedAt: 0, pendingVersion: null }]),
   ...extra,
 });
 
-test("扩展订阅：按地址下载，确认版本与域名后添加，设为首页来源", async () => {
-  const app = await open("./App.tsx", { network: { ...DOUBAN_NETWORK, [EXT_URL]: { body: demoExtension(1) } } });
+test("插件订阅：按地址下载，确认版本与域名后添加，设为首页来源，首页按插件给的排布", async () => {
+  const app = await open("./App.tsx", { network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(1) } } });
   app.onDialog((d) => (d.title === "添加「示例来源」？" ? "添加" : null));
   await app.press("role:tab[我的]");
-  await app.press("资料来源");
-  await app.press("role:button[添加扩展]");
-  await app.type("label:扩展地址", EXT_URL);
+  await app.press("插件");
+  await app.press("role:button[添加插件]");
+  await app.type("label:插件地址", PLUGIN_URL);
   await app.press("role:button[下载并添加]");
   await app.waitFor("版本 1 · 订阅");
+  expect(app.dialogs()[0].message).toContain("提供：媒体库");
   expect(app.dialogs()[0].message).toContain("可访问：api.demo.example");
-  await app.waitFor(`text:${EXT_URL}`);
+  await app.waitFor(`text:${PLUGIN_URL}`);
   await app.press("role:button[设为首页来源]");
   await app.waitFor("首页正在使用这个来源");
   await app.back();
   await app.waitFor("已订阅");
   await app.back();
   await app.press("role:tab[首页]");
-  await app.waitFor("示例的片");
+  // The hero ranking is landscape cards and the tiles ranking category tiles (with the generic icon when the icon is not recognized)
+  await app.waitFor("示例的片hot");
+  await app.press("label:示例分类");
+  await app.waitFor("示例的片cat");
 });
 
-test("扩展订阅：取消确认不添加；重名、不是扩展、下载失败都给出原因", async () => {
+test("插件订阅：取消确认不添加；重名、不是插件、API 版本太新、下载失败都给出原因", async () => {
   const app = await open("./App.tsx", {
     network: {
       ...DOUBAN_NETWORK,
-      [EXT_URL]: { body: demoExtension(1) },
-      "https://ext.example/douban.js": { body: demoExtension(1, "x.example", "douban") },
-      "https://ext.example/page.html": { body: "<html>不是扩展</html>" },
+      [PLUGIN_URL]: { body: demoPlugin(1) },
+      "https://ext.example/douban.js": { body: demoPlugin(1, "x.example", "douban") },
+      "https://ext.example/page.html": { body: "<html>不是插件</html>" },
+      "https://ext.example/future.js": { body: demoPlugin(1).replace("// @api 1", "// @api 9") },
       "https://ext.example/gone.js": { status: 404, body: "" },
     },
   });
   // No answer is set, so the confirmation box is cancelled
   await app.press("role:tab[我的]");
-  await app.press("资料来源");
-  await app.press("role:button[添加扩展]");
+  await app.press("插件");
+  await app.press("role:button[添加插件]");
   const tryAdd = async (url: string) => {
-    await app.clear("label:扩展地址");
-    await app.type("label:扩展地址", url);
+    await app.clear("label:插件地址");
+    await app.type("label:插件地址", url);
     await app.press("role:button[下载并添加]");
   };
-  await tryAdd(EXT_URL);
+  await tryAdd(PLUGIN_URL);
   await app.waitUntil(() => app.dialogs().length === 1);
-  await app.waitFor("label:扩展地址");
+  await app.waitFor("label:插件地址");
   await tryAdd("https://ext.example/douban.js");
-  await app.waitFor("扩展 id「douban」与内置扩展重名");
+  await app.waitFor("插件 id「douban」与内置插件重名");
   await tryAdd("https://ext.example/page.html");
-  await app.waitFor("不是有效的 NTV 扩展：扩展清单无效：缺少 // ==NTVExtension== 声明块");
+  await app.waitFor("不是有效的 NTV 插件：插件清单无效：缺少 // ==NTVPlugin== 声明块");
+  await tryAdd("https://ext.example/future.js");
+  await app.waitFor("不是有效的 NTV 插件：插件清单无效：插件需要 API 版本 9，应用只支持到 1，请更新应用");
   await tryAdd("https://ext.example/gone.js");
   await app.waitFor("下载失败：服务器返回 HTTP 404");
   await app.back();
   expect(app.count("已订阅")).toBe(0);
 });
 
-test("扩展订阅：启动时自动更新没有新增域名的新版本", async () => {
+test("插件订阅：启动时自动更新没有新增域名的新版本", async () => {
   const app = await open("./App.tsx", {
-    storage: subscribed(1),
-    network: { ...DOUBAN_NETWORK, [EXT_URL]: { body: demoExtension(2) } },
+    storage: subscribed(demoPlugin(1)),
+    network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(2) } },
   });
   await app.press("role:tab[我的]");
-  await app.press("资料来源");
+  await app.press("插件");
   await app.press("示例来源");
   await app.waitFor("版本 2 · 订阅");
 });
 
-test("扩展订阅：新增域名的新版本要确认后才更新", async () => {
+test("插件订阅：新增域名的新版本要确认后才更新", async () => {
   const app = await open("./App.tsx", {
-    storage: subscribed(1),
-    network: { ...DOUBAN_NETWORK, [EXT_URL]: { body: demoExtension(3, "api.demo.example cdn.other.example") } },
+    storage: subscribed(demoPlugin(1)),
+    network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(3, "api.demo.example cdn.other.example") } },
   });
   await app.press("role:tab[我的]");
-  await app.press("资料来源");
+  await app.press("插件");
   await app.waitFor("有更新");
   await app.press("示例来源");
   await app.waitFor("版本 1 · 订阅");
   await app.waitFor("有新版本 3：需要访问新的域名，确认后才会更新");
   app.onDialog((d) => (d.title === "更新「示例来源」到版本 3？" ? "更新" : null));
-  await app.press("role:button[更新扩展]");
+  await app.press("role:button[更新插件]");
   await app.waitFor("已更新到版本 3");
   await app.waitFor("版本 3 · 订阅");
   expect(app.dialogs()[0].message).toContain("新版本需要访问新的域名：cdn.other.example");
 });
 
-test("扩展订阅：删除正在使用的扩展，首页退回豆瓣", async () => {
+test("插件订阅：删除正在使用的插件，首页退回豆瓣", async () => {
   const app = await open("./App.tsx", {
-    storage: subscribed(1, { "ntv.library.v1": JSON.stringify({ primary: "demo" }) }),
-    network: { ...DOUBAN_NETWORK, [EXT_URL]: { body: demoExtension(1) } },
+    storage: subscribed(demoPlugin(1), { "ntv.catalog.v1": JSON.stringify({ primary: "demo" }) }),
+    network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(1) } },
   });
-  await app.waitFor("示例的片");
+  await app.waitFor("示例的片hot");
   app.onDialog((d) => (d.title === "删除「示例来源」？" ? "删除" : null));
   await app.press("role:tab[我的]");
-  await app.press("资料来源");
+  await app.press("插件");
   await app.press("示例来源");
-  await app.press("role:button[删除扩展]");
+  await app.press("role:button[删除插件]");
   await app.waitFor("内置");
   expect(app.count("已订阅")).toBe(0);
   await app.back();
   await app.press("role:tab[首页]");
   await app.waitFor("豆瓣电影 Top250");
+});
+
+/** A third-party playback source plugin whose instance setting `site` is the site's address (any host) and which returns a film of the same title with one line of two episodes. */
+const DRIVE_URL = "https://ext.example/drive.js";
+const DRIVE_PLUGIN = [
+  "// ==NTVPlugin==",
+  "// @id drive",
+  "// @name 示例网盘",
+  "// @version 1",
+  "// @api 1",
+  "// @provides source",
+  "// @description 测试用播放源插件",
+  "// @hosts *",
+  "// @setting TOKEN secret 访问令牌",
+  "// @field site url 站点地址",
+  "// ==/NTVPlugin==",
+  'export function validate() { if (config.TOKEN !== "t") throw new Error("令牌不对"); return { site: config.site.replace(/[/]+$/, "") }; }',
+  'export function search(keyword) { return { items: [{ id: "f1", title: keyword, year: "1994", remarks: "网盘" }], hasMore: false }; }',
+  'export function detail(id) { return { id, title: "肖申克的救赎", lines: [{ name: "原画", episodes: [{ name: "上", url: config.site + "/a.mp4" }, { name: "下", url: config.site + "/b.mkv" }] }] }; }',
+].join("\n");
+
+test("播放源插件：订阅后先填插件配置，再按插件声明的字段添加播放源，点播放用它匹配", async () => {
+  const app = await open("./App.tsx", {
+    storage: subscribed(DRIVE_PLUGIN, {}, DRIVE_URL),
+    network: DOUBAN_NETWORK,
+  });
+  await app.press("role:tab[我的]");
+  await app.press("播放源");
+  await app.press("role:button[添加播放源] >> nth=0");
+  // With two playback source plugins the plugin is picked first
+  await app.waitFor("苹果 CMS");
+  await app.press("示例网盘");
+  await app.waitFor("先配置「示例网盘」");
+  await app.press("role:button[去配置]");
+  await app.type("label:访问令牌", "t");
+  await app.press("role:button[保存]");
+  await app.waitFor("已保存");
+  await app.back();
+  await app.type("label:站点地址", "https://pan.example/share/");
+  await app.type("label:名称", "我的网盘");
+  await app.press("role:button[测试并保存]");
+  await app.waitFor("示例网盘 · https://pan.example/share");
+  await app.back();
+  await app.press("role:tab[首页]");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("原画 · 上");
+});
+
+test("播放源插件：删除插件时一并删除用它添加的播放源", async () => {
+  const app = await open("./App.tsx", {
+    storage: subscribed(DRIVE_PLUGIN, {
+      "ntv.plugin-settings.v1": JSON.stringify({ drive: { TOKEN: "t" } }),
+      "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "drive", name: "我的网盘", config: { site: "https://pan.example" } }]),
+    }, DRIVE_URL),
+    network: DOUBAN_NETWORK,
+  });
+  await app.press("role:tab[我的]");
+  await app.waitFor("已添加 1 个");
+  await app.press("插件");
+  await app.press("示例网盘");
+  await app.waitFor("已添加 1 个播放源，在“我的 → 播放源”中管理");
+  app.onDialog((d) => (d.title === "删除「示例网盘」？" ? "删除" : null));
+  await app.press("role:button[删除插件]");
+  await app.back();
+  await app.waitFor("已添加 0 个");
+});
+
+test("播放源：插件配置项没填全的播放源不可用，查找时跳过", async () => {
+  const app = await open("./App.tsx", {
+    storage: subscribed(DRIVE_PLUGIN, {
+      "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "drive", name: "我的网盘", config: { site: "https://pan.example" } }]),
+    }, DRIVE_URL),
+    network: DOUBAN_NETWORK,
+  });
+  await app.press("role:tab[我的]");
+  await app.press("播放源");
+  await app.waitFor("不可用");
+  await app.back();
+  await app.press("role:tab[首页]");
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("播放需要先添加播放源（如苹果 CMS 资源站）");
 });
 
 test("媒体库：分类方块进入榜单页", async () => {
@@ -439,28 +527,34 @@ test("媒体库：分类方块进入榜单页", async () => {
   await app.waitFor("片-tv_domestic");
 });
 
-test("资源站管理：从我的进入添加，表单未填地址不能提交", async () => {
-  const app = await open("./App.tsx");
+test("播放源管理：从我的进入添加苹果 CMS 资源站，表单未填地址与名称不能提交，已添加过的不重复添加", async () => {
+  const app = await open("./App.tsx", {
+    storage: cmsInstances(["a", "甲站", SITE_A]),
+    network: { [`${SITE_A}*`]: { body: { code: 1, list: [] } } },
+  });
   await app.press("role:tab[我的]");
-  await app.press("资源站管理");
-  await app.waitFor("资源站列表为空");
-  await app.press("role:button[添加资源站] >> nth=0");
+  await app.press("播放源");
+  await app.waitFor("甲站");
+  await app.press("role:button[添加播放源]");
   await app.waitFor("label:接口地址");
   expect(app.enabled("role:button[测试并保存]")).toBe(false);
-  await app.type("label:接口地址", "https://example.com/api.php/provide/vod/");
+  // Written differently, the same address once normalized
+  await app.type("label:接口地址", "https://a.example/api.php/provide/vod/at/xml?ac=list");
   // The name is required, since the detail page's source shows it
   expect(app.enabled("role:button[测试并保存]")).toBe(false);
   await app.type("label:名称", "示例站");
   expect(app.enabled("role:button[测试并保存]")).toBe(true);
+  await app.press("role:button[测试并保存]");
+  await app.waitFor("这个播放源已经添加过了");
 });
 
-test("资源站管理：点按资源站改名，也可在编辑页删除", async () => {
-  const app = await open("./App.tsx", {
-    storage: { "ntv.sources.v1": JSON.stringify({ sources: [{ id: "a", name: "a.example", api: SITE_A }] }) },
-  });
+test("播放源管理：点按播放源改名，也可在编辑页删除", async () => {
+  const app = await open("./App.tsx", { storage: cmsInstances(["a", "a.example", SITE_A]) });
   await app.press("role:tab[我的]");
-  await app.press("资源站管理");
+  await app.press("播放源");
+  await app.waitFor(`苹果 CMS · ${SITE_A}`);
   await app.press("a.example");
+  await app.waitFor("label:接口地址");
   await app.clear("label:名称");
   expect(app.enabled("role:button[保存]")).toBe(false);
   await app.type("label:名称", "甲站");
@@ -469,8 +563,8 @@ test("资源站管理：点按资源站改名，也可在编辑页删除", async
   expect(app.count("a.example")).toBe(0);
   app.onDialog((d) => (d.title === "删除“甲站”？" ? "删除" : null));
   await app.press("甲站");
-  await app.press("role:button[删除资源站]");
-  await app.waitFor("资源站列表为空");
+  await app.press("role:button[删除播放源]");
+  await app.waitFor("还没有播放源");
 });
 
 test("导航：手机上是只有图标的底栏，平板上是写名称的侧边栏", async () => {
@@ -480,17 +574,16 @@ test("导航：手机上是只有图标的底栏，平板上是写名称的侧�
   const tablet = await open("./App.tsx", { width: 1280, height: 800, modules: { nsh: { "platform.idiom": "pad" } } });
   await tablet.waitFor("text:我的");
   await tablet.press("role:tab[我的]");
-  await tablet.waitFor("资源站管理");
+  await tablet.waitFor("首页来源：豆瓣");
 });
 
-test("切到我的 Tab 进入资源站管理并返回", async () => {
+test("切到我的 Tab 进入播放源并返回", async () => {
   const app = await open("./App.tsx");
   await app.press("role:tab[我的]");
-  await app.waitFor("资源站管理");
-  await app.press("资源站管理");
-  await app.waitFor("资源站列表为空");
+  await app.press("播放源");
+  await app.waitFor("还没有播放源");
   await app.back();
-  await app.waitFor("资源站列表为空", { state: "gone" });
+  await app.waitFor("还没有播放源", { state: "gone" });
 });
 
 test("组件展示页可从我的 Tab 打开", async () => {

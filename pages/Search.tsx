@@ -1,18 +1,19 @@
 import { cleanup, signal, untracked, View } from "nsh";
 import { MediaGrid } from "../components/MediaGrid";
 import { pagedList } from "../lib/paged";
-import { fetchSearch, imageReferer, primaryExtension } from "../store/library";
+import { fetchSearch, primaryCatalog } from "../store/catalog";
+import { imageReferer } from "../store/plugins";
 import { Empty, TabBarSpacer, TextField } from "../ui";
 
 const AUTO_SEARCH_DELAY = 500;
 
 export function Search() {
-  const ext = primaryExtension();
+  const plugin = primaryCatalog();
   const draft = signal("");
   const keyword = signal<string | null>(null);
   const feed = pagedList(
     () => keyword(),
-    (kw, page) => fetchSearch(ext, kw, page),
+    (kw, page) => fetchSearch(plugin, kw, page),
     (m) => m.id,
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -51,11 +52,11 @@ export function Search() {
       </View>
       <If
         when={keyword()}
-        else={<Empty icon="search" title="搜索影视" description={`在${ext.manifest.name}中按片名查找`} class="flex-1" />}
+        else={<Empty icon="search" title="搜索影视" description={`在${plugin.manifest.name}中按片名查找`} class="flex-1" />}
       >
         <MediaGrid
-          ext={ext.manifest.id}
-          referer={imageReferer(ext)}
+          catalog={plugin.manifest.id}
+          referer={imageReferer(plugin)}
           feed={feed}
           emptyTitle="没有找到相关影视"
           footer={<TabBarSpacer />}

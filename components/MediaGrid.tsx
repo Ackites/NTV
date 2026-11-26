@@ -8,7 +8,8 @@ import { Button, Empty, Spinner } from "../ui";
 import { PosterTile } from "./MediaTiles";
 
 export function MediaGrid(props: {
-  ext: string;
+  /** The id of the media library plugin the item belongs to. */
+  catalog: string;
   referer: string | null;
   feed: PagedList<Media>;
   /** The title shown when loading finished with nothing at all. */
@@ -54,7 +55,7 @@ export function MediaGrid(props: {
     >
       {(media) => (
         <View class="flex-1 p-1.5">
-          <PosterTile media={media()} referer={props.referer} onPress={() => openMedia(props.ext, media())} />
+          <PosterTile media={media()} referer={props.referer} onPress={() => openMedia(props.catalog, media())} />
         </View>
       )}
     </List>

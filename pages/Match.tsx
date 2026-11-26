@@ -1,25 +1,26 @@
 import { effect, Scroll, signal, Text, untracked, View } from "nsh";
-import type { VodSummary } from "ntv-native";
+import type { SourceItem } from "ntv-native";
 import { SourceSection } from "../components/SourceResults";
 import { sourceSearch } from "../lib/source-search";
 import { sameTitle } from "../lib/title-match";
 import { nav } from "../nav";
 import { bindingOf, setBinding } from "../store/bindings";
-import { allSources, type Source, sourcesLoaded } from "../store/sources";
+import { type ActiveInstance, activeInstances, instancesLoaded } from "../store/instances";
 import { Button, Chip, Empty, Page } from "../ui";
 
-export function Match(props: { ext: string; id: string; title: string; year: string | null }) {
-  const key = { ext: props.ext, id: props.id };
+export function Match(props: { catalog: string; id: string; title: string; year: string | null }) {
+  const key = { catalog: props.catalog, id: props.id };
   const search = sourceSearch();
   const showAll = signal(false);
+  // The source list is read asynchronously at start-up, searching once it arrives
   let started = false;
   effect(() => {
-    if (started || !sourcesLoaded()) return;
+    if (started || !instancesLoaded()) return;
     started = true;
-    untracked(() => search.run(props.title, allSources()));
+    untracked(() => search.run(props.title, activeInstances()));
   });
-  const choose = (source: Source, vod: VodSummary) => {
-    setBinding(key, { api: source.api, vodId: vod.id, name: vod.name });
+  const choose = (source: ActiveInstance, item: SourceItem) => {
+    setBinding(key, { instance: source.instance.id, itemId: item.id, title: item.title });
     nav.pop();
   };
   const current = () => bindingOf(key);
@@ -27,10 +28,10 @@ export function Match(props: { ext: string; id: string; title: string; year: str
   return (
     <Page title="选择播放源" onBack={() => nav.pop()}>
       <If
-        when={allSources().length > 0}
+        when={activeInstances().length > 0}
         else={
-          <Empty icon="server" title="还没有添加资源站" description="播放需要苹果 CMS 资源站" class="flex-1">
-            <Button label="添加资源站" icon="plus" onPress={() => nav.push({ name: "source-add" })} />
+          <Empty icon="server" title="还没有可用的播放源" description="添加苹果 CMS 资源站等播放源后即可播放" class="flex-1">
+            <Button label="添加播放源" icon="plus" onPress={() => nav.push({ name: "source-add" })} />
           </Empty>
         }
       >
@@ -46,14 +47,14 @@ export function Match(props: { ext: string; id: string; title: string; year: str
                 <Chip label="全部结果" selected={showAll()} onPress={() => showAll.set(true)} />
               </View>
             </View>
-            <Each of={search.searched()} key={(s) => s.id}>
+            <Each of={search.searched()} key={(s) => s.instance.id}>
               {(source) => (
                 <SourceSection
                   source={source()}
-                  result={search.results()[source().id]}
-                  selectedId={current()?.api === source().api ? current()?.vodId : undefined}
-                  filter={showAll() ? undefined : (vod) => sameTitle(vod, props.title, props.year)}
-                  onOpen={(vod) => choose(source(), vod)}
+                  result={search.results()[source().instance.id]}
+                  selectedId={current()?.instance === source().instance.id ? current()?.itemId : undefined}
+                  filter={showAll() ? undefined : (item) => sameTitle(item, props.title, props.year)}
+                  onOpen={(item) => choose(source(), item)}
                 />
               )}
             </Each>

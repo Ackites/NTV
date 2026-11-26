@@ -1,13 +1,17 @@
+// The playback history: one entry per media (media library plugin + entry) recording the playback source film used, the line, the episode and the position seen, most recent first and persisted on the device.
 // A different source keeps the same entry: resuming finds the line by name and the episode by name or index on the new source.
 import type { PlayLine } from "ntv-native";
+import { firstPlayableLine, lineCanPlay } from "../lib/playability";
 import { formatDuration } from "../lib/time";
 import { persisted } from "./persist";
 import { isSnapshot, type MediaKey, type MediaSnapshot, sameMedia } from "./snapshot";
 
 export interface HistoryEntry {
   media: MediaSnapshot;
-  api: string;
-  vodId: string;
+  /** The playback source instance and film id used. */
+  instance: string;
+  itemId: string;
+  /** The line name, since the order a source gives its lines in may change and the line is found by name. */
   lineName: string;
   episodeIndex: number;
   episodeName: string;
@@ -23,7 +27,7 @@ const MAX_ENTRIES = 200;
 /** Less than this many seconds left counts as watched. */
 const FINISH_MARGIN = 15;
 
-const state = persisted<HistoryEntry[]>("ntv.history.v2", [], parseEntries);
+const state = persisted<HistoryEntry[]>("ntv.history.v3", [], parseEntries);
 
 /** The whole history, most recent first. */
 export const allHistory = () => state.get();
@@ -68,8 +72,8 @@ export interface ResumeTarget {
  * A finished episode resumes at the start of the next one and the last episode replays from its start. Null without a playable line.
  */
 export function resumeTarget(lines: readonly PlayLine[], entry: HistoryEntry): ResumeTarget | null {
-  let line = lines.findIndex((l) => l.playable && l.name === entry.lineName);
-  if (line < 0) line = lines.findIndex((l) => l.playable);
+  let line = lines.findIndex((l) => lineCanPlay(l) && l.name === entry.lineName);
+  if (line < 0) line = firstPlayableLine(lines);
   if (line < 0) return null;
   const episodes = lines[line].episodes;
   if (episodes.length === 0) return null;
@@ -84,8 +88,8 @@ function isEntry(value: unknown): value is HistoryEntry {
   const v = value as Record<string, unknown>;
   return (
     isSnapshot(v.media) &&
-    typeof v.api === "string" &&
-    typeof v.vodId === "string" &&
+    typeof v.instance === "string" &&
+    typeof v.itemId === "string" &&
     typeof v.lineName === "string" &&
     typeof v.episodeIndex === "number" &&
     typeof v.episodeName === "string" &&

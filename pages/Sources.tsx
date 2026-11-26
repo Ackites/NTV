@@ -1,45 +1,38 @@
 import { Scroll, View } from "nsh";
 import { nav } from "../nav";
-import { allSources } from "../store/sources";
-import { Button, Empty, IconButton, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
+import { activate, allInstances, type Instance } from "../store/instances";
+import { pluginById } from "../store/plugins";
+import { Badge, Button, Empty, IconButton, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
 
 export function Sources() {
   const add = () => nav.push({ name: "source-add" });
 
   return (
-    <Page
-      title="资源站"
-      onBack={() => nav.pop()}
-      actions={<IconButton icon="plus" variant="glass" label="添加资源站" onPress={add} />}
-    >
+    <Page title="播放源" onBack={() => nav.pop()} actions={<IconButton icon="plus" variant="glass" label="添加播放源" onPress={add} />}>
       <View class="flex-1">
         <If
-          when={allSources().length > 0}
+          when={allInstances().length > 0}
           else={
-            <Empty
-              icon="server"
-              title="资源站列表为空"
-              description="添加苹果 CMS V10 采集接口，例如 https://…/api.php/provide/vod/"
-              class="flex-1"
-            >
-              <Button label="添加资源站" icon="plus" onPress={add} />
+            <Empty icon="server" title="还没有播放源" description="添加苹果 CMS 资源站等播放源后即可播放" class="flex-1">
+              <Button label="添加播放源" icon="plus" onPress={add} />
             </Empty>
           }
         >
           <Scroll class="flex-1" scrollbar={false}>
             <View class="p-4 pb-[env(safe-area-inset-bottom)]">
-              <ListSection title="已添加" footer="点“播放”时按这里的顺序在各资源站查找同名影片。">
-                <Each of={allSources()} key={(s) => s.id}>
-                  {(source, index) => (
+              <ListSection title="已添加" footer="点“播放”时按这里的顺序在各播放源查找同名影片。">
+                <Each of={allInstances()} key={(i) => i.id}>
+                  {(instance, index) => (
                     <View>
                       <If when={index() > 0}>
                         <Separator inset />
                       </If>
                       <ListItem
-                        title={source().name}
-                        subtitle={source().api}
-                        leading={<IconTile icon="server" color="green" />}
-                        onPress={() => nav.push({ name: "source-edit", id: source().id })}
+                        title={instance().name}
+                        subtitle={describe(instance())}
+                        leading={<IconTile icon="server" color={activate(instance()) ? "green" : "gray"} />}
+                        trailing={<If when={!activate(instance())}><Badge label="不可用" variant="warning" /></If>}
+                        onPress={() => nav.push({ name: "source-edit", id: instance().id })}
                       />
                     </View>
                   )}
@@ -51,4 +44,12 @@ export function Sources() {
       </View>
     </Page>
   );
+}
+
+function describe(instance: Instance): string {
+  const plugin = pluginById(instance.plugin);
+  if (!plugin) return `插件已删除（${instance.plugin}）`;
+  const shown = plugin.manifest.fields.find((f) => f.kind !== "secret");
+  const value = shown ? instance.config[shown.name] : undefined;
+  return value ? `${plugin.manifest.name} · ${value}` : plugin.manifest.name;
 }

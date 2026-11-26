@@ -9,7 +9,7 @@ export interface Favorite {
 /** The most entries kept. */
 const MAX_ENTRIES = 500;
 
-const state = persisted<Favorite[]>("ntv.favorites.v2", [], parseEntries);
+const state = persisted<Favorite[]>("ntv.favorites.v3", [], parseEntries);
 
 /** Every favorite, newest first. */
 export const allFavorites = () => state.get();

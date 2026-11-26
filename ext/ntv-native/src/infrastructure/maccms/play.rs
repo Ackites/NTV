@@ -1,11 +1,9 @@
 //!
 //! JSON: `vod_play_from = "线路A$$$线路B"`, `vod_play_url = "第1集$地址#第2集$地址$$$第1集$地址…"`,
 
-use crate::domain::{Episode, PlayLine};
+use crate::domain::{Episode, PlayLine, is_media_url};
 
 const LINE_SEPARATOR: &str = "$$$";
-
-const MEDIA_EXTENSIONS: &[&str] = &[".m3u8", ".mp4", ".flv", ".mkv", ".webm", ".mov", ".m4v"];
 
 pub(super) fn lines(from: Option<&str>, urls: Option<&str>) -> Vec<PlayLine> {
     let Some(urls) = urls else {
@@ -87,35 +85,9 @@ pub(super) fn sorted(mut lines: Vec<PlayLine>) -> Vec<PlayLine> {
     lines
 }
 
-pub(super) fn is_media_url(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-        return false;
-    }
-    let path = lower.split(['?', '#']).next().unwrap_or_default();
-    MEDIA_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn 识别媒体地址() {
-        assert!(is_media_url(
-            "https://v.lzcdn31.com/20261006/12413_83b015d8/index.m3u8"
-        ));
-        assert!(is_media_url("HTTP://a.com/x.MP4?sign=1&t=2"));
-        assert!(!is_media_url(
-            "https://v.lzcdn31.com/share/9d0c28b6d738ff820e4fa6cb7e659344"
-        ));
-        assert!(!is_media_url("https://hn.bfvvs.com/play/b68YMXVe"));
-        assert!(!is_media_url(
-            "https://v.lzv40.com/20261103/P3YpNFhP/index.html"
-        ));
-        assert!(!is_media_url("ftp://a.com/x.mp4"));
-        assert!(!is_media_url("/x.m3u8"));
-    }
 
     #[test]
     fn 解析并排序线路() {

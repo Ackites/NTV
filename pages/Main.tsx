@@ -1,5 +1,5 @@
 import { createMotion, effect, signal, untracked, View } from "nsh";
-import { libraryReady, primaryKey } from "../store/library";
+import { catalogReady, primaryKey } from "../store/catalog";
 import { autoCheckUpdates } from "../store/subscriptions";
 import { Page, type TabItem, TabLayout, TabPane } from "../ui";
 import { Home } from "./Home";
@@ -18,7 +18,7 @@ export function Main() {
   const tab = signal<TabId>("home");
   const title = () => TABS.find((t) => t.id === tab())?.label ?? "";
   /** The key rebuilding the home page and search by source; empty until the settings are read (nothing loads). */
-  const keys = () => (libraryReady() ? [primaryKey()] : []);
+  const keys = () => (catalogReady() ? [primaryKey()] : []);
   const intro = createMotion({ initial: { opacity: 0, scale: 0.98 } });
   let revealed = false;
   const reveal = () => {
@@ -28,7 +28,7 @@ export function Main() {
   };
   let started = false;
   effect(() => {
-    if (started || !libraryReady()) return;
+    if (started || !catalogReady()) return;
     started = true;
     setTimeout(reveal, 1500);
     untracked(() => void autoCheckUpdates());

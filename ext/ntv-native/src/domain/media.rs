@@ -1,4 +1,6 @@
 //!
+//! These types are both the data exported to TSX (`JsObject`, fields in camelCase) and the format of //! plugin return values
+//! (`Deserialize`, camelCase as well). What a plugin returns is normalized by [`Media::normalize`] and //! the like: trimming,
 //! treating an empty string as absent and clamping the rating to (0, 10].
 
 use nsh_core::prelude::*;
@@ -8,6 +10,7 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Media {
+    /// An id unique within the plugin, handed back unchanged to the plugin's `detail`.
     #[serde(deserialize_with = "lenient::string")]
     pub id: String,
     pub kind: String,
@@ -87,6 +90,7 @@ pub struct Person {
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaDetail {
+    /// The entry itself (a plugin returns it on the same level as the fields below).
     #[serde(flatten)]
     pub media: Media,
     /// The genres, such as "剧情" and "犯罪".
@@ -113,6 +117,7 @@ pub struct MediaDetail {
 }
 
 impl MediaDetail {
+    /// Normalizes a detail a plugin returned; `None` when the entry itself is invalid.
     pub fn normalize(mut self) -> Option<Self> {
         self.media = self.media.normalize()?;
         let texts = |v: Vec<String>| {
@@ -143,21 +148,31 @@ impl MediaDetail {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum ListLayout {
+    Hero,
+    Tiles,
+    #[default]
+    Posters,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaList {
     #[serde(deserialize_with = "lenient::string")]
     pub id: String,
     pub title: String,
+    #[serde(default, deserialize_with = "lenient::layout")]
+    pub layout: ListLayout,
     #[serde(default)]
-    pub group: Option<String>,
+    pub icon: Option<String>,
 }
 
 impl MediaList {
     pub fn normalize(mut self) -> Option<Self> {
         self.id = self.id.trim().to_owned();
         self.title = self.title.trim().to_owned();
-        self.group = clean(self.group.take());
+        self.icon = clean(self.icon.take());
         (!self.id.is_empty() && !self.title.is_empty()).then_some(self)
     }
 }
@@ -176,9 +191,20 @@ fn clean(value: Option<String>) -> Option<String> {
     value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
-mod lenient {
+/// A lenient field: a string or a number is accepted (plugins often write ids and years as numbers).
+pub(crate) mod lenient {
     use serde::{Deserialize, Deserializer, de::Error};
     use serde_json::Value;
+
+    use super::ListLayout;
+
+    pub fn layout<'de, D: Deserializer<'de>>(d: D) -> Result<ListLayout, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::String(s) if s.trim() == "hero" => ListLayout::Hero,
+            Value::String(s) if s.trim() == "tiles" => ListLayout::Tiles,
+            _ => ListLayout::Posters,
+        })
+    }
 
     pub fn string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
         match Value::deserialize(d)? {

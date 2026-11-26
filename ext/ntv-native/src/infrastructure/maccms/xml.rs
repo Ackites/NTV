@@ -2,8 +2,8 @@
 
 use roxmltree::{Document, Node};
 
-use super::{ParseError, Response, head, html, play};
-use crate::domain::{Category, VodDetail, VodSummary};
+use super::{ParseError, Response, head, play};
+use crate::domain::{SourceDetail, SourceItem};
 
 pub(super) fn parse(text: &str) -> Result<Response, ParseError> {
     let doc = Document::parse(text).map_err(|e| ParseError::Malformed(e.to_string()))?;
@@ -13,19 +13,11 @@ pub(super) fn parse(text: &str) -> Result<Response, ParseError> {
         return Err(ParseError::Unrecognized(head(text)));
     }
     let list = child(root, "list");
-    let items: Vec<VodDetail> = list
+    let items: Vec<SourceDetail> = list
         .into_iter()
         .flat_map(|list| list.children())
         .filter(|n| n.has_tag_name("video"))
         .filter_map(video)
-        .collect();
-    let categories = root
-        .descendants()
-        .find(|n| n.has_tag_name("class"))
-        .into_iter()
-        .flat_map(|class| class.children())
-        .filter(|n| n.has_tag_name("ty"))
-        .filter_map(category)
         .collect();
     let attr = |name: &str| {
         list.and_then(|l| l.attribute(name))
@@ -35,32 +27,17 @@ pub(super) fn parse(text: &str) -> Result<Response, ParseError> {
         page: attr("page").unwrap_or(1),
         page_count: attr("pagecount").unwrap_or(1),
         total: attr("recordcount").unwrap_or(items.len() as u32),
-        categories,
         items,
     })
 }
 
-fn category(ty: Node<'_, '_>) -> Option<Category> {
-    let id = ty.attribute("id")?.trim();
-    let name = ty.text()?.trim();
-    (!id.is_empty() && !name.is_empty()).then(|| Category {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        parent_id: None,
-    })
-}
-
-fn video(node: Node<'_, '_>) -> Option<VodDetail> {
-    let summary = VodSummary {
+fn video(node: Node<'_, '_>) -> Option<SourceDetail> {
+    let item = SourceItem {
         id: text(node, "id")?,
-        name: text(node, "name")?,
-        pic: text(node, "pic"),
+        title: text(node, "name")?,
+        poster: text(node, "pic"),
         remarks: text(node, "note"),
         year: text(node, "year").filter(|year| year != "0"),
-        area: text(node, "area"),
-        type_name: text(node, "type"),
-        category_id: text(node, "tid"),
-        updated_at: text(node, "last"),
     };
     let lines = child(node, "dl")
         .into_iter()
@@ -75,11 +52,8 @@ fn video(node: Node<'_, '_>) -> Option<VodDetail> {
             )
         })
         .collect();
-    Some(VodDetail {
-        summary,
-        actor: text(node, "actor"),
-        director: text(node, "director"),
-        content: text(node, "des").and_then(|c| html::plain_text(&c)),
+    Some(SourceDetail {
+        item,
         lines: play::sorted(lines),
     })
 }

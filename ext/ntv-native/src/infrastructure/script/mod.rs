@@ -16,7 +16,7 @@ use boa_engine::{
 };
 use serde_json::Value;
 
-pub use host::{FetchFuture, Fetcher};
+pub use host::{FetchFuture, Fetcher, allowed_url};
 pub use net::NshFetcher;
 
 /// A minimal executor for tests: it only polls and never waits, which suits a fake Fetcher that is ready at once.
@@ -35,25 +35,34 @@ pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
 const LOOP_ITERATION_LIMIT: u64 = 1_000_000;
 const RECURSION_LIMIT: usize = 400;
 
+/// Why plugin execution failed (in Chinese, shown by the UI directly).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptError(pub String);
+pub enum ScriptError {
+    /// The plugin does not export this function: optional ones (such as `validate`) are skipped because of it.
+    MissingExport(String),
+    /// Any other failure: a syntax error, a thrown exception, a limit exceeded and so on.
+    Failed(String),
+}
 
 impl fmt::Display for ScriptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            Self::MissingExport(export) => write!(f, "插件没有导出函数 {export}"),
+            Self::Failed(message) => f.write_str(message),
+        }
     }
 }
 
 fn fail(what: &str, detail: impl fmt::Display) -> ScriptError {
     let detail = detail.to_string();
     let detail = detail.strip_prefix("Error: ").unwrap_or(&detail);
-    ScriptError(format!("{what}：{detail}"))
+    ScriptError::Failed(format!("{what}：{detail}"))
 }
 
 pub async fn call(
     source: &str,
     allowed_hosts: &[String],
-    env: &[(String, String)],
+    config: &[(String, String)],
     fetcher: Rc<dyn Fetcher>,
     export: &str,
     args: &[Value],
@@ -69,25 +78,25 @@ pub async fn call(
     context
         .runtime_limits_mut()
         .set_recursion_limit(RECURSION_LIMIT);
-    host::install(&mut context, allowed_hosts, env, fetcher)
+    host::install(&mut context, allowed_hosts, config, fetcher)
         .map_err(|e| fail("创建脚本环境失败", e))?;
 
     let module = Module::parse(Source::from_bytes(source), None, &mut context)
-        .map_err(|e| fail("扩展脚本有语法错误", e))?;
+        .map_err(|e| fail("插件脚本有语法错误", e))?;
     let loaded = module.load_link_evaluate(&mut context);
-    settle(&executor, &mut context, loaded, "扩展加载失败").await?;
+    settle(&executor, &mut context, loaded, "插件加载失败").await?;
 
     let namespace = module.namespace(&mut context);
     let function = namespace
         .get(JsString::from(export), &mut context)
         .ok()
         .and_then(|v| v.as_callable())
-        .ok_or_else(|| ScriptError(format!("扩展没有导出函数 {export}")))?;
+        .ok_or_else(|| ScriptError::MissingExport(export.to_owned()))?;
     let mut js_args = Vec::with_capacity(args.len());
     for arg in args {
         js_args.push(JsValue::from_json(arg, &mut context).map_err(|e| fail("参数无效", e))?);
     }
-    let what = format!("扩展的 {export} 出错");
+    let what = format!("插件的 {export} 出错");
     let mut result = function
         .call(&JsValue::undefined(), &js_args, &mut context)
         .map_err(|e| fail(&what, e))?;
@@ -100,7 +109,7 @@ pub async fn call(
     result
         .to_json(&mut context)
         .map(|v| v.unwrap_or(Value::Null))
-        .map_err(|e| fail("扩展返回的数据不是 JSON", e))
+        .map_err(|e| fail("插件返回的数据不是 JSON", e))
 }
 
 async fn settle(
@@ -120,7 +129,7 @@ async fn settle(
     match promise.state() {
         PromiseState::Fulfilled(value) => Ok(value),
         PromiseState::Rejected(reason) => Err(fail(what, reason.display())),
-        PromiseState::Pending => Err(ScriptError(format!(
+        PromiseState::Pending => Err(ScriptError::Failed(format!(
             "{what}：没有完成（等待的操作没有结果）"
         ))),
     }

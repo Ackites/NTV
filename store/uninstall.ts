@@ -1,0 +1,15 @@
+// The history and favorites entries coming from it stay: opening them shows only the recorded title and poster and still matches a source by title. Built-in plugins cannot be uninstalled.
+import { forgetPrimary } from "./catalog";
+import { removeInstancesOf } from "./instances";
+import type { Plugin } from "./plugins";
+import { removeSettings } from "./settings";
+import { removeSubscription } from "./subscriptions";
+
+export function uninstall(plugin: Plugin) {
+  if (!plugin.url) return;
+  const id = plugin.manifest.id;
+  removeSubscription(plugin.url);
+  removeSettings(id);
+  removeInstancesOf(id);
+  forgetPrimary(id);
+}

@@ -28,11 +28,11 @@ struct Host {
 pub(super) fn install(
     context: &mut Context,
     allowed_hosts: &[String],
-    env: &[(String, String)],
+    values: &[(String, String)],
     fetcher: Rc<dyn Fetcher>,
 ) -> JsResult<()> {
     let mut config = ObjectInitializer::new(context);
-    for (name, value) in env {
+    for (name, value) in values {
         config.property(
             JsString::from(name.as_str()),
             JsString::from(value.as_str()),
@@ -41,7 +41,7 @@ pub(super) fn install(
     }
     let config = config.build();
     config.set_integrity_level(boa_engine::object::IntegrityLevel::Frozen, context)?;
-    context.register_global_property(js_string!("env"), config, Attribute::READONLY)?;
+    context.register_global_property(js_string!("config"), config, Attribute::READONLY)?;
 
     context.insert_data(Host {
         allowed_hosts: allowed_hosts.into(),
@@ -84,7 +84,7 @@ async fn http_get(
     };
     let check = |url: &str| {
         allowed_url(url, &host.allowed_hosts).ok_or_else(|| {
-            JsNativeError::error().with_message(format!("不允许访问 {url}：不在扩展声明的域名内"))
+            JsNativeError::error().with_message(format!("不允许访问 {url}：不在插件声明的域名内"))
         })
     };
     let mut url = check(&url)?;
@@ -104,16 +104,21 @@ async fn http_get(
         .into())
 }
 
+/// Checks the URL a plugin wants to reach: it must be http / https and its host must be a declared host itself or a subdomain of one (a declaration may be written `*.example.com`;
+/// a lone `*` is any host). On success the normalized URL is returned and that is what the request uses.
 ///
 /// URLs are parsed by the WHATWG URL standard (the same as browsers and the platform's network stack): splitting the string by hand would take `https://evil.com\@m.douban.com/`
 /// for `m.douban.com` while the real request goes to `evil.com`. The check and the request use the same parsed result, so the two cannot disagree.
-pub(super) fn allowed_url(url: &str, allowed_hosts: &[String]) -> Option<String> {
+pub fn allowed_url(url: &str, allowed_hosts: &[String]) -> Option<String> {
     let parsed = Url::parse(url.trim()).ok()?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return None;
     }
     let host = parsed.host_str()?.trim_end_matches('.');
     let allowed = allowed_hosts.iter().any(|allowed| {
+        if allowed.trim() == "*" {
+            return true;
+        }
         let allowed = allowed.trim().trim_start_matches("*.").to_ascii_lowercase();
         !allowed.is_empty()
             && (host == allowed

@@ -1,9 +1,6 @@
 import { mount, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { nav } from "./nav";
-import { ExtensionAdd } from "./pages/ExtensionAdd";
-import { ExtensionDetail } from "./pages/ExtensionDetail";
-import { Extensions } from "./pages/Extensions";
 import { Favorites } from "./pages/Favorites";
 import { History } from "./pages/History";
 import { Main } from "./pages/Main";
@@ -11,6 +8,9 @@ import { Match } from "./pages/Match";
 import { MediaDetail } from "./pages/MediaDetail";
 import { MediaList } from "./pages/MediaList";
 import { Player } from "./pages/Player";
+import { PluginAdd } from "./pages/PluginAdd";
+import { PluginDetail } from "./pages/PluginDetail";
+import { Plugins } from "./pages/Plugins";
 import { SourceAdd } from "./pages/SourceAdd";
 import { SourceEdit } from "./pages/SourceEdit";
 import { Sources } from "./pages/Sources";
@@ -27,7 +27,7 @@ function App() {
             case "sources":
               return <Sources />;
             case "source-add":
-              return <SourceAdd />;
+              return <SourceAdd plugin={route.plugin} />;
             case "source-edit":
               return <SourceEdit id={route.id} />;
             case "history":
@@ -36,26 +36,32 @@ function App() {
               return <Favorites />;
             case "gallery":
               return <UiGallery />;
-            case "extensions":
-              return <Extensions />;
-            case "extension":
-              return <ExtensionDetail id={route.id} />;
-            case "extension-add":
-              return <ExtensionAdd />;
+            case "plugins":
+              return <Plugins />;
+            case "plugin":
+              return <PluginDetail id={route.id} />;
+            case "plugin-add":
+              return <PluginAdd />;
             case "media-list":
-              return <MediaList ext={route.ext} listId={route.listId} title={route.title} />;
+              return <MediaList catalog={route.catalog} listId={route.listId} title={route.title} />;
             case "media":
               return (
-                <MediaDetail ext={route.ext} id={route.id} title={route.title} poster={route.poster} backdrop={route.backdrop} />
+                <MediaDetail
+                  catalog={route.catalog}
+                  id={route.id}
+                  title={route.title}
+                  poster={route.poster}
+                  backdrop={route.backdrop}
+                />
               );
             case "match":
-              return <Match ext={route.ext} id={route.id} title={route.title} year={route.year} />;
+              return <Match catalog={route.catalog} id={route.id} title={route.title} year={route.year} />;
             case "player":
               return (
                 <Player
                   media={route.media}
-                  api={route.api}
-                  vodId={route.vodId}
+                  instance={route.instance}
+                  itemId={route.itemId}
                   lines={route.lines}
                   line={route.line}
                   episode={route.episode}

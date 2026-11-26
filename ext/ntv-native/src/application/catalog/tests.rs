@@ -1,11 +1,14 @@
+//! Tests for the media library use cases: the built-in Douban plugin runs on real API samples (tests/fixtures/douban) without going online.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use serde_json::{Value, json};
-
-use super::{BUILTINS, ExtensionInput, LibraryError, detail, list, lists, search};
+use super::{detail, list, lists, search};
 use crate::{
-    domain::ExtensionManifest,
+    application::{
+        builtins,
+        runtime::{PluginError, PluginRef},
+    },
+    domain::{ListLayout, PluginManifest},
     infrastructure::{
         http::Reply,
         script::{FetchFuture, Fetcher, block_on},
@@ -54,16 +57,16 @@ impl Fetcher for Fixtures {
     }
 }
 
-static NO_ENV: Value = Value::Null;
-
-fn douban() -> ExtensionInput<'static> {
-    ext(BUILTINS[0])
+fn douban() -> PluginRef {
+    ext(builtins::script("douban"))
 }
 
-fn ext(source: &str) -> ExtensionInput<'_> {
-    ExtensionInput {
-        source,
-        env: &NO_ENV,
+/// A script plugin from `source`, without config items.
+fn ext(source: &str) -> PluginRef {
+    PluginRef {
+        id: String::new(),
+        source: Some(source.to_owned()),
+        config: BTreeMap::new(),
     }
 }
 
@@ -72,8 +75,8 @@ fn fixtures() -> Rc<Fixtures> {
 }
 
 #[test]
-fn 内置豆瓣扩展的清单() {
-    let m = ExtensionManifest::parse(douban().source).unwrap();
+fn 内置豆瓣插件的清单() {
+    let m = PluginManifest::parse(builtins::script("douban")).unwrap();
     assert_eq!((m.id.as_str(), m.name.as_str()), ("douban", "豆瓣"));
     assert_eq!(m.hosts, ["m.douban.com"]);
     assert_eq!(m.image_referer.as_deref(), Some("https://m.douban.com/"));
@@ -84,8 +87,15 @@ fn 榜单列表() {
     let lists = block_on(lists(&douban(), fixtures())).unwrap();
     assert_eq!(lists.len(), 15);
     assert_eq!(lists[0].id, "movie_real_time_hotest");
-    let groups: Vec<_> = lists.iter().filter_map(|l| l.group.as_deref()).collect();
-    assert!(groups.contains(&"热门") && groups.contains(&"排行榜") && groups.contains(&"分类"));
+    assert_eq!(lists[0].layout, ListLayout::Hero);
+    let tiles: Vec<_> = lists
+        .iter()
+        .filter(|l| l.layout == ListLayout::Tiles)
+        .map(|l| (l.title.as_str(), l.icon.as_deref()))
+        .collect();
+    assert_eq!(tiles[0], ("国产剧", Some("tv")));
+    assert_eq!(tiles.len(), 6);
+    assert!(lists.iter().any(|l| l.layout == ListLayout::Posters));
 }
 
 #[test]
@@ -242,15 +252,14 @@ fn 搜索() {
     assert!(f.requests.borrow().is_empty());
 }
 
-const HEAD: &str =
-    "// ==NTVExtension==\n// @id t\n// @name 测试\n// @version 1\n// ==/NTVExtension==\n";
+const HEAD: &str = "// ==NTVPlugin==\n// @id t\n// @name 测试\n// @version 1\n// @api 1\n// @provides catalog\n// ==/NTVPlugin==\n";
 
 fn custom(body: &str) -> String {
     format!("{HEAD}{body}")
 }
 
 #[test]
-fn 宽松整理扩展返回的条目() {
+fn 宽松整理插件返回的条目() {
     let src = custom(
         r#"export function list() { return { hasMore: true, items: [
             { id: 1, kind: "Movie", title: " 片 ", year: 2020, rating: 0, poster: "", originalTitle: "片" },
@@ -276,21 +285,29 @@ fn 宽松整理扩展返回的条目() {
 }
 
 #[test]
-fn 宽松整理扩展返回的榜单() {
+fn 宽松整理插件返回的榜单() {
     let src = custom(
         r#"export function lists() { return [
-            { id: 1, title: " 热门 ", group: " " },
+            { id: 1, title: " 热门 ", layout: "hero", icon: " " },
             { id: " ", title: "没有 id" },
             { id: "x", title: "" },
-            { id: "y", title: "分类榜", group: " 分类 " },
+            { id: "y", title: "分类榜", layout: "tiles", icon: " tv " },
+            { id: "z", title: "排布不认识", layout: "carousel" },
         ]; }"#,
     );
     let lists = block_on(lists(&ext(&src), fixtures())).unwrap();
     let got: Vec<_> = lists
         .iter()
-        .map(|l| (l.id.as_str(), l.title.as_str(), l.group.as_deref()))
+        .map(|l| (l.id.as_str(), l.title.as_str(), l.layout, l.icon.as_deref()))
         .collect();
-    assert_eq!(got, [("1", "热门", None), ("y", "分类榜", Some("分类"))]);
+    assert_eq!(
+        got,
+        [
+            ("1", "热门", ListLayout::Hero, None),
+            ("y", "分类榜", ListLayout::Tiles, Some("tv")),
+            ("z", "排布不认识", ListLayout::Posters, None),
+        ]
+    );
 }
 
 #[test]
@@ -304,7 +321,7 @@ fn 返回格式不对时报错() {
     .unwrap_err();
     assert_eq!(
         e,
-        LibraryError::Invalid("list 应返回 { items, hasMore }".to_owned())
+        PluginError::Invalid("list 应返回 { items, hasMore }".to_owned())
     );
     let e = block_on(lists(
         &ext(&custom("export function lists() { return {}; }")),
@@ -318,9 +335,15 @@ fn 返回格式不对时报错() {
         "1",
     ))
     .unwrap_err();
-    assert!(e.to_string().starts_with("扩展返回的数据无效"), "{e}");
+    assert!(e.to_string().starts_with("插件返回的数据无效"), "{e}");
     let e = block_on(lists(&ext("export function lists() {}"), fixtures())).unwrap_err();
-    assert!(matches!(e, LibraryError::Manifest(_)));
+    assert!(matches!(e, PluginError::Manifest(_)));
+    let unknown = PluginRef {
+        id: "nope".to_owned(),
+        ..PluginRef::default()
+    };
+    let e = block_on(lists(&unknown, fixtures())).unwrap_err();
+    assert_eq!(e, PluginError::UnknownBuiltin("nope".to_owned()));
 }
 
 #[test]
@@ -330,22 +353,26 @@ fn 声明域名之外不能访问() {
     );
     let f = fixtures();
     let e = block_on(lists(&ext(&src), f.clone())).unwrap_err();
-    assert!(e.to_string().contains("不在扩展声明的域名内"));
+    assert!(e.to_string().contains("不在插件声明的域名内"));
     assert!(f.requests.borrow().is_empty());
 }
 
 #[test]
 fn 只交出清单声明过的配置项() {
-    let src = "// ==NTVExtension==\n// @id t\n// @name 测试\n// @version 1\n// @env TOKEN 令牌\n// @env EMPTY\n// ==/NTVExtension==\n\
-        export function lists() { return [{ id: \"a\", title: [env.TOKEN, env.EMPTY ?? \"-\", env.OTHER ?? \"-\"].join(\"|\") }]; }";
-    let env = json!({ "TOKEN": " k ", "EMPTY": "  ", "OTHER": "x" });
-    let lists = block_on(lists(
-        &ExtensionInput {
-            source: src,
-            env: &env,
-        },
-        fixtures(),
-    ))
-    .unwrap();
+    let src = "// ==NTVPlugin==
+// @id t
+// @name 测试
+// @version 1
+// @api 1
+// @provides catalog
+// @setting TOKEN secret 令牌
+// @setting EMPTY text
+// ==/NTVPlugin==
+        export function lists() { return [{ id: \"a\", title: [config.TOKEN, config.EMPTY ?? \"-\", config.OTHER ?? \"-\"].join(\"|\") }]; }";
+    let mut plugin = ext(src);
+    plugin.config = BTreeMap::from(
+        [("TOKEN", " k "), ("EMPTY", "  "), ("OTHER", "x")].map(|(k, v)| (k.to_owned(), v.to_owned())),
+    );
+    let lists = block_on(lists(&plugin, fixtures())).unwrap();
     assert_eq!(lists[0].title, "k|-|-");
 }

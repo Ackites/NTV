@@ -1,6 +1,7 @@
 import { batch, cleanup, effect, type NativeComponentRef, Scroll, signal, Text, View } from "nsh";
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
+import { canPlay, lineCanPlay } from "../lib/playability";
 import { VideoPlayer } from "../components/VideoPlayer";
 import { PlayerControls } from "../components/PlayerControls";
 import { isTablet } from "../lib/device";
@@ -27,8 +28,9 @@ const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = isTablet
 
 export function Player(props: {
   media: MediaSnapshot;
-  api: string;
-  vodId: string;
+  /** The matched playback source instance and film id. */
+  instance: string;
+  itemId: string;
   lines: PlayLine[];
   line: number;
   episode: number;
@@ -67,8 +69,8 @@ export function Player(props: {
     lastSave = Date.now();
     recordHistory({
       media: props.media,
-      api: props.api,
-      vodId: props.vodId,
+      instance: props.instance,
+      itemId: props.itemId,
       lineName: l.name,
       episodeIndex: episodeIndex(),
       episodeName: e.name,
@@ -156,7 +158,7 @@ export function Player(props: {
   };
 
   const subtitle = () => `${line()?.name ?? ""} · ${episode()?.name ?? ""}`;
-  const playableLines = () => props.lines.filter((l) => l.playable).length;
+  const playableLines = () => props.lines.filter(lineCanPlay).length;
 
   return (
     <NavPage
@@ -289,7 +291,7 @@ export function Player(props: {
                   <Scroll horizontal scrollbar={false} contentClass="flex-row gap-2 px-4">
                     <Each of={props.lines}>
                       {(l, index) => (
-                        <If when={l().playable}>
+                        <If when={lineCanPlay(l())}>
                           <Chip
                             label={l().name}
                             selected={lineIndex() === index()}
@@ -313,7 +315,7 @@ export function Player(props: {
                       <Chip
                         label={e().name}
                         selected={episodeIndex() === index()}
-                        disabled={!e().playable}
+                        disabled={!canPlay(e())}
                         class="max-w-56"
                         onPress={() => {
                           if (episodeIndex() !== index()) playEpisode(lineIndex(), index());

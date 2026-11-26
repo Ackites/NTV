@@ -1,0 +1,450 @@
+//! The plugin manifest: the declaration block at the top of a plugin's source declaring who the plugin is, which extension points it provides, what it may reach and what the user has to fill in.
+//!
+//! ```js
+//! // ==NTVPlugin==
+//! // @id           douban
+//! // @name         Douban
+//! // @version      1
+//! // @api          1
+//! // @provides     catalog
+//! // @description  Douban movie and series lists, media details and search
+//! // @hosts        m.douban.com
+//! // @imageReferer https://m.douban.com/
+//! // ==/NTVPlugin==
+//! ```
+//!
+//! - `@hosts`: the hosts the script may reach through `http.get` (subdomains included; `*` for any host);
+//! - `@setting name type description`: plugin-level config items, filled in once by the user (such as an API token);
+//! - `@field name type description`: instance-level config items (`source` only): one filled in per instance (such as a resource site's API URL);
+//!
+
+use std::fmt;
+
+use nsh_core::prelude::*;
+
+const BEGIN: &str = "==NTVPlugin==";
+const END: &str = "==/NTVPlugin==";
+
+pub const API_VERSION: u32 = 1;
+
+/// The extension points a plugin can provide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+pub enum Capability {
+    /// Media library: lists, media details and search.
+    Catalog,
+    /// Playback source: searching playable videos by title and fetching their lines and episodes.
+    Source,
+    Resolver,
+}
+
+impl Capability {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "catalog" => Some(Self::Catalog),
+            "source" => Some(Self::Source),
+            "resolver" => Some(Self::Resolver),
+            _ => None,
+        }
+    }
+
+    /// The name shown to the user.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Catalog => "媒体库",
+            Self::Source => "播放源",
+            Self::Resolver => "地址解析",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+pub enum FieldKind {
+    /// Plain text.
+    Text,
+    /// Secret: a hidden input.
+    Secret,
+    /// URL: the URL keyboard.
+    Url,
+}
+
+/// One config item.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct ConfigField {
+    /// The name: starts with a letter, then letters, digits and `_`; in a script it is `config.name`.
+    pub name: String,
+    /// The type.
+    pub kind: FieldKind,
+    pub label: String,
+}
+
+/// A plugin manifest.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct PluginManifest {
+    /// The plugin id: lowercase letters, digits, `-`, `_` and `.`; plugins with the same id are the same plugin.
+    pub id: String,
+    /// The display name.
+    pub name: String,
+    /// The version number (a positive integer), compared when updating a subscription.
+    pub version: u32,
+    /// The plugin API version.
+    pub api: u32,
+    /// The extension points provided (at least one, no duplicates).
+    pub provides: Vec<Capability>,
+    /// The description.
+    pub description: Option<String>,
+    /// The reachable hosts (`*` for any host).
+    pub hosts: Vec<String>,
+    /// The Referer sent when loading images.
+    pub image_referer: Option<String>,
+    /// The plugin-level config items.
+    pub settings: Vec<ConfigField>,
+    /// The instance-level config items (`source` plugins).
+    pub fields: Vec<ConfigField>,
+    /// The hosts of the URLs a `resolver` can resolve.
+    pub matches: Vec<String>,
+}
+
+/// Why a manifest is invalid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestError(pub String);
+
+impl fmt::Display for ManifestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "插件清单无效：{}", self.0)
+    }
+}
+
+impl PluginManifest {
+    /// Whether the extension point `capability` is provided.
+    pub fn provides(&self, capability: Capability) -> bool {
+        self.provides.contains(&capability)
+    }
+
+    pub fn config_names(&self) -> impl Iterator<Item = &str> {
+        self.settings
+            .iter()
+            .chain(&self.fields)
+            .map(|f| f.name.as_str())
+    }
+
+    /// Reads the manifest out of a plugin's source.
+    pub fn parse(source: &str) -> Result<Self, ManifestError> {
+        let err = |m: &str| ManifestError(m.to_owned());
+        let mut lines = source
+            .lines()
+            .map(str::trim)
+            .skip_while(|l| comment(l) != Some(BEGIN));
+        if lines.next().is_none() {
+            return Err(err("缺少 // ==NTVPlugin== 声明块"));
+        }
+        let mut draft = Draft::default();
+        let mut closed = false;
+        for line in lines {
+            let Some(text) = comment(line) else {
+                return Err(err("声明块只能由 // 注释行组成"));
+            };
+            if text == END {
+                closed = true;
+                break;
+            }
+            let Some(rest) = text.strip_prefix('@') else {
+                continue;
+            };
+            let (key, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            draft.set(key, value.trim())?;
+        }
+        if !closed {
+            return Err(err("缺少 // ==/NTVPlugin== 结束行"));
+        }
+        draft.finish()
+    }
+}
+
+/// What is accumulated line by line while reading the declaration block.
+#[derive(Default)]
+struct Draft {
+    id: String,
+    name: String,
+    version: Option<u32>,
+    api: Option<u32>,
+    provides: Vec<Capability>,
+    description: Option<String>,
+    hosts: Vec<String>,
+    image_referer: Option<String>,
+    settings: Vec<ConfigField>,
+    fields: Vec<ConfigField>,
+    matches: Vec<String>,
+}
+
+impl Draft {
+    /// Records one `@key value` line; unknown fields are ignored.
+    fn set(&mut self, key: &str, value: &str) -> Result<(), ManifestError> {
+        let err = |m: String| ManifestError(m);
+        let number = |what: &str| {
+            value
+                .parse::<u32>()
+                .ok()
+                .filter(|v| *v > 0)
+                .ok_or_else(|| err(format!("{what} 应为正整数")))
+        };
+        match key {
+            "id" => self.id = value.to_owned(),
+            "name" => self.name = value.to_owned(),
+            "version" => self.version = Some(number("@version")?),
+            "api" => self.api = Some(number("@api")?),
+            "provides" => {
+                for word in value.split_whitespace() {
+                    let capability = Capability::parse(word)
+                        .ok_or_else(|| err(format!("@provides 不认识「{word}」")))?;
+                    if !self.provides.contains(&capability) {
+                        self.provides.push(capability);
+                    }
+                }
+            }
+            "description" => self.description = Some(value.to_owned()).filter(|s| !s.is_empty()),
+            "hosts" => self.hosts.extend(domains(value)),
+            "imageReferer" => {
+                self.image_referer = Some(value.to_owned()).filter(|s| !s.is_empty())
+            }
+            "setting" => self.settings.push(config_field(value, "@setting")?),
+            "field" => self.fields.push(config_field(value, "@field")?),
+            "match" => self.matches.extend(domains(value)),
+            // Unknown fields are left for a later API version
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<PluginManifest, ManifestError> {
+        let err = |m: &str| Err(ManifestError(m.to_owned()));
+        let id_ok = !self.id.is_empty()
+            && self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_.".contains(c));
+        if !id_ok {
+            return err("@id 应由小写字母、数字、-、_、. 组成");
+        }
+        if self.name.is_empty() {
+            return err("缺少 @name");
+        }
+        let Some(version) = self.version else {
+            return err("缺少 @version（正整数）");
+        };
+        let Some(api) = self.api else {
+            return err("缺少 @api（插件 API 版本）");
+        };
+        if api > API_VERSION {
+            return Err(ManifestError(format!(
+                "插件需要 API 版本 {api}，应用只支持到 {API_VERSION}，请更新应用"
+            )));
+        }
+        if self.provides.is_empty() {
+            return err("缺少 @provides（catalog、source 或 resolver）");
+        }
+        if let Some(referer) = &self.image_referer
+            && !(referer.starts_with("https://") || referer.starts_with("http://"))
+        {
+            return err("@imageReferer 应为 http(s) 地址");
+        }
+        if !self.fields.is_empty() && !self.provides.contains(&Capability::Source) {
+            return err("@field 只用于提供 source 的插件");
+        }
+        if self.provides.contains(&Capability::Resolver) && self.matches.is_empty() {
+            return err("提供 resolver 的插件要用 @match 声明能解析的地址");
+        }
+        let mut names: Vec<&str> = self
+            .settings
+            .iter()
+            .chain(&self.fields)
+            .map(|f| f.name.as_str())
+            .collect();
+        names.sort_unstable();
+        if let Some(pair) = names.windows(2).find(|w| w[0] == w[1]) {
+            return Err(ManifestError(format!("配置项「{}」重名", pair[0])));
+        }
+        Ok(PluginManifest {
+            id: self.id,
+            name: self.name,
+            version,
+            api,
+            provides: self.provides,
+            description: self.description,
+            hosts: self.hosts,
+            image_referer: self.image_referer,
+            settings: self.settings,
+            fields: self.fields,
+            matches: self.matches,
+        })
+    }
+}
+
+/// Space separated hosts, lowercased.
+fn domains(value: &str) -> impl Iterator<Item = String> + '_ {
+    value.split_whitespace().map(str::to_ascii_lowercase)
+}
+
+fn config_field(value: &str, what: &str) -> Result<ConfigField, ManifestError> {
+    let mut parts = value.splitn(3, char::is_whitespace);
+    let name = parts.next().unwrap_or_default();
+    let kind = parts.next().unwrap_or_default();
+    let label = parts.next().unwrap_or_default().trim();
+    let name_ok = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !name_ok {
+        return Err(ManifestError(format!(
+            "{what} 的名称应为字母开头的字母、数字、_"
+        )));
+    }
+    let kind = match kind {
+        "text" => FieldKind::Text,
+        "secret" => FieldKind::Secret,
+        "url" => FieldKind::Url,
+        _ => {
+            return Err(ManifestError(format!(
+                "{what} {name} 的类型应为 text、secret 或 url"
+            )));
+        }
+    };
+    Ok(ConfigField {
+        name: name.to_owned(),
+        kind,
+        label: if label.is_empty() { name } else { label }.to_owned(),
+    })
+}
+
+/// The text of a `// text` line.
+fn comment(line: &str) -> Option<&str> {
+    line.strip_prefix("//").map(str::trim)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEAD: &str = "// ==NTVPlugin==\n// @id douban\n// @name 豆瓣\n// @version 2\n// @api 1\n";
+
+    fn parse(body: &str) -> Result<PluginManifest, String> {
+        PluginManifest::parse(&format!("{HEAD}{body}// ==/NTVPlugin==\n"))
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn 读出清单() {
+        let m = parse(
+            "// @provides catalog\n// @provides source catalog\n// @description  说明\n// @hosts m.douban.com\n// @hosts  API.example.com x.org\n// @imageReferer https://m.douban.com/\n// @setting TMDB_TOKEN secret TMDB 读访问令牌\n// @field api url 接口地址\n// @field note text\n// @future 忽略\n",
+        )
+        .unwrap();
+        assert_eq!(
+            (m.id.as_str(), m.name.as_str(), m.version, m.api),
+            ("douban", "豆瓣", 2, 1)
+        );
+        assert_eq!(m.provides, [Capability::Catalog, Capability::Source]);
+        assert_eq!(m.description.as_deref(), Some("说明"));
+        assert_eq!(m.hosts, ["m.douban.com", "api.example.com", "x.org"]);
+        assert_eq!(m.image_referer.as_deref(), Some("https://m.douban.com/"));
+        let fields = |v: &[ConfigField]| {
+            v.iter()
+                .map(|f| (f.name.clone(), f.kind, f.label.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            fields(&m.settings),
+            [(
+                "TMDB_TOKEN".to_owned(),
+                FieldKind::Secret,
+                "TMDB 读访问令牌".to_owned()
+            )]
+        );
+        assert_eq!(
+            fields(&m.fields),
+            [
+                ("api".to_owned(), FieldKind::Url, "接口地址".to_owned()),
+                ("note".to_owned(), FieldKind::Text, "note".to_owned())
+            ]
+        );
+        assert_eq!(
+            m.config_names().collect::<Vec<_>>(),
+            ["TMDB_TOKEN", "api", "note"]
+        );
+    }
+
+    #[test]
+    fn 解析器声明匹配的域名() {
+        let m = parse("// @provides resolver\n// @match *.lzcdn.com\n// @match V.Example.com\n")
+            .unwrap();
+        assert!(m.provides(Capability::Resolver));
+        assert_eq!(m.matches, ["*.lzcdn.com", "v.example.com"]);
+    }
+
+    #[test]
+    fn 声明块前可以有其他注释() {
+        let src = format!("// 版权说明\n\n{HEAD}// @provides catalog\n// ==/NTVPlugin==\n");
+        assert!(PluginManifest::parse(&src).unwrap().hosts.is_empty());
+    }
+
+    #[test]
+    fn 无效清单() {
+        let cases = [
+            ("export function x() {}", "缺少 // ==NTVPlugin=="),
+            (
+                "// ==NTVPlugin==\n// @id d\n// @name n\n// @version 1\n// @api 1\n// @provides catalog\n",
+                "结束行",
+            ),
+            (
+                "// ==NTVPlugin==\n// @id Douban\n// @name 豆瓣\n// @version 1\n// ==/NTVPlugin==",
+                "@id",
+            ),
+            (
+                "// ==NTVPlugin==\n// @id d\n// @version 1\n// ==/NTVPlugin==",
+                "@name",
+            ),
+            (
+                "// ==NTVPlugin==\n// @id d\n// @name n\n// @version x\n// ==/NTVPlugin==",
+                "@version",
+            ),
+            (
+                "// ==NTVPlugin==\n// @id d\n// @name n\nconst a = 1;\n// ==/NTVPlugin==",
+                "注释行",
+            ),
+        ];
+        for (src, expected) in cases {
+            let e = PluginManifest::parse(src).unwrap_err().to_string();
+            assert!(e.contains(expected), "{src:?} -> {e}");
+        }
+        let body_cases = [
+            ("", "@provides"),
+            ("// @provides video\n", "@provides 不认识「video」"),
+            ("// @provides catalog\n// @setting token text\n// @setting token secret\n", "重名"),
+            ("// @provides catalog\n// @setting 1x text\n", "名称"),
+            ("// @provides catalog\n// @setting KEY number\n", "类型"),
+            ("// @provides catalog\n// @setting\n", "名称"),
+            ("// @provides catalog\n// @field api url\n", "@field 只用于"),
+            ("// @provides resolver\n", "@match"),
+            ("// @provides catalog\n// @imageReferer m.douban.com\n", "@imageReferer"),
+        ];
+        for (body, expected) in body_cases {
+            let e = parse(body).unwrap_err();
+            assert!(e.contains(expected), "{body:?} -> {e}");
+        }
+    }
+
+    #[test]
+    fn 插件_api_版本() {
+        let src = |api: &str| {
+            format!(
+                "// ==NTVPlugin==\n// @id d\n// @name n\n// @version 1\n{api}// @provides catalog\n// ==/NTVPlugin==\n"
+            )
+        };
+        let e = PluginManifest::parse(&src("")).unwrap_err().to_string();
+        assert!(e.contains("缺少 @api"), "{e}");
+        let e = PluginManifest::parse(&src("// @api 2\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("请更新应用"), "{e}");
+        let e = PluginManifest::parse(&src("// @api 0\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("@api 应为正整数"), "{e}");
+    }
+}

@@ -1,12 +1,15 @@
-// ==NTVExtension==
+// ==NTVPlugin==
 // @id           tmdb
 // @name         TMDB
-// @version      1
+// @version      2
+// @api          1
+// @provides     catalog
 // @description  The Movie Database：全球电影与剧集资料，背景图干净、带片名 Logo。令牌在 themoviedb.org 的“设置 → API”中获取（API 读访问令牌）
 // @hosts        api.themoviedb.org
-// @env          TMDB_TOKEN API 读访问令牌
-// ==/NTVExtension==
+// @setting      TMDB_TOKEN secret API 读访问令牌
+// ==/NTVPlugin==
 
+// The built-in media library plugin. Details are in Simplified Chinese and the synopsis falls back to English when there is no Chinese. Images live on image.tmdb.org and need no Referer.
 // Only Bearer token authentication is used (the v3 api_key query parameter is not supported).
 
 const API = "https://api.themoviedb.org/3";
@@ -14,19 +17,28 @@ const IMAGE = "https://image.tmdb.org/t/p";
 const KINDS = ["movie", "tv"];
 
 const LISTS = [
-  { id: "trending_day", title: "今日热门", group: "热门", path: "/trending/all/day" },
-  { id: "movie_popular", title: "热门电影", group: "排行榜", path: "/movie/popular", kind: "movie" },
-  { id: "tv_popular", title: "热门剧集", group: "排行榜", path: "/tv/popular", kind: "tv" },
-  { id: "movie_now_playing", title: "正在上映", group: "排行榜", path: "/movie/now_playing", kind: "movie" },
-  { id: "tv_on_the_air", title: "正在播出", group: "排行榜", path: "/tv/on_the_air", kind: "tv" },
-  { id: "movie_top_rated", title: "高分电影", group: "排行榜", path: "/movie/top_rated", kind: "movie" },
-  { id: "tv_top_rated", title: "高分剧集", group: "排行榜", path: "/tv/top_rated", kind: "tv" },
-  { id: "genre_action", title: "动作", group: "分类", path: "/discover/movie?with_genres=28&sort_by=popularity.desc", kind: "movie" },
-  { id: "genre_scifi", title: "科幻", group: "分类", path: "/discover/movie?with_genres=878&sort_by=popularity.desc", kind: "movie" },
-  { id: "genre_comedy", title: "喜剧", group: "分类", path: "/discover/movie?with_genres=35&sort_by=popularity.desc", kind: "movie" },
-  { id: "genre_horror", title: "恐怖", group: "分类", path: "/discover/movie?with_genres=27&sort_by=popularity.desc", kind: "movie" },
-  { id: "genre_animation", title: "动画", group: "分类", path: "/discover/movie?with_genres=16&sort_by=popularity.desc", kind: "movie" },
-  { id: "genre_documentary", title: "纪录片", group: "分类", path: "/discover/movie?with_genres=99&sort_by=popularity.desc", kind: "movie" },
+  { id: "trending_day", title: "今日热门", layout: "hero", path: "/trending/all/day" },
+  { id: "movie_popular", title: "热门电影", path: "/movie/popular", kind: "movie" },
+  { id: "tv_popular", title: "热门剧集", path: "/tv/popular", kind: "tv" },
+  { id: "movie_now_playing", title: "正在上映", path: "/movie/now_playing", kind: "movie" },
+  { id: "tv_on_the_air", title: "正在播出", path: "/tv/on_the_air", kind: "tv" },
+  { id: "movie_top_rated", title: "高分电影", path: "/movie/top_rated", kind: "movie" },
+  { id: "tv_top_rated", title: "高分剧集", path: "/tv/top_rated", kind: "tv" },
+  ...[
+    ["action", "动作", 28, "bolt"],
+    ["scifi", "科幻", 878, "rocket"],
+    ["comedy", "喜剧", 35, "smile"],
+    ["horror", "恐怖", 27, "ghost"],
+    ["animation", "动画", 16, "sparkles"],
+    ["documentary", "纪录片", 99, "globe"],
+  ].map(([id, title, genre, icon]) => ({
+    id: `genre_${id}`,
+    title,
+    layout: "tiles",
+    icon,
+    path: `/discover/movie?with_genres=${genre}&sort_by=popularity.desc`,
+    kind: "movie",
+  })),
 ];
 
 /** The series genres TMDB itself has no Chinese name for. */
@@ -43,7 +55,12 @@ const COUNTRIES = {
 };
 
 export function lists() {
-  return LISTS.map(({ id, title, group }) => ({ id, title, group }));
+  return LISTS.map(({ id, title, layout, icon }) => ({ id, title, layout, icon }));
+}
+
+/** Testing the connection when the token is saved: fetching today's trending once. */
+export async function validate() {
+  await get("/trending/all/day?page=1");
 }
 
 export async function list(id, page) {
@@ -108,13 +125,13 @@ export async function detail(id) {
 
 /** Calls the API with the token and the language; an invalid token is reported clearly. */
 async function get(path, language = "zh-CN") {
-  const token = env.TMDB_TOKEN;
-  if (!token) throw new Error("请先在“我的 → 资料来源 → TMDB”中填写读访问令牌");
+  const token = config.TMDB_TOKEN;
+  if (!token) throw new Error("请先在“我的 → 插件 → TMDB”中填写读访问令牌");
   const url = `${API}${path}${path.includes("?") ? "&" : "?"}language=${language}`;
   try {
     return JSON.parse(await http.get(url, { Authorization: `Bearer ${token}`, Accept: "application/json" }));
   } catch (e) {
-    if (String(e.message).includes("HTTP 401")) throw new Error("TMDB 读访问令牌无效，请在“我的 → 资料来源 → TMDB”中检查");
+    if (String(e.message).includes("HTTP 401")) throw new Error("TMDB 读访问令牌无效，请在“我的 → 插件 → TMDB”中检查");
     throw e;
   }
 }

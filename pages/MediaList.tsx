@@ -2,20 +2,21 @@
 import { MediaGrid } from "../components/MediaGrid";
 import { pagedList } from "../lib/paged";
 import { nav } from "../nav";
-import { extensionById, fetchList, imageReferer } from "../store/library";
+import { fetchList } from "../store/catalog";
+import { imageReferer, pluginById } from "../store/plugins";
 import { Empty, Page } from "../ui";
 
-export function MediaList(props: { ext: string; listId: string; title: string }) {
-  const ext = extensionById(props.ext);
+export function MediaList(props: { catalog: string; listId: string; title: string }) {
+  const plugin = pluginById(props.catalog);
   const feed = pagedList(
-    () => (ext ? props.listId : null),
-    (listId, page) => fetchList(ext!, listId, page),
+    () => (plugin ? props.listId : null),
+    (listId, page) => fetchList(plugin!, listId, page),
     (m) => m.id,
   );
   return (
     <Page title={props.title} onBack={() => nav.pop()}>
-      <If when={ext} else={<Empty icon="alert" title="扩展不存在" class="flex-1" />}>
-        {(e) => <MediaGrid ext={props.ext} referer={imageReferer(e())} feed={feed} emptyTitle="这个榜单暂无内容" />}
+      <If when={plugin} else={<Empty icon="alert" title="插件不存在" class="flex-1" />}>
+        {(p) => <MediaGrid catalog={props.catalog} referer={imageReferer(p())} feed={feed} emptyTitle="这个榜单暂无内容" />}
       </If>
     </Page>
   );

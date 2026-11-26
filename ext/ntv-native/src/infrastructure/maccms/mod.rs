@@ -1,9 +1,9 @@
 //!
 
 pub mod endpoint;
-mod html;
 mod json;
 mod play;
+pub mod plugin;
 mod xml;
 
 #[cfg(test)]
@@ -11,26 +11,14 @@ mod tests;
 
 use std::fmt;
 
-use crate::domain::{Category, VodDetail, VodPage};
+use crate::domain::SourceDetail;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Response {
     pub page: u32,
     pub page_count: u32,
     pub total: u32,
-    pub categories: Vec<Category>,
-    pub items: Vec<VodDetail>,
-}
-
-impl Response {
-    pub fn into_page(self) -> VodPage {
-        VodPage {
-            page: self.page,
-            page_count: self.page_count.max(self.page),
-            total: self.total,
-            items: self.items.into_iter().map(|v| v.summary).collect(),
-        }
-    }
+    pub items: Vec<SourceDetail>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

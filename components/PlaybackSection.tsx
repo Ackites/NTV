@@ -1,39 +1,48 @@
+// Opening a detail does not search the playback sources by title: only a tap on "播放" searches them (lib/playback-source), and a hit is remembered and played at once;
 import { effect, type JSX, resource, Scroll, signal, Text, untracked, View } from "nsh";
-import type { VodDetail } from "ntv-native";
 import { errorMessage } from "../lib/error";
+import { firstPlayableLine } from "../lib/playability";
 import { type Playback, resolvePlayback } from "../lib/playback-source";
 import { formatDuration } from "../lib/time";
 import { nav } from "../nav";
-import { bindingOf, bindingsLoaded, setBinding } from "../store/bindings";
+import { bindingOf, bindingsLoaded, sameBinding, setBinding } from "../store/bindings";
 import { historyOf, progressOf, resumeTarget, type ResumeTarget } from "../store/history";
 import type { MediaSnapshot } from "../store/snapshot";
-import { allSources, sourcesLoaded } from "../store/sources";
+import { activeInstances, instancesLoaded } from "../store/instances";
 import { ActionButton, Button, Chip, SectionHeader } from "../ui";
+
+/** The binding of the found playback source film. */
+const bindingFor = (r: Extract<Playback, { state: "ready" }>) => ({
+  instance: r.source.instance.id,
+  itemId: r.detail.item.id,
+  title: r.detail.item.title,
+});
 
 export function PlaybackSection(props: {
   media: MediaSnapshot;
   target: { title: string; year: string | null } | null;
   children?: JSX.Element;
 }) {
-  const key = { ext: props.media.ext, id: props.media.id };
+  const key = { catalog: props.media.catalog, id: props.media.id };
   /** The user tapped "播放": a search by title starts. */
   const requested = signal(false);
   const pendingPlay = signal(false);
+  /** Whether to load the sources: the user asked, a source is remembered, or no source is available (a result that needs no network). */
   const started = () =>
-    requested() || !!bindingOf(key) || (sourcesLoaded() && allSources().length === 0);
+    requested() || !!bindingOf(key) || (instancesLoaded() && activeInstances().length === 0);
   let last: Extract<Playback, { state: "ready" }> | null = null;
   const playback = resource(
     () => {
-      if (!sourcesLoaded() || !bindingsLoaded() || !started() || !props.target) return null;
-      return { target: props.target, binding: bindingOf(key), sources: allSources() };
+      if (!instancesLoaded() || !bindingsLoaded() || !started() || !props.target) return null;
+      return { target: props.target, binding: bindingOf(key), sources: activeInstances() };
     },
     async ({ target, binding, sources }) => {
-      if (last && binding && last.source.api === binding.api && last.vod.summary.id === binding.vodId) return last;
+      if (last && binding && sameBinding(bindingFor(last), binding)) return last;
       const result = await resolvePlayback(target, binding, sources);
       if (result.state === "ready") {
         last = result;
         if (result.matched) {
-          untracked(() => setBinding(key, { api: result.source.api, vodId: result.vod.summary.id, name: result.vod.summary.name }));
+          untracked(() => setBinding(key, bindingFor(result)));
         }
       }
       return result;
@@ -49,26 +58,25 @@ export function PlaybackSection(props: {
   const resume = (): ResumeTarget | null => {
     const r = ready();
     const e = entry();
-    return r && e ? resumeTarget(r.vod.lines, e) : null;
+    return r && e ? resumeTarget(r.detail.lines, e) : null;
   };
-  const firstLine = (vod: VodDetail) => Math.max(0, vod.lines.findIndex((l) => l.playable && l.episodes.length > 0));
   const line = () => {
     const r = ready();
-    return r ? (resume()?.line ?? firstLine(r.vod)) : 0;
+    return r ? (resume()?.line ?? Math.max(0, firstPlayableLine(r.detail.lines))) : 0;
   };
-  const episodes = () => ready()?.vod.lines[line()]?.episodes ?? [];
+  const episodes = () => ready()?.detail.lines[line()]?.episodes ?? [];
 
   const choose = () =>
-    nav.push({ name: "match", ext: key.ext, id: key.id, title: props.target?.title ?? props.media.title, year: props.target?.year ?? null });
+    nav.push({ name: "match", catalog: key.catalog, id: key.id, title: props.target?.title ?? props.media.title, year: props.target?.year ?? null });
   const play = (episode: number, start: number) => {
     const r = ready();
     if (!r) return;
     nav.push({
       name: "player",
       media: props.media,
-      api: r.source.api,
-      vodId: r.vod.summary.id,
-      lines: r.vod.lines,
+      instance: r.source.instance.id,
+      itemId: r.detail.item.id,
+      lines: r.detail.lines,
       line: line(),
       episode,
       start,
@@ -102,7 +110,7 @@ export function PlaybackSection(props: {
     }
     switch (p.state) {
       case "no-sources":
-        return "添加资源站";
+        return "添加播放源";
       case "choose":
         return "选择播放源";
       case "error":
@@ -140,9 +148,10 @@ export function PlaybackSection(props: {
   const sourceLabel = () => {
     const r = ready();
     if (!r) return "更换播放源";
-    const lineName = r.vod.lines[line()]?.name;
-    return `更换播放源，当前：${r.source.name}${lineName ? ` · ${lineName}` : ""}`;
+    const lineName = r.detail.lines[line()]?.name;
+    return `更换播放源，当前：${r.source.instance.name}${lineName ? ` · ${lineName}` : ""}`;
   };
+  /** Without a source there is nothing to choose and during a search it waits for the result. */
   const canChoose = () => !searching() && playback()?.state !== "no-sources";
 
   return (
@@ -159,7 +168,7 @@ export function PlaybackSection(props: {
       <View class="flex-row justify-center gap-6">
         <ActionButton
           icon="server"
-          label={ready()?.source.name ?? "播放源"}
+          label={ready()?.source.instance.name ?? "播放源"}
           accessibilityLabel={sourceLabel()}
           disabled={!canChoose()}
           onPress={choose}
@@ -195,7 +204,7 @@ function SourceNote(props: { playback: Playback | undefined; error: unknown; sea
       case "choose":
         return "没有找到片名一致的播放源";
       case "no-sources":
-        return "播放需要先添加苹果 CMS 资源站";
+        return "播放需要先添加播放源（如苹果 CMS 资源站）";
       case "error":
         return `查找失败：${p.message}`;
     }

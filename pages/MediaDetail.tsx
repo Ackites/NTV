@@ -5,26 +5,27 @@ import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
 import { isFavorite, toggleFavorite } from "../store/favorites";
-import { extensionById, fetchDetail, imageReferer } from "../store/library";
+import { fetchDetail } from "../store/catalog";
+import { imageReferer, pluginById } from "../store/plugins";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
 import { ActionButton, Artwork, Badge, Button, Empty, Page, SectionHeader, Skeleton } from "../ui";
 
 const OVERVIEW_FOLD_LENGTH = 90;
 
 export function MediaDetail(props: MediaRef) {
-  const ext = extensionById(props.ext);
-  const referer = ext ? imageReferer(ext) : null;
+  const plugin = pluginById(props.catalog);
+  const referer = plugin ? imageReferer(plugin) : null;
   const detail = resource(
-    () => (ext ? props.id : null),
-    (id) => fetchDetail(ext!, id),
+    () => (plugin ? props.id : null),
+    (id) => fetchDetail(plugin!, id),
   );
   const media = () => detail()?.media;
   const title = () => media()?.title ?? props.title;
   const backdrop = () => media()?.backdrop ?? props.backdrop ?? media()?.poster ?? props.poster ?? null;
   const snapshot = (): MediaSnapshot => {
     const m = media();
-    if (m) return snapshotOf(props.ext, m);
-    return { ext: props.ext, id: props.id, title: props.title, poster: props.poster ?? null, backdrop: props.backdrop ?? null, year: null, rating: null };
+    if (m) return snapshotOf(props.catalog, m);
+    return { catalog: props.catalog, id: props.id, title: props.title, poster: props.poster ?? null, backdrop: props.backdrop ?? null, year: null, rating: null };
   };
   const favorite = () => isFavorite(props);
   const target = () => {
@@ -55,7 +56,7 @@ export function MediaDetail(props: MediaRef) {
                   <View class="flex-row flex-wrap items-center justify-center gap-x-2 gap-y-1">
                     <Text class="text-[15px] text-muted-foreground line-clamp-1">{metaLine(d())}</Text>
                     <If when={d().media.rating}>
-                      {(rating) => <Badge label={`${ext?.manifest.name ?? ""} ${rating().toFixed(1)}`} variant="outline" />}
+                      {(rating) => <Badge label={`${plugin?.manifest.name ?? ""} ${rating().toFixed(1)}`} variant="outline" />}
                     </If>
                   </View>
                   <If when={d().genres.length > 0}>

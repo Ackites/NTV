@@ -2,8 +2,8 @@ import { Scroll, View } from "nsh";
 import { nav } from "../nav";
 import { allFavorites } from "../store/favorites";
 import { allHistory } from "../store/history";
-import { primaryExtension } from "../store/library";
-import { allSources } from "../store/sources";
+import { primaryCatalog } from "../store/catalog";
+import { allInstances } from "../store/instances";
 import { IconTile, ListItem, ListSection, Separator, TabBarSpacer } from "../ui";
 
 export function Mine() {
@@ -26,15 +26,15 @@ export function Mine() {
           />
           <Separator inset />
           <ListItem
-            title="资料来源"
-            subtitle={primaryExtension().manifest.name}
+            title="插件"
+            subtitle={`首页来源：${primaryCatalog().manifest.name}`}
             leading={<IconTile icon="film" color="indigo" />}
-            onPress={() => nav.push({ name: "extensions" })}
+            onPress={() => nav.push({ name: "plugins" })}
           />
           <Separator inset />
           <ListItem
-            title="资源站管理"
-            subtitle={`已添加 ${allSources().length} 个`}
+            title="播放源"
+            subtitle={`已添加 ${allInstances().length} 个`}
             leading={<IconTile icon="server" color="green" />}
             onPress={() => nav.push({ name: "sources" })}
           />

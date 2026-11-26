@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use serde_json::{Value, json};
 
-use super::{FetchFuture, Fetcher, block_on, call, host::allowed_url};
+use super::{FetchFuture, Fetcher, ScriptError, allowed_url, block_on, call};
 use crate::infrastructure::http::Reply;
 
 /// One recorded request: the URL and the headers.
@@ -53,10 +53,10 @@ export async function failing() {
 export async function follow(path) { return JSON.parse(await http.get(BASE + path, { Referer: "r" })).items.length; }
 export function spin() { while (true) {} }
 // A module is in strict mode: writing a read-only property throws a TypeError
-export function config() {
+export function settings() {
   let written = true;
-  try { env.TOKEN = "改"; } catch (e) { written = !(e instanceof TypeError); }
-  return [env.TOKEN, written, env.OTHER ?? null, Object.keys(env)];
+  try { config.TOKEN = "改"; } catch (e) { written = !(e instanceof TypeError); }
+  return [config.TOKEN, written, config.OTHER ?? null, Object.keys(config)];
 }
 export function boom() { throw new Error("坏了"); }
 export async function rejected() { throw new Error("异步坏了"); }
@@ -73,7 +73,7 @@ fn run(export: &str, args: &[Value]) -> (Result<Value, String>, Rc<Fake>) {
         export,
         args,
     ))
-    .map_err(|e| e.0);
+    .map_err(|e| e.to_string());
     (result, fake)
 }
 
@@ -104,7 +104,7 @@ fn 同步导出与参数() {
 #[test]
 fn 声明域名之外的请求被拒绝() {
     let (result, fake) = run("forbidden", &[]);
-    assert!(result.unwrap_err().contains("不在扩展声明的域名内"));
+    assert!(result.unwrap_err().contains("不在插件声明的域名内"));
     assert!(fake.requests.borrow().is_empty());
 }
 
@@ -141,7 +141,7 @@ fn 网络失败可在脚本里捕获() {
 #[test]
 fn 死循环被迭代上限挡住() {
     let (result, _) = run("spin", &[]);
-    assert!(result.unwrap_err().starts_with("扩展的 spin 出错"));
+    assert!(result.unwrap_err().starts_with("插件的 spin 出错"));
 }
 
 #[test]
@@ -155,10 +155,12 @@ fn 同步与异步异常都转成错误() {
 #[test]
 fn 缺少导出与语法错误() {
     let (result, _) = run("missing", &[]);
-    assert_eq!(result.unwrap_err(), "扩展没有导出函数 missing");
+    assert_eq!(result.unwrap_err(), "插件没有导出函数 missing");
     let fake: Rc<dyn Fetcher> = Rc::new(Fake::default());
+    let result = block_on(call(SCRIPT, &[], &[], fake.clone(), "missing", &[]));
+    assert_eq!(result, Err(ScriptError::MissingExport("missing".to_owned())));
     let result = block_on(call("export function (", &[], &[], fake, "x", &[]));
-    assert!(result.unwrap_err().0.starts_with("扩展脚本有语法错误"));
+    assert!(result.unwrap_err().to_string().starts_with("插件脚本有语法错误"));
 }
 
 #[test]
@@ -175,6 +177,10 @@ fn 域名白名单() {
     assert!(!ok("file:///etc/passwd"));
     assert!(!ok("not a url"));
     assert!(allowed_url("https://x.com/", &[]).is_none());
+    // A lone * is any host (still http / https only)
+    let any = ["*".to_owned()];
+    assert!(allowed_url("https://任意.example/x", &any).is_some());
+    assert!(allowed_url("ftp://a.com/", &any).is_none());
 }
 
 #[test]
@@ -200,6 +206,6 @@ fn 域名白名单_按标准解析_不被特殊写法绕过() {
 
 #[test]
 fn 配置项只读() {
-    let (result, _) = run("config", &[]);
+    let (result, _) = run("settings", &[]);
     assert_eq!(result.unwrap(), json!(["abc", false, null, ["TOKEN"]]));
 }

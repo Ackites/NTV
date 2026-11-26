@@ -1,7 +1,8 @@
+// A media snapshot, used by the playback history, the favorites and the "continue watching" cards. It stores only the fields needed to display and to reopen the detail, with the full information fetched from the media library plugin on the detail page.
 import type { Media } from "ntv-native";
 
 export interface MediaKey {
-  ext: string;
+  catalog: string;
   id: string;
 }
 
@@ -20,11 +21,13 @@ export interface MediaSnapshot extends MediaKey {
   rating: number | null;
 }
 
-export const sameMedia = (a: MediaKey, b: MediaKey) => a.ext === b.ext && a.id === b.id;
+export const sameMedia = (a: MediaKey, b: MediaKey) => a.catalog === b.catalog && a.id === b.id;
 
-export function snapshotOf(ext: string, m: Media): MediaSnapshot {
+export const mediaKeyOf = (m: MediaKey) => `${m.catalog}|${m.id}`;
+
+export function snapshotOf(catalog: string, m: Media): MediaSnapshot {
   return {
-    ext,
+    catalog,
     id: m.id,
     title: m.title,
     poster: m.poster ?? null,
@@ -41,7 +44,7 @@ export function isSnapshot(value: unknown): value is MediaSnapshot {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   return (
-    typeof v.ext === "string" &&
+    typeof v.catalog === "string" &&
     typeof v.id === "string" &&
     typeof v.title === "string" &&
     optionalString(v.poster) &&

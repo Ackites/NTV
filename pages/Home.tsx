@@ -4,9 +4,11 @@ import { BackdropTile, CategoryTile, PosterTile, type TileLook } from "../compon
 import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import { nav, openMedia } from "../nav";
+import { fetchList, fetchLists, primaryCatalog } from "../store/catalog";
 import { allHistory, progressCaption, progressOf } from "../store/history";
-import { type Extension, fetchList, fetchLists, imageReferer, primaryExtension, refererFor } from "../store/library";
-import { Button, Empty, type IconName, SectionHeader, Skeleton, Spinner, TabBarSpacer } from "../ui";
+import { imageReferer, type Plugin, refererFor } from "../store/plugins";
+import { mediaKeyOf } from "../store/snapshot";
+import { Button, Empty, ICON_NAMES, type IconName, SectionHeader, Skeleton, Spinner, TabBarSpacer } from "../ui";
 
 const GRADIENTS = [
   "bg-linear-to-br from-tile-orange to-tile-red",
@@ -17,40 +19,30 @@ const GRADIENTS = [
   "bg-linear-to-br from-tile-purple to-tile-indigo",
 ];
 
-const ICONS: Record<string, IconName> = {
-  tv_domestic: "tv",
-  tv_american: "clapper",
-  tv_korean: "heart",
-  tv_japanese: "sun",
-  tv_animation: "sparkles",
-  show_hot: "mic",
-  genre_action: "bolt",
-  genre_scifi: "rocket",
-  genre_comedy: "smile",
-  genre_horror: "ghost",
-  genre_animation: "sparkles",
-  genre_documentary: "globe",
-};
+/** Used in rotation when a plugin gives no icon or one the framework does not recognize. */
 const FALLBACK_ICONS: IconName[] = ["film", "clapper", "tv", "sparkles", "globe", "heart"];
 
+const isIconName = (name: string | null | undefined): name is IconName => !!name && (ICON_NAMES as string[]).includes(name);
+
+/** The look of category tile i: the colors rotate by position and the icon is the plugin's. */
 function lookOf(list: MediaList, i: number): TileLook {
   return {
     gradient: GRADIENTS[i % GRADIENTS.length],
-    icon: ICONS[list.id] ?? FALLBACK_ICONS[i % FALLBACK_ICONS.length],
+    icon: isIconName(list.icon) ? list.icon : FALLBACK_ICONS[i % FALLBACK_ICONS.length],
   };
 }
 
 export function Home(props: { onReady?: () => void }) {
-  const ext = primaryExtension();
-  const lists = resource(() => ext, (e) => fetchLists(e));
+  const plugin = primaryCatalog();
+  const lists = resource(() => plugin, (p) => fetchLists(p));
   effect(() => {
     if (lists() || lists.error()) untracked(() => props.onReady?.());
   });
   const continuing = () => allHistory().length > 0;
-  const hero = () => (continuing() ? undefined : (lists() ?? []).find((l) => l.group === "热门"));
-  const categories = () => (lists() ?? []).filter((l) => l.group === "分类");
-  const rows = () => (lists() ?? []).filter((l) => l.group !== "分类" && l.id !== hero()?.id);
-  const openList = (list: MediaList) => nav.push({ name: "media-list", ext: ext.manifest.id, listId: list.id, title: list.title });
+  const hero = () => (continuing() ? undefined : (lists() ?? []).find((l) => l.layout === "hero"));
+  const categories = () => (lists() ?? []).filter((l) => l.layout === "tiles");
+  const rows = () => (lists() ?? []).filter((l) => l.layout !== "tiles" && l.id !== hero()?.id);
+  const openList = (list: MediaList) => nav.push({ name: "media-list", catalog: plugin.manifest.id, listId: list.id, title: list.title });
 
   return (
     <Scroll class="flex-1" scrollbar={false}>
@@ -62,12 +54,12 @@ export function Home(props: { onReady?: () => void }) {
           <Empty icon="alert" title="加载失败" description={errorMessage(lists.error())}>
             <View class="flex-row gap-2">
               <Button label="重试" icon="refresh" variant="secondary" onPress={() => lists.refetch()} />
-              <Button label="资料来源" variant="ghost" onPress={() => nav.push({ name: "extensions" })} />
+              <Button label="插件" variant="ghost" onPress={() => nav.push({ name: "plugins" })} />
             </View>
           </Empty>
         }>
           <If when={lists()} else={<View class="items-center p-8"><Spinner /></View>}>
-            <If when={hero()}>{(list) => <HeroRow ext={ext} list={list()} />}</If>
+            <If when={hero()}>{(list) => <HeroRow plugin={plugin} list={list()} />}</If>
             <If when={categories().length > 0}>
               <View class="gap-3">
                 <SectionHeader title="分类" />
@@ -86,7 +78,7 @@ export function Home(props: { onReady?: () => void }) {
               </View>
             </If>
             <Each of={rows()} key={(l) => l.id}>
-              {(list) => <PosterRow ext={ext} list={list()} onMore={() => openList(list())} />}
+              {(list) => <PosterRow plugin={plugin} list={list()} onMore={() => openList(list())} />}
             </Each>
           </If>
         </If>
@@ -104,15 +96,15 @@ function ContinueRow() {
     <View class="gap-3">
       <SectionHeader title="继续观看" action="全部" onAction={() => nav.push({ name: "history" })} />
       <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
-        <Each of={allHistory().slice(0, 10)} key={(e) => `${e.media.ext}|${e.media.id}`}>
+        <Each of={allHistory().slice(0, 10)} key={(e) => mediaKeyOf(e.media)}>
           {(entry) => (
             <View style={{ width: wideWidth() }}>
               <BackdropTile
                 media={entry().media}
-                referer={refererFor(entry().media.ext)}
+                referer={refererFor(entry().media.catalog)}
                 caption={progressCaption(entry())}
                 progress={progressOf(entry())}
-                onPress={() => openMedia(entry().media.ext, entry().media)}
+                onPress={() => openMedia(entry().media.catalog, entry().media)}
               />
             </View>
           )}
@@ -122,8 +114,8 @@ function ContinueRow() {
   );
 }
 
-function HeroRow(props: { ext: Extension; list: MediaList }) {
-  const page = resource(() => props.list.id, (id) => fetchList(props.ext, id, 1));
+function HeroRow(props: { plugin: Plugin; list: MediaList }) {
+  const page = resource(() => props.list.id, (id) => fetchList(props.plugin, id, 1));
   const width = wideWidth;
   return (
     <View class="gap-3">
@@ -136,8 +128,8 @@ function HeroRow(props: { ext: Extension; list: MediaList }) {
                 <View style={{ width: width() }}>
                   <BackdropTile
                     media={media()}
-                    referer={imageReferer(props.ext)}
-                    onPress={() => openMedia(props.ext.manifest.id, media())}
+                    referer={imageReferer(props.plugin)}
+                    onPress={() => openMedia(props.plugin.manifest.id, media())}
                   />
                 </View>
               )}
@@ -149,11 +141,11 @@ function HeroRow(props: { ext: Extension; list: MediaList }) {
   );
 }
 
-function PosterRow(props: { ext: Extension; list: MediaList; onMore: () => void }) {
+function PosterRow(props: { plugin: Plugin; list: MediaList; onMore: () => void }) {
   const page = resource(
     () => props.list.id,
     (id) =>
-      fetchList(props.ext, id, 1).catch((e) => {
+      fetchList(props.plugin, id, 1).catch((e) => {
         console.warn(`榜单 ${props.list.title} 加载失败：${errorMessage(e)}`);
         throw e;
       }),
@@ -183,9 +175,9 @@ function PosterRow(props: { ext: Extension; list: MediaList; onMore: () => void 
                 {(media) => (
                   <PosterTile
                     media={media()}
-                    referer={imageReferer(props.ext)}
+                    referer={imageReferer(props.plugin)}
                     class={tile}
-                    onPress={() => openMedia(props.ext.manifest.id, media())}
+                    onPress={() => openMedia(props.plugin.manifest.id, media())}
                   />
                 )}
               </Each>

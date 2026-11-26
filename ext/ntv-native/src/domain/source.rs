@@ -1,0 +1,235 @@
+//! Playback source data (the `source` extension point): videos on a playback source, their lines and episodes, and paged results.
+//!
+//! These types are both exported to TSX (`JsObject`, fields in camelCase) and the format of plugin return values (`Deserialize`).
+//! What a plugin returns is normalized by [`SourceItem::normalize`] and the like: trimming and treating an empty string as absent;
+
+use nsh_core::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use super::media::lenient;
+
+const MEDIA_EXTENSIONS: &[&str] = &[".m3u8", ".mp4", ".flv", ".mkv", ".webm", ".mov", ".m4v"];
+
+/// One video on a playback source: an item of the search results.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceItem {
+    /// The video id (unique within the instance), handed back unchanged to the plugin's `detail`.
+    #[serde(deserialize_with = "lenient::string")]
+    pub id: String,
+    /// The title.
+    pub title: String,
+    /// The year.
+    #[serde(default, deserialize_with = "lenient::opt_string")]
+    pub year: Option<String>,
+    /// The poster URL.
+    #[serde(default)]
+    pub poster: Option<String>,
+    /// A note, such as "更新至第8集" or "HD".
+    #[serde(default)]
+    pub remarks: Option<String>,
+}
+
+impl SourceItem {
+    pub fn normalize(mut self) -> Option<Self> {
+        self.id = self.id.trim().to_owned();
+        self.title = self.title.trim().to_owned();
+        if self.id.is_empty() || self.title.is_empty() {
+            return None;
+        }
+        for field in [&mut self.year, &mut self.poster, &mut self.remarks] {
+            *field = clean(field.take());
+        }
+        Some(self)
+    }
+}
+
+/// A video detail: the video's information plus its playback lines.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceDetail {
+    /// The video itself (a plugin returns it on the same level as the lines).
+    #[serde(flatten)]
+    pub item: SourceItem,
+    /// The playback lines: directly playable ones first, the rest in the order the plugin gave.
+    #[serde(default)]
+    pub lines: Vec<PlayLine>,
+}
+
+impl SourceDetail {
+    /// Normalizes a detail a plugin returned; `None` when the video itself is invalid. Lines without episodes are dropped.
+    pub fn normalize(self) -> Option<Self> {
+        let item = self.item.normalize()?;
+        let mut lines: Vec<PlayLine> = self
+            .lines
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, line)| line.normalize(i))
+            .collect();
+        // A stable sort: directly playable ones first
+        lines.sort_by_key(|line| !line.playable);
+        Some(Self { item, lines })
+    }
+}
+
+/// One playback line.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayLine {
+    /// The line's name.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub playable: bool,
+    /// The episodes, in the order the plugin gave.
+    #[serde(default)]
+    pub episodes: Vec<Episode>,
+}
+
+impl PlayLine {
+    /// Normalizes one line: episodes without a URL are dropped and a missing episode and line name is filled in (`index` being the line's index); `None` without episodes.
+    fn normalize(mut self, index: usize) -> Option<Self> {
+        self.episodes = std::mem::take(&mut self.episodes)
+            .into_iter()
+            .filter(|e| !e.url.trim().is_empty())
+            .enumerate()
+            .map(|(i, e)| e.normalize(i))
+            .collect();
+        if self.episodes.is_empty() {
+            return None;
+        }
+        self.name = self.name.trim().to_owned();
+        if self.name.is_empty() {
+            self.name = format!("线路{}", index + 1);
+        }
+        self.playable = self.episodes.iter().any(|e| e.playable);
+        Some(self)
+    }
+}
+
+/// One episode.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
+#[serde(from = "RawEpisode")]
+pub struct Episode {
+    /// The episode name, such as "第01集" or "HD".
+    pub name: String,
+    /// The playback URL: a media URL, or a web play page and the like to be resolved by a `resolver`.
+    pub url: String,
+    pub playable: bool,
+}
+
+impl Episode {
+    /// Fills in "第N集" from the index when the episode has no name.
+    fn normalize(mut self, index: usize) -> Self {
+        if self.name.is_empty() {
+            self.name = format!("第{}集", index + 1);
+        }
+        self
+    }
+}
+
+#[derive(Deserialize)]
+struct RawEpisode {
+    #[serde(default)]
+    name: String,
+    url: String,
+    #[serde(default)]
+    playable: Option<bool>,
+}
+
+impl From<RawEpisode> for Episode {
+    fn from(raw: RawEpisode) -> Self {
+        let url = raw.url.trim().to_owned();
+        Self {
+            name: raw.name.trim().to_owned(),
+            playable: raw.playable.unwrap_or_else(|| is_media_url(&url)),
+            url,
+        }
+    }
+}
+
+/// One page of videos.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct SourcePage {
+    /// This page's videos (invalid ones already dropped).
+    pub items: Vec<SourceItem>,
+    /// Whether there is another page.
+    pub has_more: bool,
+}
+
+pub fn is_media_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return false;
+    }
+    let path = lower.split(['?', '#']).next().unwrap_or_default();
+    MEDIA_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
+}
+
+/// Trims; an empty string counts as absent.
+fn clean(value: Option<String>) -> Option<String> {
+    value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn 识别媒体地址() {
+        assert!(is_media_url(
+            "https://v.lzcdn31.com/20261006/12413_83b015d8/index.m3u8"
+        ));
+        assert!(is_media_url("HTTP://a.com/x.MP4?sign=1&t=2"));
+        assert!(!is_media_url(
+            "https://v.lzcdn31.com/share/9d0c28b6d738ff820e4fa6cb7e659344"
+        ));
+        assert!(!is_media_url("https://hn.bfvvs.com/play/b68YMXVe"));
+        assert!(!is_media_url(
+            "https://v.lzv40.com/20261103/P3YpNFhP/index.html"
+        ));
+        assert!(!is_media_url("ftp://a.com/x.mp4"));
+        assert!(!is_media_url("/x.m3u8"));
+    }
+
+    #[test]
+    fn 整理详情_推断可播放并排序线路() {
+        let raw = json!({
+            "id": 7, "title": " 片 ", "year": 1994, "poster": "",
+            "lines": [
+                { "name": "web", "episodes": [{ "name": "1", "url": "https://a.com/share/1" }] },
+                { "name": "", "episodes": [] },
+                { "episodes": [
+                    { "url": "https://a.com/1.m3u8" },
+                    { "name": "空地址", "url": " " },
+                    { "name": "强制", "url": "https://a.com/play?id=2", "playable": true },
+                ] },
+            ],
+        });
+        let d = serde_json::from_value::<SourceDetail>(raw)
+            .unwrap()
+            .normalize()
+            .unwrap();
+        assert_eq!(
+            (d.item.id.as_str(), d.item.title.as_str(), d.item.year.as_deref()),
+            ("7", "片", Some("1994"))
+        );
+        assert_eq!(d.item.poster, None);
+        let lines: Vec<_> = d.lines.iter().map(|l| (l.name.as_str(), l.playable)).collect();
+        // Empty lines dropped; a nameless line named after its original index; directly playable ones first
+        assert_eq!(lines, [("线路3", true), ("web", false)]);
+        let names: Vec<_> = d.lines[0].episodes.iter().map(|e| (e.name.as_str(), e.playable)).collect();
+        assert_eq!(names, [("第1集", true), ("强制", true)]);
+        assert!(!d.lines[1].episodes[0].playable);
+    }
+
+    #[test]
+    fn 无效影片() {
+        let item = |v| serde_json::from_value::<SourceItem>(v).ok().and_then(SourceItem::normalize);
+        assert!(item(json!({ "id": " ", "title": "x" })).is_none());
+        assert!(item(json!({ "id": "1", "title": "" })).is_none());
+        assert!(item(json!({ "id": [], "title": "x" })).is_none());
+    }
+}

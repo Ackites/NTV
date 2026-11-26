@@ -1,11 +1,11 @@
+//! Tests for the built-in TMDB plugin: they run on real API samples (tests/fixtures/tmdb) without going online.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use serde_json::{Value, json};
-
-use super::{BUILTINS, ExtensionInput, detail, list, lists, search};
+use super::{detail, list, lists, search};
 use crate::{
-    domain::ExtensionManifest,
+    application::{builtins, runtime::PluginRef},
+    domain::{FieldKind, ListLayout, PluginManifest},
     infrastructure::{
         http::Reply,
         script::{FetchFuture, Fetcher, block_on},
@@ -58,14 +58,16 @@ impl Fetcher for Fixtures {
 }
 
 fn source() -> &'static str {
-    BUILTINS
-        .iter()
-        .find(|s| ExtensionManifest::parse(s).is_ok_and(|m| m.id == "tmdb"))
-        .expect("内置 TMDB 扩展")
+    builtins::script("tmdb")
 }
 
-fn env() -> Value {
-    json!({ "TMDB_TOKEN": TOKEN })
+/// The TMDB plugin with its token filled in.
+fn tmdb() -> PluginRef {
+    PluginRef {
+        id: "tmdb".to_owned(),
+        source: Some(source().to_owned()),
+        config: BTreeMap::from([("TMDB_TOKEN".to_owned(), TOKEN.to_owned())]),
+    }
 }
 
 fn fixtures() -> Rc<Fixtures> {
@@ -74,40 +76,34 @@ fn fixtures() -> Rc<Fixtures> {
 
 #[test]
 fn 清单声明令牌配置项() {
-    let m = ExtensionManifest::parse(source()).unwrap();
+    let m = PluginManifest::parse(source()).unwrap();
     assert_eq!((m.id.as_str(), m.name.as_str()), ("tmdb", "TMDB"));
     assert_eq!(m.hosts, ["api.themoviedb.org"]);
     assert_eq!(m.image_referer, None);
-    assert_eq!(m.env.len(), 1);
-    assert_eq!(m.env[0].name, "TMDB_TOKEN");
-}
-
-#[test]
-fn 榜单分组() {
-    let env = env();
-    let ext = ExtensionInput {
-        source: source(),
-        env: &env,
-    };
-    let lists = block_on(lists(&ext, fixtures())).unwrap();
-    assert_eq!(lists[0].id, "trending_day");
-    assert_eq!(lists[0].group.as_deref(), Some("热门"));
-    assert!(
-        lists
-            .iter()
-            .filter(|l| l.group.as_deref() == Some("分类"))
-            .count()
-            >= 4
+    assert_eq!(m.settings.len(), 1);
+    assert_eq!(
+        (m.settings[0].name.as_str(), m.settings[0].kind),
+        ("TMDB_TOKEN", FieldKind::Secret)
     );
 }
 
 #[test]
+fn 榜单排布与图标() {
+    let ext = tmdb();
+    let lists = block_on(lists(&ext, fixtures())).unwrap();
+    assert_eq!(lists[0].id, "trending_day");
+    assert_eq!(lists[0].layout, ListLayout::Hero);
+    let tiles: Vec<_> = lists
+        .iter()
+        .filter(|l| l.layout == ListLayout::Tiles)
+        .collect();
+    assert_eq!(tiles.len(), 6);
+    assert!(tiles.iter().all(|l| l.icon.is_some()));
+}
+
+#[test]
 fn 今日热门混合电影与剧集() {
-    let env = env();
-    let ext = ExtensionInput {
-        source: source(),
-        env: &env,
-    };
+    let ext = tmdb();
     let f = fixtures();
     let page = block_on(list(&ext, f.clone(), "trending_day", 1)).unwrap();
     assert!(!page.items.is_empty());
@@ -130,11 +126,7 @@ fn 今日热门混合电影与剧集() {
 
 #[test]
 fn 榜单翻页() {
-    let env = env();
-    let ext = ExtensionInput {
-        source: source(),
-        env: &env,
-    };
+    let ext = tmdb();
     let f = fixtures();
     let page = block_on(list(&ext, f.clone(), "movie_popular", 2)).unwrap();
     assert_eq!(page.items.len(), 20);
@@ -144,11 +136,7 @@ fn 榜单翻页() {
 
 #[test]
 fn 电影详情() {
-    let env = env();
-    let ext = ExtensionInput {
-        source: source(),
-        env: &env,
-    };
+    let ext = tmdb();
     let d = block_on(detail(&ext, fixtures(), "movie/278"))
         .unwrap()
         .unwrap();
@@ -175,11 +163,7 @@ fn 电影详情() {
 
 #[test]
 fn 剧集详情() {
-    let env = env();
-    let ext = ExtensionInput {
-        source: source(),
-        env: &env,
-    };
+    let ext = tmdb();
     let d = block_on(detail(&ext, fixtures(), "tv/1399"))
         .unwrap()
         .unwrap();
@@ -198,11 +182,7 @@ fn 剧集详情() {
 #[test]
 fn 没有简体译名时用其他地区的中文名() {
     // Blade Runner 2099: the zh-CN title is empty (the API falls back to the English original) while Singapore has a Simplified title; "Sci-Fi & Fantasy" has no Chinese
-    let env = env();
-    let ext = ExtensionInput {
-        source: source(),
-        env: &env,
-    };
+    let ext = tmdb();
     let d = block_on(detail(&ext, fixtures(), "tv/171802"))
         .unwrap()
         .unwrap();
@@ -213,11 +193,7 @@ fn 没有简体译名时用其他地区的中文名() {
 
 #[test]
 fn 搜索() {
-    let env = env();
-    let ext = ExtensionInput {
-        source: source(),
-        env: &env,
-    };
+    let ext = tmdb();
     let page = block_on(search(&ext, fixtures(), "肖申克", 1)).unwrap();
     assert_eq!(page.items[0].title, "肖申克的救赎");
     assert_eq!(page.items[0].id, "movie/278");
@@ -225,10 +201,9 @@ fn 搜索() {
 
 #[test]
 fn 没有令牌时不发请求并提示填写() {
-    let env = Value::Null;
-    let ext = ExtensionInput {
-        source: source(),
-        env: &env,
+    let ext = PluginRef {
+        config: BTreeMap::new(),
+        ..tmdb()
     };
     let f = fixtures();
     let e = block_on(list(&ext, f.clone(), "trending_day", 1))
@@ -240,11 +215,7 @@ fn 没有令牌时不发请求并提示填写() {
 
 #[test]
 fn 令牌无效时说明原因() {
-    let env = env();
-    let ext = ExtensionInput {
-        source: source(),
-        env: &env,
-    };
+    let ext = tmdb();
     let f = Rc::new(Fixtures {
         status: Some(401),
         ..Fixtures::default()
@@ -257,11 +228,7 @@ fn 令牌无效时说明原因() {
 
 #[test]
 fn 无效的条目与榜单() {
-    let env = env();
-    let ext = ExtensionInput {
-        source: source(),
-        env: &env,
-    };
+    let ext = tmdb();
     assert_eq!(
         block_on(detail(&ext, fixtures(), "person/1")).unwrap(),
         None

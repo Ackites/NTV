@@ -1,13 +1,15 @@
-// ==NTVExtension==
+// ==NTVPlugin==
 // @id           douban
 // @name         豆瓣
-// @version      1
+// @version      2
+// @api          1
+// @provides     catalog
 // @description  豆瓣电影与剧集榜单、影视资料与搜索（m.douban.com 移动端接口）
 // @hosts        m.douban.com
 // @imageReferer https://m.douban.com/
-// ==/NTVExtension==
+// ==/NTVPlugin==
 
-// - lists()             → [{ id, title, group? }]
+// - lists()             → [{ id, title, layout?, icon? }]
 // - list(id, page)      → { items: Media[], hasMore }
 // - detail(id)          → MediaDetail | null
 // - search(kw, page)    → { items: Media[], hasMore }
@@ -20,21 +22,21 @@ const PAGE_SIZE = 20;
 const KINDS = ["movie", "tv"];
 
 const LISTS = [
-  { id: "movie_real_time_hotest", title: "实时热门电影", group: "热门" },
-  { id: "tv_real_time_hotest", title: "实时热门剧集", group: "热门" },
-  { id: "movie_showing", title: "影院热映", group: "热门" },
-  { id: "movie_hot_gaia", title: "豆瓣热门电影", group: "热门" },
-  { id: "tv_hot", title: "近期热门剧集", group: "热门" },
-  { id: "movie_weekly_best", title: "一周口碑电影榜", group: "排行榜" },
-  { id: "tv_chinese_best_weekly", title: "华语口碑剧集榜", group: "排行榜" },
-  { id: "tv_global_best_weekly", title: "全球口碑剧集榜", group: "排行榜" },
-  { id: "movie_top250", title: "豆瓣电影 Top250", group: "排行榜" },
-  { id: "tv_domestic", title: "国产剧", group: "分类" },
-  { id: "tv_american", title: "美剧", group: "分类" },
-  { id: "tv_korean", title: "韩剧", group: "分类" },
-  { id: "tv_japanese", title: "日剧", group: "分类" },
-  { id: "tv_animation", title: "动画", group: "分类" },
-  { id: "show_hot", title: "综艺", group: "分类" },
+  { id: "movie_real_time_hotest", title: "实时热门电影", layout: "hero" },
+  { id: "tv_real_time_hotest", title: "实时热门剧集" },
+  { id: "movie_showing", title: "影院热映" },
+  { id: "movie_hot_gaia", title: "豆瓣热门电影" },
+  { id: "tv_hot", title: "近期热门剧集" },
+  { id: "movie_weekly_best", title: "一周口碑电影榜" },
+  { id: "tv_chinese_best_weekly", title: "华语口碑剧集榜" },
+  { id: "tv_global_best_weekly", title: "全球口碑剧集榜" },
+  { id: "movie_top250", title: "豆瓣电影 Top250" },
+  { id: "tv_domestic", title: "国产剧", layout: "tiles", icon: "tv" },
+  { id: "tv_american", title: "美剧", layout: "tiles", icon: "clapper" },
+  { id: "tv_korean", title: "韩剧", layout: "tiles", icon: "heart" },
+  { id: "tv_japanese", title: "日剧", layout: "tiles", icon: "sun" },
+  { id: "tv_animation", title: "动画", layout: "tiles", icon: "sparkles" },
+  { id: "show_hot", title: "综艺", layout: "tiles", icon: "mic" },
 ];
 
 export function lists() {

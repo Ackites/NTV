@@ -1,48 +1,52 @@
-import { Catalog, type VodDetail } from "ntv-native";
+import { type SourceDetail, Sources } from "ntv-native";
 import type { Binding } from "../store/bindings";
-import type { Source } from "../store/sources";
+import type { ActiveInstance } from "../store/instances";
 import { errorMessage } from "./error";
+import { lineCanPlay } from "./playability";
 import { sameTitle } from "./title-match";
 
 export type Playback =
-  | { state: "ready"; source: Source; vod: VodDetail; matched: boolean }
+  | { state: "ready"; source: ActiveInstance; detail: SourceDetail; matched: boolean }
   | { state: "choose" }
+  /** No playback source is available yet. */
   | { state: "no-sources" }
+  /** Every playback source failed its request. */
   | { state: "error"; message: string };
 
 const MAX_CANDIDATES_PER_SOURCE = 2;
 
-const isPlayable = (vod: VodDetail | null | undefined): vod is VodDetail =>
-  !!vod && vod.lines.some((l) => l.playable && l.episodes.length > 0);
+/** It has a playable line. */
+const isPlayable = (detail: SourceDetail | null | undefined): detail is SourceDetail => !!detail && detail.lines.some(lineCanPlay);
 
 export async function resolvePlayback(
   target: { title: string; year: string | null },
   binding: Binding | null,
-  sources: readonly Source[],
+  sources: readonly ActiveInstance[],
 ): Promise<Playback> {
   if (sources.length === 0) return { state: "no-sources" };
 
   if (binding) {
-    const source = sources.find((s) => s.api === binding.api);
+    const source = sources.find((s) => s.instance.id === binding.instance);
     if (source) {
       try {
-        const vod = await Catalog.detail(source.api, binding.vodId);
-        if (isPlayable(vod)) return { state: "ready", source, vod, matched: false };
+        const detail = await Sources.detail(source.ref, binding.itemId);
+        if (isPlayable(detail)) return { state: "ready", source, detail, matched: false };
       } catch {
+        // The bound source is temporarily unavailable or the film was taken down: matched again
       }
     }
   }
 
-  const searches = await Promise.allSettled(sources.map((s) => Catalog.search(s.api, target.title, 1)));
+  const searches = await Promise.allSettled(sources.map((s) => Sources.search(s.ref, target.title, 1)));
   for (const [i, result] of searches.entries()) {
     if (result.status !== "fulfilled") continue;
     const candidates = result.value.items
-      .filter((vod) => sameTitle(vod, target.title, target.year))
+      .filter((item) => sameTitle(item, target.title, target.year))
       .slice(0, MAX_CANDIDATES_PER_SOURCE);
     for (const candidate of candidates) {
       try {
-        const vod = await Catalog.detail(sources[i].api, candidate.id);
-        if (isPlayable(vod)) return { state: "ready", source: sources[i], vod, matched: true };
+        const detail = await Sources.detail(sources[i].ref, candidate.id);
+        if (isPlayable(detail)) return { state: "ready", source: sources[i], detail, matched: true };
       } catch {
       }
     }

@@ -1,16 +1,18 @@
+// One playback source's search results (the "选择播放源" page): the source's name and state, with the first page of posters in a row when there are results and the source's note as the caption (updated to episode N / HD).
 import { List, Text, View } from "nsh";
-import type { VodSummary } from "ntv-native";
+import type { SourceItem } from "ntv-native";
 import type { SourceResult } from "../lib/source-search";
-import type { Source } from "../store/sources";
+import type { ActiveInstance } from "../store/instances";
 import { Badge, Spinner } from "../ui";
 import { PosterTile } from "./MediaTiles";
 
 export function SourceSection(props: {
-  source: Source;
+  source: ActiveInstance;
   result: SourceResult | undefined;
+  /** The id of the film in use belonging to this playback source, outlined on its poster. */
   selectedId?: string;
-  filter?: (vod: VodSummary) => boolean;
-  onOpen: (vod: VodSummary) => void;
+  filter?: (item: SourceItem) => boolean;
+  onOpen: (item: SourceItem) => void;
 }) {
   const all = () => (props.result?.state === "ready" ? props.result.items : []);
   const items = () => (props.filter ? all().filter(props.filter) : all());
@@ -26,7 +28,7 @@ export function SourceSection(props: {
   return (
     <View class="gap-2">
       <View class="flex-row items-center gap-2 px-4">
-        <Text class="flex-1 text-[17px] font-semibold text-foreground line-clamp-1">{props.source.name}</Text>
+        <Text class="flex-1 text-[17px] font-semibold text-foreground line-clamp-1">{props.source.instance.name}</Text>
         <If when={props.result?.state !== "pending"} else={<Spinner size="sm" />}>
           {status()}
         </If>
@@ -38,20 +40,20 @@ export function SourceSection(props: {
         <List
           horizontal
           each={items()}
-          keyExtractor={(vod) => vod.id}
+          keyExtractor={(item) => item.id}
           estimatedItemSize={124}
           class="h-60"
           contentClass="gap-3 px-4"
           scrollbar={false}
         >
-          {(vod) => (
+          {(item) => (
             <View class="w-28">
               <PosterTile
-                media={{ title: vod().name, poster: vod().pic ?? null, backdrop: null, year: vod().year ?? null, rating: null }}
+                media={{ title: item().title, poster: item().poster ?? null, backdrop: null, year: item().year ?? null, rating: null }}
                 referer={null}
-                caption={vod().remarks ?? vod().year ?? " "}
-                selected={props.selectedId === vod().id}
-                onPress={() => props.onOpen(vod())}
+                caption={item().remarks ?? item().year ?? " "}
+                selected={props.selectedId === item().id}
+                onPress={() => props.onOpen(item())}
               />
             </View>
           )}
