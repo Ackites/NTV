@@ -16,6 +16,7 @@ import { SourceAdd } from "./pages/SourceAdd";
 import { SourceEdit } from "./pages/SourceEdit";
 import { Sources } from "./pages/Sources";
 import { UiGallery } from "./pages/UiGallery";
+import { LaunchCover } from "./ui";
 
 function App() {
   return (
@@ -74,6 +75,7 @@ function App() {
           }
         }}
       </NavStack>
+      <LaunchCover />
     </View>
   );
 }

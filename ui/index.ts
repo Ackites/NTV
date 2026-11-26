@@ -5,6 +5,7 @@ export type { ButtonProps, ButtonSize, ButtonVariant, IconButtonVariant } from "
 export { GlassBackdrop, GlassGroup, glassLook, setGlassLook } from "./glass";
 export type { GlassLook } from "./glass";
 export { Icon, ICON_NAMES } from "./icon";
+export { hideLaunchCover, LaunchCover } from "./launch-cover";
 export type { IconName, IconSize, IconTone } from "./icon";
 export { ProgressRing } from "./progress-ring";
 export { Skeleton, Spinner } from "./spinner";

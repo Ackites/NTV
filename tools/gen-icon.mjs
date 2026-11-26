@@ -2,6 +2,9 @@
 // - foreground.svg → foreground.png: the play button and a stack of green cards (on a transparent background with the subject inside the central 66dp safe circle);
 // - background.svg → background.png: a diagonal gradient from bright to dark green;
 // - monochrome.svg → monochrome.png: the themed icon's silhouette (Android 13+ taking only its transparency and tinting it).
+// nsh.json's icon.android references these three PNGs.
+// It also writes the launch screen logo assets/launch/logo@3x.png (288×288, that is 96×96dp: the rounded square app icon),
+// and a composite preview .nsh/icon-preview.png (masked as a rounded square and as a circle) which is not committed.
 //
 // Rendering uses Microsoft Edge's headless mode (bundled with Windows, drawing SVG gradients, filters and masks to the browser standards) with no npm dependency.
 // Without Edge, NTV_EDGE names the path of msedge.exe (or any Chromium based browser).
@@ -17,6 +20,10 @@ const WORK_DIR = join(ROOT, ".nsh/icon");
 /** The output's side length (pixels). */
 const SIZE = 864;
 const LAYERS = ["foreground", "background", "monochrome"];
+/** The launch logo's side length (pixels), shown by nsh at 3x, that is 96×96dp. */
+const LAUNCH_SIZE = 288;
+/** The launch logo's corner radius (a share of its side), close to the rounded square icon on the launcher. */
+const LAUNCH_RADIUS = "23%";
 
 /** Finding Edge: the environment variable first and then Windows' two default install locations. */
 function findBrowser() {
@@ -104,6 +111,16 @@ const previewHtml = `<!doctype html>${PAGE_STYLE}
   ${tile("50%", layer("background") + layer("foreground"))}
   ${tile("50%", `<div style="position:absolute;inset:0;background:#3a4256"></div>${themed}`)}
 </div>`;
+// The launch logo: the background and foreground layers taking only the central 72dp the launcher shows, masked as a rounded square
+const launchTile = (size) => {
+  const img = (name) =>
+    `<img src="${fileUrl(join(ICON_DIR, `${name}.png`))}" style="position:absolute;width:${size * 1.5}px;height:${size * 1.5}px;left:${-size / 4}px;top:${-size / 4}px">`;
+  return `<div style="position:relative;width:${size}px;height:${size}px;border-radius:${LAUNCH_RADIUS};overflow:hidden">${img("background")}${img("foreground")}</div>`;
+};
+mkdirSync(join(ROOT, "assets/launch"), { recursive: true });
+screenshot("launch", `<!doctype html>${PAGE_STYLE}${launchTile(LAUNCH_SIZE)}`, LAUNCH_SIZE, LAUNCH_SIZE, join(ROOT, "assets/launch/logo@3x.png"));
+console.log(`assets/launch/logo@3x.png（${LAUNCH_SIZE}×${LAUNCH_SIZE}）`);
+
 const preview = join(ROOT, ".nsh/icon-preview.png");
 screenshot("preview", previewHtml, TILE * 3 + 160, TILE + 80, preview);
 console.log(".nsh/icon-preview.png（预览）");

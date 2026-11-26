@@ -59,6 +59,7 @@ export function TabPane(props: { active: boolean; children: JSX.Element }) {
   );
 }
 
+/** The bottom navigation: a glass capsule centered over the bottom of the page with icons only, the selected one in the accent color over a sliding background block (glass-active, following the theme). */
 function BottomBar<T extends string>(props: NavProps<T>) {
   return (
     <View
@@ -71,7 +72,7 @@ function BottomBar<T extends string>(props: NavProps<T>) {
           orientation="horizontal"
           accessibilityLabel="主导航"
           class="flex-row gap-1"
-          indicatorClass="inset-y-0 rounded-full bg-accent"
+          indicatorClass="inset-y-0 rounded-full bg-glass-active"
         >
           <Each of={[...props.items]} key={(item) => item.id}>
             {(item) => (
