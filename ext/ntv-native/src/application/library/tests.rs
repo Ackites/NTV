@@ -273,6 +273,24 @@ fn 宽松整理扩展返回的条目() {
 }
 
 #[test]
+fn 宽松整理扩展返回的榜单() {
+    let src = custom(
+        r#"export function lists() { return [
+            { id: 1, title: " 热门 ", group: " " },
+            { id: " ", title: "没有 id" },
+            { id: "x", title: "" },
+            { id: "y", title: "分类榜", group: " 分类 " },
+        ]; }"#,
+    );
+    let lists = block_on(lists(&ext(&src), fixtures())).unwrap();
+    let got: Vec<_> = lists
+        .iter()
+        .map(|l| (l.id.as_str(), l.title.as_str(), l.group.as_deref()))
+        .collect();
+    assert_eq!(got, [("1", "热门", None), ("y", "分类榜", Some("分类"))]);
+}
+
+#[test]
 fn 返回格式不对时报错() {
     let e = block_on(list(
         &ext(&custom("export function list() { return []; }")),

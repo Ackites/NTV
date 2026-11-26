@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use serde_json::{Value, json};
 
-use super::{FetchFuture, Fetcher, block_on, call, host::is_allowed};
+use super::{FetchFuture, Fetcher, block_on, call, host::allowed_url};
 
 /// One recorded request: the URL and the headers.
 type Request = (String, Vec<(String, String)>);
@@ -130,14 +130,38 @@ fn 缺少导出与语法错误() {
 #[test]
 fn 域名白名单() {
     let hosts = ["douban.com".to_owned(), "*.tmdb.org".to_owned()];
-    assert!(is_allowed("https://douban.com/x", &hosts));
-    assert!(is_allowed("https://m.douban.com:443/x?y", &hosts));
-    assert!(is_allowed("HTTPS://API.TMDB.ORG/3", &hosts));
-    assert!(!is_allowed("https://evildouban.com/", &hosts));
-    assert!(!is_allowed("https://douban.com.evil.com/", &hosts));
-    assert!(!is_allowed("https://user@evil.com/douban.com", &hosts));
-    assert!(!is_allowed("file:///etc/passwd", &hosts));
-    assert!(!is_allowed("https://x.com/", &[]));
+    let ok = |url: &str| allowed_url(url, &hosts).is_some();
+    assert!(ok("https://douban.com/x"));
+    assert!(ok("https://m.douban.com:443/x?y"));
+    assert!(ok("HTTPS://API.TMDB.ORG/3"));
+    assert!(ok("https://m.douban.com./x"));
+    assert!(!ok("https://evildouban.com/"));
+    assert!(!ok("https://douban.com.evil.com/"));
+    assert!(!ok("https://user@evil.com/douban.com"));
+    assert!(!ok("file:///etc/passwd"));
+    assert!(!ok("not a url"));
+    assert!(allowed_url("https://x.com/", &[]).is_none());
+}
+
+#[test]
+fn 域名白名单_按标准解析_不被特殊写法绕过() {
+    let hosts = ["m.douban.com".to_owned()];
+    // A backslash counts as a slash in an http(s) URL: the real host is evil.com
+    assert_eq!(
+        allowed_url("https://evil.com\\@m.douban.com/", &hosts),
+        None
+    );
+    // A percent-encoded host is decoded before comparing
+    assert_eq!(
+        allowed_url("https://m%2Edouban.com/x", &hosts).as_deref(),
+        Some("https://m.douban.com/x")
+    );
+    assert_eq!(allowed_url("https://evil%2Ecom/", &hosts), None);
+    // What reaches the network layer on success is the normalized URL
+    assert_eq!(
+        allowed_url(" HTTPS://M.Douban.COM/a b?q=中 ", &hosts).as_deref(),
+        Some("https://m.douban.com/a%20b?q=%E4%B8%AD")
+    );
 }
 
 #[test]

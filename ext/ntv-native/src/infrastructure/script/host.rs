@@ -6,6 +6,7 @@ use boa_engine::{
     object::ObjectInitializer, property::Attribute,
 };
 use serde_json::Value;
+use url::Url;
 
 pub type FetchFuture = Pin<Box<dyn Future<Output = Result<String, String>>>>;
 
@@ -77,11 +78,11 @@ async fn http_get(
             .ok_or_else(|| JsNativeError::error().with_message("宿主未初始化"))?;
         (url, headers, host)
     };
-    if !is_allowed(&url, &host.allowed_hosts) {
+    let Some(url) = allowed_url(&url, &host.allowed_hosts) else {
         return Err(JsNativeError::error()
             .with_message(format!("不允许访问 {url}：不在扩展声明的域名内"))
             .into());
-    }
+    };
     let text = host
         .fetcher
         .get(&url, headers)
@@ -90,26 +91,22 @@ async fn http_get(
     Ok(JsString::from(text.as_str()).into())
 }
 
-fn host_of(url: &str) -> Option<String> {
-    let lower = url.trim().to_ascii_lowercase();
-    let rest = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority.rsplit('@').next()?.split(':').next()?;
-    (!host.is_empty()).then(|| host.to_owned())
-}
-
-pub(super) fn is_allowed(url: &str, allowed_hosts: &[String]) -> bool {
-    let Some(host) = host_of(url) else {
-        return false;
-    };
-    allowed_hosts.iter().any(|allowed| {
+///
+/// URLs are parsed by the WHATWG URL standard (the same as browsers and the platform's network stack): splitting the string by hand would take `https://evil.com\@m.douban.com/`
+/// for `m.douban.com` while the real request goes to `evil.com`. The check and the request use the same parsed result, so the two cannot disagree.
+pub(super) fn allowed_url(url: &str, allowed_hosts: &[String]) -> Option<String> {
+    let parsed = Url::parse(url.trim()).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = parsed.host_str()?.trim_end_matches('.');
+    let allowed = allowed_hosts.iter().any(|allowed| {
         let allowed = allowed.trim().trim_start_matches("*.").to_ascii_lowercase();
         !allowed.is_empty()
             && (host == allowed
                 || host
                     .strip_suffix(allowed.as_str())
                     .is_some_and(|prefix| prefix.ends_with('.')))
-    })
+    });
+    allowed.then(|| parsed.into())
 }

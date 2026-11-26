@@ -57,8 +57,7 @@ pub async fn lists(
     let value = call(ext, fetcher, "lists", &[]).await?;
     let lists = array(value, "lists")?
         .into_iter()
-        .filter_map(|v| serde_json::from_value::<MediaList>(v).ok())
-        .filter(|l| !l.id.trim().is_empty() && !l.title.trim().is_empty())
+        .filter_map(|v| serde_json::from_value::<MediaList>(v).ok()?.normalize())
         .collect();
     Ok(lists)
 }

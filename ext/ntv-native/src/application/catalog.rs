@@ -71,13 +71,51 @@ pub async fn search(api: &str, keyword: &str, page: u32) -> Result<VodPage, Cata
 }
 
 pub async fn detail(api: &str, id: &str) -> Result<Option<VodDetail>, CatalogError> {
-    let mut items = request(api, &[("ac", "detail"), ("ids", id)]).await?.items;
-    let index = items.iter().position(|v| v.summary.id == id).unwrap_or(0);
-    Ok((index < items.len()).then(|| items.swap_remove(index)))
+    let items = request(api, &[("ac", "detail"), ("ids", id)]).await?.items;
+    Ok(pick(items, id))
+}
+
+///
+fn pick(mut items: Vec<VodDetail>, id: &str) -> Option<VodDetail> {
+    match items.iter().position(|v| v.summary.id == id) {
+        Some(index) => Some(items.swap_remove(index)),
+        None if items.len() == 1 => items.pop(),
+        None => None,
+    }
 }
 
 async fn request(api: &str, query: &[(&str, &str)]) -> Result<maccms::Response, CatalogError> {
     let base = endpoint::normalize(api)?;
     let text = http::get_text(&endpoint::url(&base, query)).await?;
     Ok(maccms::parse(&text)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::VodSummary;
+
+    fn vod(id: &str) -> VodDetail {
+        VodDetail {
+            summary: VodSummary {
+                id: id.to_owned(),
+                ..VodSummary::default()
+            },
+            ..VodDetail::default()
+        }
+    }
+
+    #[test]
+    fn 详情只取请求的那一部() {
+        let id = |v: Option<VodDetail>| v.map(|v| v.summary.id);
+        assert_eq!(id(pick(vec![vod("7")], "7")), Some("7".to_owned()));
+        // A single returned work is taken (a few sites write ids differently, with a leading zero)
+        assert_eq!(id(pick(vec![vod("07")], "7")), Some("07".to_owned()));
+        assert_eq!(
+            id(pick(vec![vod("1"), vod("7"), vod("9")], "7")),
+            Some("7".to_owned())
+        );
+        assert_eq!(id(pick(vec![vod("1"), vod("9")], "7")), None);
+        assert_eq!(id(pick(Vec::new(), "7")), None);
+    }
 }

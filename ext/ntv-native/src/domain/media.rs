@@ -153,6 +153,15 @@ pub struct MediaList {
     pub group: Option<String>,
 }
 
+impl MediaList {
+    pub fn normalize(mut self) -> Option<Self> {
+        self.id = self.id.trim().to_owned();
+        self.title = self.title.trim().to_owned();
+        self.group = clean(self.group.take());
+        (!self.id.is_empty() && !self.title.is_empty()).then_some(self)
+    }
+}
+
 /// One page of media.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct MediaPage {
