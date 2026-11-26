@@ -586,6 +586,14 @@ test("切到我的 Tab 进入播放源并返回", async () => {
   await app.waitFor("还没有播放源", { state: "gone" });
 });
 
+test("关于页可从我的 Tab 打开，显示版本", async () => {
+  const app = await open("./App.tsx");
+  await app.press("role:tab[我的]");
+  await app.press("关于");
+  await app.waitFor("版本 1.0.0（1）");
+});
+
+// The tests are a development build with the component gallery entry, which a release does not have
 test("组件展示页可从我的 Tab 打开", async () => {
   const app = await open("./App.tsx");
   await app.press("role:tab[我的]");

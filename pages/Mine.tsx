@@ -1,9 +1,10 @@
-import { Scroll, View } from "nsh";
+import { appInfo, Scroll, View } from "nsh";
 import { nav } from "../nav";
 import { allFavorites } from "../store/favorites";
 import { allHistory } from "../store/history";
 import { primaryCatalog } from "../store/catalog";
 import { allInstances } from "../store/instances";
+import { versionLabel } from "./About";
 import { IconTile, ListItem, ListSection, Separator, TabBarSpacer } from "../ui";
 
 export function Mine() {
@@ -39,13 +40,23 @@ export function Mine() {
             onPress={() => nav.push({ name: "sources" })}
           />
         </ListSection>
-        <ListSection title="开发">
+        <ListSection title="其他">
           <ListItem
-            title="组件展示"
-            leading={<IconTile icon="grid" color="purple" />}
-            onPress={() => nav.push({ name: "gallery" })}
+            title="关于"
+            subtitle={versionLabel() || undefined}
+            leading={<IconTile icon="info" color="gray" />}
+            onPress={() => nav.push({ name: "about" })}
           />
         </ListSection>
+        <If when={appInfo().development}>
+          <ListSection title="开发">
+            <ListItem
+              title="组件展示"
+              leading={<IconTile icon="grid" color="purple" />}
+              onPress={() => nav.push({ name: "gallery" })}
+            />
+          </ListSection>
+        </If>
         <TabBarSpacer />
       </View>
     </Scroll>

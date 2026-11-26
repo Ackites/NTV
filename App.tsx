@@ -1,6 +1,7 @@
 import { mount, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { nav } from "./nav";
+import { About } from "./pages/About";
 import { Favorites } from "./pages/Favorites";
 import { History } from "./pages/History";
 import { Main } from "./pages/Main";
@@ -38,6 +39,8 @@ function App() {
               return <Favorites />;
             case "gallery":
               return <UiGallery />;
+            case "about":
+              return <About />;
             case "plugins":
               return <Plugins />;
             case "plugin":

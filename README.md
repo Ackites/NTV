@@ -47,7 +47,7 @@ NTV/
 ├── App.tsx / App.test.tsx   # 入口（导航栈 + 路由）与无头流程测试
 ├── nav.ts                   # 唯一的导航栈与路由类型
 ├── pages/                   # 页面：Main（三个 Tab）、Home、Search、Mine、MediaList、MediaDetail、Match、Player、History、Favorites、
-│                            #       Plugins、PluginDetail、PluginAdd、PluginIndex、Sources、SourceAdd、SourceEdit、UiGallery
+│                            #       Plugins、PluginDetail、PluginAdd、PluginIndex、Sources、SourceAdd、SourceEdit、UiGallery、About
 ├── components/              # 懂业务数据的组件：影视卡片与海报网格、详情页播放区、播放器控制层、播放源结果分组、配置项表单、VideoPlayer
 ├── ui/                      # 应用自己的设计系统：按钮、图标、输入框、底栏、玻璃材质等；页面只从这里取控件
 ├── store/                   # 持久化状态：插件订阅与配置项、播放源实例、首页来源、主题、插件仓库、绑定、历史、收藏

@@ -10,7 +10,9 @@ export type Route =
   | { name: "source-edit"; id: string }
   | { name: "history" }
   | { name: "favorites" }
+  /** The component gallery, reachable only from a development build's "我的". */
   | { name: "gallery" }
+  | { name: "about" }
   | { name: "plugins" }
   | { name: "plugin"; id: string }
   | { name: "plugin-add" }

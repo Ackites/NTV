@@ -160,6 +160,11 @@ const GLYPHS = {
     line(cx, [12, 7.5, 12, 13]);
     circle(cx, 12, 16.5, 1.1, true);
   },
+  info: (cx) => {
+    circle(cx, 12, 12, 8.5);
+    circle(cx, 12, 7.8, 1.1, true);
+    line(cx, [12, 11, 12, 16.5]);
+  },
   more: (cx) => {
     for (const x of [6, 12, 18]) circle(cx, x, 12, 1.6, true);
   },
