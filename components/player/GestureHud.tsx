@@ -1,0 +1,57 @@
+// The gesture hint: while a swipe seeks or adjusts the brightness or volume, or a long press speeds up, the current value shows over the picture.
+import { Text, View } from "nsh";
+import { formatDuration } from "../../lib/time";
+import { GlassBackdrop, Icon } from "../../ui";
+
+export type Hud =
+  | { kind: "seek"; target: number; delta: number; duration: number }
+  | { kind: "brightness" | "volume"; value: number }
+  | { kind: "boost"; rate: number };
+
+/** Takes one kind of hint, null when it is another (for If). */
+function only<K extends Hud["kind"]>(hud: Hud, ...kinds: K[]): Extract<Hud, { kind: K }> | null {
+  return (kinds as string[]).includes(hud.kind) ? (hud as Extract<Hud, { kind: K }>) : null;
+}
+
+export function GestureHud(props: { hud: Hud }) {
+  return (
+    <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
+      <If when={only(props.hud, "boost")}>
+        {(hud) => (
+          <View class="absolute top-4 flex-row items-center gap-2 overflow-hidden rounded-full px-4 py-2">
+            <GlassBackdrop />
+            <Icon name="gauge" size="sm" />
+            <Text class="text-[15px] font-semibold text-scrim-foreground">{`${hud().rate}×`}</Text>
+          </View>
+        )}
+      </If>
+      <If when={only(props.hud, "seek")}>
+        {(hud) => (
+          <View class="items-center gap-1 overflow-hidden rounded-[14px] px-5 py-3">
+            <GlassBackdrop />
+            <Text class="text-[22px] font-semibold text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+              {`${formatDuration(hud().target)} / ${formatDuration(hud().duration)}`}
+            </Text>
+            <Text class="text-[15px] text-scrim-foreground/80" style={{ fontVariant: ["tabular-nums"] }}>
+              {`${hud().delta >= 0 ? "+" : "-"}${formatDuration(Math.abs(hud().delta))}`}
+            </Text>
+          </View>
+        )}
+      </If>
+      <If when={only(props.hud, "brightness", "volume")}>
+        {(hud) => (
+          <View
+            accessibilityLabel={`${hud().kind === "brightness" ? "亮度" : "音量"} ${Math.round(hud().value * 100)}%`}
+            class="w-48 flex-row items-center gap-3 overflow-hidden rounded-full px-4 py-3"
+          >
+            <GlassBackdrop />
+            <Icon name={hud().kind === "brightness" ? "sun" : "volume"} size="md" />
+            <View class="h-1.5 flex-1 overflow-hidden rounded-full bg-scrim-foreground/30">
+              <View class="h-full rounded-full bg-scrim-foreground" style={{ width: `${Math.round(hud().value * 100)}%` }} />
+            </View>
+          </View>
+        )}
+      </If>
+    </View>
+  );
+}

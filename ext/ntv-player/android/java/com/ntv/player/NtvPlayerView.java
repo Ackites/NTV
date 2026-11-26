@@ -11,8 +11,12 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.common.text.Cue;
+import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -43,6 +47,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable progressTick = this::reportProgress;
     private final Runnable applySource = this::applySource;
+    private final Levels levels;
 
     /** The Rust event outlet (a ComponentContext pointer); 0 once it is released. */
     private long handle;
@@ -53,6 +58,9 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     private boolean released;
     private int videoWidth;
     private int videoHeight;
+    /** The picture aspect: fit (show it whole), fill (cover and crop), 16:9 and 4:3 (shown whole in that ratio). */
+    private String resizeMode = "fit";
+    private float rate = 1f;
 
     public NtvPlayerView(Context context, long handle) {
         super(context);
@@ -65,6 +73,9 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         player.addListener(this);
         // The same as NSH's <Video>: paused defaults to false (ExoPlayer itself does not autoplay)
         player.setPlayWhenReady(true);
+        levels = new Levels(context);
+        // The gestures start from the current brightness and volume, so they are reported once right after creation
+        ui.post(this::reportLevels);
     }
 
     // ---------------------------------------------------------------- Props (called from Rust)
@@ -89,10 +100,46 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         player.setPlayWhenReady(!paused);
     }
 
+    /** The playback speed (0.25 to 4), kept across episodes. */
+    public void setRate(double value) {
+        rate = (float) Math.max(0.25, Math.min(4, value));
+        player.setPlaybackParameters(new PlaybackParameters(rate));
+    }
+
+    public void setResizeMode(String value) {
+        String next = value == null || value.isEmpty() ? "fit" : value;
+        if (!next.equals(resizeMode)) {
+            resizeMode = next;
+            fitTexture();
+        }
+    }
+
     // ---------------------------------------------------------------- Commands (called from Rust)
 
     public void seekTo(double seconds) {
         player.seekTo(Math.max(0L, (long) (seconds * 1000)));
+    }
+
+    /** Switches the audio track or the subtitles: {"type":"audio"|"text","id":"group:track"}, an empty subtitle id turning them off. */
+    public void selectTrack(String json) {
+        try {
+            JSONObject args = new JSONObject(json);
+            TrackMenu.select(player, args.optString("type", "audio"), args.optString("id", ""));
+        } catch (JSONException ignored) {
+            // Wrong arguments: nothing is switched
+        }
+    }
+
+    /** This window's brightness, 0 to 1; a negative value follows the system again. */
+    public void setBrightness(double value) {
+        levels.setBrightness(value);
+        reportLevels();
+    }
+
+    /** The media volume, 0 to 1. */
+    public void setVolume(double value) {
+        levels.setVolume(value);
+        reportLevels();
     }
 
     /** Releases the player; this object is not used afterwards. Calling it again is harmless. */
@@ -104,6 +151,9 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         ui.removeCallbacks(applySource);
         player.removeListener(this);
         player.release();
+        setKeepScreenOn(false);
+        // The brightness only applies on the playback page: leaving it follows the system again
+        levels.setBrightness(-1);
     }
 
     // ---------------------------------------------------------------- The media source
@@ -141,6 +191,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
                 ? new HlsMediaSource.Factory(http).setPlaylistParserFactory(new AdFilter())
                 : new DefaultMediaSourceFactory(http);
         player.setMediaSource(factory.createMediaSource(item.build()));
+        player.setPlaybackParameters(new PlaybackParameters(rate));
         player.prepare();
         emit("loadStart", new JSONObject());
     }
@@ -167,6 +218,24 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     public void onIsPlayingChanged(boolean playing) {
         ui.removeCallbacks(progressTick);
         if (playing) ui.post(progressTick);
+        // No screen sleep while playing; the system gets it back once paused
+        setKeepScreenOn(playing);
+    }
+
+    @Override
+    public void onTracksChanged(Tracks tracks) {
+        emit("tracks", TrackMenu.describe(tracks));
+    }
+
+    @Override
+    public void onCues(CueGroup cues) {
+        StringBuilder text = new StringBuilder();
+        for (Cue cue : cues.cues) {
+            if (cue.text == null) continue;
+            if (text.length() > 0) text.append('\n');
+            text.append(cue.text);
+        }
+        emit("cues", put(new JSONObject(), "text", text.toString()));
     }
 
     @Override
@@ -209,12 +278,27 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         int w = getWidth();
         int h = getHeight();
         if (w == 0 || h == 0 || videoWidth == 0 || videoHeight == 0) return;
-        float scale = Math.min((float) w / videoWidth, (float) h / videoHeight);
-        texture.setLayoutParams(new LayoutParams(
-                Math.round(videoWidth * scale), Math.round(videoHeight * scale), Gravity.CENTER));
+        float vw = videoWidth;
+        float vh = videoHeight;
+        if ("16:9".equals(resizeMode)) {
+            vw = 16;
+            vh = 9;
+        } else if ("4:3".equals(resizeMode)) {
+            vw = 4;
+            vh = 3;
+        }
+        float sx = w / vw;
+        float sy = h / vh;
+        float scale = "fill".equals(resizeMode) ? Math.max(sx, sy) : Math.min(sx, sy);
+        texture.setLayoutParams(new LayoutParams(Math.round(vw * scale), Math.round(vh * scale), Gravity.CENTER));
     }
 
     // ---------------------------------------------------------------- Utilities
+
+    private void reportLevels() {
+        if (released) return;
+        emit("levels", put(put(new JSONObject(), "brightness", levels.brightness()), "volume", levels.volume()));
+    }
 
     private void reportProgress() {
         if (released) return;

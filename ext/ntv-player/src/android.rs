@@ -111,6 +111,22 @@ impl NativeComponent for Player {
                     .map_or_else(|| "{}".to_owned(), JsonValue::to_string);
                 call_with_string(env, view, "setHeaders", &json);
             }
+            "rate" => {
+                let rate = value
+                    .and_then(JsonValue::as_f64)
+                    .filter(|r| r.is_finite() && *r > 0.0);
+                call(
+                    env,
+                    view,
+                    "setRate",
+                    "(D)V",
+                    &[JValue::Double(rate.unwrap_or(1.0))],
+                );
+            }
+            "resizeMode" => {
+                let mode = value.and_then(JsonValue::as_str).unwrap_or("fit");
+                call_with_string(env, view, "setResizeMode", mode);
+            }
             "paused" => {
                 let paused = value.and_then(JsonValue::as_bool).unwrap_or(false);
                 call(
@@ -129,16 +145,29 @@ impl NativeComponent for Player {
         if !self.is_ready() {
             return;
         }
-        if name == "seek"
-            && let Some(seconds) = seconds_of(args)
-        {
-            call(
-                env,
-                self.view.as_obj(),
-                "seekTo",
-                "(D)V",
-                &[JValue::Double(seconds)],
-            );
+        let view = self.view.as_obj();
+        match name {
+            "seek" => {
+                if let Some(seconds) = seconds_of(args) {
+                    call(env, view, "seekTo", "(D)V", &[JValue::Double(seconds)]);
+                }
+            }
+            // { type: "audio" | "text", id }: parsed by Java
+            "selectTrack" => {
+                let json = args.get(0).unwrap_or(args).to_string();
+                call_with_string(env, view, "selectTrack", &json);
+            }
+            "brightness" | "volume" => {
+                if let Some(level) = level_of(args) {
+                    let method = if name == "brightness" {
+                        "setBrightness"
+                    } else {
+                        "setVolume"
+                    };
+                    call(env, view, method, "(D)V", &[JValue::Double(level)]);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -167,6 +196,13 @@ fn seconds_of(args: &JsonValue) -> Option<f64> {
         .or_else(|| args.get(0).and_then(JsonValue::as_f64))
         .or_else(|| args.get("seconds").and_then(JsonValue::as_f64))
         .filter(|s| s.is_finite())
+}
+
+/// The argument of the `brightness` / `volume` commands: a number or `[number]` (a negative brightness means following the system again).
+fn level_of(args: &JsonValue) -> Option<f64> {
+    args.as_f64()
+        .or_else(|| args.get(0).and_then(JsonValue::as_f64))
+        .filter(|v| v.is_finite())
 }
 
 /// Loads the glue class with the app's ClassLoader and creates the view (the system ClassLoader cannot see the app's own classes).

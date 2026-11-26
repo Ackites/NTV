@@ -22,3 +22,4 @@ export type { PageProps } from "./page";
 export { confirm } from "./dialog";
 export { Pressable } from "./pressable";
 export { SeekBar } from "./seek-bar";
+export { Panel } from "./sheet";

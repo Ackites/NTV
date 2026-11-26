@@ -2,15 +2,21 @@ import { batch, cleanup, effect, type NativeComponentRef, resource, Scroll, sign
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import { errorMessage } from "../lib/error";
-import { canPlay, lineCanPlay, playUrlOf } from "../lib/playability";
-import { VideoPlayer } from "../components/VideoPlayer";
-import { PlayerControls } from "../components/PlayerControls";
+import { playUrlOf } from "../lib/playability";
+import { type Track, VideoPlayer } from "../components/VideoPlayer";
+import { EpisodePanel } from "../components/player/EpisodePanel";
+import { GestureHud } from "../components/player/GestureHud";
+import { gestureState } from "../components/player/gesture-state";
+import { PlayerControls } from "../components/player/PlayerControls";
+import { PlayerGestures } from "../components/player/PlayerGestures";
+import { PlayerSettings } from "../components/player/PlayerSettings";
 import { isTablet } from "../lib/device";
 import { describePlaybackError } from "../lib/playback-error";
 import { nav } from "../nav";
 import { recordHistory } from "../store/history";
+import { playbackRate, resizeMode, setPlaybackRate, setResizeMode, setSkip, skipOf } from "../store/player-prefs";
 import type { MediaSnapshot } from "../store/snapshot";
-import { Button, Chip, SectionHeader, Spinner } from "../ui";
+import { Button, Panel, Spinner } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
@@ -27,7 +33,11 @@ const RESUME_MARGIN = 5;
 /** Not full screen on a phone locks portrait, since merely releasing a landscape lock would leave it sideways without a gravity sensor (or with auto-rotate turned off). A tablet is not locked. */
 const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = isTablet ? undefined : ["portrait"];
 
+/** The speed of a long press speed up: 2x below 2x and 3x at 2x or above. */
+const boostOf = (rate: number) => (rate < 2 ? 2 : 3);
+
 export function Player(props: {
+  /** This media, which the history and the intro and end credits skipping are recorded against. */
   media: MediaSnapshot;
   /** The matched playback source instance and film id. */
   instance: string;
@@ -46,10 +56,16 @@ export function Player(props: {
   const duration = signal(0);
   const buffering = signal(true);
   const error = signal<string | null>(null);
-  /** The position while the progress bar is dragged; null when it is not. */
   const scrub = signal<number | null>(null);
   const controls = signal(true);
   const reloading = signal(false);
+  const locked = signal(false);
+  /** Speeding up on a long press. */
+  const boosting = signal(false);
+  const panel = signal<"settings" | "episodes" | null>(null);
+  const tracks = signal<{ audio: Track[]; text: Track[]; textOff: boolean }>({ audio: [], text: [], textOff: true });
+  const cue = signal("");
+  const levels = signal({ brightness: 0.5, volume: 0.5 });
   let player: NativeComponentRef | undefined;
 
   const line = () => props.lines[lineIndex()];
@@ -61,10 +77,15 @@ export function Player(props: {
   const src = () => (reloading() ? "" : (playUrl()?.url ?? ""));
   const headers = () => playUrl()?.headers ?? {};
   const hasNext = () => episodeIndex() + 1 < (line()?.episodes.length ?? 0);
+  const rate = () => (boosting() ? boostOf(playbackRate()) : playbackRate());
+  const skip = () => skipOf(props.media);
 
+  /** The position to seek to: seeked once after this episode loads (resuming, retrying, skipping the intro). */
   let pendingSeek = props.start;
   /** Whether this episode has loaded: time is still 0 before that, so recording would overwrite the resume position with 0. */
   let loaded = false;
+  /** Whether this episode has already moved on by the end credits setting (once only). */
+  let outroDone = false;
   let lastSave = 0;
 
   /** Records the playback history. */
@@ -88,11 +109,32 @@ export function Player(props: {
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const seekTo = (seconds: number) => {
+    player?.command("seek", seconds);
+    batch(() => {
+      time.set(seconds);
+      scrub.set(null);
+    });
+    save();
+    poke();
+  };
+
+  const gestures = gestureState({
+    time: () => untracked(time),
+    duration: () => untracked(duration),
+    levels: () => untracked(levels),
+    preview: (seconds) => scrub.set(seconds),
+    commitSeek: seekTo,
+    setLevel: (kind, value) => player?.command(kind, value),
+  });
+
   cleanup(() => {
     save();
     clearTimeout(hideTimer);
     clearTimeout(reloadTimer);
     clearTimeout(stallTimer);
+    gestures.dispose();
   });
 
   effect(() => {
@@ -122,7 +164,7 @@ export function Player(props: {
     controls.set(true);
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (!paused() && !error() && scrub() === null) controls.set(false);
+      if ((!paused() || locked()) && !error() && scrub() === null && panel() === null) controls.set(false);
     }, CONTROLS_TIMEOUT);
   };
   poke();
@@ -130,6 +172,7 @@ export function Player(props: {
   const playEpisode = (l: number, e: number) => {
     save();
     loaded = false;
+    outroDone = false;
     pendingSeek = 0;
     batch(() => {
       lineIndex.set(l);
@@ -139,8 +182,21 @@ export function Player(props: {
       error.set(null);
       paused.set(false);
       buffering.set(true);
+      cue.set("");
     });
     poke();
+  };
+
+  /** Changing the line tries to stay on the same episode. */
+  const switchLine = (index: number) => {
+    const target = Math.min(episodeIndex(), (props.lines[index]?.episodes.length ?? 1) - 1);
+    playEpisode(index, Math.max(target, 0));
+  };
+
+  /** Moves to the next episode, marking this one watched first (so resuming starts at the next one). */
+  const advance = () => {
+    time.set(duration());
+    playEpisode(lineIndex(), episodeIndex() + 1);
   };
 
   const retry = () => {
@@ -160,14 +216,10 @@ export function Player(props: {
     poke();
   };
 
-  const skip = (delta: number) => {
+  const skipBy = (delta: number) => {
     const d = duration();
     if (d <= 0) return;
-    const target = Math.min(Math.max(time() + delta, 0), d);
-    player?.command("seek", target);
-    time.set(target);
-    save();
-    poke();
+    seekTo(Math.min(Math.max(time() + delta, 0), d));
   };
 
   const back = () => {
@@ -175,8 +227,28 @@ export function Player(props: {
     else nav.pop();
   };
 
+  const openPanel = (which: "settings" | "episodes") => {
+    panel.set(which);
+    controls.set(true);
+    clearTimeout(hideTimer);
+  };
+
+  const closePanel = () => {
+    panel.set(null);
+    poke();
+  };
+
   const subtitle = () => `${line()?.name ?? ""} · ${episode()?.name ?? ""}`;
-  const playableLines = () => props.lines.filter(lineCanPlay).length;
+
+  const episodes = () => (
+    <EpisodePanel
+      lines={props.lines}
+      line={lineIndex()}
+      episode={episodeIndex()}
+      onLine={switchLine}
+      onEpisode={(index) => playEpisode(lineIndex(), index)}
+    />
+  );
 
   return (
     <NavPage
@@ -196,13 +268,19 @@ export function Player(props: {
             src={src()}
             headers={headers()}
             paused={paused()}
+            rate={rate()}
+            resizeMode={resizeMode()}
             style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
             onLoad={(e) => {
               loaded = true;
+              outroDone = false;
               batch(() => {
                 duration.set(e.duration);
                 buffering.set(false);
               });
+              // An intro is set and playback starts from the beginning: it starts after the intro
+              const intro = untracked(skip).intro;
+              if (intro > 0 && pendingSeek < intro && (e.duration <= 0 || intro < e.duration - RESUME_MARGIN)) pendingSeek = intro;
               if (pendingSeek > RESUME_MARGIN && (e.duration <= 0 || pendingSeek < e.duration - RESUME_MARGIN)) {
                 player?.command("seek", pendingSeek);
                 time.set(pendingSeek);
@@ -215,6 +293,13 @@ export function Player(props: {
                 if (scrub() === null) time.set(e.currentTime);
                 if (e.duration > 0) duration.set(e.duration);
               });
+              // The set end credits are reached: straight to the next episode
+              const outro = untracked(skip).outro;
+              if (!outroDone && outro > 0 && e.duration > 0 && e.duration - e.currentTime <= outro && untracked(hasNext)) {
+                outroDone = true;
+                advance();
+                return;
+              }
               if (Date.now() - lastSave > SAVE_INTERVAL) save();
             }}
             onBuffer={(e) => buffering.set(e.isBuffering)}
@@ -228,72 +313,102 @@ export function Player(props: {
               });
             }}
             onEnd={() => {
-              time.set(duration());
-              if (hasNext()) playEpisode(lineIndex(), episodeIndex() + 1);
+              if (hasNext()) advance();
               else {
+                time.set(duration());
                 save();
                 paused.set(true);
                 controls.set(true);
               }
             }}
+            onTracks={(e) => tracks.set(e)}
+            onCues={(e) => cue.set(e.text)}
+            onLevels={(e) => levels.set(e)}
           />
-          <View
-            class="absolute inset-0"
-            onPress={() => {
+          <PlayerGestures
+            locked={locked()}
+            duration={error() ? 0 : duration()}
+            onTap={() => {
               if (controls()) controls.set(false);
               else poke();
             }}
-          >
-            {/* 控制层隐藏时仍显示缓冲圈 */}
-            <If when={stalled() && !error() && !controls()}>
-              <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
-                <Spinner size="lg" />
+            onDoubleTap={togglePaused}
+            onBoost={(on) => {
+              boosting.set(on);
+              if (on) controls.set(false);
+              gestures.boost(on ? boostOf(playbackRate()) : null);
+            }}
+            onSeek={(delta, done) => {
+              // During a gesture only the hint stays (the target time and the duration) and the controls fold away rather than overlapping it
+              controls.set(false);
+              gestures.seek(delta, done);
+            }}
+            onLevel={(kind, delta, done) => {
+              controls.set(false);
+              gestures.level(kind, delta, done);
+            }}
+          />
+          {/* 字幕：控制层显示时抬高，不压在进度条上 */}
+          <If when={cue()}>
+            {(text) => (
+              <View
+                class="absolute inset-x-6 items-center"
+                classList={{ "bottom-14": controls(), "bottom-4": !controls() }}
+                style={{ pointerEvents: "none" }}
+              >
+                <Text class="rounded-[6px] bg-scrim/70 px-2 py-0.5 text-center text-[17px] leading-6 text-scrim-foreground">{text()}</Text>
               </View>
-            </If>
-            <If when={error()}>
-              {(message) => (
-                <View class="absolute inset-0 items-center justify-center gap-3 bg-scrim p-6">
-                  <Text class="text-sm text-scrim-foreground text-center line-clamp-3">{`播放失败：${message()}`}</Text>
-                  <Button label="重试" icon="refresh" size="sm" onPress={retry} />
-                </View>
-              )}
-            </If>
-            <If when={controls()}>
-              <PlayerControls
-                title={props.media.title}
-                subtitle={subtitle()}
-                paused={paused()}
-                buffering={stalled()}
-                error={!!error()}
-                time={scrub() ?? time()}
-                duration={duration()}
-                hasNext={hasNext()}
-                fullscreen={fullscreen()}
-                onBack={back}
-                onTogglePaused={togglePaused}
-                onSkip={skip}
-                onNext={() => playEpisode(lineIndex(), episodeIndex() + 1)}
-                onToggleFullscreen={() => {
-                  fullscreen.update((f) => !f);
-                  poke();
-                }}
-                onSeeking={(seconds) => {
-                  scrub.set(seconds);
-                  controls.set(true);
-                  clearTimeout(hideTimer);
-                }}
-                onSeek={(seconds) => {
-                  player?.command("seek", seconds);
-                  batch(() => {
-                    time.set(seconds);
-                    scrub.set(null);
-                  });
-                  save();
-                  poke();
-                }}
-              />
-            </If>
-          </View>
+            )}
+          </If>
+          {/* 控制层隐藏时仍显示缓冲圈 */}
+          <If when={stalled() && !error() && !controls()}>
+            <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
+              <Spinner size="lg" />
+            </View>
+          </If>
+          <If when={error()}>
+            {(message) => (
+              <View class="absolute inset-0 items-center justify-center gap-3 bg-scrim p-6">
+                <Text class="text-sm text-scrim-foreground text-center line-clamp-3">{`播放失败：${message()}`}</Text>
+                <Button label="重试" icon="refresh" size="sm" onPress={retry} />
+              </View>
+            )}
+          </If>
+          <If when={gestures.hud()}>{(hud) => <GestureHud hud={hud()} />}</If>
+          <If when={controls()}>
+            <PlayerControls
+              title={props.media.title}
+              subtitle={subtitle()}
+              paused={paused()}
+              buffering={stalled()}
+              error={!!error()}
+              time={scrub() ?? time()}
+              duration={duration()}
+              hasNext={hasNext()}
+              fullscreen={fullscreen()}
+              locked={locked()}
+              onToggleLock={() => {
+                locked.update((l) => !l);
+                poke();
+              }}
+              onSettings={() => openPanel("settings")}
+              onEpisodes={fullscreen() ? () => openPanel("episodes") : undefined}
+              onBack={back}
+              onTogglePaused={togglePaused}
+              onSkip={skipBy}
+              onNext={advance}
+              onToggleFullscreen={() => {
+                fullscreen.update((f) => !f);
+                poke();
+              }}
+              onSeeking={(seconds) => {
+                scrub.set(seconds);
+                controls.set(true);
+                clearTimeout(hideTimer);
+              }}
+              onSeek={seekTo}
+            />
+          </If>
         </View>
 
         <If when={!fullscreen()}>
@@ -303,50 +418,31 @@ export function Player(props: {
                 <Text role="header" class="text-[22px] leading-7 font-bold text-foreground line-clamp-2">{props.media.title}</Text>
                 <Text class="text-[15px] text-muted-foreground line-clamp-1">{subtitle()}</Text>
               </View>
-              <If when={playableLines() > 1}>
-                <View class="gap-3">
-                  <SectionHeader title="线路" />
-                  <Scroll horizontal scrollbar={false} contentClass="flex-row gap-2 px-4">
-                    <Each of={props.lines}>
-                      {(l, index) => (
-                        <If when={lineCanPlay(l())}>
-                          <Chip
-                            label={l().name}
-                            selected={lineIndex() === index()}
-                            onPress={() => {
-                              if (lineIndex() === index()) return;
-                              const target = Math.min(episodeIndex(), l().episodes.length - 1);
-                              playEpisode(index(), Math.max(target, 0));
-                            }}
-                          />
-                        </If>
-                      )}
-                    </Each>
-                  </Scroll>
-                </View>
-              </If>
-              <View class="gap-3">
-                <SectionHeader title={`选集（${line()?.episodes.length ?? 0}）`} />
-                <View class="flex-row flex-wrap gap-2 px-4">
-                  <Each of={line()?.episodes ?? []}>
-                    {(e, index) => (
-                      <Chip
-                        label={e().name}
-                        selected={episodeIndex() === index()}
-                        disabled={!canPlay(e())}
-                        class="max-w-56"
-                        onPress={() => {
-                          if (episodeIndex() !== index()) playEpisode(lineIndex(), index());
-                        }}
-                      />
-                    )}
-                  </Each>
-                </View>
-              </View>
+              {episodes()}
             </View>
           </Scroll>
         </If>
       </View>
+
+      <Panel open={panel() === "settings"} side={fullscreen() ? "right" : "bottom"} title="播放设置" onClose={closePanel}>
+        <PlayerSettings
+          rate={playbackRate()}
+          onRate={setPlaybackRate}
+          resizeMode={resizeMode()}
+          onResizeMode={setResizeMode}
+          skip={skip()}
+          time={time()}
+          duration={duration()}
+          onSkip={(next) => setSkip(props.media, next)}
+          audio={tracks().audio}
+          text={tracks().text}
+          textOff={tracks().textOff}
+          onTrack={(type, id) => player?.command("selectTrack", { type, id })}
+        />
+      </Panel>
+      <Panel open={panel() === "episodes"} side="right" title={props.media.title} onClose={closePanel}>
+        {episodes()}
+      </Panel>
     </NavPage>
   );
 }

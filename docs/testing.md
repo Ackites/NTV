@@ -12,7 +12,7 @@
 | `ext/ntv-native/src/application/` | 插件运行时（`@provides` 检查、只交出声明过的配置项、原生插件按 id 查找）；内置豆瓣、TMDB 插件跑在真实接口样本上；播放源、地址解析、主题用例；液态玻璃着色器用 nsh 编译器检查；`doc_examples.rs` 跑 `docs/plugins/examples/` 的示例插件 |
 | `App.test.tsx` | 媒体库首页（按插件的 `layout` 排布）与详情、搜索、播放源自动匹配与手动选择（多个实例，一个 500）、播放中换线路、地址解析插件解锁网页播放页线路与解析失败提示、播放历史与收藏、插件（TMDB 令牌、设为首页来源、订阅与确认、重名/非插件/API 版本太新/下载失败、自动更新、新增域名需确认、删除后退回豆瓣）、第三方播放源插件（先填插件配置再按字段添加实例、删除插件时删掉实例、配置不全时不可用）、苹果 CMS 播放源管理（规范化后去重、改名、删除）、主题（液态玻璃、出错时不选用）、插件仓库（浏览与逐个添加、删除仓库）、组件展示页 |
 | `lib/*.test.tsx` | 插件地址整理与更新判定、权限说明；插件仓库解析；播放错误文案 |
-| `ext/ntv-player/src/ads.rs` | 去广告：量子/暴风/非凡真实列表、直播不处理、长分组不误删、片尾保留、密钥补回 |
+| `ext/ntv-player/src/ads/` | 去广告：量子（独立目录、同目录编号跳开）/暴风/非凡/如意（频繁分隔不误删）真实列表；帧率指纹、文件名格式、编号重来、无分隔混入、正片换目录不误删、CUE 标记、关键字目录、删太多视为误判、直播不处理、密钥补回 |
 
 无头测试可用 `open({ storage, network })` 预置存储（插件订阅 `ntv.plugins.v1`、配置项 `ntv.plugin-settings.v1`、播放源实例 `ntv.instances.v1` 等，见 [architecture.md](architecture.md#插件的状态store)）和伪造网络响应（键为 `"POST https://…"`，裸地址是 GET）；原生播放器在无头环境中也能挂载。插件的测试写法见 [plugins/debugging.md](plugins/debugging.md#自动测试)。
 
@@ -34,6 +34,9 @@ AppCrash                     # 应用的崩溃记录
 - 播放页控制层 3 秒自动隐藏，而一次 `uiautomator dump` 要一秒多：读进度前先点一下画面，读完立刻做下一步。
 - 日志里 `Shutdown thread` 的 `SIGSEGV` 是 `uiautomator` 退出时自己崩的，与应用无关；判断应用崩溃看 `AppCrash`。
 - adb 输不了中文，搜索关键词用数字（如「2026」）。
+- 手势中途的画面：`input swipe` 进行中截图拿到的是旧画面，看不到手势提示。要按住手指截图，用 `A shell "input motionevent DOWN x y; input motionevent MOVE …"`，截完再 `input motionevent UP x y`。
+- 两次 `input tap` 间隔不到 0.3 秒会被当成双击（播放 / 暂停）。
+- 设备上装的是正式签名的包时，调试签名的包装不上（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。不想卸载（会清数据）就用发布密钥打到别处：`nsh package --target android --abi x86_64 --out .nsh/devpkg --keystore keys/ntv-release.p12 --key-alias ntv`（密码经 `NSH_KEYSTORE_PASSWORD` 传入，见 `tools/release-android.ps1`），再 `adb install -r`。
 - 平板布局：`A shell wm size 1920x1200; A shell wm density 240`，测完 `wm size reset; wm density reset`。
 
 ## 断流 / 出错重试

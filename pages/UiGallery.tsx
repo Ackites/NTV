@@ -16,6 +16,7 @@ import {
   ListItem,
   ListSection,
   Page,
+  Panel,
   ProgressRing,
   SectionHeader,
   Separator,
@@ -56,6 +57,7 @@ export function UiGallery() {
   const episode = signal(1);
   const favorite = signal(false);
   const busy = signal(false);
+  const panel = signal<"right" | "bottom" | null>(null);
 
   const startBusy = () => {
     busy.set(true);
@@ -141,6 +143,18 @@ export function UiGallery() {
                 )}
               </Each>
             </View>
+          </Section>
+
+          <Section title="面板">
+            <View class="flex-row gap-2">
+              <Button label="右侧" size="sm" variant="secondary" onPress={() => panel.set("right")} />
+              <Button label="底部" size="sm" variant="secondary" onPress={() => panel.set("bottom")} />
+            </View>
+            <Panel open={panel() !== null} side={panel() ?? "bottom"} title="播放设置" onClose={() => panel.set(null)}>
+              <View class="flex-row flex-wrap gap-2 px-4">
+                <Each of={["0.5×", "1×", "1.5×", "2×"]}>{(rate) => <Chip label={rate()} selected={rate() === "1×"} onPress={() => {}} />}</Each>
+              </View>
+            </Panel>
           </Section>
 
           <Section title="输入框">

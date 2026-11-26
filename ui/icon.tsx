@@ -228,6 +228,84 @@ const GLYPHS = {
     cx.closePath();
     cx.stroke();
   },
+  /** A lock (the lock screen): a body with the shackle closed. */
+  lock: (cx) => {
+    rect(cx, 5, 10.5, 14, 10, 2.5);
+    cx.beginPath();
+    cx.moveTo(8, 10.5);
+    cx.lineTo(8, 7.5);
+    cx.arc(12, 7.5, 4, Math.PI, 0);
+    cx.lineTo(16, 10.5);
+    cx.stroke();
+  },
+  /** Unlocked: the shackle lifted on the right. */
+  unlock: (cx) => {
+    rect(cx, 5, 10.5, 14, 10, 2.5);
+    cx.beginPath();
+    cx.moveTo(8, 10.5);
+    cx.lineTo(8, 7.5);
+    cx.arc(12, 7.5, 4, Math.PI, -Math.PI * 0.15);
+    cx.stroke();
+  },
+  /** The volume: a speaker with two sound waves. */
+  volume: (cx) => {
+    cx.beginPath();
+    cx.moveTo(3.5, 9.5);
+    cx.lineTo(7.5, 9.5);
+    cx.lineTo(12, 5);
+    cx.lineTo(12, 19);
+    cx.lineTo(7.5, 14.5);
+    cx.lineTo(3.5, 14.5);
+    cx.closePath();
+    cx.stroke();
+    cx.beginPath();
+    cx.arc(13, 12, 3.5, -Math.PI / 3, Math.PI / 3);
+    cx.stroke();
+    cx.beginPath();
+    cx.arc(13, 12, 7.5, -Math.PI / 3, Math.PI / 3);
+    cx.stroke();
+  },
+  /** Subtitles: two lines of uneven length in a rounded box. */
+  captions: (cx) => {
+    rect(cx, 2.5, 5, 19, 14, 3);
+    line(cx, [6.5, 11, 11, 11]);
+    line(cx, [13.5, 11, 17.5, 11]);
+    line(cx, [6.5, 15, 14, 15]);
+  },
+  /** Casting: a screen with three signal arcs at its bottom left. */
+  cast: (cx) => {
+    cx.beginPath();
+    cx.moveTo(2.5, 8);
+    cx.lineTo(2.5, 6);
+    cx.arcTo(2.5, 4, 4.5, 4, 2);
+    cx.lineTo(19.5, 4);
+    cx.arcTo(21.5, 4, 21.5, 6, 2);
+    cx.lineTo(21.5, 18);
+    cx.arcTo(21.5, 20, 19.5, 20, 2);
+    cx.lineTo(14, 20);
+    cx.stroke();
+    cx.beginPath();
+    cx.arc(2.5, 20, 4, -Math.PI / 2, 0);
+    cx.stroke();
+    cx.beginPath();
+    cx.arc(2.5, 20, 8, -Math.PI / 2, 0);
+    cx.stroke();
+    circle(cx, 3, 19.5, 1, true);
+  },
+  /** Downloads: an arrow pointing down onto a tray. */
+  download: (cx) => {
+    line(cx, [12, 3.5, 12, 15]);
+    line(cx, [7, 10, 12, 15, 17, 10]);
+    line(cx, [4, 15.5, 4, 20, 20, 20, 20, 15.5]);
+  },
+  /** The speed: a gauge with a needle. */
+  gauge: (cx) => {
+    cx.beginPath();
+    cx.arc(12, 14, 9, Math.PI * 0.85, Math.PI * 2.15);
+    cx.stroke();
+    line(cx, [12, 14, 16.5, 9]);
+    circle(cx, 12, 14, 1.3, true);
+  },
   /** The sun: a disc with eight rays. */
   sun: (cx) => {
     circle(cx, 12, 12, 4);

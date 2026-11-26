@@ -96,6 +96,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `uninstall.ts` | — | 卸载：订阅、配置项、实例、存储一并删除，首页来源 / 主题退回默认 |
 | `bindings.ts` | `ntv.bindings.v2` | 影视（媒体库插件 + 条目 id）→ 播放源影片（实例 + 影片 id） |
 | `history.ts`、`favorites.ts` | `ntv.history.v3`、`ntv.favorites.v3` | 按影视记录（条目是 `snapshot.ts` 的影视快照，`catalog` + `id`） |
+| `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例（全局）；跳过片头片尾（按影视，最多 300 部） |
 
 存储键带版本号；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
 
@@ -145,7 +146,15 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 ### 播放页要点（`pages/Player.tsx`）
 
 - 选集交给播放器前经 `playUrlOf`：可直接播放的原样用（带选集的 `headers`）；否则交给第一个匹配的 `resolver`，请求头合并（解析结果优先）；解析失败与播放出错一样显示在错误层，可重试（重新解析）。
-- 控制层（`components/PlayerControls.tsx`）：上下渐变遮罩；返回、片名与“线路 · 集名”、下一集、全屏；后退 10 秒、播放/暂停（缓冲时为加载圈）、前进 10 秒；进度条与剩余时间。3 秒无操作自动隐藏；拖动、暂停、出错时保持显示。
+- 播放页的组件在 `components/player/`：
+  - `PlayerControls.tsx` 控制层：上下渐变遮罩；返回、片名与“线路 · 集名”、下一集、选集（全屏时）、播放设置、全屏；左侧居中锁屏（全屏时）；后退 10 秒、播放/暂停（缓冲时为加载圈）、前进 10 秒；进度条与剩余时间。3 秒无操作自动隐藏；拖动、暂停、出错、面板打开时保持显示。锁屏后只剩解锁钮。
+  - `PlayerGestures.tsx` 手势层（`PanResponder`，铺在视频上、控制层之下，控制层是 `box-none`，空白处的触摸落到它）：轻点显示/隐藏控制层；双击播放/暂停；长按 0.5 秒临时加速（不到 2 倍时 2 倍，否则 3 倍），松手恢复；移动超过 12 点后按方向锁定：横滑拖进度（整屏宽 = 本集时长与 3 分钟中较短的），左半屏竖滑亮度、右半屏竖滑音量（整屏高 = 0～1）。锁屏时只认轻点。
+  - `gesture-state.ts` 把相对变化换成目标值（起点在手势开始时取一次）并驱动 `GestureHud.tsx`（进度“目标 / 时长”与增量、亮度 / 音量条、加速倍数）；手势中控制层收起，只留提示，松手后提示再留 0.6 秒。
+  - `PlayerSettings.tsx` 播放设置：倍速（0.5～3）、画面（适应 / 填充 / 16:9 / 4:3）、跳过片头片尾（“设为当前”取当前位置，片尾取剩余时长）、音轨（多于一条时）、字幕（有时，可关闭）。
+  - `EpisodePanel.tsx` 线路与选集：竖屏在视频下方，全屏时在右侧面板里。
+  - 面板用 `ui/sheet.tsx` 的 `Panel`：全屏时从右侧滑出，竖屏时从底部。
+- 倍速与画面比例全局记住，跳过片头片尾按影视记住（`store/player-prefs.ts`）：设了片头的从片头之后开始（续播位置在片头之后时照常续播）；播到“剩余 ≤ 片尾”时直接进下一集（只跳一次，最后一集不跳）。
+- 字幕由播放器上报文字（`cues`），TSX 画在画面底部（控制层显示时抬高），跟随主题。
 - 本集加载出时长之前，控制层只有上面一条与中间的加载圈；开播后缓冲持续 0.6 秒才显示加载圈。
 - 手机上非全屏锁竖屏、全屏锁横屏；平板不限制方向。
 - 续播与重试都用「本集加载完成后跳转一次」（`pendingSeek`）；本集加载前不记录历史。剩余不到 15 秒视为看完，续播从下一集开头开始。换线路时尽量停在同一集。
@@ -159,8 +168,12 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 | `src` | string | 播放地址（m3u8 / mp4 等），空串停止 |
 | `headers` | object | 请求头（Referer、User-Agent、Authorization、Cookie），作用于播放列表与全部分片；来自选集或解析结果 |
 | `paused` | boolean | 默认 `false` |
+| `rate` | number | 播放速度，默认 1；换集后保持 |
+| `resizeMode` | string | `fit`（完整显示）、`fill`（铺满裁切）、`16:9`、`4:3`（按该比例完整显示） |
 
-命令：`seek(seconds)`。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`。
+命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效）、`cues`（`{ text }`）、`levels`（`{ brightness, volume }`，创建时与每次调节后）。播放中保持亮屏。
+
+Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`TrackMenu`（音轨与字幕的列表与切换）、`Levels`（亮度与音量）、`AdFilter`（去广告）。
 
 **错误文案在 TSX**：`lib/playback-error.ts` 把 `code` / `status` 转成中文；原始信息只写日志。
 

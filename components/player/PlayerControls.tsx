@@ -1,8 +1,8 @@
 // The player controls: over the video with a gradient scrim at the top and at the bottom.
 // It only displays and reports actions while the playback page holds the playback state.
-import { Text, View } from "nsh";
-import { formatDuration } from "../lib/time";
-import { IconButton, SeekBar, Spinner } from "../ui";
+import { type JSX, Text, View } from "nsh";
+import { formatDuration } from "../../lib/time";
+import { IconButton, SeekBar, Spinner } from "../../ui";
 
 export function PlayerControls(props: {
   title: string;
@@ -17,6 +17,13 @@ export function PlayerControls(props: {
   duration: number;
   hasNext: boolean;
   fullscreen: boolean;
+  locked: boolean;
+  onToggleLock: () => void;
+  onSettings: () => void;
+  /** Opens the episodes panel when full screen; no episodes button without one. */
+  onEpisodes?: () => void;
+  /** Extra actions at the top right (downloads, casting), placed before the settings button. */
+  actions?: JSX.Element;
   onBack: () => void;
   onTogglePaused: () => void;
   /** A relative seek (seconds, negative meaning back). */
@@ -28,7 +35,12 @@ export function PlayerControls(props: {
 }) {
   const seekable = () => props.duration > 0;
   return (
+    <If when={!props.locked} else={<LockButton locked onPress={props.onToggleLock} />}>
     <View class="absolute inset-0" style={{ pointerEvents: "box-none" }}>
+      {/* 锁屏只在全屏时有：竖屏的视频区小，左侧放不下 */}
+      <If when={props.fullscreen}>
+        <LockButton locked={false} onPress={props.onToggleLock} />
+      </If>
       {/* 上：渐变遮罩上的返回、标题与右侧操作 */}
       <View
         class="absolute inset-x-0 top-0 flex-row items-center gap-3 bg-linear-to-b from-player/80 to-transparent px-3 pt-2 pb-8"
@@ -42,6 +54,11 @@ export function PlayerControls(props: {
         <If when={props.hasNext}>
           <IconButton icon="forward" label="下一集" variant="glass" size="sm" onPress={props.onNext} />
         </If>
+        <If when={props.onEpisodes}>
+          {(open) => <IconButton icon="list" label="选集" variant="glass" size="sm" onPress={open()} />}
+        </If>
+        {props.actions}
+        <IconButton icon="gear" label="播放设置" variant="glass" size="sm" onPress={props.onSettings} />
         <IconButton
           icon={props.fullscreen ? "fullscreen-exit" : "fullscreen"}
           label={props.fullscreen ? "退出全屏" : "全屏"}
@@ -100,6 +117,22 @@ export function PlayerControls(props: {
           </Text>
         </View>
       </If>
+    </View>
+    </If>
+  );
+}
+
+/** The lock button, centered on the left. Locked, it is all the controls leave. */
+function LockButton(props: { locked: boolean; onPress: () => void }) {
+  return (
+    <View class="absolute inset-y-0 left-3 justify-center" style={{ pointerEvents: "box-none" }}>
+      <IconButton
+        icon={props.locked ? "lock" : "unlock"}
+        label={props.locked ? "解锁" : "锁屏"}
+        variant="glass"
+        size="sm"
+        onPress={props.onPress}
+      />
     </View>
   );
 }
