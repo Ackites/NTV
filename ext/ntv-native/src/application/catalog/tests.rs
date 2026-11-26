@@ -248,6 +248,7 @@ fn 搜索() {
         Some("https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2911205318.jpg")
     );
     assert!(f.requests.borrow()[0].contains("q=%E9%9C%B8%E7%8E%8B%E5%88%AB%E5%A7%AC&start=0"));
+    // An empty keyword does not call the plugin
     let f = fixtures();
     assert!(
         block_on(search(&douban(), services(&f), "  ", 1))

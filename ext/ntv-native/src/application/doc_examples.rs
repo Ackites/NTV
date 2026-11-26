@@ -1,0 +1,252 @@
+
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
+use url::Url;
+
+use super::{
+    catalog, resolver,
+    runtime::{self, PluginRef},
+    source, theme,
+};
+use crate::{
+    domain::{Capability, ListLayout, PluginManifest},
+    infrastructure::{
+        http::{Reply, Request},
+        script::{FetchFuture, Fetcher, Services, block_on},
+    },
+};
+
+const HELLO: &str = include_str!("../../../../docs/plugins/examples/hello-catalog.js");
+const WEBDAV: &str = include_str!("../../../../docs/plugins/examples/webdav.js");
+const RESOLVER: &str = include_str!("../../../../docs/plugins/examples/page-resolver.js");
+const THEME: &str = include_str!("../../../../docs/plugins/examples/orange-theme.js");
+
+fn plugin(source: &str, config: &[(&str, &str)]) -> PluginRef {
+    PluginRef {
+        id: PluginManifest::parse(source).unwrap().id,
+        source: Some(source.to_owned()),
+        config: config
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect::<BTreeMap<_, _>>(),
+    }
+}
+
+#[test]
+fn 示例清单都有效() {
+    let cases = [
+        (HELLO, Capability::Catalog),
+        (WEBDAV, Capability::Source),
+        (RESOLVER, Capability::Resolver),
+        (THEME, Capability::Theme),
+    ];
+    for (source, capability) in cases {
+        let m = PluginManifest::parse(source).unwrap_or_else(|e| panic!("{e}"));
+        assert!(m.provides(capability), "{}", m.id);
+    }
+    let m = PluginManifest::parse(WEBDAV).unwrap();
+    let fields: Vec<_> = m.fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(fields, ["url", "username", "password"]);
+}
+
+struct NoNetwork;
+
+impl Fetcher for NoNetwork {
+    fn send(&self, request: Request) -> FetchFuture {
+        panic!("不应联网：{}", request.url)
+    }
+}
+
+#[test]
+fn 最小媒体库() {
+    let p = plugin(HELLO, &[]);
+    let services = || Services::with_fetcher(Rc::new(NoNetwork));
+    let lists = block_on(catalog::lists(&p, services())).unwrap();
+    assert_eq!(lists.len(), 3);
+    assert_eq!(
+        (lists[0].layout, lists[1].icon.as_deref()),
+        (ListLayout::Hero, Some("tv"))
+    );
+    let tv = block_on(catalog::list(&p, services(), "tv", 1)).unwrap();
+    assert_eq!(tv.items.len(), 1);
+    let d = block_on(catalog::detail(&p, services(), "movie/1"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(d.media.title, "肖申克的救赎");
+    let found = block_on(catalog::search(&p, services(), "霸王", 1)).unwrap();
+    assert_eq!(found.items[0].id, "movie/2");
+}
+
+#[derive(Default)]
+struct Dav {
+    propfinds: RefCell<usize>,
+}
+
+const ROOT: &str = "https://dav.example.com/dav/影视/";
+
+fn href(path: &str) -> String {
+    Url::parse(ROOT)
+        .unwrap()
+        .join(path)
+        .unwrap()
+        .path()
+        .to_owned()
+}
+
+fn multistatus(entries: &[(String, bool)]) -> String {
+    let responses: String = entries
+        .iter()
+        .map(|(href, dir)| {
+            let kind = if *dir { "<d:collection/>" } else { "" };
+            format!("<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype>{kind}</d:resourcetype></d:prop></d:propstat></d:response>")
+        })
+        .collect();
+    format!(r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">{responses}</d:multistatus>"#)
+}
+
+impl Fetcher for Dav {
+    fn send(&self, request: Request) -> FetchFuture {
+        assert_eq!(request.method, "PROPFIND");
+        *self.propfinds.borrow_mut() += 1;
+        // Basic dTpw = "u:p"
+        let authorized = request
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v == "Basic dTpw");
+        let path = Url::parse(&request.url).unwrap().path().to_owned();
+        let body = if path == href("") {
+            multistatus(&[
+                (href(""), true),
+                (href("肖申克的救赎 (1994).mkv"), false),
+                (href("请回答1988/"), true),
+            ])
+        } else if path == href("请回答1988/") {
+            multistatus(&[
+                (href("请回答1988/"), true),
+                (href("请回答1988/第02集.mp4"), false),
+                (href("请回答1988/第01集.mp4"), false),
+                (href("请回答1988/说明.txt"), false),
+            ])
+        } else {
+            String::new()
+        };
+        let status = if !authorized {
+            401
+        } else if body.is_empty() {
+            404
+        } else {
+            207
+        };
+        Box::pin(async move {
+            Ok(Reply {
+                status,
+                headers: Vec::new(),
+                body: body.into_bytes(),
+            })
+        })
+    }
+}
+
+#[test]
+fn webdav_播放源() {
+    let dav = Rc::new(Dav::default());
+    let services = Services::with_fetcher(dav.clone());
+    let p = plugin(
+        WEBDAV,
+        &[
+            ("url", "https://dav.example.com/dav/影视"),
+            ("username", "u"),
+            ("password", "p"),
+        ],
+    );
+    let config = block_on(runtime::validate(&p, services.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(config["url"], ROOT);
+
+    let movie = block_on(source::search(&p, services.clone(), "肖申克的救赎", 1)).unwrap();
+    assert_eq!(movie.items.len(), 1);
+    assert_eq!(
+        (
+            movie.items[0].title.as_str(),
+            movie.items[0].year.as_deref()
+        ),
+        ("肖申克的救赎", Some("1994"))
+    );
+    let before = *dav.propfinds.borrow();
+    let show = block_on(source::search(&p, services.clone(), "请回答", 1)).unwrap();
+    assert_eq!(*dav.propfinds.borrow(), before, "根目录列表应来自缓存");
+    assert_eq!(show.items[0].remarks.as_deref(), Some("文件夹"));
+
+    let detail = block_on(source::detail(&p, services.clone(), &show.items[0].id))
+        .unwrap()
+        .unwrap();
+    let episodes: Vec<_> = detail.lines[0]
+        .episodes
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(episodes, ["第01集", "第02集"]);
+    let first = &detail.lines[0].episodes[0];
+    assert!(first.playable);
+    assert_eq!(first.headers["Authorization"], "Basic dTpw");
+    assert!(first.url.starts_with("https://dav.example.com/dav/"));
+
+    let wrong = plugin(
+        WEBDAV,
+        &[("url", ROOT), ("username", "u"), ("password", "x")],
+    );
+    let e = block_on(runtime::validate(
+        &wrong,
+        Services::with_fetcher(dav.clone()),
+    ))
+    .unwrap_err();
+    assert!(e.to_string().contains("用户名或密码不对"), "{e}");
+}
+
+struct Page;
+
+impl Fetcher for Page {
+    fn send(&self, request: Request) -> FetchFuture {
+        let body = if request.url.ends_with("/share/1") {
+            r#"<script>var player = { "url": "https:\/\/cdn.video.example.com\/v\/1\/index.m3u8" };</script>"#
+        } else {
+            "<html>没有视频</html>"
+        };
+        Box::pin(async move { Ok(Reply::text(body)) })
+    }
+}
+
+#[test]
+fn 网页播放页解析() {
+    let p = plugin(RESOLVER, &[]);
+    let services = || Services::with_fetcher(Rc::new(Page));
+    let r = block_on(resolver::resolve(
+        &p,
+        services(),
+        "https://video.example.com/share/1",
+    ))
+    .unwrap()
+    .unwrap();
+    assert_eq!(r.url, "https://cdn.video.example.com/v/1/index.m3u8");
+    assert_eq!(r.headers["Referer"], "https://video.example.com/share/1");
+    let none = block_on(resolver::resolve(
+        &p,
+        services(),
+        "https://video.example.com/share/2",
+    ))
+    .unwrap();
+    assert!(none.is_none());
+}
+
+#[test]
+fn 橙色主题() {
+    let t = block_on(theme::theme(
+        &plugin(THEME, &[]),
+        Services::with_fetcher(Rc::new(NoNetwork)),
+    ))
+    .unwrap();
+    assert_eq!(t.colors["highlight"], "#ff9f0a");
+    assert_eq!(t.colors.len(), 4);
+    assert_eq!((t.glass.blur, t.glass.shader.as_deref()), (32.0, None));
+}

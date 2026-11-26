@@ -1,0 +1,134 @@
+# NTV 插件开发指南
+
+NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设计系统、插件运行时。**首页榜单与影视资料、播放源、网页播放页的解析、界面主题都由插件提供**。内置的豆瓣、TMDB、苹果 CMS、液态玻璃也是插件，和第三方插件遵守同一份约定。
+
+插件是**一个 JavaScript 文件**（ES 模块），开头一段声明块（清单），后面导出几个函数。用户在应用里填插件的地址订阅它，不用改应用、不用重新打包。
+
+## 目录
+
+| 文档 | 内容 |
+|---|---|
+| 本页 | 插件是什么、能做什么、十分钟写出第一个插件 |
+| [清单](manifest.md) | 声明块的每个字段、校验规则、配置项 |
+| [宿主能力](host-api.md) | 沙箱里能用的全局对象：`http`、`util`、`storage`、`console`、`config`；限制与错误 |
+| [媒体库 `catalog`](catalog.md) | 首页榜单、影视详情、搜索；首页怎么排 |
+| [播放源 `source`](source.md) | 播放源实例、按片名匹配、线路与选集、播放请求头；WebDAV / 网盘 |
+| [地址解析 `resolver`](resolver.md) | 把网页播放页换成媒体地址 |
+| [主题 `theme`](theme.md) | 颜色与玻璃材质（毛玻璃、液态玻璃着色器） |
+| [发布、订阅与更新](publishing.md) | 托管插件文件、版本与权限确认、插件仓库（索引） |
+| [调试与测试](debugging.md) | 在真机上试、看日志、写自动测试、常见错误 |
+| [`examples/`](examples/) | 能直接用的示例：最小媒体库、WebDAV 播放源、网页解析、橙色主题（都有自动测试跑着） |
+
+## 插件能做什么
+
+一个插件提供一个或几个**扩展点**（清单的 `@provides`）：
+
+| 扩展点 | 插件导出 | 框架用它做什么 | 内置的 |
+|---|---|---|---|
+| `catalog` 媒体库 | `lists`、`list`、`detail`、`search`，可选 `validate` | 首页（用户选一个“首页来源”）、榜单页、搜索、影视详情 | 豆瓣、TMDB |
+| `source` 播放源 | `search`、`detail`，可选 `validate` | 点“播放”时按片名在所有播放源中找同名影片，列出线路与选集 | 苹果 CMS（原生实现） |
+| `resolver` 地址解析 | `resolve` | 选集不是媒体地址（网页播放页等）时，播放前换成媒体地址与请求头 | — |
+| `theme` 主题 | `theme` | 改颜色 token 与浮层控件背后的玻璃材质 | 液态玻璃 |
+
+插件**不能**画自己的界面：界面全部由框架用自己的组件画，插件给的是数据（榜单怎么排、主题颜色与着色器这类描述）。这样外观统一，插件也碰不到界面以外的东西。
+
+插件能用的只有宿主提供的几个全局对象（见[宿主能力](host-api.md)）：联网（只能访问清单声明的域名）、工具函数、插件自己的存储、日志、用户填写的配置项。没有文件系统、没有其他插件的数据。
+
+## 十分钟写出第一个插件
+
+### 1. 写文件
+
+新建 `hello.js`（完整版见 [examples/hello-catalog.js](examples/hello-catalog.js)）：
+
+```js
+// ==NTVPlugin==
+// @id          hello-catalog
+// @name        你好媒体库
+// @version     1
+// @api         1
+// @provides    catalog
+// @description 最小的媒体库插件
+// ==/NTVPlugin==
+
+const MOVIES = [
+  { id: "movie/1", kind: "movie", title: "肖申克的救赎", year: "1994", rating: 9.7 },
+  { id: "movie/2", kind: "movie", title: "霸王别姬", year: "1993", rating: 9.6 },
+];
+
+export function lists() {
+  return [{ id: "hot", title: "热门", layout: "hero" }, { id: "all", title: "全部" }];
+}
+
+export function list(id, page) {
+  return { items: page === 1 ? MOVIES : [], hasMore: false };
+}
+
+export function detail(id) {
+  return MOVIES.find((m) => m.id === id) ?? null;
+}
+
+export function search(keyword, page) {
+  return { items: MOVIES.filter((m) => m.title.includes(keyword)), hasMore: false };
+}
+```
+
+要点：
+
+- 声明块必须全是 `//` 注释行，从 `// ==NTVPlugin==` 到 `// ==/NTVPlugin==`；`@id`、`@name`、`@version`、`@api`、`@provides` 必填；
+- 导出函数可以是同步的，也可以是 `async`；参数与返回值都是 JSON 能表示的值；
+- 返回值由宿主整理：缺 `id` / `title` 的条目单独丢掉，不影响同页其他条目。
+
+### 2. 在手机上试
+
+把文件放进一个目录，在电脑上起一个静态服务器，用 adb 把端口转到手机：
+
+```powershell
+python -m http.server 8092 --bind 127.0.0.1
+. tools/adb.ps1; A reverse tcp:8092 tcp:8092
+```
+
+应用里「我的 → 插件 → 添加插件」，填 `http://127.0.0.1:8092/hello.js`，确认后进入插件页，点「设为首页来源」。回到首页就能看到“热门”“全部”两排。
+
+改了文件后把 `@version` 加 1，在插件页点「检查更新」即可换成新版本。
+
+### 3. 联网
+
+真实的插件要请求接口。先在清单里声明要访问的域名，再用 `http.get`：
+
+```js
+// @hosts api.example.com
+
+export async function list(id, page) {
+  const data = JSON.parse(await http.get(`https://api.example.com/list/${id}?page=${page}`));
+  return { items: data.items.map(toMedia), hasMore: data.page < data.pages };
+}
+```
+
+不在 `@hosts` 里的域名一律拒绝（重定向的每一跳也查）。需要 API key 的，用 `@setting` 声明，让用户在应用里填写，脚本从 `config` 读，**不要把密钥写进插件文件**：
+
+```js
+// @setting API_KEY secret API 密钥
+
+const headers = () => ({ Authorization: `Bearer ${config.API_KEY}` });
+```
+
+### 4. 发布
+
+把文件放到任意 http(s) 能访问的地方（GitHub 仓库、对象存储、自己的服务器），把地址发给用户即可。发新版本时增大 `@version`；新增可访问的域名会让用户再确认一次。也可以做一个[插件仓库](publishing.md#插件仓库索引)，一个地址列出你的全部插件。
+
+## 设计约定
+
+- **无状态**：每次调用都在新的环境里执行，模块顶层每次都会重跑，顶层变量不会在两次调用之间保留。要跨调用保留的数据（登录状态、令牌、目录缓存）放进 [`storage`](host-api.md#storage插件存储)。顶层只放常量与函数定义，别在顶层发请求。
+- **中文错误**：出错时 `throw new Error("中文原因")`，消息会原样显示给用户（前面加上“插件的 list 出错：”）。
+- **宽进严出**：宿主会整理你的返回值（去空白、补缺省、丢无效条目），但插件尽量给干净、完整的数据：片名用中文（要拿去和播放源比对），年份单独给。
+- **版本**：`@api` 是插件 API 的版本（目前 `1`）；应用支持的版本比插件声明的低时，拒绝安装并提示更新应用。
+
+## 相关代码
+
+| 位置 | 内容 |
+|---|---|
+| `ext/ntv-native/src/domain/plugin.rs` | 清单解析与校验 |
+| `ext/ntv-native/src/infrastructure/script/` | 沙箱运行时（QuickJS）与宿主能力 |
+| `ext/ntv-native/src/domain/{media,source,resolve,theme}.rs` | 各扩展点返回值的格式与整理规则 |
+| `ext/ntv-native/plugins/` | 内置脚本插件：`douban.js`、`tmdb.js`、`liquid-glass.js` |
+| `ext/ntv-native/src/infrastructure/maccms/plugin.rs` | 原生内置插件苹果 CMS：清单写在代码里，约定与脚本插件相同 |

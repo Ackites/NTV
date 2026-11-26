@@ -1,0 +1,49 @@
+# 地址解析 `resolver`
+
+播放源给出的选集不一定是媒体地址：资源站常有 `/share/xxx`、`/play/xxx`、`.html` 这类网页播放页，网盘有要先换取的分享链接。地址解析插件把它们换成播放器能直接播的地址（和需要的请求头）。
+
+示例：[examples/page-resolver.js](examples/page-resolver.js)（从播放页里取出 m3u8 地址）。
+
+## 清单
+
+```js
+// @provides resolver
+// @match    video.example.com        能解析哪些地址（按域名，写法同 @hosts）
+// @hosts    video.example.com api.example.com   解析时要访问哪些域名
+```
+
+`@match` 与 `@hosts` 分开写：前者决定“哪些地址交给我”，后者决定“我能访问哪里”。只匹配不联网的解析（纯字符串变换）可以不写 `@hosts`。`@match *` 表示什么地址都交给它，一般不要这样写。
+
+## 导出函数
+
+### `resolve(url)` → `{ url, headers? } | null`
+
+| 返回 | 含义 |
+|---|---|
+| `{ url, headers }` | 媒体地址（须为 http / https，否则报错）与播放时带的请求头 |
+| `null` | 解析不了：播放页显示“播放失败：无法解析播放地址：「插件名」没能解析这个地址” |
+| 抛错 | 显示“播放失败：无法解析播放地址：插件的 resolve 出错：原因” |
+
+用户可以点“重试”，会再调一次 `resolve`。
+
+```js
+export async function resolve(url) {
+  const html = await http.get(url, { Referer: url });
+  const m = /"url"\s*:\s*"([^"]+\.m3u8[^"]*)"/.exec(html);
+  if (!m) return null;
+  return { url: util.resolveUrl(url, m[1].replace(/\\\//g, "/")), headers: { Referer: url } };
+}
+```
+
+## 框架怎么用它
+
+- 判断一集能不能播：`playable` 为真，**或者**地址的域名在某个已装、配置项已填全的解析插件的 `@match` 之内。所以装上解析插件后，原先“不可直接播放”的线路也会参与匹配、出现在播放页。
+- 播放一集时：能直接播放的原样交给播放器；否则交给**按安装顺序第一个** `@match` 匹配的解析插件。
+- 请求头：选集自己的 `headers` 与解析结果的 `headers` 合并，同名的以解析结果为准。
+- 每次播放这一集都会调一次（换集、重试也会）。解析很慢或有调用次数限制的，自己用 `storage` 按地址缓存一会儿结果，注意签名地址的有效期。
+
+## 建议
+
+- 先 `http.get` 拿页面，用正则取地址；页面里的地址常是相对的或把 `/` 转义成 `\/`，用 `util.resolveUrl` 处理。
+- 播放器要的 Referer、User-Agent 往往和取页面时一样，记得放进返回的 `headers`。
+- 只解析你确定能处理的地址：`@match` 写具体的域名，别让别的站点的地址也落到你这儿。

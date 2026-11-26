@@ -5,6 +5,7 @@ import { imageSource } from "../lib/remote-image";
 
 export function Artwork(props: {
   src?: string | null;
+  /** The Referer the image loads with (the plugin manifest's @imageReferer). */
   referer?: string | null;
   /** cover fills and crops, showing a dark grey placeholder until loaded (the default); contain shows the whole image on a transparent background (a title logo). */
   fit?: "cover" | "contain";

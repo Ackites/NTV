@@ -1,0 +1,112 @@
+# 主题 `theme`
+
+主题插件改界面的两样东西：**颜色 token** 与**玻璃材质**（底部导航、返回钮、播放钮、右上角工具组这些浮在画面上的控件背后的那层）。框架的组件只从 token 取颜色，所以改 token 就改了整个界面；玻璃默认是毛玻璃，主题可以换成着色器，比如内置的液态玻璃。
+
+示例：[examples/orange-theme.js](examples/orange-theme.js)（只改颜色与模糊）、`ext/ntv-native/plugins/liquid-glass.js`（液态玻璃着色器）。
+
+用户在插件页点“使用这个主题”：宿主先调用一次 `theme()` 并套用，成功了才记下；失败时显示“主题套用失败：原因”，界面保持原样。“恢复默认主题”回到应用自带的主题。应用启动时自动套用记下的主题；插件更新、配置项变了会重新套用。
+
+## 导出函数
+
+### `theme()` → `{ colors?, glass? }`
+
+```js
+export function theme() {
+  return {
+    colors: { highlight: "#ff9f0a", glass: "#3a2a1a99", "glass-border": "#ffb34733" },
+    glass: { blur: 32 },
+  };
+}
+```
+
+可以是 `async`（比如按配置项从网上取配色），但要快：启动时会等它。
+
+## 颜色 `colors`
+
+token 名 → 颜色。只写要改的，其余沿用应用自带的主题（`theme.json`）。应用只有深色，改的颜色同时用于两套色板。
+
+- 颜色写成 `#rgb`、`#rgba`、`#rrggbb`、`#rrggbbaa`（不认识的写法、名称不合规的项单独丢掉）；
+- token 名为小写字母开头的小写字母、数字、`-`。
+
+| token | 用在哪 |
+|---|---|
+| `background` / `foreground` | 页面底色 / 正文 |
+| `card` / `card-foreground` | 分组卡片 |
+| `popover` / `popover-foreground` | 弹出层 |
+| `primary` / `primary-foreground` | 主按钮（浅灰胶囊）与上面的字 |
+| `secondary` / `secondary-foreground` | 次要按钮 |
+| `muted` / `muted-foreground` | 骨架屏 / 说明文字 |
+| `accent` / `accent-foreground` | 按下状态、选中底块 |
+| `highlight` / `highlight-foreground` | **唯一的强调色**：“查看全部”、进度、当前 Tab、已收藏 |
+| `ring` | 焦点环 |
+| `destructive`、`success`、`warning` | 删除 / 成功 / 警告 |
+| `border`、`input` | 分隔线 / 输入框底色 |
+| `scrim` / `scrim-foreground` | 画面上的遮罩（播放出错层）与上面的字 |
+| `glass` / `glass-border` | 毛玻璃的半透明底色 / 一圈细亮边 |
+| `player` | 播放器背后的底色 |
+| `tile-orange` `tile-red` `tile-pink` `tile-purple` `tile-indigo` `tile-blue` `tile-teal` `tile-green` `tile-gray` | 分类方块的渐变色 |
+
+当前的值见仓库根目录的 `theme.json`。
+
+## 玻璃 `glass`
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `blur` | 24 | 背景模糊半径（点），0～64。毛玻璃用它；也是着色器不可用时的退路 |
+| `shader` | 无 | WGSL 着色器源码（最多 64 KB）；没有时就是毛玻璃 |
+| `uniforms` | 无 | 着色器 `struct Uniforms` 各成员的值，按名称 |
+
+毛玻璃 = 背后画面模糊 `blur` 点 + `glass` 底色 + `glass-border` 细边。着色器玻璃 = 着色器画出的整块 + `glass-border` 细边（`glass` 底色不再画，要着色可以在着色器里混）。
+
+**退路**：宿主取主题时先用 nsh 的着色器编译器检查一遍，编译不过就丢掉着色器（日志里写原因），玻璃退回毛玻璃；设备不支持着色器（拿不到 GPU）时也是毛玻璃。不会出现透明、看不清的玻璃。
+
+### 写着色器
+
+着色器是一段 WGSL（WebGPU 的着色语言），定义一个函数：
+
+```wgsl
+fn shade(uv: vec2f) -> vec4f
+```
+
+- `uv` 是控件里的点，左上角 `(0, 0)`、右下角 `(1, 1)`；
+- 返回这一点的颜色：sRGB，直通 alpha，各分量 0～1；
+- 控件都是胶囊或圆形（圆角半径为短边一半），着色器画在圆角之内。
+
+可以读：
+
+| 名称 | 类型 | 值 |
+|---|---|---|
+| `nsh.size` | `vec2f` | 控件大小（点）；`uv * nsh.size` 是点坐标 |
+| `nsh.time` | `f32` | 出现以来的秒数。**读了它就每帧重画**，玻璃一般不需要 |
+| `nsh.scale` | `f32` | 每点多少像素 |
+| `sample_backdrop(uv)` | `vec4f` | **控件背后的画面**（未模糊）在 `uv` 处的颜色；超出控件的点透明 |
+| `uniforms.名称` | 按声明 | `struct Uniforms` 的成员，值来自 `glass.uniforms` |
+
+`uniforms` 的值：`f32` 写数字，`vec2f` 写两个数的数组，`vec3f` / `vec4f` 写颜色字符串（`"#ffffff10"`）或数字数组。`struct Uniforms` 最多 4096 字节；源码里还可以写辅助函数、常量与 `var<private>` 变量。
+
+一个最小的“磨砂 + 着色”：
+
+```wgsl
+struct Uniforms { tint: vec4f }
+
+fn shade(uv: vec2f) -> vec4f {
+  let px = vec2f(2.0, 2.0) / max(nsh.size, vec2f(1.0, 1.0));
+  var c = sample_backdrop(uv) * 0.2;
+  c = c + sample_backdrop(uv + vec2f(px.x, 0.0)) * 0.2;
+  c = c + sample_backdrop(uv - vec2f(px.x, 0.0)) * 0.2;
+  c = c + sample_backdrop(uv + vec2f(0.0, px.y)) * 0.2;
+  c = c + sample_backdrop(uv - vec2f(0.0, px.y)) * 0.2;
+  return vec4f(mix(c.rgb, uniforms.tint.rgb, uniforms.tint.a), 1.0);
+}
+```
+
+液态玻璃（内置 `liquid-glass.js`）的思路：按到胶囊边缘的距离算出“边缘程度”，越靠近边缘，采样点越往中心收（像透镜一样折射背后的画面）；再做轻微的五点模糊、混一点底色，最后在边缘加一圈迎光更亮的高光。
+
+在 JS 里写 WGSL 时用模板字符串，注意其中的 `` ` `` 与 `${` 要转义。着色器能不能编译，可以照 `ext/ntv-native/src/application/builtins.rs` 的测试用 `nsh_core::shader::Shader::compile` 检查（见[调试与测试](debugging.md#自动测试)）。
+
+## 建议
+
+- 只改强调色就只写 `highlight`（和要配套的 `ring`）；不必把所有 token 都抄一遍。
+- 改了深浅关系（比如把 `background` 改成浅色）要把对应的 `*-foreground` 一起改，保证文字看得清。
+- 着色器每个像素都要跑：采样次数控制在十次以内，不要读 `nsh.time`（除非真要动画）。
+- 主题插件通常不需要联网，不写 `@hosts`；用户添加时看到“不联网”会更放心。

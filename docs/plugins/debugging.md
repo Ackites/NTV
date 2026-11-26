@@ -1,0 +1,86 @@
+# 调试与测试
+
+## 在真机上试
+
+插件文件放进一个目录，起静态服务器，把端口转到手机（MuMu 等模拟器同样）：
+
+```powershell
+python -m http.server 8092 --bind 127.0.0.1
+. tools/adb.ps1; A reverse tcp:8092 tcp:8092
+```
+
+应用里「我的 → 插件 → 添加插件」填 `http://127.0.0.1:8092/文件名.js`。改了文件：增大 `@version`，在插件页点“检查更新”。插件仓库同理（`http://127.0.0.1:8092/index.json`）。
+
+要试的接口在电脑上（假的资源站、WebDAV），同样用 `A reverse tcp:端口 tcp:端口` 转过去，插件里访问 `http://127.0.0.1:端口`（`@hosts 127.0.0.1`）。仓库里的 `tools/fake-cms.mjs` 是一个假的苹果 CMS 资源站，可以照着写。
+
+## 看日志
+
+插件里的 `console.log` 与插件出错的完整信息（含脚本里的调用栈）都写进应用日志，前缀 `ntv.plugin`：
+
+```powershell
+. tools/adb.ps1
+A logcat -v brief | Select-String "ntv.plugin"
+```
+
+日志内容形如（行首的级别、标签格式随平台的日志输出而定）：
+
+```
+ntv.plugin[webdav-example]: 列表 /dav/影视/ {"count":12}
+ntv.plugin: 插件的 detail 出错：用户名或密码不对
+```
+
+## 常见错误
+
+| 用户看到 | 原因 | 怎么办 |
+|---|---|---|
+| 插件的 list 出错：不允许访问 https://x.com/…：不在插件声明的域名内 | 域名（或重定向的目标）没写进 `@hosts` | 加到 `@hosts` |
+| 插件的 list 出错：服务器返回 HTTP 403 | 接口要 Referer / UA / 令牌 | `http.get(url, { Referer, "User-Agent" })` |
+| 插件的 list 出错：请求超时 | 15 秒没响应 | 换更快的接口；分页取小一点 |
+| 插件的 list 出错：执行太久（可能是死循环），已中断 | 死循环，或在脚本里做了极重的计算 | 检查循环；重活交给 `util` |
+| 插件的 lists 出错：TypeError: cannot read property 'map' of undefined | 接口返回的结构和预想的不一样 | 先 `console.log` 看看返回了什么；对缺字段做容错 |
+| 插件没有导出函数 search | 扩展点要求的函数没导出（或名字拼错） | `export function search(...)` |
+| 插件脚本有语法错误：SyntaxError: … | 语法错误 | 复制一份改名为 `.mjs`，用 `node --check 文件.mjs` 先查一遍（插件是 ES 模块） |
+| 插件脚本有语法错误：ReferenceError: could not load module 'x.js' | 用了 `import` | 插件只能是一个文件，把代码合进来 |
+| 插件不提供播放源（@provides 没有声明） | 清单没写对应的扩展点 | `@provides source` |
+| 插件返回的数据无效：list 应返回 { items, hasMore } | 返回值整体形状不对 | 按扩展点文档返回 |
+| 首页某一排“这一排加载失败” | 这个榜单的 `list` 出错 | 看日志里的原因 |
+| 播放失败：无法解析播放地址：「X」没能解析这个地址 | `resolve` 返回了 `null` | 页面结构变了，更新正则 |
+
+## 自动测试
+
+插件是纯函数式的“给参数、回 JSON”，很适合离线测试。
+
+**用宿主的测试框架**：`ext/ntv-native` 里的 Rust 测试用假的网络（`Fetcher`）把插件跑在真实接口样本上，不联网：
+
+| 参考 | 测的是 |
+|---|---|
+| `src/application/catalog/tests.rs` | 豆瓣插件跑在 `tests/fixtures/douban/` 的真实响应上 |
+| `src/application/catalog/tmdb_tests.rs` | TMDB 插件：令牌、401、混合结果 |
+| `src/application/doc_examples.rs` | 本文档 `examples/` 里的四个示例：假的 WebDAV（认证、中文路径、缓存）、假的播放页 |
+| `src/infrastructure/script/host_tests.rs` | 宿主能力：`http.request`、重定向、`util`、`storage` |
+| `src/application/builtins.rs` | 内置插件的清单；液态玻璃着色器用 nsh 的编译器检查 |
+
+写一个新插件的测试：把接口的真实响应存进 `tests/fixtures/<插件>/`，照 `doc_examples.rs` 写一个按地址返回样本的 `Fetcher`，用 `catalog::list` / `source::search` 等用例函数调用插件、断言整理后的结果。
+
+```powershell
+cd ext/ntv-native
+cargo test                       # 全部
+cargo test doc_examples          # 只跑文档示例
+```
+
+**无头界面测试**：`App.test.tsx` 用 `open("./App.tsx", { storage, network })` 预置订阅（`ntv.plugins.v1`）、配置项（`ntv.plugin-settings.v1`）、播放源实例（`ntv.instances.v1`），伪造网络（键为 `"POST https://…"`，裸地址是 GET），从添加插件到播放走完整流程。`nsh test` 一起跑。
+
+**着色器**：`nsh_core::shader::Shader::compile(源码)` 返回编译错误（行列与原因），与设备上一致；`ext/ntv-native` 的测试已打开 nsh-core 的 `shader` 特性。
+
+## 性能
+
+`cargo test --release bench -- --ignored --nocapture` 打印运行时的耗时（桌面实测）：
+
+| 项 | 耗时 |
+|---|---|
+| 空调用（新建运行时与环境 + 最小模块） | ≈ 0.12 ms |
+| 豆瓣插件 `lists()` | ≈ 0.3 ms |
+| 解析 83 KB JSON | ≈ 0.6 ms |
+| 豆瓣插件 `list()`（解析一页 20 部） | ≈ 1.1 ms |
+
+插件在引擎线程上执行（等网络时不占用），一次调用一两毫秒，对界面没有影响；但不要在一次调用里做上百毫秒的计算。

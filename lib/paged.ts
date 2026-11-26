@@ -1,5 +1,7 @@
+// A paged list: loaded by key (such as "plugin + ranking" or "plugin + keyword") and starting over from page 1 when the key changes;
 import { batch, effect, signal, untracked } from "nsh";
 
+/** One page of data, the same shape as the `MediaPage` a media library plugin returns. */
 export interface Page<T> {
   items: T[];
   /** Whether there is another page. */

@@ -8,7 +8,7 @@
 | Rust | 含 `aarch64-linux-android`、`armv7-linux-androideabi`、`x86_64-linux-android` 目标 |
 | Android SDK | `platforms;android-36`、build-tools 36、platform-tools、NDK；`ANDROID_HOME` 指向 SDK |
 | JDK 17 | `keytool`、`javac`、`jar`（编译播放器胶水、签名） |
-| LLVM | 提供 `libclang.dll`（QuickJS 的 bindgen 需要）；`LIBCLANG_PATH=C:/Program Files/LLVM/bin` |
+| LLVM | 提供 `libclang.dll`（QuickJS 的 bindgen 需要：nsh 的界面运行时与插件运行时共用这份 QuickJS，Android 目标没有预生成的绑定）；`LIBCLANG_PATH=C:/Program Files/LLVM/bin` |
 | Node | 运行 `tools/*.mjs` |
 | nsh-maven | 仅更换 Android 依赖时需要：`cargo install nsh-maven` |
 
@@ -28,7 +28,8 @@ nsh package --target android --run      # 调试签名打包、安装、启动
 CLI、宿主与 crate 必须是同一版本：
 
 - `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.7.1` 严格锁定；
-- 升级时先装新 CLI（`nsh update stable`，或用安装脚本指定 `NSH_VERSION`），再把两个 `Cargo.toml` 的版本一起改掉，`cargo update` 后跑一遍检查、测试和真机回归（见 testing.md）。
+- `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.7.1 对应 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
+- 升级时先装新 CLI（`nsh update stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，`cargo update` 后跑一遍检查、测试（含 `cargo test --release bench -- --ignored --nocapture` 对比插件运行时的耗时）和真机回归（见 testing.md）。
 - 0.6.x 正式版的 `#[native_components]` 不支持 `android`，所以最低 0.7.0。
 
 ## 播放器（Java 胶水与 Android 依赖）
@@ -38,14 +39,22 @@ CLI、宿主与 crate 必须是同一版本：
 - Media3 1.11.1 要求 compileSdk ≥ 36，所以 `nsh.json` 的 `android.targetSdk` 为 36。
 - 资源站接口与 CDN 多为 http，`android.usesCleartextTraffic` 已开启。
 
+## 插件
+
+- 插件的写法、约定与示例见 [plugins/README.md](plugins/README.md)。
+- 内置脚本插件在 `ext/ntv-native/plugins/`（`douban.js`、`tmdb.js`、`liquid-glass.js`），由 `application/builtins.rs` 的 `include_str!` 编进应用；新增内置插件时加到那里的 `SCRIPTS`，并补测试（参考 `application/catalog/tests.rs`）。原生内置插件（苹果 CMS）列在 `NATIVES`。
+- 内置插件的 id 不能被订阅的插件占用；改内置插件时同样要增大 `@version`（订阅判断、主题重新套用都看它）。
+- `docs/plugins/examples/` 的示例由 `application/doc_examples.rs` 测试；改了宿主能力或约定，示例与文档要一起改。
+- 宿主新增能力或改了约定：改 `@api` 版本要慎重（旧插件会被拒绝安装）；只新增可选的能力时不改版本。
+
 ## 主题与图标
 
-- 颜色只写在 `theme.json`（`light` / `dark` 两套，色值相同、只有深色；额外 token：`highlight`（唯一强调色）、`success`、`warning`、`scrim`、`scrim-foreground`、`glass`、`glass-border`、`player`、分类方块的 `tile-*`），格式为 `#rrggbb` / `#rrggbbaa`。
+- 颜色只写在 `theme.json`（`light` / `dark` 两套，色值相同、只有深色；额外 token：`highlight`（唯一强调色）、`success`、`warning`、`scrim`、`scrim-foreground`、`glass`、`glass-border`、`player`、分类方块的 `tile-*`），格式为 `#rrggbb` / `#rrggbbaa`。主题插件在它之上覆盖颜色（`lib/theme.ts`），新增 token 时同步更新 [plugins/theme.md](plugins/theme.md) 的 token 表。
 - 应用图标是 Android 自适应图标（绿色渐变底，前面是一枚左下角翻起的白色圆角播放键，后面斜开一叠绿色卡片）。SVG 按设计稿逐像素对齐重绘：组内坐标就是设计稿（1254px，圆角方块约 945px 见方）的像素，缩放到启动器显示的中间 72dp。设计源文件是 `assets/icon/` 下的三个 SVG（108×108dp 画布，主体在中心半径 33dp 的安全圆内）：`foreground.svg`、`background.svg`、`monochrome.svg`（Android 13+ 主题图标，只取透明度）。改了 SVG 后运行 `node tools/gen-icon.mjs`：用 Microsoft Edge 无头模式渲染成同名 864×864 PNG（`nsh.json` 引用的就是这三张），并输出合成预览 `.nsh/icon-preview.png`；找不到 Edge 时用环境变量 `NTV_EDGE` 指定浏览器路径。图标配色独立于应用主题，不读 `theme.json`。
 
 ## 约定
 
 - `"rust"` 里的每个 crate 都要有 `#[native_module]`；`ntv-player` 只注册原生组件，导出一个空的 UI 集。
-- 页面只从 `ui/` 引入控件；新控件先在 `ui/` 实现，并加到 `pages/UiGallery.tsx`（「我的 → 组件展示」）。
-- 存储键带版本号（如 `ntv.history.v2`）；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
-- 提交信息中文，前缀 `feat:` / `fix:` / `chore:` / `docs:`。
+- 页面只从 `ui/` 引入控件；新控件先在 `ui/` 实现，并加到 `pages/UiGallery.tsx`（「我的 → 组件展示」）。浮在画面上的控件用 `GlassBackdrop` 做背后的玻璃，不要自己写模糊与底色（主题插件要能换）。
+- 存储键带版本号（如 `ntv.history.v3`，全部键见 [architecture.md](architecture.md#插件的状态store)）；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
+- 提交信息中文，前缀 `feat:` / `fix:` / `refactor:` / `perf:` / `chore:` / `docs:`。

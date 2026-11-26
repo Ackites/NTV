@@ -1,0 +1,226 @@
+# 宿主能力
+
+插件脚本在沙箱里执行：引擎是 QuickJS（与 nsh 运行应用界面的是同一份），每次调用一个全新的运行时。沙箱外能做的事只有宿主装上的这几个全局对象：
+
+| 全局 | 用途 |
+|---|---|
+| [`config`](#config配置项) | 用户填写的配置项（只读） |
+| [`http`](#http联网) | 联网：`get` 取文本、`request` 任意请求 |
+| [`util`](#util工具) | Base64、哈希与 HMAC、解析 XML、拼接地址、等待 |
+| [`storage`](#storage插件存储) | 插件自己的持久化键值 |
+| [`console`](#console日志) | 写应用日志 |
+
+另外是 JavaScript 标准库（ES2023）：`Promise` 与 `async/await`、`JSON`、`RegExp`、`Map`/`Set`、`Date`、`Math`、`BigInt`、`Proxy`/`Reflect`、`encodeURIComponent`、`atob`/`btoa`、`queueMicrotask` 等。
+
+**没有**：`fetch`、`setTimeout`/`setInterval`（等待用 `util.sleep`）、`URL` 类（拼地址用 `util.resolveUrl`）、`TextEncoder`、`Intl`（`localeCompare` 可用但不分语言）、`structuredClone`、`require`，也**不能 `import` 别的文件**：一个插件就是一个文件。
+
+## 调用模型
+
+- 宿主调用插件导出的函数，参数依次传入（JSON 值），等返回值；`async` 函数等它的 Promise 完成。
+- 返回值转成 JSON：`undefined` 当作 `null`，函数、`Symbol` 这类 JSON 表示不了的丢掉。返回值随后按扩展点的约定整理（见各扩展点文档）。
+- **每次调用都是新环境**：模块顶层每次都会执行一遍；顶层变量、闭包里的缓存都留不到下一次。要留的放 `storage`。顶层别做费事的事。
+- 同一个插件可能被同时调用多次（首页十几个榜单并发加载），各次调用互不影响。
+
+## 限制
+
+| 项 | 上限 | 超出时 |
+|---|---|---|
+| 内存 | 每次调用 64 MB | 调用失败 |
+| 栈 | 1 MB | `RangeError`（过深的递归），可以 catch |
+| 执行量 | 约 4 亿条指令（等待网络的时间不算） | 调用被中断：“插件的 list 出错：执行太久（可能是死循环），已中断” |
+| 单个请求 | 15 秒超时；重定向最多 5 次 | 抛错：“请求超时” / “重定向次数过多” |
+| 插件存储 | 每个插件 256 KB | `storage.set` 抛错 |
+| `util.sleep` | 一次最长 10 秒 | 按 10 秒等 |
+| 插件文件 | 512 KB（订阅时下载） | 拒绝添加 |
+
+解析一页接口数据通常只要一两毫秒（桌面实测：解析一页 83 KB 的豆瓣榜单约 1.1 ms），离上限很远。
+
+## 错误
+
+- 插件里 `throw new Error("中文原因")`，用户看到“插件的 list 出错：中文原因”。`TypeError` 等其他类型会带上类型名（“TypeError: …”），便于排查。
+- 完整信息（含脚本里的调用栈）写进应用日志（见[调试](debugging.md#看日志)）。
+- 宿主函数的失败（网络错误、域名不允许、非 2xx）都是普通的 `Error`，可以 `try/catch` 后降级处理，比如演职员请求失败时只返回基本资料。
+
+---
+
+## `config`：配置项
+
+清单 `@setting` 与 `@field` 声明、用户填了的配置项，合在一个只读对象里：
+
+```js
+// @setting TOKEN secret 访问令牌
+// @field   url   url    站点地址
+
+const headers = { Authorization: `Bearer ${config.TOKEN}` };
+const base = config.url;
+```
+
+- 只有**声明过**的名称；值是去掉首尾空白的字符串；用户没填的项**不存在**（`config.TOKEN === undefined`）。
+- 播放源插件被调用时，`config` 里是插件级配置项加上**这一个实例**的配置项。
+- 对象已冻结，改它在模块（严格模式）里抛 `TypeError`。
+- 没填时最好给出明确的提示，而不是发一个必然失败的请求：
+
+```js
+function token() {
+  if (!config.TOKEN) throw new Error("请先在“我的 → 插件 → 示例”中填写访问令牌");
+  return config.TOKEN;
+}
+```
+
+---
+
+## `http`：联网
+
+只能访问清单 `@hosts` 声明的域名（含子域名，`*` 为任意），只允许 http / https，重定向每一跳都检查。不在声明内时抛错“不允许访问 …：不在插件声明的域名内”，请求根本不会发出。
+
+没给 `User-Agent` 时带应用默认的（`Mozilla/5.0 (Linux; Android 15) NTV/0.1`）。
+
+### `http.get(url, headers?)` → `Promise<string>`
+
+最常用的写法：GET，自动跟随重定向，返回响应文本（按 UTF-8 解码）。**非 2xx 抛错**，消息形如“服务器返回 HTTP 404”。
+
+```js
+const data = JSON.parse(await http.get(`${API}/movie/${id}`, { Referer: "https://m.douban.com/" }));
+```
+
+区分“没有这一条”与真正的错误：
+
+```js
+try {
+  subject = JSON.parse(await http.get(url));
+} catch (e) {
+  if (String(e.message).includes("HTTP 404")) return null;
+  throw e;
+}
+```
+
+### `http.request(options)` → `Promise<Response>`
+
+任意方法、带请求体、看响应头。**不因状态码抛错**（网络错误、域名不允许仍然抛）。
+
+| 选项 | 默认 | 说明 |
+|---|---|---|
+| `url` | 必填 | 地址 |
+| `method` | `"GET"` | 任意方法名（字母），如 `POST`、`PUT`、`PROPFIND`、`DELETE`、`HEAD`；大小写不敏感 |
+| `headers` | `{}` | 请求头，值须为字符串 |
+| `body` | 无 | 请求体，字符串（按 UTF-8 发出）。JSON 请自己 `JSON.stringify` 并设 `Content-Type` |
+| `redirect` | `"follow"` | `"manual"` 时不跟随：3xx 原样交回，目标在 `headers.location` |
+| `responseType` | `"text"` | `"base64"` 时正文为 Base64（图片、二进制） |
+
+| 响应字段 | 说明 |
+|---|---|
+| `status` | 状态码 |
+| `url` | 最后一跳的地址（跟随了重定向时与请求的不同） |
+| `headers` | 响应头，名称**小写**；同名的按标准用“, ”合并 |
+| `setCookie` | 所有 `Set-Cookie` 的值（数组；它们不能合并） |
+| `body` | 正文：文本，或 Base64 |
+
+重定向按 Fetch 规范处理：303 一律改成不带正文的 GET；301、302 的 POST 改成 GET；307、308 原样重发。
+
+```js
+// 登录，记下 Cookie
+const r = await http.request({
+  method: "POST",
+  url: "https://api.example.com/login",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ user: config.USER, password: config.PASSWORD }),
+});
+if (r.status !== 200) throw new Error(`登录失败（HTTP ${r.status}）`);
+const cookie = r.setCookie.map((c) => c.split(";")[0]).join("; ");
+storage.set("cookie", cookie);
+
+// WebDAV 列目录
+const list = await http.request({
+  method: "PROPFIND",
+  url: root,
+  headers: { Authorization: "Basic " + util.base64Encode(`${user}:${pass}`), Depth: "1" },
+});
+const tree = util.parseXml(list.body);
+```
+
+---
+
+## `util`：工具
+
+在 Rust 里实现，比在脚本里自己写快得多。参数按 JS 规则转成字符串。
+
+| 函数 | 返回 | 说明 |
+|---|---|---|
+| `util.base64Encode(text)` | 字符串 | 按 UTF-8 编码后转 Base64 |
+| `util.base64Decode(text)` | 字符串 | Base64 → 按 UTF-8 解码的文本；兼容 URL 安全字母表（`-_`）与缺少的 `=` 填充；不是 UTF-8 的字节换成替换字符 |
+| `util.hash(algorithm, text)` | 小写十六进制 | `"md5"`、`"sha1"`、`"sha256"`；按 UTF-8 计算 |
+| `util.hmac(algorithm, key, text)` | 小写十六进制 | 同上三种算法的 HMAC |
+| `util.parseXml(text)` | 元素树 | 见下 |
+| `util.resolveUrl(base, ref)` | 字符串 | 按 WHATWG URL 规范拼接：`resolveUrl("https://a.com/x/index.m3u8", "../seg/1.ts")` → `https://a.com/seg/1.ts`；也可用来规范化地址（`resolveUrl(url, "")`，中文会被百分号编码） |
+| `util.sleep(ms)` | `Promise` | 等待（最长 10 秒），如轮询转码状态 |
+
+`util.parseXml` 的元素：
+
+```js
+{ tag: "response", attrs: { id: "1" }, text: "直接文本（已去首尾空白，CDATA 亦可）", children: [/* 子元素 */] }
+```
+
+- `tag` 不含命名空间前缀：`<d:href>` 的 `tag` 是 `"href"`；
+- `text` 只是这个元素自己的直接文本，不含子元素的；
+- 格式错误抛错“XML 格式错误：…”。
+
+```js
+const hrefs = util
+  .parseXml(xml)
+  .children.filter((n) => n.tag === "response")
+  .map((n) => n.children.find((c) => c.tag === "href").text);
+```
+
+签名的例子：
+
+```js
+const ts = String(Math.floor(Date.now() / 1000));
+const sign = util.hmac("sha256", config.SECRET, `${path}\n${ts}`);
+```
+
+---
+
+## `storage`：插件存储
+
+插件自己的持久化键值，按插件 id 隔开（插件之间互相看不到），重启应用、更新插件都还在，**卸载插件时删除**。用来保存登录状态、刷新后的令牌、目录缓存。
+
+| 函数 | 说明 |
+|---|---|
+| `storage.get(key)` | 字符串，没有时 `null` |
+| `storage.set(key, value)` | 值**必须是字符串**（对象先 `JSON.stringify`，否则抛 `TypeError`）；写入立即保存 |
+| `storage.remove(key)` | 删除一项 |
+| `storage.keys()` | 全部键的数组 |
+
+每个插件键与值合计最多 256 KB，超出时 `set` 抛错“插件存储已满”。存储是同步的。
+
+带过期时间的缓存：
+
+```js
+async function cached(key, ttlMs, load) {
+  const hit = storage.get(key);
+  if (hit) {
+    const { at, value } = JSON.parse(hit);
+    if (Date.now() - at < ttlMs) return value;
+  }
+  const value = await load();
+  storage.set(key, JSON.stringify({ at: Date.now(), value }));
+  return value;
+}
+
+const token = await cached("token", 50 * 60 * 1000, refreshToken);
+```
+
+注意：同一个插件的几次调用可能同时在跑，它们读写的是同一份存储，后写的覆盖先写的。不要指望“读-改-写”之间没有别人插进来；缓存这种覆盖了也没关系的数据最合适。
+
+---
+
+## `console`：日志
+
+`console.log` / `info` / `debug`（信息）、`console.warn`（警告）、`console.error`（错误），写进应用日志，前缀 `ntv.plugin[插件 id]`。参数用空格连接，对象写成 JSON。
+
+```js
+console.log("列表", id, { page, count: items.length });
+// ntv.plugin[douban]: 列表 movie_top250 {"page":1,"count":20}
+```
+
+用户看不到日志；它是给开发者调试用的（看法见[调试](debugging.md#看日志)）。不要打印配置项里的密钥。

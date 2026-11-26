@@ -2,6 +2,8 @@
 
 pub mod builtins;
 pub mod catalog;
+#[cfg(test)]
+mod doc_examples;
 pub mod resolver;
 pub mod runtime;
 pub mod source;

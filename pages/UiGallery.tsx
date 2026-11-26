@@ -177,7 +177,7 @@ export function UiGallery() {
           </Section>
 
           <Section title="分组列表">
-            <ListSection title="资源站" footer="分组下方的说明文字">
+            <ListSection title="播放源" footer="分组下方的说明文字">
               <ListItem
                 title="量子资源"
                 subtitle="https://cj.lziapi.com/api.php/provide/vod/"
@@ -221,8 +221,8 @@ export function UiGallery() {
           </Section>
 
           <Section title="空状态">
-            <Empty icon="film" title="还没有添加资源站" description="添加一个苹果 CMS 采集接口后即可播放">
-              <Button label="添加资源站" icon="plus" onPress={() => {}} />
+            <Empty icon="film" title="还没有播放源" description="添加苹果 CMS 资源站等播放源后即可播放">
+              <Button label="添加播放源" icon="plus" onPress={() => {}} />
             </Empty>
           </Section>
 
