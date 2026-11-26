@@ -18,6 +18,7 @@ export const CAPABILITY_LABELS: Record<Capability, string> = {
   catalog: "媒体库",
   source: "播放源",
   resolver: "地址解析",
+  theme: "主题",
 };
 
 /**

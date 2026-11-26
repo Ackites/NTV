@@ -1,8 +1,9 @@
 // The media library's cards: portrait posters, landscape stills and colored category tiles. The images load through Artwork (possibly with a Referer).
 import { Text, View } from "nsh";
 import type { Media } from "ntv-native";
-import { Artwork, GLASS_CLASS, GLASS_STYLE, Icon, type IconName, Pressable, ProgressRing } from "../ui";
+import { Artwork, GlassBackdrop, Icon, type IconName, Pressable, ProgressRing } from "../ui";
 
+/** The fields a card needs, satisfied both by a media library plugin's item (Media) and by a snapshot in the history or the favorites. */
 export type TileMedia = Pick<Media, "title" | "poster" | "backdrop" | "year" | "rating"> & { subtitle?: string | null };
 
 function mediaCaption(media: TileMedia): string {
@@ -11,7 +12,8 @@ function mediaCaption(media: TileMedia): string {
 
 function PlayBadge(props: { progress?: number; class: string; icon: "sm" | "lg"; stroke: number }) {
   return (
-    <View class={`items-center justify-center rounded-full ${GLASS_CLASS} ${props.class}`} style={{ ...GLASS_STYLE, pointerEvents: "none" }}>
+    <View class={`items-center justify-center rounded-full ${props.class}`} style={{ pointerEvents: "none" }}>
+      <GlassBackdrop />
       <If when={(props.progress ?? 0) > 0}>
         <ProgressRing value={props.progress ?? 0} stroke={props.stroke} />
       </If>

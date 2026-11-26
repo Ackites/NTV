@@ -3,6 +3,8 @@
 //! These types are both exported to TSX (`JsObject`, fields in camelCase) and the format of plugin return values (`Deserialize`).
 //! What a plugin returns is normalized by [`SourceItem::normalize`] and the like: trimming and treating an empty string as absent;
 
+use std::collections::BTreeMap;
+
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -116,6 +118,8 @@ pub struct Episode {
     /// The playback URL: a media URL, or a web play page and the like to be resolved by a `resolver`.
     pub url: String,
     pub playable: bool,
+    /// The request headers to play with (such as a cloud drive's Authorization, Cookie and Referer), applied to the playlist and every segment.
+    pub headers: BTreeMap<String, String>,
 }
 
 impl Episode {
@@ -135,6 +139,8 @@ struct RawEpisode {
     url: String,
     #[serde(default)]
     playable: Option<bool>,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
 }
 
 impl From<RawEpisode> for Episode {
@@ -144,6 +150,7 @@ impl From<RawEpisode> for Episode {
             name: raw.name.trim().to_owned(),
             playable: raw.playable.unwrap_or_else(|| is_media_url(&url)),
             url,
+            headers: clean_headers(raw.headers),
         }
     }
 }
@@ -164,6 +171,21 @@ pub fn is_media_url(url: &str) -> bool {
     }
     let path = lower.split(['?', '#']).next().unwrap_or_default();
     MEDIA_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
+}
+
+/// Request headers: names and values trimmed, a name that is empty or contains a space and a value containing a newline are dropped (no other header may be injected through them).
+pub(crate) fn clean_headers(headers: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    headers
+        .into_iter()
+        .filter_map(|(name, value)| {
+            let (name, value) = (name.trim().to_owned(), value.trim().to_owned());
+            let ok = !name.is_empty()
+                && !name.contains(char::is_whitespace)
+                && !name.contains(':')
+                && !value.contains(['\r', '\n']);
+            ok.then_some((name, value))
+        })
+        .collect()
 }
 
 /// Trims; an empty string counts as absent.
@@ -204,7 +226,8 @@ mod tests {
                 { "episodes": [
                     { "url": "https://a.com/1.m3u8" },
                     { "name": "空地址", "url": " " },
-                    { "name": "强制", "url": "https://a.com/play?id=2", "playable": true },
+                    { "name": "强制", "url": "https://a.com/play?id=2", "playable": true,
+                      "headers": { " Referer ": " https://a.com/ ", "Bad Name": "x", "X-Inject": "a\r\nHost: evil" } },
                 ] },
             ],
         });
@@ -213,21 +236,42 @@ mod tests {
             .normalize()
             .unwrap();
         assert_eq!(
-            (d.item.id.as_str(), d.item.title.as_str(), d.item.year.as_deref()),
+            (
+                d.item.id.as_str(),
+                d.item.title.as_str(),
+                d.item.year.as_deref()
+            ),
             ("7", "片", Some("1994"))
         );
         assert_eq!(d.item.poster, None);
-        let lines: Vec<_> = d.lines.iter().map(|l| (l.name.as_str(), l.playable)).collect();
+        let lines: Vec<_> = d
+            .lines
+            .iter()
+            .map(|l| (l.name.as_str(), l.playable))
+            .collect();
         // Empty lines dropped; a nameless line named after its original index; directly playable ones first
         assert_eq!(lines, [("线路3", true), ("web", false)]);
-        let names: Vec<_> = d.lines[0].episodes.iter().map(|e| (e.name.as_str(), e.playable)).collect();
+        let names: Vec<_> = d.lines[0]
+            .episodes
+            .iter()
+            .map(|e| (e.name.as_str(), e.playable))
+            .collect();
         assert_eq!(names, [("第1集", true), ("强制", true)]);
+        // Headers normalized: trimmed, an invalid name and a value containing a newline dropped
+        assert_eq!(
+            d.lines[0].episodes[1].headers,
+            BTreeMap::from([("Referer".to_owned(), "https://a.com/".to_owned())])
+        );
         assert!(!d.lines[1].episodes[0].playable);
     }
 
     #[test]
     fn 无效影片() {
-        let item = |v| serde_json::from_value::<SourceItem>(v).ok().and_then(SourceItem::normalize);
+        let item = |v| {
+            serde_json::from_value::<SourceItem>(v)
+                .ok()
+                .and_then(SourceItem::normalize)
+        };
         assert!(item(json!({ "id": " ", "title": "x" })).is_none());
         assert!(item(json!({ "id": "1", "title": "" })).is_none());
         assert!(item(json!({ "id": [], "title": "x" })).is_none());

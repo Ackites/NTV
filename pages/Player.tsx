@@ -1,7 +1,8 @@
-import { batch, cleanup, effect, type NativeComponentRef, Scroll, signal, Text, View } from "nsh";
+import { batch, cleanup, effect, type NativeComponentRef, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
-import { canPlay, lineCanPlay } from "../lib/playability";
+import { errorMessage } from "../lib/error";
+import { canPlay, lineCanPlay, playUrlOf } from "../lib/playability";
 import { VideoPlayer } from "../components/VideoPlayer";
 import { PlayerControls } from "../components/PlayerControls";
 import { isTablet } from "../lib/device";
@@ -53,7 +54,12 @@ export function Player(props: {
 
   const line = () => props.lines[lineIndex()];
   const episode = () => line()?.episodes[episodeIndex()];
-  const src = () => (reloading() ? "" : (episode()?.url ?? ""));
+  const playUrl = resource(
+    () => (reloading() ? null : (episode() ?? null)),
+    (e) => playUrlOf(e),
+  );
+  const src = () => (reloading() ? "" : (playUrl()?.url ?? ""));
+  const headers = () => playUrl()?.headers ?? {};
   const hasNext = () => episodeIndex() + 1 < (line()?.episodes.length ?? 0);
 
   let pendingSeek = props.start;
@@ -87,6 +93,18 @@ export function Player(props: {
     clearTimeout(hideTimer);
     clearTimeout(reloadTimer);
     clearTimeout(stallTimer);
+  });
+
+  effect(() => {
+    const failure = playUrl.error();
+    if (!failure) return;
+    untracked(() =>
+      batch(() => {
+        error.set(`无法解析播放地址：${errorMessage(failure)}`);
+        buffering.set(false);
+        controls.set(true);
+      }),
+    );
   });
 
   /** Whether the spinner shows: at once while this episode loads, after STALL_DELAY of buffering once playing and hidden at once when it ends. */
@@ -176,7 +194,7 @@ export function Player(props: {
           <VideoPlayer
             ref={player}
             src={src()}
-            headers={{}}
+            headers={headers()}
             paused={paused()}
             style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
             onLoad={(e) => {

@@ -596,3 +596,92 @@ test("组件展示页可从我的 Tab 打开", async () => {
   await app.press("role:button[清除]");
   expect(app.value("label:搜索片名")).toBe("");
 });
+
+const RESOLVER_URL = "https://ext.example/resolver.js";
+const RESOLVER_PLUGIN = [
+  "// ==NTVPlugin==",
+  "// @id share-resolver",
+  "// @name 示例解析",
+  "// @version 1",
+  "// @api 1",
+  "// @provides resolver",
+  "// @hosts api.share.example",
+  "// @match *.share.example",
+  "// ==/NTVPlugin==",
+  "export async function resolve(url) {",
+  '  if (url.includes("fail")) return null;',
+  '  const r = await http.request({ method: "POST", url: "https://api.share.example/parse", body: JSON.stringify({ url }) });',
+  '  return { url: JSON.parse(r.body).m3u8, headers: { Referer: "https://v.share.example/" } };',
+  "}",
+].join("\n");
+
+/** A resource site whose lines are only playback pages (unplayable without a resolver plugin). */
+function sharedOnly(episodes = "第01集$https://v.share.example/share/1#第02集$https://v.share.example/share/fail") {
+  return { body: cmsBody("肖申克的救赎", "1994", "分享", episodes) };
+}
+
+test("地址解析：没有解析插件时网页播放页线路不能播，订阅解析插件后能匹配并播放", async () => {
+  const withoutResolver = await open("./App.tsx", {
+    storage: cmsInstances(["a", "甲站", SITE_A]),
+    network: { ...DOUBAN_NETWORK, [`${SITE_A}*`]: sharedOnly() },
+  });
+  await withoutResolver.press("label:肖申克的救赎");
+  await withoutResolver.press("role:button[播放]");
+  await withoutResolver.waitFor("没有找到片名一致的播放源");
+
+  let parsed = 0;
+  const app = await open("./App.tsx", {
+    storage: subscribed(RESOLVER_PLUGIN, cmsInstances(["a", "甲站", SITE_A]), RESOLVER_URL),
+    network: {
+      ...DOUBAN_NETWORK,
+      [`${SITE_A}*`]: sharedOnly(),
+      "POST https://api.share.example/parse": () => {
+        parsed += 1;
+        return { body: { m3u8: "https://cdn.share.example/1/index.m3u8" } };
+      },
+    },
+  });
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("分享 · 第01集");
+  await app.waitUntil(() => parsed === 1);
+  expect(app.count("重试")).toBe(0);
+  // An unresolvable episode: the error layer states the reason
+  await app.press("第02集");
+  await app.waitFor("播放失败：无法解析播放地址：「示例解析」没能解析这个地址");
+});
+
+test("主题：选用内置的液态玻璃主题，插件列表标为使用中，可恢复默认", async () => {
+  const app = await open("./App.tsx", { network: DOUBAN_NETWORK });
+  await app.press("role:tab[我的]");
+  await app.press("插件");
+  await app.press("液态玻璃");
+  await app.waitFor("提供：主题");
+  await app.press("role:button[使用这个主题]");
+  await app.waitFor("正在使用这个主题");
+  await app.back();
+  await app.waitFor("使用中");
+  await app.press("液态玻璃");
+  await app.press("role:button[恢复默认主题]");
+  await app.waitFor("role:button[使用这个主题]");
+});
+
+test("主题：插件给出的主题出错时不选用，并说明原因", async () => {
+  const broken = [
+    "// ==NTVPlugin==",
+    "// @id broken-theme",
+    "// @name 坏主题",
+    "// @version 1",
+    "// @api 1",
+    "// @provides theme",
+    "// ==/NTVPlugin==",
+    'export function theme() { throw new Error("颜色表丢了"); }',
+  ].join("\n");
+  const app = await open("./App.tsx", { storage: subscribed(broken, {}, "https://ext.example/theme.js"), network: DOUBAN_NETWORK });
+  await app.press("role:tab[我的]");
+  await app.press("插件");
+  await app.press("坏主题");
+  await app.press("role:button[使用这个主题]");
+  await app.waitFor("主题套用失败：插件的 theme 出错：颜色表丢了");
+  expect(app.count("正在使用这个主题")).toBe(0);
+});

@@ -6,9 +6,11 @@ import { addedHosts, CAPABILITY_LABELS, describeAccess, describeHosts, type Down
 import { nav } from "../nav";
 import { isPrimary, setPrimaryCatalog } from "../store/catalog";
 import { allInstances } from "../store/instances";
+import { applyTheme } from "../lib/theme";
 import { type Plugin, pluginById, provides } from "../store/plugins";
 import { isConfigured, refOf, setSetting, settingsOf } from "../store/settings";
 import { checkUpdate, replaceSource, subscriptionByUrl } from "../store/subscriptions";
+import { isActiveTheme, setActiveTheme } from "../store/theme";
 import { uninstall } from "../store/uninstall";
 import { Button, Card, confirm, Empty, Page } from "../ui";
 
@@ -51,6 +53,12 @@ function PluginBody(props: { plugin: Plugin }) {
         </If>
         <If when={provides(plugin(), "source")}>
           <SourceSection plugin={plugin()} />
+        </If>
+        <If when={provides(plugin(), "resolver")}>
+          <Text class="px-1 text-[13px] text-muted-foreground">{`能解析的地址：${describeHosts(manifest().matches)}`}</Text>
+        </If>
+        <If when={provides(plugin(), "theme")}>
+          <ThemeSection plugin={plugin()} />
         </If>
         <If when={plugin().url}>{(url) => <SubscriptionSection plugin={plugin()} url={url()} />}</If>
       </View>
@@ -164,6 +172,51 @@ function SourceSection(props: { plugin: Plugin }) {
   );
 }
 
+function ThemeSection(props: { plugin: Plugin }) {
+  const busy = signal(false);
+  const status = signal<Status | null>(null);
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+  const use = async () => {
+    if (busy()) return;
+    busy.set(true);
+    status.set(null);
+    try {
+      await applyTheme(props.plugin);
+      setActiveTheme(props.plugin);
+    } catch (e) {
+      if (alive) status.set({ ok: false, text: `主题套用失败：${errorMessage(e)}` });
+    } finally {
+      if (alive) busy.set(false);
+    }
+  };
+  return (
+    <View class="gap-2">
+      <If
+        when={isActiveTheme(props.plugin)}
+        else={
+          <Button
+            label={busy() ? "正在套用" : "使用这个主题"}
+            accessibilityLabel="使用这个主题"
+            icon="sparkles"
+            size="lg"
+            busy={busy()}
+            class="self-stretch"
+            disabled={!isConfigured(props.plugin)}
+            onPress={use}
+          />
+        }
+      >
+        <Text class="px-1 text-[15px] text-muted-foreground">正在使用这个主题</Text>
+        <Button label="恢复默认主题" variant="secondary" size="lg" class="self-stretch" onPress={() => setActiveTheme(null)} />
+      </If>
+      <If when={status()}>{(s) => <StatusText status={s()} />}</If>
+    </View>
+  );
+}
+
 function StatusText(props: { status: Status }) {
   return (
     <Text class="px-1 text-[15px]" classList={{ "text-success": props.status.ok, "text-destructive": !props.status.ok }}>
@@ -219,7 +272,7 @@ function SubscriptionSection(props: { plugin: Plugin; url: string }) {
   const remove = async () => {
     const ok = await confirm({
       title: `删除「${props.plugin.manifest.name}」？`,
-      description: "它的配置项与用它添加的播放源会一并删除；正在用作首页来源时改回默认来源。",
+      description: "它的配置项、存储与用它添加的播放源会一并删除；正在用作首页来源或主题时改回默认。",
       confirmLabel: "删除",
       destructive: true,
     });

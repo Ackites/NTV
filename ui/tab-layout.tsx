@@ -3,7 +3,7 @@
 // The system TabBar is not used, since its icons on Android need drawable resources while ours are drawn on a Canvas.
 import { createMotion, effect, type JSX, platform, Text, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
-import { GLASS_CLASS, GLASS_STYLE } from "./glass";
+import { GlassBackdrop } from "./glass";
 import { Icon, type IconName } from "./icon";
 
 const SIDEBAR = platform.idiom === "pad";
@@ -65,7 +65,8 @@ function BottomBar<T extends string>(props: NavProps<T>) {
       class="absolute inset-x-0 bottom-0 items-center pb-[env(safe-area-inset-bottom)]"
       style={{ pointerEvents: "box-none" }}
     >
-      <View class={`mb-3 rounded-full p-1 ${GLASS_CLASS}`} style={GLASS_STYLE}>
+      <View class="mb-3 rounded-full p-1">
+        <GlassBackdrop />
         <Tabs
           orientation="horizontal"
           accessibilityLabel="主导航"

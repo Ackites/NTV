@@ -1,22 +1,17 @@
 //!
 //! Plugin return values are normalized into domain types with single invalid entries dropped; a wrong overall shape is an error.
 
-use std::rc::Rc;
-
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::runtime::{self, PluginError, PluginRef};
 use crate::{
     domain::{Capability, Media, MediaDetail, MediaList, MediaPage},
-    infrastructure::script::Fetcher,
+    infrastructure::script::Services,
 };
 
-pub async fn lists(
-    plugin: &PluginRef,
-    fetcher: Rc<dyn Fetcher>,
-) -> Result<Vec<MediaList>, PluginError> {
-    let value = call(plugin, fetcher, "lists", &[]).await?;
+pub async fn lists(plugin: &PluginRef, services: Services) -> Result<Vec<MediaList>, PluginError> {
+    let value = call(plugin, services, "lists", &[]).await?;
     let lists = array(value, "lists")?
         .into_iter()
         .filter_map(|v| serde_json::from_value::<MediaList>(v).ok()?.normalize())
@@ -27,18 +22,24 @@ pub async fn lists(
 /// Page `page` (starting at 1) of the list `list_id`.
 pub async fn list(
     plugin: &PluginRef,
-    fetcher: Rc<dyn Fetcher>,
+    services: Services,
     list_id: &str,
     page: u32,
 ) -> Result<MediaPage, PluginError> {
-    let value = call(plugin, fetcher, "list", &[json!(list_id), json!(page.max(1))]).await?;
+    let value = call(
+        plugin,
+        services,
+        "list",
+        &[json!(list_id), json!(page.max(1))],
+    )
+    .await?;
     page_of(value, "list")
 }
 
 /// Page `page` of a search by keyword; the plugin is not called with an empty keyword.
 pub async fn search(
     plugin: &PluginRef,
-    fetcher: Rc<dyn Fetcher>,
+    services: Services,
     keyword: &str,
     page: u32,
 ) -> Result<MediaPage, PluginError> {
@@ -47,17 +48,17 @@ pub async fn search(
         return Ok(MediaPage::default());
     }
     let args = [json!(keyword), json!(page.max(1))];
-    let value = call(plugin, fetcher, "search", &args).await?;
+    let value = call(plugin, services, "search", &args).await?;
     page_of(value, "search")
 }
 
 /// The detail of the entry `id`; `None` when the plugin returns null.
 pub async fn detail(
     plugin: &PluginRef,
-    fetcher: Rc<dyn Fetcher>,
+    services: Services,
     id: &str,
 ) -> Result<Option<MediaDetail>, PluginError> {
-    match call(plugin, fetcher, "detail", &[json!(id)]).await? {
+    match call(plugin, services, "detail", &[json!(id)]).await? {
         Value::Null => Ok(None),
         value => {
             let detail: MediaDetail = parse(value, "detail")?;
@@ -71,11 +72,11 @@ pub async fn detail(
 
 async fn call(
     plugin: &PluginRef,
-    fetcher: Rc<dyn Fetcher>,
+    services: Services,
     export: &str,
     args: &[Value],
 ) -> Result<Value, PluginError> {
-    runtime::call(plugin, Capability::Catalog, export, args, fetcher).await
+    runtime::call(plugin, Capability::Catalog, export, args, services).await
 }
 
 /// `{ items: Media[], hasMore }` → a page; invalid entries are dropped.

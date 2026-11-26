@@ -10,8 +10,8 @@ use crate::{
     },
     domain::{ListLayout, PluginManifest},
     infrastructure::{
-        http::Reply,
-        script::{FetchFuture, Fetcher, block_on},
+        http::{Reply, Request},
+        script::{FetchFuture, Fetcher, Services, block_on},
     },
 };
 
@@ -24,7 +24,8 @@ struct Fixtures {
 }
 
 impl Fetcher for Fixtures {
-    fn get(&self, url: &str, headers: Vec<(String, String)>) -> FetchFuture {
+    fn send(&self, request: Request) -> FetchFuture {
+        let (url, headers) = (request.url.as_str(), &request.headers);
         self.requests.borrow_mut().push(url.to_owned());
         assert!(
             headers.iter().any(|(k, _)| k == "Referer"),
@@ -49,7 +50,7 @@ impl Fetcher for Fixtures {
                     "{}/tests/fixtures/douban/{name}.json",
                     env!("CARGO_MANIFEST_DIR")
                 );
-                Ok(Reply::Text(std::fs::read_to_string(path).expect("读样本")))
+                Ok(Reply::text(std::fs::read_to_string(path).expect("读样本")))
             }
             None => Err("服务器返回 HTTP 404".to_owned()),
         };
@@ -74,6 +75,11 @@ fn fixtures() -> Rc<Fixtures> {
     Rc::new(Fixtures::default())
 }
 
+/// The host services using this fake network.
+fn services(f: &Rc<Fixtures>) -> Services {
+    Services::with_fetcher(f.clone())
+}
+
 #[test]
 fn 内置豆瓣插件的清单() {
     let m = PluginManifest::parse(builtins::script("douban")).unwrap();
@@ -84,7 +90,7 @@ fn 内置豆瓣插件的清单() {
 
 #[test]
 fn 榜单列表() {
-    let lists = block_on(lists(&douban(), fixtures())).unwrap();
+    let lists = block_on(lists(&douban(), services(&fixtures()))).unwrap();
     assert_eq!(lists.len(), 15);
     assert_eq!(lists[0].id, "movie_real_time_hotest");
     assert_eq!(lists[0].layout, ListLayout::Hero);
@@ -101,7 +107,7 @@ fn 榜单列表() {
 #[test]
 fn 电影榜单分页() {
     let f = fixtures();
-    let page = block_on(list(&douban(), f.clone(), "movie_top250", 1)).unwrap();
+    let page = block_on(list(&douban(), services(&f), "movie_top250", 1)).unwrap();
     assert_eq!(page.items.len(), 20);
     assert!(page.has_more);
     let first = &page.items[0];
@@ -125,7 +131,7 @@ fn 电影榜单分页() {
             .unwrap()
             .contains("/view/photo/l/public/")
     );
-    block_on(list(&douban(), f.clone(), "movie_top250", 3)).unwrap();
+    block_on(list(&douban(), services(&f), "movie_top250", 3)).unwrap();
     assert!(
         f.requests.borrow()[1]
             .ends_with("/subject_collection/movie_top250/items?start=40&count=20")
@@ -134,7 +140,7 @@ fn 电影榜单分页() {
 
 #[test]
 fn 剧集榜单_未开分没有评分() {
-    let page = block_on(list(&douban(), fixtures(), "tv_hot", 1)).unwrap();
+    let page = block_on(list(&douban(), services(&fixtures()), "tv_hot", 1)).unwrap();
     let first = &page.items[0];
     assert_eq!(
         (first.id.as_str(), first.kind.as_str()),
@@ -147,7 +153,7 @@ fn 剧集榜单_未开分没有评分() {
 #[test]
 fn 只有_cover_的榜单也有海报() {
     // The entries of "in theaters" and "Douban popular" have no pic, their posters being in cover.url
-    let page = block_on(list(&douban(), fixtures(), "movie_showing", 1)).unwrap();
+    let page = block_on(list(&douban(), services(&fixtures()), "movie_showing", 1)).unwrap();
     assert!(!page.items.is_empty());
     assert!(page.items.iter().all(|m| {
         m.poster
@@ -158,13 +164,13 @@ fn 只有_cover_的榜单也有海报() {
 
 #[test]
 fn 未知榜单报错() {
-    let e = block_on(list(&douban(), fixtures(), "nope", 1)).unwrap_err();
+    let e = block_on(list(&douban(), services(&fixtures()), "nope", 1)).unwrap_err();
     assert!(e.to_string().contains("HTTP 404"), "{e}");
 }
 
 #[test]
 fn 电影详情() {
-    let d = block_on(detail(&douban(), fixtures(), "movie/1292052"))
+    let d = block_on(detail(&douban(), services(&fixtures()), "movie/1292052"))
         .unwrap()
         .unwrap();
     assert_eq!(d.media.title, "肖申克的救赎");
@@ -200,7 +206,7 @@ fn 电影详情() {
 
 #[test]
 fn 剧集详情_演职员与剧照失败不影响() {
-    let d = block_on(detail(&douban(), fixtures(), "tv/35235320"))
+    let d = block_on(detail(&douban(), services(&fixtures()), "tv/35235320"))
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -214,17 +220,17 @@ fn 剧集详情_演职员与剧照失败不影响() {
 #[test]
 fn 不存在或无效的详情为空() {
     assert!(
-        block_on(detail(&douban(), fixtures(), "movie/1"))
+        block_on(detail(&douban(), services(&fixtures()), "movie/1"))
             .unwrap()
             .is_none()
     );
     assert!(
-        block_on(detail(&douban(), fixtures(), "book/1"))
+        block_on(detail(&douban(), services(&fixtures()), "book/1"))
             .unwrap()
             .is_none()
     );
     assert!(
-        block_on(detail(&douban(), fixtures(), "movie/abc"))
+        block_on(detail(&douban(), services(&fixtures()), "movie/abc"))
             .unwrap()
             .is_none()
     );
@@ -233,7 +239,7 @@ fn 不存在或无效的详情为空() {
 #[test]
 fn 搜索() {
     let f = fixtures();
-    let page = block_on(search(&douban(), f.clone(), " 霸王别姬 ", 1)).unwrap();
+    let page = block_on(search(&douban(), services(&f), " 霸王别姬 ", 1)).unwrap();
     assert_eq!(page.items[0].title, "霸王别姬");
     assert_eq!(page.items[0].id, "movie/1291546");
     assert_eq!(page.items[1].kind, "tv");
@@ -244,7 +250,7 @@ fn 搜索() {
     assert!(f.requests.borrow()[0].contains("q=%E9%9C%B8%E7%8E%8B%E5%88%AB%E5%A7%AC&start=0"));
     let f = fixtures();
     assert!(
-        block_on(search(&douban(), f.clone(), "  ", 1))
+        block_on(search(&douban(), services(&f), "  ", 1))
             .unwrap()
             .items
             .is_empty()
@@ -269,7 +275,7 @@ fn 宽松整理插件返回的条目() {
             { id: "4", kind: "tv", title: "剧", rating: 8.5 },
         ] }; }"#,
     );
-    let page = block_on(list(&ext(&src), fixtures(), "x", 1)).unwrap();
+    let page = block_on(list(&ext(&src), services(&fixtures()), "x", 1)).unwrap();
     assert!(page.has_more);
     let ids: Vec<_> = page.items.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["1", "4"]);
@@ -295,7 +301,7 @@ fn 宽松整理插件返回的榜单() {
             { id: "z", title: "排布不认识", layout: "carousel" },
         ]; }"#,
     );
-    let lists = block_on(lists(&ext(&src), fixtures())).unwrap();
+    let lists = block_on(lists(&ext(&src), services(&fixtures()))).unwrap();
     let got: Vec<_> = lists
         .iter()
         .map(|l| (l.id.as_str(), l.title.as_str(), l.layout, l.icon.as_deref()))
@@ -314,7 +320,7 @@ fn 宽松整理插件返回的榜单() {
 fn 返回格式不对时报错() {
     let e = block_on(list(
         &ext(&custom("export function list() { return []; }")),
-        fixtures(),
+        services(&fixtures()),
         "x",
         1,
     ))
@@ -325,24 +331,28 @@ fn 返回格式不对时报错() {
     );
     let e = block_on(lists(
         &ext(&custom("export function lists() { return {}; }")),
-        fixtures(),
+        services(&fixtures()),
     ))
     .unwrap_err();
     assert!(e.to_string().contains("lists 应返回数组"));
     let e = block_on(detail(
         &ext(&custom("export function detail() { return { id: 1 }; }")),
-        fixtures(),
+        services(&fixtures()),
         "1",
     ))
     .unwrap_err();
     assert!(e.to_string().starts_with("插件返回的数据无效"), "{e}");
-    let e = block_on(lists(&ext("export function lists() {}"), fixtures())).unwrap_err();
+    let e = block_on(lists(
+        &ext("export function lists() {}"),
+        services(&fixtures()),
+    ))
+    .unwrap_err();
     assert!(matches!(e, PluginError::Manifest(_)));
     let unknown = PluginRef {
         id: "nope".to_owned(),
         ..PluginRef::default()
     };
-    let e = block_on(lists(&unknown, fixtures())).unwrap_err();
+    let e = block_on(lists(&unknown, services(&fixtures()))).unwrap_err();
     assert_eq!(e, PluginError::UnknownBuiltin("nope".to_owned()));
 }
 
@@ -352,7 +362,7 @@ fn 声明域名之外不能访问() {
         r#"export async function lists() { await http.get("https://m.douban.com/x"); return []; }"#,
     );
     let f = fixtures();
-    let e = block_on(lists(&ext(&src), f.clone())).unwrap_err();
+    let e = block_on(lists(&ext(&src), services(&f))).unwrap_err();
     assert!(e.to_string().contains("不在插件声明的域名内"));
     assert!(f.requests.borrow().is_empty());
 }
@@ -371,8 +381,9 @@ fn 只交出清单声明过的配置项() {
         export function lists() { return [{ id: \"a\", title: [config.TOKEN, config.EMPTY ?? \"-\", config.OTHER ?? \"-\"].join(\"|\") }]; }";
     let mut plugin = ext(src);
     plugin.config = BTreeMap::from(
-        [("TOKEN", " k "), ("EMPTY", "  "), ("OTHER", "x")].map(|(k, v)| (k.to_owned(), v.to_owned())),
+        [("TOKEN", " k "), ("EMPTY", "  "), ("OTHER", "x")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned())),
     );
-    let lists = block_on(lists(&plugin, fixtures())).unwrap();
+    let lists = block_on(lists(&plugin, services(&fixtures()))).unwrap();
     assert_eq!(lists[0].title, "k|-|-");
 }

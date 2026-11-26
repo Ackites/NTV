@@ -1,17 +1,12 @@
 
 use super::{FetchFuture, Fetcher};
-use crate::infrastructure::http;
+use crate::infrastructure::http::{self, Request};
 
 /// Sends a request with nsh's network stack.
 pub struct NshFetcher;
 
 impl Fetcher for NshFetcher {
-    fn get(&self, url: &str, headers: Vec<(String, String)>) -> FetchFuture {
-        let url = url.to_owned();
-        Box::pin(async move {
-            http::get_once(&url, &headers)
-                .await
-                .map_err(|e| e.to_string())
-        })
+    fn send(&self, request: Request) -> FetchFuture {
+        Box::pin(async move { http::send_once(&request).await.map_err(|e| e.to_string()) })
     }
 }

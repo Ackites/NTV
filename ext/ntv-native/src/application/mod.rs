@@ -2,5 +2,7 @@
 
 pub mod builtins;
 pub mod catalog;
+pub mod resolver;
 pub mod runtime;
 pub mod source;
+pub mod theme;

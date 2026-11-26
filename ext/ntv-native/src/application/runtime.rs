@@ -2,7 +2,7 @@
 //! Stateless: TSX holds the plugin source and the config items the user filled in and passes them with every call through [`PluginRef`];
 //! the manifest is read on every call: `@provides` decides which extension points can be called, `@hosts` which hosts the script may reach
 
-use std::{collections::BTreeMap, fmt, rc::Rc};
+use std::{collections::BTreeMap, fmt};
 
 use nsh_core::prelude::*;
 use serde_json::Value;
@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::builtins;
 use crate::{
     domain::{Capability, ManifestError, PluginManifest},
-    infrastructure::script::{self, Fetcher, ScriptError},
+    infrastructure::script::{self, Sandbox, ScriptError, Services},
 };
 
 /// The plugin one call uses.
@@ -66,23 +66,28 @@ pub async fn call(
     capability: Capability,
     export: &str,
     args: &[Value],
-    fetcher: Rc<dyn Fetcher>,
+    services: Services,
 ) -> Result<Value, PluginError> {
     let backend = Backend::of(plugin)?;
     let manifest = backend.manifest()?;
     if !manifest.provides(capability) {
         return Err(PluginError::Unsupported(capability));
     }
-    backend.call(&manifest, plugin, export, args, fetcher).await
+    backend
+        .call(&manifest, plugin, export, args, services)
+        .await
 }
 
 pub async fn validate(
     plugin: &PluginRef,
-    fetcher: Rc<dyn Fetcher>,
+    services: Services,
 ) -> Result<Option<BTreeMap<String, String>>, PluginError> {
     let backend = Backend::of(plugin)?;
     let manifest = backend.manifest()?;
-    let value = match backend.call(&manifest, plugin, "validate", &[], fetcher).await {
+    let value = match backend
+        .call(&manifest, plugin, "validate", &[], services)
+        .await
+    {
         Err(PluginError::Script(ScriptError::MissingExport(_))) => return Ok(None),
         other => other?,
     };
@@ -131,12 +136,18 @@ impl<'a> Backend<'a> {
         plugin: &PluginRef,
         export: &str,
         args: &[Value],
-        fetcher: Rc<dyn Fetcher>,
+        services: Services,
     ) -> Result<Value, PluginError> {
         let config = declared_config(manifest, &plugin.config);
         match self {
             Self::Script(source) => {
-                Ok(script::call(source, &manifest.hosts, &config, fetcher, export, args).await?)
+                let sandbox = Sandbox {
+                    plugin: &manifest.id,
+                    hosts: &manifest.hosts,
+                    config: &config,
+                    services,
+                };
+                Ok(script::call(source, &sandbox, export, args).await?)
             }
             Self::Native(native) => {
                 Ok((native.call)(export.to_owned(), args.to_vec(), config).await?)

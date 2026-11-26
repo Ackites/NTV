@@ -4,22 +4,31 @@ use std::{cell::RefCell, rc::Rc};
 
 use serde_json::{Value, json};
 
-use super::{FetchFuture, Fetcher, ScriptError, allowed_url, block_on, call};
-use crate::infrastructure::http::Reply;
+use super::{FetchFuture, Fetcher, Sandbox, ScriptError, Services, allowed_url, block_on, call};
+use crate::infrastructure::http::{Reply, Request};
 
 /// One recorded request: the URL and the headers.
-type Request = (String, Vec<(String, String)>);
+type Sent = (String, Vec<(String, String)>);
 
 /// A Fetcher that records requests and returns fixed text; a URL containing `redirect-` returns a redirect.
 #[derive(Default)]
 struct Fake {
-    requests: RefCell<Vec<Request>>,
+    requests: RefCell<Vec<Sent>>,
 }
 
 impl Fetcher for Fake {
-    fn get(&self, url: &str, headers: Vec<(String, String)>) -> FetchFuture {
-        self.requests.borrow_mut().push((url.to_owned(), headers));
-        let redirect = |to: &str| Ok(Reply::Redirect(to.to_owned()));
+    fn send(&self, request: Request) -> FetchFuture {
+        let url = request.url.as_str();
+        self.requests
+            .borrow_mut()
+            .push((url.to_owned(), request.headers.clone()));
+        let redirect = |to: &str| {
+            Ok(Reply {
+                status: 302,
+                headers: vec![("location".to_owned(), to.to_owned())],
+                body: Vec::new(),
+            })
+        };
         let body = if url.contains("fail") {
             Err("请求超时".to_owned())
         } else if url.ends_with("/redirect-ok") {
@@ -29,9 +38,8 @@ impl Fetcher for Fake {
         } else if url.ends_with("/redirect-loop") {
             redirect(url)
         } else {
-            Ok(Reply::Text(
-                r#"{"items":[{"id":"1","title":"肖申克的救赎"},{"id":"2","title":"霸王别姬"}]}"#
-                    .to_owned(),
+            Ok(Reply::text(
+                r#"{"items":[{"id":"1","title":"肖申克的救赎"},{"id":"2","title":"霸王别姬"}]}"#,
             ))
         };
         Box::pin(async move { body })
@@ -65,15 +73,13 @@ export async function rejected() { throw new Error("异步坏了"); }
 fn run(export: &str, args: &[Value]) -> (Result<Value, String>, Rc<Fake>) {
     let fake = Rc::new(Fake::default());
     let hosts = ["douban.com".to_owned()];
-    let result = block_on(call(
-        SCRIPT,
-        &hosts,
-        &[("TOKEN".to_owned(), "abc".to_owned())],
-        fake.clone(),
-        export,
-        args,
-    ))
-    .map_err(|e| e.to_string());
+    let sandbox = Sandbox {
+        plugin: "test",
+        hosts: &hosts,
+        config: &[("TOKEN".to_owned(), "abc".to_owned())],
+        services: Services::with_fetcher(fake.clone()),
+    };
+    let result = block_on(call(SCRIPT, &sandbox, export, args)).map_err(|e| e.to_string());
     (result, fake)
 }
 
@@ -156,11 +162,24 @@ fn 同步与异步异常都转成错误() {
 fn 缺少导出与语法错误() {
     let (result, _) = run("missing", &[]);
     assert_eq!(result.unwrap_err(), "插件没有导出函数 missing");
-    let fake: Rc<dyn Fetcher> = Rc::new(Fake::default());
-    let result = block_on(call(SCRIPT, &[], &[], fake.clone(), "missing", &[]));
-    assert_eq!(result, Err(ScriptError::MissingExport("missing".to_owned())));
-    let result = block_on(call("export function (", &[], &[], fake, "x", &[]));
-    assert!(result.unwrap_err().to_string().starts_with("插件脚本有语法错误"));
+    let sandbox = Sandbox {
+        plugin: "test",
+        hosts: &[],
+        config: &[],
+        services: Services::with_fetcher(Rc::new(Fake::default())),
+    };
+    let result = block_on(call(SCRIPT, &sandbox, "missing", &[]));
+    assert_eq!(
+        result,
+        Err(ScriptError::MissingExport("missing".to_owned()))
+    );
+    let result = block_on(call("export function (", &sandbox, "x", &[]));
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .starts_with("插件脚本有语法错误")
+    );
 }
 
 #[test]
@@ -208,4 +227,25 @@ fn 域名白名单_按标准解析_不被特殊写法绕过() {
 fn 配置项只读() {
     let (result, _) = run("settings", &[]);
     assert_eq!(result.unwrap(), json!(["abc", false, null, ["TOKEN"]]));
+}
+
+#[test]
+fn 错误原因只留消息() {
+    use super::user_message;
+    assert_eq!(
+        user_message(
+            "Error: 颜色表丢了 (unknown at :8:33)
+    at theme (unknown at :8:33)"
+        ),
+        "颜色表丢了"
+    );
+    assert_eq!(
+        user_message("TypeError: x is not a function"),
+        "TypeError: x is not a function"
+    );
+    assert_eq!(user_message("Error: 括号（中文）"), "括号（中文）");
+    assert_eq!(
+        user_message("Error: 地址 (备用) 不可用"),
+        "地址 (备用) 不可用"
+    );
 }

@@ -35,6 +35,8 @@ pub enum Capability {
     /// Playback source: searching playable videos by title and fetching their lines and episodes.
     Source,
     Resolver,
+    /// Theme: colors and the glass material (frosted glass, shader effects such as Liquid Glass).
+    Theme,
 }
 
 impl Capability {
@@ -43,6 +45,7 @@ impl Capability {
             "catalog" => Some(Self::Catalog),
             "source" => Some(Self::Source),
             "resolver" => Some(Self::Resolver),
+            "theme" => Some(Self::Theme),
             _ => None,
         }
     }
@@ -53,6 +56,7 @@ impl Capability {
             Self::Catalog => "媒体库",
             Self::Source => "播放源",
             Self::Resolver => "地址解析",
+            Self::Theme => "主题",
         }
     }
 }
@@ -203,9 +207,7 @@ impl Draft {
             }
             "description" => self.description = Some(value.to_owned()).filter(|s| !s.is_empty()),
             "hosts" => self.hosts.extend(domains(value)),
-            "imageReferer" => {
-                self.image_referer = Some(value.to_owned()).filter(|s| !s.is_empty())
-            }
+            "imageReferer" => self.image_referer = Some(value.to_owned()).filter(|s| !s.is_empty()),
             "setting" => self.settings.push(config_field(value, "@setting")?),
             "field" => self.fields.push(config_field(value, "@field")?),
             "match" => self.matches.extend(domains(value)),
@@ -240,7 +242,7 @@ impl Draft {
             )));
         }
         if self.provides.is_empty() {
-            return err("缺少 @provides（catalog、source 或 resolver）");
+            return err("缺少 @provides（catalog、source、resolver 或 theme）");
         }
         if let Some(referer) = &self.image_referer
             && !(referer.starts_with("https://") || referer.starts_with("http://"))
@@ -415,13 +417,19 @@ mod tests {
         let body_cases = [
             ("", "@provides"),
             ("// @provides video\n", "@provides 不认识「video」"),
-            ("// @provides catalog\n// @setting token text\n// @setting token secret\n", "重名"),
+            (
+                "// @provides catalog\n// @setting token text\n// @setting token secret\n",
+                "重名",
+            ),
             ("// @provides catalog\n// @setting 1x text\n", "名称"),
             ("// @provides catalog\n// @setting KEY number\n", "类型"),
             ("// @provides catalog\n// @setting\n", "名称"),
             ("// @provides catalog\n// @field api url\n", "@field 只用于"),
             ("// @provides resolver\n", "@match"),
-            ("// @provides catalog\n// @imageReferer m.douban.com\n", "@imageReferer"),
+            (
+                "// @provides catalog\n// @imageReferer m.douban.com\n",
+                "@imageReferer",
+            ),
         ];
         for (body, expected) in body_cases {
             let e = parse(body).unwrap_err();

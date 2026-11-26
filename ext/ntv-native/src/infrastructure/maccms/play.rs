@@ -40,6 +40,7 @@ pub(super) fn line(name: &str, raw: &str, index: usize) -> Option<PlayLine> {
             name,
             url: url.to_owned(),
             playable: is_media_url(url),
+            headers: Default::default(),
         });
     }
     if episodes.is_empty() {

@@ -1,0 +1,190 @@
+
+use std::{cell::RefCell, rc::Rc};
+
+use serde_json::{Value, json};
+
+use super::{FetchFuture, Fetcher, MemoryStorage, Sandbox, Services, block_on, call};
+use crate::infrastructure::http::{Reply, Request};
+
+#[derive(Default)]
+struct Drive {
+    sent: RefCell<Vec<(String, String, Option<String>)>>,
+}
+
+impl Fetcher for Drive {
+    fn send(&self, request: Request) -> FetchFuture {
+        let body = request
+            .body
+            .as_deref()
+            .map(|b| String::from_utf8_lossy(b).into_owned());
+        self.sent
+            .borrow_mut()
+            .push((request.method.clone(), request.url.clone(), body.clone()));
+        let reply = |status: u16, headers: &[(&str, &str)], body: &[u8]| Reply {
+            status,
+            headers: headers
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            body: body.to_vec(),
+        };
+        let path = request.url.trim_start_matches("https://pan.example");
+        let result = match (request.method.as_str(), path) {
+            ("PROPFIND", "/dav/") => reply(
+                207,
+                &[("content-type", "application/xml")],
+                br#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/a.mp4</d:href></d:response></d:multistatus>"#,
+            ),
+            ("POST", "/login") => reply(
+                200,
+                &[("set-cookie", "sid=1; Path=/"), ("set-cookie", "t=2"), ("x-a", "1"), ("x-a", "2")],
+                b"{\"ok\":true}",
+            ),
+            ("POST", "/see-other") => reply(303, &[("location", "/target")], b""),
+            ("GET", "/target") => reply(200, &[], b"arrived"),
+            ("GET", "/moved") => reply(302, &[("location", "https://pan.example/target")], b""),
+            ("GET", "/binary") => reply(200, &[], &[0xff, 0x00, 0x01]),
+            ("GET", "/missing") => reply(404, &[], b"nope"),
+            _ => reply(500, &[], b"unexpected"),
+        };
+        Box::pin(async move { Ok(result) })
+    }
+}
+
+const SCRIPT: &str = r#"
+export async function list() {
+  const r = await http.request({ method: "propfind", url: "https://pan.example/dav/", headers: { Depth: "1" }, body: "<propfind/>" });
+  const tree = util.parseXml(r.body);
+  return [r.status, r.headers["content-type"], tree.children[0].children[0].text];
+}
+export async function login() {
+  const r = await http.request({ method: "POST", url: "https://pan.example/login", body: JSON.stringify({ u: "a" }) });
+  return [r.status, r.setCookie, r.headers["x-a"], JSON.parse(r.body).ok];
+}
+export async function seeOther() {
+  const r = await http.request({ method: "POST", url: "https://pan.example/see-other", body: "x" });
+  return [r.status, r.url, r.body];
+}
+export async function manual() {
+  const r = await http.request({ url: "https://pan.example/moved", redirect: "manual" });
+  return [r.status, r.headers.location];
+}
+export async function binary() {
+  return (await http.request({ url: "https://pan.example/binary", responseType: "base64" })).body;
+}
+export async function notThrowing() {
+  const r = await http.request({ url: "https://pan.example/missing" });
+  let thrown = null;
+  try { await http.get("https://pan.example/missing"); } catch (e) { thrown = e.message; }
+  return [r.status, r.body, thrown];
+}
+export async function badMethod() { return await http.request({ method: "GE T", url: "https://pan.example/x" }); }
+export function tools() {
+  return [
+    util.base64Encode("播放"), util.base64Decode("5pKt5pS-"), util.hash("md5", "abc"),
+    util.hmac("sha256", "Jefe", "what do ya want for nothing?").slice(0, 8),
+    util.resolveUrl("https://a.com/x/index.m3u8", "../seg/1.ts"),
+  ];
+}
+export function remember(value) {
+  const before = storage.get("token");
+  storage.set("token", value);
+  storage.set("other", "x");
+  storage.remove("other");
+  let rejected = false;
+  try { storage.set("obj", { a: 1 }); } catch (e) { rejected = true; }
+  console.log("记住了", { value }, 1);
+  return [before, storage.keys(), rejected];
+}
+"#;
+
+fn run(
+    storage: &Rc<MemoryStorage>,
+    plugin: &str,
+    export: &str,
+    args: &[Value],
+) -> (Result<Value, String>, Rc<Drive>) {
+    let drive = Rc::new(Drive::default());
+    let hosts = ["pan.example".to_owned()];
+    let sandbox = Sandbox {
+        plugin,
+        hosts: &hosts,
+        config: &[],
+        services: Services {
+            fetcher: drive.clone(),
+            storage: storage.clone(),
+        },
+    };
+    let result = block_on(call(SCRIPT, &sandbox, export, args)).map_err(|e| e.to_string());
+    (result, drive)
+}
+
+fn ok(export: &str) -> (Value, Rc<Drive>) {
+    let (result, drive) = run(&Rc::default(), "t", export, &[]);
+    (result.unwrap(), drive)
+}
+
+#[test]
+fn 任意方法与请求体_webdav() {
+    let (value, drive) = ok("list");
+    assert_eq!(value, json!([207, "application/xml", "/dav/a.mp4"]));
+    let sent = drive.sent.borrow();
+    assert_eq!(sent[0].0, "PROPFIND");
+    assert_eq!(sent[0].2.as_deref(), Some("<propfind/>"));
+}
+
+#[test]
+fn 响应头与_cookie() {
+    let (value, _) = ok("login");
+    assert_eq!(value, json!([200, ["sid=1; Path=/", "t=2"], "1, 2", true]));
+}
+
+#[test]
+fn 重定向_303_改为_get_手动模式不跟随() {
+    let (value, drive) = ok("seeOther");
+    assert_eq!(value, json!([200, "https://pan.example/target", "arrived"]));
+    let sent = drive.sent.borrow();
+    assert_eq!((sent[1].0.as_str(), sent[1].2.as_deref()), ("GET", None));
+    drop(sent);
+    let (value, drive) = ok("manual");
+    assert_eq!(value, json!([302, "https://pan.example/target"]));
+    assert_eq!(drive.sent.borrow().len(), 1);
+}
+
+#[test]
+fn 二进制正文为_base64_非2xx不抛错() {
+    assert_eq!(ok("binary").0, json!("/wAB"));
+    assert_eq!(
+        ok("notThrowing").0,
+        json!([404, "nope", "服务器返回 HTTP 404"])
+    );
+    let (result, drive) = run(&Rc::default(), "t", "badMethod", &[]);
+    assert!(result.unwrap_err().contains("不支持的请求方法"));
+    assert!(drive.sent.borrow().is_empty());
+}
+
+#[test]
+fn 工具函数() {
+    assert_eq!(
+        ok("tools").0,
+        json!([
+            "5pKt5pS+",
+            "播放",
+            "900150983cd24fb0d6963f7d28e17f72",
+            "5bdcc146",
+            "https://a.com/seg/1.ts"
+        ])
+    );
+}
+
+#[test]
+fn 存储跨调用保留且按插件隔开() {
+    let storage = Rc::new(MemoryStorage::default());
+    let (first, _) = run(&storage, "a", "remember", &[json!("t1")]);
+    assert_eq!(first.unwrap(), json!([null, ["token"], true]));
+    let (second, _) = run(&storage, "a", "remember", &[json!("t2")]);
+    assert_eq!(second.unwrap()[0], json!("t1"));
+    // Another plugin does not see it
+    let (other, _) = run(&storage, "b", "remember", &[json!("x")]);
+    assert_eq!(other.unwrap()[0], Value::Null);
+}

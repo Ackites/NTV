@@ -1,5 +1,6 @@
 //! The NTV business nshm (`ntv-native`): the plugin runtime and the extension points, exported to TSX.
 //!
+//! all come from plugins.
 //!
 //! Layers: `domain` (plugin manifests, media library and playback source data) ← `application` (the plugin runtime and the use cases of each extension point) ←
 
@@ -13,17 +14,22 @@ use nsh_core::prelude::*;
 
 pub use application::{builtins::BuiltinPlugin, runtime::PluginRef};
 pub use domain::{
-    Capability, ConfigField, Episode, FieldKind, ListLayout, Media, MediaDetail, MediaList,
-    MediaPage, Person, PlayLine, PluginManifest, SourceDetail, SourceItem, SourcePage,
+    Capability, ConfigField, Episode, FieldKind, GlassSpec, ListLayout, Media, MediaDetail,
+    MediaList, MediaPage, Person, PlayLine, PluginManifest, Resolved, SourceDetail, SourceItem,
+    SourcePage, ThemeSpec,
 };
 
-use application::{builtins, catalog, runtime, source};
+use application::{builtins, catalog, resolver, runtime, source, theme};
+use infrastructure::script::{FileStorage, NshFetcher, PluginStorage, Services, allowed_url};
 
+/// What is exported to TSX: `import { Catalog, Plugins, Resolvers, Sources, Themes } from "ntv-native"`.
 #[native_module("ntv-native")]
 fn native(registry: &mut Registry) {
     registry.module::<Plugins>();
     registry.module::<Catalog>();
     registry.module::<Sources>();
+    registry.module::<Resolvers>();
+    registry.module::<Themes>();
 }
 
 #[module]
@@ -41,9 +47,19 @@ impl Plugins {
     }
 
     pub async fn validate(plugin: PluginRef) -> Result<Option<BTreeMap<String, String>>, String> {
-        runtime::validate(&plugin, fetcher())
+        runtime::validate(&plugin, services())
             .await
             .map_err(|e| e.to_string())
+    }
+
+    /// Whether `url`'s host lies within `patterns` (written like the manifest's `@hosts` / `@match`), for picking the plugin that can resolve it.
+    pub fn host_allowed(patterns: Vec<String>, url: String) -> bool {
+        allowed_url(&url, &patterns).is_some()
+    }
+
+    /// Deletes a plugin's storage (on uninstalling it).
+    pub fn clear_storage(id: String) {
+        storage().save(&id, &Default::default());
     }
 }
 
@@ -53,28 +69,32 @@ pub struct Catalog;
 #[module]
 impl Catalog {
     pub async fn lists(plugin: PluginRef) -> Result<Vec<MediaList>, String> {
-        catalog::lists(&plugin, fetcher())
+        catalog::lists(&plugin, services())
             .await
             .map_err(|e| e.to_string())
     }
 
     /// Page `page` of a ranking (starting at 1).
     pub async fn list(plugin: PluginRef, list_id: String, page: u32) -> Result<MediaPage, String> {
-        catalog::list(&plugin, fetcher(), &list_id, page)
+        catalog::list(&plugin, services(), &list_id, page)
             .await
             .map_err(|e| e.to_string())
     }
 
     /// An entry's detail; null when the plugin does not have it.
     pub async fn detail(plugin: PluginRef, id: String) -> Result<Option<MediaDetail>, String> {
-        catalog::detail(&plugin, fetcher(), &id)
+        catalog::detail(&plugin, services(), &id)
             .await
             .map_err(|e| e.to_string())
     }
 
     /// Page `page` of a keyword search (starting at 1).
-    pub async fn search(plugin: PluginRef, keyword: String, page: u32) -> Result<MediaPage, String> {
-        catalog::search(&plugin, fetcher(), &keyword, page)
+    pub async fn search(
+        plugin: PluginRef,
+        keyword: String,
+        page: u32,
+    ) -> Result<MediaPage, String> {
+        catalog::search(&plugin, services(), &keyword, page)
             .await
             .map_err(|e| e.to_string())
     }
@@ -87,20 +107,61 @@ pub struct Sources;
 #[module]
 impl Sources {
     /// Page `page` of a keyword search (starting at 1).
-    pub async fn search(plugin: PluginRef, keyword: String, page: u32) -> Result<SourcePage, String> {
-        source::search(&plugin, fetcher(), &keyword, page)
+    pub async fn search(
+        plugin: PluginRef,
+        keyword: String,
+        page: u32,
+    ) -> Result<SourcePage, String> {
+        source::search(&plugin, services(), &keyword, page)
             .await
             .map_err(|e| e.to_string())
     }
 
     /// A film's detail; null when the source does not have it.
     pub async fn detail(plugin: PluginRef, id: String) -> Result<Option<SourceDetail>, String> {
-        source::detail(&plugin, fetcher(), &id)
+        source::detail(&plugin, services(), &id)
             .await
             .map_err(|e| e.to_string())
     }
 }
 
-fn fetcher() -> Rc<dyn infrastructure::script::Fetcher> {
-    Rc::new(infrastructure::script::NshFetcher)
+#[module]
+pub struct Resolvers;
+
+#[module]
+impl Resolvers {
+    /// Resolves `url`; null when the plugin cannot.
+    pub async fn resolve(plugin: PluginRef, url: String) -> Result<Option<Resolved>, String> {
+        resolver::resolve(&plugin, services(), &url)
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[module]
+pub struct Themes;
+
+#[module]
+impl Themes {
+    /// The theme the plugin gives (tidied up).
+    pub async fn theme(plugin: PluginRef) -> Result<ThemeSpec, String> {
+        theme::theme(&plugin, services())
+            .await
+            .map_err(|e| e.to_string())
+    }
+}
+
+thread_local! {
+    static STORAGE: Rc<FileStorage> = Rc::new(FileStorage::new(data_dir()));
+}
+
+fn storage() -> Rc<FileStorage> {
+    STORAGE.with(Rc::clone)
+}
+
+fn services() -> Services {
+    Services {
+        fetcher: Rc::new(NshFetcher),
+        storage: storage() as Rc<dyn PluginStorage>,
+    }
 }

@@ -2,8 +2,6 @@
 //!
 //! An instance is a plugin plus one set of instance config items (such as a resource site's API URL), passed in through [`PluginRef::config`].
 
-use std::rc::Rc;
-
 use serde_json::{Value, json};
 
 use super::{
@@ -12,13 +10,13 @@ use super::{
 };
 use crate::{
     domain::{Capability, SourceDetail, SourceItem, SourcePage},
-    infrastructure::script::Fetcher,
+    infrastructure::script::Services,
 };
 
 /// Page `page` of a search by keyword; the plugin is not called with an empty keyword.
 pub async fn search(
     plugin: &PluginRef,
-    fetcher: Rc<dyn Fetcher>,
+    services: Services,
     keyword: &str,
     page: u32,
 ) -> Result<SourcePage, PluginError> {
@@ -27,7 +25,7 @@ pub async fn search(
         return Ok(SourcePage::default());
     }
     let args = [json!(keyword), json!(page.max(1))];
-    let value = runtime::call(plugin, Capability::Source, "search", &args, fetcher).await?;
+    let value = runtime::call(plugin, Capability::Source, "search", &args, services).await?;
     let (items, has_more) = page_parts(value, "search")?;
     let items = items
         .into_iter()
@@ -39,10 +37,10 @@ pub async fn search(
 /// The detail of the video `id`; `None` when the plugin returns null.
 pub async fn detail(
     plugin: &PluginRef,
-    fetcher: Rc<dyn Fetcher>,
+    services: Services,
     id: &str,
 ) -> Result<Option<SourceDetail>, PluginError> {
-    match runtime::call(plugin, Capability::Source, "detail", &[json!(id)], fetcher).await? {
+    match runtime::call(plugin, Capability::Source, "detail", &[json!(id)], services).await? {
         Value::Null => Ok(None),
         value => {
             let detail: SourceDetail = parse(value, "detail")?;
@@ -59,18 +57,21 @@ mod tests {
     use std::{collections::BTreeMap, rc::Rc};
 
     use super::*;
-    use crate::infrastructure::script::{FetchFuture, block_on};
+    use crate::infrastructure::{
+        http::Request,
+        script::{FetchFuture, Fetcher, block_on},
+    };
 
     struct NoNetwork;
 
     impl Fetcher for NoNetwork {
-        fn get(&self, url: &str, _: Vec<(String, String)>) -> FetchFuture {
-            panic!("不应联网：{url}")
+        fn send(&self, request: Request) -> FetchFuture {
+            panic!("不应联网：{}", request.url)
         }
     }
 
-    fn fetcher() -> Rc<dyn Fetcher> {
-        Rc::new(NoNetwork)
+    fn fetcher() -> Services {
+        Services::with_fetcher(Rc::new(NoNetwork))
     }
 
     /// A script playback source plugin whose instance config item `site` decides the title prefix it returns.

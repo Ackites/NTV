@@ -2,7 +2,8 @@
 export { Artwork } from "./artwork";
 export { ActionButton, Button, Chip, IconButton } from "./button";
 export type { ButtonProps, ButtonSize, ButtonVariant, IconButtonVariant } from "./button";
-export { GLASS_CLASS, GLASS_STYLE, GlassGroup } from "./glass";
+export { GlassBackdrop, GlassGroup, glassLook, setGlassLook } from "./glass";
+export type { GlassLook } from "./glass";
 export { Icon, ICON_NAMES } from "./icon";
 export type { IconName, IconSize, IconTone } from "./icon";
 export { ProgressRing } from "./progress-ring";

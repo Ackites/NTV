@@ -1,5 +1,8 @@
+// The home page and search load only after the media library's settings are read, subscribed plugins are checked for updates once in the background and a chosen theme plugin's theme is applied.
 import { createMotion, effect, signal, untracked, View } from "nsh";
+import { applyTheme } from "../lib/theme";
 import { catalogReady, primaryKey } from "../store/catalog";
+import { activeTheme, themeKey, themeLoaded } from "../store/theme";
 import { autoCheckUpdates } from "../store/subscriptions";
 import { Page, type TabItem, TabLayout, TabPane } from "../ui";
 import { Home } from "./Home";
@@ -26,6 +29,13 @@ export function Main() {
     revealed = true;
     void intro.play({ keyframes: { opacity: [0, 1], scale: [0.98, 1] }, duration: 320, easing: "easeOut" });
   };
+  // The theme is reapplied only when the plugin, the version or the settings change, falling back to the default on an error
+  effect(() => {
+    if (!catalogReady() || !themeLoaded()) return;
+    themeKey();
+    const plugin = untracked(activeTheme);
+    applyTheme(plugin).catch((e) => console.warn(`主题「${plugin?.manifest.name}」套用失败`, e));
+  });
   let started = false;
   effect(() => {
     if (started || !catalogReady()) return;

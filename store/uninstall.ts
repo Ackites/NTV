@@ -1,9 +1,11 @@
 // The history and favorites entries coming from it stay: opening them shows only the recorded title and poster and still matches a source by title. Built-in plugins cannot be uninstalled.
+import { Plugins } from "ntv-native";
 import { forgetPrimary } from "./catalog";
 import { removeInstancesOf } from "./instances";
 import type { Plugin } from "./plugins";
 import { removeSettings } from "./settings";
 import { removeSubscription } from "./subscriptions";
+import { forgetTheme } from "./theme";
 
 export function uninstall(plugin: Plugin) {
   if (!plugin.url) return;
@@ -12,4 +14,6 @@ export function uninstall(plugin: Plugin) {
   removeSettings(id);
   removeInstancesOf(id);
   forgetPrimary(id);
+  forgetTheme(id);
+  Plugins.clearStorage(id);
 }

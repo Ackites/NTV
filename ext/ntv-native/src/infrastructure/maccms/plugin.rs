@@ -42,7 +42,9 @@ pub fn call(export: String, args: Vec<Value>, config: Vec<(String, String)>) -> 
             }
             "detail" => {
                 let id = args.first().and_then(Value::as_str).unwrap_or_default();
-                let items = request(&base, &[("ac", "detail"), ("ids", id)]).await?.items;
+                let items = request(&base, &[("ac", "detail"), ("ids", id)])
+                    .await?
+                    .items;
                 Ok(pick(items, id).map_or(Value::Null, to_json))
             }
             _ => Err(ScriptError::MissingExport(export)),

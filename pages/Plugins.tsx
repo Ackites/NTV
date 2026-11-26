@@ -4,6 +4,7 @@ import { nav } from "../nav";
 import { isPrimary } from "../store/catalog";
 import { builtinPlugins, type Plugin, provides, subscribedPlugins } from "../store/plugins";
 import { isConfigured } from "../store/settings";
+import { isActiveTheme } from "../store/theme";
 import { subscriptionByUrl } from "../store/subscriptions";
 import { Badge, Button, type IconName, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
 
@@ -12,7 +13,7 @@ export function Plugins() {
     <Page title="插件" onBack={() => nav.pop()}>
       <Scroll class="flex-1" scrollbar={false}>
         <View class="gap-6 p-4 pb-[env(safe-area-inset-bottom)]">
-          <ListSection title="内置" footer="首页、榜单、搜索与影视资料来自正在使用的媒体库插件；播放来自播放源插件。">
+          <ListSection title="内置" footer="首页、榜单、搜索与影视资料来自正在使用的媒体库插件；播放来自播放源插件；界面的颜色与玻璃材质可以换成主题插件。">
             <PluginRows plugins={builtinPlugins()} />
           </ListSection>
           <If when={subscribedPlugins().length > 0}>
@@ -34,7 +35,7 @@ export function Plugins() {
   );
 }
 
-const ICONS: Record<string, IconName> = { catalog: "film", source: "server", resolver: "bolt" };
+const ICONS: Record<string, IconName> = { catalog: "film", source: "server", resolver: "bolt", theme: "sparkles" };
 
 function PluginRows(props: { plugins: Plugin[] }) {
   return (
@@ -59,9 +60,10 @@ function PluginRows(props: { plugins: Plugin[] }) {
 
 function PluginBadge(props: { plugin: Plugin }) {
   const pending = () => (props.plugin.url ? (subscriptionByUrl(props.plugin.url)?.pendingVersion ?? null) : null);
+  const inUse = () => (provides(props.plugin, "catalog") && isPrimary(props.plugin)) || isActiveTheme(props.plugin);
   return (
     <If
-      when={provides(props.plugin, "catalog") && isPrimary(props.plugin)}
+      when={inUse()}
       else={
         <If when={!isConfigured(props.plugin)} else={<If when={pending() !== null}><Badge label="有更新" /></If>}>
           <Badge label="需要配置" variant="warning" />

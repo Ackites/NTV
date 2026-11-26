@@ -7,8 +7,8 @@ use crate::{
     application::{builtins, runtime::PluginRef},
     domain::{FieldKind, ListLayout, PluginManifest},
     infrastructure::{
-        http::Reply,
-        script::{FetchFuture, Fetcher, block_on},
+        http::{Reply, Request},
+        script::{FetchFuture, Fetcher, Services, block_on},
     },
 };
 
@@ -23,7 +23,8 @@ struct Fixtures {
 }
 
 impl Fetcher for Fixtures {
-    fn get(&self, url: &str, headers: Vec<(String, String)>) -> FetchFuture {
+    fn send(&self, request: Request) -> FetchFuture {
+        let (url, headers) = (request.url.as_str(), &request.headers);
         self.requests.borrow_mut().push(url.to_owned());
         assert!(
             headers
@@ -49,7 +50,7 @@ impl Fetcher for Fixtures {
                     "{}/tests/fixtures/tmdb/{name}.json",
                     env!("CARGO_MANIFEST_DIR")
                 );
-                Ok(Reply::Text(std::fs::read_to_string(path).expect("读样本")))
+                Ok(Reply::text(std::fs::read_to_string(path).expect("读样本")))
             }
             (None, None) => Err("服务器返回 HTTP 404".to_owned()),
         };
@@ -74,6 +75,11 @@ fn fixtures() -> Rc<Fixtures> {
     Rc::new(Fixtures::default())
 }
 
+/// The host services using this fake network.
+fn services(f: &Rc<Fixtures>) -> Services {
+    Services::with_fetcher(f.clone())
+}
+
 #[test]
 fn 清单声明令牌配置项() {
     let m = PluginManifest::parse(source()).unwrap();
@@ -90,7 +96,7 @@ fn 清单声明令牌配置项() {
 #[test]
 fn 榜单排布与图标() {
     let ext = tmdb();
-    let lists = block_on(lists(&ext, fixtures())).unwrap();
+    let lists = block_on(lists(&ext, services(&fixtures()))).unwrap();
     assert_eq!(lists[0].id, "trending_day");
     assert_eq!(lists[0].layout, ListLayout::Hero);
     let tiles: Vec<_> = lists
@@ -105,7 +111,7 @@ fn 榜单排布与图标() {
 fn 今日热门混合电影与剧集() {
     let ext = tmdb();
     let f = fixtures();
-    let page = block_on(list(&ext, f.clone(), "trending_day", 1)).unwrap();
+    let page = block_on(list(&ext, services(&f), "trending_day", 1)).unwrap();
     assert!(!page.items.is_empty());
     assert!(page.has_more);
     for m in &page.items {
@@ -128,7 +134,7 @@ fn 今日热门混合电影与剧集() {
 fn 榜单翻页() {
     let ext = tmdb();
     let f = fixtures();
-    let page = block_on(list(&ext, f.clone(), "movie_popular", 2)).unwrap();
+    let page = block_on(list(&ext, services(&f), "movie_popular", 2)).unwrap();
     assert_eq!(page.items.len(), 20);
     assert!(page.items.iter().all(|m| m.kind == "movie"));
     assert!(f.requests.borrow()[0].contains("page=2"));
@@ -137,7 +143,7 @@ fn 榜单翻页() {
 #[test]
 fn 电影详情() {
     let ext = tmdb();
-    let d = block_on(detail(&ext, fixtures(), "movie/278"))
+    let d = block_on(detail(&ext, services(&fixtures()), "movie/278"))
         .unwrap()
         .unwrap();
     assert_eq!(d.media.title, "肖申克的救赎");
@@ -164,7 +170,7 @@ fn 电影详情() {
 #[test]
 fn 剧集详情() {
     let ext = tmdb();
-    let d = block_on(detail(&ext, fixtures(), "tv/1399"))
+    let d = block_on(detail(&ext, services(&fixtures()), "tv/1399"))
         .unwrap()
         .unwrap();
     assert_eq!(d.media.kind, "tv");
@@ -183,7 +189,7 @@ fn 剧集详情() {
 fn 没有简体译名时用其他地区的中文名() {
     // Blade Runner 2099: the zh-CN title is empty (the API falls back to the English original) while Singapore has a Simplified title; "Sci-Fi & Fantasy" has no Chinese
     let ext = tmdb();
-    let d = block_on(detail(&ext, fixtures(), "tv/171802"))
+    let d = block_on(detail(&ext, services(&fixtures()), "tv/171802"))
         .unwrap()
         .unwrap();
     assert_eq!(d.media.title, "银翼杀手 2099");
@@ -194,7 +200,7 @@ fn 没有简体译名时用其他地区的中文名() {
 #[test]
 fn 搜索() {
     let ext = tmdb();
-    let page = block_on(search(&ext, fixtures(), "肖申克", 1)).unwrap();
+    let page = block_on(search(&ext, services(&fixtures()), "肖申克", 1)).unwrap();
     assert_eq!(page.items[0].title, "肖申克的救赎");
     assert_eq!(page.items[0].id, "movie/278");
 }
@@ -206,7 +212,7 @@ fn 没有令牌时不发请求并提示填写() {
         ..tmdb()
     };
     let f = fixtures();
-    let e = block_on(list(&ext, f.clone(), "trending_day", 1))
+    let e = block_on(list(&ext, services(&f), "trending_day", 1))
         .unwrap_err()
         .to_string();
     assert!(e.contains("填写读访问令牌"), "{e}");
@@ -220,7 +226,7 @@ fn 令牌无效时说明原因() {
         status: Some(401),
         ..Fixtures::default()
     });
-    let e = block_on(list(&ext, f, "trending_day", 1))
+    let e = block_on(list(&ext, services(&f), "trending_day", 1))
         .unwrap_err()
         .to_string();
     assert!(e.contains("令牌无效"), "{e}");
@@ -230,12 +236,12 @@ fn 令牌无效时说明原因() {
 fn 无效的条目与榜单() {
     let ext = tmdb();
     assert_eq!(
-        block_on(detail(&ext, fixtures(), "person/1")).unwrap(),
+        block_on(detail(&ext, services(&fixtures()), "person/1")).unwrap(),
         None
     );
     assert_eq!(
-        block_on(detail(&ext, fixtures(), "movie/999")).unwrap(),
+        block_on(detail(&ext, services(&fixtures()), "movie/999")).unwrap(),
         None
     );
-    assert!(block_on(list(&ext, fixtures(), "nope", 1)).is_err());
+    assert!(block_on(list(&ext, services(&fixtures()), "nope", 1)).is_err());
 }

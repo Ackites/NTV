@@ -2,7 +2,7 @@
 // The caller gives only the semantics (variant, size, state) and the content while `class` only serves the layout (width, flex, margins, alignment).
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { GLASS_CLASS, GLASS_STYLE } from "./glass";
+import { GlassBackdrop } from "./glass";
 import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
 import { PRESS_TRANSITION, pressSink, touchSlop } from "./press";
 import { Spinner, type SpinnerTone } from "./spinner";
@@ -18,7 +18,7 @@ export type ButtonSize = "sm" | "md" | "lg";
 const FRAME: Record<ButtonVariant, string> = {
   primary: "bg-primary active:bg-primary/80",
   secondary: "bg-secondary active:bg-accent",
-  glass: `${GLASS_CLASS} active:bg-accent`,
+  glass: "active:bg-accent",
   ghost: "active:bg-secondary",
   danger: "bg-destructive/15 active:bg-destructive/25",
 };
@@ -86,9 +86,12 @@ export function Button(props: ButtonProps) {
         if (!props.busy) props.onPress();
       }}
       class={`flex-row items-center justify-center overflow-hidden rounded-full disabled:opacity-40 ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
-      style={{ ...PRESS_TRANSITION, ...(variant() === "glass" ? GLASS_STYLE : {}) }}
+      style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
+      <If when={variant() === "glass"}>
+        <GlassBackdrop />
+      </If>
       <If when={progress() > 0}>
         <View
           class="absolute inset-y-0 left-0 bg-primary-foreground/15"
@@ -109,7 +112,7 @@ export function Button(props: ButtonProps) {
 export type IconButtonVariant = "glass" | "secondary" | "ghost";
 
 const ICON_FRAME: Record<IconButtonVariant, string> = {
-  glass: `${GLASS_CLASS} active:bg-accent`,
+  glass: "active:bg-accent",
   secondary: "bg-secondary active:bg-accent",
   ghost: "active:bg-secondary",
 };
@@ -141,9 +144,12 @@ export function IconButton(props: {
       hitSlop={touchSlop(size().height)}
       onPress={() => props.onPress()}
       class={`items-center justify-center rounded-full disabled:opacity-40 ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
-      style={{ ...PRESS_TRANSITION, ...(variant() === "glass" ? GLASS_STYLE : {}) }}
+      style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
+      <If when={variant() === "glass"}>
+        <GlassBackdrop />
+      </If>
       <Icon name={props.icon} size={size().icon} tone={props.tone ?? "foreground"} />
     </BaseButton>
   );
