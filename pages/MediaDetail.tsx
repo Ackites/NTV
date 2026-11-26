@@ -74,7 +74,7 @@ export function MediaDetail(props: MediaRef) {
               icon={favorite() ? "star-filled" : "star"}
               label={favorite() ? "已收藏" : "收藏"}
               accessibilityLabel={favorite() ? "取消收藏" : "收藏"}
-              tone={favorite() ? "highlight" : undefined}
+              active={favorite()}
               disabled={!media()}
               onPress={() => toggleFavorite(snapshot())}
             />

@@ -151,13 +151,15 @@ export function IconButton(props: {
 
 /**
  * An action button: a dark grey round icon with a small line of text below (the row of round buttons under the detail page's play button), the icon and text tappable as a whole.
+ * `label` is the small text below (and the default screen reader text). An `active` one (favorited, say) has its text in the accent color while the icon stays white:
+ * the state comes from the icon's shape (filled or outlined) and the text, keeping one icon color across the row.
  */
 export function ActionButton(props: {
   icon: IconName;
   label: string;
   onPress: () => void;
   accessibilityLabel?: string;
-  tone?: IconTone;
+  active?: boolean;
   disabled?: boolean;
   class?: string;
 }) {
@@ -171,9 +173,14 @@ export function ActionButton(props: {
       activeStyle={pressSink()}
     >
       <View class="size-12 items-center justify-center rounded-full bg-secondary">
-        <Icon name={props.icon} size="md" tone={props.tone ?? "foreground"} />
+        <Icon name={props.icon} size="md" />
       </View>
-      <Text class="text-[12px] text-muted-foreground text-center line-clamp-1">{props.label}</Text>
+      <Text
+        class="text-[12px] text-center line-clamp-1"
+        classList={{ "text-highlight": !!props.active, "text-muted-foreground": !props.active }}
+      >
+        {props.label}
+      </Text>
     </BaseButton>
   );
 }

@@ -25,6 +25,10 @@ const circle = (cx: CanvasRenderingContext2D, x: number, y: number, r: number, f
   else cx.stroke();
 };
 
+/**
+ * A five pointed star whose circumscribed radius is close to half the grid so it looks as large as the other icons (a star is hollow between its points and looks small with a smaller radius).
+ * The filled star is also stroked with the same line width, so its outline matches the hollow one and its points are as round, keeping favoriting from changing its size.
+ */
 const star = (cx: CanvasRenderingContext2D, fill: boolean) => {
   cx.beginPath();
   for (let i = 0; i < 10; i++) {
@@ -37,7 +41,7 @@ const star = (cx: CanvasRenderingContext2D, fill: boolean) => {
   }
   cx.closePath();
   if (fill) cx.fill();
-  else cx.stroke();
+  cx.stroke();
 };
 
 /** A 10 second skip: a large arc with its gap at the top left holding an arrow and "10" in the middle. Forward is the horizontal mirror of back (with the digits not mirrored). */
