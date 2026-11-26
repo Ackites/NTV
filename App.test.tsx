@@ -685,3 +685,64 @@ test("主题：插件给出的主题出错时不选用，并说明原因", async
   await app.waitFor("主题套用失败：插件的 theme 出错：颜色表丢了");
   expect(app.count("正在使用这个主题")).toBe(0);
 });
+
+test("插件仓库：添加仓库地址后列出其中的插件，逐个添加，已装的标出；仓库出现在插件页", async () => {
+  const INDEX_URL = "https://ext.example/index.json";
+  const app = await open("./App.tsx", {
+    network: {
+      ...DOUBAN_NETWORK,
+      [INDEX_URL]: {
+        body: {
+          ntvPluginIndex: 1,
+          name: "示例仓库",
+          description: "测试用的插件仓库",
+          plugins: [
+            { url: "demo.js", name: "示例来源", description: "一个媒体库插件" },
+            { url: "drive.js", name: "示例网盘" },
+          ],
+        },
+      },
+      [PLUGIN_URL]: { body: demoPlugin(1) },
+      [DRIVE_URL]: { body: DRIVE_PLUGIN },
+    },
+  });
+  app.onDialog((d) => (d.title === "添加「示例来源」？" ? "添加" : null));
+  await app.press("role:tab[我的]");
+  await app.press("插件");
+  await app.press("role:button[添加插件]");
+  await app.type("label:插件地址", INDEX_URL);
+  await app.press("role:button[下载并添加]");
+  await app.waitFor("测试用的插件仓库");
+  await app.waitFor("插件（2）");
+  await app.press("role:button[添加示例来源]");
+  await app.waitFor("已安装");
+  expect(app.dialogs()[0].message).toContain("提供：媒体库");
+  // The other one is not installed yet
+  expect(app.count("role:button[添加示例网盘]")).toBe(1);
+  await app.back();
+  await app.waitFor("插件仓库");
+  await app.waitFor("示例仓库");
+  await app.waitFor("已订阅");
+});
+
+test("插件仓库：删除仓库不影响已装的插件", async () => {
+  const INDEX_URL = "https://ext.example/index.json";
+  const app = await open("./App.tsx", {
+    storage: subscribed(demoPlugin(1), {
+      "ntv.plugin-indexes.v1": JSON.stringify([{ url: INDEX_URL, name: "示例仓库", addedAt: 1 }]),
+    }),
+    network: {
+      ...DOUBAN_NETWORK,
+      [INDEX_URL]: { body: { ntvPluginIndex: 1, name: "示例仓库", plugins: [{ url: "demo.js", name: "示例来源" }] } },
+      [PLUGIN_URL]: { body: demoPlugin(1) },
+    },
+  });
+  app.onDialog((d) => (d.title === "删除仓库「示例仓库」？" ? "删除" : null));
+  await app.press("role:tab[我的]");
+  await app.press("插件");
+  await app.press("示例仓库");
+  await app.waitFor("已安装");
+  await app.press("role:button[删除仓库]");
+  await app.waitFor("已订阅");
+  expect(app.count("插件仓库")).toBe(0);
+});

@@ -14,6 +14,8 @@ export type Route =
   | { name: "plugins" }
   | { name: "plugin"; id: string }
   | { name: "plugin-add" }
+  /** A plugin repository: the plugins of its index, to install from. */
+  | { name: "plugin-index"; url: string }
   /** A ranking page: the media library plugin id, the ranking id and its name. */
   | { name: "media-list"; catalog: string; listId: string; title: string }
   | ({ name: "media" } & MediaRef)

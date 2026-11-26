@@ -2,6 +2,7 @@ import { Scroll, View } from "nsh";
 import { CAPABILITY_LABELS } from "../lib/plugin-source";
 import { nav } from "../nav";
 import { isPrimary } from "../store/catalog";
+import { allIndexes } from "../store/indexes";
 import { builtinPlugins, type Plugin, provides, subscribedPlugins } from "../store/plugins";
 import { isConfigured } from "../store/settings";
 import { isActiveTheme } from "../store/theme";
@@ -19,6 +20,25 @@ export function Plugins() {
           <If when={subscribedPlugins().length > 0}>
             <ListSection title="已订阅">
               <PluginRows plugins={subscribedPlugins()} />
+            </ListSection>
+          </If>
+          <If when={allIndexes().length > 0}>
+            <ListSection title="插件仓库">
+              <Each of={allIndexes()} key={(i) => i.url}>
+                {(index, n) => (
+                  <View>
+                    <If when={n() > 0}>
+                      <Separator inset />
+                    </If>
+                    <ListItem
+                      title={index().name}
+                      subtitle={index().url}
+                      leading={<IconTile icon="grid" color="purple" />}
+                      onPress={() => nav.push({ name: "plugin-index", url: index().url })}
+                    />
+                  </View>
+                )}
+              </Each>
             </ListSection>
           </If>
           <Button

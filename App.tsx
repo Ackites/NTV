@@ -10,6 +10,7 @@ import { MediaList } from "./pages/MediaList";
 import { Player } from "./pages/Player";
 import { PluginAdd } from "./pages/PluginAdd";
 import { PluginDetail } from "./pages/PluginDetail";
+import { PluginIndexPage } from "./pages/PluginIndex";
 import { Plugins } from "./pages/Plugins";
 import { SourceAdd } from "./pages/SourceAdd";
 import { SourceEdit } from "./pages/SourceEdit";
@@ -42,6 +43,8 @@ function App() {
               return <PluginDetail id={route.id} />;
             case "plugin-add":
               return <PluginAdd />;
+            case "plugin-index":
+              return <PluginIndexPage url={route.url} />;
             case "media-list":
               return <MediaList catalog={route.catalog} listId={route.listId} title={route.title} />;
             case "media":
