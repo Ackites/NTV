@@ -213,3 +213,69 @@ fn 存储跨调用保留且按插件隔开() {
     let (other, _) = run(&storage, "b", "remember", &[json!("x")]);
     assert_eq!(other.unwrap()[0], Value::Null);
 }
+
+#[test]
+fn 沙箱里有哪些全局() {
+    const PROBE: &str = r#"
+export function probe() {
+  const names = ["fetch", "setTimeout", "URL", "TextEncoder", "atob", "require", "process", "Intl", "WebAssembly",
+    "Promise", "Map", "Set", "WeakMap", "Proxy", "Reflect", "BigInt", "Symbol", "Date", "RegExp", "JSON", "Math",
+    "encodeURIComponent", "decodeURIComponent", "structuredClone", "queueMicrotask", "globalThis", "btoa"];
+  return Object.fromEntries(names.map((n) => [n, typeof globalThis[n] !== "undefined"]));
+}
+export function deep() {
+  const f = (n) => f(n + 1) + 1;
+  try { f(0); } catch (e) { return e instanceof RangeError; }
+  return false;
+}
+"#;
+    let sandbox = Sandbox {
+        plugin: "t",
+        hosts: &[],
+        config: &[],
+        services: Services::with_fetcher(Rc::new(Drive::default())),
+    };
+    let got = block_on(call(PROBE, &sandbox, "probe", &[])).unwrap();
+    for missing in [
+        "fetch",
+        "setTimeout",
+        "URL",
+        "TextEncoder",
+        "require",
+        "process",
+    ] {
+        assert_eq!(got[missing], false, "{missing}");
+    }
+    for present in [
+        "Promise",
+        "Map",
+        "Proxy",
+        "BigInt",
+        "Date",
+        "RegExp",
+        "JSON",
+        "encodeURIComponent",
+        "atob",
+        "btoa",
+    ] {
+        assert_eq!(got[present], true, "{present}");
+    }
+    // Too deep a recursion gives a catchable RangeError and never takes the app down
+    assert_eq!(
+        block_on(call(PROBE, &sandbox, "deep", &[])).unwrap(),
+        Value::Bool(true)
+    );
+    // It cannot import other modules
+    let imported = block_on(call(
+        "import x from \"./other.js\";\nexport function f() {}",
+        &sandbox,
+        "f",
+        &[],
+    ));
+    assert!(
+        imported
+            .unwrap_err()
+            .to_string()
+            .contains("could not load module")
+    );
+}

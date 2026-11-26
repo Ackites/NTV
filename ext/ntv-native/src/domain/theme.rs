@@ -2,6 +2,7 @@
 //! - `glass`: the material behind the controls floating over content (the bottom navigation, the back button, the play button):
 //!   `blur` is the backdrop blur radius (frosted glass by default) and `shader` a WGSL shader (defining `fn shade(uv: vec2f) -> vec4f`,
 //!   able to read the backdrop with `sample_backdrop(uv)` for Liquid Glass refraction and highlights), `uniforms` being the values of its `struct Uniforms`.
+//!   When the shader does not compile (it is checked when the theme is taken) or the device does not support shaders the framework falls back to the blur.
 
 use std::collections::BTreeMap;
 

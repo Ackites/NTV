@@ -1,4 +1,7 @@
 //! The theme use cases (the `theme` extension point): fetching the colors and glass material a plugin gives, normalizing them and handing them to the framework to apply.
+//!
+//! A shader is first checked with nsh's compiler here: one that does not compile is dropped (with a log line) and the glass falls back to the backdrop blur.
+//! Otherwise the shader view in the UI would only draw the background color and the glass would turn transparent.
 
 use super::{
     catalog::parse,
@@ -11,7 +14,17 @@ use crate::{
 
 pub async fn theme(plugin: &PluginRef, services: Services) -> Result<ThemeSpec, PluginError> {
     let value = runtime::call(plugin, Capability::Theme, "theme", &[], services).await?;
-    Ok(parse::<ThemeSpec>(value, "theme")?.normalize())
+    let mut spec = parse::<ThemeSpec>(value, "theme")?.normalize();
+    if let Some(source) = &spec.glass.shader
+        && let Err(e) = nsh_core::shader::Shader::compile(source)
+    {
+        log::warn!(
+            "ntv.plugin[{}]: 玻璃着色器编译失败，改用背景模糊：{e}",
+            plugin.id
+        );
+        spec.glass.shader = None;
+    }
+    Ok(spec)
 }
 
 #[cfg(test)]
@@ -48,5 +61,15 @@ mod tests {
         assert_eq!(t.glass.blur, 12.0);
         assert!(t.glass.shader.is_some());
         assert_eq!(t.glass.uniforms["tint"], "#ffffff22");
+        // A shader that does not compile is dropped and the blur is used instead
+        let broken = PluginRef {
+            source: p
+                .source
+                .as_ref()
+                .map(|s| s.replace("return sample_backdrop(uv);", "return nope;")),
+            ..p.clone()
+        };
+        let t = block_on(theme(&broken, Services::with_fetcher(Rc::new(NoNetwork)))).unwrap();
+        assert_eq!((t.glass.shader, t.glass.blur), (None, 12.0));
     }
 }
