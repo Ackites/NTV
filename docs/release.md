@@ -24,11 +24,23 @@
 # 1. 改 nsh.json 的 version / build，提交
 # 2. 检查与测试
 nsh check; nsh build; nsh test
-# 3. 打正式包（先重新生成播放器胶水 jar，再用发布密钥签名，最后校验证书）
-pwsh tools/release-android.ps1            # 产物：.nsh/out/NTV.apk
-pwsh tools/release-android.ps1 -Install   # 同时 adb 覆盖安装到设备
+# 3. 打正式包（先重新生成播放器胶水 jar，再按架构逐个用发布密钥签名，每个都校验证书）
+pwsh tools/release-android.ps1                     # 产物见下表
+pwsh tools/release-android.ps1 -Abi arm64-v8a      # 只打某几个架构
+pwsh tools/release-android.ps1 -Install            # 同时把与设备架构相符的那个覆盖安装到设备
 pwsh tools/release-android.ps1 -Install -Serial 127.0.0.1:16448   # adb 连着多台设备时指定（或设 NTV_ADB_SERIAL / ANDROID_SERIAL）
 ```
+
+产物在 `build/`（不提交，每次先清空）：
+
+| 文件 | 说明 |
+|---|---|
+| `NTV-<version>-arm64-v8a.apk` | 绝大多数手机 |
+| `NTV-<version>-armeabi-v7a.apk` | 老的 32 位手机 |
+| `NTV-<version>-x86_64.apk` | 模拟器 |
+| `NTV-<version>.js.map` | JS 的 source map（各架构共用），用 `nsh symbolicate` 把用户报来的错误堆栈还原到源码；留存、不分发 |
+
+每个架构先打到 `.nsh/release/<abi>`，取出 APK 后整个目录删掉（失败时也删）。Rust / cargo 的编译缓存（`.nsh/rust`、`target/`）保留，下次增量编译；确实要腾空间时手动 `cargo clean`。
 
 脚本从 `keys/ntv-release.password` 读取密码，只通过环境变量 `NSH_KEYSTORE_PASSWORD` 交给本次 `nsh package`，结束即清除，不打印。签名校验输出的证书应为 `CN=NTV`；若是 `CN=Android Debug` 脚本会报错。
 
