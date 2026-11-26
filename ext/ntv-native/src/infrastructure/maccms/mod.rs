@@ -42,9 +42,20 @@ pub fn parse(text: &str) -> Result<Response, ParseError> {
     let body = text.trim_start_matches('\u{feff}').trim_start();
     match body.as_bytes().first() {
         Some(b'{') => json::parse(body),
+        // A web page (a site's home page, a firewall check page, a 404 page) is not an API response and is not treated as broken XML
+        Some(b'<') if is_html(body) => Err(ParseError::Unrecognized(head(body))),
         Some(b'<') => xml::parse(body),
         _ => Err(ParseError::Unrecognized(head(body))),
     }
+}
+
+fn is_html(body: &str) -> bool {
+    let start: String = body
+        .chars()
+        .take(64)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    start.starts_with("<!doctype html") || start.starts_with("<html")
 }
 
 fn head(body: &str) -> String {

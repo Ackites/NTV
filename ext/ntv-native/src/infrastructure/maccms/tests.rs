@@ -123,3 +123,36 @@ fn 无法识别或出错的响应() {
     // A BOM and leading spaces are recognized too
     assert!(parse("\u{feff}  {\"code\":1,\"list\":[]}").is_ok());
 }
+
+#[test]
+fn 网页不当成格式损坏的_xml() {
+    let page = "<!DOCTYPE html>
+<html><head><title>404 Not Found</title></head><body><hr></body></html>";
+    assert!(matches!(parse(page), Err(ParseError::Unrecognized(_))));
+    assert!(matches!(
+        parse("  <HTML><body>blocked</body></HTML>"),
+        Err(ParseError::Unrecognized(_))
+    ));
+}
+
+#[test]
+fn 禁止关键字搜索的站返回接口错误() {
+    let r = parse(r#"{"code":1002,"msg":"Current API forbids keyword search."}"#);
+    assert_eq!(
+        r,
+        Err(ParseError::Api(
+            "Current API forbids keyword search.".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn xml_超长数字_id_与_gbk_解码后的文本() {
+    let xml = "<?xml version=\"1.0\" encoding=\"gb2312\"?><rss version=\"5.1\"><list page=\"1\" pagecount=\"1\" pagesize=\"1\" recordcount=\"1\"><video><id>647857611424858373</id><name>凡人修仙传</name><dl><dd flag=\"m3u8\"><![CDATA[第1集$https://a.com/1.m3u8]]></dd></dl></video></list></rss>";
+    let bytes = encoding_rs::GBK.encode(xml).0.into_owned();
+    let text = crate::infrastructure::charset::decode(&bytes, None);
+    let r = parse(&text).unwrap();
+    assert_eq!(r.items[0].item.id, "647857611424858373");
+    assert_eq!(r.items[0].item.title, "凡人修仙传");
+    assert!(r.items[0].lines[0].playable);
+}

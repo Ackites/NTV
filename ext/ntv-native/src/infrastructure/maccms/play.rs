@@ -36,10 +36,11 @@ pub(super) fn line(name: &str, raw: &str, index: usize) -> Option<PlayLine> {
         } else {
             label.to_owned()
         };
+        let url = absolute(url);
         episodes.push(Episode {
             name,
-            url: url.to_owned(),
-            playable: is_media_url(url),
+            playable: is_media_url(&url),
+            url,
             headers: Default::default(),
         });
     }
@@ -64,7 +65,7 @@ fn split_episode(item: &str) -> (&str, &str) {
     let mut start = 0;
     for segment in item.split('$') {
         let end = start + segment.len();
-        if segment.contains("://") {
+        if looks_like_url(segment) {
             url_span = Some((start, end));
         }
         start = end + 1;
@@ -78,6 +79,17 @@ fn split_episode(item: &str) -> (&str, &str) {
             Some((label, url)) => (label.trim(), url.trim()),
             None => ("", item),
         },
+    }
+}
+
+fn looks_like_url(segment: &str) -> bool {
+    segment.contains("://") || segment.trim_start().starts_with("//")
+}
+
+fn absolute(url: &str) -> String {
+    match url.strip_prefix("//") {
+        Some(rest) => format!("https://{rest}"),
+        None => url.to_owned(),
     }
 }
 
@@ -147,6 +159,14 @@ mod tests {
         assert!(line.playable);
         assert_eq!(line.episodes[1].name, "第2集");
         assert_eq!(line.episodes[1].url, "https://a.com/2.m3u8");
+    }
+
+    #[test]
+    fn 省略协议的地址补成_https() {
+        let line = line("m3u8", "第1集$//cdn.a.com/1/index.m3u8$m3u8", 0).unwrap();
+        assert_eq!(line.episodes[0].name, "第1集");
+        assert_eq!(line.episodes[0].url, "https://cdn.a.com/1/index.m3u8");
+        assert!(line.playable);
     }
 
     #[test]

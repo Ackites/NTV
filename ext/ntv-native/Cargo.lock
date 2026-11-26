@@ -954,6 +954,7 @@ name = "ntv-native"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "encoding_rs",
  "form_urlencoded",
  "hex",
  "hmac",

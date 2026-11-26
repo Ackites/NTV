@@ -85,7 +85,13 @@ impl Reply {
 pub async fn get_text(url: &str) -> Result<String, HttpError> {
     let response = send(build(&Request::get(url, Vec::new()))).await?;
     if response.ok() {
-        Ok(response.text())
+        let content_type = response
+            .head
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+            .map(|(_, v)| v.as_str());
+        Ok(super::charset::decode(&response.body, content_type))
     } else {
         Err(HttpError::Status(response.status()))
     }

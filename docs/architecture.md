@@ -67,7 +67,16 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 ### 原生内置插件
 
-苹果 CMS 是 Rust 实现的插件：清单是代码里的一段声明块（`@hosts *`、`@field api url 接口地址`），调用时 TSX 不传源码，`runtime` 按 id 找到 `maccms::plugin::call`，导出 `validate`（规范化地址 + 请求分类测试连接）、`search`、`detail`，返回约定格式的 JSON，再由应用层统一整理。详情接口忽略 `ids` 返回一整页时只认 id 相同的那一部，没有就当作没有，不拿别的片子充数。
+苹果 CMS 是 Rust 实现的插件：清单是代码里的一段声明块（`@hosts *`、`@field api url 接口地址`），调用时 TSX 不传源码，`runtime` 按 id 找到 `maccms::plugin::call`，导出 `validate`、`search`、`detail`，返回约定格式的 JSON，再由应用层统一整理。
+
+兼容性（实测影视站长圈列出的 15 个资源站、41 个接口地址的 `ac=list` / `detail` / `videolist` 全部能解析）：
+
+- **地址**：`at/xml`、`at/xmlsea`、`at/seaxml`、`at/josn` 等格式声明一律去掉（响应格式按内容识别），保留 `from/<线路>`；`api.php/provide/vod`、`provide/vod`、`api/provide/vod`、`xinlangapi.php/provide/vod`、`api.php/seacms/vod` 等路径原样保留。
+- **编码**：`http::get_text` 经 `charset.rs` 解码：BOM → `Content-Type` 的 charset → XML 声明的 encoding → 合法 UTF-8 → GB18030（老站点的 GBK / GB2312）。
+- **响应**：JSON（字段可能是数字或字符串、雪花 id 不丢精度）、XML（含海洋 CMS 的 `集名$地址$线路`、CDATA）；网页（首页、防火墙页、404 页）报“不是苹果 CMS 接口的响应”，不当成格式损坏的 XML。
+- **查询**：详情与搜索先用 V10 的 `ac=detail`；返回网页、非接口内容或 HTTP 错误时改用 `ac=videolist`（V8、马克斯）再试一次；超时、网络错误与接口明确返回的错误不重试。
+- **测试连接**：分类列表能解析，并试一次按片名搜索；禁止关键字搜索的站（茅台、影剧：`code 1002`）找不到片子，添加时就拒绝并说明原因。
+- **播放地址**：省略协议的 `//host/…` 补成 https。详情接口忽略 `ids` 返回一整页时只认 id 相同的那一部，没有就当作没有，不拿别的片子充数。
 
 播放串：线路间 `$$$`、集间 `#`、集内取**最后一个含 `://` 的段**为地址（兼容 `集名$地址$线路名` 与集名含 `$`）。`/share/`、`/play/`、`.html` 等网页播放页线路标为不可直接播放（装了能解析它的 `resolver` 插件时仍可播放）。
 
