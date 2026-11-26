@@ -348,7 +348,7 @@ test("插件订阅：按地址下载，确认版本与域名后添加，设为�
   await app.press("role:button[设为首页来源]");
   await app.waitFor("首页正在使用这个来源");
   await app.back();
-  await app.waitFor("已订阅");
+  await app.waitFor("订阅 · 版本 1");
   await app.back();
   await app.press("role:tab[首页]");
   // The hero ranking is landscape cards and the tiles ranking category tiles (with the generic icon when the icon is not recognized)
@@ -389,7 +389,7 @@ test("插件订阅：取消确认不添加；重名、不是插件、API 版本�
   await tryAdd("https://ext.example/gone.js");
   await app.waitFor("下载失败：服务器返回 HTTP 404");
   await app.back();
-  expect(app.count("已订阅")).toBe(0);
+  expect(app.count("订阅 · 版本 1")).toBe(0);
 });
 
 test("插件订阅：启动时自动更新没有新增域名的新版本", async () => {
@@ -432,8 +432,8 @@ test("插件订阅：删除正在使用的插件，首页退回豆瓣", async ()
   await app.press("插件");
   await app.press("示例来源");
   await app.press("role:button[删除插件]");
-  await app.waitFor("内置");
-  expect(app.count("已订阅")).toBe(0);
+  await app.waitFor("role:button[添加插件]");
+  expect(app.count("订阅 · 版本 1")).toBe(0);
   await app.back();
   await app.press("role:tab[首页]");
   await app.waitFor("豆瓣电影 Top250");
@@ -722,7 +722,7 @@ test("插件仓库：添加仓库地址后列出其中的插件，逐个添加�
   await app.back();
   await app.waitFor("插件仓库");
   await app.waitFor("示例仓库");
-  await app.waitFor("已订阅");
+  await app.waitFor("订阅 · 版本 1");
 });
 
 test("插件仓库：删除仓库不影响已装的插件", async () => {
@@ -743,6 +743,16 @@ test("插件仓库：删除仓库不影响已装的插件", async () => {
   await app.press("示例仓库");
   await app.waitFor("已安装");
   await app.press("role:button[删除仓库]");
-  await app.waitFor("已订阅");
+  await app.waitFor("订阅 · 版本 1");
   expect(app.count("插件仓库")).toBe(0);
+});
+
+test("插件页按功能分组：媒体库、播放源、主题，副标题写来源与播放源数量", async () => {
+  const app = await open("./App.tsx", { storage: cmsInstances(["a", "甲站", SITE_A]), network: DOUBAN_NETWORK });
+  await app.press("role:tab[我的]");
+  await app.press("插件");
+  for (const title of ["媒体库", "播放源", "主题"]) await app.waitFor(title);
+  expect(app.count("地址解析")).toBe(0);
+  await app.waitFor("内置 · 1 个播放源");
+  await app.waitFor("使用中");
 });
