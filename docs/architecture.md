@@ -95,7 +95,7 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 - **不显示滚动条**：所有竖向 `Scroll` / `List` 都写 `scrollbar={false}`（横向行本来就关掉了），新页面照此办理。
 - **观看进度**（`ui/progress-ring.tsx`）：环形进度画在圆形毛玻璃播放钮的外圈（首页“继续观看”的横版卡、播放历史海报右下角的小钮），不用压在画面上的横条。
 - **分隔线**（`Separator`）：左端从列表项文字处开始，右端与内容右缘对齐（`mr-4`），不顶到卡片边。分组标题与说明不缩进，与卡片左缘对齐（只留 4 点，与表单项标签一致）。
-- **启动画面**：`nsh.json` 的 `android.launchScreen` 为纯黑底加一张全透明图（`assets/launch/blank.png`）。Android 12+ 的系统启动画面无法关闭，这样它与应用的黑底连成一片，看不到图标动画。
+- **启动画面**：`nsh.json` 的 `android.launchScreen` 为纯黑底加一张全透明图（`assets/launch/blank.png`）。Android 12+ 的系统启动画面无法关闭，这样它与应用的黑底连成一片，看不到图标动画。之后 `pages/Main.tsx` 让整页先全透明，首页榜单目录加载完（`Home` 的 `onReady`）再淡入并从 98% 放大到原尺寸（320ms）；扩展太慢时设置读完 1.5 秒也淡入（显示加载圈），不一直黑屏。
 - **影视图片**（`ui/artwork.tsx` + `lib/remote-image.ts`）：豆瓣图片不带 Referer 返回 418，而 `Image` 不能带请求头，所以用 `fetch` 带 `@imageReferer` 下载成 blob URL；同时最多下载 6 张（一拥而上会被拒），失败重试一次，LRU 缓存 300 张。
 
 ## 媒体库页面

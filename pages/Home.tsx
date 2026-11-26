@@ -1,4 +1,4 @@
-import { resource, Scroll, Text, View, windowSize } from "nsh";
+import { effect, resource, Scroll, Text, untracked, View, windowSize } from "nsh";
 import type { MediaList } from "ntv-native";
 import { BackdropTile, CategoryTile, PosterTile, type TileLook } from "../components/MediaTiles";
 import { isTablet } from "../lib/device";
@@ -40,9 +40,12 @@ function lookOf(list: MediaList, i: number): TileLook {
   };
 }
 
-export function Home() {
+export function Home(props: { onReady?: () => void }) {
   const ext = primaryExtension();
   const lists = resource(() => ext, (e) => fetchLists(e));
+  effect(() => {
+    if (lists() || lists.error()) untracked(() => props.onReady?.());
+  });
   const continuing = () => allHistory().length > 0;
   const hero = () => (continuing() ? undefined : (lists() ?? []).find((l) => l.group === "热门"));
   const categories = () => (lists() ?? []).filter((l) => l.group === "分类");
