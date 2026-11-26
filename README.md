@@ -2,7 +2,7 @@
 
 适配 Android 手机与平板的影视点播聚合 App：找片看媒体库（豆瓣等元数据扩展提供的榜单、资料与搜索），播放时按片名在用户自行添加的苹果 CMS V10 采集接口（JSON / XML，兼容海洋、飞飞等 CMS 资源站）中自动匹配播放源。
 
-基于 [Native Shell（NSH）](https://github.com/longbridge/nsh) **0.7.0 正式版**的 TSX + nshm（mixed）模式：界面用 TSX，资源站解析与播放器用 Rust nshm。
+基于 [Native Shell（NSH）](https://github.com/longbridge/nsh) **0.7.1 正式版**的 TSX + nshm（mixed）模式：界面用 TSX，资源站解析与播放器用 Rust nshm。
 
 ## 功能
 
@@ -24,8 +24,8 @@
 ## 快速开始
 
 ```powershell
-# 一次性：安装 nsh 0.7.0 与 Android 运行时（其余环境见 docs/development.md）
-$env:NSH_VERSION = 'v0.7.0'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
+# 一次性：安装 nsh 0.7.1 与 Android 运行时（其余环境见 docs/development.md）
+$env:NSH_VERSION = 'v0.7.1'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
 nsh component add android
 $env:LIBCLANG_PATH = 'C:/Program Files/LLVM/bin'   # 若未设为系统环境变量
 
