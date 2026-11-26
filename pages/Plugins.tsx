@@ -11,11 +11,11 @@ import { subscriptionByUrl } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
 import { Badge, Button, type IconName, IconTile, ListItem, ListSection, Page, Separator, type TileColor } from "../ui";
 
-const GROUPS: readonly { capability: Capability; icon: IconName; color: TileColor; footer: string }[] = [
-  { capability: "catalog", icon: "film", color: "blue", footer: "首页、榜单、搜索与影视资料来自标“使用中”的那个。" },
-  { capability: "source", icon: "server", color: "green", footer: "在「我的 → 播放源」中用它们添加播放源，点“播放”时按片名在所有播放源中查找。" },
-  { capability: "resolver", icon: "bolt", color: "orange", footer: "播放前把网页播放页等地址换成能直接播放的地址。" },
-  { capability: "theme", icon: "sparkles", color: "purple", footer: "界面的颜色与浮层控件的玻璃材质。" },
+const GROUPS: readonly { capability: Capability; icon: IconName; color: TileColor }[] = [
+  { capability: "catalog", icon: "film", color: "blue" },
+  { capability: "source", icon: "server", color: "green" },
+  { capability: "resolver", icon: "bolt", color: "orange" },
+  { capability: "theme", icon: "sparkles", color: "purple" },
 ];
 
 const groupOf = (plugin: Plugin): Capability => plugin.manifest.provides[0];
@@ -30,7 +30,7 @@ export function Plugins() {
               const plugins = () => allPlugins().filter((p) => groupOf(p) === group().capability);
               return (
                 <If when={plugins().length > 0}>
-                  <ListSection title={CAPABILITY_LABELS[group().capability]} footer={group().footer}>
+                  <ListSection title={CAPABILITY_LABELS[group().capability]}>
                     <Each of={plugins()} key={(p) => p.manifest.id}>
                       {(plugin, index) => (
                         <View>
