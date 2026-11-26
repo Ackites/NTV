@@ -1,8 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+<!-- The NTV icon background: a diagonal gradient from bright to dark green (bright at the top left and dark at the bottom right).
+     坐标与 foreground.svg 相同：组内用参考图（1254px，圆角方块约 945px 见方、中心 626,624.5）的像素坐标，
+     缩放后方块正好是启动器显示的中间 72dp。色标沿拟合出的渐变方向逐段取自参考图。 -->
 <defs>
-  <linearGradient id="base" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8b5d"/><stop offset="1" stop-color="#e9462a"/></linearGradient>
-  <radialGradient id="glow" cx="28%" cy="22%" r="60%"><stop offset="0" stop-color="#fff" stop-opacity="0.22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <linearGradient id="base" gradientUnits="userSpaceOnUse" x1="103" y1="183" x2="731" y2="1301">
+    <stop offset="0" stop-color="#52ee58"/>
+    <stop offset="0.1" stop-color="#40e657"/>
+    <stop offset="0.2" stop-color="#25d457"/>
+    <stop offset="0.3" stop-color="#12c95a"/>
+    <stop offset="0.4" stop-color="#08c15f"/>
+    <stop offset="0.5" stop-color="#03b061"/>
+    <stop offset="0.6" stop-color="#03a565"/>
+    <stop offset="0.7" stop-color="#029960"/>
+    <stop offset="0.8" stop-color="#02875a"/>
+    <stop offset="1" stop-color="#018354"/>
+  </linearGradient>
 </defs>
-<rect width="108" height="108" fill="url(#base)"/>
-<rect width="108" height="108" fill="url(#glow)"/>
+<g transform="translate(54 54) scale(0.07619) translate(-626 -624.5)">
+  <rect x="-200" y="-200" width="1654" height="1654" fill="url(#base)"/>
+</g>
 </svg>

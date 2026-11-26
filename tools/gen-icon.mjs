@@ -1,4 +1,6 @@
 // Generates the Android adaptive icons by rendering the SVG sources in assets/icon/ into PNGs of the same name (864×864, 108dp × 8).
+// - foreground.svg → foreground.png: the play button and a stack of green cards (on a transparent background with the subject inside the central 66dp safe circle);
+// - background.svg → background.png: a diagonal gradient from bright to dark green;
 // - monochrome.svg → monochrome.png: the themed icon's silhouette (Android 13+ taking only its transparency and tinting it).
 //
 // Rendering uses Microsoft Edge's headless mode (bundled with Windows, drawing SVG gradients, filters and masks to the browser standards) with no npm dependency.
