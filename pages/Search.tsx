@@ -52,7 +52,7 @@ export function Search() {
       </View>
       <If
         when={keyword()}
-        else={<Empty icon="search" title="搜索影视" description={`在${plugin.manifest.name}中按片名查找`} class="flex-1" />}
+        else={<Empty icon="search" title="搜索影视" class="flex-1" />}
       >
         <MediaGrid
           catalog={plugin.manifest.id}

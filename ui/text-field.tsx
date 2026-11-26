@@ -69,9 +69,9 @@ export function TextField(props: TextFieldProps) {
   );
 }
 
+/** A form item: the label, the control and the error below it (when there is one). No explanatory text. */
 export function Field(props: {
   label: string;
-  hint?: string;
   error?: string | null;
   children: JSX.Element;
   class?: string;
@@ -80,9 +80,7 @@ export function Field(props: {
     <View class={`gap-1.5 ${props.class ?? ""}`}>
       <Text class="px-1 text-[13px] text-muted-foreground">{props.label}</Text>
       {props.children}
-      <If when={props.error} else={<If when={props.hint}>{(hint) => <Text class="px-1 text-[13px] text-muted-foreground">{hint()}</Text>}</If>}>
-        {(error) => <Text class="px-1 text-[13px] text-destructive">{error()}</Text>}
-      </If>
+      <If when={props.error}>{(error) => <Text class="px-1 text-[13px] text-destructive">{error()}</Text>}</If>
     </View>
   );
 }

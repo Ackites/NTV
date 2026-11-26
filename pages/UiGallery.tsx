@@ -152,7 +152,7 @@ export function UiGallery() {
               clearable
               returnKeyType="search"
             />
-            <Field label="接口地址" hint="苹果 CMS V10 采集接口" error={url().startsWith("http") ? null : "地址需以 http:// 或 https:// 开头"}>
+            <Field label="接口地址" error={url().startsWith("http") ? null : "地址需以 http:// 或 https:// 开头"}>
               <TextField
                 value={url()}
                 onChange={(v) => url.set(v)}
@@ -177,7 +177,7 @@ export function UiGallery() {
           </Section>
 
           <Section title="分组列表">
-            <ListSection title="播放源" footer="分组下方的说明文字">
+            <ListSection title="播放源">
               <ListItem
                 title="量子资源"
                 subtitle="https://cj.lziapi.com/api.php/provide/vod/"
@@ -221,7 +221,7 @@ export function UiGallery() {
           </Section>
 
           <Section title="空状态">
-            <Empty icon="film" title="还没有播放源" description="添加苹果 CMS 资源站等播放源后即可播放">
+            <Empty icon="film" title="还没有播放源">
               <Button label="添加播放源" icon="plus" onPress={() => {}} />
             </Empty>
           </Section>

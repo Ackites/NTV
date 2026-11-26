@@ -94,7 +94,7 @@ function InstanceForm(props: { plugin: Plugin }) {
     <If
       when={isConfigured(props.plugin)}
       else={
-        <Empty icon="gear" title={`先配置「${props.plugin.manifest.name}」`} description="这个插件有没填写的配置项" class="flex-1">
+        <Empty icon="gear" title={`先配置「${props.plugin.manifest.name}」`} class="flex-1">
           <Button label="去配置" onPress={() => nav.push({ name: "plugin", id: props.plugin.manifest.id })} />
         </Empty>
       }
@@ -111,7 +111,7 @@ function InstanceForm(props: { plugin: Plugin }) {
               error.set(null);
             }}
           />
-          <Field label="名称" hint="详情页的播放源显示这个名字" error={error()}>
+          <Field label="名称" error={error()}>
             <TextField
               value={name()}
               onChange={(v) => {

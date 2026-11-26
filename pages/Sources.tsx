@@ -13,14 +13,14 @@ export function Sources() {
         <If
           when={allInstances().length > 0}
           else={
-            <Empty icon="server" title="还没有播放源" description="添加苹果 CMS 资源站等播放源后即可播放" class="flex-1">
+            <Empty icon="server" title="还没有播放源" class="flex-1">
               <Button label="添加播放源" icon="plus" onPress={add} />
             </Empty>
           }
         >
           <Scroll class="flex-1" scrollbar={false}>
             <View class="p-4 pb-[env(safe-area-inset-bottom)]">
-              <ListSection title="已添加" footer="点“播放”时按这里的顺序在各播放源查找同名影片。">
+              <ListSection title="已添加">
                 <Each of={allInstances()} key={(i) => i.id}>
                   {(instance, index) => (
                     <View>

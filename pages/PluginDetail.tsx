@@ -106,7 +106,6 @@ function SettingsSection(props: { plugin: Plugin }) {
       <ConfigForm
         fields={props.plugin.manifest.settings}
         values={drafts()}
-        hint={() => "只保存在这台设备上"}
         disabled={busy()}
         onChange={(name, value) => {
           drafts.update((d) => ({ ...d, [name]: value }));
@@ -133,18 +132,13 @@ function CatalogSection(props: { plugin: Plugin }) {
     <If
       when={isPrimary(props.plugin)}
       else={
-        <View class="gap-2">
-          <Button
-            label="设为首页来源"
-            size="lg"
-            class="self-stretch"
-            disabled={!isConfigured(props.plugin)}
-            onPress={() => setPrimaryCatalog(props.plugin)}
-          />
-          <If when={!isConfigured(props.plugin)}>
-            <Text class="px-1 text-[13px] text-muted-foreground">填写并保存配置项后才能使用</Text>
-          </If>
-        </View>
+        <Button
+          label="设为首页来源"
+          size="lg"
+          class="self-stretch"
+          disabled={!isConfigured(props.plugin)}
+          onPress={() => setPrimaryCatalog(props.plugin)}
+        />
       }
     >
       <Text class="px-1 text-[15px] text-muted-foreground">首页正在使用这个来源</Text>

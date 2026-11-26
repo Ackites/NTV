@@ -33,7 +33,7 @@ export function History() {
         progress={progressOf}
         removeLabel={(e) => `删除${e.media.title}的记录`}
         onRemove={(e) => removeHistory(e.media)}
-        empty={<Empty icon="history" title="还没有播放记录" description="看过的影视会出现在这里" />}
+        empty={<Empty icon="history" title="还没有播放记录" />}
       />
     </Page>
   );

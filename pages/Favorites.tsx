@@ -30,7 +30,7 @@ export function Favorites() {
         editing={isEditing()}
         removeLabel={(e) => `取消收藏${e.media.title}`}
         onRemove={(e) => removeFavorite(e.media)}
-        empty={<Empty icon="star" title="还没有收藏" description="在影视详情页点“收藏”即可" />}
+        empty={<Empty icon="star" title="还没有收藏" />}
       />
     </Page>
   );

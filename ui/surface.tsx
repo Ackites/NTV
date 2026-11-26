@@ -96,14 +96,11 @@ export function ListItem(props: ListItemProps) {
 }
 
 /** A group: a grey header (aligned with the card's left edge without indenting, leaving 4 points of padding like a form field's label) over a dark grey rounded card, with the caller placing a `Separator` between rows. */
-export function ListSection(props: { title?: string; footer?: string; children: JSX.Element; class?: string }) {
+export function ListSection(props: { title?: string; children: JSX.Element; class?: string }) {
   return (
     <View class={`gap-1.5 ${props.class ?? ""}`}>
       <If when={props.title}>{(title) => <Text class="px-1 text-[15px] text-muted-foreground">{title()}</Text>}</If>
       <Card>{props.children}</Card>
-      <If when={props.footer}>
-        {(footer) => <Text class="px-1 text-[13px] text-muted-foreground">{footer()}</Text>}
-      </If>
     </View>
   );
 }
@@ -134,6 +131,7 @@ export function Badge(props: { label: string; variant?: BadgeVariant; class?: st
 export function Empty(props: {
   icon: IconName;
   title: string;
+  /** Information only (an error reason, say), without instructions or feature descriptions. */
   description?: string;
   children?: JSX.Element;
   class?: string;

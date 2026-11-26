@@ -57,7 +57,7 @@ export function PluginAdd() {
     <Page title="添加插件" onBack={() => nav.pop()}>
       <Scroll class="flex-1" scrollbar={false} keyboardDismissMode="on-drag">
         <View class="gap-5 p-4 pb-[env(safe-area-inset-bottom)]">
-          <Field label="插件地址" hint="插件（.js 文件）或插件仓库（.json 索引）的地址；GitHub 文件页面的链接会自动换成原始文件地址" error={error()}>
+          <Field label="插件地址" error={error()}>
             <TextField
               value={url()}
               onChange={(v) => {
@@ -86,9 +86,6 @@ export function PluginAdd() {
             class="self-stretch"
             onPress={add}
           />
-          <Text class="px-1 text-[13px] leading-[18px] text-muted-foreground">
-            插件可以提供媒体库（首页榜单、影视资料与搜索）、播放源、地址解析与主题。订阅后每天自动检查一次更新，需要访问新域名的更新要你确认。插件仓库添加后可以随时打开，挑着装。
-          </Text>
         </View>
       </Scroll>
     </Page>

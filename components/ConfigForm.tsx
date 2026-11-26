@@ -6,14 +6,13 @@ export function ConfigForm(props: {
   fields: readonly ConfigField[];
   values: Record<string, string>;
   onChange: (name: string, value: string) => void;
-  hint?: (field: ConfigField) => string | undefined;
   disabled?: boolean;
 }) {
   return (
     <View class="gap-5">
       <Each of={props.fields as ConfigField[]} key={(f) => f.name}>
         {(field) => (
-          <Field label={field().label} hint={props.hint?.(field())}>
+          <Field label={field().label}>
             <TextField
               value={props.values[field().name] ?? ""}
               onChange={(v) => props.onChange(field().name, v)}

@@ -33,7 +33,7 @@ export function SourceEdit(props: { id: string }) {
         {(i) => (
           <Scroll class="flex-1" scrollbar={false}>
             <View class="gap-5 p-4 pb-[env(safe-area-inset-bottom)]">
-              <Field label="名称" hint="详情页的播放源显示这个名字">
+              <Field label="名称">
                 <TextField
                   value={name()}
                   onChange={(v) => name.set(v)}
@@ -46,7 +46,7 @@ export function SourceEdit(props: { id: string }) {
               </Field>
               <Each of={fields()} key={(f) => f.name}>
                 {(field) => (
-                  <Field label={field().label} hint="要修改请删除后重新添加">
+                  <Field label={field().label}>
                     <TextField value={i().config[field().name] ?? ""} onChange={() => {}} accessibilityLabel={field().label} disabled />
                   </Field>
                 )}

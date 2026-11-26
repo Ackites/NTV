@@ -30,7 +30,7 @@ export function Match(props: { catalog: string; id: string; title: string; year:
       <If
         when={activeInstances().length > 0}
         else={
-          <Empty icon="server" title="还没有可用的播放源" description="添加苹果 CMS 资源站等播放源后即可播放" class="flex-1">
+          <Empty icon="server" title="还没有可用的播放源" class="flex-1">
             <Button label="添加播放源" icon="plus" onPress={() => nav.push({ name: "source-add" })} />
           </Empty>
         }
