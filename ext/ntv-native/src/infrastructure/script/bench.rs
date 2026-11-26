@@ -1,10 +1,9 @@
 //! Timing measurements of the plugin runtime (not a functional test, not run by default):
 //! `cargo test --release bench -- --ignored --nocapture`
 //!
+//! They measure: an empty call (creating a runtime and an environment, installing the host objects, parsing a minimal module), parsing the built-in Douban plugin,
 
 use std::{rc::Rc, time::Instant};
-
-use boa_engine::{Context, Module, Source, context::ContextBuilder, job::SimpleJobExecutor};
 
 use super::{FetchFuture, Fetcher, Sandbox, Services, block_on, call};
 use crate::{
@@ -31,13 +30,17 @@ fn time(label: &str, mut f: impl FnMut()) {
         f();
     }
     let each = start.elapsed() / ROUNDS;
-    println!("{label:<24} {:>8.3} ms", each.as_secs_f64() * 1000.0);
+    println!("{label:<28} {:>8.3} ms", each.as_secs_f64() * 1000.0);
 }
+
+const PROBE: &str = "// ==NTVPlugin==\n// @id p\n// @name p\n// @version 1\n// @api 1\n// @provides catalog\n// ==/NTVPlugin==\n\
+    export function nothing() {}\n\
+    export async function parseOnly() { return JSON.parse(await http.get(\"https://m.douban.com/x\")).total; }";
 
 #[test]
 #[ignore = "耗时测量，手动运行"]
 fn bench() {
-    let source = builtins::script("douban");
+    let douban = builtins::script("douban");
     let fixture = std::fs::read_to_string(format!(
         "{}/tests/fixtures/douban/collection-movie_top250.json",
         env!("CARGO_MANIFEST_DIR")
@@ -45,40 +48,28 @@ fn bench() {
     .unwrap();
     let services = Services::with_fetcher(Rc::new(Fixture(fixture)));
     let hosts = ["m.douban.com".to_owned()];
+    let run = |source: &str, export: &str, args: &[serde_json::Value]| {
+        let sandbox = Sandbox {
+            plugin: "bench",
+            hosts: &hosts,
+            config: &[],
+            services: services.clone(),
+        };
+        block_on(call(source, &sandbox, export, args)).unwrap();
+    };
 
-    time("新建环境", || {
-        let executor = Rc::new(SimpleJobExecutor::new());
-        let context = ContextBuilder::new().job_executor(executor).build().unwrap();
-        drop(context);
+    time("空调用（环境 + 最小模块）", || {
+        run(PROBE, "nothing", &[])
     });
-    time("新建环境 + 解析模块", || {
-        let mut context = Context::default();
-        let module = Module::parse(Source::from_bytes(source), None, &mut context).unwrap();
-        drop(module);
+    time("lists()（解析豆瓣插件）", || {
+        run(douban, "lists", &[])
     });
-    time("lists()（同步，无网络）", || {
-        let sandbox = Sandbox { plugin: "douban", hosts: &hosts, config: &[], services: services.clone() };
-        block_on(call(source, &sandbox, "lists", &[])).unwrap();
-    });
-    let probe = "// ==NTVPlugin==
-// @id p
-// @name p
-// @version 1
-// @api 1
-// @provides catalog
-// ==/NTVPlugin==
-        export async function fetchOnly() { return (await http.get(\"https://m.douban.com/x\")).length; }
-        export async function parseOnly() { return JSON.parse(await http.get(\"https://m.douban.com/x\")).total; }
-        export async function returnBig() { return JSON.parse(await http.get(\"https://m.douban.com/x\")); }";
-    for export in ["fetchOnly", "parseOnly", "returnBig"] {
-        time(export, || {
-            let sandbox = Sandbox { plugin: "p", hosts: &hosts, config: &[], services: services.clone() };
-            block_on(call(probe, &sandbox, export, &[])).unwrap();
-        });
-    }
+    time("只解析 83 KB JSON", || run(PROBE, "parseOnly", &[]));
     time("list()（解析 20 部）", || {
-        let sandbox = Sandbox { plugin: "douban", hosts: &hosts, config: &[], services: services.clone() };
-        let args = [serde_json::json!("movie_top250"), serde_json::json!(1)];
-        block_on(call(source, &sandbox, "list", &args)).unwrap();
+        run(
+            douban,
+            "list",
+            &[serde_json::json!("movie_top250"), serde_json::json!(1)],
+        )
     });
 }

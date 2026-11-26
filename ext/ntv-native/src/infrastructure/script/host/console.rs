@@ -1,55 +1,52 @@
 //! The global `console`: `log` / `info` / `debug`, `warn` and `error` write into the app log (logcat on Android)
 //! with the prefix `ntv.plugin[plugin id]`, to be read while debugging a plugin. Objects among the arguments are written as JSON.
 
-use boa_engine::{
-    Context, JsResult, JsValue, NativeFunction, js_string, object::ObjectInitializer,
-    property::Attribute,
-};
+use rquickjs::{Coerced, Ctx, Function, Object, Value as JsValue, function::Rest};
 
 use super::host;
 
-pub(super) fn install(context: &mut Context) -> JsResult<()> {
-    let console = ObjectInitializer::new(context)
-        .function(NativeFunction::from_fn_ptr(info), js_string!("log"), 0)
-        .function(NativeFunction::from_fn_ptr(info), js_string!("info"), 0)
-        .function(NativeFunction::from_fn_ptr(info), js_string!("debug"), 0)
-        .function(NativeFunction::from_fn_ptr(warn), js_string!("warn"), 0)
-        .function(NativeFunction::from_fn_ptr(error), js_string!("error"), 0)
-        .build();
-    context.register_global_property(js_string!("console"), console, Attribute::all())
+pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
+    let console = Object::new(ctx.clone())?;
+    console.set("log", Function::new(ctx.clone(), info)?)?;
+    console.set("info", Function::new(ctx.clone(), info)?)?;
+    console.set("debug", Function::new(ctx.clone(), info)?)?;
+    console.set("warn", Function::new(ctx.clone(), warn)?)?;
+    console.set("error", Function::new(ctx.clone(), error)?)?;
+    ctx.globals().set("console", console)
 }
 
-fn info(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    write(log::Level::Info, args, context)
+fn info<'js>(ctx: Ctx<'js>, args: Rest<JsValue<'js>>) -> rquickjs::Result<()> {
+    write(log::Level::Info, &ctx, args)
 }
 
-fn warn(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    write(log::Level::Warn, args, context)
+fn warn<'js>(ctx: Ctx<'js>, args: Rest<JsValue<'js>>) -> rquickjs::Result<()> {
+    write(log::Level::Warn, &ctx, args)
 }
 
-fn error(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    write(log::Level::Error, args, context)
+fn error<'js>(ctx: Ctx<'js>, args: Rest<JsValue<'js>>) -> rquickjs::Result<()> {
+    write(log::Level::Error, &ctx, args)
 }
 
-fn write(level: log::Level, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let plugin = host(context)?.plugin;
-    let parts: Vec<String> = args.iter().map(|a| describe(a, context)).collect();
+fn write<'js>(level: log::Level, ctx: &Ctx<'js>, args: Rest<JsValue<'js>>) -> rquickjs::Result<()> {
+    let plugin = host(ctx)?.plugin;
+    let parts: Vec<String> = args.0.into_iter().map(|a| describe(ctx, a)).collect();
     log::log!(level, "ntv.plugin[{plugin}]: {}", parts.join(" "));
-    Ok(JsValue::undefined())
+    Ok(())
 }
 
 /// Strings as they are, objects as JSON and the rest by JS's string conversion.
-fn describe(value: &JsValue, context: &mut Context) -> String {
+fn describe<'js>(ctx: &Ctx<'js>, value: JsValue<'js>) -> String {
     if let Some(s) = value.as_string() {
-        return s.to_std_string_escaped();
+        return s.to_string().unwrap_or_default();
     }
     if value.is_object()
-        && let Ok(Some(json)) = value.to_json(context)
+        && !value.is_function()
+        && let Ok(Some(json)) = ctx.json_stringify(value.clone())
     {
-        return json.to_string();
+        return json.to_string().unwrap_or_default();
     }
     value
-        .to_string(context)
-        .map(|s| s.to_std_string_escaped())
+        .get::<Coerced<String>>()
+        .map(|s| s.0)
         .unwrap_or_default()
 }

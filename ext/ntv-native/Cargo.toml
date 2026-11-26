@@ -12,7 +12,6 @@ nsh-core = "=0.7.1"
 serde_json = "1.0.154"
 roxmltree = "0.21.2"
 form_urlencoded = "1.2.3"
-boa_engine = { version = "0.22.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 url = "2.5.9"
 base64 = "0.23.1"
@@ -22,6 +21,8 @@ sha2 = "0.11.2"
 hmac = "0.13.0"
 hex = "0.4.3"
 log = "0.4.35"
+# The same crate and version as the QuickJS nsh uses to run TSX (changed together with nsh): the app carries only one engine
+rquickjs = { version = "=0.14.2", package = "quickjs-jit", default-features = false, features = ["std", "futures"] }
 
 [dev-dependencies]
 nsh-core = { version = "=0.7.1", features = ["shader"] }

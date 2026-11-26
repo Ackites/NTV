@@ -8,18 +8,21 @@
 //! Only the hosts a plugin declares can be reached (subdomains included, `*` for any host) and only http / https is allowed. Redirects are followed here hop by hop
 //! with the host checked again on every hop (otherwise one open redirect on a declared host could take the request to any host);
 
-use std::{cell::RefCell, future::Future, pin::Pin};
+use std::{future::Future, pin::Pin};
 
 use base64::Engine;
-use boa_engine::{
-    Context, JsArgs, JsResult, JsString, JsValue, NativeFunction, js_string,
-    object::ObjectInitializer, property::Attribute,
+use rquickjs::{
+    Coerced, Ctx, Function, Object, Value as JsValue,
+    function::{Async, Opt},
 };
 use serde_json::{Map, Value, json};
 use url::Url;
 
 use super::{host, js_error};
-use crate::infrastructure::http::{Reply, Request};
+use crate::infrastructure::{
+    http::{Reply, Request},
+    script::{from_js, to_js},
+};
 
 /// The result of one request: the response (without following redirects) or a Chinese failure reason.
 pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Reply, String>>>>;
@@ -33,72 +36,60 @@ pub trait Fetcher {
     fn send(&self, request: Request) -> FetchFuture;
 }
 
-pub(super) fn install(context: &mut Context) -> JsResult<()> {
-    let http = ObjectInitializer::new(context)
-        .function(NativeFunction::from_async_fn(get), js_string!("get"), 2)
-        .function(
-            NativeFunction::from_async_fn(request),
-            js_string!("request"),
-            1,
-        )
-        .build();
-    context.register_global_property(js_string!("http"), http, Attribute::all())
+pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
+    let http = Object::new(ctx.clone())?;
+    http.set("get", Function::new(ctx.clone(), Async(get))?)?;
+    http.set("request", Function::new(ctx.clone(), Async(request))?)?;
+    ctx.globals().set("http", http)
 }
 
 /// `http.get(url, headers?)`.
-async fn get(
-    _this: &JsValue,
-    args: &[JsValue],
-    context: &RefCell<&mut Context>,
-) -> JsResult<JsValue> {
-    let request = {
-        let context = &mut context.borrow_mut();
-        let url = super::string_arg(args, 0, context)?;
-        Request::get(url, headers(args.get_or_undefined(1), context)?)
+async fn get<'js>(
+    ctx: Ctx<'js>,
+    url: Coerced<String>,
+    headers: Opt<JsValue<'js>>,
+) -> rquickjs::Result<String> {
+    let headers = match headers.0 {
+        Some(value) => match from_js(&ctx, value) {
+            Ok(Value::Object(map)) => string_pairs(&map),
+            _ => Vec::new(),
+        },
+        None => Vec::new(),
     };
-    let reply = exchange(context, request, true).await?.0;
+    let reply = exchange(&ctx, Request::get(url.0, headers), true).await?.0;
     if !(200..300).contains(&reply.status) {
-        return Err(js_error(format!("服务器返回 HTTP {}", reply.status)));
+        return Err(js_error(&ctx, format!("服务器返回 HTTP {}", reply.status)));
     }
-    Ok(JsString::from(String::from_utf8_lossy(&reply.body).as_ref()).into())
+    Ok(String::from_utf8_lossy(&reply.body).into_owned())
 }
 
 /// `http.request(options)`.
-async fn request(
-    _this: &JsValue,
-    args: &[JsValue],
-    context: &RefCell<&mut Context>,
-) -> JsResult<JsValue> {
-    let (request, follow, base64) = {
-        let context = &mut context.borrow_mut();
-        let Some(Value::Object(options)) = args.get_or_undefined(0).to_json(context)? else {
-            return Err(js_error(
-                "http.request 的参数应为 { url, method?, headers?, body? }",
-            ));
-        };
-        let text = |key: &str| options.get(key).and_then(Value::as_str).map(str::to_owned);
-        let url = text("url").ok_or_else(|| js_error("http.request 缺少 url"))?;
-        let method = text("method")
-            .unwrap_or_else(|| "GET".to_owned())
-            .to_ascii_uppercase();
-        if method.is_empty() || !method.chars().all(|c| c.is_ascii_alphabetic()) {
-            return Err(js_error(format!("不支持的请求方法：{method}")));
-        }
-        let headers = match options.get("headers") {
-            Some(Value::Object(map)) => string_pairs(map),
-            _ => Vec::new(),
-        };
-        let request = Request {
-            method,
-            url,
-            headers,
-            body: text("body").map(String::into_bytes),
-        };
-        let follow = text("redirect").as_deref() != Some("manual");
-        let base64 = text("responseType").as_deref() == Some("base64");
-        (request, follow, base64)
+async fn request<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<JsValue<'js>> {
+    let usage = "http.request 的参数应为 { url, method?, headers?, body? }";
+    let Ok(Value::Object(options)) = from_js(&ctx, options) else {
+        return Err(js_error(&ctx, usage));
     };
-    let (reply, url) = exchange(context, request, follow).await?;
+    let text = |key: &str| options.get(key).and_then(Value::as_str).map(str::to_owned);
+    let url = text("url").ok_or_else(|| js_error(&ctx, "http.request 缺少 url"))?;
+    let method = text("method")
+        .unwrap_or_else(|| "GET".to_owned())
+        .to_ascii_uppercase();
+    if method.is_empty() || !method.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Err(js_error(&ctx, format!("不支持的请求方法：{method}")));
+    }
+    let headers = match options.get("headers") {
+        Some(Value::Object(map)) => string_pairs(map),
+        _ => Vec::new(),
+    };
+    let request = Request {
+        method,
+        url,
+        headers,
+        body: text("body").map(String::into_bytes),
+    };
+    let follow = text("redirect").as_deref() != Some("manual");
+    let base64 = text("responseType").as_deref() == Some("base64");
+    let (reply, url) = exchange(&ctx, request, follow).await?;
     let body = if base64 {
         base64::engine::general_purpose::STANDARD.encode(&reply.body)
     } else {
@@ -125,19 +116,19 @@ async fn request(
         "setCookie": cookies,
         "body": body,
     });
-    JsValue::from_json(&result, &mut context.borrow_mut())
+    to_js(&ctx, &result)
 }
 
 /// Sends a request: checks the host and follows redirects hop by hop as needed, returning the last hop's response and its URL.
 async fn exchange(
-    context: &RefCell<&mut Context>,
+    ctx: &Ctx<'_>,
     mut request: Request,
     follow: bool,
-) -> JsResult<(Reply, String)> {
-    let host = host(&context.borrow())?;
+) -> rquickjs::Result<(Reply, String)> {
+    let host = host(ctx)?;
     let check = |url: &str| {
         allowed_url(url, &host.allowed_hosts)
-            .ok_or_else(|| js_error(format!("不允许访问 {url}：不在插件声明的域名内")))
+            .ok_or_else(|| js_error(ctx, format!("不允许访问 {url}：不在插件声明的域名内")))
     };
     request.url = check(&request.url)?;
     for _ in 0..=MAX_REDIRECTS {
@@ -146,7 +137,7 @@ async fn exchange(
             .fetcher
             .send(request.clone())
             .await
-            .map_err(js_error)?;
+            .map_err(|e| js_error(ctx, e))?;
         let location = reply
             .header("location")
             .filter(|_| follow && is_redirect(reply.status));
@@ -155,7 +146,7 @@ async fn exchange(
         };
         let next = Url::parse(&request.url)
             .and_then(|base| base.join(location))
-            .map_err(|_| js_error(format!("服务器返回的重定向地址无效：{location}")))?;
+            .map_err(|_| js_error(ctx, format!("服务器返回的重定向地址无效：{location}")))?;
         let see_other =
             reply.status == 303 || (matches!(reply.status, 301 | 302) && request.method == "POST");
         if see_other && request.method != "HEAD" {
@@ -164,18 +155,11 @@ async fn exchange(
         }
         request.url = check(next.as_str())?;
     }
-    Err(js_error(format!("重定向次数过多：{}", request.url)))
+    Err(js_error(ctx, format!("重定向次数过多：{}", request.url)))
 }
 
 fn is_redirect(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
-}
-
-fn headers(value: &JsValue, context: &mut Context) -> JsResult<Vec<(String, String)>> {
-    Ok(match value.to_json(context)? {
-        Some(Value::Object(map)) => string_pairs(&map),
-        _ => Vec::new(),
-    })
 }
 
 fn string_pairs(map: &Map<String, Value>) -> Vec<(String, String)> {

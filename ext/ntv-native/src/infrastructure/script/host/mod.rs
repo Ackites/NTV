@@ -10,16 +10,12 @@
 
 pub mod console;
 pub mod http;
-mod json;
 pub mod storage;
 pub mod util;
 
 use std::rc::Rc;
 
-use boa_engine::{
-    Context, JsNativeError, JsResult, JsString, js_string, object::ObjectInitializer,
-    property::Attribute,
-};
+use rquickjs::{Ctx, Exception, JsLifetime, Object};
 
 pub use http::{FetchFuture, Fetcher, allowed_url};
 pub use storage::PluginStorage;
@@ -47,6 +43,7 @@ pub struct Sandbox<'a> {
     pub services: Services,
 }
 
+/// The data kept in the runtime for the host functions to use.
 #[derive(Clone)]
 pub(super) struct Host {
     pub plugin: Rc<str>,
@@ -54,52 +51,54 @@ pub(super) struct Host {
     pub services: Services,
 }
 
-pub(super) fn install(context: &mut Context, sandbox: &Sandbox<'_>) -> JsResult<()> {
-    let mut config = ObjectInitializer::new(context);
-    for (name, value) in sandbox.config {
-        config.property(
-            JsString::from(name.as_str()),
-            JsString::from(value.as_str()),
-            Attribute::READONLY | Attribute::ENUMERABLE,
-        );
-    }
-    let config = config.build();
-    config.set_integrity_level(boa_engine::object::IntegrityLevel::Frozen, context)?;
-    context.register_global_property(js_string!("config"), config, Attribute::READONLY)?;
+// SAFETY: Host holds no JS values, so it is unrelated to the 'js lifetime.
+unsafe impl<'js> JsLifetime<'js> for Host {
+    type Changed<'to> = Host;
+}
 
-    context.insert_data(Host {
-        plugin: sandbox.plugin.into(),
-        allowed_hosts: sandbox.hosts.into(),
-        services: sandbox.services.clone(),
-    });
-    json::install(context)?;
-    http::install(context)?;
-    util::install(context)?;
-    storage::install(context)?;
-    console::install(context)
+impl Host {
+    pub(super) fn new(sandbox: &Sandbox<'_>) -> Self {
+        Self {
+            plugin: sandbox.plugin.into(),
+            allowed_hosts: sandbox.hosts.into(),
+            services: sandbox.services.clone(),
+        }
+    }
+}
+
+/// Installs every global object on `ctx`.
+pub(super) fn install<'js>(
+    ctx: &Ctx<'js>,
+    host: Host,
+    config: &[(String, String)],
+) -> rquickjs::Result<()> {
+    if ctx.store_userdata(host).is_err() {
+        return Err(Exception::throw_internal(ctx, "宿主数据已安装"));
+    }
+    let values = Object::new(ctx.clone())?;
+    for (name, value) in config {
+        values.set(name.as_str(), value.as_str())?;
+    }
+    ctx.globals().set("config", values)?;
+    // Config items are read-only: the object is frozen and the global name cannot be reassigned either (a module is in strict mode, so that throws a TypeError)
+    ctx.eval::<(), _>(
+        "Object.freeze(globalThis.config); Object.defineProperty(globalThis, 'config', { writable: false, configurable: false });",
+    )?;
+    http::install(ctx)?;
+    util::install(ctx)?;
+    storage::install(ctx)?;
+    console::install(ctx)
 }
 
 /// Takes out the host data.
-pub(super) fn host(context: &Context) -> JsResult<Host> {
-    context
-        .get_data::<Host>()
-        .cloned()
-        .ok_or_else(|| JsNativeError::error().with_message("宿主未初始化").into())
-}
-
-pub(super) fn string_arg(
-    args: &[boa_engine::JsValue],
-    index: usize,
-    context: &mut Context,
-) -> JsResult<String> {
-    match args.get(index) {
-        Some(value) if !value.is_undefined() => {
-            Ok(value.to_string(context)?.to_std_string_escaped())
-        }
-        _ => Ok(String::new()),
+pub(super) fn host(ctx: &Ctx<'_>) -> rquickjs::Result<Host> {
+    match ctx.userdata::<Host>() {
+        Some(host) => Ok(host.clone()),
+        None => Err(Exception::throw_internal(ctx, "宿主未初始化")),
     }
 }
 
-pub(super) fn js_error(message: impl Into<String>) -> boa_engine::JsError {
-    JsNativeError::error().with_message(message.into()).into()
+/// A JS `Error` carrying a Chinese message.
+pub(super) fn js_error(ctx: &Ctx<'_>, message: impl AsRef<str>) -> rquickjs::Error {
+    Exception::throw_message(ctx, message.as_ref())
 }

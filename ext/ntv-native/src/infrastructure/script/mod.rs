@@ -1,5 +1,11 @@
+//! The plugin script runtime: it runs a plugin (an ES module) in a QuickJS sandbox and calls the functions it exports.
 //!
+//! - The engine is the QuickJS nsh itself uses to run TSX (`quickjs-jit`, pinned to the same version as nsh), so the app carries only one copy of the engine code;
+//! - Stateless: every call creates a new runtime and environment, so plugins and calls never affect each other; the source is passed in by the caller.
+//!   Data that has to survive across calls (a login state, a cache) goes into the host's `storage`;
+//!   so an infinite loop is interrupted; time spent waiting on the network is not counted;
 //! - The host capabilities (`http`, `util`, `storage`, `console`, `config`) are in [`host`]; network access is limited to the hosts the plugin declares.
+//!   Arguments and return values are JSON, converted between JS and Rust as JSON (QuickJS's `JSON.parse` is a native implementation and fast).
 
 #[cfg(test)]
 mod bench;
@@ -10,14 +16,17 @@ mod net;
 #[cfg(test)]
 mod tests;
 
-use std::{cell::RefCell, fmt, rc::Rc};
+use std::{
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
-use boa_engine::{
-    Context, JsString, JsValue, Module, Source,
-    builtins::promise::PromiseState,
-    context::ContextBuilder,
-    job::{JobExecutor, SimpleJobExecutor},
-    object::builtins::JsPromise,
+use rquickjs::{
+    AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Function, Module,
+    Value as JsValue, function::Rest, promise::MaybePromise,
 };
 use serde_json::Value;
 
@@ -41,8 +50,13 @@ pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
     }
 }
 
-const LOOP_ITERATION_LIMIT: u64 = 1_000_000;
-const RECURSION_LIMIT: usize = 400;
+/// The memory limit of one call: plenty for parsing a few hundred KB of API data and enough to stop runaway allocation.
+const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
+/// The stack limit: it stops overly deep recursion.
+const STACK_LIMIT: usize = 1024 * 1024;
+/// The cap on how many times QuickJS checks for an interrupt in one call: about ten thousand instructions run between checks,
+/// so about 400 million in total, far beyond parsing a page of data normally; an infinite loop is interrupted after a second or two.
+const MAX_INTERRUPTS: u64 = 40_000;
 
 /// Why plugin execution failed (in Chinese, shown by the UI directly).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,21 +76,6 @@ impl fmt::Display for ScriptError {
     }
 }
 
-fn fail(what: &str, detail: impl fmt::Display) -> ScriptError {
-    let detail = detail.to_string();
-    log::warn!("ntv.plugin: {what}：{detail}");
-    ScriptError::Failed(format!("{what}：{}", user_message(&detail)))
-}
-
-fn user_message(detail: &str) -> &str {
-    let first = detail.lines().next().unwrap_or_default().trim();
-    let first = first.strip_prefix("Error: ").unwrap_or(first);
-    match first.rfind(" (") {
-        Some(i) if first.ends_with(')') && first[i..].contains(" at ") => &first[..i],
-        _ => first,
-    }
-}
-
 /// Runs the plugin `source` in the sandbox `sandbox` and calls the exported function `export` with `args` (the items of a JSON array passed in order).
 pub async fn call(
     source: &str,
@@ -84,69 +83,130 @@ pub async fn call(
     export: &str,
     args: &[Value],
 ) -> Result<Value, ScriptError> {
-    let executor = Rc::new(SimpleJobExecutor::new());
-    let mut context = ContextBuilder::new()
-        .job_executor(executor.clone())
-        .build()
-        .map_err(|e| fail("创建脚本环境失败", e))?;
-    context
-        .runtime_limits_mut()
-        .set_loop_iteration_limit(LOOP_ITERATION_LIMIT);
-    context
-        .runtime_limits_mut()
-        .set_recursion_limit(RECURSION_LIMIT);
-    host::install(&mut context, sandbox).map_err(|e| fail("创建脚本环境失败", e))?;
-
-    let module = Module::parse(Source::from_bytes(source), None, &mut context)
-        .map_err(|e| fail("插件脚本有语法错误", e))?;
-    let loaded = module.load_link_evaluate(&mut context);
-    settle(&executor, &mut context, loaded, "插件加载失败").await?;
-
-    let namespace = module.namespace(&mut context);
-    let function = namespace
-        .get(JsString::from(export), &mut context)
-        .ok()
-        .and_then(|v| v.as_callable())
-        .ok_or_else(|| ScriptError::MissingExport(export.to_owned()))?;
-    let mut js_args = Vec::with_capacity(args.len());
-    for arg in args {
-        js_args.push(JsValue::from_json(arg, &mut context).map_err(|e| fail("参数无效", e))?);
-    }
-    let what = format!("插件的 {export} 出错");
-    let mut result = function
-        .call(&JsValue::undefined(), &js_args, &mut context)
-        .map_err(|e| fail(&what, e))?;
-    if let Some(promise) = result
-        .as_object()
-        .and_then(|o| JsPromise::from_object(o).ok())
-    {
-        result = settle(&executor, &mut context, promise, &what).await?;
-    }
-    result
-        .to_json(&mut context)
-        .map(|v| v.unwrap_or(Value::Null))
-        .map_err(|e| fail("插件返回的数据不是 JSON", e))
+    let setup = |e: rquickjs::Error| failed("创建脚本环境失败", e);
+    let runtime = AsyncRuntime::new().map_err(setup)?;
+    runtime.set_memory_limit(MEMORY_LIMIT).await;
+    runtime.set_max_stack_size(STACK_LIMIT).await;
+    let interrupts = Arc::new(AtomicU64::new(0));
+    let counter = interrupts.clone();
+    runtime
+        .set_interrupt_handler(Some(Box::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed) >= MAX_INTERRUPTS
+        })))
+        .await;
+    let context = AsyncContext::full(&runtime).await.map_err(setup)?;
+    let host = host::Host::new(sandbox);
+    let config = sandbox.config.to_vec();
+    let (source, export, args) = (source.to_owned(), export.to_owned(), args.to_vec());
+    let exhausted = || interrupts.load(Ordering::Relaxed) >= MAX_INTERRUPTS;
+    let result = context
+        .async_with(async |ctx| run(ctx, host, &config, &source, &export, &args).await)
+        .await;
+    result.map_err(|e| match e {
+        ScriptError::Failed(_) if exhausted() => ScriptError::Failed(format!(
+            "插件的 {export} 出错：执行太久（可能是死循环），已中断"
+        )),
+        e => e,
+    })
 }
 
-async fn settle(
-    executor: &Rc<SimpleJobExecutor>,
-    context: &mut Context,
-    promise: JsPromise,
-    what: &str,
-) -> Result<JsValue, ScriptError> {
-    {
-        let cell = RefCell::new(&mut *context);
-        executor
-            .clone()
-            .run_jobs_async(&cell)
-            .await
-            .map_err(|e| fail(what, e))?;
+async fn run<'js>(
+    ctx: Ctx<'js>,
+    host: host::Host,
+    config: &[(String, String)],
+    source: &str,
+    export: &str,
+    args: &[Value],
+) -> Result<Value, ScriptError> {
+    host::install(&ctx, host, config).map_err(|e| failed("创建脚本环境失败", e))?;
+
+    let declared = Module::declare(ctx.clone(), "plugin", source)
+        .catch(&ctx)
+        .map_err(|e| caught("插件脚本有语法错误", e))?;
+    let (module, loaded) = declared
+        .eval()
+        .catch(&ctx)
+        .map_err(|e| caught("插件加载失败", e))?;
+    loaded
+        .into_future::<()>()
+        .await
+        .catch(&ctx)
+        .map_err(|e| caught("插件加载失败", e))?;
+
+    let function: Function = module
+        .get::<_, JsValue>(export)
+        .ok()
+        .and_then(|v| v.into_function())
+        .ok_or_else(|| ScriptError::MissingExport(export.to_owned()))?;
+    let what = format!("插件的 {export} 出错");
+    let mut js_args = Vec::with_capacity(args.len());
+    for arg in args {
+        js_args.push(to_js(&ctx, arg).map_err(|e| failed("参数无效", e))?);
     }
-    match promise.state() {
-        PromiseState::Fulfilled(value) => Ok(value),
-        PromiseState::Rejected(reason) => Err(fail(what, reason.display())),
-        PromiseState::Pending => Err(ScriptError::Failed(format!(
-            "{what}：没有完成（等待的操作没有结果）"
-        ))),
+    let returned: MaybePromise = function
+        .call((Rest(js_args),))
+        .catch(&ctx)
+        .map_err(|e| caught(&what, e))?;
+    // An async function returns a Promise: wait for it (driving the host's network requests here while waiting)
+    let value: JsValue = returned
+        .into_future()
+        .await
+        .catch(&ctx)
+        .map_err(|e| caught(&what, e))?;
+    from_js(&ctx, value).map_err(|e| failed("插件返回的数据不是 JSON", e))
+}
+
+/// JSON → a JS value.
+pub(crate) fn to_js<'js>(ctx: &Ctx<'js>, value: &Value) -> rquickjs::Result<JsValue<'js>> {
+    ctx.json_parse(value.to_string())
+}
+
+/// A JS value → JSON; `undefined`, functions and anything else JSON cannot express become `null`.
+pub(crate) fn from_js<'js>(ctx: &Ctx<'js>, value: JsValue<'js>) -> Result<Value, String> {
+    if value.is_undefined() {
+        return Ok(Value::Null);
     }
+    match ctx.json_stringify(value).map_err(|e| e.to_string())? {
+        None => Ok(Value::Null),
+        Some(text) => {
+            let text = text.to_string().map_err(|e| e.to_string())?;
+            serde_json::from_str(&text).map_err(|e| e.to_string())
+        }
+    }
+}
+
+fn failed(what: &str, detail: impl fmt::Display) -> ScriptError {
+    log::warn!("ntv.plugin: {what}：{detail}");
+    ScriptError::Failed(format!("{what}：{detail}"))
+}
+
+/// An exception a script threw: the full information (including the script's call stack) goes to the log and only the message is kept for the user.
+fn caught(what: &str, error: CaughtError<'_>) -> ScriptError {
+    let message = match &error {
+        CaughtError::Exception(exception) => {
+            let message = exception.message().unwrap_or_default();
+            log::warn!(
+                "ntv.plugin: {what}：{message}\n{}",
+                exception.stack().unwrap_or_default()
+            );
+            // An Error carrying only a message writes the message itself; a SyntaxError, TypeError and the like keep their type to make diagnosing easier
+            match exception.get::<_, String>("name").ok().as_deref() {
+                Some("Error") | None => message,
+                Some(name) => format!("{name}: {message}"),
+            }
+        }
+        CaughtError::Value(value) => {
+            let text = value
+                .as_string()
+                .and_then(|s| s.to_string().ok())
+                .unwrap_or_else(|| format!("{value:?}"));
+            log::warn!("ntv.plugin: {what}：{text}");
+            text
+        }
+        CaughtError::Error(e) => {
+            log::warn!("ntv.plugin: {what}：{e}");
+            e.to_string()
+        }
+    };
+    ScriptError::Failed(format!("{what}：{message}"))
 }

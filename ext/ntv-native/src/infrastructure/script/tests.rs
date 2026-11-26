@@ -228,24 +228,3 @@ fn 配置项只读() {
     let (result, _) = run("settings", &[]);
     assert_eq!(result.unwrap(), json!(["abc", false, null, ["TOKEN"]]));
 }
-
-#[test]
-fn 错误原因只留消息() {
-    use super::user_message;
-    assert_eq!(
-        user_message(
-            "Error: 颜色表丢了 (unknown at :8:33)
-    at theme (unknown at :8:33)"
-        ),
-        "颜色表丢了"
-    );
-    assert_eq!(
-        user_message("TypeError: x is not a function"),
-        "TypeError: x is not a function"
-    );
-    assert_eq!(user_message("Error: 括号（中文）"), "括号（中文）");
-    assert_eq!(
-        user_message("Error: 地址 (备用) 不可用"),
-        "地址 (备用) 不可用"
-    );
-}

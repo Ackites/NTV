@@ -174,8 +174,17 @@ fn 二进制正文为_base64_非2xx不抛错() {
 fn 原生_json_parse_与标准一致() {
     assert_eq!(
         ok("json").0,
-        json!([[1, 2.5, -300, true, null], "中文
-", true, 0, true, 2, 3, true])
+        json!([
+            [1, 2.5, -300, true, null],
+            "中文
+",
+            true,
+            0,
+            true,
+            2,
+            3,
+            true
+        ])
     );
 }
 

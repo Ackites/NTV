@@ -7,12 +7,9 @@
 
 use std::{cell::RefCell, collections::BTreeMap, collections::HashMap, path::PathBuf};
 
-use boa_engine::{
-    Context, JsResult, JsString, JsValue, NativeFunction, js_string, object::ObjectInitializer,
-    property::Attribute,
-};
+use rquickjs::{Coerced, Ctx, Exception, Function, Object, Value as JsValue};
 
-use super::{host, js_error, string_arg};
+use super::{host, js_error};
 
 /// Each plugin's storage limit (the bytes of keys and values together).
 pub const MAX_BYTES: usize = 256 * 1024;
@@ -102,65 +99,56 @@ impl PluginStorage for FileStorage {
     }
 }
 
-pub(super) fn install(context: &mut Context) -> JsResult<()> {
-    let storage = ObjectInitializer::new(context)
-        .function(NativeFunction::from_fn_ptr(get), js_string!("get"), 1)
-        .function(NativeFunction::from_fn_ptr(set), js_string!("set"), 2)
-        .function(NativeFunction::from_fn_ptr(remove), js_string!("remove"), 1)
-        .function(NativeFunction::from_fn_ptr(keys), js_string!("keys"), 0)
-        .build();
-    context.register_global_property(js_string!("storage"), storage, Attribute::all())
+pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
+    let storage = Object::new(ctx.clone())?;
+    storage.set("get", Function::new(ctx.clone(), get)?)?;
+    storage.set("set", Function::new(ctx.clone(), set)?)?;
+    storage.set("remove", Function::new(ctx.clone(), remove)?)?;
+    storage.set("keys", Function::new(ctx.clone(), keys)?)?;
+    ctx.globals().set("storage", storage)
 }
 
-fn get(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let key = string_arg(args, 0, context)?;
-    let host = host(context)?;
-    Ok(match host.services.storage.load(&host.plugin).get(&key) {
-        Some(value) => JsString::from(value.as_str()).into(),
-        None => JsValue::null(),
-    })
+fn get(ctx: Ctx<'_>, key: Coerced<String>) -> rquickjs::Result<Option<String>> {
+    let host = host(&ctx)?;
+    Ok(host.services.storage.load(&host.plugin).remove(&key.0))
 }
 
-fn set(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let key = string_arg(args, 0, context)?;
-    let Some(value) = args.get(1).and_then(JsValue::as_string) else {
-        return Err(js_error(
+fn set<'js>(ctx: Ctx<'js>, key: Coerced<String>, value: JsValue<'js>) -> rquickjs::Result<()> {
+    let Some(value) = value.as_string().map(|s| s.to_string()).transpose()? else {
+        return Err(Exception::throw_type(
+            &ctx,
             "storage.set 的值应为字符串（对象请先 JSON.stringify）",
         ));
     };
-    let value = value.to_std_string_escaped();
-    let host = host(context)?;
+    let host = host(&ctx)?;
     let mut entries = host.services.storage.load(&host.plugin);
-    entries.insert(key, value);
+    entries.insert(key.0, value);
     let size: usize = entries.iter().map(|(k, v)| k.len() + v.len()).sum();
     if size > MAX_BYTES {
-        return Err(js_error(format!(
-            "插件存储已满（上限 {} KB）",
-            MAX_BYTES / 1024
-        )));
+        return Err(js_error(
+            &ctx,
+            format!("插件存储已满（上限 {} KB）", MAX_BYTES / 1024),
+        ));
     }
     host.services.storage.save(&host.plugin, &entries);
-    Ok(JsValue::undefined())
+    Ok(())
 }
 
-fn remove(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let key = string_arg(args, 0, context)?;
-    let host = host(context)?;
+fn remove(ctx: Ctx<'_>, key: Coerced<String>) -> rquickjs::Result<()> {
+    let host = host(&ctx)?;
     let mut entries = host.services.storage.load(&host.plugin);
-    if entries.remove(&key).is_some() {
+    if entries.remove(&key.0).is_some() {
         host.services.storage.save(&host.plugin, &entries);
     }
-    Ok(JsValue::undefined())
+    Ok(())
 }
 
-fn keys(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let host = host(context)?;
-    let keys: Vec<serde_json::Value> = host
+fn keys(ctx: Ctx<'_>) -> rquickjs::Result<Vec<String>> {
+    let host = host(&ctx)?;
+    Ok(host
         .services
         .storage
         .load(&host.plugin)
         .into_keys()
-        .map(serde_json::Value::String)
-        .collect();
-    JsValue::from_json(&serde_json::Value::Array(keys), context)
+        .collect())
 }

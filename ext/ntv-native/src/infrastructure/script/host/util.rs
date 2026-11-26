@@ -2,68 +2,49 @@
 //!
 //! | Function | Description |
 //! |---|---|
+//! | `base64Encode(text)` / `base64Decode(text)` | UTF-8 text to Base64 and back (decoding tolerates the URL-safe alphabet and missing padding; a result that is not UTF-8 becomes replacement characters) |
+//! | `parseXml(text)` | XML → an element tree of `{ tag, attrs, text, children }` (`text` is the direct text, CDATA included; `tag` has no namespace prefix) |
 //! | `resolveUrl(base, ref)` | Joins a relative URL by the WHATWG URL standard |
 //! | `sleep(ms)` | Waits (a Promise) for at most 10 seconds: for polling a transcoding state and the like |
+//!
+//! Arguments are converted to strings by JS's rules (numbers work too).
 
-use std::{cell::RefCell, time::Duration};
+use std::time::Duration;
 
 use base64::Engine;
-use boa_engine::{
-    Context, JsResult, JsString, JsValue, NativeFunction, js_string, object::ObjectInitializer,
-    property::Attribute,
-};
 use hmac::{Hmac, KeyInit, Mac};
+use rquickjs::{
+    Coerced, Ctx, Function, Object, Value as JsValue,
+    function::{Async, Opt},
+};
 use serde_json::{Map, Value, json};
 use sha2::Digest;
 
-use super::{js_error, string_arg};
+use super::js_error;
+use crate::infrastructure::script::to_js;
 
 /// The `sleep` limit.
 const MAX_SLEEP: Duration = Duration::from_secs(10);
 
-pub(super) fn install(context: &mut Context) -> JsResult<()> {
-    let util = ObjectInitializer::new(context)
-        .function(
-            NativeFunction::from_fn_ptr(base64_encode),
-            js_string!("base64Encode"),
-            1,
-        )
-        .function(
-            NativeFunction::from_fn_ptr(base64_decode),
-            js_string!("base64Decode"),
-            1,
-        )
-        .function(NativeFunction::from_fn_ptr(hash), js_string!("hash"), 2)
-        .function(NativeFunction::from_fn_ptr(hmac), js_string!("hmac"), 3)
-        .function(
-            NativeFunction::from_fn_ptr(parse_xml),
-            js_string!("parseXml"),
-            1,
-        )
-        .function(
-            NativeFunction::from_fn_ptr(resolve_url),
-            js_string!("resolveUrl"),
-            2,
-        )
-        .function(NativeFunction::from_async_fn(sleep), js_string!("sleep"), 1)
-        .build();
-    context.register_global_property(js_string!("util"), util, Attribute::all())
+pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
+    let util = Object::new(ctx.clone())?;
+    util.set("base64Encode", Function::new(ctx.clone(), base64_encode)?)?;
+    util.set("base64Decode", Function::new(ctx.clone(), base64_decode)?)?;
+    util.set("hash", Function::new(ctx.clone(), hash)?)?;
+    util.set("hmac", Function::new(ctx.clone(), hmac)?)?;
+    util.set("parseXml", Function::new(ctx.clone(), parse_xml)?)?;
+    util.set("resolveUrl", Function::new(ctx.clone(), resolve_url)?)?;
+    util.set("sleep", Function::new(ctx.clone(), Async(sleep))?)?;
+    ctx.globals().set("util", util)
 }
 
-fn text(value: impl AsRef<str>) -> JsValue {
-    JsString::from(value.as_ref()).into()
+fn base64_encode(text: Coerced<String>) -> String {
+    base64::engine::general_purpose::STANDARD.encode(text.0)
 }
 
-fn base64_encode(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let input = string_arg(args, 0, context)?;
-    Ok(text(
-        base64::engine::general_purpose::STANDARD.encode(input),
-    ))
-}
-
-fn base64_decode(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let input = string_arg(args, 0, context)?;
-    let cleaned: String = input
+fn base64_decode(ctx: Ctx<'_>, text: Coerced<String>) -> rquickjs::Result<String> {
+    let cleaned: String = text
+        .0
         .trim()
         .chars()
         .map(|c| match c {
@@ -75,37 +56,69 @@ fn base64_decode(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResu
         .collect();
     let bytes = base64::engine::general_purpose::STANDARD_NO_PAD
         .decode(cleaned)
-        .map_err(|e| js_error(format!("不是有效的 Base64：{e}")))?;
-    Ok(text(String::from_utf8_lossy(&bytes)))
+        .map_err(|e| js_error(&ctx, format!("不是有效的 Base64：{e}")))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn hash(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let algorithm = string_arg(args, 0, context)?;
-    let input = string_arg(args, 1, context)?;
-    digest(&algorithm, input.as_bytes()).map(text)
+fn hash(
+    ctx: Ctx<'_>,
+    algorithm: Coerced<String>,
+    text: Coerced<String>,
+) -> rquickjs::Result<String> {
+    digest(&algorithm.0, text.0.as_bytes()).map_err(|e| js_error(&ctx, e))
 }
 
-pub(crate) fn digest(algorithm: &str, input: &[u8]) -> JsResult<String> {
+fn hmac(
+    ctx: Ctx<'_>,
+    algorithm: Coerced<String>,
+    key: Coerced<String>,
+    text: Coerced<String>,
+) -> rquickjs::Result<String> {
+    sign(&algorithm.0, key.0.as_bytes(), text.0.as_bytes()).map_err(|e| js_error(&ctx, e))
+}
+
+fn resolve_url(
+    ctx: Ctx<'_>,
+    base: Coerced<String>,
+    reference: Coerced<String>,
+) -> rquickjs::Result<String> {
+    url::Url::parse(base.0.trim())
+        .and_then(|b| b.join(reference.0.trim()))
+        .map(|joined| joined.to_string())
+        .map_err(|e| {
+            js_error(
+                &ctx,
+                format!("无法拼接地址 {} + {}：{e}", base.0, reference.0),
+            )
+        })
+}
+
+fn parse_xml<'js>(ctx: Ctx<'js>, text: Coerced<String>) -> rquickjs::Result<JsValue<'js>> {
+    let tree = xml_tree(&text.0).map_err(|e| js_error(&ctx, e))?;
+    to_js(&ctx, &tree)
+}
+
+async fn sleep(ms: Opt<f64>) -> rquickjs::Result<()> {
+    let ms = ms.0.unwrap_or(0.0);
+    let duration = Duration::from_millis(ms.clamp(0.0, MAX_SLEEP.as_millis() as f64) as u64);
+    nsh_core::prelude::timer(duration).await;
+    Ok(())
+}
+
+pub(crate) fn digest(algorithm: &str, input: &[u8]) -> Result<String, String> {
     Ok(match algorithm {
         "md5" => hex::encode(md5::Md5::digest(input)),
         "sha1" => hex::encode(sha1::Sha1::digest(input)),
         "sha256" => hex::encode(sha2::Sha256::digest(input)),
         other => {
-            return Err(js_error(format!(
+            return Err(format!(
                 "不支持的摘要算法：{other}（可用 md5、sha1、sha256）"
-            )));
+            ));
         }
     })
 }
 
-fn hmac(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let algorithm = string_arg(args, 0, context)?;
-    let key = string_arg(args, 1, context)?;
-    let input = string_arg(args, 2, context)?;
-    sign(&algorithm, key.as_bytes(), input.as_bytes()).map(text)
-}
-
-pub(crate) fn sign(algorithm: &str, key: &[u8], input: &[u8]) -> JsResult<String> {
+pub(crate) fn sign(algorithm: &str, key: &[u8], input: &[u8]) -> Result<String, String> {
     fn mac<M: Mac + KeyInit>(key: &[u8], input: &[u8]) -> String {
         let mut mac = <M as KeyInit>::new_from_slice(key).expect("HMAC 接受任意长度的密钥");
         mac.update(input);
@@ -116,26 +129,11 @@ pub(crate) fn sign(algorithm: &str, key: &[u8], input: &[u8]) -> JsResult<String
         "sha1" => mac::<Hmac<sha1::Sha1>>(key, input),
         "sha256" => mac::<Hmac<sha2::Sha256>>(key, input),
         other => {
-            return Err(js_error(format!(
+            return Err(format!(
                 "不支持的 HMAC 算法：{other}（可用 md5、sha1、sha256）"
-            )));
+            ));
         }
     })
-}
-
-fn resolve_url(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let base = string_arg(args, 0, context)?;
-    let reference = string_arg(args, 1, context)?;
-    let joined = url::Url::parse(base.trim())
-        .and_then(|b| b.join(reference.trim()))
-        .map_err(|e| js_error(format!("无法拼接地址 {base} + {reference}：{e}")))?;
-    Ok(text(joined.as_str()))
-}
-
-fn parse_xml(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    let input = string_arg(args, 0, context)?;
-    let tree = xml_tree(&input).map_err(js_error)?;
-    JsValue::from_json(&tree, context)
 }
 
 pub(crate) fn xml_tree(input: &str) -> Result<Value, String> {
@@ -170,21 +168,6 @@ fn element(node: roxmltree::Node<'_, '_>) -> Value {
         "text": text.trim(),
         "children": children,
     })
-}
-
-async fn sleep(
-    _: &JsValue,
-    args: &[JsValue],
-    context: &RefCell<&mut Context>,
-) -> JsResult<JsValue> {
-    let ms = args
-        .first()
-        .map(|v| v.to_number(&mut context.borrow_mut()))
-        .transpose()?
-        .unwrap_or(0.0);
-    let duration = Duration::from_millis(ms.clamp(0.0, MAX_SLEEP.as_millis() as f64) as u64);
-    nsh_core::prelude::timer(duration).await;
-    Ok(JsValue::undefined())
 }
 
 #[cfg(test)]
