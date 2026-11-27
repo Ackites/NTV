@@ -1,8 +1,12 @@
+// Playback sources: the added instances in the order used for automatic matching, with a switch at the right enabling or disabling each (a disabled one keeping its settings and taking no part);
+// a long press on a row changes the order (to the front, up, down), a tap opens the editing (name, switches and options, deletion) and adding is at the top right.
+// An instance whose plugin is gone or whose required plugin settings are incomplete reads "不可用" and is skipped when looking for a source.
 import { Scroll, View } from "nsh";
+import { MOVE_LABELS, type Move, movesAt } from "../lib/order";
 import { nav } from "../nav";
-import { activate, allInstances, type Instance } from "../store/instances";
+import { activate, allInstances, type Instance, moveInstance, setInstanceEnabled } from "../store/instances";
 import { pluginById } from "../store/plugins";
-import { Badge, Button, Empty, IconButton, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
+import { Badge, Button, Empty, HoldMenu, IconButton, IconTile, ListItem, ListSection, Page, Separator, Toggle } from "../ui";
 
 export function Sources() {
   const add = () => nav.push({ name: "source-add" });
@@ -20,20 +24,19 @@ export function Sources() {
         >
           <Scroll class="flex-1" scrollbar={false}>
             <View class="p-4 pb-[env(safe-area-inset-bottom)]">
-              <ListSection title="已添加">
+              <ListSection title={`已添加 ${allInstances().length} 个`}>
                 <Each of={allInstances()} key={(i) => i.id}>
                   {(instance, index) => (
                     <View>
                       <If when={index() > 0}>
                         <Separator inset />
                       </If>
-                      <ListItem
-                        title={instance().name}
-                        subtitle={describe(instance())}
-                        leading={<IconTile icon="server" color={activate(instance()) ? "green" : "gray"} />}
-                        trailing={<If when={!activate(instance())}><Badge label="不可用" variant="warning" /></If>}
-                        onPress={() => nav.push({ name: "source-edit", id: instance().id })}
-                      />
+                      <HoldMenu
+                        actions={movesAt(index(), allInstances().length).map((m) => ({ id: m, label: MOVE_LABELS[m] }))}
+                        onSelect={(move) => moveInstance(instance().id, move as Move)}
+                      >
+                        <InstanceRow instance={instance()} />
+                      </HoldMenu>
                     </View>
                   )}
                 </Each>
@@ -43,6 +46,31 @@ export function Sources() {
         </If>
       </View>
     </Page>
+  );
+}
+
+function InstanceRow(props: { instance: Instance }) {
+  const usable = () => activate(props.instance) !== null;
+  return (
+    <ListItem
+      title={props.instance.name}
+      subtitle={describe(props.instance)}
+      leading={<IconTile icon="server" color={usable() && props.instance.enabled ? "green" : "gray"} />}
+      trailing={
+        <View class="flex-row items-center gap-3">
+          <If when={!usable()}>
+            <Badge label="不可用" variant="warning" />
+          </If>
+          <Toggle
+            checked={props.instance.enabled}
+            onChange={(on) => setInstanceEnabled(props.instance.id, on)}
+            label={`启用${props.instance.name}`}
+          />
+        </View>
+      }
+      onPress={() => nav.push({ name: "source-edit", id: props.instance.id })}
+      chevron={false}
+    />
   );
 }
 

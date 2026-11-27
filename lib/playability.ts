@@ -1,11 +1,14 @@
 import { type Episode, type PlayLine, Plugins, Resolvers } from "ntv-native";
-import { type Plugin, pluginsProviding } from "../store/plugins";
-import { isConfigured, refOf } from "../store/settings";
+import type { Plugin } from "../store/plugins";
+import { activeResolvers } from "../store/resolvers";
+import { refOf } from "../store/settings";
 
+/** The match results remembered per host: @match only looks at the host and a show of a thousand episodes usually shares one, so Rust is not asked for every episode. Changing the resolver plugins (or their order or enablement) drops it. */
 let memo = { key: "", byHost: new Map<string, Plugin | null>() };
 
+/** The plugin that can resolve `url` (the first enabled and available one in the user's priority); null without one. */
 export function resolverFor(url: string): Plugin | null {
-  const resolvers = pluginsProviding("resolver").filter(isConfigured);
+  const resolvers = activeResolvers();
   if (resolvers.length === 0) return null;
   // The scheme counts too: only http(s) is matched
   let host: string;

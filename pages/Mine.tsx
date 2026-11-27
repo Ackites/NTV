@@ -1,12 +1,19 @@
 import { appInfo, cleanup, Scroll, View } from "nsh";
 import { nav } from "../nav";
+import { primaryCatalog } from "../store/catalog";
 import { allDownloads, watchDownloads } from "../store/downloads";
 import { allFavorites } from "../store/favorites";
 import { allHistory } from "../store/history";
-import { primaryCatalog } from "../store/catalog";
-import { allInstances } from "../store/instances";
+import { activeInstances, allInstances } from "../store/instances";
+import { allPlugins } from "../store/plugins";
+import { activeResolvers, orderedResolvers } from "../store/resolvers";
+import { activeTheme } from "../store/theme";
 import { versionLabel } from "./About";
 import { IconTile, ListItem, ListSection, Separator, TabBarSpacer } from "../ui";
+
+/** "已启用 N 个 / 共 M 个", or "暂无" without a single one. */
+const enabledCaption = (enabled: number, total: number) =>
+  total === 0 ? "暂无" : enabled === total ? `${total} 个` : `已启用 ${enabled} 个 · 共 ${total} 个`;
 
 export function Mine() {
   cleanup(watchDownloads());
@@ -41,19 +48,41 @@ export function Mine() {
             leading={<IconTile icon="download" color="teal" />}
             onPress={() => nav.push({ name: "downloads" })}
           />
-          <Separator inset />
+        </ListSection>
+        <ListSection title="功能">
           <ListItem
-            title="插件"
-            subtitle={`首页来源：${primaryCatalog().manifest.name}`}
+            title="首页来源"
+            subtitle={primaryCatalog().manifest.name}
             leading={<IconTile icon="film" color="indigo" />}
-            onPress={() => nav.push({ name: "plugins" })}
+            onPress={() => nav.push({ name: "catalogs" })}
           />
           <Separator inset />
           <ListItem
             title="播放源"
-            subtitle={`已添加 ${allInstances().length} 个`}
+            subtitle={enabledCaption(activeInstances().length, allInstances().length)}
             leading={<IconTile icon="server" color="green" />}
             onPress={() => nav.push({ name: "sources" })}
+          />
+          <Separator inset />
+          <ListItem
+            title="地址解析"
+            subtitle={enabledCaption(activeResolvers().length, orderedResolvers().length)}
+            leading={<IconTile icon="bolt" color="orange" />}
+            onPress={() => nav.push({ name: "resolvers" })}
+          />
+          <Separator inset />
+          <ListItem
+            title="主题"
+            subtitle={activeTheme()?.manifest.name ?? "默认"}
+            leading={<IconTile icon="sparkles" color="purple" />}
+            onPress={() => nav.push({ name: "themes" })}
+          />
+          <Separator inset />
+          <ListItem
+            title="插件"
+            subtitle={`${allPlugins().length} 个`}
+            leading={<IconTile icon="grid" color="blue" />}
+            onPress={() => nav.push({ name: "plugins" })}
           />
         </ListSection>
         <ListSection title="其他">

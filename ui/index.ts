@@ -25,3 +25,5 @@ export { confirm } from "./dialog";
 export { Pressable } from "./pressable";
 export { SeekBar } from "./seek-bar";
 export { Panel } from "./sheet";
+export { HoldMenu } from "./menu";
+export type { MenuAction } from "./menu";

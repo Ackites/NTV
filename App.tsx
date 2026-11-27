@@ -15,6 +15,9 @@ import { PluginAdd } from "./pages/PluginAdd";
 import { PluginDetail } from "./pages/PluginDetail";
 import { PluginIndexPage } from "./pages/PluginIndex";
 import { Plugins } from "./pages/Plugins";
+import { Catalogs } from "./pages/Catalogs";
+import { Resolvers } from "./pages/Resolvers";
+import { Themes } from "./pages/Themes";
 import { SourceAdd } from "./pages/SourceAdd";
 import { SourceEdit } from "./pages/SourceEdit";
 import { Sources } from "./pages/Sources";
@@ -47,6 +50,12 @@ function App() {
               return <UiGallery />;
             case "about":
               return <About />;
+            case "catalogs":
+              return <Catalogs />;
+            case "themes":
+              return <Themes />;
+            case "resolvers":
+              return <Resolvers />;
             case "plugins":
               return <Plugins />;
             case "plugin":

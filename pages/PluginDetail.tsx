@@ -1,19 +1,20 @@
+// A plugin page: the description and the reachable hosts, the plugin level settings to fill in (a TMDB token, say, kept on this device only) and save (testing the connection along the way when the plugin has a validate);
 import { Plugins as PluginApi } from "ntv-native";
 import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { ConfigForm } from "../components/ConfigForm";
 import { errorMessage } from "../lib/error";
 import { addedHosts, CAPABILITY_LABELS, describeAccess, describeHosts, type Downloaded } from "../lib/plugin-source";
 import { nav } from "../nav";
-import { isPrimary, setPrimaryCatalog } from "../store/catalog";
-import { allInstances } from "../store/instances";
-import { applyTheme } from "../lib/theme";
+import { isPrimary } from "../store/catalog";
+import { activeInstances, allInstances } from "../store/instances";
 import { type Plugin, pluginById, provides } from "../store/plugins";
+import { isResolverEnabled } from "../store/resolvers";
 import { isConfigured, refOf, setSetting, settingsOf } from "../store/settings";
 import { completeValues } from "../lib/config-fields";
 import { checkUpdate, replaceSource, subscriptionByUrl } from "../store/subscriptions";
-import { isActiveTheme, setActiveTheme } from "../store/theme";
+import { isActiveTheme } from "../store/theme";
 import { uninstall } from "../store/uninstall";
-import { Button, Card, confirm, Empty, Page } from "../ui";
+import { Button, Card, confirm, Empty, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
 
 export function PluginDetail(props: { id: string }) {
   const plugin = () => pluginById(props.id);
@@ -42,24 +43,23 @@ function PluginBody(props: { plugin: Plugin }) {
           <If when={manifest().description}>
             {(description) => <Text class="text-[15px] leading-[22px] text-foreground">{description()}</Text>}
           </If>
-          <Text class="text-[13px] text-muted-foreground">{`提供：${manifest().provides.map((c) => CAPABILITY_LABELS[c]).join("、")}`}</Text>
           <Text class="text-[13px] text-muted-foreground">{`可访问：${describeHosts(manifest().hosts)}`}</Text>
         </Card>
 
         <If when={manifest().settings.length > 0}>
           <SettingsSection plugin={plugin()} />
         </If>
-        <If when={provides(plugin(), "catalog")}>
-          <CatalogSection plugin={plugin()} />
-        </If>
+        <FeatureSection plugin={plugin()} />
         <If when={provides(plugin(), "source")}>
-          <SourceSection plugin={plugin()} />
-        </If>
-        <If when={provides(plugin(), "resolver")}>
-          <Text class="px-1 text-[13px] text-muted-foreground">{`能解析的地址：${describeHosts(manifest().matches)}`}</Text>
-        </If>
-        <If when={provides(plugin(), "theme")}>
-          <ThemeSection plugin={plugin()} />
+          <Button
+            label="添加播放源"
+            icon="plus"
+            size="lg"
+            variant="secondary"
+            class="self-stretch"
+            disabled={!isConfigured(plugin())}
+            onPress={() => nav.push({ name: "source-add", plugin: manifest().id })}
+          />
         </If>
         <If when={plugin().url}>{(url) => <SubscriptionSection plugin={plugin()} url={url()} />}</If>
       </View>
@@ -138,87 +138,54 @@ function SettingsSection(props: { plugin: Plugin }) {
   );
 }
 
-function CatalogSection(props: { plugin: Plugin }) {
-  return (
-    <If
-      when={isPrimary(props.plugin)}
-      else={
-        <Button
-          label="设为首页来源"
-          size="lg"
-          class="self-stretch"
-          disabled={!isConfigured(props.plugin)}
-          onPress={() => setPrimaryCatalog(props.plugin)}
-        />
+/** Capabilities: one row per capability the plugin provides, saying whether it is in use, where a tap opens the matching page. */
+function FeatureSection(props: { plugin: Plugin }) {
+  const id = () => props.plugin.manifest.id;
+  const instances = () => allInstances().filter((i) => i.plugin === id()).length;
+  const enabledInstances = () => activeInstances().filter((i) => i.plugin.manifest.id === id()).length;
+  const rows = () =>
+    props.plugin.manifest.provides.map((capability) => {
+      switch (capability) {
+        case "catalog":
+          return { capability, icon: "film", color: "blue", state: isPrimary(props.plugin) ? "首页来源" : "未选用", route: "catalogs" } as const;
+        case "source":
+          return {
+            capability,
+            icon: "server",
+            color: "green",
+            state: instances() === 0 ? "未添加播放源" : `${enabledInstances()} / ${instances()} 个播放源启用`,
+            route: "sources",
+          } as const;
+        case "resolver":
+          return {
+            capability,
+            icon: "bolt",
+            color: "orange",
+            state: `${isResolverEnabled(props.plugin) ? "已启用" : "已停用"} · ${describeHosts(props.plugin.manifest.matches)}`,
+            route: "resolvers",
+          } as const;
+        case "theme":
+          return { capability, icon: "sparkles", color: "purple", state: isActiveTheme(props.plugin) ? "使用中" : "未选用", route: "themes" } as const;
       }
-    >
-      <Text class="px-1 text-[15px] text-muted-foreground">首页正在使用这个来源</Text>
-    </If>
-  );
-}
-
-function SourceSection(props: { plugin: Plugin }) {
-  const count = () => allInstances().filter((i) => i.plugin === props.plugin.manifest.id).length;
+    });
   return (
-    <View class="gap-2">
-      <Button
-        label="添加播放源"
-        icon="plus"
-        size="lg"
-        variant="secondary"
-        class="self-stretch"
-        disabled={!isConfigured(props.plugin)}
-        onPress={() => nav.push({ name: "source-add", plugin: props.plugin.manifest.id })}
-      />
-      <Text class="px-1 text-[13px] text-muted-foreground">
-        {count() > 0 ? `已添加 ${count()} 个播放源，在“我的 → 播放源”中管理` : "还没有用它添加播放源"}
-      </Text>
-    </View>
-  );
-}
-
-function ThemeSection(props: { plugin: Plugin }) {
-  const busy = signal(false);
-  const status = signal<Status | null>(null);
-  let alive = true;
-  cleanup(() => {
-    alive = false;
-  });
-  const use = async () => {
-    if (busy()) return;
-    busy.set(true);
-    status.set(null);
-    try {
-      await applyTheme(props.plugin);
-      setActiveTheme(props.plugin);
-    } catch (e) {
-      if (alive) status.set({ ok: false, text: `主题套用失败：${errorMessage(e)}` });
-    } finally {
-      if (alive) busy.set(false);
-    }
-  };
-  return (
-    <View class="gap-2">
-      <If
-        when={isActiveTheme(props.plugin)}
-        else={
-          <Button
-            label={busy() ? "正在套用" : "使用这个主题"}
-            accessibilityLabel="使用这个主题"
-            icon="sparkles"
-            size="lg"
-            busy={busy()}
-            class="self-stretch"
-            disabled={!isConfigured(props.plugin)}
-            onPress={use}
-          />
-        }
-      >
-        <Text class="px-1 text-[15px] text-muted-foreground">正在使用这个主题</Text>
-        <Button label="恢复默认主题" variant="secondary" size="lg" class="self-stretch" onPress={() => setActiveTheme(null)} />
-      </If>
-      <If when={status()}>{(s) => <StatusText status={s()} />}</If>
-    </View>
+    <ListSection title="功能">
+      <Each of={rows()} key={(r) => r.capability}>
+        {(row, index) => (
+          <View>
+            <If when={index() > 0}>
+              <Separator inset />
+            </If>
+            <ListItem
+              title={CAPABILITY_LABELS[row().capability]}
+              subtitle={row().state}
+              leading={<IconTile icon={row().icon} color={row().color} />}
+              onPress={() => nav.push({ name: row().route })}
+            />
+          </View>
+        )}
+      </Each>
+    </ListSection>
   );
 }
 

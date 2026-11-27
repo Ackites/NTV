@@ -2,6 +2,7 @@
 import { Plugins } from "ntv-native";
 import { forgetPrimary } from "./catalog";
 import { removeInstancesOf } from "./instances";
+import { forgetResolver } from "./resolvers";
 import type { Plugin } from "./plugins";
 import { removeSettings } from "./settings";
 import { removeSubscription } from "./subscriptions";
@@ -15,5 +16,6 @@ export function uninstall(plugin: Plugin) {
   removeInstancesOf(id);
   forgetPrimary(id);
   forgetTheme(id);
+  forgetResolver(id);
   Plugins.clearStorage(id);
 }

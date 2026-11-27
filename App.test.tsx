@@ -270,7 +270,7 @@ test("搜索：在豆瓣中搜索，点结果进详情", async () => {
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
 });
 
-test("插件：填写 TMDB 令牌、测试连接后设为首页来源", async () => {
+test("首页来源：填写 TMDB 令牌、测试连接后选为首页来源", async () => {
   const app = await open("./App.tsx", {
     network: {
       ...DOUBAN_NETWORK,
@@ -285,17 +285,18 @@ test("插件：填写 TMDB 令牌、测试连接后设为首页来源", async ()
     },
   });
   await app.press("role:tab[我的]");
-  await app.press("插件");
+  await app.press("首页来源");
+  // Without the token it cannot be chosen: it reads "需要配置" and a tap opens its page to fill it in
   await app.waitFor("需要配置");
   await app.press("TMDB");
-  expect(app.enabled("role:button[设为首页来源]")).toBe(false);
   await app.type("label:API 读访问令牌", "test-token");
   await app.press("role:button[保存]");
   await app.waitFor("已保存");
-  await app.press("role:button[设为首页来源]");
-  await app.waitFor("首页正在使用这个来源");
   await app.back();
+  expect(app.count("需要配置")).toBe(0);
+  await app.press("TMDB");
   await app.back();
+  await app.waitFor("TMDB");
   await app.press("role:tab[首页]");
   await app.waitFor("今日热门");
   await app.waitFor("TMDB 的片");
@@ -355,10 +356,14 @@ test("插件订阅：按地址下载，确认版本与域名后添加，设为�
   expect(app.dialogs()[0].message).toContain("提供：媒体库");
   expect(app.dialogs()[0].message).toContain("可访问：api.demo.example");
   await app.waitFor(`text:${PLUGIN_URL}`);
-  await app.press("role:button[设为首页来源]");
-  await app.waitFor("首页正在使用这个来源");
+  // The plugin page's "功能" says it is not in use and a tap opens the home source page
+  await app.waitFor("未选用");
+  await app.press("媒体库");
+  await app.press("示例来源");
   await app.back();
-  await app.waitFor("订阅 · 版本 1");
+  await app.waitFor("首页来源");
+  await app.back();
+  await app.waitFor("媒体库 · 订阅 · 版本 1");
   await app.back();
   await app.press("role:tab[首页]");
   // The hero ranking is landscape cards and the tiles ranking category tiles (with the generic icon when the icon is not recognized)
@@ -402,7 +407,7 @@ test("插件订阅：取消确认不添加；重名、不是插件、API 版本�
   await tryAdd("https://ext.example/gone.js");
   await app.waitFor("下载失败：服务器返回 HTTP 404");
   await app.back();
-  expect(app.count("订阅 · 版本 1")).toBe(0);
+  expect(app.count("媒体库 · 订阅 · 版本 1")).toBe(0);
 });
 
 test("插件订阅：启动时自动更新没有新增域名的新版本", async () => {
@@ -488,7 +493,7 @@ test("插件订阅：删除正在使用的插件，首页退回豆瓣", async ()
   await app.press("示例来源");
   await app.press("role:button[删除插件]");
   await app.waitFor("role:button[添加插件]");
-  expect(app.count("订阅 · 版本 1")).toBe(0);
+  expect(app.count("媒体库 · 订阅 · 版本 1")).toBe(0);
   await app.back();
   await app.press("role:tab[首页]");
   await app.waitFor("豆瓣电影 Top250");
@@ -567,14 +572,51 @@ test("播放源插件：删除插件时一并删除用它添加的播放源", as
     network: DOUBAN_NETWORK,
   });
   await app.press("role:tab[我的]");
-  await app.waitFor("已添加 1 个");
+  await app.waitFor("1 个");
   await app.press("插件");
   await app.press("示例网盘");
-  await app.waitFor("已添加 1 个播放源，在“我的 → 播放源”中管理");
+  await app.waitFor("1 / 1 个播放源启用");
   app.onDialog((d) => (d.title === "删除「示例网盘」？" ? "删除" : null));
   await app.press("role:button[删除插件]");
   await app.back();
-  await app.waitFor("已添加 0 个");
+  await app.waitFor("暂无");
+});
+
+/** Both site A and site B have this film under different line names. */
+const BOTH_SITES = {
+  ...DOUBAN_NETWORK,
+  [`${SITE_A}*`]: { body: cmsBody("肖申克的救赎", "1994", "线路A") },
+  [`${SITE_B}*`]: { body: cmsBody("肖申克的救赎", "1994", "线路B") },
+};
+
+test("播放源：停用的不参与匹配，保留配置，可再启用", async () => {
+  const app = await open("./App.tsx", { storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network: BOTH_SITES });
+  await app.press("role:tab[我的]");
+  await app.press("播放源");
+  await app.press("label:启用甲站");
+  await app.back();
+  await app.waitFor("已启用 1 个 · 共 2 个");
+  await app.press("role:tab[首页]");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("线路B · 第01集");
+  const stored = JSON.parse(app.storage()["ntv.instances.v1"]);
+  expect(stored.map((i: { name: string; enabled: boolean }) => [i.name, i.enabled])).toEqual([["甲站", false], ["乙站", true]]);
+});
+
+test("播放源：长按调整顺序，排在前面的先用", async () => {
+  const app = await open("./App.tsx", { storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network: BOTH_SITES });
+  await app.press("role:tab[我的]");
+  await app.press("播放源");
+  await app.longPress("乙站");
+  await app.press("移到最前");
+  const stored = JSON.parse(app.storage()["ntv.instances.v1"]);
+  expect(stored.map((i: { name: string }) => i.name)).toEqual(["乙站", "甲站"]);
+  await app.back();
+  await app.press("role:tab[首页]");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("线路B · 第01集");
 });
 
 test("播放源：插件配置项没填全的播放源不可用，查找时跳过", async () => {
@@ -646,7 +688,8 @@ test("导航：手机上是只有图标的底栏，平板上是写名称的侧�
   const tablet = await open("./App.tsx", { width: 1280, height: 800, modules: { nsh: { "platform.idiom": "pad" } } });
   await tablet.waitFor("text:我的");
   await tablet.press("role:tab[我的]");
-  await tablet.waitFor("首页来源：豆瓣");
+  await tablet.waitFor("首页来源");
+  await tablet.waitFor("豆瓣");
 });
 
 test("切到我的 Tab 进入播放源并返回", async () => {
@@ -733,19 +776,68 @@ test("地址解析：没有解析插件时网页播放页线路不能播，订�
   await app.waitFor("播放失败：无法解析播放地址：「示例解析」没能解析这个地址");
 });
 
-test("主题：选用内置的液态玻璃主题，插件列表标为使用中，可恢复默认", async () => {
+test("地址解析：在我的 → 地址解析停用后，网页播放页线路又不能播", async () => {
+  const app = await open("./App.tsx", {
+    storage: subscribed(RESOLVER_PLUGIN, cmsInstances(["a", "甲站", SITE_A]), RESOLVER_URL),
+    network: { ...DOUBAN_NETWORK, [`${SITE_A}*`]: sharedOnly() },
+  });
+  await app.press("role:tab[我的]");
+  await app.press("地址解析");
+  await app.waitFor("*.share.example");
+  await app.press("label:启用示例解析");
+  await app.back();
+  await app.waitFor("已启用 0 个 · 共 1 个");
+  await app.press("role:tab[首页]");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("没有找到片名一致的播放源");
+});
+
+test("主题：在我的 → 主题选用内置的液态玻璃，插件列表标为使用中，可恢复默认", async () => {
   const app = await open("./App.tsx", { network: DOUBAN_NETWORK });
   await app.press("role:tab[我的]");
-  await app.press("插件");
+  await app.waitFor("默认");
+  await app.press("主题");
   await app.press("液态玻璃");
-  await app.waitFor("提供：主题");
-  await app.press("role:button[使用这个主题]");
-  await app.waitFor("正在使用这个主题");
   await app.back();
+  await app.waitFor("液态玻璃");
+  await app.press("插件");
   await app.waitFor("使用中");
-  await app.press("液态玻璃");
-  await app.press("role:button[恢复默认主题]");
-  await app.waitFor("role:button[使用这个主题]");
+  await app.back();
+  await app.press("主题");
+  await app.press("默认");
+  await app.back();
+  await app.waitFor("默认");
+});
+
+test("主题：浅色主题（浅色色板、圆角、按选项换强调色）能套用", async () => {
+  const light = [
+    "// ==NTVPlugin==",
+    "// @id light",
+    "// @name 浅色",
+    "// @version 1",
+    "// @api 2",
+    "// @provides theme",
+    "// @setting ACCENT select 强调色",
+    "// @option ACCENT blue 蓝",
+    "// @option ACCENT orange 橙",
+    "// ==/NTVPlugin==",
+    'export const theme = { get() { return { appearance: "light", colors: { highlight: config.ACCENT === "orange" ? "#ff9500" : "#007aff" }, shape: { radius: 18, artworkRadius: 14 } }; } };',
+  ].join("\n");
+  const app = await open("./App.tsx", { storage: subscribed(light, {}, "https://ext.example/light.js"), network: DOUBAN_NETWORK });
+  await app.press("role:tab[我的]");
+  await app.press("主题");
+  await app.press("浅色");
+  await app.back();
+  // It is recorded only after applying successfully: nsh can read the whole light palette
+  await app.waitFor("浅色");
+  // The options are changed on the plugin page and reapplied once saved
+  await app.press("插件");
+  await app.press("浅色");
+  await app.press("label:强调色");
+  await app.press("橙");
+  await app.press("role:button[保存]");
+  await app.waitFor("已保存");
 });
 
 test("主题：插件给出的主题出错时不选用，并说明原因", async () => {
@@ -761,11 +853,11 @@ test("主题：插件给出的主题出错时不选用，并说明原因", async
   ].join("\n");
   const app = await open("./App.tsx", { storage: subscribed(broken, {}, "https://ext.example/theme.js"), network: DOUBAN_NETWORK });
   await app.press("role:tab[我的]");
-  await app.press("插件");
+  await app.press("主题");
   await app.press("坏主题");
-  await app.press("role:button[使用这个主题]");
   await app.waitFor("主题套用失败：插件的 theme.get 出错：颜色表丢了");
-  expect(app.count("正在使用这个主题")).toBe(0);
+  await app.back();
+  await app.waitFor("默认");
 });
 
 test("插件仓库：添加仓库地址后列出其中的插件，逐个添加，已装的标出；仓库出现在插件页", async () => {
@@ -804,7 +896,7 @@ test("插件仓库：添加仓库地址后列出其中的插件，逐个添加�
   await app.back();
   await app.waitFor("插件仓库");
   await app.waitFor("示例仓库");
-  await app.waitFor("订阅 · 版本 1");
+  await app.waitFor("媒体库 · 订阅 · 版本 1");
 });
 
 test("插件仓库：删除仓库不影响已装的插件", async () => {
@@ -825,18 +917,32 @@ test("插件仓库：删除仓库不影响已装的插件", async () => {
   await app.press("示例仓库");
   await app.waitFor("已安装");
   await app.press("role:button[删除仓库]");
-  await app.waitFor("订阅 · 版本 1");
+  await app.waitFor("媒体库 · 订阅 · 版本 1");
   expect(app.count("插件仓库")).toBe(0);
 });
 
-test("插件页按功能分组：媒体库、播放源、主题，副标题写来源与播放源数量", async () => {
-  const app = await open("./App.tsx", { storage: cmsInstances(["a", "甲站", SITE_A]), network: DOUBAN_NETWORK });
+test("插件页按功能筛选：一个插件一行，副标题写提供的功能、来源与播放源数量；一体插件在每个对应的筛选里都出现", async () => {
+  const allInOne = demoPlugin(1)
+    .replace("// @provides catalog", "// @provides catalog theme")
+    .replace('  detail(id) { return null; },', '  detail(id) { return null; },\n};\nexport const theme = {\n  get() { return {}; },');
+  const app = await open("./App.tsx", {
+    storage: { ...cmsInstances(["a", "甲站", SITE_A]), ...subscribed(allInOne) },
+    network: DOUBAN_NETWORK,
+  });
   await app.press("role:tab[我的]");
   await app.press("插件");
-  for (const title of ["媒体库", "播放源", "主题"]) await app.waitFor(title);
-  expect(app.count("地址解析")).toBe(0);
-  await app.waitFor("内置 · 1 个播放源");
-  await app.waitFor("使用中");
+  for (const chip of ["全部", "媒体库", "播放源", "主题"]) await app.waitFor(`role:button[${chip}]`);
+  expect(app.count("role:button[地址解析]")).toBe(0);
+  await app.waitFor("播放源 · 内置 · 1 个播放源");
+  await app.waitFor("媒体库、主题 · 订阅 · 版本 1");
+  await app.press("role:button[主题]");
+  await app.waitFor("示例来源");
+  await app.waitFor("液态玻璃");
+  expect(app.count("豆瓣")).toBe(0);
+  await app.press("role:button[媒体库]");
+  await app.waitFor("示例来源");
+  await app.waitFor("豆瓣");
+  expect(app.count("液态玻璃")).toBe(0);
 });
 
 test("相关推荐：详情页列出插件给的推荐，去掉自己；点开进那部的详情", async () => {

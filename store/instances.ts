@@ -1,5 +1,8 @@
 // Playback source instances: the sources the user added, each a plugin providing source plus one set of instance settings (an Apple CMS site's API address, say).
+// Persisted on the device; on playback the instances that are enabled and available are searched for a film of the same title in list order (which the user can adjust).
+// A disabled instance keeps its settings and takes no part in matching, and a remembered film on a disabled instance counts as not remembered, so it is matched again. Pages read and write through the functions here rather than touching the state.
 import type { PluginRef } from "ntv-native";
+import { type Move, moved } from "../lib/order";
 import { persisted } from "./persist";
 import { type Plugin, pluginById, provides } from "./plugins";
 import { isConfigured, refOf, stringRecord } from "./settings";
@@ -13,6 +16,8 @@ export interface Instance {
   name: string;
   /** The instance settings (tidied up by the plugin's validate). */
   config: Record<string, string>;
+  /** Whether it is enabled, since a disabled one takes no part in matching. */
+  enabled: boolean;
 }
 
 /** A usable instance with its plugin and the reference used to call it. */
@@ -27,19 +32,23 @@ const state = persisted<Instance[]>("ntv.instances.v1", [], parseInstances);
 /** Whether the read at start-up has finished. */
 export const instancesLoaded = () => state.loaded();
 
+/** Every instance in list order (an earlier one is used first when matching a source automatically). */
 export const allInstances = () => state.get();
 
 /** Finds an instance by id; null once deleted. */
 export const instanceById = (id: string) => state.get().find((i) => i.id === id) ?? null;
 
+/** Whether the instance's plugin is usable now: it exists, provides a playback source and has its required plugin settings filled in (regardless of enablement). Null when it is not. */
 export function activate(instance: Instance): ActiveInstance | null {
   const plugin = pluginById(instance.plugin);
   if (!plugin || !provides(plugin, "source") || !isConfigured(plugin)) return null;
   return { instance, plugin, ref: refOf(plugin, instance.config) };
 }
 
+/** The instances taking part in matching: enabled and usable, in list order. */
 export const activeInstances = (): ActiveInstance[] =>
   allInstances()
+    .filter((i) => i.enabled)
     .map(activate)
     .filter((a): a is ActiveInstance => a !== null);
 
@@ -47,8 +56,9 @@ export const activeInstances = (): ActiveInstance[] =>
 export const hasInstance = (plugin: string, config: Record<string, string>) =>
   state.get().some((i) => i.plugin === plugin && sameConfig(i.config, config));
 
+/** Adds an instance (last in the list and enabled). */
 export function addInstance(plugin: string, name: string, config: Record<string, string>): Instance {
-  const instance: Instance = { id: newId(), plugin, name, config };
+  const instance: Instance = { id: newId(), plugin, name, config, enabled: true };
   state.update((list) => [...list, instance]);
   return instance;
 }
@@ -56,6 +66,16 @@ export function addInstance(plugin: string, name: string, config: Record<string,
 /** Changes the name and the settings (with the caller trimming the name and keeping it non-empty). */
 export function updateInstance(id: string, name: string, config: Record<string, string>) {
   state.update((list) => list.map((i) => (i.id === id ? { ...i, name, config } : i)));
+}
+
+/** Enables or disables it. */
+export function setInstanceEnabled(id: string, enabled: boolean) {
+  state.update((list) => list.map((i) => (i.id === id ? { ...i, enabled } : i)));
+}
+
+/** Moves it (to the front, up, down). */
+export function moveInstance(id: string, move: Move) {
+  state.update((list) => moved(list, list.findIndex((i) => i.id === id), move));
 }
 
 export function removeInstance(id: string) {
@@ -81,7 +101,8 @@ function parseInstance(value: unknown): Instance | null {
   const v = value as Record<string, unknown>;
   const config = stringRecord(v.config);
   if (typeof v.id !== "string" || typeof v.plugin !== "string" || typeof v.name !== "string" || !config) return null;
-  return { id: v.id, plugin: v.plugin, name: v.name, config };
+  // A missing enabled counts as enabled (instances are enabled by default)
+  return { id: v.id, plugin: v.plugin, name: v.name, config, enabled: v.enabled !== false };
 }
 
 /** Validates the stored data: not an array is dropped entirely and individually damaged entries are skipped. */

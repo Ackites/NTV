@@ -1,0 +1,25 @@
+
+/** A way of moving. */
+export type Move = "top" | "up" | "down";
+
+/** The menu's move items (their display names). */
+export const MOVE_LABELS: Record<Move, string> = { top: "移到最前", up: "上移", down: "下移" };
+
+/** The new array with item `index` moved by `move`, returned as it is when it cannot move (already first or last, or an invalid index). */
+export function moved<T>(list: readonly T[], index: number, move: Move): T[] {
+  if (index < 0 || index >= list.length) return [...list];
+  const target = move === "top" ? 0 : move === "up" ? index - 1 : index + 1;
+  if (target < 0 || target >= list.length || target === index) return [...list];
+  const next = [...list];
+  const [item] = next.splice(index, 1);
+  next.splice(target, 0, item);
+  return next;
+}
+
+/** The moves item `index` of `length` can make: the first cannot move up and the last cannot move down. */
+export function movesAt(index: number, length: number): Move[] {
+  const moves: Move[] = [];
+  if (index > 0) moves.push("top", "up");
+  if (index < length - 1) moves.push("down");
+  return moves;
+}

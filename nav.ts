@@ -16,6 +16,10 @@ export type Route =
   /** The component gallery, reachable only from a development build's "我的". */
   | { name: "gallery" }
   | { name: "about" }
+  | { name: "catalogs" }
+  | { name: "themes" }
+  | { name: "resolvers" }
+  /** The plugin list (filtered by capability), one plugin's settings and subscription, and adding a plugin or a repository by URL. */
   | { name: "plugins" }
   | { name: "plugin"; id: string }
   | { name: "plugin-add" }
