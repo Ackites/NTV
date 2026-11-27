@@ -93,10 +93,10 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `settings.ts` | `ntv.plugin-settings.v1` | 插件级配置项；`refOf(插件, 实例配置项)` 拼出调用用的 `PluginRef` |
 | `instances.ts` | `ntv.instances.v1` | 播放源实例（id、插件、名称、实例配置项、是否启用），按列表顺序（用户可调整）；`activeInstances()` 只含启用且可用的 |
 | `resolvers.ts` | `ntv.resolvers.v1` | 地址解析插件的优先级与停用的插件（只记调整过的，新装的按安装顺序在后、默认启用）；`activeResolvers()` 为启用且配置项填全的，按优先级 |
-| `catalog.ts` | `ntv.catalog.v1` | 首页来源；取榜单、详情、搜索 |
+| `catalog.ts` | `ntv.catalog.v1` | 首页来源；取首页区块、榜单、详情、搜索、相关推荐 |
 | `theme.ts` | `ntv.theme.v1` | 当前主题插件 |
 | `indexes.ts` | `ntv.plugin-indexes.v1` | 已添加的插件仓库 |
-| `uninstall.ts` | — | 卸载：订阅、配置项、实例、存储一并删除，首页来源 / 主题退回默认 |
+| `uninstall.ts` | — | 卸载：订阅、配置项、实例、地址解析的启用与顺序、存储一并删除，首页来源 / 主题退回默认 |
 | `bindings.ts` | `ntv.bindings.v2` | 影视（媒体库插件 + 条目 id）→ 播放源影片（实例 + 影片 id） |
 | `history.ts`、`favorites.ts` | `ntv.history.v3`、`ntv.favorites.v3` | 按影视记录（条目是 `snapshot.ts` 的影视快照，`catalog` + `id`） |
 | `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例（全局）；跳过片头片尾（按影视，最多 300 部） |
@@ -110,7 +110,9 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 |---|---|
 | `plugin-source.ts` | 订阅地址整理（GitHub 文件页转原始地址）、下载（≤ 512 KB，20 秒）、清单校验、更新判定（新增域名要确认）、权限说明文案 |
 | `plugin-install.ts` | 安装：id 冲突检查 → 确认框 → 订阅（添加插件页与仓库页共用） |
-| `plugin-index.ts` | 插件仓库（`ntvPluginIndex: 1`）解析，相对地址换成绝对地址 |
+| `plugin-index.ts` | 插件仓库（`ntvPluginIndex: 2`）解析：相对地址换成绝对地址，每个插件的 `provides` 只认识的（用于按功能筛选） |
+| `config-fields.ts` | 配置项的取值规则（与 Rust `domain/config.rs` 一致）：必填与可选、开关与选项的默认值、要存下的完整配置 |
+| `order.ts` | 列表排序（移到最前、上移、下移），播放源与地址解析的优先级共用 |
 | `playability.ts` | 能否播放：可直接播放，或有 `resolver` 的 `@match` 匹配（按协议 + 域名缓存匹配结果）；`playUrlOf` 播放前解析出地址与请求头 |
 | `playback-source.ts` | 播放源匹配（见下） |
 | `source-search.ts` | 在所有实例上并发搜索（“选择播放源”页） |
@@ -246,6 +248,8 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 - **默认深色**：`nsh.json` 的 `appearance: "dark"`；`theme.json` 另有一套浅色色板（iOS 浅色模式的系统色），主题插件 `appearance: "light"` 时用它打底，播放页始终深色。圆角两个 token：`radius`（卡片、输入框、横版卡、分类方块，12）与 `radius-artwork`（海报、剧照，10）。深色色板：深石墨底（`#0E0F13`，带一点冷调，比纯黑柔和；播放器背后仍是纯黑）、`#1B1C21` 分组卡片、浅灰胶囊主按钮配黑字；柔和蓝 `#4C8DFF`（`highlight`）是唯一强调色。主题插件可以改任意颜色 token 与两个圆角。
 - **玻璃材质**（`ui/glass.tsx`）：浮层控件（底部导航、返回钮、播放钮、工具组）第一个子元素放 `GlassBackdrop`。默认毛玻璃：`backdropFilter: blur(24px)` + `glass` 底色 + `glass-border` 细边（Android 12+ 由 nsh 用 `RenderEffect` 模糊，更早的系统只剩半透明底）。主题插件给了着色器时改用 nsh 的 `Shader`（WGSL，`sample_backdrop` 读背后的画面），下面垫一层不模糊的 `glass` 底色：nsh 取到背后画面之前（刚挂上、切回 Tab 的头几帧）`sample_backdrop` 是透明的，着色器按它的透明度输出，就露出底色而不是黑块。设备不支持着色器时仍是毛玻璃；着色器在取主题时先编译检查，编译不过就丢掉。底部导航的选中底块用 `glass-active`（默认不透明深灰，主题可改）。
 - **文字层级**：分区标题 22 粗体加强调色“全部”（`SectionHeader`）、正文 17、卡片标题 15、说明 13。Tab 根页面不放页面大标题。
+- **选择类控件**：开关（`ui/choice.tsx` 的 `Toggle`，iOS 式，开时为强调色）、“多选一”行（`SelectRow`，点按从底部弹出选项）、长按菜单（`ui/menu.tsx` 的 `HoldMenu`，排序等）。配置项表单、播放源与地址解析的启用都用它们。
+- **区块**（`components/sections/`）：首页与详情页按插件给的排布画：`SectionBlock` 按排布分派，影视排布给了榜单时按需加载并有“查看全部”；横版行（`media-rows.tsx`）、分类方块 / 人物 / 图片（`rows.tsx`）、资料与文字（`text.tsx`）。
 - **页面骨架**（`ui/page.tsx`）：隐藏系统标题栏，自绘透明顶栏；`bar="overlay"` 时内容铺到状态栏下。
 - **Tab 导航**（`ui/tab-layout.tsx`）：手机上是悬浮的玻璃胶囊，只有图标；平板（`platform.idiom === "pad"`）上是左侧导航栏。选中底块由原生弹簧动画滑过去，新 Tab 内容淡入（盖一层页面底色再淡出，不改内容的透明度：玻璃采样背后画面时会算上祖先的透明度，整页透明淡入会让页内的玻璃钮先黑一下）。
 - **不显示滚动条**：所有竖向 `Scroll` / `List` 都写 `scrollbar={false}`。

@@ -57,8 +57,9 @@ ntv.plugin: 插件的 detail 出错：用户名或密码不对
 |---|---|
 | `src/application/catalog/tests.rs` | 豆瓣插件跑在 `tests/fixtures/douban/` 的真实响应上 |
 | `src/application/catalog/tmdb_tests.rs` | TMDB 插件：令牌、401、混合结果 |
-| `src/application/doc_examples.rs` | 本文档 `examples/` 里的四个示例：假的 WebDAV（认证、中文路径、缓存）、假的播放页 |
+| `src/application/doc_examples.rs` | 本文档 `examples/` 里的示例：最小媒体库的区块、假的 WebDAV（认证、中文路径、缓存）、假的播放页、橙色与浅色主题（按配置项）、一体插件（同名函数各归各的扩展点） |
 | `src/infrastructure/script/host_tests.rs` | 宿主能力：`http.request`、重定向、`util`、`storage` |
+| `src/infrastructure/script/tests.rs` | 沙箱：导出对象里的函数以对象为 `this` 调用、配置项按类型给出、缺少导出 |
 | `src/application/builtins.rs` | 内置插件的清单；液态玻璃着色器用 nsh 的编译器检查 |
 
 写一个新插件的测试：把接口的真实响应存进 `tests/fixtures/<插件>/`，照 `doc_examples.rs` 写一个按地址返回样本的 `Fetcher`，用 `catalog::list` / `source::search` 等用例函数调用插件、断言整理后的结果。

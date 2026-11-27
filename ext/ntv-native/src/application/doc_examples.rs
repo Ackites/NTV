@@ -17,6 +17,7 @@ const WEBDAV: &str = include_str!("../../../../docs/plugins/examples/webdav.js")
 const RESOLVER: &str = include_str!("../../../../docs/plugins/examples/page-resolver.js");
 const THEME: &str = include_str!("../../../../docs/plugins/examples/orange-theme.js");
 const LIGHT: &str = include_str!("../../../../docs/plugins/examples/light-theme.js");
+const ALL_IN_ONE: &str = include_str!("../../../../docs/plugins/examples/all-in-one.js");
 
 fn plugin(source: &str, config: &[(&str, &str)]) -> PluginRef {
     PluginRef {
@@ -37,6 +38,7 @@ fn 示例清单都有效() {
         (RESOLVER, Capability::Resolver),
         (THEME, Capability::Theme),
         (LIGHT, Capability::Theme),
+        (ALL_IN_ONE, Capability::Catalog),
     ];
     for (source, capability) in cases {
         let m = PluginManifest::parse(source).unwrap_or_else(|e| panic!("{e}"));
@@ -283,4 +285,37 @@ fn 浅色主题_按配置项选强调色与圆角() {
         (t.shape.radius, t.shape.artwork_radius),
         (Some(18.0), Some(14.0))
     );
+}
+
+#[test]
+fn 一体插件_同名函数各归各的扩展点() {
+    let p = plugin(ALL_IN_ONE, &[("ACCENT", "pink")]);
+    let services = || Services::with_fetcher(Rc::new(NoNetwork));
+    let m = PluginManifest::parse(ALL_IN_ONE).unwrap();
+    assert_eq!(
+        m.provides,
+        [Capability::Catalog, Capability::Source, Capability::Theme]
+    );
+    let media = block_on(catalog::search(&p, services(), "示例", 1)).unwrap();
+    assert_eq!(
+        media
+            .items
+            .iter()
+            .map(|m| m.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["movie", "tv"]
+    );
+    let items = block_on(source::search(&p, services(), "剧集", 1)).unwrap();
+    assert_eq!(items.items.len(), 1);
+    let d = block_on(source::detail(&p, services(), &items.items[0].id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(d.lines[0].episodes.len(), 2);
+    assert!(d.lines[0].playable);
+    let detail = block_on(catalog::detail(&p, services(), "m1"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(detail.sections[1].facts[0].value, "2024");
+    let t = block_on(theme::theme(&p, services())).unwrap();
+    assert_eq!(t.colors["highlight"], "#ff375f");
 }

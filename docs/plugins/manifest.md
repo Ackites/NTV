@@ -54,7 +54,9 @@ export const source   = { search: findPlayable, detail: playableDetail, validate
 export const theme    = { get };
 ```
 
-框架只在插件声明了对应扩展点时才调用；声明了却没导出要调用的函数时报“插件没有导出函数 catalog.list”。
+框架只在插件声明了对应扩展点时才调用；声明了却没导出要调用的函数时报“插件没有导出函数 catalog.list”。完整的例子见 [examples/all-in-one.js](examples/all-in-one.js)（媒体库 + 播放源 + 主题）。
+
+提供几个扩展点的插件在「我的 → 插件」里只占一行（副标题列出它提供的功能），按功能筛选时在每个对应的筛选里都出现；插件仓库的索引里用 `provides` 写明（见[发布](publishing.md#插件仓库索引)）。
 
 ## 域名（`@hosts`、`@match`）
 
