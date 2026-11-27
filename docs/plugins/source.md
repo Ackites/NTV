@@ -2,7 +2,7 @@
 
 播放源插件回答两个问题：**这部片在你这儿有没有**（`search`），**有的话怎么播**（`detail` 给出线路与选集）。媒体库给出“看什么”，播放源给出“去哪儿看”。
 
-示例：[examples/webdav.js](examples/webdav.js)（WebDAV 目录，含认证、缓存、播放请求头）；内置的苹果 CMS（`ext/ntv-native/plugins/maccms.js`）是一个真实的完整例子：GBK 与 XML 的站、雪花 id、`ac=detail` 不认时退回 `ac=videolist`、各种播放串写法。
+示例：[examples/webdav.js](examples/webdav.js)（WebDAV 目录，含认证、缓存、播放请求头）；内置的苹果 CMS（`ext/ntv-native/plugins/maccms.js`）是一个真实的完整例子：GBK 与 XML 的站、雪花 id、`ac=detail` 不认时退回 `ac=videolist`、各种播放串写法、搜索结果放进 `cache` 让紧接着的 `detail` 不再请求。
 
 ## 插件与实例
 
@@ -123,7 +123,7 @@ async function validate() {
 
 ## 建议
 
-- `search` 要快：每次点播放会在所有实例上并发调用。能用接口的搜索就别全量拉列表；只能拉列表的（WebDAV）就缓存。
+- `search` 要快：每次点播放会在所有实例上并发调用。搜索接口顺带返回了线路的，把完整影片放进 `cache` 几分钟，紧接着的 `detail`（匹配时每个同名候选都会调一次）就不用再请求。能用接口的搜索就别全量拉列表；只能拉列表的（WebDAV）就缓存。
 - 搜不到返回 `{ items: [], hasMore: false }`，不要抛错（抛错会显示为“失败”）。
 - 一部剧集多季时，每季作为单独的一部（片名与年份按那一季），比一个 `detail` 里塞好几季更容易匹配。
 - 地址会过期的（签名直链），在 `detail` 里现取，或者交给 `resolver` 在播放前取。

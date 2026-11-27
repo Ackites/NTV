@@ -441,3 +441,32 @@ fn 没填接口地址() {
         .to_string();
     assert!(e.contains("请填写接口地址"), "{e}");
 }
+
+#[test]
+fn 搜索结果里带着线路时_紧接着的详情不再请求() {
+    let site = Site::new(&[("detail", body(&fixture("lz-search.json")))]);
+    let services = services(&site);
+    let page = block_on(search(&plugin(API), services.clone(), "片", 1)).unwrap();
+    let id = page.items[0].id.clone();
+    let cached = block_on(detail(&plugin(API), services.clone(), &id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(site.log.borrow().len(), 1, "只有搜索那一次请求");
+    assert!(!cached.lines.is_empty());
+    // The same as fetching the detail for real
+    let fresh = block_on(detail(&plugin(API), self::services(&site), &id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(cached, fresh);
+    assert_eq!(site.log.borrow().len(), 2);
+    // Another resource site of the same plugin is not mixed in
+    let other = PluginRef {
+        config: BTreeMap::from([(
+            "api".to_owned(),
+            "https://b.com/api.php/provide/vod/".to_owned(),
+        )]),
+        ..plugin(API)
+    };
+    block_on(detail(&other, services, &id)).unwrap();
+    assert_eq!(site.log.borrow().len(), 3);
+}

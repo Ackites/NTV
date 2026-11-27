@@ -5,6 +5,7 @@
 //! | `http` | `get(url, headers?)` for text; `request({ method, url, headers, body, redirect, responseType })` for any request | [`http`] |
 //! | `util` | Base64, hashes and HMAC, XML parsing, URL joining, waiting | [`util`] |
 //! | `storage` | The plugin's own persistent key-values (a login state, a cache) | [`storage`] |
+//! | `cache` | The plugin's in-memory cache (with a time to live, shared across calls, never on disk) | [`memo`] |
 //! | `console` | Logging (`log` / `info` / `warn` / `error`) into the app log | [`console`] |
 //! | `config` | The config items the user filled in (read-only, only the declared ones, given by type: switches as booleans) | this file |
 //!
@@ -14,6 +15,7 @@ mod crypto;
 mod html;
 pub mod http;
 mod http_cache;
+pub mod memo;
 pub mod storage;
 mod ttl_cache;
 pub mod util;
@@ -31,6 +33,7 @@ use rquickjs::{Ctx, Exception, JsLifetime, Object};
 use serde_json::Value;
 
 pub use http::{FetchFuture, Fetcher, allowed_url};
+pub use memo::Memo;
 pub use storage::PluginStorage;
 
 use super::cancel::CancelToken;
@@ -52,6 +55,8 @@ pub trait Timer {
 pub struct Services {
     pub fetcher: Rc<dyn Fetcher>,
     pub storage: PluginStorage,
+    /// The plugin's in-memory cache (`cache`).
+    pub memo: Memo,
     pub timer: Rc<dyn Timer>,
     /// This call's cancellation token.
     pub cancel: CancelToken,
@@ -66,6 +71,7 @@ impl Services {
         Self {
             fetcher,
             storage: PluginStorage::memory(),
+            memo: Memo::new(),
             timer: Rc::new(ThreadTimer),
             cancel: CancelToken::default(),
             deadline: CALL_DEADLINE,
@@ -201,6 +207,7 @@ pub(super) fn install<'js>(
     html::install(ctx)?;
     util::install(ctx)?;
     storage::install(ctx)?;
+    memo::install(ctx)?;
     console::install(ctx)
 }
 

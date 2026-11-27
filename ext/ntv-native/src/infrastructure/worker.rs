@@ -42,7 +42,7 @@ use std::{
 use super::{
     http::{Reply, Request},
     script::{
-        CALL_DEADLINE, FetchFuture, Fetcher, PluginStorage, Services, SleepFuture, Timer,
+        CALL_DEADLINE, FetchFuture, Fetcher, Memo, PluginStorage, Services, SleepFuture, Timer,
         cancel::CancelToken,
     },
 };
@@ -77,7 +77,15 @@ enum Io {
     Sleep(Duration, oneshot::Sender<()>),
 }
 
-type Job = Box<dyn FnOnce(PluginStorage) -> LocalBoxFuture<'static, ()> + Send>;
+/// The host data shared across the threads: the plugin storage and the memory caches.
+#[derive(Clone)]
+struct Shared {
+    storage: PluginStorage,
+    memo: Memo,
+}
+
+/// One job handed to a plugin thread: it gets the shared host data and returns the future to run.
+type Job = Box<dyn FnOnce(Shared) -> LocalBoxFuture<'static, ()> + Send>;
 
 /// One plugin thread: the job entry point and the calls it holds.
 struct Worker {
@@ -96,7 +104,15 @@ static POOL: OnceLock<Pool> = OnceLock::new();
 
 /// Starts the plugin thread pool (once only). `data_dir` is the app data directory holding the plugin storage.
 pub fn start(data_dir: Option<PathBuf>) {
-    POOL.get_or_init(|| Pool::new(thread_count(), PluginStorage::new(data_dir)));
+    POOL.get_or_init(|| {
+        Pool::new(
+            thread_count(),
+            Shared {
+                storage: PluginStorage::new(data_dir),
+                memo: Memo::new(),
+            },
+        )
+    });
 }
 
 /// The CPU core count minus one (leaving one for the engine thread), kept between [`MIN_THREADS`] and [`MAX_THREADS`].
@@ -107,8 +123,8 @@ fn thread_count() -> usize {
 }
 
 impl Pool {
-    fn new(count: usize, storage: PluginStorage) -> Self {
-        let workers = (0..count).map(|i| spawn(i, storage.clone())).collect();
+    fn new(count: usize, shared: Shared) -> Self {
+        let workers = (0..count).map(|i| spawn(i, shared.clone())).collect();
         log::info!("ntv.plugin: 插件线程 {count} 个");
         Self {
             workers,
@@ -133,7 +149,7 @@ impl Pool {
 }
 
 /// Starts plugin thread `index`.
-fn spawn(index: usize, storage: PluginStorage) -> Worker {
+fn spawn(index: usize, shared: Shared) -> Worker {
     let (jobs, mut rx) = mpsc::unbounded::<Job>();
     let load = Arc::new(AtomicUsize::new(0));
     let counter = load.clone();
@@ -145,9 +161,10 @@ fn spawn(index: usize, storage: PluginStorage) -> Worker {
             let spawner = pool.spawner();
             pool.run_until(async move {
                 while let Some(job) = rx.next().await {
-                    let (storage, counter) = (storage.clone(), counter.clone());
+                    let (shared, counter) = (shared.clone(), counter.clone());
                     let task = async move {
-                        let outcome = AssertUnwindSafe(job(storage.clone())).catch_unwind().await;
+                        let storage = shared.storage.clone();
+                        let outcome = AssertUnwindSafe(job(shared)).catch_unwind().await;
                         if outcome.is_err() {
                             log::error!("ntv.plugin: 插件调用 panic，已丢弃这次调用");
                         }
@@ -185,13 +202,14 @@ where
     let (io_tx, mut io_rx) = mpsc::unbounded::<Io>();
     let (done_tx, done_rx) = oneshot::channel::<T>();
     let queued = Instant::now();
-    submit(Box::new(move |storage| {
+    submit(Box::new(move |shared| {
         let started = Instant::now();
         let proxy = Rc::new(Proxy(io_tx));
         let services = Services {
             fetcher: proxy.clone(),
             timer: proxy,
-            storage,
+            storage: shared.storage,
+            memo: shared.memo,
             cancel,
             deadline: CALL_DEADLINE,
         };
@@ -253,8 +271,8 @@ fn report(label: &str, waited: Duration, busy: Duration, total: Duration) {
 
 /// Hands a job to a plugin thread without waiting for it (deleting plugin storage, say); storage changed afterwards is still written.
 pub fn post(job: impl FnOnce(&PluginStorage) + Send + 'static) {
-    let job: Job = Box::new(move |storage| {
-        job(&storage);
+    let job: Job = Box::new(move |shared| {
+        job(&shared.storage);
         Box::pin(async {})
     });
     if let Err(e) = submit(job) {
@@ -352,6 +370,13 @@ mod tests {
         }
     }
 
+    fn shared(storage: PluginStorage) -> Shared {
+        Shared {
+            storage,
+            memo: Memo::new(),
+        }
+    }
+
     const PLUGIN: &str = r#"
 export async function twice() { return JSON.parse(await http.get("https://a.com/n")).n * 2; }
 "#;
@@ -429,7 +454,7 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
 
     #[test]
     fn 同时的调用交给不同的线程() {
-        let pool = Pool::new(2, PluginStorage::memory());
+        let pool = Pool::new(2, shared(PluginStorage::memory()));
         let (tx, rx) = std::sync::mpsc::channel();
         for _ in 0..2 {
             let tx = tx.clone();
@@ -453,10 +478,10 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
     fn 调用结束时改过的存储写盘() {
         let dir = std::env::temp_dir().join(format!("ntv-worker-flush-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let pool = Pool::new(1, PluginStorage::new(Some(dir.clone())));
+        let pool = Pool::new(1, shared(PluginStorage::new(Some(dir.clone()))));
         let (tx, rx) = std::sync::mpsc::channel();
-        pool.submit(Box::new(move |storage| {
-            storage.set("p", "k", "v");
+        pool.submit(Box::new(move |shared| {
+            shared.storage.set("p", "k", "v");
             Box::pin(async move {
                 let _ = tx.send(());
             })
@@ -495,7 +520,7 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
         );
         const CALLS: usize = 8;
         for threads in [1, 2, 4] {
-            let pool = Pool::new(threads, PluginStorage::memory());
+            let pool = Pool::new(threads, shared(PluginStorage::memory()));
             let mut best = Duration::MAX;
             for _ in 0..20 {
                 let (tx, rx) = std::sync::mpsc::channel();

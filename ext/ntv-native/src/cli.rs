@@ -27,7 +27,7 @@ use crate::{
     domain::Capability,
     infrastructure::{
         cli_net::{CliFetcher, CliTimer},
-        script::{CALL_DEADLINE, PluginStorage, Services, cancel::CancelToken},
+        script::{CALL_DEADLINE, Memo, PluginStorage, Services, cancel::CancelToken},
     },
 };
 
@@ -142,6 +142,7 @@ fn execute(options: &Options) -> Result<Value, String> {
     let services = Services {
         fetcher: Rc::new(CliFetcher::new(fixtures, options.offline)),
         storage: storage.clone(),
+        memo: Memo::new(),
         timer: Rc::new(CliTimer),
         cancel: CancelToken::default(),
         deadline: CALL_DEADLINE,

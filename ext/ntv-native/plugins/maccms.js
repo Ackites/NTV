@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          maccms
 // @name        苹果 CMS
-// @version     4
+// @version     5
 // @api         2
 // @provides    source
 // @description 苹果 CMS 采集接口（V10 / V8，JSON / XML / 海洋 xmlsea，UTF-8 / GBK；兼容海洋、飞飞、马克斯、赞片、赤兔等 CMS 资源站）；每个资源站添加为一个播放源
@@ -25,6 +25,13 @@ const SEARCH_PROBE = "爱";
 
 /** The separator between lines. */
 const LINE_SEPARATOR = "$$$";
+
+/**
+ * Search results (`ac=detail`) already carry every video's lines, so they stay in the memory cache this long (seconds) and the `detail` right after uses them
+ * instead of requesting again (saving one round trip per candidate when play is tapped). Keyed by API URL, so the resource sites of one plugin never mix.
+ */
+const DETAIL_TTL = 600;
+const detailKey = (api, id) => `detail ${api} ${id}`;
 
 // ---------- The API URL ----------
 
@@ -254,15 +261,23 @@ export const source = {
     return { api };
   },
 
+  /** Searches by title: only the video information is handed out while the full videos with their lines stay in the memory cache for `detail`. */
   async search(keyword, page) {
-    const r = await vodList(base(), [["wd", String(keyword)], ["pg", String(Math.max(1, page || 1))]]);
+    const api = base();
+    const r = await vodList(api, [["wd", String(keyword)], ["pg", String(Math.max(1, page || 1))]]);
+    for (const v of r.items) {
+      if (v.lines?.length) cache.set(detailKey(api, v.id), JSON.stringify(v), DETAIL_TTL);
+    }
     const items = r.items.map(({ id, title, poster, remarks, year }) => ({ id, title, poster, remarks, year }));
     return { items, hasMore: r.page < r.pageCount };
   },
 
   /** A video detail (its lines and episodes); null when the site does not have it. */
   async detail(id) {
-    const r = await vodList(base(), [["ids", String(id)]]);
+    const api = base();
+    const cached = cache.get(detailKey(api, String(id)));
+    if (cached) return JSON.parse(cached);
+    const r = await vodList(api, [["ids", String(id)]]);
     return pick(r.items, String(id));
   },
 };

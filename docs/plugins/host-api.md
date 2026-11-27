@@ -10,6 +10,7 @@
 | [`html`](#html解析网页) | 解析网页，用 CSS 选择器查找元素 |
 | [`crypto`](#crypto加解密) | AES / DES / 3DES 加解密、RSA 公钥加密、随机字节、编码转换 |
 | [`storage`](#storage插件存储) | 插件自己的持久化键值 |
+| [`cache`](#cache内存缓存) | 插件的内存缓存：带有效期，跨调用共享，不落盘 |
 | [`console`](#console日志) | 写应用日志 |
 
 另外是 JavaScript 标准库（ES2023）：`Promise` 与 `async/await`、`JSON`、`RegExp`、`Map`/`Set`、`Date`、`Math`、`BigInt`、`Proxy`/`Reflect`、`encodeURIComponent`、`atob`/`btoa`、`queueMicrotask` 等。
@@ -332,6 +333,29 @@ const token = await cached("token", 50 * 60 * 1000, refreshToken);
 注意：同一个插件的几次调用可能同时在跑，它们读写的是同一份存储，后写的覆盖先写的。不要指望“读-改-写”之间没有别人插进来；缓存这种覆盖了也没关系的数据最合适。
 
 ---
+
+## `cache`：内存缓存
+
+“刚算过的结果”放这里，下一次调用直接用：带有效期，跨调用、跨插件线程共享，只在内存里（读写不碰磁盘），应用重启后清空。
+
+| 函数 | 说明 |
+|---|---|
+| `cache.get(key)` | 有效期内的值（字符串），没有或过期时为 `null` |
+| `cache.set(key, value, seconds)` | 存一个字符串 `seconds` 秒（最长一天）；值不是字符串时抛 `TypeError`，有效期不是正数时抛错；单项超过 1 MB 时不存 |
+| `cache.remove(key)` | 删掉 |
+
+```js
+// 苹果 CMS：搜索结果里已经带着每部影片的线路，留十分钟给紧接着的 detail 用（点播放时每个候选省一次请求）
+for (const v of items) cache.set(`detail ${api} ${v.id}`, JSON.stringify(v), 600);
+// detail 里先看缓存
+const hit = cache.get(`detail ${api} ${id}`);
+if (hit) return JSON.parse(hit);
+```
+
+- 按插件隔开：别的插件看不到；同一个插件的多个实例（多个资源站）共用，键里带上实例的地址；
+- 所有插件合计 8 MB，最久没用的先丢：**随时可能取不到**，没命中时照常去取数据；
+- 与 `storage` 的分工：要跨重启保留的（登录令牌）放 `storage`；能重新算出来、只是想省一次请求的放 `cache`；
+  整个 HTTP 响应能直接复用的，用请求上的 `cache: 秒数`（见上文“缓存”）更省事。
 
 ## `console`：日志
 

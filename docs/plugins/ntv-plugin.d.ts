@@ -366,6 +366,14 @@ declare namespace NTV {
     keys(): string[];
   }
 
+  interface Cache {
+    /** The value while valid, `null` when absent or expired. */
+    get(key: string): string | null;
+    /** Stores a string for `seconds` (a day at most); a single item above 1 MB is not stored. */
+    set(key: string, value: string, seconds: number): void;
+    remove(key: string): void;
+  }
+
   interface Console {
     log(...values: unknown[]): void;
     info(...values: unknown[]): void;
@@ -382,6 +390,8 @@ declare const util: NTV.Util;
 declare const html: NTV.Html;
 declare const crypto: NTV.Crypto;
 declare const storage: NTV.Storage;
+/** A plugin's memory cache: it has a lifetime, is shared across calls, never touches the disk and may be evicted at any time. */
+declare const cache: NTV.Cache;
 declare const console: NTV.Console;
 declare function atob(data: string): string;
 declare function btoa(data: string): string;

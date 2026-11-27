@@ -3,7 +3,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use serde_json::{Value, json};
 
-use super::{FetchFuture, Fetcher, PluginStorage, Sandbox, Services, block_on, call};
+use super::{FetchFuture, Fetcher, Memo, PluginStorage, Sandbox, Services, block_on, call};
 use crate::infrastructure::http::{Reply, Request};
 
 #[derive(Default)]
@@ -80,6 +80,19 @@ export async function manual() {
 export async function binary() {
   return (await http.request({ url: "https://pan.example/binary", responseType: "base64" })).body;
 }
+export async function memo() {
+  const before = cache.get("k");
+  cache.set("k", "v1", 60);
+  cache.set("short", "x", 0.001);
+  await util.sleep(5);
+  const errors = [];
+  try { cache.set("o", { a: 1 }, 60); } catch (e) { errors.push(e.name); }
+  try { cache.set("o", "x", 0); } catch (e) { errors.push(e.message); }
+  cache.set("gone", "y", 60);
+  cache.remove("gone");
+  return [before, cache.get("k"), cache.get("short"), cache.get("gone"), errors];
+}
+export function memoRead() { return cache.get("k"); }
 export async function cached() {
   const a = await http.get("https://pan.example/target", {}, { cache: 60 });
   const b = await http.get("https://pan.example/target", {}, { cache: 60 });
@@ -493,4 +506,37 @@ export async function together() {
     let got = block_on(call(PROBE, &sandbox, "together", &[])).unwrap();
     assert_eq!(got, json!(["目录", "目录", "目录"]));
     assert_eq!(*slow.sent.borrow(), 1 + 2);
+}
+
+#[test]
+fn 内存缓存跨调用保留_有效期_按插件隔开() {
+    // The plugin thread pool shares one memory cache in the app, so several calls use the same one
+    let memo = Memo::new();
+    let call_as = |plugin: &str, export: &str| {
+        let hosts: [String; 0] = [];
+        let sandbox = Sandbox {
+            plugin,
+            hosts: &hosts,
+            config: &[],
+            services: Services {
+                memo: memo.clone(),
+                ..Services::with_fetcher(Rc::new(Drive::default()))
+            },
+        };
+        block_on(call(SCRIPT, &sandbox, export, &[])).unwrap()
+    };
+    assert_eq!(
+        call_as("memo-a", "memo"),
+        json!([
+            null,
+            "v1",
+            null,
+            null,
+            ["TypeError", "cache.set 的有效期应为正数（秒）"]
+        ])
+    );
+    // It is still there on the next call (in a brand new script environment)
+    assert_eq!(call_as("memo-a", "memoRead"), json!("v1"));
+    // Other plugins do not see it
+    assert_eq!(call_as("memo-b", "memoRead"), Value::Null);
 }
