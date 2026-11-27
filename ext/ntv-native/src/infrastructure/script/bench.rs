@@ -100,4 +100,25 @@ fn bench() {
             block_on(call(maccms, &sandbox, "source.search", &args)).unwrap();
         });
     }
+
+    // Scraping: a list page of about 100 KB, taking every entry's link, title and tags
+    let item = r#"<li class="item"><a href="/v/1.html" title="片名"><img data-src="/p/1.jpg"></a><span class="tag">HD</span><p class="desc">简介文字简介文字简介文字简介文字简介文字简介文字</p></li>"#;
+    let page = format!(
+        "<html><head><title>列表</title></head><body><div class=\"nav\"></div><ul class=\"list\">{}</ul></body></html>",
+        item.repeat(300)
+    );
+    let probe = "export async function scrape() {\n\
+        const doc = html.parse(await http.get(\"https://a.com/list\"));\n\
+        return doc.select(\"ul.list > li.item\").map((li) => ({ href: li.selectOne(\"a\").attr(\"href\"), title: li.selectOne(\"a\").attr(\"title\"), tag: li.selectOne(\".tag\").text }));\n\
+    }";
+    let sandbox = Sandbox {
+        plugin: "bench",
+        hosts: &hosts,
+        config: &[],
+        services: Services::with_fetcher(Rc::new(Fixture(page.clone()))),
+    };
+    let label = format!("html 刮削（{} KB，300 条）", page.len() / 1024);
+    time(&label, || {
+        block_on(call(probe, &sandbox, "scrape", &[])).unwrap();
+    });
 }

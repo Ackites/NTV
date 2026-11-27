@@ -36,6 +36,8 @@ num-bigint = "0.4"
 getrandom = "0.4"
 spki = { version = "0.8", features = ["alloc"] }
 pkcs1 = { version = "0.8", features = ["alloc"] }
+scraper = { version = "0.29", default-features = false, features = ["errors"] }
+ego-tree = "0.11"
 
 [dev-dependencies]
 nsh-core = { version = "=0.7.1", features = ["shader"] }

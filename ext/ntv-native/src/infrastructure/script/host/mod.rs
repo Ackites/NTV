@@ -11,6 +11,7 @@
 
 pub mod console;
 mod crypto;
+mod html;
 pub mod http;
 mod http_cache;
 pub mod storage;
@@ -196,6 +197,7 @@ pub(super) fn install<'js>(
     )?;
     http::install(ctx)?;
     crypto::install(ctx)?;
+    html::install(ctx)?;
     util::install(ctx)?;
     storage::install(ctx)?;
     console::install(ctx)

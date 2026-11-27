@@ -112,6 +112,32 @@ export function cryptoTools() {
     error,
   ];
 }
+export function scrape() {
+  // Broken HTML: unclosed li and p elements and uppercase tags
+  const doc = html.parse(`<html><head><title>片库</title></head><BODY>
+    <ul class="list"><li><a href="/v/1.html" title="肖申克的救赎">肖申克</a><span class="tag">HD</span>
+    <li><a href="/v/2.html">霸王别姬</a>
+    </ul><p>简介   第一段
+    <div id="play"><script>var player_aaaa={"url":"https:\/\/a.com\/1.m3u8"}
+</script></div>`);
+  const links = doc.select("ul.list > li > a");
+  const first = doc.selectOne("li");
+  const play = doc.selectOne('#play script');
+  let errors = [];
+  try { doc.select("a[["); } catch (e) { errors.push(e.message.startsWith("CSS 选择器无效")); }
+  try { Object.getPrototypeOf(doc).select.call({}, "a"); } catch (e) { errors.push(e.message); }
+  return [
+    links.map((a) => [a.attr("href"), a.text, a.attr("title")]),
+    doc.selectOne("title").text, doc.tag, doc.parent,
+    first.tag, first.children.map((c) => c.tag), first.select(":scope > span").length, first.selectOne("a").parent.tag,
+    first.attrs, doc.selectOne("a").attrs, doc.selectOne("p").text,
+    JSON.parse(play.rawText.match(/player_aaaa=(\{.*\})/)[1]).url,
+    doc.selectOne("span").outerHtml, doc.selectOne("ul").html.includes("<li>"),
+    doc.selectOne("nothing"), doc.selectOne("html").parent.tag, JSON.stringify(first),
+    errors,
+    [doc.select("li:has(span.tag)").length, doc.selectOne("li:nth-child(2) a").text, doc.select('a[href^="/v/"]:not([title])').length],
+  ];
+}
 export async function notThrowing() {
   const r = await http.request({ url: "https://pan.example/missing" });
   let thrown = null;
@@ -391,6 +417,34 @@ fn 加解密与摘要的编码选项() {
             "164b7a7b",
             "5bdcc146",
             "解密失败：填充不对（密钥、iv 或填充方式不对，或数据不完整）"
+        ])
+    );
+}
+
+#[test]
+fn 解析_html_用_css_选择器查找() {
+    assert_eq!(
+        ok("scrape").0,
+        json!([
+            [["/v/1.html", "肖申克", "肖申克的救赎"], ["/v/2.html", "霸王别姬", null]],
+            "片库",
+            null,
+            null,
+            "li",
+            ["a", "span"],
+            1,
+            "li",
+            {},
+            { "href": "/v/1.html", "title": "肖申克的救赎" },
+            "简介 第一段",
+            "https://a.com/1.m3u8",
+            "<span class=\"tag\">HD</span>",
+            true,
+            null,
+            null,
+            "{}",
+            [true, "不是 html.parse 得到的节点"],
+            [1, "霸王别姬", 1]
         ])
     );
 }

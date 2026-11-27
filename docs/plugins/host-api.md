@@ -7,6 +7,7 @@
 | [`config`](#config配置项) | 用户填写的配置项（只读） |
 | [`http`](#http联网) | 联网：`get` 取文本、`request` 任意请求 |
 | [`util`](#util工具) | Base64、哈希与 HMAC、解析 JSON（大整数不丢精度）与 XML、拼接地址、等待 |
+| [`html`](#html解析网页) | 解析网页，用 CSS 选择器查找元素 |
 | [`crypto`](#crypto加解密) | AES / DES / 3DES 加解密、RSA 公钥加密、随机字节、编码转换 |
 | [`storage`](#storage插件存储) | 插件自己的持久化键值 |
 | [`console`](#console日志) | 写应用日志 |
@@ -210,6 +211,40 @@ const sign = util.hmac("sha256", config.SECRET, `${path}\n${ts}`);
 ```
 
 ---
+
+## `html`：解析网页
+
+刮削网页的播放源、解析插件用它代替正则：按浏览器的规则解析（html5ever，残缺的标签、没闭合的段落都能容忍），用 CSS 选择器查找元素。
+
+```js
+const doc = html.parse(await http.get(`${base}/search?wd=${encodeURIComponent(keyword)}`));
+const items = doc.select("ul.list > li").map((li) => {
+  const a = li.selectOne("a");
+  return { id: a.attr("href"), title: a.attr("title") || a.text, cover: li.selectOne("img")?.attr("data-src") };
+});
+// 播放页里的 var player_aaaa = {...}
+const script = doc.select("script").find((s) => s.rawText.includes("player_aaaa"));
+const player = JSON.parse(script.rawText.match(/player_aaaa\s*=\s*(\{.*?\})\s*</s)?.[1] ?? "{}");
+```
+
+`html.parse(text)` 得到文档。文档与元素是同一种节点：
+
+| 成员 | 说明 |
+|---|---|
+| `select(css)` | 后代里匹配选择器的元素，按文档顺序的数组；选择器无效时抛错“CSS 选择器无效：…” |
+| `selectOne(css)` | 第一个匹配的元素，没有时为 `null` |
+| `attr(name)` | 属性值，没有时为 `null` |
+| `tag` | 小写标签名（文档为 `null`） |
+| `attrs` | 全部属性（对象） |
+| `text` | 全部文字，连续空白合成一个空格、去掉首尾空白：取标题、简介用它 |
+| `rawText` | 全部文字原样：取 `<script>` 里的代码用它 |
+| `html` / `outerHtml` | 内部 / 连同自身的 HTML |
+| `children` | 子元素数组 |
+| `parent` | 父节点：根元素 `<html>` 的父节点是文档，文档为 `null` |
+
+- 选择器是 CSS Selectors Level 4 的常用部分：标签、类、id、属性（`[href^="/v/"]`、`[data-id]`）、组合（空格、`>`、`+`、`~`）、`:first-child`、`:nth-child(2n)`、`:not(...)`、`:has(...)`、`:scope`（元素上调用时指它自己：`li.select(":scope > a")`）等；
+- 节点只是句柄（树在宿主里），每次取成员都现算：循环里反复用的值先存到变量里；`JSON.stringify(节点)` 是 `{}`，要输出请取出需要的字段；
+- 一次最多解析 8 MB；相对地址用 `util.resolveUrl(页面地址, href)` 补全。
 
 ## `crypto`：加解密
 
