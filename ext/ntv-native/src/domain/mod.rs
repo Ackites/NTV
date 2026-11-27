@@ -15,5 +15,5 @@ pub use section::{
     BuiltinSection, Fact, Page, Section, SectionLayout, Tile, default_detail_sections,
     normalize_sections,
 };
-pub use source::{Episode, PlayLine, SourceDetail, SourceItem, SourcePage, is_media_url};
+pub use source::{Episode, PlayLine, SourceDetail, SourceItem, SourcePage};
 pub use theme::{Appearance, GlassSpec, ShapeSpec, ThemeSpec};

@@ -45,10 +45,18 @@ impl Fetcher for Drive {
             ("GET", "/moved") => reply(302, &[("location", "https://pan.example/target")], b""),
             ("GET", "/binary") => reply(200, &[], &[0xff, 0x00, 0x01]),
             ("GET", "/missing") => reply(404, &[], b"nope"),
+            // GBK bodies: one declared in Content-Type and one declaring nothing (inferred from invalid UTF-8)
+            ("GET", "/gbk-declared") => reply(200, &[("content-type", "text/html; charset=GBK")], &gbk("凡人修仙传")),
+            ("GET", "/gbk-guessed") => reply(200, &[], &gbk("凡人修仙传")),
             _ => reply(500, &[], b"unexpected"),
         };
         Box::pin(async move { Ok(result) })
     }
+}
+
+/// The GBK encoding of a text.
+fn gbk(text: &str) -> Vec<u8> {
+    encoding_rs::GBK.encode(text).0.into_owned()
 }
 
 const SCRIPT: &str = r#"
@@ -77,6 +85,17 @@ export async function notThrowing() {
   let thrown = null;
   try { await http.get("https://pan.example/missing"); } catch (e) { thrown = e.message; }
   return [r.status, r.body, thrown];
+}
+export async function decoded() {
+  const declared = await http.get("https://pan.example/gbk-declared");
+  const guessed = (await http.request({ url: "https://pan.example/gbk-guessed" })).body;
+  return [declared, guessed];
+}
+export function bigJson() {
+  const v = util.parseJson('\uFEFF{"id":647857611424858373,"neg":-9007199254740993,"safe":9007199254740991,"f":1.5,"list":[{"id":123}]}');
+  let error = null;
+  try { util.parseJson("{坏"); } catch (e) { error = e.message.startsWith("不是有效的 JSON"); }
+  return [v.id, v.neg, v.safe, v.f, v.list[0].id, error];
 }
 export async function badMethod() { return await http.request({ method: "GE T", url: "https://pan.example/x" }); }
 export function tools() {
@@ -277,5 +296,25 @@ export function deep() {
             .unwrap_err()
             .to_string()
             .contains("could not load module")
+    );
+}
+
+#[test]
+fn 文本正文按编码解码() {
+    assert_eq!(ok("decoded").0, json!(["凡人修仙传", "凡人修仙传"]));
+}
+
+#[test]
+fn 大整数不丢精度的_json_解析() {
+    assert_eq!(
+        ok("bigJson").0,
+        json!([
+            "647857611424858373",
+            "-9007199254740993",
+            9007199254740991_u64,
+            1.5,
+            123,
+            true
+        ])
     );
 }

@@ -4,12 +4,12 @@ import { allSubscriptions, manifestOf } from "./subscriptions";
 
 export interface Plugin {
   manifest: PluginManifest;
-  source: string | null;
+  source: string;
   url: string | null;
 }
 
 /** The built-in plugins, whose manifests are read at start-up; the first providing a media library is the default home source. */
-const builtins: Plugin[] = Plugins.builtins().map((b) => ({ manifest: b.manifest, source: b.source ?? null, url: null }));
+const builtins: Plugin[] = Plugins.builtins().map((b) => ({ manifest: b.manifest, source: b.source, url: null }));
 
 /** Whether it is a built-in plugin's id, which a subscribed plugin may not reuse. */
 export const isBuiltinId = (id: string) => builtins.some((p) => p.manifest.id === id);

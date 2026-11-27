@@ -76,8 +76,7 @@ fn source() -> &'static str {
 /// The TMDB plugin with its token filled in.
 fn tmdb() -> PluginRef {
     PluginRef {
-        id: "tmdb".to_owned(),
-        source: Some(source().to_owned()),
+        source: source().to_owned(),
         config: BTreeMap::from([("TMDB_TOKEN".to_owned(), TOKEN.to_owned())]),
     }
 }

@@ -1,53 +1,36 @@
-//!
-
-use std::{future::Future, pin::Pin};
+//! Built-in plugins: the `plugins/*.js` shipped with the app, scripts just like subscribed plugins, run in the same sandbox and following the same contract.
+//! The app has only this kind of plugin: there is no special implementation compiled into it, so anything a built-in plugin can do a third-party one can do too.
 
 use nsh_core::prelude::*;
-use serde_json::Value;
 
-use crate::{
-    domain::PluginManifest,
-    infrastructure::{maccms, script::ScriptError},
-};
+use crate::domain::PluginManifest;
 
+/// The sources of the built-in plugins: the first one providing a media library is the default home source.
 const SCRIPTS: &[&str] = &[
     include_str!("../../plugins/douban.js"),
     include_str!("../../plugins/tmdb.js"),
     include_str!("../../plugins/liquid-glass.js"),
+    include_str!("../../plugins/maccms.js"),
 ];
 
-pub type NativeFuture = Pin<Box<dyn Future<Output = Result<Value, ScriptError>>>>;
-
-pub struct Native {
-    pub manifest: &'static str,
-    pub call: fn(export: String, args: Vec<Value>, config: Vec<(String, Value)>) -> NativeFuture,
-}
-
-const NATIVES: &[Native] = &[Native {
-    manifest: maccms::plugin::MANIFEST,
-    call: maccms::plugin::call,
-}];
-
+/// A built-in plugin handed to TSX: its manifest and its source.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct BuiltinPlugin {
     pub manifest: PluginManifest,
-    pub source: Option<String>,
+    pub source: String,
 }
 
+/// All built-in plugins. The manifests of the built-in plugins are checked by the tests, so one that cannot be read here is skipped.
 pub fn all() -> Vec<BuiltinPlugin> {
-    let scripts = SCRIPTS.iter().filter_map(|source| {
-        Some(BuiltinPlugin {
-            manifest: PluginManifest::parse(source).ok()?,
-            source: Some((*source).to_owned()),
+    SCRIPTS
+        .iter()
+        .filter_map(|source| {
+            Some(BuiltinPlugin {
+                manifest: PluginManifest::parse(source).ok()?,
+                source: (*source).to_owned(),
+            })
         })
-    });
-    let natives = NATIVES.iter().filter_map(|native| {
-        Some(BuiltinPlugin {
-            manifest: PluginManifest::parse(native.manifest).ok()?,
-            source: None,
-        })
-    });
-    scripts.chain(natives).collect()
+        .collect()
 }
 
 /// The source of the built-in script plugin `id` (for tests).
@@ -57,12 +40,6 @@ pub fn script(id: &str) -> &'static str {
         .iter()
         .find(|s| PluginManifest::parse(s).is_ok_and(|m| m.id == id))
         .unwrap_or_else(|| panic!("没有内置脚本插件 {id}"))
-}
-
-pub fn native(id: &str) -> Option<&'static Native> {
-    NATIVES
-        .iter()
-        .find(|n| PluginManifest::parse(n.manifest).is_ok_and(|m| m.id == id))
 }
 
 #[cfg(test)]
@@ -85,8 +62,7 @@ mod tests {
             }
         }
         let plugin = PluginRef {
-            id: "liquid-glass".to_owned(),
-            source: Some(script("liquid-glass").to_owned()),
+            source: script("liquid-glass").to_owned(),
             ..PluginRef::default()
         };
         let t = block_on(theme::theme(
@@ -113,17 +89,11 @@ mod tests {
     #[test]
     fn 内置插件的清单都有效且不重名() {
         let mut ids = Vec::new();
-        for source in SCRIPTS
-            .iter()
-            .copied()
-            .chain(NATIVES.iter().map(|n| n.manifest))
-        {
+        for source in SCRIPTS {
             let m = PluginManifest::parse(source).unwrap_or_else(|e| panic!("{e}"));
             ids.push(m.id);
         }
         assert_eq!(ids, ["douban", "tmdb", "liquid-glass", "maccms"]);
         assert_eq!(all().len(), 4);
-        assert!(all()[3].source.is_none());
-        assert!(native("maccms").is_some() && native("douban").is_none());
     }
 }

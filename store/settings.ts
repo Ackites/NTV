@@ -39,7 +39,7 @@ export const missingSettings = (plugin: Plugin): ConfigField[] => missingFields(
 export const isConfigured = (plugin: Plugin) => missingSettings(plugin).length === 0;
 
 export function refOf(plugin: Plugin, fields: Record<string, string> = {}): PluginRef {
-  return { id: plugin.manifest.id, source: plugin.source, config: { ...settingsOf(plugin), ...fields } };
+  return { source: plugin.source, config: { ...settingsOf(plugin), ...fields } };
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

@@ -43,7 +43,7 @@ CLI、宿主与 crate 必须是同一版本：
 ## 插件
 
 - 插件的写法、约定与示例见 [plugins/README.md](plugins/README.md)。
-- 内置脚本插件在 `ext/ntv-native/plugins/`（`douban.js`、`tmdb.js`、`liquid-glass.js`），由 `application/builtins.rs` 的 `include_str!` 编进应用；新增内置插件时加到那里的 `SCRIPTS`，并补测试（参考 `application/catalog/tests.rs`）。原生内置插件（苹果 CMS）列在 `NATIVES`。
+- 内置脚本插件在 `ext/ntv-native/plugins/`（`douban.js`、`tmdb.js`、`liquid-glass.js`、`maccms.js`），由 `application/builtins.rs` 的 `include_str!` 编进应用；新增内置插件时加到那里的 `SCRIPTS`，并补测试（参考 `application/catalog/tests.rs`、`application/source/maccms_tests.rs`）。
 - 内置插件的 id 不能被订阅的插件占用；改内置插件时同样要增大 `@version`（订阅判断、主题重新套用都看它）。
 - `docs/plugins/examples/` 的示例由 `application/doc_examples.rs` 测试；改了宿主能力或约定，示例与文档要一起改。
 - 宿主新增能力或改了约定：改 `@api` 版本要慎重（`@api` 必须与应用一致，旧插件会被拒绝安装）；只新增可选的能力时不改版本。

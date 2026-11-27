@@ -17,8 +17,8 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 ┌───────▼────────────────────────────────┐      ┌───────▼─────────────────────┐
 │ ntv-native（Rust）                      │      │ ntv-player（Rust + Java）   │
 │ 插件运行时：清单、按扩展点调用、整理返回值│      │ Media3 ExoPlayer、去广告    │
-│ ├ 脚本插件：QuickJS 沙箱 + 宿主能力      │      │ 离线下载（前台服务）        │
-│ └ 原生插件：苹果 CMS                     │      │ 投屏（DLNA + 代理）         │
+│ └ 插件：QuickJS 沙箱 + 宿主能力          │      │ 离线下载（前台服务）        │
+│   （内置与订阅的都是脚本）               │      │ 投屏（DLNA + 代理）         │
 └─────────────────────────────────────────┘      └─────────────────────────────┘
 ```
 
@@ -32,7 +32,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | 扩展点 | 插件导出 | 框架怎么用 | 内置 |
 |---|---|---|---|
 | `catalog` | `catalog.{home, list, detail, search, related?}` | 首页的区块（用户选的首页来源）、榜单页、搜索、影视详情与详情页正文的区块、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
-| `source` | `source.{search, detail, validate?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配 | 苹果 CMS（原生） |
+| `source` | `source.{search, detail, validate?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配 | 苹果 CMS |
 | `resolver` | `resolver.resolve` | 选集不是媒体地址且域名在 `@match` 内时，播放前换成媒体地址与请求头 | — |
 | `theme` | `theme.get` | 深浅交给 nsh `setColorScheme`（播放页强制深色）；颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 `radius` / `radius-artwork`，交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
 
@@ -45,10 +45,9 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | 层 | 内容 |
 |---|---|
 | `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
-| `application/` | `runtime.rs` 插件运行时：按 `PluginRef` 找到后端（脚本源码 / 原生 id），检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
+| `application/` | `runtime.rs` 插件运行时：读 `PluginRef` 里源码的清单，检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
 | `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`host/` 宿主能力（`http`、`util`、`storage`、`console`、`config`），`net.rs` 网络出口 |
-| `infrastructure/maccms/` | 苹果 CMS V10 协议：地址规范化、JSON / XML（含海洋 CMS 的 xmlsea）解析、播放串解析；`plugin.rs` 把它包装成原生内置播放源插件 |
-| `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`get_text` 跟随重定向（原生插件），`send_once` 任意方法、不跟随重定向（脚本插件，由运行时逐跳检查域名） |
+| `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
 | `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
 
 `tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（量子、非凡、暴风、红牛、看看、光速）。`docs/plugins/examples/` 的示例插件也由 `application/doc_examples.rs` 跑着。
@@ -60,21 +59,22 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 - **JSON 桥**：参数、宿主函数的复杂参数与返回值都在 JS 与 Rust 之间按 JSON 转换（`ctx.json_parse` / `json_stringify`，QuickJS 原生实现）。
 - **宿主能力**（[plugins/host-api.md](plugins/host-api.md)）：
   - `http.get` / `http.request`：只能访问 `@hosts` 内的域名（WHATWG URL 解析后比对，检查与请求用同一个结果），重定向由运行时逐跳跟随、每跳重新检查，最多 5 次，Fetch 规范的 303 / POST 降级；`request` 支持任意方法、请求体、响应头与 `Set-Cookie`、手动重定向、Base64 正文；
-  - `util`：Base64、md5/sha1/sha256 与 HMAC、XML → 元素树（roxmltree）、拼接地址、`sleep`；
+  - 文本正文按编码解码（`charset.rs`：BOM → `Content-Type` 的 charset → XML 声明 → 合法 UTF-8 → GB18030），GBK 的老站点也能直接拿到文字；
+  - `util`：Base64、md5/sha1/sha256 与 HMAC、不丢大整数精度的 JSON 解析（`parseJson`：没有 16 位以上的数字时直接走原生 `JSON.parse`）、XML → 元素树（roxmltree）、拼接地址、`sleep`；
   - `storage`：按插件 id 隔开的持久化键值，256 KB，`<应用数据目录>/plugin-storage/<id>.json`，引擎线程上带内存缓存，卸载插件时删除；
   - `console`：写应用日志，前缀 `ntv.plugin[id]`；
   - `config`：冻结的只读对象，按类型给出（开关为布尔值）。
 - **错误**：给用户的只有异常消息（“插件的 catalog.list 出错：…”），完整信息与脚本调用栈写日志。
 - **线程**：插件跑在 nsh 引擎线程上（nsh 的 `fetch` 只能在引擎任务里用），等网络时让出；一次调用一两毫秒，不需要挪到别的线程。
 
-### 原生内置插件
+### 内置的苹果 CMS 插件
 
-苹果 CMS 是 Rust 实现的插件：清单是代码里的一段声明块（`@hosts *`、`@field api url 接口地址`），调用时 TSX 不传源码，`runtime` 按 id 找到 `maccms::plugin::call`，导出 `source.validate`、`source.search`、`source.detail`，返回约定格式的 JSON，再由应用层统一整理。
+`plugins/maccms.js`：和第三方插件一样的脚本（`@hosts *`、`@field api url 接口地址`），导出 `source.validate`、`source.search`、`source.detail`。它原先是 Rust 实现的“原生插件”，改写成脚本后在同一批真实样本上跑同一套测试（`application/source/maccms_tests.rs`），原生路径随之删掉：应用里只有一种插件，内置插件能做的第三方插件也能做。一次搜索（解析一页 87 KB 的 JSON 并拆开全部播放串）约 3 ms，相对几百毫秒的网络可以忽略。
 
 兼容性（实测影视站长圈列出的 15 个资源站、41 个接口地址的 `ac=list` / `detail` / `videolist` 全部能解析）：
 
 - **地址**：`at/xml`、`at/xmlsea`、`at/seaxml`、`at/josn` 等格式声明一律去掉（响应格式按内容识别），保留 `from/<线路>`；`api.php/provide/vod`、`provide/vod`、`api/provide/vod`、`xinlangapi.php/provide/vod`、`api.php/seacms/vod` 等路径原样保留。
-- **编码**：`http::get_text` 经 `charset.rs` 解码：BOM → `Content-Type` 的 charset → XML 声明的 encoding → 合法 UTF-8 → GB18030（老站点的 GBK / GB2312）。
+- **编码**：宿主的 `http` 按 `charset.rs` 解码（老站点的 GBK / GB2312 也是正确的文字）；雪花 id 用 `util.parseJson` 解析，不丢精度。
 - **响应**：JSON（字段可能是数字或字符串、雪花 id 不丢精度）、XML（含海洋 CMS 的 `集名$地址$线路`、CDATA）；网页（首页、防火墙页、404 页）报“不是苹果 CMS 接口的响应”，不当成格式损坏的 XML。
 - **查询**：详情与搜索先用 V10 的 `ac=detail`；返回网页、非接口内容或 HTTP 错误时改用 `ac=videolist`（V8、马克斯）再试一次；超时、网络错误与接口明确返回的错误不重试。
 - **测试连接**：分类列表能解析，并试一次按片名搜索；禁止关键字搜索的站（茅台、影剧：`code 1002`）找不到片子，添加时就拒绝并说明原因。
@@ -265,7 +265,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 | 插件不画界面，只给描述（区块与排布、主题 token 与着色器） | release 构建禁止执行字符串代码，TSX 侧跑不了插件的界面；签名包要我们签名、还得自己嵌原生视图，第三方用不了。描述式既能定制，又保证外观统一 |
 | 插件引擎用 nsh 自带的 QuickJS（`quickjs-jit` 同版本） | 同一个 crate 在构建图里只有一份，不重复链接 C 库；比 Boa 快 3～5 倍，APK 小 17.8 MB |
 | 每次调用一个新运行时，状态放 `storage` | 插件之间、调用之间完全隔离，限制按调用计；创建一次约 0.1 ms |
-| 苹果 CMS 做成原生插件 | 已有成熟、带真实样本测试的 Rust 实现；按同一份约定输出 JSON，由应用层统一整理 |
+| 只有脚本插件，没有原生插件 | 第三方插件不可能是原生代码（运行时不能加载别人的原生代码），内置插件也用脚本，才能证明插件机制本身够用、并让内置插件随订阅单独更新。重活（编码、JSON、XML、哈希）由宿主做成原生能力交给脚本调用 |
 | 播放源是“插件 + 实例” | 资源站只差接口地址；一个插件多个实例，表单由 `@field` 生成，不用为每种播放源写页面 |
 | 解析插件用 `@match` 声明范围，与 `@hosts` 分开 | “哪些地址交给我”与“我能访问哪里”是两回事；按域名匹配，结果可缓存 |
 | 去广告不开放给插件 | 在播放器线程上同步执行，起播延迟敏感 |

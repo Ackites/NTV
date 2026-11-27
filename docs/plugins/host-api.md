@@ -83,7 +83,7 @@ function token() {
 
 ### `http.get(url, headers?)` → `Promise<string>`
 
-最常用的写法：GET，自动跟随重定向，返回响应文本（按 UTF-8 解码）。**非 2xx 抛错**，消息形如“服务器返回 HTTP 404”。
+最常用的写法：GET，自动跟随重定向，返回响应文本（按编码解码：BOM → `Content-Type` 的 charset → XML 声明 → 合法 UTF-8 → GB18030，GBK 的老站点也能直接拿到正确的文字）。**非 2xx 抛错**，消息形如“服务器返回 HTTP 404”。
 
 ```js
 const data = JSON.parse(await http.get(`${API}/movie/${id}`, { Referer: "https://m.douban.com/" }));
@@ -119,7 +119,7 @@ try {
 | `url` | 最后一跳的地址（跟随了重定向时与请求的不同） |
 | `headers` | 响应头，名称**小写**；同名的按标准用“, ”合并 |
 | `setCookie` | 所有 `Set-Cookie` 的值（数组；它们不能合并） |
-| `body` | 正文：文本，或 Base64 |
+| `body` | 正文：文本（编码规则同 `http.get`），或 Base64 |
 
 重定向按 Fetch 规范处理：303 一律改成不带正文的 GET；301、302 的 POST 改成 GET；307、308 原样重发。
 
@@ -156,6 +156,7 @@ const tree = util.parseXml(list.body);
 | `util.base64Decode(text)` | 字符串 | Base64 → 按 UTF-8 解码的文本；兼容 URL 安全字母表（`-_`）与缺少的 `=` 填充；不是 UTF-8 的字节换成替换字符 |
 | `util.hash(algorithm, text)` | 小写十六进制 | `"md5"`、`"sha1"`、`"sha256"`；按 UTF-8 计算 |
 | `util.hmac(algorithm, key, text)` | 小写十六进制 | 同上三种算法的 HMAC |
+| `util.parseJson(text)` | 值 | 与 `JSON.parse` 相同，但超出 JS 安全整数（±2^53）的整数交成字符串，不丢精度（资源站的雪花 id 常有 18 位）；开头的 BOM 忽略。没有 16 位以上的数字时与 `JSON.parse` 一样快 |
 | `util.parseXml(text)` | 元素树 | 见下 |
 | `util.resolveUrl(base, ref)` | 字符串 | 按 WHATWG URL 规范拼接：`resolveUrl("https://a.com/x/index.m3u8", "../seg/1.ts")` → `https://a.com/seg/1.ts`；也可用来规范化地址（`resolveUrl(url, "")`，中文会被百分号编码） |
 | `util.sleep(ms)` | `Promise` | 等待（最长 10 秒），如轮询转码状态 |

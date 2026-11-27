@@ -58,7 +58,8 @@ ntv.plugin: 插件的 detail 出错：用户名或密码不对
 | `src/application/catalog/tests.rs` | 豆瓣插件跑在 `tests/fixtures/douban/` 的真实响应上 |
 | `src/application/catalog/tmdb_tests.rs` | TMDB 插件：令牌、401、混合结果 |
 | `src/application/doc_examples.rs` | 本文档 `examples/` 里的示例：最小媒体库的区块、假的 WebDAV（认证、中文路径、缓存）、假的播放页、橙色与浅色主题（按配置项）、一体插件（同名函数各归各的扩展点） |
-| `src/infrastructure/script/host_tests.rs` | 宿主能力：`http.request`、重定向、`util`、`storage` |
+| `src/infrastructure/script/host_tests.rs` | 宿主能力：`http.request`、重定向、正文编码（GBK）、`util`（含 `parseJson` 大整数）、`storage` |
+| `src/application/source/maccms_tests.rs` | 内置苹果 CMS 插件跑在 18 份真实资源站样本上：按 `ac` 应答的假资源站、HTTP 错误与网络失败、GBK 正文 |
 | `src/infrastructure/script/tests.rs` | 沙箱：导出对象里的函数以对象为 `this` 调用、配置项按类型给出、缺少导出 |
 | `src/application/builtins.rs` | 内置插件的清单；液态玻璃着色器用 nsh 的编译器检查 |
 
@@ -84,5 +85,7 @@ cargo test doc_examples          # 只跑文档示例
 | 豆瓣插件 `catalog.home()` | ≈ 0.3 ms |
 | 解析 83 KB JSON | ≈ 0.6 ms |
 | 豆瓣插件 `catalog.list()`（解析一页 20 部） | ≈ 1.1 ms |
+| 苹果 CMS 插件搜索一页（87 KB JSON，拆开全部播放串） | ≈ 2.8 ms |
+| 苹果 CMS 插件搜索一页（51 KB 海洋 CMS XML） | ≈ 3.7 ms |
 
 插件在引擎线程上执行（等网络时不占用），一次调用一两毫秒，对界面没有影响；但不要在一次调用里做上百毫秒的计算。

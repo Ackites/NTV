@@ -26,7 +26,7 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 | 扩展点 | 插件导出 | 框架用它做什么 | 内置的 |
 |---|---|---|---|
 | `catalog` 媒体库 | `catalog.home`、`list`、`detail`、`search`，可选 `related` | 首页（用户选一个“首页来源”）与详情页正文的区块、榜单页、搜索 | 豆瓣、TMDB |
-| `source` 播放源 | `source.search`、`detail`，可选 `validate` | 点“播放”时按片名在所有播放源中找同名影片，列出线路与选集 | 苹果 CMS（原生实现） |
+| `source` 播放源 | `source.search`、`detail`，可选 `validate` | 点“播放”时按片名在所有播放源中找同名影片，列出线路与选集 | 苹果 CMS |
 | `resolver` 地址解析 | `resolver.resolve` | 选集不是媒体地址（网页播放页等）时，播放前换成媒体地址与请求头 | — |
 | `theme` 主题 | `theme.get` | 改颜色 token 与浮层控件背后的玻璃材质 | 液态玻璃 |
 
@@ -136,5 +136,5 @@ const headers = () => ({ Authorization: `Bearer ${config.API_KEY}` });
 | `ext/ntv-native/src/domain/plugin.rs` | 清单解析与校验 |
 | `ext/ntv-native/src/infrastructure/script/` | 沙箱运行时（QuickJS）与宿主能力 |
 | `ext/ntv-native/src/domain/{media,source,resolve,theme}.rs` | 各扩展点返回值的格式与整理规则 |
-| `ext/ntv-native/plugins/` | 内置脚本插件：`douban.js`、`tmdb.js`、`liquid-glass.js` |
-| `ext/ntv-native/src/infrastructure/maccms/plugin.rs` | 原生内置插件苹果 CMS：清单写在代码里，约定与脚本插件相同 |
+| `ext/ntv-native/plugins/` | 内置插件：`douban.js`、`tmdb.js`、`liquid-glass.js`、`maccms.js` |
+| `ext/ntv-native/plugins/maccms.js` | 内置的苹果 CMS 播放源插件：完整的真实例子（GBK、XML、大整数 id、接口回退、播放串容错） |

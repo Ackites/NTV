@@ -1,3 +1,4 @@
+//! The plugin runtime: it runs a plugin's source in the sandbox and calls the functions it exports, and every extension point's use cases go through it.
 //!
 //! Stateless: TSX holds the plugin source and the config items the user filled in and passes them with every call through [`PluginRef`];
 //! the manifest is read on every call: `@provides` decides which extension points can be called, `@hosts` which hosts the script may reach
@@ -11,7 +12,6 @@ use std::{collections::BTreeMap, fmt};
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-use super::builtins;
 use crate::{
     domain::{Capability, ConfigField, ManifestError, PluginManifest},
     infrastructure::script::{self, Sandbox, ScriptError, Services},
@@ -20,8 +20,8 @@ use crate::{
 /// The plugin one call uses.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct PluginRef {
-    pub id: String,
-    pub source: Option<String>,
+    /// The plugin source (built-in and subscribed ones are all scripts); the manifest is at the top of the source and its plugin id is authoritative.
+    pub source: String,
     /// The config items the user filled in (plugin level and instance level together, as the strings stored on the device): only declared ones are handed over, converted by type.
     pub config: BTreeMap<String, String>,
 }
@@ -31,7 +31,6 @@ pub struct PluginRef {
 pub enum PluginError {
     /// The manifest is invalid.
     Manifest(ManifestError),
-    UnknownBuiltin(String),
     /// The plugin does not declare this extension point.
     Unsupported(Capability),
     /// Execution failed.
@@ -44,7 +43,6 @@ impl fmt::Display for PluginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Manifest(e) => e.fmt(f),
-            Self::UnknownBuiltin(id) => write!(f, "没有内置插件 {id}"),
             Self::Unsupported(capability) => {
                 write!(f, "插件不提供{}（@provides 没有声明）", capability.label())
             }
@@ -74,13 +72,12 @@ pub async fn call(
     args: &[Value],
     services: Services,
 ) -> Result<Value, PluginError> {
-    let backend = Backend::of(plugin)?;
-    let manifest = backend.manifest()?;
+    let manifest = PluginManifest::parse(&plugin.source)?;
     if !manifest.provides(capability) {
         return Err(PluginError::Unsupported(capability));
     }
     let path = format!("{}.{export}", capability.key());
-    backend.call(&manifest, plugin, &path, args, services).await
+    run(&manifest, plugin, &path, args, services).await
 }
 
 /// The level config items are validated at: it decides which `validate` is called and which config items are normalized.
@@ -99,8 +96,7 @@ pub async fn validate(
     scope: Scope,
     services: Services,
 ) -> Result<Option<BTreeMap<String, String>>, PluginError> {
-    let backend = Backend::of(plugin)?;
-    let manifest = backend.manifest()?;
+    let manifest = PluginManifest::parse(&plugin.source)?;
     let (export, fields) = match scope {
         Scope::Plugin => ("validate".to_owned(), &manifest.settings),
         Scope::Instance => {
@@ -113,10 +109,7 @@ pub async fn validate(
             )
         }
     };
-    let value = match backend
-        .call(&manifest, plugin, &export, &[], services)
-        .await
-    {
+    let value = match run(&manifest, plugin, &export, &[], services).await {
         Err(PluginError::Script(ScriptError::MissingExport(_))) => return Ok(None),
         other => other?,
     };
@@ -134,52 +127,22 @@ pub async fn validate(
     }
 }
 
-enum Backend<'a> {
-    Script(&'a str),
-    Native(&'static builtins::Native),
-}
-
-impl<'a> Backend<'a> {
-    fn of(plugin: &'a PluginRef) -> Result<Self, PluginError> {
-        match &plugin.source {
-            Some(source) => Ok(Self::Script(source)),
-            None => builtins::native(&plugin.id)
-                .map(Self::Native)
-                .ok_or_else(|| PluginError::UnknownBuiltin(plugin.id.clone())),
-        }
-    }
-
-    fn manifest(&self) -> Result<PluginManifest, ManifestError> {
-        PluginManifest::parse(match self {
-            Self::Script(source) => source,
-            Self::Native(native) => native.manifest,
-        })
-    }
-
-    async fn call(
-        &self,
-        manifest: &PluginManifest,
-        plugin: &PluginRef,
-        export: &str,
-        args: &[Value],
-        services: Services,
-    ) -> Result<Value, PluginError> {
-        let config = declared_config(manifest, &plugin.config);
-        match self {
-            Self::Script(source) => {
-                let sandbox = Sandbox {
-                    plugin: &manifest.id,
-                    hosts: &manifest.hosts,
-                    config: &config,
-                    services,
-                };
-                Ok(script::call(source, &sandbox, export, args).await?)
-            }
-            Self::Native(native) => {
-                Ok((native.call)(export.to_owned(), args.to_vec(), config).await?)
-            }
-        }
-    }
+/// Runs the plugin source in the sandbox and calls the exported function `export` (already a full path, such as `catalog.list`).
+async fn run(
+    manifest: &PluginManifest,
+    plugin: &PluginRef,
+    export: &str,
+    args: &[Value],
+    services: Services,
+) -> Result<Value, PluginError> {
+    let config = declared_config(manifest, &plugin.config);
+    let sandbox = Sandbox {
+        plugin: &manifest.id,
+        hosts: &manifest.hosts,
+        config: &config,
+        services,
+    };
+    Ok(script::call(&plugin.source, &sandbox, export, args).await?)
 }
 
 /// The config items handed to the plugin: only declared ones, converted by type (an unfilled optional text item is left out while switches and choices always have a value).
@@ -239,8 +202,7 @@ export const source = {
 
     fn plugin(config: &[(&str, &str)]) -> PluginRef {
         PluginRef {
-            id: "v".to_owned(),
-            source: Some(SOURCE.to_owned()),
+            source: SOURCE.to_owned(),
             config: config
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
@@ -281,21 +243,19 @@ export const source = {
     #[test]
     fn 没有导出_validate_时视为通过() {
         let p = PluginRef {
-            source: Some(
-                SOURCE
-                    .replace("export function validate", "function unused")
-                    .replace(
-                        "export const source = {\n  validate()",
-                        "export const source = {\n  other()",
-                    ),
-            ),
+            source: SOURCE
+                .replace("export function validate", "function unused")
+                .replace(
+                    "export const source = {\n  validate()",
+                    "export const source = {\n  other()",
+                ),
             ..plugin(&[])
         };
         assert_eq!(run(&p, Scope::Plugin).unwrap(), None);
         assert_eq!(run(&p, Scope::Instance).unwrap(), None);
         // A plugin without `source` has no instance-level validation
         let catalog = PluginRef {
-            source: Some(SOURCE.replace("@provides source", "@provides catalog").replace("// @field site url 站点\n// @field mode select 模式\n// @option mode a\n// @option mode b\n", "")),
+            source: SOURCE.replace("@provides source", "@provides catalog").replace("// @field site url 站点\n// @field mode select 模式\n// @option mode a\n// @option mode b\n", ""),
             ..plugin(&[])
         };
         assert_eq!(

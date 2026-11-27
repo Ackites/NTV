@@ -1,5 +1,7 @@
 //! HTTP access: nsh's `fetch` (going through the platform's network stack) with a unified UA and timeout on top.
 //!
+//! [`send_once`]: any method and body, **not** following redirects, handing back the status code, headers and body unchanged.
+//! Every plugin request goes out through it, redirects are followed by the plugin runtime after checking the host hop by hop, and the body's encoding is decoded by the runtime with [`super::charset`].
 
 use std::{fmt, future::Future, pin::pin, task::Poll, time::Duration};
 
@@ -16,7 +18,6 @@ const USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 15) NTV/0.1";
 pub enum HttpError {
     /// No response within [`TIMEOUT`].
     Timeout,
-    Status(u16),
     /// A network layer failure (DNS, connecting, TLS and so on).
     Network(String),
 }
@@ -25,7 +26,6 @@ impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Timeout => write!(f, "请求超时"),
-            Self::Status(code) => write!(f, "服务器返回 HTTP {code}"),
             Self::Network(message) => write!(f, "网络错误：{message}"),
         }
     }
@@ -79,21 +79,6 @@ impl Reply {
             .iter()
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
-    }
-}
-
-pub async fn get_text(url: &str) -> Result<String, HttpError> {
-    let response = send(build(&Request::get(url, Vec::new()))).await?;
-    if response.ok() {
-        let content_type = response
-            .head
-            .headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-            .map(|(_, v)| v.as_str());
-        Ok(super::charset::decode(&response.body, content_type))
-    } else {
-        Err(HttpError::Status(response.status()))
     }
 }
 

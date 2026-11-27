@@ -1,6 +1,8 @@
 //! The NTV business nshm (`ntv-native`): the plugin runtime and the extension points, exported to TSX.
 //!
 //! all come from plugins.
+//! Plugins are scripts running in a QuickJS sandbox: the built-in Douban, TMDB, liquid glass and Apple CMS plugins and the third-party ones subscribed by URL
+//! are the same thing under the same contract, see `docs_zh/plugins/`.
 //!
 //! Layers: `domain` (plugin manifests, media library and playback source data) ← `application` (the plugin runtime and the use cases of each extension point) ←
 
@@ -37,6 +39,7 @@ pub struct Plugins;
 
 #[module]
 impl Plugins {
+    /// The built-in plugins (manifests and script sources).
     pub fn builtins() -> Vec<BuiltinPlugin> {
         builtins::all()
     }

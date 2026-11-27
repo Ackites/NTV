@@ -67,8 +67,7 @@ fn douban() -> PluginRef {
 /// A script plugin from `source`, without config items.
 fn ext(source: &str) -> PluginRef {
     PluginRef {
-        id: String::new(),
-        source: Some(source.to_owned()),
+        source: source.to_owned(),
         config: BTreeMap::new(),
     }
 }
@@ -471,12 +470,6 @@ fn 返回格式不对时报错() {
     ))
     .unwrap_err();
     assert!(matches!(e, PluginError::Manifest(_)));
-    let unknown = PluginRef {
-        id: "nope".to_owned(),
-        ..PluginRef::default()
-    };
-    let e = block_on(home(&unknown, services(&fixtures()))).unwrap_err();
-    assert_eq!(e, PluginError::UnknownBuiltin("nope".to_owned()));
 }
 
 #[test]

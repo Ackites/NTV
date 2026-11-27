@@ -64,6 +64,9 @@ pub async fn detail(
 }
 
 #[cfg(test)]
+mod maccms_tests;
+
+#[cfg(test)]
 mod tests {
     use std::{collections::BTreeMap, rc::Rc};
 
@@ -91,8 +94,7 @@ mod tests {
             "// ==NTVPlugin==\n// @id demo-source\n// @name 示例源\n// @version 1\n// @api 2\n// @provides source\n// @field site text 站点\n// ==/NTVPlugin==\n{body}"
         );
         PluginRef {
-            id: "demo-source".to_owned(),
-            source: Some(source),
+            source,
             config: BTreeMap::from([("site".to_owned(), site.to_owned())]),
         }
     }
@@ -137,9 +139,7 @@ mod tests {
     #[test]
     fn 没有声明_source_的插件不能当播放源() {
         let p = PluginRef {
-            source: Some(
-                "// ==NTVPlugin==\n// @id c\n// @name c\n// @version 1\n// @api 2\n// @provides catalog\n// ==/NTVPlugin==\nexport const catalog = { search() { return { items: [] }; } };".to_owned(),
-            ),
+            source: "// ==NTVPlugin==\n// @id c\n// @name c\n// @version 1\n// @api 2\n// @provides catalog\n// ==/NTVPlugin==\nexport const catalog = { search() { return { items: [] }; } };".to_owned(),
             ..PluginRef::default()
         };
         let e = block_on(search(&p, fetcher(), "x", 1)).unwrap_err();

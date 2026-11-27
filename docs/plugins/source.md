@@ -2,7 +2,7 @@
 
 播放源插件回答两个问题：**这部片在你这儿有没有**（`search`），**有的话怎么播**（`detail` 给出线路与选集）。媒体库给出“看什么”，播放源给出“去哪儿看”。
 
-示例：[examples/webdav.js](examples/webdav.js)（WebDAV 目录，含认证、缓存、播放请求头）；内置的苹果 CMS 是原生实现（`ext/ntv-native/src/infrastructure/maccms/plugin.rs`），约定完全相同。
+示例：[examples/webdav.js](examples/webdav.js)（WebDAV 目录，含认证、缓存、播放请求头）；内置的苹果 CMS（`ext/ntv-native/plugins/maccms.js`）是一个真实的完整例子：GBK 与 XML 的站、雪花 id、`ac=detail` 不认时退回 `ac=videolist`、各种播放串写法。
 
 ## 插件与实例
 

@@ -21,8 +21,7 @@ const ALL_IN_ONE: &str = include_str!("../../../../docs/plugins/examples/all-in-
 
 fn plugin(source: &str, config: &[(&str, &str)]) -> PluginRef {
     PluginRef {
-        id: PluginManifest::parse(source).unwrap().id,
-        source: Some(source.to_owned()),
+        source: source.to_owned(),
         config: config
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))

@@ -8,7 +8,7 @@ use super::{
     runtime::{self, PluginError, PluginRef},
 };
 use crate::{
-    domain::{Capability, ThemeSpec},
+    domain::{Capability, PluginManifest, ThemeSpec},
     infrastructure::script::Services,
 };
 
@@ -19,10 +19,11 @@ pub async fn theme(plugin: &PluginRef, services: Services) -> Result<ThemeSpec, 
     if let Some(source) = &spec.glass.shader
         && let Err(e) = nsh_core::shader::Shader::compile(source)
     {
-        log::warn!(
-            "ntv.plugin[{}]: 玻璃着色器编译失败，改用背景模糊：{e}",
-            plugin.id
-        );
+        // The theme was obtained, so the manifest was certainly readable
+        let id = PluginManifest::parse(&plugin.source)
+            .map(|m| m.id)
+            .unwrap_or_default();
+        log::warn!("ntv.plugin[{id}]: 玻璃着色器编译失败，改用背景模糊：{e}");
         spec.glass.shader = None;
     }
     Ok(spec)
@@ -49,11 +50,9 @@ mod tests {
     #[test]
     fn 取主题并整理() {
         let p = PluginRef {
-            source: Some(
-                "// ==NTVPlugin==\n// @id t\n// @name 橙\n// @version 1\n// @api 2\n// @provides theme\n// ==/NTVPlugin==\n\
+            source: "// ==NTVPlugin==\n// @id t\n// @name 橙\n// @version 1\n// @api 2\n// @provides theme\n// ==/NTVPlugin==\n\
                  export const theme = { get() { return { colors: { highlight: \"#FF9500\", ring: \"red\" }, glass: { blur: 12, shader: \"fn shade(uv: vec2f) -> vec4f { return sample_backdrop(uv); }\", uniforms: { tint: \"#ffffff22\" } } }; } };"
                     .to_owned(),
-            ),
             ..PluginRef::default()
         };
         let t = block_on(theme(&p, Services::with_fetcher(Rc::new(NoNetwork)))).unwrap();
@@ -66,8 +65,7 @@ mod tests {
         let broken = PluginRef {
             source: p
                 .source
-                .as_ref()
-                .map(|s| s.replace("return sample_backdrop(uv);", "return nope;")),
+                .replace("return sample_backdrop(uv);", "return nope;"),
             ..p.clone()
         };
         let t = block_on(theme(&broken, Services::with_fetcher(Rc::new(NoNetwork)))).unwrap();

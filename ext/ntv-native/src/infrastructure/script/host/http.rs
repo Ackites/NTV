@@ -1,5 +1,7 @@
 //! The global `http`: the only way a plugin goes online.
 //!
+//! - A text body is decoded by encoding ([`charset::decode`]: BOM, the `Content-Type` charset and the XML declaration, and without any of them invalid UTF-8 means GB18030),
+//!   so old GBK resource sites and web pages come out as correct text too.
 //! - `http.request({ method?, url, headers?, body?, redirect?, responseType? })` →
 //!   `{ status, url, headers, setCookie, body }`: any method (PROPFIND, POST and so on) without throwing on a status code;
 //!   with `redirect: "manual"` redirects are not followed (the 3xx is handed back as it is and `headers.location` is the target);
@@ -20,6 +22,7 @@ use url::Url;
 
 use super::{host, js_error};
 use crate::infrastructure::{
+    charset,
     http::{Reply, Request},
     script::{from_js, to_js},
 };
@@ -60,7 +63,11 @@ async fn get<'js>(
     if !(200..300).contains(&reply.status) {
         return Err(js_error(&ctx, format!("服务器返回 HTTP {}", reply.status)));
     }
-    Ok(String::from_utf8_lossy(&reply.body).into_owned())
+    Ok(text_of(&reply))
+}
+
+fn text_of(reply: &Reply) -> String {
+    charset::decode(&reply.body, reply.header("content-type"))
 }
 
 /// `http.request(options)`.
@@ -93,7 +100,7 @@ async fn request<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<
     let body = if base64 {
         base64::engine::general_purpose::STANDARD.encode(&reply.body)
     } else {
-        String::from_utf8_lossy(&reply.body).into_owned()
+        text_of(&reply)
     };
     let mut headers = Map::new();
     let mut cookies = Vec::new();

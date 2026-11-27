@@ -54,9 +54,9 @@ mod tests {
 
     fn plugin(body: &str) -> PluginRef {
         PluginRef {
-            source: Some(format!(
+            source: format!(
                 "// ==NTVPlugin==\n// @id r\n// @name 解析\n// @version 1\n// @api 2\n// @provides resolver\n// @match *.share.example\n// ==/NTVPlugin==\n{body}"
-            )),
+            ),
             ..PluginRef::default()
         }
     }
