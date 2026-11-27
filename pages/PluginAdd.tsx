@@ -64,7 +64,6 @@ export function PluginAdd() {
                 url.set(v);
                 error.set(null);
               }}
-              placeholder="https://…/plugin.js"
               accessibilityLabel="插件地址"
               keyboardType="url"
               autoCapitalize="none"

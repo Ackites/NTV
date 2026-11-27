@@ -8,7 +8,6 @@ export interface TextFieldProps {
   onChange: (value: string) => void;
   /** Submits on Enter. */
   onSubmit?: () => void;
-  placeholder?: string;
   /** The icon on the left inside the field. */
   icon?: IconName;
   /** Shows a clear button at the right when there is content. */
@@ -23,7 +22,7 @@ export interface TextFieldProps {
   returnKeyType?: InputProps["returnKeyType"];
   autoCapitalize?: InputProps["autoCapitalize"];
   autoCorrect?: boolean;
-  accessibilityLabel?: string;
+  accessibilityLabel: string;
   /** Only for the layout. */
   class?: string;
 }
@@ -35,7 +34,6 @@ export function TextField(props: TextFieldProps) {
         value={props.value}
         onChange={({ value }) => props.onChange(value)}
         onSubmit={() => props.onSubmit?.()}
-        placeholder={props.placeholder}
         readonly={props.disabled}
         masked={props.masked}
         autoFocus={props.autoFocus}
@@ -43,8 +41,8 @@ export function TextField(props: TextFieldProps) {
         returnKeyType={props.returnKeyType}
         autoCapitalize={props.autoCapitalize}
         autoCorrect={props.autoCorrect}
-        accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
-        class="h-11 rounded-(--radius) border bg-input px-3 text-[17px] text-foreground caret-highlight placeholder:text-muted-foreground"
+        accessibilityLabel={props.accessibilityLabel}
+        class="h-11 rounded-(--radius) border bg-input px-3 text-[17px] text-foreground caret-highlight"
         classList={{
           "border-destructive": !!props.invalid,
           "border-transparent": !props.invalid,
