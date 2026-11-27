@@ -1,3 +1,5 @@
+// The "下载" panel (shared by the playback and detail pages): the current line's episodes with the download state on each chip, a tap on an undownloaded episode adding it and a tap on a failed one downloading it again;
+// "全部下载" at the right of the section title adds every playable one. Downloads in progress and finished are managed on the downloads page (pause, delete).
 import { cleanup, signal, Text, View } from "nsh";
 import type { PlayLine } from "ntv-native";
 import { stateLabel } from "../../lib/download-label";
@@ -5,7 +7,7 @@ import { errorMessage } from "../../lib/error";
 import { canPlay } from "../../lib/playability";
 import { type DownloadMeta, downloadOf, removeDownload, startDownload, watchDownloads } from "../../store/downloads";
 import type { MediaSnapshot } from "../../store/snapshot";
-import { Button, Chip, SectionHeader } from "../../ui";
+import { Button, Chip, PanelSection } from "../../ui";
 
 export function DownloadPanel(props: { media: MediaSnapshot; instance: string; itemId: string; line: PlayLine }) {
   cleanup(watchDownloads());
@@ -51,8 +53,12 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
   const pending = () => props.line.episodes.some((e, i) => canPlay(e) && !downloadOf(props.media, props.line.name, i));
 
   return (
-    <View class="gap-3">
-      <SectionHeader title={props.line.name} />
+    <PanelSection
+      title={`选集（${props.line.episodes.length}）`}
+      trailing={
+        <Button label="全部下载" icon="download" size="sm" variant="ghost" disabled={!pending()} busy={busy()} onPress={() => void downloadAll()} />
+      }
+    >
       <View class="flex-row flex-wrap gap-2 px-4">
         <Each of={props.line.episodes}>
           {(e, index) => {
@@ -70,10 +76,7 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
           }}
         </Each>
       </View>
-      <View class="flex-row items-center gap-3 px-4">
-        <Button label="全部下载" icon="download" size="sm" variant="secondary" disabled={!pending()} busy={busy()} onPress={() => void downloadAll()} />
-      </View>
       <If when={error()}>{(message) => <Text class="px-4 text-[13px] text-destructive">{message()}</Text>}</If>
-    </View>
+    </PanelSection>
   );
 }

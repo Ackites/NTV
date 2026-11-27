@@ -30,6 +30,15 @@ export function setBinding(m: MediaKey, binding: Binding) {
   state.update((all) => ({ ...all, [mediaKeyOf(m)]: binding }));
 }
 
+/** Forgets a binding, so the next tap on "播放" matches by title again. */
+export function removeBinding(m: MediaKey) {
+  if (!bindingOf(m)) return;
+  state.update((all) => {
+    const { [mediaKeyOf(m)]: _removed, ...rest } = all;
+    return rest;
+  });
+}
+
 function parseBindings(raw: unknown): Record<string, Binding> | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const result: Record<string, Binding> = {};

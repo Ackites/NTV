@@ -1,10 +1,11 @@
+// It is entered from the detail page when automatic matching fails or another source is wanted.
 import { effect, Scroll, signal, Text, untracked, View } from "nsh";
 import type { SourceItem } from "ntv-native";
 import { SourceSection } from "../components/SourceResults";
 import { sourceSearch } from "../lib/source-search";
 import { sameTitle } from "../lib/title-match";
 import { nav } from "../nav";
-import { bindingOf, setBinding } from "../store/bindings";
+import { bindingOf, removeBinding, setBinding } from "../store/bindings";
 import { type ActiveInstance, activeInstances, instancesLoaded } from "../store/instances";
 import { Button, Chip, Empty, Page } from "../ui";
 
@@ -42,9 +43,22 @@ export function Match(props: { catalog: string; id: string; title: string; year:
                 {props.year ? `${props.title}（${props.year}）` : props.title}
               </Text>
               <Text class="text-[13px] text-muted-foreground">{search.summary()}</Text>
-              <View class="flex-row gap-2">
+              <View class="flex-row items-center gap-2">
                 <Chip label="片名一致" selected={!showAll()} onPress={() => showAll.set(false)} />
                 <Chip label="全部结果" selected={showAll()} onPress={() => showAll.set(true)} />
+                <View class="flex-1" />
+                <If when={current()}>
+                  <Button
+                    label="自动匹配"
+                    icon="refresh"
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => {
+                      removeBinding(key);
+                      nav.pop();
+                    }}
+                  />
+                </If>
               </View>
             </View>
             <Each of={search.searched()} key={(s) => s.instance.id}>

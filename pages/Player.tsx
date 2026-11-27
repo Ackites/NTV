@@ -2,11 +2,12 @@
 // the progress is recorded as usual, ending the cast carries on from the TV's position on the phone and leaving the page ends the cast.
 // In the background the player hooks up the system media session (controllable from the notification bar and the lock screen), local playback and casting both continue in the background and with the screen off, an episode ending moves on as usual
 // and the actions on the notification (media events) land on the local or the casting side as it stands (components/player/media-actions).
+// The hardware keyboard: space / K play and pause, ← / → back and forward 10 seconds, ↑ / ↓ the volume and F full screen (components/player/player-keys).
 import { batch, cleanup, effect, type NativeComponentRef, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import { errorMessage } from "../lib/error";
-import { playUrlOf } from "../lib/playability";
+import { lineCanPlay, playUrlOf } from "../lib/playability";
 import { type Track, VideoPlayer } from "../components/VideoPlayer";
 import { EpisodePanel } from "../components/player/EpisodePanel";
 import { GestureHud } from "../components/player/GestureHud";
@@ -19,12 +20,14 @@ import { castControl } from "../components/player/cast-control";
 import { applyMediaAction, type MediaTarget } from "../components/player/media-actions";
 import { DownloadPanel } from "../components/player/DownloadPanel";
 import { PlayerSettings } from "../components/player/PlayerSettings";
+import { bindPlayerKeys } from "../components/player/player-keys";
 import { isTablet } from "../lib/device";
 import { describePlaybackError } from "../lib/playback-error";
 import { darkWhile } from "../lib/theme";
 import { nav } from "../nav";
 import { castPause, castPlay, castSeek, castStatus, castVolume } from "../store/cast";
 import { downloadOf } from "../store/downloads";
+import { instanceById } from "../store/instances";
 import { recordHistory } from "../store/history";
 import { playbackRate, resizeMode, setPlaybackRate, setResizeMode, setSkip, skipOf } from "../store/player-prefs";
 import type { MediaSnapshot } from "../store/snapshot";
@@ -287,7 +290,14 @@ export function Player(props: {
     },
   });
 
-  const subtitle = () => `${line()?.name ?? ""} · ${episode()?.name ?? ""}`;
+  /**
+   * The "source · episode name" under the title: the source is the name the user gave (such as "量子资源") and a resource site's line names are mostly codes (lzm3u8),
+   * so a line name is only written with several playable lines to tell apart.
+   */
+  const subtitle = () => {
+    const multiLine = props.lines.filter(lineCanPlay).length > 1;
+    return [instanceById(props.instance)?.name, multiLine ? line()?.name : null, episode()?.name].filter(Boolean).join(" · ");
+  };
 
   /** The casting TV's state (handed to the player's media session); null for local playback. */
   const castInfo = () => {
@@ -318,8 +328,21 @@ export function Player(props: {
           next: advance,
         };
 
-  const episodes = () => (
+  // The hardware keyboard does nothing with a panel open, while casting or on an error (the panel keeps its own keys)
+  bindPlayerKeys({
+    enabled: () => panel() === null && casting.castingTo() === null && !error(),
+    togglePaused,
+    skip: skipBy,
+    volume: (delta) => gestures.nudge("volume", delta),
+    toggleFullscreen: () => {
+      fullscreen.update((f) => !f);
+      poke();
+    },
+  });
+
+  const episodes = (variant: "page" | "panel") => (
     <EpisodePanel
+      variant={variant}
       lines={props.lines}
       line={lineIndex()}
       episode={episodeIndex()}
@@ -517,7 +540,7 @@ export function Player(props: {
                 <Text role="header" class="text-[22px] leading-7 font-bold text-foreground line-clamp-2">{props.media.title}</Text>
                 <Text class="text-[15px] text-muted-foreground line-clamp-1">{subtitle()}</Text>
               </View>
-              {episodes()}
+              {episodes("page")}
             </View>
           </Scroll>
         </If>
@@ -539,8 +562,8 @@ export function Player(props: {
           onTrack={(type, id) => player?.command("selectTrack", { type, id })}
         />
       </Panel>
-      <Panel open={panel() === "episodes"} side="right" title={props.media.title} onClose={closePanel}>
-        {episodes()}
+      <Panel open={panel() === "episodes"} side="right" title="选集" onClose={closePanel}>
+        {episodes("panel")}
       </Panel>
       <Panel open={panel() === "cast"} side={fullscreen() ? "right" : "bottom"} title="投屏" onClose={closePanel}>
         <CastPanel

@@ -174,7 +174,7 @@ export function ActionButton(props: {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       onPress={() => props.onPress()}
-      class={`w-20 items-center gap-1.5 disabled:opacity-40 ${props.class ?? ""}`}
+      class={`w-16 items-center gap-1.5 disabled:opacity-40 ${props.class ?? ""}`}
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >

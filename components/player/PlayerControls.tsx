@@ -6,6 +6,7 @@ import { IconButton, SeekBar, Spinner } from "../../ui";
 
 export function PlayerControls(props: {
   title: string;
+  /** Below the title: "playback source · episode name" (adding the line name when there are several). */
   subtitle: string;
   paused: boolean;
   /** Shows the spinner (the playback page has already filtered out the brief buffering a seek causes). */

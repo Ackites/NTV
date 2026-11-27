@@ -2,6 +2,7 @@ package com.ntv.player;
 
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
@@ -76,12 +77,16 @@ final class TrackMenu {
         }
     }
 
+    /** The track name: its own label first, then the Chinese name of the language, then "CC" for a closed caption (CEA-608 / 708) and finally "音轨 N" / "字幕 N". */
     private static String label(Format format, int ordinal, int type) {
         if (format.label != null && !format.label.trim().isEmpty()) return format.label.trim();
         String lang = format.language;
         if (lang != null && !lang.isEmpty() && !"und".equals(lang)) {
             String name = Locale.forLanguageTag(lang).getDisplayName(Locale.SIMPLIFIED_CHINESE);
             if (!name.isEmpty()) return name;
+        }
+        if (MimeTypes.APPLICATION_CEA608.equals(format.sampleMimeType) || MimeTypes.APPLICATION_CEA708.equals(format.sampleMimeType)) {
+            return "CC";
         }
         return (type == C.TRACK_TYPE_AUDIO ? "音轨 " : "字幕 ") + ordinal;
     }

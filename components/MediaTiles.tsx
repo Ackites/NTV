@@ -26,6 +26,8 @@ function PlayBadge(props: { progress?: number; class: string; icon: "sm" | "lg";
 /**
  * A portrait poster: a 2:3 rounded poster with a thin border, the title below it (no year or rating, keeping the poster wall clean) and an optional caption line. The width comes from the caller's `class`.
  * With watch progress a small play button with a progress ring sits at the poster's bottom right.
+ * selected (the one in use on the "选择播放源" page): a white tick on an accent colored disc at the poster's top right (with a thin dark rim so it shows on light posters too)
+ * and the caption below turns accent colored; both are overlays that do not change the layout. A screen reader reads "已选中".
  */
 export function PosterTile(props: {
   media: TileMedia;
@@ -53,13 +55,25 @@ export function PosterTile(props: {
           </View>
         </If>
         <If when={props.selected}>
-          <View class="absolute inset-0 rounded-(--radius-artwork) border-[3px] border-highlight" style={{ pointerEvents: "none" }} />
+          <View
+            class="absolute top-1.5 right-1.5 size-6 items-center justify-center rounded-full border-[1.5px] border-player/40 bg-highlight"
+            style={{ pointerEvents: "none" }}
+          >
+            <Icon name="check" size="sm" tone="on-highlight" />
+          </View>
         </If>
       </Artwork>
       <View class="gap-0.5">
         <Text class="text-[15px] text-foreground line-clamp-1">{props.media.title}</Text>
         <If when={props.caption}>
-          {(caption) => <Text class="text-[13px] text-muted-foreground line-clamp-1">{caption()}</Text>}
+          {(caption) => (
+            <Text
+              class="text-[13px] line-clamp-1"
+              classList={{ "text-highlight": !!props.selected, "text-muted-foreground": !props.selected }}
+            >
+              {caption()}
+            </Text>
+          )}
         </If>
       </View>
     </Pressable>

@@ -1,23 +1,34 @@
-import { Scroll, View } from "nsh";
+// It only displays and reports choices while the playback page holds the playback state.
+import { type JSX, Scroll, View } from "nsh";
 import type { PlayLine } from "ntv-native";
 import { canPlay, lineCanPlay } from "../../lib/playability";
-import { Chip, SectionHeader } from "../../ui";
+import { Chip, PanelSection, SectionHeader } from "../../ui";
 
 export function EpisodePanel(props: {
   lines: PlayLine[];
   line: number;
   episode: number;
+  /** Where it goes, which decides the heading level of the section title. */
+  variant: "page" | "panel";
   /** Switches the line (the playback page tries to stay on the same episode). */
   onLine: (index: number) => void;
   onEpisode: (index: number) => void;
 }) {
   const current = () => props.lines[props.line];
   const playableLines = () => props.lines.filter(lineCanPlay).length;
+  const Section = (section: { title: string; children: JSX.Element }) =>
+    props.variant === "panel" ? (
+      <PanelSection title={section.title}>{section.children}</PanelSection>
+    ) : (
+      <View class="gap-3">
+        <SectionHeader title={section.title} />
+        {section.children}
+      </View>
+    );
   return (
     <>
       <If when={playableLines() > 1}>
-        <View class="gap-3">
-          <SectionHeader title="线路" />
+        <Section title="线路">
           <Scroll horizontal scrollbar={false} contentClass="flex-row gap-2 px-4">
             <Each of={props.lines}>
               {(l, index) => (
@@ -33,10 +44,9 @@ export function EpisodePanel(props: {
               )}
             </Each>
           </Scroll>
-        </View>
+        </Section>
       </If>
-      <View class="gap-3">
-        <SectionHeader title={`选集（${current()?.episodes.length ?? 0}）`} />
+      <Section title={`选集（${current()?.episodes.length ?? 0}）`}>
         <View class="flex-row flex-wrap gap-2 px-4">
           <Each of={current()?.episodes ?? []}>
             {(e, index) => (
@@ -52,7 +62,7 @@ export function EpisodePanel(props: {
             )}
           </Each>
         </View>
-      </View>
+      </Section>
     </>
   );
 }

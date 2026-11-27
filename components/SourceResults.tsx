@@ -15,13 +15,17 @@ export function SourceSection(props: {
   onOpen: (item: SourceItem) => void;
 }) {
   const all = () => (props.result?.state === "ready" ? props.result.items : []);
-  const items = () => (props.filter ? all().filter(props.filter) : all());
+  const matched = () => (props.filter ? all().filter(props.filter) : all());
+  const items = () => {
+    const selected = all().find((item) => item.id === props.selectedId);
+    return selected ? [selected, ...matched().filter((item) => item !== selected)] : matched();
+  };
   const failure = () => (props.result?.state === "error" ? props.result.message : null);
   const status = () => {
     const r = props.result;
     if (!r || r.state === "pending") return null;
     if (r.state === "error") return <Badge label="失败" variant="danger" />;
-    if (items().length > 0) return <Badge label={`${items().length} 条`} />;
+    if (matched().length > 0) return <Badge label={`${matched().length} 条`} />;
     return all().length > 0 ? <Badge label={`无同名（共 ${all().length} 条）`} /> : <Badge label="无结果" />;
   };
 

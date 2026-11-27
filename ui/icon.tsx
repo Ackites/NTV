@@ -381,13 +381,15 @@ export type IconName = keyof typeof GLYPHS;
 /** Every icon name (for the component gallery page). */
 export const ICON_NAMES = Object.keys(GLYPHS) as IconName[];
 
-export type IconTone = "foreground" | "muted" | "highlight" | "on-primary" | "destructive";
+/** An icon's semantic tone, matching a theme token: highlight is the accent color (the current tab, favorited), on-primary goes on the light primary button and on-highlight on an accent background. */
+export type IconTone = "foreground" | "muted" | "highlight" | "on-primary" | "on-highlight" | "destructive";
 
 const TONE_TOKEN = {
   foreground: "foreground",
   muted: "muted-foreground",
   highlight: "highlight",
   "on-primary": "primary-foreground",
+  "on-highlight": "highlight-foreground",
   destructive: "destructive",
 } as const;
 

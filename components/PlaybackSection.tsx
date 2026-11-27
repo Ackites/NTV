@@ -1,3 +1,4 @@
+// with a row of round action buttons below: the playback source (its current site written underneath and tapping it switches), downloads (opening the same bottom download panel as the playback page) and whatever the caller puts in (the favorite);
 // Opening a detail does not search the playback sources by title: only a tap on "播放" searches them (lib/playback-source), and a hit is remembered and played at once;
 import { effect, type JSX, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { errorMessage } from "../lib/error";
@@ -9,7 +10,8 @@ import { bindingOf, bindingsLoaded, sameBinding, setBinding } from "../store/bin
 import { historyOf, progressOf, resumeTarget, type ResumeTarget } from "../store/history";
 import type { MediaSnapshot } from "../store/snapshot";
 import { activeInstances, instancesLoaded } from "../store/instances";
-import { ActionButton, Button, Chip, SectionHeader } from "../ui";
+import { ActionButton, Button, Chip, Panel, SectionHeader } from "../ui";
+import { DownloadPanel } from "./player/DownloadPanel";
 
 /** The binding of the found playback source film. */
 const bindingFor = (r: Extract<Playback, { state: "ready" }>) => ({
@@ -26,7 +28,10 @@ export function PlaybackSection(props: {
   const key = { catalog: props.media.catalog, id: props.media.id };
   /** The user tapped "播放": a search by title starts. */
   const requested = signal(false);
-  const pendingPlay = signal(false);
+  /** "播放" or "下载" was tapped before a source was ready: it carries on once one is. */
+  const pending = signal<"play" | "download" | null>(null);
+  /** The download panel is open. */
+  const downloading = signal(false);
   /** Whether to load the sources: the user asked, a source is remembered, or no source is available (a result that needs no network). */
   const started = () =>
     requested() || !!bindingOf(key) || (instancesLoaded() && activeInstances().length === 0);
@@ -88,13 +93,17 @@ export function PlaybackSection(props: {
     play(r?.episode ?? 0, r?.position ?? 0);
   };
 
+  // The search ends after a tap on "播放" or "下载": a hit plays on or opens the download panel while a miss or a failure goes to the button and the caption, waiting for the user's next step
   effect(() => {
-    if (!pendingPlay() || playback.loading()) return;
+    const action = pending();
+    if (!action || playback.loading()) return;
     const p = playback();
     if (!p && !playback.error()) return;
     untracked(() => {
-      pendingPlay.set(false);
-      if (p?.state === "ready") playResume();
+      pending.set(null);
+      if (p?.state !== "ready") return;
+      if (action === "play") playResume();
+      else downloading.set(true);
     });
   });
 
@@ -131,12 +140,12 @@ export function PlaybackSection(props: {
   const press = () => {
     if (!started()) {
       requested.set(true);
-      pendingPlay.set(true);
+      pending.set("play");
       return;
     }
     const p = playback();
     if (playback.error() || p?.state === "error") {
-      pendingPlay.set(true);
+      pending.set("play");
       return playback.refetch();
     }
     if (p?.state === "no-sources") return nav.push({ name: "source-add" });
@@ -153,6 +162,14 @@ export function PlaybackSection(props: {
   };
   /** Without a source there is nothing to choose and during a search it waits for the result. */
   const canChoose = () => !searching() && playback()?.state !== "no-sources";
+  /** Downloads: the panel opens when a source is found, a search comes first otherwise (opening it on a hit) and a failed search is retried. It is unavailable without a same-named match or without any source (the button and the caption already guide). */
+  const canDownload = () => !searching() && (!playback() || playback()?.state === "ready" || playback()?.state === "error" || !!playback.error());
+  const download = () => {
+    if (ready()) return downloading.set(true);
+    pending.set("download");
+    if (!started()) requested.set(true);
+    else playback.refetch();
+  };
 
   return (
     <View class="gap-4">
@@ -165,7 +182,7 @@ export function PlaybackSection(props: {
         class="min-w-56 self-center px-8"
         onPress={press}
       />
-      <View class="flex-row justify-center gap-6">
+      <View class="flex-row justify-center gap-1">
         <ActionButton
           icon="server"
           label={ready()?.source.instance.name ?? "播放源"}
@@ -173,6 +190,7 @@ export function PlaybackSection(props: {
           disabled={!canChoose()}
           onPress={choose}
         />
+        <ActionButton icon="download" label="下载" disabled={!canDownload()} onPress={download} />
         {props.children}
       </View>
       <SourceNote playback={playback()} error={playback.error()} searching={searching()} />
@@ -188,6 +206,15 @@ export function PlaybackSection(props: {
           </Scroll>
         </View>
       </If>
+      <Panel open={downloading()} side="bottom" title="下载" onClose={() => downloading.set(false)}>
+        <If when={ready()}>
+          {(r) => (
+            <If when={r().detail.lines[line()]}>
+              {(l) => <DownloadPanel media={props.media} instance={r().source.instance.id} itemId={r().detail.item.id} line={l()} />}
+            </If>
+          )}
+        </If>
+      </Panel>
     </View>
   );
 }

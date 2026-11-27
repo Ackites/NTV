@@ -21,6 +21,7 @@ import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -204,7 +205,9 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         // The download cache is checked first (a downloaded episode is read locally) and only otherwise does it go online
         CacheDataSource.Factory source = Http.cachedReadOnly(getContext(), headers);
         MediaSource.Factory factory = hls
-                ? new HlsMediaSource.Factory(source).setPlaylistParserFactory(new AdFilter())
+                ? new HlsMediaSource.Factory(source)
+                        .setPlaylistParserFactory(new AdFilter())
+                        .setExtractorFactory(new DefaultHlsExtractorFactory(/* payloadReaderFactoryFlags= */ 0, /* exposeCea608WhenMissingDeclarations= */ false))
                 : new DefaultMediaSourceFactory(source);
         player.setMediaSource(factory.createMediaSource(item.build()));
         player.setPlaybackParameters(new PlaybackParameters(rate));

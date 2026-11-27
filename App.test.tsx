@@ -170,7 +170,7 @@ test("播放源：打开详情不查找，点播放才查找；片名与年份�
   expect(requests).toBe(0);
   expect(app.count("选集（2）")).toBe(0);
   await app.press("role:button[播放]");
-  await app.waitFor("线路A · 第01集");
+  await app.waitFor("甲站 · 第01集");
   expect(requests).toBeGreaterThan(0);
   // Back in the detail the source is remembered and the episodes list at once
   await app.back();
@@ -191,6 +191,14 @@ test("播放源：没有同名影片时手动选择，选中后记住", async ()
   await app.press("label:肖申克");
   await app.waitFor("label:更换播放源，当前：甲站 · 线路A");
   await app.waitFor("role:button[播放]");
+  // Coming back, the manual pick (a different title) is listed among the "片名一致" ones and marked selected
+  await app.press("role:button[更换播放源，当前：甲站 · 线路A]");
+  await app.waitFor("label:肖申克，已选中");
+  await app.waitFor("无同名（共 1 条）");
+  // "自动匹配" forgets the choice, so back in the detail a tap on play searches by title again
+  await app.press("role:button[自动匹配]");
+  await app.waitFor("role:button[更换播放源]");
+  expect(Object.keys(JSON.parse(app.storage()["ntv.bindings.v2"] ?? "{}"))).toHaveLength(0);
 });
 
 test("选择播放源：结果按站分组，失败的站单独标出", async () => {
@@ -226,13 +234,13 @@ test("播放页：切换线路时尽量停在同一集，集数不够时落到�
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("线路A · 第01集");
+  await app.waitFor("甲站 · 线路A · 第01集");
   await app.press("第02集");
-  await app.waitFor("线路A · 第02集");
+  await app.waitFor("甲站 · 线路A · 第02集");
   await app.press("线路B");
-  await app.waitFor("线路B · 第01集");
+  await app.waitFor("甲站 · 线路B · 第01集");
   await app.press("线路A");
-  await app.waitFor("线路A · 第01集");
+  await app.waitFor("甲站 · 线路A · 第01集");
 });
 
 test("收藏：详情页点星标收藏，我的页出现", async () => {
@@ -576,7 +584,10 @@ test("播放源插件：订阅后先填插件配置，再按插件声明的字�
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("原画-hk · 上");
+  await app.waitFor("我的网盘 · 上");
+  // The line name comes from the instance settings (with one line the playback page writes no line name, the detail's source button showing it instead)
+  await app.back();
+  await app.waitFor("label:更换播放源，当前：我的网盘 · 原画-hk");
 });
 
 test("播放源插件：删除插件时一并删除用它添加的播放源", async () => {
@@ -617,7 +628,7 @@ test("播放源：停用的不参与匹配，保留配置，可再启用", async
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("线路B · 第01集");
+  await app.waitFor("乙站 · 第01集");
   const stored = JSON.parse(app.storage()["ntv.instances.v1"]);
   expect(stored.map((i: { name: string; enabled: boolean }) => [i.name, i.enabled])).toEqual([["甲站", false], ["乙站", true]]);
 });
@@ -635,7 +646,7 @@ test("播放源：长按调整顺序，排在前面的先用", async () => {
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("线路B · 第01集");
+  await app.waitFor("乙站 · 第01集");
 });
 
 test("播放源：排在前面的找到了就直接用，不等后面的慢站", async () => {
@@ -644,7 +655,7 @@ test("播放源：排在前面的找到了就直接用，不等后面的慢站",
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("线路A · 第01集");
+  await app.waitFor("甲站 · 第01集");
 });
 
 test("播放源：插件配置项没填全的播放源不可用，查找时跳过", async () => {
@@ -800,7 +811,7 @@ test("地址解析：没有解析插件时网页播放页线路不能播，订�
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("分享 · 第01集");
+  await app.waitFor("甲站 · 第01集");
   await app.waitUntil(() => parsed === 1);
   expect(app.count("重试")).toBe(0);
   // An unresolvable episode: the error layer states the reason
@@ -1029,7 +1040,7 @@ test("播放设置：倍速与画面比例全局记住；没有时长时不能�
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("线路A · 第01集");
+  await app.waitFor("甲站 · 第01集");
   await app.press("role:button[播放设置]");
   await app.waitFor("倍速");
   await app.waitFor("跳过片头");
@@ -1047,7 +1058,7 @@ test("播放页：全屏时锁屏，控制层只剩解锁钮，解锁后恢复",
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("线路A · 第01集");
+  await app.waitFor("甲站 · 第01集");
   // The lock button only exists in full screen
   expect(app.count("role:button[锁屏]")).toBe(0);
   await app.press("role:button[全屏]");
@@ -1057,6 +1068,27 @@ test("播放页：全屏时锁屏，控制层只剩解锁钮，解锁后恢复",
   expect(app.count("role:button[返回]")).toBe(0);
   await app.press("role:button[解锁]");
   await app.waitFor("role:button[播放设置]");
+});
+
+test("播放页：实体键盘 F 切换全屏；面板开着时不响应", async () => {
+  const app = await open("./App.tsx", cmsWith("肖申克的救赎", "1994"));
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("甲站 · 第01集");
+  await app.keyboard.press("f");
+  await app.waitFor("role:button[退出全屏]");
+  await app.keyboard.press("f");
+  await app.waitFor("role:button[全屏]");
+  // With the playback settings panel open F stays with the panel and does not toggle full screen
+  await app.press("role:button[播放设置]");
+  await app.waitFor("倍速");
+  await app.keyboard.press("f");
+  expect(app.count("role:button[退出全屏]")).toBe(0);
+  await app.back();
+  await app.waitUntil(() => app.count("倍速") === 0);
+  await app.keyboard.press("f");
+  await app.waitFor("role:button[退出全屏]");
 });
 
 test("播放设置：片头片尾按影视记住，损坏的数据被丢弃", async () => {
@@ -1074,7 +1106,7 @@ test("播放设置：片头片尾按影视记住，损坏的数据被丢弃", as
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("线路A · 第01集");
+  await app.waitFor("甲站 · 第01集");
   await app.press("role:button[播放设置]");
   await app.waitFor("01:30");
   // A speed outside the selectable range falls back to 1x
@@ -1088,7 +1120,7 @@ test("播放页：右半屏上滑调音量，滑动中显示音量提示", async
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("线路A · 第01集");
+  await app.waitFor("甲站 · 第01集");
   // The gesture layer's midpoint is outside the right half: it is moved right before going up
   await app.dragAndHold("label:播放画面", { x: 0, y: -80 });
   const labels = (n: { label?: string | null; children?: unknown[] } | null): string[] =>
@@ -1125,7 +1157,7 @@ test("下载：播放页加入下载，下载页按影视分组，下载完离�
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("线路A · 第01集");
+  await app.waitFor("甲站 · 第01集");
   await app.press("role:button[下载]");
   await app.waitFor("label:下载第02集");
   await app.press("label:下载第02集");
@@ -1147,8 +1179,24 @@ test("下载：播放页加入下载，下载页按影视分组，下载完离�
   await app.waitFor("300 MB");
   await app.press("第02集");
   // Offline playback: the line holds only the downloaded episode
-  await app.waitFor("线路A · 第02集");
+  await app.waitFor("甲站 · 第02集");
   expect(app.count("第01集")).toBe(0);
+});
+
+test("下载：详情页点下载先查找播放源，找到后弹出下载面板", async () => {
+  const fake = fakeDownloads();
+  const app = await open("./App.tsx", { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": fake.module } });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
+  await app.press("role:button[下载]");
+  await app.waitFor("label:下载第01集");
+  await app.press("role:button[全部下载]");
+  await app.waitUntil(() => fake.tasks.length === 2);
+  expect(fake.tasks.map((t) => t.url)).toEqual(["https://a.example/1.m3u8", "https://a.example/2.m3u8"]);
+  // The source found is remembered
+  await app.back();
+  await app.waitFor("label:更换播放源，当前：甲站 · 线路A");
 });
 
 test("投屏：搜到电视后投放当前这一集，电视的进度记进历史，结束后回到手机", async () => {
@@ -1176,7 +1224,7 @@ test("投屏：搜到电视后投放当前这一集，电视的进度记进历�
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("线路A · 第01集");
+  await app.waitFor("甲站 · 第01集");
   await app.press("role:button[投屏]");
   await app.press("客厅的电视");
   await app.waitFor("客厅的电视 · 播放中");

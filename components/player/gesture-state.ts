@@ -1,4 +1,5 @@
 // The playback page's gesture state: the relative changes PlayerGestures reports become target values (position, brightness, volume) that drive the player and the hint (GestureHud).
+// The starting point is taken once as the gesture starts: a seek from the current position and a brightness or volume change from what the player last reported. Keyboard volume changes go through here too (with the same hint).
 import { signal } from "nsh";
 import type { Hud } from "./GestureHud";
 
@@ -58,6 +59,13 @@ export function gestureState(deps: {
         levelBase = null;
         linger();
       }
+    },
+    /** One keyboard (↑ / ↓) step: delta added to what the player last reported, with the hint going away shortly. */
+    nudge(kind: "brightness" | "volume", delta: number) {
+      const value = clamp(deps.levels()[kind] + delta, 1);
+      deps.setLevel(kind, value);
+      show({ kind, value });
+      linger();
     },
     /** The long press speed up hint. */
     boost(rate: number | null) {

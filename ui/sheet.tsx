@@ -1,39 +1,68 @@
 // A panel sliding in from the edge of the screen over the page (nsh/base's Sheet with the app's own look).
+// The right panel serves a full screen landscape player (the episodes, the playback settings) and the bottom panel portrait. A tap on the background or the back key closes it, and the bottom panel also closes on a downward swipe.
+// The look: a drag handle at the top of a bottom panel with a 17 point bold title below and PanelSection (a 13 point grey subtitle) for the sections,
+// everything sharing the title's 16 point left margin. The option lists popping up from the bottom (choose one, the long press menu) share the panel's background, radii and scrim.
 import { type JSX, Scroll, Text, View } from "nsh";
 import { Sheet } from "nsh/base";
+
+/** The scrim behind the panel. */
+export const SHEET_BACKDROP = "bg-scrim/60";
+
+export const BOTTOM_SHEET = "rounded-t-[20px] bg-card pb-[env(safe-area-inset-bottom)]";
 
 export function Panel(props: {
   open: boolean;
   onClose: () => void;
+  /** right is the right side (screen height) and bottom the bottom (as tall as the content, at most 80% of the screen). */
   side: "right" | "bottom";
   title: string;
   children: JSX.Element;
 }) {
-  const right = () => props.side === "right";
+  const bottom = () => props.side === "bottom";
   return (
     <Sheet
       open={props.open}
       side={props.side}
+      closeOnSwipe={bottom()}
       onOpenChange={(e) => {
         if (!e.open) props.onClose();
       }}
       accessibilityLabel={props.title}
-      backdropClass="bg-scrim/60"
+      backdropClass={SHEET_BACKDROP}
       popupClass={
-        right()
-          ? "h-full w-96 max-w-[85%] bg-card pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)]"
-          : "max-h-[70%] rounded-t-[16px] bg-card pb-[env(safe-area-inset-bottom)]"
+        bottom()
+          ? `max-h-[80%] ${BOTTOM_SHEET}`
+          : "h-full w-96 max-w-[85%] rounded-l-[20px] bg-card pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)]"
       }
     >
-      <View class="flex-row items-center px-4 pt-4 pb-2">
-        {/* 面板标题只是上下文（“播放设置”、片名），比里面的分区标题小，层级在分区上 */}
-        <Text role="header" class="flex-1 text-[15px] font-semibold text-muted-foreground line-clamp-1">
-          {props.title}
-        </Text>
-      </View>
+      {/* 拖动条只是下滑关闭的提示，不可点 */}
+      <If when={bottom()}>
+        <View class="mt-2 h-[5px] w-9 self-center rounded-full bg-muted-foreground/40" style={{ pointerEvents: "none" }} />
+      </If>
+      <Text role="header" class="px-4 pt-4 text-[17px] font-semibold text-foreground line-clamp-1">
+        {props.title}
+      </Text>
       <Scroll class="shrink" scrollbar={false}>
-        <View class="gap-5 pb-4">{props.children}</View>
+        <View class="gap-6 pt-3 pb-5">{props.children}</View>
       </Scroll>
     </Sheet>
+  );
+}
+
+/**
+ * One section of a panel: a 13 point grey subtitle (one level below the panel's title) with an optional action at its right (a spinner, a small button) and the content below.
+ * The content leaves its own 16 point horizontal padding (a chip row uses px-4 and a full width list row has it built in).
+ */
+export function PanelSection(props: { title: string; trailing?: JSX.Element; children: JSX.Element }) {
+  return (
+    <View class="gap-2.5">
+      <View class="min-h-7 flex-row items-center gap-3 px-4">
+        <Text role="header" class="flex-1 text-[13px] font-semibold text-muted-foreground line-clamp-1">
+          {props.title}
+        </Text>
+        {props.trailing}
+      </View>
+      {props.children}
+    </View>
   );
 }

@@ -11,7 +11,7 @@
 | `ext/ntv-native/src/application/` | 插件运行时（`@provides` 检查、按「扩展点.函数名」调用、只交出声明过的配置项并按类型转换、插件级与实例级 validate 分开）；内置苹果 CMS 插件（`source/maccms_tests.rs`：基于 `tests/fixtures/maccms` 真实样本的 JSON/XML/xmlsea 解析、GBK 与雪花 id、接口地址规范化、`ac=videolist` 回退、播放串容错、禁止搜索的站、搜索结果带着线路时紧接着的详情不再请求且与真的请求一致、多个资源站不混用）；首页与详情页区块的整理；内置豆瓣、TMDB 插件跑在真实接口样本上；播放源、地址解析、主题用例；液态玻璃着色器用 nsh 编译器检查；`doc_examples.rs` 跑 `docs/plugins/examples/` 的示例插件 |
 | `ext/ntv-native/src/cli.rs` | 命令行插件运行器：参数解析，离线跑豆瓣插件在本地样本上（整理后与原始返回值、离线时缺样本的原因、缺参数、没声明的扩展点） |
 | `tools/check-plugins.ps1`（不在 `nsh test` 里，单独跑） | 示例与内置插件按 `docs/plugins/ntv-plugin.d.ts` 做类型检查：导出对象的形状、宿主函数的参数、可能为 `null` 的值 |
-| `App.test.tsx` | 媒体库首页（按插件的区块排布）与详情（插件的资料、文字、按需加载的海报行进榜单页、加载失败的区块收起）、搜索、播放源自动匹配与手动选择（多个实例，一个 500；排在前面的找到了不等后面的慢站）、停用的播放源不参与匹配、长按调整顺序后按新顺序匹配、播放中换线路、地址解析插件解锁网页播放页线路与解析失败提示、停用解析插件后线路又不能播、播放历史与收藏、插件（在首页来源页填 TMDB 令牌后选用、订阅与确认、重名/非插件/API 版本太新或太旧/下载失败、自动更新、新增域名需确认、删除后退回豆瓣）、按功能筛选插件（一体插件在每个筛选里都出现）、第三方播放源插件（插件级 validate 测令牌、开关与多选一的实例配置项、先填插件配置再按字段添加实例、删除插件时删掉实例、配置不全时不可用）、苹果 CMS 播放源管理（规范化后去重、改名、删除）、主题（在我的 → 主题选用液态玻璃与浅色主题、插件页改选项后重新套用、出错时不选用）、插件仓库（按功能筛选、逐个添加、删除仓库）、组件展示页 |
+| `App.test.tsx` | 媒体库首页（按插件的区块排布）与详情（插件的资料、文字、按需加载的海报行进榜单页、加载失败的区块收起）、搜索、播放源自动匹配与手动选择（多个实例，一个 500；排在前面的找到了不等后面的慢站；手动选的不同名影片标为已选中，“自动匹配”撤回）、停用的播放源不参与匹配、长按调整顺序后按新顺序匹配、播放中换线路、实体键盘切全屏（面板开着时不响应）、详情页下载（先查找再弹面板）、地址解析插件解锁网页播放页线路与解析失败提示、停用解析插件后线路又不能播、播放历史与收藏、插件（在首页来源页填 TMDB 令牌后选用、订阅与确认、重名/非插件/API 版本太新或太旧/下载失败、自动更新、新增域名需确认、删除后退回豆瓣）、按功能筛选插件（一体插件在每个筛选里都出现）、第三方播放源插件（插件级 validate 测令牌、开关与多选一的实例配置项、先填插件配置再按字段添加实例、删除插件时删掉实例、配置不全时不可用）、苹果 CMS 播放源管理（规范化后去重、改名、删除）、主题（在我的 → 主题选用液态玻璃与浅色主题、插件页改选项后重新套用、出错时不选用）、插件仓库（按功能筛选、逐个添加、删除仓库）、组件展示页 |
 | `lib/*.test.tsx` | 插件地址整理与更新判定、权限说明；插件仓库解析（格式 2、功能只认识的）；播放错误文案；猜你喜欢合成；下载状态文字 |
 | `components/player/media-actions.test.tsx` | 通知栏、锁屏操作落到本地播放器或电视：播放、暂停、跳转限定在本集范围内，时长未知时不前后跳，没有下一集时不换集 |
 | `ext/ntv-player/src/cast/` | 投屏：SSDP 应答、描述文档（内嵌设备、URLBase、相对地址）、SOAP 请求与应答（转义、不规范 XML、时间格式）、HTTP 响应（长度 / 分块 / 读到关闭）、列表改写（主列表走代理、直连与中转、先去广告、地址编码）、本机假电视上的完整会话 |
@@ -46,7 +46,7 @@ AppCrash                     # 应用的崩溃记录
 
 ## 后台播放
 
-- 播放中按 Home：`A shell dumpsys activity services com.ntv.app` 应有 `NtvPlaybackService`，`isForeground=true types=0x00000002`；`A shell dumpsys media_session` 里 `package=com.ntv.app` 的会话为 `PLAYING`，描述是“片名, 线路 · 集名”。
+- 播放中按 Home：`A shell dumpsys activity services com.ntv.app` 应有 `NtvPlaybackService`，`isForeground=true types=0x00000002`；`A shell dumpsys media_session` 里 `package=com.ntv.app` 的会话为 `PLAYING`，描述是“片名, 播放源名 · 集名”。
 - 在后台用系统的媒体控制驱动（走的是会话 → TSX → 播放器整条链）：`A shell cmd media_session dispatch pause | play | fast-forward | rewind | next`；暂停后会话里的 `position` 与上一次的差应约等于经过的时间（证明后台一直在播），`fast-forward` 前进约 10 秒，`next` 后描述换成下一集。
 - 息屏：MuMu 上电源键（26）不会真的息屏，用 `A shell input keyevent 223`（`dumpsys power` 的 `mWakefulness=Asleep`），唤醒用 224。MuMu 没有开 Doze（`deviceidle force-idle` 无效），深度休眠只能在真机上验证。
 - 离开播放页后服务、会话、通知都应消失。

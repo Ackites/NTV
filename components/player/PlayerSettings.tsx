@@ -1,7 +1,7 @@
 import { type JSX, Text, View } from "nsh";
 import { formatDuration } from "../../lib/time";
 import { RATES, RESIZE_MODES, type Skip } from "../../store/player-prefs";
-import { Button, Chip, SectionHeader } from "../../ui";
+import { Button, Chip, PanelSection } from "../../ui";
 import type { ResizeMode, Track } from "../VideoPlayer";
 
 export function PlayerSettings(props: {
@@ -66,18 +66,16 @@ export function PlayerSettings(props: {
 
 function Row(props: { title: string; children: JSX.Element }) {
   return (
-    <View class="gap-3">
-      <SectionHeader title={props.title} />
+    <PanelSection title={props.title}>
       <View class="flex-row flex-wrap gap-2 px-4">{props.children}</View>
-    </View>
+    </PanelSection>
   );
 }
 
 /** The intro and the end credits: the set duration shows (unless it is off), "设为当前" takes the current position (the remaining duration for the credits) and "清除" turns it off. */
 function SkipRow(props: { title: string; value: number; disabled: boolean; onSet: () => void; onClear: () => void }) {
   return (
-    <View class="gap-3">
-      <SectionHeader title={props.title} />
+    <PanelSection title={props.title}>
       <View class="flex-row items-center gap-2 px-4">
         <Text class="min-w-16 text-[17px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
           {props.value > 0 ? formatDuration(props.value) : "关"}
@@ -94,6 +92,6 @@ function SkipRow(props: { title: string; value: number; disabled: boolean; onSet
           <Button label="清除" accessibilityLabel={`清除${props.title}`} size="sm" variant="ghost" onPress={props.onClear} />
         </If>
       </View>
-    </View>
+    </PanelSection>
   );
 }
