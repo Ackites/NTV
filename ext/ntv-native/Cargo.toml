@@ -26,6 +26,16 @@ rquickjs = { version = "=0.14.2", package = "quickjs-jit", default-features = fa
 encoding_rs = "0.8"
 futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
 futures-timer = "3"
+aes = "0.9"
+des = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+ecb = { version = "0.2", features = ["alloc"] }
+ctr = "0.10"
+aes-gcm = "0.11"
+num-bigint = "0.4"
+getrandom = "0.4"
+spki = { version = "0.8", features = ["alloc"] }
+pkcs1 = { version = "0.8", features = ["alloc"] }
 
 [dev-dependencies]
 nsh-core = { version = "=0.7.1", features = ["shader"] }

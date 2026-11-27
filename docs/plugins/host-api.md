@@ -6,7 +6,8 @@
 |---|---|
 | [`config`](#config配置项) | 用户填写的配置项（只读） |
 | [`http`](#http联网) | 联网：`get` 取文本、`request` 任意请求 |
-| [`util`](#util工具) | Base64、哈希与 HMAC、解析 XML、拼接地址、等待 |
+| [`util`](#util工具) | Base64、哈希与 HMAC、解析 JSON（大整数不丢精度）与 XML、拼接地址、等待 |
+| [`crypto`](#crypto加解密) | AES / DES / 3DES 加解密、RSA 公钥加密、随机字节、编码转换 |
 | [`storage`](#storage插件存储) | 插件自己的持久化键值 |
 | [`console`](#console日志) | 写应用日志 |
 
@@ -177,8 +178,8 @@ const r = await http.request({ method: "PROPFIND", url: base, headers: { Depth: 
 |---|---|---|
 | `util.base64Encode(text)` | 字符串 | 按 UTF-8 编码后转 Base64 |
 | `util.base64Decode(text)` | 字符串 | Base64 → 按 UTF-8 解码的文本；兼容 URL 安全字母表（`-_`）与缺少的 `=` 填充；不是 UTF-8 的字节换成替换字符 |
-| `util.hash(algorithm, text)` | 小写十六进制 | `"md5"`、`"sha1"`、`"sha256"`；按 UTF-8 计算 |
-| `util.hmac(algorithm, key, text)` | 小写十六进制 | 同上三种算法的 HMAC |
+| `util.hash(algorithm, text, options?)` | 小写十六进制 | `"md5"`、`"sha1"`、`"sha256"`、`"sha384"`、`"sha512"`；默认按 UTF-8 计算。`options.input` / `options.output` 改输入、输出的编码（见下文 `crypto` 的编码），如 `{ output: "base64" }` |
+| `util.hmac(algorithm, key, text, options?)` | 小写十六进制 | 同上五种算法的 HMAC；`options.key` / `input` / `output` 指定编码 |
 | `util.parseJson(text)` | 值 | 与 `JSON.parse` 相同，但超出 JS 安全整数（±2^53）的整数交成字符串，不丢精度（资源站的雪花 id 常有 18 位）；开头的 BOM 忽略。没有 16 位以上的数字时与 `JSON.parse` 一样快 |
 | `util.parseXml(text)` | 元素树 | 见下 |
 | `util.resolveUrl(base, ref)` | 字符串 | 按 WHATWG URL 规范拼接：`resolveUrl("https://a.com/x/index.m3u8", "../seg/1.ts")` → `https://a.com/seg/1.ts`；也可用来规范化地址（`resolveUrl(url, "")`，中文会被百分号编码） |
@@ -209,6 +210,57 @@ const sign = util.hmac("sha256", config.SECRET, `${path}\n${ts}`);
 ```
 
 ---
+
+## `crypto`：加解密
+
+解析站常把播放地址加密，登录页常用 RSA 公钥加密密码。这些都在 Rust 里做（快，也不会写错），插件不必自带 crypto-js。
+
+二进制都写成字符串，编码由 `encoding` 指定：
+
+| 编码 | 说明 |
+|---|---|
+| `utf8` | 文本 |
+| `hex` | 十六进制 |
+| `base64` | Base64；解码时兼容 URL 安全字母表（`-_`）与缺少的 `=` |
+| `latin1` | 一个字符一个字节（crypto-js 的 `Latin1`） |
+
+### `crypto.encrypt(options)` / `crypto.decrypt(options)` → 字符串
+
+| 选项 | 默认 | 说明 |
+|---|---|---|
+| `cipher` | 必填 | `aes-ecb`、`aes-cbc`、`aes-ctr`、`aes-gcm`、`des-ecb`、`des-cbc`、`3des-ecb`、`3des-cbc`。AES-128/192/256 按密钥长度（16/24/32 字节），DES 8 字节，3DES 16 或 24 字节 |
+| `key` | 必填 | 密钥 |
+| `iv` | 无 | 初始向量：CBC / CTR 与块长相同（AES 16、DES 8 字节）；GCM 为 12 字节的 nonce；ECB 不用 |
+| `data` | 必填 | 加密时是明文，解密时是密文 |
+| `padding` | `pkcs7` | ECB / CBC 的填充：`pkcs7`（crypto-js 默认）、`zero`（补零）、`none`（长度须为块长的整数倍） |
+| `encoding` | 见说明 | `{ key, iv, data, output }`：密钥与 iv 默认 `utf8`；加密时 `data` 默认 `utf8`、输出 `base64`，解密反过来 |
+
+GCM 的认证标签附在密文末尾（与 WebCrypto 相同）。解密失败（密钥、iv、填充不对）时抛出中文原因。
+
+```js
+// 页面里：var key = "0123456789abcdef", iv = "fedcba9876543210"; play(decrypt(data))
+const url = crypto.decrypt({ cipher: "aes-cbc", key, iv, data: encrypted });
+// 密钥是十六进制、密文是十六进制
+const url2 = crypto.decrypt({ cipher: "aes-ecb", key: keyHex, data: hexData, encoding: { key: "hex", data: "hex" } });
+```
+
+### `crypto.rsaEncrypt(options)` → 字符串
+
+| 选项 | 默认 | 说明 |
+|---|---|---|
+| `publicKey` | 必填 | 公钥：PEM（`BEGIN PUBLIC KEY` 或 `BEGIN RSA PUBLIC KEY`，写成一行也行），或只有 Base64 的密钥体 |
+| `data` | 必填 | 明文 |
+| `padding` | `pkcs1` | `pkcs1`（JSEncrypt 用的）、`oaep-sha1`、`oaep-sha256` |
+| `encoding` | `{ data: "utf8", output: "base64" }` | 同上 |
+
+带随机填充：同样的输入每次结果都不同，这是正常的。
+
+### 其他
+
+| 函数 | 说明 |
+|---|---|
+| `crypto.randomBytes(n, encoding?)` | `n`（1～1024）个随机字节，默认十六进制：做 nonce、设备 id |
+| `crypto.convert(text, from, to)` | 编码转换：`crypto.convert(hexText, "hex", "base64")` |
 
 ## `storage`：插件存储
 

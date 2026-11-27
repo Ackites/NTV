@@ -3,6 +3,8 @@
 //! | Function | Description |
 //! |---|---|
 //! | `base64Encode(text)` / `base64Decode(text)` | UTF-8 text to Base64 and back (decoding tolerates the URL-safe alphabet and missing padding; a result that is not UTF-8 becomes replacement characters) |
+//! | `hash(algorithm, text, options?)` | `md5`, `sha1`, `sha256`, `sha384` and `sha512` digests; the input is utf8 and the output lowercase hexadecimal by default (`{ input, output }` changes both, with the encodings of `crypto`) |
+//! | `hmac(algorithm, key, text, options?)` | HMAC with the same five algorithms; `{ key, input, output }` name the encodings |
 //! | `parseJson(text)` | The same as `JSON.parse`, but integers beyond JS's safe range (±2^53) come back as strings without losing precision (a resource site's snowflake ids often have 18 digits) |
 //! | `parseXml(text)` | XML → an element tree of `{ tag, attrs, text, children }` (`text` is the direct text, CDATA included; `tag` has no namespace prefix) |
 //! | `resolveUrl(base, ref)` | Joins a relative URL by the WHATWG URL standard |
@@ -21,7 +23,8 @@ use rquickjs::{
 use serde_json::Value;
 use sha2::Digest;
 
-use super::js_error;
+use super::{crypto::Encoding, js_error};
+use crate::infrastructure::script::from_js;
 
 /// The `sleep` limit.
 const MAX_SLEEP: Duration = Duration::from_secs(10);
@@ -137,21 +140,68 @@ fn base64_decode(ctx: Ctx<'_>, text: Coerced<String>) -> rquickjs::Result<String
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn hash(
-    ctx: Ctx<'_>,
+/// `util.hash(algorithm, text, { input?, output? })`: the input is taken as utf8 bytes and the output is hexadecimal by default.
+fn hash<'js>(
+    ctx: Ctx<'js>,
     algorithm: Coerced<String>,
     text: Coerced<String>,
+    options: Opt<JsValue<'js>>,
 ) -> rquickjs::Result<String> {
-    digest(&algorithm.0, text.0.as_bytes()).map_err(|e| js_error(&ctx, e))
+    let run = || -> Result<String, String> {
+        let (input, output) = io_encodings(&ctx, options.0)?;
+        Ok(output.encode(&digest(&algorithm.0, &input.decode(&text.0)?)?))
+    };
+    run().map_err(|e| js_error(&ctx, e))
 }
 
-fn hmac(
-    ctx: Ctx<'_>,
+/// `util.hmac(algorithm, key, text, { key?, input?, output? })`: the key and input are utf8 and the output hexadecimal by default.
+fn hmac<'js>(
+    ctx: Ctx<'js>,
     algorithm: Coerced<String>,
     key: Coerced<String>,
     text: Coerced<String>,
+    options: Opt<JsValue<'js>>,
 ) -> rquickjs::Result<String> {
-    sign(&algorithm.0, key.0.as_bytes(), text.0.as_bytes()).map_err(|e| js_error(&ctx, e))
+    let run = || -> Result<String, String> {
+        let key_encoding = option_encoding(&ctx, options.0.clone(), "key")?;
+        let (input, output) = io_encodings(&ctx, options.0)?;
+        let mac = sign(
+            &algorithm.0,
+            &key_encoding.decode(&key.0)?,
+            &input.decode(&text.0)?,
+        )?;
+        Ok(output.encode(&mac))
+    };
+    run().map_err(|e| js_error(&ctx, e))
+}
+
+/// The encodings of `input` (utf8 by default) and `output` (hex by default) in the options.
+fn io_encodings<'js>(
+    ctx: &Ctx<'js>,
+    options: Option<JsValue<'js>>,
+) -> Result<(Encoding, Encoding), String> {
+    let input = option_encoding(ctx, options.clone(), "input")?;
+    let output = match option_text(ctx, options, "output") {
+        Some(name) => Encoding::parse(&name)?,
+        None => Encoding::Hex,
+    };
+    Ok((input, output))
+}
+
+/// The encoding of one option entry, utf8 by default.
+fn option_encoding<'js>(
+    ctx: &Ctx<'js>,
+    options: Option<JsValue<'js>>,
+    name: &str,
+) -> Result<Encoding, String> {
+    option_text(ctx, options, name).map_or(Ok(Encoding::Utf8), |n| Encoding::parse(&n))
+}
+
+fn option_text<'js>(ctx: &Ctx<'js>, options: Option<JsValue<'js>>, name: &str) -> Option<String> {
+    match from_js(ctx, options?) {
+        Ok(Value::Object(map)) => map.get(name)?.as_str().map(str::to_owned),
+        _ => None,
+    }
 }
 
 fn resolve_url(
@@ -215,32 +265,38 @@ async fn sleep<'js>(ctx: Ctx<'js>, ms: Opt<f64>) -> rquickjs::Result<()> {
         .map_err(|stop| super::stop_error(&ctx, stop))
 }
 
-pub(crate) fn digest(algorithm: &str, input: &[u8]) -> Result<String, String> {
-    Ok(match algorithm {
-        "md5" => hex::encode(md5::Md5::digest(input)),
-        "sha1" => hex::encode(sha1::Sha1::digest(input)),
-        "sha256" => hex::encode(sha2::Sha256::digest(input)),
+/// A digest.
+pub(crate) fn digest(algorithm: &str, input: &[u8]) -> Result<Vec<u8>, String> {
+    Ok(match algorithm.to_ascii_lowercase().as_str() {
+        "md5" => md5::Md5::digest(input).to_vec(),
+        "sha1" => sha1::Sha1::digest(input).to_vec(),
+        "sha256" => sha2::Sha256::digest(input).to_vec(),
+        "sha384" => sha2::Sha384::digest(input).to_vec(),
+        "sha512" => sha2::Sha512::digest(input).to_vec(),
         other => {
             return Err(format!(
-                "不支持的摘要算法：{other}（可用 md5、sha1、sha256）"
+                "不支持的摘要算法：{other}（可用 md5、sha1、sha256、sha384、sha512）"
             ));
         }
     })
 }
 
-pub(crate) fn sign(algorithm: &str, key: &[u8], input: &[u8]) -> Result<String, String> {
-    fn mac<M: Mac + KeyInit>(key: &[u8], input: &[u8]) -> String {
+/// HMAC.
+pub(crate) fn sign(algorithm: &str, key: &[u8], input: &[u8]) -> Result<Vec<u8>, String> {
+    fn mac<M: Mac + KeyInit>(key: &[u8], input: &[u8]) -> Vec<u8> {
         let mut mac = <M as KeyInit>::new_from_slice(key).expect("HMAC 接受任意长度的密钥");
         mac.update(input);
-        hex::encode(mac.finalize().into_bytes())
+        mac.finalize().into_bytes().to_vec()
     }
-    Ok(match algorithm {
+    Ok(match algorithm.to_ascii_lowercase().as_str() {
         "md5" => mac::<Hmac<md5::Md5>>(key, input),
         "sha1" => mac::<Hmac<sha1::Sha1>>(key, input),
         "sha256" => mac::<Hmac<sha2::Sha256>>(key, input),
+        "sha384" => mac::<Hmac<sha2::Sha384>>(key, input),
+        "sha512" => mac::<Hmac<sha2::Sha512>>(key, input),
         other => {
             return Err(format!(
-                "不支持的 HMAC 算法：{other}（可用 md5、sha1、sha256）"
+                "不支持的 HMAC 算法：{other}（可用 md5、sha1、sha256、sha384、sha512）"
             ));
         }
     })
@@ -252,6 +308,8 @@ mod tests {
 
     #[test]
     fn 摘要与_hmac() {
+        let digest = |a: &str, i: &[u8]| super::digest(a, i).map(hex::encode);
+        let sign = |a: &str, k: &[u8], i: &[u8]| super::sign(a, k, i).map(hex::encode);
         assert_eq!(
             digest("md5", b"abc").unwrap(),
             "900150983cd24fb0d6963f7d28e17f72"
@@ -265,6 +323,11 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert!(digest("sha3", b"abc").is_err());
+        assert!(
+            digest("SHA512", b"abc")
+                .unwrap()
+                .starts_with("ddaf35a193617aba")
+        );
         // RFC 4231 test case 2
         assert_eq!(
             sign("sha256", b"Jefe", b"what do ya want for nothing?").unwrap(),

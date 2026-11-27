@@ -10,6 +10,7 @@
 //!
 
 pub mod console;
+mod crypto;
 pub mod http;
 mod http_cache;
 pub mod storage;
@@ -194,6 +195,7 @@ pub(super) fn install<'js>(
         "Object.freeze(globalThis.config); Object.defineProperty(globalThis, 'config', { writable: false, configurable: false });",
     )?;
     http::install(ctx)?;
+    crypto::install(ctx)?;
     util::install(ctx)?;
     storage::install(ctx)?;
     console::install(ctx)

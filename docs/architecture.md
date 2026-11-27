@@ -46,7 +46,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 |---|---|
 | `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
 | `application/` | `runtime.rs` 插件运行时：读 `PluginRef` 里源码的清单，检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
-| `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`storage`、`console`、`config`） |
+| `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`crypto`、`storage`、`console`、`config`） |
 | `infrastructure/worker.rs`、`net.rs` | 插件线程：调用在专用线程上执行，网络与计时经通道回到引擎线程（`net.rs`：nsh 的 `fetch`、`timer`） |
 | `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
 | `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
@@ -65,6 +65,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
   - 写了 `cache: 秒数` 的请求在有效期内直接用缓存的响应（`host/http_cache.rs`：插件线程上的内存缓存，按插件隔开，只缓存 2xx，合计 16 MB，最久没用的先丢）；
   - 文本正文按编码解码（`charset.rs`：BOM → `Content-Type` 的 charset → XML 声明 → 合法 UTF-8 → GB18030），GBK 的老站点也能直接拿到文字；
   - `util`：Base64、md5/sha1/sha256 与 HMAC、不丢大整数精度的 JSON 解析（`parseJson`：没有 16 位以上的数字时直接走原生 `JSON.parse`）、XML → 元素树（roxmltree，直接建成 JS 对象，不经 JSON 文本中转）、拼接地址、`sleep`；
+  - `crypto`（`host/crypto.rs`）：AES（ECB / CBC / CTR / GCM）、DES、3DES 加解密（RustCrypto），RSA 公钥加密（PKCS#1 v1.5、OAEP；密钥用 `spki` / `pkcs1` 读，运算用 `num-bigint` 自己做：RustCrypto 的 `rsa` 0.10 的依赖与 nsh 生成的工作区解析冲突，而公钥运算没有需保密的数据，不需要常数时间实现），随机字节，utf8 / hex / base64 / latin1 编码转换；`util.hash` / `hmac` 另有 sha384、sha512 与编码选项；
   - `storage`：按插件 id 隔开的持久化键值，256 KB，`<应用数据目录>/plugin-storage/<id>.json`，插件线程上带内存缓存，卸载插件时删除；
   - `console`：写应用日志，前缀 `ntv.plugin[id]`；
   - `config`：冻结的只读对象，按类型给出（开关为布尔值）。

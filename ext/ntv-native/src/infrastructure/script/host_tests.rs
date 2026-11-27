@@ -93,6 +93,25 @@ export function xml() {
   try { util.parseXml("<a>"); } catch (e) { error = e.message.startsWith("XML 格式错误"); }
   return [t.tag, t.children[0].children[0].text, t.children[1].attrs, t.children[1].text, t.children[1].children.length, error];
 }
+export function cryptoTools() {
+  // What parsing sites commonly do: AES-CBC with the key and iv as strings and the ciphertext in Base64
+  const opts = { cipher: "aes-cbc", key: "0123456789abcdef", iv: "fedcba9876543210" };
+  const sealed = crypto.encrypt({ ...opts, data: "https://cdn.example/1.m3u8" });
+  const opened = crypto.decrypt({ ...opts, data: sealed });
+  // A hexadecimal key with the ciphertext output in hexadecimal
+  const hexKey = crypto.convert("0123456789abcdef", "utf8", "hex");
+  const sealedHex = crypto.encrypt({ ...opts, key: hexKey, data: "x", encoding: { key: "hex", output: "hex" } });
+  let error = null;
+  try { crypto.decrypt({ ...opts, data: "AAAA" }); } catch (e) { error = e.message; }
+  return [
+    opened, sealedHex === crypto.convert(crypto.encrypt({ ...opts, data: "x" }), "base64", "hex"),
+    crypto.randomBytes(16).length, crypto.randomBytes(3, "base64").length,
+    util.hash("sha256", "abc", { output: "base64" }), util.hash("md5", "616263", { input: "hex" }),
+    util.hmac("sha512", "Jefe", "what do ya want for nothing?").slice(0, 8),
+    util.hmac("sha256", "4a656665", "what do ya want for nothing?", { key: "hex" }).slice(0, 8),
+    error,
+  ];
+}
 export async function notThrowing() {
   const r = await http.request({ url: "https://pan.example/missing" });
   let thrown = null;
@@ -355,5 +374,23 @@ fn 解析_xml_直接建成_js_对象() {
     assert_eq!(
         ok("xml").0,
         json!(["multistatus", "/a.mp4", { "n": "1", "m": "二" }, "片", 0, true])
+    );
+}
+
+#[test]
+fn 加解密与摘要的编码选项() {
+    assert_eq!(
+        ok("cryptoTools").0,
+        json!([
+            "https://cdn.example/1.m3u8",
+            true,
+            32,
+            4,
+            "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=",
+            "900150983cd24fb0d6963f7d28e17f72",
+            "164b7a7b",
+            "5bdcc146",
+            "解密失败：填充不对（密钥、iv 或填充方式不对，或数据不完整）"
+        ])
     );
 }
