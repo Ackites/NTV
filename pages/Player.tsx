@@ -1,5 +1,7 @@
 // Casting (DLNA): the local player pauses and the picture becomes the casting controls (CastOverlay), a new episode is cast when one is picked, the next is cast when the TV finishes an episode,
 // the progress is recorded as usual, ending the cast carries on from the TV's position on the phone and leaving the page ends the cast.
+// In the background the player hooks up the system media session (controllable from the notification bar and the lock screen), local playback and casting both continue in the background and with the screen off, an episode ending moves on as usual
+// and the actions on the notification (media events) land on the local or the casting side as it stands (components/player/media-actions).
 import { batch, cleanup, effect, type NativeComponentRef, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
@@ -14,6 +16,7 @@ import { PlayerGestures } from "../components/player/PlayerGestures";
 import { CastOverlay } from "../components/player/CastOverlay";
 import { CastPanel } from "../components/player/CastPanel";
 import { castControl } from "../components/player/cast-control";
+import { applyMediaAction, type MediaTarget } from "../components/player/media-actions";
 import { DownloadPanel } from "../components/player/DownloadPanel";
 import { PlayerSettings } from "../components/player/PlayerSettings";
 import { isTablet } from "../lib/device";
@@ -224,6 +227,12 @@ export function Player(props: {
     poke();
   };
 
+  const setPaused = (value: boolean) => {
+    paused.set(value);
+    save();
+    poke();
+  };
+
   const skipBy = (delta: number) => {
     const d = duration();
     if (d <= 0) return;
@@ -277,6 +286,35 @@ export function Player(props: {
 
   const subtitle = () => `${line()?.name ?? ""} · ${episode()?.name ?? ""}`;
 
+  /** The casting TV's state (handed to the player's media session); null for local playback. */
+  const castInfo = () => {
+    if (!casting.castingTo()) return null;
+    const s = castStatus();
+    return { state: s.state, position: s.position, duration: s.duration, deviceName: s.deviceName };
+  };
+
+  /** What the notification and lock screen actions apply to: the TV while casting and the local player otherwise. */
+  const mediaTarget = (): MediaTarget =>
+    untracked(casting.castingTo)
+      ? {
+          play: castPlay,
+          pause: castPause,
+          seek: castSeek,
+          position: () => untracked(castStatus).position,
+          duration: () => untracked(castStatus).duration,
+          hasNext: () => untracked(hasNext),
+          next: advance,
+        }
+      : {
+          play: () => setPaused(false),
+          pause: () => setPaused(true),
+          seek: seekTo,
+          position: () => untracked(time),
+          duration: () => untracked(duration),
+          hasNext: () => untracked(hasNext),
+          next: advance,
+        };
+
   const episodes = () => (
     <EpisodePanel
       lines={props.lines}
@@ -307,6 +345,8 @@ export function Player(props: {
             paused={paused() || casting.castingTo() !== null}
             rate={rate()}
             resizeMode={resizeMode()}
+            session={{ title: props.media.title, subtitle: subtitle(), hasNext: hasNext() }}
+            cast={castInfo()}
             style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
             onLoad={(e) => {
               loaded = true;
@@ -361,6 +401,7 @@ export function Player(props: {
             onTracks={(e) => tracks.set(e)}
             onCues={(e) => cue.set(e.text)}
             onLevels={(e) => levels.set(e)}
+            onMedia={(e) => applyMediaAction(e, mediaTarget())}
           />
           <PlayerGestures
             locked={locked()}

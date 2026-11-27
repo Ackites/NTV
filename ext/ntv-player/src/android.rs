@@ -127,6 +127,18 @@ impl NativeComponent for Player {
                 let mode = value.and_then(JsonValue::as_str).unwrap_or("fit");
                 call_with_string(env, view, "setResizeMode", mode);
             }
+            // The now-playing information and the casting state: the object becomes JSON text and null an empty string (parsed by Java's PlaybackSession)
+            "session" | "cast" => {
+                let json = value
+                    .filter(|v| v.is_object())
+                    .map_or_else(String::new, JsonValue::to_string);
+                let method = if name == "session" {
+                    "setSession"
+                } else {
+                    "setCast"
+                };
+                call_with_string(env, view, method, &json);
+            }
             "paused" => {
                 let paused = value.and_then(JsonValue::as_bool).unwrap_or(false);
                 call(

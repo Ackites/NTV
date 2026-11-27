@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.TextureView;
 import android.widget.FrameLayout;
+import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
@@ -32,6 +33,10 @@ import org.json.JSONObject;
 /**
  * The NTV player view: it wraps Media3 ExoPlayer and is driven by the Rust component {@code ntv.player} over JNI.
  *
+ * <p>Background playback: {@link PlaybackSession} hooks up the system media session and the foreground service so playback continues in the background and with the screen off; the player handles audio focus
+ * (pausing when another app makes a sound) and pauses when headphones are unplugged, and it holds a network wake lock. Those cases of the system stopping it, like the actions on the notification,
+ * are handed to TSX as {@code media} events, and the playback state is decided only by TSX's {@code paused}.
+ *
  * <p>Threading contract: every public method, player callback and event send runs on the UI thread. Events go back to Rust through {@link #nativeEvent};
  * {@link #release()} zeroes {@code handle} before releasing the player, so no event is sent afterwards.
  */
@@ -45,6 +50,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     private final Runnable progressTick = this::reportProgress;
     private final Runnable applySource = this::applySource;
     private final Levels levels;
+    private final PlaybackSession session;
 
     /** The Rust event outlet (a ComponentContext pointer); 0 once it is released. */
     private long handle;
@@ -65,9 +71,18 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         setBackgroundColor(Color.BLACK);
         texture = new TextureView(context);
         addView(texture, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
-        player = new ExoPlayer.Builder(context).build();
+        player = new ExoPlayer.Builder(context)
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(), /* handleAudioFocus= */ true)
+                .setHandleAudioBecomingNoisy(true)
+                // Keeps the CPU and Wi-Fi awake for background playback with the screen off (held only while playing)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .build();
         player.setVideoTextureView(texture);
         player.addListener(this);
+        session = new PlaybackSession(context, player, action -> emit("media", action));
         // The same as NSH's <Video>: paused defaults to false (ExoPlayer itself does not autoplay)
         player.setPlayWhenReady(true);
         levels = new Levels(context);
@@ -101,6 +116,16 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     public void setRate(double value) {
         rate = (float) Math.max(0.25, Math.min(4, value));
         player.setPlaybackParameters(new PlaybackParameters(rate));
+    }
+
+    /** The now-playing information {"title","subtitle","hasNext"} (JSON); an empty string means none: the notification goes away and there is no background playback. */
+    public void setSession(String json) {
+        session.setInfo(json);
+    }
+
+    /** The state of the casting TV {"state","position","duration","deviceName"} (JSON); an empty string means local playback. */
+    public void setCast(String json) {
+        session.setCast(json);
     }
 
     public void setResizeMode(String value) {
@@ -147,6 +172,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         ui.removeCallbacks(progressTick);
         ui.removeCallbacks(applySource);
         player.removeListener(this);
+        session.release();
         player.release();
         setKeepScreenOn(false);
         // The brightness only applies on the playback page: leaving it follows the system again
@@ -202,6 +228,27 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         } else if (state == Player.STATE_ENDED) {
             emit("end", new JSONObject());
         }
+        session.invalidate();
+    }
+
+    /** The player stopped by itself because another app took the audio focus for good or the headphones were unplugged: TSX is told (which sets paused to true). */
+    @Override
+    public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+        if (!playWhenReady && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+                || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)) {
+            emit("media", put(new JSONObject(), "action", "pause"));
+        }
+        session.invalidate();
+    }
+
+    @Override
+    public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+        session.invalidate();
+    }
+
+    @Override
+    public void onPlaybackParametersChanged(PlaybackParameters parameters) {
+        session.invalidate();
     }
 
     @Override
@@ -210,6 +257,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         if (playing) ui.post(progressTick);
         // No screen sleep while playing; the system gets it back once paused
         setKeepScreenOn(playing);
+        session.invalidate();
     }
 
     @Override

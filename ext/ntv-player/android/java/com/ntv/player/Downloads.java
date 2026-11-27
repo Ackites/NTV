@@ -2,6 +2,7 @@ package com.ntv.player;
 
 import android.content.Context;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -42,6 +43,12 @@ import org.json.JSONObject;
  * <ul>
  *   <li>The cache lives in {@code getExternalFilesDir()/downloads} (no storage permission needed, removed with the app) and is never cleaned automatically;
  *   <li>Downloads go through {@link AdFreeDataSource}, so the cached playlists are stripped of ads;
+ *   <li>The manager does the downloads inside the process and {@link #keepAlive} keeps the process alive while there is work (so it continues in the background):
+ *       a user-initiated data transfer job {@link NtvDownloadJob} from Android 14 on (with no time limit) and a foreground service before that
+ *       {@link NtvDownloadService};
+ *   <li>Every time the app becomes visible ({@link #onAppVisible}) the manager is set up: whatever did not finish (because the process was killed) carries on and the process is kept alive again;
+ *   <li>TSX calls the static methods here through Rust (from any thread): {@link #add}, {@link #list}, {@link #setPaused} and {@link #remove}
+ *       all hand over to the main thread to work the manager. The progress is kept in a snapshot on the main thread ({@link #list} reads it directly) and refreshed every second while a download runs.
  * </ul>
  */
 public final class Downloads {
@@ -91,16 +98,27 @@ public final class Downloads {
     static DownloadManager manager(Context context) {
         synchronized (LOCK) {
             if (manager == null) {
+                // The listener lives as long as the process, so it uses the app's Context and does not hold on to the service or job that created it
+                Context app = context.getApplicationContext();
                 DownloadManager m = new DownloadManager(
-                        context,
+                        app,
                         new DefaultDownloadIndex(database(context)),
                         new Factory(cache(context)));
                 m.setMaxParallelDownloads(MAX_PARALLEL);
+                // A fresh manager has everything paused (normally the DownloadService resumes it): this one is managed here, so it resumes as soon as it is set up.
+                // Pausing a single download goes by its stop reason (setPaused) and is unrelated to this
+                m.resumeDownloads();
                 m.addListener(new DownloadManager.Listener() {
+                    @Override
+                    public void onInitialized(DownloadManager dm) {
+                        keepAlive(app);
+                    }
+
                     @Override
                     public void onDownloadChanged(DownloadManager dm, Download download, Exception error) {
                         if (error != null) Log.w(TAG, "下载出错：" + download.request.id, error);
                         refresh();
+                        keepAlive(app);
                     }
 
                     @Override
@@ -129,10 +147,10 @@ public final class Downloads {
         DownloadRequest.Builder request = new DownloadRequest.Builder(id, Uri.parse(url))
                 .setData(data.toString().getBytes(StandardCharsets.UTF_8));
         if (isHls(url)) request.setMimeType(MimeTypes.APPLICATION_M3U8);
-        DownloadService.sendAddDownload(context, NtvDownloadService.class, request.build(), true);
-        // A "queued" entry goes into the snapshot first so TSX sees it at once
+        DownloadRequest built = request.build();
         MAIN.post(() -> {
-            manager(context);
+            manager(context).addDownload(built);
+            // A "queued" entry goes into the snapshot first so TSX sees it at once
             synchronized (snapshot) {
                 if (!snapshot.containsKey(id)) {
                     snapshot.put(id, describe(id, url, data, "queued", 0, 0, System.currentTimeMillis()));
@@ -153,12 +171,56 @@ public final class Downloads {
 
     public static void setPaused(String id, boolean paused) {
         Context context = NtvInit.context();
-        DownloadService.sendSetStopReason(
-                context, NtvDownloadService.class, id, paused ? STOP_PAUSED : Download.STOP_REASON_NONE, !paused);
+        MAIN.post(() -> manager(context).setStopReason(id, paused ? STOP_PAUSED : Download.STOP_REASON_NONE));
     }
 
+    /** Deletes a download and its data (the episode's playlist and segments are removed from the cache, freeing the space). */
     public static void remove(String id) {
-        DownloadService.sendRemoveDownload(NtvInit.context(), NtvDownloadService.class, id, false);
+        Context context = NtvInit.context();
+        MAIN.post(() -> manager(context).removeDownload(id));
+    }
+
+    // ---------------------------------------------------------------- Keeping the process alive
+
+    /** The app became visible (on the main thread, called by {@link NtvInit}): the manager is set up (unfinished downloads carry on) and the process is kept alive when there is work. */
+    static void onAppVisible(Context context) {
+        // A fresh manager is still reading the database, so the decision waits for onInitialized; an existing one is judged now
+        manager(context);
+        keepAlive(context);
+    }
+
+    /**
+     * Keeps the process alive while there is download work (main thread). It only starts while the app is visible: a foreground service may not be started from the background since Android 12
+     * and a user-initiated job can only be scheduled while visible too; one already running in the background keeps itself alive.
+     */
+    static void keepAlive(Context context) {
+        DownloadManager m = manager;
+        if (m == null || !m.isInitialized() || !NtvInit.visible() || !hasWork(m)) return;
+        if (Build.VERSION.SDK_INT >= 34) {
+            NtvDownloadJob.schedule(context);
+        } else {
+            try {
+                // The service moves itself to the foreground when a download is in progress and stops at once when there is none
+                DownloadService.start(context, NtvDownloadService.class);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "启动下载服务失败", e);
+            }
+        }
+    }
+
+    /**
+     * Whether there is work left: queued, downloading or restarting (paused and failed do not count). Being deleted does not count either, since deletion is quick and the user just tapped it in the app;
+     * should the process die before it finishes, the manager carries on deleting on its next start.
+     */
+    static boolean hasWork(DownloadManager m) {
+        for (Download d : m.getCurrentDownloads()) {
+            if (d.state == Download.STATE_QUEUED
+                    || d.state == Download.STATE_DOWNLOADING
+                    || d.state == Download.STATE_RESTARTING) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ---------------------------------------------------------------- The snapshot

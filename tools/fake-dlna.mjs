@@ -2,6 +2,8 @@
 // - it answers SSDP M-SEARCH (multicast 239.255.255.250:1900) and serves the description document and the SOAP control on an HTTP port (8092 by default);
 // - on SetAVTransportURI it fetches the URL like a TV, the playlist (following sub-playlists level by level) and the first segment, printing what it got;
 // - when the URL belongs to the casting proxy on the phone (an internal address such as 10.0.2.15 in the emulator, which the PC cannot reach) it runs `adb forward` for the same port and connects to 127.0.0.1 instead;
+// - every 10 seconds it prints how many status queries arrived (whether the phone still polls the TV with the screen off and in the background);
+// - the duration comes from the playlist and FAKE_DLNA_DURATION (seconds) shortens it, stopping at the end like a TV finishing an episode (to test casting the next one automatically).
 // Usage: node tools/fake-dlna.mjs [HTTP port]; the device comes from NTV_ADB_SERIAL (127.0.0.1:16448 by default).
 import { execFileSync } from "node:child_process";
 import dgram from "node:dgram";
@@ -12,7 +14,10 @@ const PORT = Number(process.argv[2] ?? 8092);
 const SERIAL = process.env.NTV_ADB_SERIAL ?? "127.0.0.1:16448";
 const ADB = `${process.env.ANDROID_HOME}/platform-tools/adb`;
 const UDN = "uuid:ntv-fake-dlna-0001";
+const DURATION = Number(process.env.FAKE_DLNA_DURATION ?? 0);
 const state = { transport: "NO_MEDIA_PRESENT", position: 0, duration: 0, volume: 30, uri: "" };
+/** The status queries received in the last 10 seconds (GetTransportInfo / GetPositionInfo). */
+let polls = 0;
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // ---------------------------------------------------------------- SSDP
@@ -68,8 +73,18 @@ const arg = (body, tag) => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(body
 const unescape = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 
 setInterval(() => {
-  if (state.transport === "PLAYING") state.position = Math.min(state.position + 1, state.duration || Infinity);
+  if (state.transport !== "PLAYING") return;
+  state.position = Math.min(state.position + 1, state.duration || Infinity);
+  if (state.duration > 0 && state.position >= state.duration) {
+    state.transport = "STOPPED";
+    log("播完了");
+  }
 }, 1000);
+
+setInterval(() => {
+  if (polls > 0) log(`10 秒内状态查询 ${polls} 次（${state.transport} ${clock(state.position)}）`);
+  polls = 0;
+}, 10_000);
 
 http
   .createServer((req, res) => {
@@ -112,6 +127,7 @@ http
           log(`音量 ${state.volume}`);
           break;
         case "GetTransportInfo":
+          polls += 1;
           out = `<CurrentTransportState>${state.transport}</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus>`;
           break;
         case "GetPositionInfo":
@@ -165,7 +181,7 @@ async function fetchLikeTv(url, depth = 0) {
       return fetchLikeTv(new URL(lines[0], target).toString(), depth + 1);
     }
     if (seconds > 0) {
-      state.duration = Math.round(seconds);
+      state.duration = DURATION || Math.round(seconds);
       state.transport = "PLAYING";
     }
     const first = new URL(lines[0], target).toString();

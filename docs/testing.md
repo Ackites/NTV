@@ -12,6 +12,7 @@
 | `ext/ntv-native/src/application/` | 插件运行时（`@provides` 检查、只交出声明过的配置项、原生插件按 id 查找）；内置豆瓣、TMDB 插件跑在真实接口样本上；播放源、地址解析、主题用例；液态玻璃着色器用 nsh 编译器检查；`doc_examples.rs` 跑 `docs/plugins/examples/` 的示例插件 |
 | `App.test.tsx` | 媒体库首页（按插件的 `layout` 排布）与详情、搜索、播放源自动匹配与手动选择（多个实例，一个 500）、播放中换线路、地址解析插件解锁网页播放页线路与解析失败提示、播放历史与收藏、插件（TMDB 令牌、设为首页来源、订阅与确认、重名/非插件/API 版本太新/下载失败、自动更新、新增域名需确认、删除后退回豆瓣）、第三方播放源插件（先填插件配置再按字段添加实例、删除插件时删掉实例、配置不全时不可用）、苹果 CMS 播放源管理（规范化后去重、改名、删除）、主题（液态玻璃、出错时不选用）、插件仓库（浏览与逐个添加、删除仓库）、组件展示页 |
 | `lib/*.test.tsx` | 插件地址整理与更新判定、权限说明；插件仓库解析；播放错误文案；猜你喜欢合成；下载状态文字 |
+| `components/player/media-actions.test.tsx` | 通知栏、锁屏操作落到本地播放器或电视：播放、暂停、跳转限定在本集范围内，时长未知时不前后跳，没有下一集时不换集 |
 | `ext/ntv-player/src/cast/` | 投屏：SSDP 应答、描述文档（内嵌设备、URLBase、相对地址）、SOAP 请求与应答（转义、不规范 XML、时间格式）、HTTP 响应（长度 / 分块 / 读到关闭）、列表改写（主列表走代理、直连与中转、先去广告、地址编码）、本机假电视上的完整会话 |
 | `ext/ntv-player/src/ads/` | 去广告：量子（独立目录、同目录编号跳开）/暴风/非凡/如意（频繁分隔不误删）真实列表；帧率指纹、文件名格式、编号重来、无分隔混入、正片换目录不误删、CUE 标记、关键字目录、删太多视为误判、直播不处理、密钥补回 |
 
@@ -40,8 +41,17 @@ AppCrash                     # 应用的崩溃记录
 - 设备上装的是正式签名的包时，调试签名的包装不上（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。不想卸载（会清数据）就用发布密钥打到别处：`nsh package --target android --abi x86_64 --out .nsh/devpkg --keystore keys/ntv-release.p12 --key-alias ntv`（密码经 `NSH_KEYSTORE_PASSWORD` 传入，见 `tools/release-android.ps1`），再 `adb install -r`。
 - 平板布局：`A shell wm size 1920x1200; A shell wm density 240`，测完 `wm size reset; wm density reset`。
 
+## 后台播放
+
+- 播放中按 Home：`A shell dumpsys activity services com.ntv.app` 应有 `NtvPlaybackService`，`isForeground=true types=0x00000002`；`A shell dumpsys media_session` 里 `package=com.ntv.app` 的会话为 `PLAYING`，描述是“片名, 线路 · 集名”。
+- 在后台用系统的媒体控制驱动（走的是会话 → TSX → 播放器整条链）：`A shell cmd media_session dispatch pause | play | fast-forward | rewind | next`；暂停后会话里的 `position` 与上一次的差应约等于经过的时间（证明后台一直在播），`fast-forward` 前进约 10 秒，`next` 后描述换成下一集。
+- 息屏：MuMu 上电源键（26）不会真的息屏，用 `A shell input keyevent 223`（`dumpsys power` 的 `mWakefulness=Asleep`），唤醒用 224。MuMu 没有开 Doze（`deviceidle force-idle` 无效），深度休眠只能在真机上验证。
+- 离开播放页后服务、会话、通知都应消失。
+
 ## 下载
 
+- Android 14 起下载由用户发起的数据传输作业保活：加入下载后 `A shell dumpsys jobscheduler com.ntv.app` 应有 `NtvDownloadJob`，`started as UIJ: true`；通知“正在下载 N 项”带进度；下完 3 秒内作业结束、通知收起。退到后台时 `du -sh` 应继续增长，`dumpsys activity processes com.ntv.app` 里 `isFrozen=false`。
+- 重启后接着下：下载中 `adb install -r` 覆盖安装（或进程被杀），再打开应用，没下完的应自己接着下、作业重新出现。
 - 下载在 `/sdcard/Android/data/com.ntv.app/files/downloads`（`A shell du -sh …` 看大小，删除后应回到几十 KB）。
 - 下载的列表去没去广告：缓存目录里开头是 `#EXTM3U` 的小 `.exo` 文件就是缓存的播放列表，与线上原列表比分片数与广告目录。
 - 离线播放是否走网络：MuMu 没有 root，不能单独断应用的网；比较播放 30 秒前后 `/proc/net/dev` 里 eth0 / wlan0 的接收字节（离线应只有零点几 MB，在线约 8 MB）。
@@ -53,6 +63,7 @@ AppCrash                     # 应用的崩溃记录
 
 - 在播放页点“投屏”应列出“假电视（PC）”；投放后日志应有：投放（代理地址）→ 播放 → 主列表 → 子列表（去过广告的分片数）→ 跳到起播位置 → 第一个分片（直连 CDN）；
 - 中转路径：从日志里的会话前缀请求 `…/s?u=<分片地址>`（带 `Range: bytes=1000-1999` 应得 206 与对应的 1000 字节），错的会话 id 应 404；
+- 息屏与自动下一集：`$env:FAKE_DLNA_DURATION='40'` 后再起假电视，每集 40 秒就“播完”；从某一集开头投放（起播位置超过 40 秒会立刻停下，不算播完），`input keyevent 223` 息屏，日志应每 10 秒“状态查询 10 次”不断，每 40 秒“播完了 → 停止 → 投放（下一集）”，每一集的列表与第一个分片都取得到（同一个代理端口）；`dumpsys power` 应持有 `ntv:cast` 唤醒锁，结束投屏后放开，代理端口不再监听（`A shell ss -ltn`）。
 - 测完 `A forward --remove-all`。
 - Rust 侧 `src/cast/tests.rs` 起一台本机假电视跑真正的会话线程（含不规范的应答 XML）。
 

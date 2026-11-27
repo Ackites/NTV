@@ -155,6 +155,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
   - `PlayerSettings.tsx` 播放设置：倍速（0.5～3）、画面（适应 / 填充 / 16:9 / 4:3）、跳过片头片尾（“设为当前”取当前位置，片尾取剩余时长）、音轨（多于一条时）、字幕（有时，可关闭）。
   - `EpisodePanel.tsx` 线路与选集：竖屏在视频下方，全屏时在右侧面板里。
   - `DownloadPanel.tsx` 下载：当前线路的选集芯片写下载状态，点按加入（失败的重新下载），“全部下载”。
+  - `media-actions.ts` 通知栏、锁屏、耳机按键上的操作（播放器的 `media` 事件）：播放页按是否在投屏给出对象（本地播放器或电视），这里换成对它的调用，跳转限定在本集范围内。
   - 面板用 `ui/sheet.tsx` 的 `Panel`：全屏时从右侧滑出，竖屏时从底部。
 - 倍速与画面比例全局记住，跳过片头片尾按影视记住（`store/player-prefs.ts`）：设了片头的从片头之后开始（续播位置在片头之后时照常续播）；播到“剩余 ≤ 片尾”时直接进下一集（只跳一次，最后一集不跳）。
 - 字幕由播放器上报文字（`cues`），TSX 画在画面底部（控制层显示时抬高），跟随主题。
@@ -173,23 +174,37 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 | `paused` | boolean | 默认 `false` |
 | `rate` | number | 播放速度，默认 1；换集后保持 |
 | `resizeMode` | string | `fit`（完整显示）、`fill`（铺满裁切）、`16:9`、`4:3`（按该比例完整显示） |
+| `session` | object \| null | 正在播放的信息 `{ title, subtitle, hasNext }`：给了就接系统的媒体会话与后台播放服务（见下面“后台播放”），null 收起 |
+| `cast` | object \| null | 投屏中电视的状态 `{ state, position, duration, deviceName }`：媒体会话改为显示、控制电视；null 为本地播放 |
 
-命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效）、`cues`（`{ text }`）、`levels`（`{ brightness, volume }`，创建时与每次调节后）。播放中保持亮屏。
+命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效）、`cues`（`{ text }`）、`levels`（`{ brightness, volume }`，创建时与每次调节后）、`media`（通知栏、锁屏、耳机按键上的操作与系统让播放器停下：`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）。播放中保持亮屏。
 
-Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`TrackMenu`（音轨与字幕的列表与切换）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadService` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
+Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
 
 ### Android 库清单（`ext/ntv-player/android/AndroidManifest.xml`）
 
 nsh.json 只能配权限，声明不了服务；但 nsh 打包时会把 AAR 里清单的 `<service>`、`<provider>`、权限合并进应用清单。所以 Java 胶水打成 AAR（`android/build-glue.ps1` 生成 `glue/ntv-player-glue.aar`），清单里有：
 
-- `NtvInit`（ContentProvider，`${applicationId}.ntv-init`）：NSH 应用不跑库的 Application 类，库在进程启动时靠它拿 Context；顺带在后台打开下载缓存；
-- `NtvDownloadService`（`foregroundServiceType="dataSync"`）与 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC` 权限。
+- `NtvInit`（ContentProvider，`${applicationId}.ntv-init`）：NSH 应用不跑库的 Application 类，库在进程启动时靠它拿 Context；顺带在后台打开下载缓存，并登记 Activity 生命周期记下应用是否可见（前台服务、用户发起的作业只能在可见时启动）；
+- `NtvPlaybackService`（`foregroundServiceType="mediaPlayback"`、`stopWithTask`）与 `FOREGROUND_SERVICE_MEDIA_PLAYBACK`、`WAKE_LOCK` 权限：后台播放与投屏；
+- `NtvDownloadJob`（`BIND_JOB_SERVICE`）与 `RUN_USER_INITIATED_JOBS` 权限：Android 14 起的下载；
+- `NtvDownloadService`（`foregroundServiceType="dataSync"`）与 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC` 权限：Android 13 及以下的下载。
 
-改不了的：nsh 的 `AppActivity` 的属性（如画中画的 `supportsPictureInPicture`）。
+改不了的：nsh 的 `AppActivity` 的属性（如画中画的 `supportsPictureInPicture`）。nsh 自己合并清单，只收权限与 `<service>`、`<provider>` 等组件，不改已有 Activity 的属性，所以画中画做不了（系统要求 Activity 在清单里声明支持），要等 nsh 能在 `nsh.json` 里配置。
+
+### 后台播放（`PlaybackSession` + `NtvPlaybackService`）
+
+- **媒体会话**：每个播放视图一个系统的 `MediaSession`（平台 API，不引入 media3-session：它带资源文件，nsh 打包不编译 AAR 资源）。TSX 给了 `session` 就激活，通知栏、锁屏、耳机按键可控制；Android 13 起媒体控制的按钮取自会话的 `PlaybackState`（播放 / 暂停、拖动进度、下一集，后退 / 前进 10 秒是自定义动作），之前的版本用通知上的按钮。媒体通知不需要通知权限。
+- **前台服务**：会话激活时启动 `mediaPlayback` 前台服务（那时用户刚打开播放页，应用可见），挂媒体通知，让进程在后台、息屏时不被冻结；引擎线程照常跑，播完自动下一集、记历史、投屏轮询都继续。暂停时也保持前台（之后从通知恢复不必从后台再启动前台服务，Android 12 起不允许），离开播放页才停；划掉任务时随之停止，本地播放暂停。
+- **唯一来源**：通知与会话上的操作、以及播放器因音频焦点被长期拿走或拔耳机而自己停下，都作为 `media` 事件交给 TSX，播放页按本地或投屏去做（`components/player/media-actions.ts`），播放状态只由 TSX 的 `paused` 决定。
+- **播放器**：处理音频焦点（别的应用出声时暂停、来电等短暂失去时自动恢复）、拔耳机暂停，`WAKE_MODE_NETWORK` 在播放中持有唤醒锁与 Wi-Fi 锁。
+- **投屏**：本地播放器暂停着，会话改为显示与控制电视；电视在连接、加载、播放时持有唤醒锁与 Wi-Fi 锁（息屏时轮询电视、播完续投、需要中转的分片都靠它们；电视暂停或停下时放开）。
 
 ### 下载（`Downloads` 模块，`src/downloads.rs` + Java `Downloads`）
 
-- **框架**：Media3 的 `DownloadManager` + `HlsDownloader` / `ProgressiveDownloader`（断点续传、分片并发 4、同时 2 个下载），在前台服务里跑，通知栏显示进度，点通知回到应用；没有网络时在服务里等。
+- **框架**：Media3 的 `DownloadManager` + `HlsDownloader` / `ProgressiveDownloader`（断点续传、分片并发 4、同时 2 个下载）。管理器由 `Downloads` 自己持有（进程内唯一，建好即恢复下载），加入、暂停、删除都在主线程直接操作它。
+- **保活**（`Downloads.keepAlive`）：有排队或下载中的下载、且应用可见时启动：Android 14 起安排**用户发起的数据传输作业**（`NtvDownloadJob`，`setUserInitiated`，要求有网络），之前用 dataSync 前台服务（`NtvDownloadService`）。不用 dataSync 前台服务的原因：Android 15 起它在后台 24 小时内最多跑 6 小时，大批量下载会被叫停；作业没有这个限制。作业只管保活与通知（`DownloadNotice`，进度每秒刷新），连续 3 秒没有要下的就结束；断网时系统停掉作业并在网络恢复后重排；进程被系统回收后作业还在，系统重新拉起进程，管理器建好后接着下。删除不保活（很快；没删完进程就没了时管理器下次启动接着删）。
+- **重启后接着下**：`NtvInit` 在应用每次回到可见时建好管理器（读出上次的下载，没下完的接着下）并保活。
 - **缓存**：`getExternalFilesDir()/downloads` 的 `SimpleCache`（不需要存储权限，卸载随应用删除），`NoOpCacheEvictor` 不自动清理；下载与播放共用这一个实例。
 - **去广告**：Media3 下载器只认它自己那个 final 的列表解析器，所以在数据源这一层做：`AdFreeDataSource` 识别播放列表（Content-Type 含 mpegurl、`.m3u8`、或开头是 `#EXTM3U`），整份读出经 `ads::strip` 过滤再交出。缓存里存的是去过广告的列表，下载器不取广告分片，离线播放也干净（实测量子一集 706 片 → 692 片）。
 - **请求头**：TSX 先经 `playUrlOf` 解析出地址与请求头（网页播放页线路也能下），连同元数据（JSON）存在 `DownloadRequest.data`；下载器按它建 HTTP 数据源。
@@ -202,9 +217,9 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 
 - **发现**（`ssdp.rs`、`device.rs`）：向 `239.255.255.250:1900` 发 M-SEARCH（媒体渲染器与 AVTransport 各两次），4 秒内收应答，并发取描述文档，留下有 AVTransport 的设备（内嵌设备里的服务也找）；搜索期间持有 Wi-Fi 组播锁（`CHANGE_WIFI_MULTICAST_STATE`）。
 - **控制**（`soap.rs`、`http.rs`）：局域网里只有 http，用一个最小的 HTTP/1.1 客户端（Content-Length / chunked）。`SetAVTransportURI` 带 DIDL-Lite 元数据（有的电视没有元数据不播），之后 `Play`；开播后才 `Seek` 到起播位置（很多电视加载中不接受跳转）。应答 XML 不规范（前缀没声明）时按文本取字段。
-- **会话**（`session.rs`）：一个线程，每秒取 `GetTransportInfo` + `GetPositionInfo`，命令（播放、暂停、跳转、音量、结束）经通道发来；连续 5 次取不到状态视为电视失联。模块函数只发命令、读快照，不阻塞引擎线程。
+- **会话**（`session.rs`）：一个线程，每秒取 `GetTransportInfo` + `GetPositionInfo`，命令（播放、暂停、跳转、音量、结束）经通道发来；连续 5 次取不到状态视为电视失联。模块函数只发命令、读快照，不阻塞引擎线程。换集时新的一集与上一集共用同一个代理服务（只换代理会话）：代理只在投屏真正结束时关，上一集的会话线程退出时若已被新的一集接替就不关；打开代理、接替与关代理都在同一把锁里。
 - **高性能代理**：HLS 交给电视的是手机上 `CastProxy`（Java，`ServerSocket` + 线程池）的地址，会话 id 随机。代理取原列表（与播放器同一套数据源：带请求头、先查下载缓存），经 JNI 调 `cast::rewrite`：主列表的子列表换成代理地址；媒体列表先去广告，再把分片、密钥、初始化分段换成**绝对地址（电视直连 CDN）**——手机只交一份几十 KB 的列表。要带请求头（Referer 等）或这一集已下载在本地时，分片才经代理中转（`/s`，支持 Range）。不需要请求头的 MP4 直接把原地址交给电视。
-- **播放页**（`components/player/cast-control.ts`、`CastPanel.tsx`、`CastOverlay.tsx`）：投屏时本地播放器暂停（保留地址），画面换成投屏控制；投放只在一处发生——当前这一集解析出的地址与上次投出去的不同就投（开始投屏、手动换集、自动下一集都走这里）；电视的进度照常记历史；电视停下时位置离结尾不到 20 秒算播完，投下一集；结束投屏后在手机上从电视的位置接着播；离开播放页即结束投屏（没有别处能控制它）。
+- **播放页**（`components/player/cast-control.ts`、`CastPanel.tsx`、`CastOverlay.tsx`）：投屏时本地播放器暂停（保留地址），画面换成投屏控制；投放只在一处发生——当前这一集解析出的地址与上次投出去的不同就投（开始投屏、手动换集、自动下一集都走这里）；电视的进度照常记历史；电视停下时位置离结尾不到 20 秒算播完，投下一集；结束投屏后在手机上从电视的位置接着播；离开播放页即结束投屏（没有别处能控制它）。退到后台、息屏时由后台播放服务保住进程（见“后台播放”），通知栏与锁屏控制的是电视。
 
 **错误文案在 TSX**：`lib/playback-error.ts` 把 `code` / `status` 转成中文；原始信息只写日志。
 
