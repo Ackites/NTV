@@ -1,14 +1,14 @@
 # 主题 `theme`
 
-主题插件改界面的两样东西：**颜色 token** 与**玻璃材质**（底部导航、返回钮、播放钮、右上角工具组这些浮在画面上的控件背后的那层）。框架的组件只从 token 取颜色，所以改 token 就改了整个界面；玻璃默认是毛玻璃，主题可以换成着色器，比如内置的液态玻璃。
+主题插件改界面的四样东西：**深浅**（深色或浅色）、**颜色 token**、**圆角**与**玻璃材质**（底部导航、返回钮、播放钮、右上角工具组这些浮在画面上的控件背后的那层）。框架的组件只从 token 取颜色与圆角，所以改 token 就改了整个界面；玻璃默认是毛玻璃，主题可以换成着色器，比如内置的液态玻璃。
 
-示例：[examples/orange-theme.js](examples/orange-theme.js)（只改颜色与模糊）、`ext/ntv-native/plugins/liquid-glass.js`（液态玻璃着色器）。
+示例：[examples/orange-theme.js](examples/orange-theme.js)（只改颜色与模糊）、[examples/light-theme.js](examples/light-theme.js)（浅色、圆角，强调色用 `select` 配置项选）、`ext/ntv-native/plugins/liquid-glass.js`（液态玻璃着色器）。
 
 用户在插件页点“使用这个主题”：宿主先调用一次 `theme.get()` 并套用，成功了才记下；失败时显示“主题套用失败：原因”，界面保持原样。“恢复默认主题”回到应用自带的主题。应用启动时自动套用记下的主题；插件更新、配置项变了会重新套用。
 
 ## 导出函数
 
-### `theme.get()` → `{ colors?, glass? }`
+### `theme.get()` → `{ appearance?, colors?, shape?, glass? }`
 
 ```js
 export const theme = {
@@ -23,9 +23,19 @@ export const theme = {
 
 可以是 `async`（比如按配置项从网上取配色），但要快：启动时会等它。主题插件用 `@setting` 的 `select` / `bool` 给用户几种配色或效果可选，比发几个插件好：改了配置项、点“保存”后宿主重新调用 `theme.get()` 套用。
 
+## 深浅 `appearance`
+
+`"dark"`（默认）或 `"light"`，不认识的写法当作深色。
+
+- 决定用 `theme.json` 的哪套色板打底：应用自带一套深色、一套浅色（iOS 浅色模式的系统色），`colors` 叠在这套上；
+- 状态栏、系统对话框等平台控件跟着变深或变浅；
+- **播放页总是深色**：控制层画在画面上，选集、设置面板也像影院一样暗。浅色主题的 `colors` 只改浅色色板，播放页看到的是应用自带的深色色板（玻璃材质照样用主题的）。
+
+改成浅色时不必自己写全套颜色：只写想改的（比如强调色），其余用应用的浅色色板。
+
 ## 颜色 `colors`
 
-token 名 → 颜色。只写要改的，其余沿用应用自带的主题（`theme.json`）。应用只有深色，改的颜色同时用于两套色板。
+token 名 → 颜色。只写要改的，其余沿用 `appearance` 对应的那套色板（`theme.json`）。
 
 - 颜色写成 `#rgb`、`#rgba`、`#rrggbb`、`#rrggbbaa`（不认识的写法、名称不合规的项单独丢掉）；
 - token 名为小写字母开头的小写字母、数字、`-`。
@@ -49,7 +59,16 @@ token 名 → 颜色。只写要改的，其余沿用应用自带的主题（`th
 | `player` | 播放器背后的底色 |
 | `tile-orange` `tile-red` `tile-pink` `tile-purple` `tile-indigo` `tile-blue` `tile-teal` `tile-green` `tile-gray` | 分类方块的渐变色 |
 
-当前的值见仓库根目录的 `theme.json`。
+当前的值见仓库根目录的 `theme.json`（`light` 与 `dark` 两套）。
+
+## 圆角 `shape`
+
+| 字段 | 默认 | 用在哪 |
+|---|---|---|
+| `radius` | 12 | 卡片、分组列表、输入框、骨架屏、横版剧照卡、分类方块（token `radius`） |
+| `artworkRadius` | 10 | 竖版海报、剧照（token `radius-artwork`） |
+
+单位是点，0～24（超出的取边界值）；没写的用应用自带的。胶囊形的按钮与圆形头像不受影响。
 
 ## 玻璃 `glass`
 
@@ -122,6 +141,7 @@ fn shade(uv: vec2f) -> vec4f {
 ## 建议
 
 - 只改强调色就只写 `highlight`（和要配套的 `ring`）；不必把所有 token 都抄一遍。
+- 想给用户几种配色或效果，用 `@setting` 的 `select` / `bool`（见[清单 · 配置项](manifest.md#配置项settingfieldoption)），在 `get()` 里按 `config` 返回不同的值。
 - 改了深浅关系（比如把 `background` 改成浅色）要把对应的 `*-foreground` 一起改，保证文字看得清。
 - 着色器每个像素都要跑：采样次数控制在十次以内，不要读 `nsh.time`（除非真要动画）。
 - 主题插件通常不需要联网，不写 `@hosts`；用户添加时看到“不联网”会更放心。

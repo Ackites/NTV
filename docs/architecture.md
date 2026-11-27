@@ -7,7 +7,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 ```
 ┌──────────────────────── TSX（QuickJS，nsh 运行）────────────────────────┐
 │ pages/      页面与交互           components/ 懂业务数据的组件            │
-│ ui/         设计系统（只认 token，玻璃材质可由主题换）                   │
+│ ui/         设计系统（只认 token；深浅、圆角、玻璃材质可由主题换）       │
 │ store/      持久化状态：插件订阅、配置项、播放源实例、首页来源、主题、   │
 │             绑定、历史、收藏、插件仓库                                   │
 │ lib/        无状态逻辑：插件下载与更新判定、播放源匹配、能否播放与解析、 │
@@ -34,7 +34,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `catalog` | `catalog.{home, list, detail, search, related?}` | 首页的区块（用户选的首页来源）、榜单页、搜索、影视详情与详情页正文的区块、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
 | `source` | `source.{search, detail, validate?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配 | 苹果 CMS（原生） |
 | `resolver` | `resolver.resolve` | 选集不是媒体地址且域名在 `@match` 内时，播放前换成媒体地址与请求头 | — |
-| `theme` | `theme.get` | 颜色 token 叠在 `theme.json` 上交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
+| `theme` | `theme.get` | 深浅交给 nsh `setColorScheme`（播放页强制深色）；颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 `radius` / `radius-artwork`，交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
 
 每个扩展点的函数在与扩展点同名的导出对象里，运行时按「扩展点.函数名」调用，所以一个插件可以同时提供几个扩展点、同名函数互不冲突；插件级配置项的测试是顶层的 `validate?`。
 
@@ -114,7 +114,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `playback-source.ts` | 播放源匹配（见下） |
 | `source-search.ts` | 在所有实例上并发搜索（“选择播放源”页） |
 | `recommend.ts` | 猜你喜欢：几份相关推荐轮流取、去重、去掉看过与收藏的 |
-| `theme.ts` | 套用主题：颜色叠在 `theme.json` 上 `setTheme`，玻璃交给 `ui/glass`；失败回到默认 |
+| `theme.ts` | 套用主题：颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 token，`setTheme`；深浅 `setColorScheme`（`darkWhile()` 让播放页在时保持深色）；玻璃交给 `ui/glass`；失败回到默认 |
 
 ### 页面
 
@@ -240,7 +240,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 
 ## 界面
 
-- **只有深色**：`nsh.json` 的 `appearance: "dark"`；`theme.json` 两套色板相同。深石墨底（`#0E0F13`，带一点冷调，比纯黑柔和；播放器背后仍是纯黑）、`#1B1C21` 分组卡片、浅灰胶囊主按钮配黑字；柔和蓝 `#4C8DFF`（`highlight`）是唯一强调色。主题插件可以改任意 token。
+- **默认深色**：`nsh.json` 的 `appearance: "dark"`；`theme.json` 另有一套浅色色板（iOS 浅色模式的系统色），主题插件 `appearance: "light"` 时用它打底，播放页始终深色。圆角两个 token：`radius`（卡片、输入框、横版卡、分类方块，12）与 `radius-artwork`（海报、剧照，10）。深色色板：深石墨底（`#0E0F13`，带一点冷调，比纯黑柔和；播放器背后仍是纯黑）、`#1B1C21` 分组卡片、浅灰胶囊主按钮配黑字；柔和蓝 `#4C8DFF`（`highlight`）是唯一强调色。主题插件可以改任意颜色 token 与两个圆角。
 - **玻璃材质**（`ui/glass.tsx`）：浮层控件（底部导航、返回钮、播放钮、工具组）第一个子元素放 `GlassBackdrop`。默认毛玻璃：`backdropFilter: blur(24px)` + `glass` 底色 + `glass-border` 细边（Android 12+ 由 nsh 用 `RenderEffect` 模糊，更早的系统只剩半透明底）。主题插件给了着色器时改用 nsh 的 `Shader`（WGSL，`sample_backdrop` 读背后的画面），下面垫一层不模糊的 `glass` 底色：nsh 取到背后画面之前（刚挂上、切回 Tab 的头几帧）`sample_backdrop` 是透明的，着色器按它的透明度输出，就露出底色而不是黑块。设备不支持着色器时仍是毛玻璃；着色器在取主题时先编译检查，编译不过就丢掉。底部导航的选中底块用 `glass-active`（默认不透明深灰，主题可改）。
 - **文字层级**：分区标题 22 粗体加强调色“全部”（`SectionHeader`）、正文 17、卡片标题 15、说明 13。Tab 根页面不放页面大标题。
 - **页面骨架**（`ui/page.tsx`）：隐藏系统标题栏，自绘透明顶栏；`bar="overlay"` 时内容铺到状态栏下。

@@ -14,9 +14,9 @@ use nsh_core::prelude::*;
 
 pub use application::{builtins::BuiltinPlugin, runtime::PluginRef};
 pub use domain::{
-    BuiltinSection, Capability, ConfigField, ConfigOption, Episode, Fact, FieldKind, GlassSpec,
-    Media, MediaDetail, MediaPage, Person, PlayLine, PluginManifest, Resolved, Section,
-    SectionLayout, SourceDetail, SourceItem, SourcePage, ThemeSpec, Tile,
+    Appearance, BuiltinSection, Capability, ConfigField, ConfigOption, Episode, Fact, FieldKind,
+    GlassSpec, Media, MediaDetail, MediaPage, Person, PlayLine, PluginManifest, Resolved, Section,
+    SectionLayout, ShapeSpec, SourceDetail, SourceItem, SourcePage, ThemeSpec, Tile,
 };
 
 use application::{builtins, catalog, resolver, runtime, source, theme};
@@ -155,6 +155,7 @@ impl Resolvers {
     }
 }
 
+/// The theme (the `theme` extension point): the light or dark mode, the colors, the corner radii and the glass material.
 #[module]
 pub struct Themes;
 

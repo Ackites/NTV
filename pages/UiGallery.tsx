@@ -85,9 +85,9 @@ export function UiGallery() {
             </Text>
             <Artwork src={DOUBAN_STILL} referer={DOUBAN_REFERER} ratio={16 / 9} class="w-full rounded-(--radius)" />
             <View class="flex-row gap-3">
-              <Artwork src={DOUBAN_POSTER} referer={DOUBAN_REFERER} ratio={2 / 3} class="w-24 rounded-(--radius)" />
-              <Artwork src={DOUBAN_POSTER} ratio={2 / 3} class="w-24 rounded-(--radius)" />
-              <Artwork src="" ratio={2 / 3} class="w-24 rounded-(--radius)" />
+              <Artwork src={DOUBAN_POSTER} referer={DOUBAN_REFERER} ratio={2 / 3} class="w-24 rounded-(--radius-artwork)" />
+              <Artwork src={DOUBAN_POSTER} ratio={2 / 3} class="w-24 rounded-(--radius-artwork)" />
+              <Artwork src="" ratio={2 / 3} class="w-24 rounded-(--radius-artwork)" />
             </View>
           </Section>
 

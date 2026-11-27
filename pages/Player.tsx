@@ -21,6 +21,7 @@ import { DownloadPanel } from "../components/player/DownloadPanel";
 import { PlayerSettings } from "../components/player/PlayerSettings";
 import { isTablet } from "../lib/device";
 import { describePlaybackError } from "../lib/playback-error";
+import { darkWhile } from "../lib/theme";
 import { nav } from "../nav";
 import { castPause, castPlay, castSeek, castStatus, castVolume } from "../store/cast";
 import { downloadOf } from "../store/downloads";
@@ -59,6 +60,8 @@ export function Player(props: {
   /** Where playback starts (seconds), 0 for the beginning. */
   start: number;
 }) {
+  // The playback page is always dark (a light theme included), since the controls are drawn over the picture and the episode and settings panels stay dark like a cinema
+  darkWhile();
   const lineIndex = signal(props.line);
   const episodeIndex = signal(props.episode);
   const paused = signal(false);

@@ -16,4 +16,4 @@ pub use section::{
     normalize_sections,
 };
 pub use source::{Episode, PlayLine, SourceDetail, SourceItem, SourcePage, is_media_url};
-pub use theme::{GlassSpec, ThemeSpec};
+pub use theme::{Appearance, GlassSpec, ShapeSpec, ThemeSpec};

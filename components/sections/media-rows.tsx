@@ -33,7 +33,7 @@ export function BackdropRow(props: {
         <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
           <If
             when={props.items}
-            else={card(() => <Skeleton class="rounded-[12px]" style={{ aspectRatio: 16 / 9 }} />)}
+            else={card(() => <Skeleton class="rounded-(--radius)" style={{ aspectRatio: 16 / 9 }} />)}
           >
             {(items) => (
               <Each of={items().slice(0, MAX_CARDS)} key={(m) => m.id}>

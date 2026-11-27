@@ -76,7 +76,7 @@ export function ImageRow(props: { title: string; images: readonly string[]; refe
       <SectionHeader title={props.title} />
       <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
         <Each of={props.images as string[]}>
-          {(src) => <Artwork src={src()} referer={props.referer} ratio={16 / 9} class="w-60 rounded-[10px]" />}
+          {(src) => <Artwork src={src()} referer={props.referer} ratio={16 / 9} class="w-60 rounded-(--radius-artwork)" />}
         </Each>
       </Scroll>
     </View>

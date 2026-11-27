@@ -31,7 +31,7 @@ export function MediaRow(props: {
         <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
           <If
             when={props.items}
-            else={<Each of={[0, 1, 2, 3]}>{() => <Skeleton class={`${TILE} h-48 rounded-[10px]`} />}</Each>}
+            else={<Each of={[0, 1, 2, 3]}>{() => <Skeleton class={`${TILE} h-48 rounded-(--radius-artwork)`} />}</Each>}
           >
             {(items) => (
               <Each of={items()} key={(m) => m.id}>

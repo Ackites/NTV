@@ -5,7 +5,7 @@ use url::Url;
 
 use super::{catalog, resolver, runtime::PluginRef, source, theme};
 use crate::{
-    domain::{Capability, PluginManifest, SectionLayout},
+    domain::{Appearance, Capability, PluginManifest, SectionLayout},
     infrastructure::{
         http::{Reply, Request},
         script::{FetchFuture, Fetcher, Services, block_on},
@@ -16,6 +16,7 @@ const HELLO: &str = include_str!("../../../../docs/plugins/examples/hello-catalo
 const WEBDAV: &str = include_str!("../../../../docs/plugins/examples/webdav.js");
 const RESOLVER: &str = include_str!("../../../../docs/plugins/examples/page-resolver.js");
 const THEME: &str = include_str!("../../../../docs/plugins/examples/orange-theme.js");
+const LIGHT: &str = include_str!("../../../../docs/plugins/examples/light-theme.js");
 
 fn plugin(source: &str, config: &[(&str, &str)]) -> PluginRef {
     PluginRef {
@@ -35,6 +36,7 @@ fn 示例清单都有效() {
         (WEBDAV, Capability::Source),
         (RESOLVER, Capability::Resolver),
         (THEME, Capability::Theme),
+        (LIGHT, Capability::Theme),
     ];
     for (source, capability) in cases {
         let m = PluginManifest::parse(source).unwrap_or_else(|e| panic!("{e}"));
@@ -260,4 +262,25 @@ fn 橙色主题() {
     assert_eq!(t.colors["highlight"], "#ff9f0a");
     assert_eq!(t.colors.len(), 4);
     assert_eq!((t.glass.blur, t.glass.shader.as_deref()), (32.0, None));
+}
+
+#[test]
+fn 浅色主题_按配置项选强调色与圆角() {
+    let run = |config: &[(&str, &str)]| {
+        block_on(theme::theme(
+            &plugin(LIGHT, config),
+            Services::with_fetcher(Rc::new(NoNetwork)),
+        ))
+        .unwrap()
+    };
+    let t = run(&[]);
+    assert_eq!(t.appearance, Appearance::Light);
+    assert_eq!(t.colors["highlight"], "#007aff");
+    assert_eq!((t.shape.radius, t.shape.artwork_radius), (None, None));
+    let t = run(&[("ACCENT", "orange"), ("ROUND", "true")]);
+    assert_eq!(t.colors["highlight"], "#ff9500");
+    assert_eq!(
+        (t.shape.radius, t.shape.artwork_radius),
+        (Some(18.0), Some(14.0))
+    );
 }
