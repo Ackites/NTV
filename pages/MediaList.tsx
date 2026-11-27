@@ -10,7 +10,7 @@ export function MediaList(props: { catalog: string; listId: string; title: strin
   const plugin = pluginById(props.catalog);
   const feed = pagedList(
     () => (plugin ? props.listId : null),
-    (listId, page) => fetchList(plugin!, listId, page),
+    (listId, page, signal) => fetchList(plugin!, listId, page, signal),
     (m) => m.id,
   );
   return (

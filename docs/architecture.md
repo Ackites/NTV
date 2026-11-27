@@ -46,9 +46,10 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 |---|---|
 | `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
 | `application/` | `runtime.rs` 插件运行时：读 `PluginRef` 里源码的清单，检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
-| `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`host/` 宿主能力（`http`、`util`、`storage`、`console`、`config`），`net.rs` 网络出口 |
+| `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`storage`、`console`、`config`） |
+| `infrastructure/worker.rs`、`net.rs` | 插件线程：调用在专用线程上执行，网络与计时经通道回到引擎线程（`net.rs`：nsh 的 `fetch`、`timer`） |
 | `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
-| `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
+| `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
 
 `tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（量子、非凡、暴风、红牛、看看、光速）。`docs/plugins/examples/` 的示例插件也由 `application/doc_examples.rs` 跑着。
 
@@ -56,16 +57,18 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 - **引擎**：`quickjs-jit`（nsh 运行 TSX 用的 QuickJS，版本与 nsh 锁定一致），整个应用只有一份引擎代码。原先用 Boa，换掉后一次豆瓣榜单调用 4.1 ms → 1.1 ms（桌面 release），APK 83.0 MB → 65.2 MB。
 - **每次调用一个新运行时**：内存 64 MB、栈 1 MB、执行量按 QuickJS 的中断计数限制（约 4 亿条指令，等待网络不计），死循环报“执行太久，已中断”。模块顶层每次都执行，插件之间、调用之间互不影响。
+- **字节码缓存**（`bytecode.rs`）：同一份源码只编译一次（按源码全文作键，最多 32 份，最久没用的先丢），之后每次调用直接读字节码。豆瓣 `catalog.home()` 0.35 → 0.15 ms，苹果 CMS 搜索 2.8 → 2.2 ms。
+- **时限与取消**：一次调用最多 30 秒（网络等待算在内，按真实时间：不用 nsh 的计时器，无头测试的手动时钟也跳不过去）。TSX 给调用带上取消凭据（`PluginRef.cancel`，`lib/cancel.ts`：resource 的 `signal`、分页与播放源搜索的“只有最新一次算数”），中止时 `Plugins.cancel`：等待中的网络与 `util.sleep` 立即放弃，正在执行的脚本在下一次中断检查时停下，调用以“已取消”结束——即使脚本接住了异常照常返回也一样。
 - **JSON 桥**：参数、宿主函数的复杂参数与返回值都在 JS 与 Rust 之间按 JSON 转换（`ctx.json_parse` / `json_stringify`，QuickJS 原生实现）。
 - **宿主能力**（[plugins/host-api.md](plugins/host-api.md)）：
   - `http.get` / `http.request`：只能访问 `@hosts` 内的域名（WHATWG URL 解析后比对，检查与请求用同一个结果），重定向由运行时逐跳跟随、每跳重新检查，最多 5 次，Fetch 规范的 303 / POST 降级；`request` 支持任意方法、请求体、响应头与 `Set-Cookie`、手动重定向、Base64 正文；
   - 文本正文按编码解码（`charset.rs`：BOM → `Content-Type` 的 charset → XML 声明 → 合法 UTF-8 → GB18030），GBK 的老站点也能直接拿到文字；
   - `util`：Base64、md5/sha1/sha256 与 HMAC、不丢大整数精度的 JSON 解析（`parseJson`：没有 16 位以上的数字时直接走原生 `JSON.parse`）、XML → 元素树（roxmltree）、拼接地址、`sleep`；
-  - `storage`：按插件 id 隔开的持久化键值，256 KB，`<应用数据目录>/plugin-storage/<id>.json`，引擎线程上带内存缓存，卸载插件时删除；
+  - `storage`：按插件 id 隔开的持久化键值，256 KB，`<应用数据目录>/plugin-storage/<id>.json`，插件线程上带内存缓存，卸载插件时删除；
   - `console`：写应用日志，前缀 `ntv.plugin[id]`；
   - `config`：冻结的只读对象，按类型给出（开关为布尔值）。
 - **错误**：给用户的只有异常消息（“插件的 catalog.list 出错：…”），完整信息与脚本调用栈写日志。
-- **线程**：插件跑在 nsh 引擎线程上（nsh 的 `fetch` 只能在引擎任务里用），等网络时让出；一次调用一两毫秒，不需要挪到别的线程。
+- **线程**（`worker.rs`）：插件在专用的插件线程上执行（`futures` 的 `LocalPool`，多个调用并发），不占用 TSX 界面所在的引擎线程：插件再重的计算（解析大页面、被中断前一两秒的死循环）也不会让界面卡。nsh 的 `fetch` 与 `timer` 只能在引擎任务里用，所以每次调用在引擎这一侧有一个对应的 future：把作业交给插件线程，替它做网络与计时（经通道往返），直到结果交回；插件那边放弃的请求，引擎这边也随之丢弃。一个调用 panic 只丢这一次。
 
 ### 内置的苹果 CMS 插件
 

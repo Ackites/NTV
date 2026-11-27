@@ -96,6 +96,7 @@ mod tests {
         PluginRef {
             source,
             config: BTreeMap::from([("site".to_owned(), site.to_owned())]),
+            cancel: None,
         }
     }
 

@@ -112,6 +112,7 @@ test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进�
   const app = await open("./App.tsx", { network: DOUBAN_NETWORK });
   await app.waitFor("豆瓣电影 Top250");
   await app.waitFor("分类");
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
   await app.waitFor("1994 · 美国 · 142分钟");
@@ -163,6 +164,7 @@ test("播放源：打开详情不查找，点播放才查找；片名与年份�
       },
     },
   });
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
   expect(requests).toBe(0);
@@ -178,12 +180,14 @@ test("播放源：打开详情不查找，点播放才查找；片名与年份�
 
 test("播放源：没有同名影片时手动选择，选中后记住", async () => {
   const app = await open("./App.tsx", cmsWith("肖申克", "1994"));
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("没有找到片名一致的播放源");
   await app.press("role:button[选择播放源]");
   await app.waitFor("无同名（共 1 条）");
   await app.press("全部结果");
+  await app.waitFor("label:肖申克");
   await app.press("label:肖申克");
   await app.waitFor("label:更换播放源，当前：甲站 · 线路A");
   await app.waitFor("role:button[播放]");
@@ -198,6 +202,7 @@ test("选择播放源：结果按站分组，失败的站单独标出", async ()
       [`${SITE_B}*`]: { status: 500, body: "error" },
     },
   });
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   // Picking by hand works without tapping play first
   await app.press("role:button[更换播放源]");
@@ -218,6 +223,7 @@ test("播放页：切换线路时尽量停在同一集，集数不够时落到�
       "第01集$https://a.example/a1.m3u8#第02集$https://a.example/a2.m3u8$$$第01集$https://a.example/b1.m3u8",
     ),
   );
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("线路A · 第01集");
@@ -231,7 +237,10 @@ test("播放页：切换线路时尽量停在同一集，集数不够时落到�
 
 test("收藏：详情页点星标收藏，我的页出现", async () => {
   const app = await open("./App.tsx", { network: DOUBAN_NETWORK });
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
+  // Favoriting needs the details loaded
+  await app.waitUntil(() => app.enabled("role:button[收藏]"));
   await app.press("role:button[收藏]");
   await app.waitFor("role:button[取消收藏]");
   await app.back();
@@ -266,6 +275,7 @@ test("搜索：在豆瓣中搜索，点结果进详情", async () => {
   await app.waitFor("搜索影视");
   await app.type("label:搜索片名", "肖申克");
   await app.submit("label:搜索片名");
+  await app.waitFor("label:搜索到的片");
   await app.press("label:搜索到的片");
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
 });
@@ -368,6 +378,7 @@ test("插件订阅：按地址下载，确认版本与域名后添加，设为�
   await app.press("role:tab[首页]");
   // The hero ranking is landscape cards and the tiles ranking category tiles (with the generic icon when the icon is not recognized)
   await app.waitFor("示例的片hot");
+  await app.waitFor("label:示例分类");
   await app.press("label:示例分类");
   await app.waitFor("示例的片cat");
 });
@@ -465,13 +476,15 @@ test("详情页区块：插件给出资料与文字、按需加载的海报行�
     storage: subscribed(sectionsPlugin(), { "ntv.catalog.v1": JSON.stringify({ primary: "demo" }) }),
     network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: sectionsPlugin() } },
   });
+  await app.waitFor("label:示例的片hot");
   await app.press("label:示例的片hot");
   await app.waitFor("资料");
   await app.waitFor("1994");
   await app.waitFor("示例简介");
   await app.waitFor("幕后的一段话");
   await app.waitFor("label:示例的片cat");
-  expect(app.count("坏的区块")).toBe(0);
+  // A section that fails to load shows a placeholder first and folds away after the failure
+  await app.waitUntil(() => app.count("坏的区块") === 0);
   // The built-in sections not given (credits, stills, related) do not show
   expect(app.count("相关推荐")).toBe(0);
   // Opening the ranking page: the title is the section's name and the detail page's body is gone
@@ -550,7 +563,9 @@ test("播放源插件：订阅后先填插件配置，再按插件声明的字�
   await app.type("label:站点地址", "https://pan.example/share/");
   await app.type("label:名称", "我的网盘");
   // Switches and options: switches off by default and options on the first item
+  await app.waitFor("label:原画优先");
   await app.press("label:原画优先");
+  await app.waitFor("label:地区");
   await app.press("label:地区");
   await app.press("香港");
   await app.press("role:button[测试并保存]");
@@ -558,6 +573,7 @@ test("播放源插件：订阅后先填插件配置，再按插件声明的字�
   await app.waitFor("示例网盘 · https://pan.example/share");
   await app.back();
   await app.press("role:tab[首页]");
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("原画-hk · 上");
@@ -593,10 +609,12 @@ test("播放源：停用的不参与匹配，保留配置，可再启用", async
   const app = await open("./App.tsx", { storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network: BOTH_SITES });
   await app.press("role:tab[我的]");
   await app.press("播放源");
+  await app.waitFor("label:启用甲站");
   await app.press("label:启用甲站");
   await app.back();
   await app.waitFor("已启用 1 个 · 共 2 个");
   await app.press("role:tab[首页]");
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("线路B · 第01集");
@@ -614,6 +632,7 @@ test("播放源：长按调整顺序，排在前面的先用", async () => {
   expect(stored.map((i: { name: string }) => i.name)).toEqual(["乙站", "甲站"]);
   await app.back();
   await app.press("role:tab[首页]");
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("线路B · 第01集");
@@ -631,12 +650,14 @@ test("播放源：插件配置项没填全的播放源不可用，查找时跳�
   await app.waitFor("不可用");
   await app.back();
   await app.press("role:tab[首页]");
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.waitFor("播放需要先添加播放源（如苹果 CMS 资源站）");
 });
 
 test("媒体库：分类方块进入榜单页", async () => {
   const app = await open("./App.tsx", { network: DOUBAN_NETWORK });
+  await app.waitFor("label:国产剧");
   await app.press("label:国产剧");
   await app.waitFor("片-tv_domestic");
 });
@@ -750,6 +771,7 @@ test("地址解析：没有解析插件时网页播放页线路不能播，订�
     storage: cmsInstances(["a", "甲站", SITE_A]),
     network: { ...DOUBAN_NETWORK, [`${SITE_A}*`]: sharedOnly() },
   });
+  await withoutResolver.waitFor("label:肖申克的救赎");
   await withoutResolver.press("label:肖申克的救赎");
   await withoutResolver.press("role:button[播放]");
   await withoutResolver.waitFor("没有找到片名一致的播放源");
@@ -766,6 +788,7 @@ test("地址解析：没有解析插件时网页播放页线路不能播，订�
       },
     },
   });
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("分享 · 第01集");
@@ -784,10 +807,12 @@ test("地址解析：在我的 → 地址解析停用后，网页播放页线路
   await app.press("role:tab[我的]");
   await app.press("地址解析");
   await app.waitFor("*.share.example");
+  await app.waitFor("label:启用示例解析");
   await app.press("label:启用示例解析");
   await app.back();
   await app.waitFor("已启用 0 个 · 共 1 个");
   await app.press("role:tab[首页]");
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("没有找到片名一致的播放源");
@@ -834,6 +859,7 @@ test("主题：浅色主题（浅色色板、圆角、按选项换强调色）�
   // The options are changed on the plugin page and reapplied once saved
   await app.press("插件");
   await app.press("浅色");
+  await app.waitFor("label:强调色");
   await app.press("label:强调色");
   await app.press("橙");
   await app.press("role:button[保存]");
@@ -954,6 +980,7 @@ test("插件页按功能筛选：一个插件一行，副标题写提供的功�
 test("相关推荐：详情页列出插件给的推荐，去掉自己；点开进那部的详情", async () => {
   const truman = { body: { id: "1292064", title: "楚门的世界", year: "1998", intro: "楚门的一生都在镜头前。" } };
   const app = await open("./App.tsx", { network: { ...DOUBAN_NETWORK, [`${DOUBAN}/movie/1292064`]: truman } });
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.waitFor("相关推荐");
   await app.waitFor("label:楚门的世界");
@@ -990,6 +1017,7 @@ test("猜你喜欢：没有看过也没有收藏时不显示", async () => {
 
 test("播放设置：倍速与画面比例全局记住；没有时长时不能设片头片尾", async () => {
   const app = await open("./App.tsx", cmsWith("肖申克的救赎", "1994"));
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("线路A · 第01集");
@@ -1007,6 +1035,7 @@ test("播放设置：倍速与画面比例全局记住；没有时长时不能�
 
 test("播放页：全屏时锁屏，控制层只剩解锁钮，解锁后恢复", async () => {
   const app = await open("./App.tsx", cmsWith("肖申克的救赎", "1994"));
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("线路A · 第01集");
@@ -1033,6 +1062,7 @@ test("播放设置：片头片尾按影视记住，损坏的数据被丢弃", as
     ...cmsWith("肖申克的救赎", "1994"),
     storage: { ...cmsWith("肖申克的救赎", "1994").storage, ...prefs },
   });
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("线路A · 第01集");
@@ -1046,6 +1076,7 @@ test("播放设置：片头片尾按影视记住，损坏的数据被丢弃", as
 
 test("播放页：右半屏上滑调音量，滑动中显示音量提示", async () => {
   const app = await open("./App.tsx", cmsWith("肖申克的救赎", "1994"));
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("线路A · 第01集");
@@ -1082,10 +1113,12 @@ function fakeDownloads() {
 test("下载：播放页加入下载，下载页按影视分组，下载完离线播放", async () => {
   const fake = fakeDownloads();
   const app = await open("./App.tsx", { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": fake.module } });
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("线路A · 第01集");
   await app.press("role:button[下载]");
+  await app.waitFor("label:下载第02集");
   await app.press("label:下载第02集");
   await app.waitFor("label:第02集，45%");
   expect(fake.tasks[0].url).toBe("https://a.example/2.m3u8");
@@ -1100,6 +1133,7 @@ test("下载：播放页加入下载，下载页按影视分组，下载完离�
   await app.waitFor("下载中 1");
   fake.finish();
   await app.waitFor("已下载 1 集", { timeout: 8000 });
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.waitFor("300 MB");
   await app.press("第02集");
@@ -1130,6 +1164,7 @@ test("投屏：搜到电视后投放当前这一集，电视的进度记进历�
     "Cast.volume": () => {},
   };
   const app = await open("./App.tsx", { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": cast } });
+  await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
   await app.waitFor("线路A · 第01集");

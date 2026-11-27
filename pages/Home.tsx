@@ -19,7 +19,7 @@ import { Button, Empty, SectionHeader, Spinner, TabBarSpacer } from "../ui";
 
 export function Home(props: { onReady?: () => void }) {
   const plugin = primaryCatalog();
-  const sections = resource(() => plugin, (p) => fetchHome(p));
+  const sections = resource(() => plugin, (p, { signal }) => fetchHome(p, signal));
   effect(() => {
     if (sections() || sections.error()) untracked(() => props.onReady?.());
   });
@@ -102,8 +102,8 @@ function GuessRow(props: { plugin: Plugin }) {
   const seeds = () => watchedIds(catalog).slice(0, GUESS_SEEDS).join("\n");
   const items = resource(
     () => seeds() || null,
-    async (key) => {
-      const results = await Promise.allSettled(key.split("\n").map((id) => fetchRelated(props.plugin, id)));
+    async (key, { signal }) => {
+      const results = await Promise.allSettled(key.split("\n").map((id) => fetchRelated(props.plugin, id, signal)));
       const lists = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
       const exclude = new Set(untracked(() => watchedIds(catalog)));
       return mergeRelated(lists, exclude, GUESS_LIMIT);

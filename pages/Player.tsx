@@ -86,7 +86,7 @@ export function Player(props: {
   const episode = () => line()?.episodes[episodeIndex()];
   const playUrl = resource(
     () => (reloading() ? null : (episode() ?? null)),
-    (e) => playUrlOf(e),
+    (e, { signal }) => playUrlOf(e, signal),
   );
   const src = () => (reloading() ? "" : (playUrl()?.url ?? ""));
   const headers = () => playUrl()?.headers ?? {};

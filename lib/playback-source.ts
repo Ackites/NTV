@@ -1,6 +1,7 @@
 import { type SourceDetail, Sources } from "ntv-native";
 import type { Binding } from "../store/bindings";
 import type { ActiveInstance } from "../store/instances";
+import { cancellable } from "./cancel";
 import { errorMessage } from "./error";
 import { lineCanPlay } from "./playability";
 import { sameTitle } from "./title-match";
@@ -22,6 +23,8 @@ export async function resolvePlayback(
   target: { title: string; year: string | null },
   binding: Binding | null,
   sources: readonly ActiveInstance[],
+  /** Aborting (leaving the detail page, a different film) cancels the searches on every source. */
+  signal?: AbortSignal,
 ): Promise<Playback> {
   if (sources.length === 0) return { state: "no-sources" };
 
@@ -29,7 +32,7 @@ export async function resolvePlayback(
     const source = sources.find((s) => s.instance.id === binding.instance);
     if (source) {
       try {
-        const detail = await Sources.detail(source.ref, binding.itemId);
+        const detail = await Sources.detail(cancellable(source.ref, signal), binding.itemId);
         if (isPlayable(detail)) return { state: "ready", source, detail, matched: false };
       } catch {
         // The bound source is temporarily unavailable or the film was taken down: matched again
@@ -37,7 +40,7 @@ export async function resolvePlayback(
     }
   }
 
-  const searches = await Promise.allSettled(sources.map((s) => Sources.search(s.ref, target.title, 1)));
+  const searches = await Promise.allSettled(sources.map((s) => Sources.search(cancellable(s.ref, signal), target.title, 1)));
   for (const [i, result] of searches.entries()) {
     if (result.status !== "fulfilled") continue;
     const candidates = result.value.items
@@ -45,7 +48,7 @@ export async function resolvePlayback(
       .slice(0, MAX_CANDIDATES_PER_SOURCE);
     for (const candidate of candidates) {
       try {
-        const detail = await Sources.detail(sources[i].ref, candidate.id);
+        const detail = await Sources.detail(cancellable(sources[i].ref, signal), candidate.id);
         if (isPlayable(detail)) return { state: "ready", source: sources[i], detail, matched: true };
       } catch {
       }

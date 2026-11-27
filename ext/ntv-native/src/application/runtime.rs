@@ -24,6 +24,8 @@ pub struct PluginRef {
     pub source: String,
     /// The config items the user filled in (plugin level and instance level together, as the strings stored on the device): only declared ones are handed over, converted by type.
     pub config: BTreeMap<String, String>,
+    /// The cancellation token (allocated by TSX, one per call): `Plugins.cancel(token)` cancels it once the UI no longer needs the result; without one the call cannot be cancelled.
+    pub cancel: Option<u32>,
 }
 
 /// Why a plugin call failed.
@@ -207,6 +209,7 @@ export const source = {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
+            cancel: None,
         }
     }
 

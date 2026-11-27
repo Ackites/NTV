@@ -78,6 +78,7 @@ fn tmdb() -> PluginRef {
     PluginRef {
         source: source().to_owned(),
         config: BTreeMap::from([("TMDB_TOKEN".to_owned(), TOKEN.to_owned())]),
+        cancel: None,
     }
 }
 

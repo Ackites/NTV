@@ -1,5 +1,8 @@
 // A paged list: loaded by key (such as "plugin + ranking" or "plugin + keyword") and starting over from page 1 when the key changes;
-import { batch, effect, signal, untracked } from "nsh";
+// a stale request's result is dropped (by generation) and cancelled (the signal fetchPage got is aborted), and so is everything on unmount;
+// merging deduplicates by id (an API may return duplicate entries while paging). It has to be created inside a component.
+import { batch, cleanup, effect, signal, untracked } from "nsh";
+import { latest } from "./cancel";
 
 /** One page of data, the same shape as the `MediaPage` a media library plugin returns. */
 export interface Page<T> {
@@ -26,7 +29,7 @@ export interface PagedList<T> {
 /** `fetchPage`'s `page` starts at 1. */
 export function pagedList<T, K>(
   key: () => K | null,
-  fetchPage: (key: K, page: number) => Promise<Page<T>>,
+  fetchPage: (key: K, page: number, signal: AbortSignal) => Promise<Page<T>>,
   id: (item: T) => string,
 ): PagedList<T> {
   const items = signal<T[]>([]);
@@ -37,6 +40,8 @@ export function pagedList<T, K>(
   const error = signal<unknown>(null);
   let generation = 0;
   let currentKey: K | null = null;
+  const loads = latest();
+  cleanup(() => loads.dispose());
 
   async function run(k: K, target: number, replace: boolean) {
     const gen = generation;
@@ -45,7 +50,7 @@ export function pagedList<T, K>(
       error.set(null);
     });
     try {
-      const result = await fetchPage(k, target);
+      const result = await fetchPage(k, target, loads.next());
       if (gen !== generation) return;
       batch(() => {
         const base = replace ? [] : untracked(items);

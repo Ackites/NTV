@@ -69,6 +69,7 @@ fn ext(source: &str) -> PluginRef {
     PluginRef {
         source: source.to_owned(),
         config: BTreeMap::new(),
+        cancel: None,
     }
 }
 

@@ -23,7 +23,7 @@ export function MediaDetail(props: MediaRef) {
   const referer = plugin ? imageReferer(plugin) : null;
   const detail = resource(
     () => (plugin ? props.id : null),
-    (id) => fetchDetail(plugin!, id),
+    (id, { signal }) => fetchDetail(plugin!, id, signal),
   );
   const media = () => detail()?.media;
   const title = () => media()?.title ?? props.title;
@@ -115,7 +115,7 @@ export function MediaDetail(props: MediaRef) {
 
 /** The related items: the row stays hidden when the plugin offers none, fails or comes up empty. */
 function RelatedRow(props: { plugin: Plugin; id: string; title: string }) {
-  const items = resource(() => props.id, (id) => fetchRelated(props.plugin, id));
+  const items = resource(() => props.id, (id, { signal }) => fetchRelated(props.plugin, id, signal));
   return (
     <If when={!items.error() && (items()?.length ?? 1) > 0}>
       <MediaRow title={props.title} plugin={props.plugin} items={items()} />

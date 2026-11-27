@@ -176,11 +176,13 @@ fn parse_xml<'js>(ctx: Ctx<'js>, text: Coerced<String>) -> rquickjs::Result<JsVa
     to_js(&ctx, &tree)
 }
 
-async fn sleep(ms: Opt<f64>) -> rquickjs::Result<()> {
+async fn sleep<'js>(ctx: Ctx<'js>, ms: Opt<f64>) -> rquickjs::Result<()> {
     let ms = ms.0.unwrap_or(0.0);
     let duration = Duration::from_millis(ms.clamp(0.0, MAX_SLEEP.as_millis() as f64) as u64);
-    nsh_core::prelude::timer(duration).await;
-    Ok(())
+    let host = super::host(&ctx)?;
+    host.guarded(host.services.timer.sleep(duration))
+        .await
+        .map_err(|stop| super::stop_error(&ctx, stop))
 }
 
 pub(crate) fn digest(algorithm: &str, input: &[u8]) -> Result<String, String> {

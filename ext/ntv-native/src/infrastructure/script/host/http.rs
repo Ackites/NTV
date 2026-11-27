@@ -140,10 +140,9 @@ async fn exchange(
     request.url = check(&request.url)?;
     for _ in 0..=MAX_REDIRECTS {
         let reply = host
-            .services
-            .fetcher
-            .send(request.clone())
+            .guarded(host.services.fetcher.send(request.clone()))
             .await
+            .map_err(|stop| super::stop_error(ctx, stop))?
             .map_err(|e| js_error(ctx, e))?;
         let location = reply
             .header("location")

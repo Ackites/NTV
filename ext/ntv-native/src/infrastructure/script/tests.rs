@@ -258,3 +258,111 @@ fn 调用导出对象里的函数() {
         assert_eq!(result.unwrap_err(), format!("插件没有导出函数 {export}"));
     }
 }
+
+/// A network that never answers (a hung server).
+struct Hang;
+
+impl Fetcher for Hang {
+    fn send(&self, _: Request) -> FetchFuture {
+        Box::pin(std::future::pending())
+    }
+}
+
+const STOPPABLE: &str = r#"
+export async function hang() { return await http.get("https://m.douban.com/slow"); }
+export async function swallow() {
+  try { await http.get("https://m.douban.com/slow"); } catch (e) { return "接住了：" + e.message; }
+}
+export function spin() { while (true) {} }
+export async function nap() { await util.sleep(5000); return "睡醒了"; }
+export function answer(n) { return n * 2; }
+"#;
+
+/// Runs `STOPPABLE`'s `export` in the sandbox; the cancellation token in `services` can be cancelled from another thread.
+fn run_stoppable(export: &str, services: Services) -> Result<Value, ScriptError> {
+    let hosts = ["douban.com".to_owned()];
+    let sandbox = Sandbox {
+        plugin: "test",
+        hosts: &hosts,
+        config: &[],
+        services,
+    };
+    block_on(call(STOPPABLE, &sandbox, export, &[]))
+}
+
+/// Cancels on another thread after `ms` milliseconds.
+fn cancel_later(services: &Services, ms: u64) {
+    let token = services.cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        token.cancel();
+    });
+}
+
+#[test]
+fn 取消等待中的请求() {
+    let services = Services::with_fetcher(Rc::new(Hang));
+    cancel_later(&services, 30);
+    assert_eq!(run_stoppable("hang", services), Err(ScriptError::Cancelled));
+}
+
+#[test]
+fn 脚本接住了取消的异常也还是取消() {
+    let services = Services::with_fetcher(Rc::new(Hang));
+    cancel_later(&services, 30);
+    assert_eq!(
+        run_stoppable("swallow", services),
+        Err(ScriptError::Cancelled)
+    );
+}
+
+#[test]
+fn 取消正在死算的脚本() {
+    let services = Services::with_fetcher(Rc::new(Hang));
+    cancel_later(&services, 30);
+    let start = std::time::Instant::now();
+    assert_eq!(run_stoppable("spin", services), Err(ScriptError::Cancelled));
+    // No need to wait for the instruction cap (a second or two)
+    assert!(
+        start.elapsed() < std::time::Duration::from_millis(800),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn 开始前就取消的调用不执行() {
+    let services = Services::with_fetcher(Rc::new(Hang));
+    services.cancel.cancel();
+    assert_eq!(
+        run_stoppable("answer", services),
+        Err(ScriptError::Cancelled)
+    );
+}
+
+#[test]
+fn 超过时限的调用被中断() {
+    let services = Services {
+        deadline: std::time::Duration::from_secs(1),
+        ..Services::with_fetcher(Rc::new(Hang))
+    };
+    let e = run_stoppable("nap", services).unwrap_err().to_string();
+    assert_eq!(e, "插件的 nap 出错：超过 1 秒没有完成，已中断");
+}
+
+#[test]
+fn 第二次调用用编译好的字节码_结果一样() {
+    let source = format!("{STOPPABLE}\nexport const marker = {};", line!());
+    let hosts: [String; 0] = [];
+    for n in [1, 2, 3] {
+        let sandbox = Sandbox {
+            plugin: "test",
+            hosts: &hosts,
+            config: &[],
+            services: Services::with_fetcher(Rc::new(Hang)),
+        };
+        let v = block_on(call(&source, &sandbox, "answer", &[json!(n)])).unwrap();
+        assert_eq!(v, json!(n * 2));
+        assert!(super::bytecode::get(&source).is_some());
+    }
+}

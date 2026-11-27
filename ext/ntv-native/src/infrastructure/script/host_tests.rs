@@ -137,8 +137,8 @@ fn run(
         hosts: &hosts,
         config: &[],
         services: Services {
-            fetcher: drive.clone(),
             storage: storage.clone(),
+            ..Services::with_fetcher(drive.clone())
         },
     };
     let result = block_on(call(SCRIPT, &sandbox, export, args)).map_err(|e| e.to_string());

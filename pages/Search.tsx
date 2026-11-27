@@ -13,7 +13,7 @@ export function Search() {
   const keyword = signal<string | null>(null);
   const feed = pagedList(
     () => keyword(),
-    (kw, page) => fetchSearch(plugin, kw, page),
+    (kw, page, signal) => fetchSearch(plugin, kw, page, signal),
     (m) => m.id,
   );
   let timer: ReturnType<typeof setTimeout> | undefined;

@@ -5,12 +5,16 @@
 //! are the same thing under the same contract, see `docs_zh/plugins/`.
 //!
 //! Layers: `domain` (plugin manifests, media library and playback source data) ← `application` (the plugin runtime and the use cases of each extension point) ←
+//! `infrastructure` (HTTP, encodings, the script runtime and host capabilities, the plugin threads); this file only exports and turns errors into strings.
+//!
+//! Plugin calls all run on plugin threads ([`infrastructure::worker`]) rather than the engine thread the UI lives on,
+//! and every call may carry a cancellation token ([`PluginRef::cancel`]) cancelled with [`Plugins::cancel`] once the UI no longer needs the result.
 
 mod application;
 mod domain;
 mod infrastructure;
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, future::Future};
 
 use nsh_core::prelude::*;
 
@@ -21,8 +25,12 @@ pub use domain::{
     SectionLayout, ShapeSpec, SourceDetail, SourceItem, SourcePage, ThemeSpec, Tile,
 };
 
-use application::{builtins, catalog, resolver, runtime, source, theme};
-use infrastructure::script::{FileStorage, NshFetcher, PluginStorage, Services, allowed_url};
+use application::{builtins, catalog, resolver, runtime, runtime::PluginError, source, theme};
+use infrastructure::{
+    net,
+    script::{Services, allowed_url, cancel},
+    worker,
+};
 
 /// What is exported to TSX: `import { Catalog, Plugins, Resolvers, Sources, Themes } from "ntv-native"`.
 #[native_module("ntv-native")]
@@ -34,6 +42,23 @@ fn native(registry: &mut Registry) {
     registry.module::<Themes>();
 }
 
+/// Runs one call on a plugin thread, registering its cancellation token and turning a failure into a Chinese string (a cancelled call giving "已取消").
+async fn invoke<T, F, Fut>(plugin: PluginRef, call: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(PluginRef, Services) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T, PluginError>> + 'static,
+{
+    let registration = cancel::register(plugin.cancel);
+    let token = registration.token.clone();
+    let work = move |services| -> futures::future::LocalBoxFuture<'static, Result<T, String>> {
+        Box::pin(async move { call(plugin, services).await.map_err(|e| e.to_string()) })
+    };
+    worker::start(data_dir());
+    worker::run(net::engine(), token, work).await?
+}
+
+/// The plugins themselves: the built-in ones, manifests, settings validation and cancelling calls. A failure rejects with a Chinese reason.
 #[module]
 pub struct Plugins;
 
@@ -51,9 +76,15 @@ impl Plugins {
 
     /// Tests the plugin level settings by calling the plugin's top level `validate()` (a pass when it exports none), returning the settings the plugin tidied or null.
     pub async fn validate(plugin: PluginRef) -> Result<Option<BTreeMap<String, String>>, String> {
-        runtime::validate(&plugin, runtime::Scope::Plugin, services())
-            .await
-            .map_err(|e| e.to_string())
+        invoke(plugin, |p, s| async move {
+            runtime::validate(&p, runtime::Scope::Plugin, s).await
+        })
+        .await
+    }
+
+    /// Cancels the call holding `ticket` (whose result the UI no longer needs), dropping the network it waits on at once and stopping the running script right after.
+    pub fn cancel(ticket: u32) {
+        cancel::cancel(ticket);
     }
 
     /// Whether `url`'s host lies within `patterns` (written like the manifest's `@hosts` / `@match`), for picking the plugin that can resolve it.
@@ -62,8 +93,9 @@ impl Plugins {
     }
 
     /// Deletes a plugin's storage (on uninstalling it).
-    pub fn clear_storage(id: String) {
-        storage().save(&id, &Default::default());
+    pub async fn clear_storage(id: String) {
+        worker::start(data_dir());
+        worker::post(move |storage| storage.save(&id, &Default::default()));
     }
 }
 
@@ -75,23 +107,23 @@ pub struct Catalog;
 impl Catalog {
     /// The home page's sections (tidied up).
     pub async fn home(plugin: PluginRef) -> Result<Vec<Section>, String> {
-        catalog::home(&plugin, services())
-            .await
-            .map_err(|e| e.to_string())
+        invoke(plugin, |p, s| async move { catalog::home(&p, s).await }).await
     }
 
     /// Page `page` of a ranking (starting at 1).
     pub async fn list(plugin: PluginRef, list_id: String, page: u32) -> Result<MediaPage, String> {
-        catalog::list(&plugin, services(), &list_id, page)
-            .await
-            .map_err(|e| e.to_string())
+        invoke(plugin, move |p, s| async move {
+            catalog::list(&p, s, &list_id, page).await
+        })
+        .await
     }
 
     /// An entry's detail; null when the plugin does not have it.
     pub async fn detail(plugin: PluginRef, id: String) -> Result<Option<MediaDetail>, String> {
-        catalog::detail(&plugin, services(), &id)
-            .await
-            .map_err(|e| e.to_string())
+        invoke(plugin, move |p, s| async move {
+            catalog::detail(&p, s, &id).await
+        })
+        .await
     }
 
     /// Page `page` of a keyword search (starting at 1).
@@ -100,16 +132,18 @@ impl Catalog {
         keyword: String,
         page: u32,
     ) -> Result<MediaPage, String> {
-        catalog::search(&plugin, services(), &keyword, page)
-            .await
-            .map_err(|e| e.to_string())
+        invoke(plugin, move |p, s| async move {
+            catalog::search(&p, s, &keyword, page).await
+        })
+        .await
     }
 
     /// The media related to an entry (the related items and the recommendations), an empty array when the plugin offers none.
     pub async fn related(plugin: PluginRef, id: String) -> Result<Vec<Media>, String> {
-        catalog::related(&plugin, services(), &id)
-            .await
-            .map_err(|e| e.to_string())
+        invoke(plugin, move |p, s| async move {
+            catalog::related(&p, s, &id).await
+        })
+        .await
     }
 }
 
@@ -121,9 +155,7 @@ pub struct Sources;
 impl Sources {
     /// Tests a playback source instance by calling `source.validate()` (a pass when it exports none), returning the instance settings the plugin tidied or null.
     pub async fn validate(plugin: PluginRef) -> Result<Option<BTreeMap<String, String>>, String> {
-        source::validate(&plugin, services())
-            .await
-            .map_err(|e| e.to_string())
+        invoke(plugin, |p, s| async move { source::validate(&p, s).await }).await
     }
 
     /// Page `page` of a keyword search (starting at 1).
@@ -132,16 +164,18 @@ impl Sources {
         keyword: String,
         page: u32,
     ) -> Result<SourcePage, String> {
-        source::search(&plugin, services(), &keyword, page)
-            .await
-            .map_err(|e| e.to_string())
+        invoke(plugin, move |p, s| async move {
+            source::search(&p, s, &keyword, page).await
+        })
+        .await
     }
 
     /// A film's detail; null when the source does not have it.
     pub async fn detail(plugin: PluginRef, id: String) -> Result<Option<SourceDetail>, String> {
-        source::detail(&plugin, services(), &id)
-            .await
-            .map_err(|e| e.to_string())
+        invoke(plugin, move |p, s| async move {
+            source::detail(&p, s, &id).await
+        })
+        .await
     }
 }
 
@@ -152,9 +186,10 @@ pub struct Resolvers;
 impl Resolvers {
     /// Resolves `url`; null when the plugin cannot.
     pub async fn resolve(plugin: PluginRef, url: String) -> Result<Option<Resolved>, String> {
-        resolver::resolve(&plugin, services(), &url)
-            .await
-            .map_err(|e| e.to_string())
+        invoke(plugin, move |p, s| async move {
+            resolver::resolve(&p, s, &url).await
+        })
+        .await
     }
 }
 
@@ -166,23 +201,6 @@ pub struct Themes;
 impl Themes {
     /// The theme the plugin gives (tidied up).
     pub async fn theme(plugin: PluginRef) -> Result<ThemeSpec, String> {
-        theme::theme(&plugin, services())
-            .await
-            .map_err(|e| e.to_string())
-    }
-}
-
-thread_local! {
-    static STORAGE: Rc<FileStorage> = Rc::new(FileStorage::new(data_dir()));
-}
-
-fn storage() -> Rc<FileStorage> {
-    STORAGE.with(Rc::clone)
-}
-
-fn services() -> Services {
-    Services {
-        fetcher: Rc::new(NshFetcher),
-        storage: storage() as Rc<dyn PluginStorage>,
+        invoke(plugin, |p, s| async move { theme::theme(&p, s).await }).await
     }
 }

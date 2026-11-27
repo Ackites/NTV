@@ -9,15 +9,17 @@
 
 #[cfg(test)]
 mod bench;
+mod bytecode;
+pub mod cancel;
 mod host;
 #[cfg(test)]
 mod host_tests;
-mod net;
 #[cfg(test)]
 mod tests;
 
 use std::{
     fmt,
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -32,11 +34,13 @@ use rquickjs::{
 use serde_json::Value;
 
 #[cfg(test)]
+pub use host::ThreadTimer;
+#[cfg(test)]
 use host::storage::MemoryStorage;
 pub use host::{
-    FetchFuture, Fetcher, PluginStorage, Sandbox, Services, allowed_url, storage::FileStorage,
+    CALL_DEADLINE, FetchFuture, Fetcher, PluginStorage, Sandbox, Services, SleepFuture, Stop,
+    Timer, allowed_url, storage::FileStorage,
 };
-pub use net::NshFetcher;
 
 /// A minimal executor for tests: it only polls and never waits, which suits a fake Fetcher that is ready at once.
 #[cfg(test)]
@@ -64,6 +68,8 @@ const MAX_INTERRUPTS: u64 = 40_000;
 pub enum ScriptError {
     /// The plugin does not export this function: optional ones (such as `validate`) are skipped because of it.
     MissingExport(String),
+    /// The UI cancelled this call (the result is no longer wanted).
+    Cancelled,
     /// Any other failure: a syntax error, a thrown exception, a limit exceeded and so on.
     Failed(String),
 }
@@ -72,6 +78,7 @@ impl fmt::Display for ScriptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MissingExport(export) => write!(f, "插件没有导出函数 {export}"),
+            Self::Cancelled => f.write_str("已取消"),
             Self::Failed(message) => f.write_str(message),
         }
     }
@@ -80,52 +87,97 @@ impl fmt::Display for ScriptError {
 /// Runs the plugin `source` in the sandbox `sandbox` and calls the exported function `export` with `args` (the items of a JSON array passed in order).
 /// `export` may be a top-level export (`validate`) or "exported object.function name" (`catalog.list`),
 /// the latter called with that object as `this`. The return value becomes JSON; `undefined` becomes `null`.
+///
+/// The same source is compiled once ([`bytecode`]). On cancellation or a timeout a pending network request and timer are given up at once and the running script stops at its next interrupt check.
 pub async fn call(
     source: &str,
     sandbox: &Sandbox<'_>,
     export: &str,
     args: &[Value],
 ) -> Result<Value, ScriptError> {
+    let host = host::Host::new(sandbox);
+    if host.stopped() == Some(Stop::Cancelled) {
+        return Err(ScriptError::Cancelled);
+    }
+    let compiled: Option<Rc<[u8]>> = bytecode::get(source);
     let setup = |e: rquickjs::Error| failed("创建脚本环境失败", e);
     let runtime = AsyncRuntime::new().map_err(setup)?;
     runtime.set_memory_limit(MEMORY_LIMIT).await;
     runtime.set_max_stack_size(STACK_LIMIT).await;
     let interrupts = Arc::new(AtomicU64::new(0));
     let counter = interrupts.clone();
+    let (token, deadline) = (sandbox.services.cancel.clone(), host.deadline);
     runtime
         .set_interrupt_handler(Some(Box::new(move || {
             counter.fetch_add(1, Ordering::Relaxed) >= MAX_INTERRUPTS
+                || token.is_cancelled()
+                || std::time::Instant::now() >= deadline
         })))
         .await;
     let context = AsyncContext::full(&runtime).await.map_err(setup)?;
-    let host = host::Host::new(sandbox);
     let config = sandbox.config.to_vec();
-    let (source, export, args) = (source.to_owned(), export.to_owned(), args.to_vec());
+    let checker = host.clone();
+    let (source_owned, export, args) = (source.to_owned(), export.to_owned(), args.to_vec());
     let exhausted = || interrupts.load(Ordering::Relaxed) >= MAX_INTERRUPTS;
     let result = context
-        .async_with(async |ctx| run(ctx, host, &config, &source, &export, &args).await)
+        .async_with(async |ctx| {
+            let code = match compiled.as_deref() {
+                Some(bytes) => Code::Compiled(bytes),
+                None => Code::Source(&source_owned),
+            };
+            run(ctx, host, &config, code, &export, &args).await
+        })
         .await;
-    result.map_err(|e| match e {
-        ScriptError::Failed(_) if exhausted() => ScriptError::Failed(format!(
+    // The reason for the interruption is more precise than the exception the script sees: cancelled, timed out, ran too long (QuickJS only says "interrupted")
+    let result = match (result, checker.stopped()) {
+        // Cancelled is cancelled: even if the script catches the exception interrupting it and returns as usual, nobody wants the result
+        (_, Some(Stop::Cancelled)) => Err(ScriptError::Cancelled),
+        (Err(_), Some(Stop::Deadline)) => Err(ScriptError::Failed(format!(
+            "插件的 {export} 出错：超过 {} 秒没有完成，已中断",
+            sandbox.services.deadline.as_secs()
+        ))),
+        (Err(ScriptError::Failed(_)), None) if exhausted() => Err(ScriptError::Failed(format!(
             "插件的 {export} 出错：执行太久（可能是死循环），已中断"
-        )),
-        e => e,
-    })
+        ))),
+        (result, _) => result,
+    };
+    drop(context);
+    drop(runtime);
+    drop(compiled);
+    result
+}
+
+/// The code to run: the source (the first time, storing the bytecode after compiling) or compiled bytecode.
+enum Code<'a> {
+    Source(&'a str),
+    Compiled(&'a [u8]),
 }
 
 async fn run<'js>(
     ctx: Ctx<'js>,
     host: host::Host,
     config: &[(String, Value)],
-    source: &str,
+    code: Code<'_>,
     export: &str,
     args: &[Value],
 ) -> Result<Value, ScriptError> {
     host::install(&ctx, host, config).map_err(|e| failed("创建脚本环境失败", e))?;
 
-    let declared = Module::declare(ctx.clone(), "plugin", source)
-        .catch(&ctx)
-        .map_err(|e| caught("插件脚本有语法错误", e))?;
+    // Parse (or read in the compiled bytecode) and run the module's top level
+    let declared = match code {
+        Code::Compiled(bytes) => unsafe { Module::load(ctx.clone(), bytes) }
+            .catch(&ctx)
+            .map_err(|e| caught("插件加载失败", e))?,
+        Code::Source(source) => {
+            let declared = Module::declare(ctx.clone(), "plugin", source)
+                .catch(&ctx)
+                .map_err(|e| caught("插件脚本有语法错误", e))?;
+            if let Ok(bytes) = declared.write(rquickjs::WriteOptions::default()) {
+                bytecode::put(source, bytes);
+            }
+            declared
+        }
+    };
     let (module, loaded) = declared
         .eval()
         .catch(&ctx)

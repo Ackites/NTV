@@ -26,6 +26,7 @@ fn plugin(source: &str, config: &[(&str, &str)]) -> PluginRef {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect::<BTreeMap<_, _>>(),
+        cancel: None,
     }
 }
 

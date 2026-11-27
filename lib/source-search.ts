@@ -1,5 +1,7 @@
+// Every search has a generation whose stale results are dropped and cancelled, and leaving the component cancels and stops writing too. It has to be created inside a component.
 import { batch, cleanup, signal } from "nsh";
 import { type SourceItem, Sources } from "ntv-native";
+import { cancellable, latest } from "./cancel";
 import type { ActiveInstance } from "../store/instances";
 import { errorMessage } from "./error";
 
@@ -27,8 +29,10 @@ export function sourceSearch(): SourceSearch {
   const results = signal<Record<string, SourceResult>>({});
   let generation = 0;
   let alive = true;
+  const searches = latest();
   cleanup(() => {
     alive = false;
+    searches.dispose();
   });
 
   const settle = (gen: number, id: string, result: SourceResult) => {
@@ -40,6 +44,7 @@ export function sourceSearch(): SourceSearch {
     const kw = raw.trim();
     if (!kw || sources.length === 0) return;
     const gen = ++generation;
+    const signal = searches.next();
     batch(() => {
       keyword.set(kw);
       searched.set(sources);
@@ -47,7 +52,7 @@ export function sourceSearch(): SourceSearch {
     });
     for (const source of sources) {
       const id = source.instance.id;
-      Sources.search(source.ref, kw, 1).then(
+      Sources.search(cancellable(source.ref, signal), kw, 1).then(
         (page) => settle(gen, id, { state: "ready", items: page.items }),
         (e) => settle(gen, id, { state: "error", message: errorMessage(e) }),
       );

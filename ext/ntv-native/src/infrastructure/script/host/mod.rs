@@ -16,26 +16,84 @@ pub mod util;
 
 use std::rc::Rc;
 
+use std::{
+    future::Future,
+    pin::{Pin, pin},
+    task::Poll,
+    time::{Duration, Instant},
+};
+
 use rquickjs::{Ctx, Exception, JsLifetime, Object};
 use serde_json::Value;
 
 pub use http::{FetchFuture, Fetcher, allowed_url};
 pub use storage::PluginStorage;
 
+use super::cancel::CancelToken;
+
+/// The longest one call may take (network waiting included): beyond it the call is interrupted so a plugin cannot hold up the UI's loading state.
+pub const CALL_DEADLINE: Duration = Duration::from_secs(30);
+
+/// A future that waits for a while.
+pub type SleepFuture = Pin<Box<dyn Future<Output = ()>>>;
+
+/// The timer `util.sleep` uses: nsh's `timer` in the app (so a headless test's manual clock can skip it) and replaceable in tests.
+/// The call's deadline does not use it: that is measured in real time ([`Host::guarded`]).
+pub trait Timer {
+    fn sleep(&self, duration: Duration) -> SleepFuture;
+}
+
+/// In the app the network and timers go through the engine thread ([`crate::infrastructure::worker`]) and storage is a file on the device; in tests these are fakes.
 #[derive(Clone)]
 pub struct Services {
     pub fetcher: Rc<dyn Fetcher>,
     pub storage: Rc<dyn PluginStorage>,
+    pub timer: Rc<dyn Timer>,
+    /// This call's cancellation token.
+    pub cancel: CancelToken,
+    /// The longest this call may take (usually [`CALL_DEADLINE`]).
+    pub deadline: Duration,
 }
 
 impl Services {
+    /// A thread that only replaces the network, keeps storage in memory and uses real timers (for tests).
     #[cfg(test)]
     pub fn with_fetcher(fetcher: Rc<dyn Fetcher>) -> Self {
         Self {
             fetcher,
             storage: Rc::new(storage::MemoryStorage::default()),
+            timer: Rc::new(ThreadTimer),
+            cancel: CancelToken::default(),
+            deadline: CALL_DEADLINE,
         }
     }
+}
+
+/// A timer for tests: a separate thread sleeps and then wakes the caller.
+#[cfg(test)]
+pub struct ThreadTimer;
+
+#[cfg(test)]
+impl Timer for ThreadTimer {
+    fn sleep(&self, duration: Duration) -> SleepFuture {
+        let (tx, rx) = futures::channel::oneshot::channel::<()>();
+        std::thread::spawn(move || {
+            std::thread::sleep(duration);
+            let _ = tx.send(());
+        });
+        Box::pin(async move {
+            let _ = rx.await;
+        })
+    }
+}
+
+/// Why a call was interrupted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// The UI cancelled this call.
+    Cancelled,
+    /// It ran past the deadline.
+    Deadline,
 }
 
 /// One call's sandbox: the plugin id (which separates storage and log lines), the reachable hosts, the config items (already converted by type) and the external services.
@@ -52,6 +110,8 @@ pub(super) struct Host {
     pub plugin: Rc<str>,
     pub allowed_hosts: Rc<[String]>,
     pub services: Services,
+    /// When this call has to be over.
+    pub deadline: Instant,
 }
 
 // SAFETY: Host holds no JS values, so it is unrelated to the 'js lifetime.
@@ -65,8 +125,53 @@ impl Host {
             plugin: sandbox.plugin.into(),
             allowed_hosts: sandbox.hosts.into(),
             services: sandbox.services.clone(),
+            deadline: Instant::now() + sandbox.services.deadline,
         }
     }
+
+    /// Whether it should stop now: cancelled or past the deadline.
+    pub fn stopped(&self) -> Option<Stop> {
+        if self.services.cancel.is_cancelled() {
+            Some(Stop::Cancelled)
+        } else if Instant::now() >= self.deadline {
+            Some(Stop::Deadline)
+        } else {
+            None
+        }
+    }
+
+    /// Waits for `work` to finish, giving it up on cancellation or at the deadline (dropping the request and the timer with it).
+    pub async fn guarded<T>(&self, work: impl Future<Output = T>) -> Result<T, Stop> {
+        if let Some(stop) = self.stopped() {
+            return Err(stop);
+        }
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        let mut work = pin!(work);
+        let mut cancelled = pin!(self.services.cancel.cancelled());
+        // The deadline is measured in real time (not through nsh's timers: a headless test's manual clock jumps straight to the next timer, which would reach the deadline at once)
+        let mut expired = pin!(futures_timer::Delay::new(remaining));
+        std::future::poll_fn(|cx| {
+            if let Poll::Ready(value) = work.as_mut().poll(cx) {
+                return Poll::Ready(Ok(value));
+            }
+            if cancelled.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Err(Stop::Cancelled));
+            }
+            expired.as_mut().poll(cx).map(|()| Err(Stop::Deadline))
+        })
+        .await
+    }
+}
+
+/// The exception message handed to the script after an interruption (even when the script catches it, the next instruction is interrupted too).
+pub(super) fn stop_error(ctx: &Ctx<'_>, stop: Stop) -> rquickjs::Error {
+    js_error(
+        ctx,
+        match stop {
+            Stop::Cancelled => "已取消",
+            Stop::Deadline => "超过时限，已中断",
+        },
+    )
 }
 
 /// Installs every global object on `ctx`.

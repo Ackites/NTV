@@ -17,5 +17,5 @@ export function uninstall(plugin: Plugin) {
   forgetPrimary(id);
   forgetTheme(id);
   forgetResolver(id);
-  Plugins.clearStorage(id);
+  void Plugins.clearStorage(id);
 }

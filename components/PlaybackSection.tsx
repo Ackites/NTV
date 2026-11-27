@@ -36,9 +36,9 @@ export function PlaybackSection(props: {
       if (!instancesLoaded() || !bindingsLoaded() || !started() || !props.target) return null;
       return { target: props.target, binding: bindingOf(key), sources: activeInstances() };
     },
-    async ({ target, binding, sources }) => {
+    async ({ target, binding, sources }, { signal }) => {
       if (last && binding && sameBinding(bindingFor(last), binding)) return last;
-      const result = await resolvePlayback(target, binding, sources);
+      const result = await resolvePlayback(target, binding, sources, signal);
       if (result.state === "ready") {
         last = result;
         if (result.matched) {

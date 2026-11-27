@@ -54,8 +54,8 @@ function MediaSection(props: {
   const listId = s.list ?? null;
   const page = resource(
     () => listId,
-    (id) =>
-      fetchList(props.plugin, id, 1).catch((e) => {
+    (id, { signal }) =>
+      fetchList(props.plugin, id, 1, signal).catch((e) => {
         console.warn(`区块 ${s.title} 加载失败：${errorMessage(e)}`);
         throw e;
       }),
