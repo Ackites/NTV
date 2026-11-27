@@ -3,6 +3,7 @@
 //! - The engine is the QuickJS nsh itself uses to run TSX (`quickjs-jit`, pinned to the same version as nsh), so the app carries only one copy of the engine code;
 //! - Stateless: every call creates a new runtime and environment, so plugins and calls never affect each other; the source is passed in by the caller.
 //!   Data that has to survive across calls (a login state, a cache) goes into the host's `storage`;
+//! - Limits: [`MEMORY_LIMIT`] of memory per call, [`memory::TOTAL`] across the calls running at once and [`STACK_LIMIT`] of stack; the instructions one call executes are capped (an interrupt count, see [`MAX_INTERRUPTS`]),
 //!   so an infinite loop is interrupted; time spent waiting on the network is not counted;
 //! - The host capabilities (`http`, `util`, `storage`, `console`, `config`) are in [`host`]; network access is limited to the hosts the plugin declares.
 //!   Arguments and return values are JSON, converted between JS and Rust as JSON (QuickJS's `JSON.parse` is a native implementation and fast).
@@ -14,6 +15,7 @@ pub mod cancel;
 mod host;
 #[cfg(test)]
 mod host_tests;
+mod memory;
 #[cfg(test)]
 mod tests;
 
@@ -99,7 +101,8 @@ pub async fn call(
     // The compiled bytecode (QuickJS copies it while reading it in and no longer references that memory afterwards)
     let compiled: Option<Arc<[u8]>> = bytecode::get(source);
     let setup = |e: rquickjs::Error| failed("创建脚本环境失败", e);
-    let runtime = AsyncRuntime::new().map_err(setup)?;
+    // The accounting allocator: the memory of all plugin calls together has a total (memory)
+    let runtime = AsyncRuntime::new_with_alloc(memory::Budgeted).map_err(setup)?;
     runtime.set_memory_limit(MEMORY_LIMIT).await;
     runtime.set_max_stack_size(STACK_LIMIT).await;
     let interrupts = Arc::new(AtomicU64::new(0));
@@ -137,6 +140,14 @@ pub async fn call(
         (Err(ScriptError::Failed(_)), None) if exhausted() => Err(ScriptError::Failed(format!(
             "插件的 {export} 出错：执行太久（可能是死循环），已中断"
         ))),
+        // Beyond this call's limit or the total of all plugin calls (QuickJS only says "out of memory")
+        (Err(ScriptError::Failed(m)), None) if m.contains("out of memory") => {
+            Err(ScriptError::Failed(format!(
+                "插件的 {export} 出错：内存不够用（一次调用最多 {} MB，同时运行的插件合计最多 {} MB）",
+                MEMORY_LIMIT / 1024 / 1024,
+                memory::TOTAL / 1024 / 1024
+            )))
+        }
         (result, _) => result,
     };
     drop(context);

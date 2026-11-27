@@ -366,3 +366,29 @@ fn 第二次调用用编译好的字节码_结果一样() {
         assert!(super::bytecode::get(&source).is_some());
     }
 }
+
+#[test]
+fn 一次调用的内存有上限_超出时给出中文原因() {
+    const HOG: &str = "export function hog() { const a = []; for (;;) a.push(new ArrayBuffer(1 << 20)); }\n\
+        export function count() { const a = []; try { for (;;) a.push(new ArrayBuffer(1 << 20)); } catch (e) { return a.length; } }
+        export function ok() { return 1; }";
+    let sandbox = Sandbox {
+        plugin: "hog",
+        hosts: &[],
+        config: &[],
+        services: Services::with_fetcher(Rc::new(Fake::default())),
+    };
+    let e = block_on(call(HOG, &sandbox, "hog", &[])).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "插件的 hog 出错：内存不够用（一次调用最多 64 MB，同时运行的插件合计最多 256 MB）"
+    );
+    // What stops it is this call's own limit (about 64 blocks of 1 MB), not the global total
+    let blocks = block_on(call(HOG, &sandbox, "count", &[]))
+        .unwrap()
+        .as_u64()
+        .unwrap();
+    assert!((50..64).contains(&blocks), "{blocks}");
+    // Later calls work as usual
+    assert_eq!(block_on(call(HOG, &sandbox, "ok", &[])).unwrap(), json!(1));
+}

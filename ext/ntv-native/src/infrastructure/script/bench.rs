@@ -129,7 +129,7 @@ fn bench() {
         .map(|i| format!("第{i:04}集$https://cdn.example.com/v/{i}/index.m3u8"))
         .collect();
     let line = line.join("#");
-    let play_url = vec![line.as_str(); 5].join("$$$");
+    let play_url = [line.as_str(); 5].join("$$$");
     let huge = serde_json::json!({
         "code": 1, "page": 1, "pagecount": 1,
         "list": [{ "vod_id": 7, "vod_name": "长剧", "vod_play_from": "a$$$b$$$c$$$d$$$e", "vod_play_url": play_url }],

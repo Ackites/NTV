@@ -29,14 +29,17 @@ const MAX_ENTRY: usize = 1024 * 1024;
 
 /// The in-memory cache store: (plugin id, key) → value (shared, so taking it copies nothing). A clone is only one more reference.
 #[derive(Clone)]
-pub struct Memo(Arc<Mutex<TtlCache<(String, String), Arc<str>>>>);
+pub struct Memo(Arc<Mutex<Entries>>);
+
+/// (plugin id, key) → value.
+type Entries = TtlCache<(String, String), Arc<str>>;
 
 impl Memo {
     pub fn new() -> Self {
         Self(Arc::new(Mutex::new(TtlCache::new(BUDGET, MAX_ENTRY))))
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut TtlCache<(String, String), Arc<str>>) -> T) -> T {
+    fn with<T>(&self, f: impl FnOnce(&mut Entries) -> T) -> T {
         f(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
