@@ -4,7 +4,7 @@
 
 | 工具 | 说明 |
 |---|---|
-| nsh 0.7.1 | `$env:NSH_VERSION='v0.7.1'; irm https://nsh.dev/install.ps1 \| iex`；之后 `nsh component add android` |
+| nsh 0.7.2 | `$env:NSH_VERSION='v0.7.2'; irm https://nsh.dev/install.ps1 \| iex`；之后 `nsh component add android` |
 | Rust | 含 `aarch64-linux-android`、`armv7-linux-androideabi`、`x86_64-linux-android` 目标 |
 | Android SDK | `platforms;android-36`、build-tools 36、platform-tools、NDK；`ANDROID_HOME` 指向 SDK |
 | JDK 17 | `keytool`、`javac`、`jar`（编译播放器胶水、签名） |
@@ -29,8 +29,8 @@ nsh package --target android --run      # 调试签名打包、安装、启动
 
 CLI、宿主与 crate 必须是同一版本：
 
-- `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.7.1` 严格锁定；
-- `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.7.1 对应 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
+- `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.7.2` 严格锁定；
+- `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.7.2 对应 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
 - 升级时先装新 CLI（`nsh update stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，`cargo update` 后跑一遍检查、测试（含 `cargo test --release bench -- --ignored --nocapture` 对比插件运行时的耗时）和真机回归（见 testing.md）。
 - 0.6.x 正式版的 `#[native_components]` 不支持 `android`，所以最低 0.7.0。
 
