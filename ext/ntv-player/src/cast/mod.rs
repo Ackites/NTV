@@ -142,26 +142,35 @@ impl Cast {
         }
     }
 
+    ///
     pub fn start(request: CastRequest) -> Result<(), String> {
         let renderer = DISCOVERY
             .lock()
             .ok()
             .and_then(|d| d.renderers.iter().find(|r| r.id == request.device).cloned())
             .ok_or_else(|| "设备已不在，请重新搜索".to_owned())?;
+        let mut active = ACTIVE.lock().map_err(|_| "投屏状态不可用".to_owned())?;
         let media = prepare(&renderer, &request)?;
-        Self::stop();
+        if let Some(old) = active.take() {
+            let _ = old.commands.send(Command::Stop);
+        }
         let (sender, receiver) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status::default()));
-        if let Ok(mut active) = ACTIVE.lock() {
-            *active = Some(Active {
-                renderer: renderer.clone(),
-                commands: sender,
-                status: status.clone(),
-            });
-        }
+        *active = Some(Active {
+            renderer: renderer.clone(),
+            commands: sender,
+            status: status.clone(),
+        });
+        drop(active);
         thread::spawn(move || {
+            let mine = status.clone();
             session::run(renderer, media, receiver, status);
-            platform::close_proxy();
+            if let Ok(active) = ACTIVE.lock() {
+                let replaced = active.as_ref().is_some_and(|a| !Arc::ptr_eq(&a.status, &mine));
+                if !replaced {
+                    platform::close_proxy();
+                }
+            }
         });
         Ok(())
     }
