@@ -19,7 +19,7 @@
 use std::collections::HashSet;
 
 use nsh_core::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::media::{Media, Person, clean, lenient};
@@ -32,7 +32,8 @@ const MAX_ITEMS: usize = 50;
 const MAX_TEXT_CHARS: usize = 5000;
 
 /// The layout of a section.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SectionLayout {
     /// Large landscape still cards: the first home row (without playback history); drawn as `backdrops` elsewhere.
     Hero,
@@ -75,7 +76,8 @@ impl SectionLayout {
 }
 
 /// A built-in section of the detail page: its data comes from the detail itself (or from related recommendations) and the framework draws it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum BuiltinSection {
     /// The synopsis (`overview`).
     Overview,
@@ -117,7 +119,7 @@ impl BuiltinSection {
 }
 
 /// A category tile: tapping it opens its list page.
-#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tile {
     /// The name on the tile, which is also the list page's title.
@@ -131,7 +133,7 @@ pub struct Tile {
 }
 
 /// A "name: value" pair.
-#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Fact {
     /// The name, such as "上映日期".
@@ -142,7 +144,8 @@ pub struct Fact {
 }
 
 /// One section (normalized): only the data its layout uses is non-empty.
-#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Section {
     /// The section id: unique within the page.
     pub id: String,

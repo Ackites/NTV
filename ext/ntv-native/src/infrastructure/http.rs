@@ -8,10 +8,10 @@ use std::{fmt, future::Future, pin::pin, task::Poll, time::Duration};
 use nsh_core::{platform::HttpRequest, prelude::*};
 
 /// The timeout of one request: resource sites commonly answer in 0.4 to 3 seconds while a few sites leave a connection hanging for a long time.
-const TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The default UA (some sites refuse an empty UA or an obviously programmatic one).
-const USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 15) NTV/0.1";
+pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 15) NTV/0.1";
 
 /// Why an HTTP request failed.
 #[derive(Debug, Clone, PartialEq, Eq)]

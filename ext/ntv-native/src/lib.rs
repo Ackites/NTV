@@ -11,6 +11,9 @@
 //! and every call may carry a cancellation token ([`PluginRef::cancel`]) cancelled with [`Plugins::cancel`] once the UI no longer needs the result.
 
 mod application;
+// The command line plugin runner, built into the ntv-plugin binary with `--features cli` and compiled in the tests too (its tests run with cargo test)
+#[cfg(any(test, feature = "cli"))]
+pub mod cli;
 mod domain;
 mod infrastructure;
 

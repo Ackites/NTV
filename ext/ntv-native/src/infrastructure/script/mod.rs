@@ -35,8 +35,8 @@ use serde_json::Value;
 
 #[cfg(test)]
 pub use host::ThreadTimer;
-#[cfg(test)]
-use host::storage::MemoryStorage;
+#[cfg(any(test, feature = "cli"))]
+pub use host::storage::MemoryStorage;
 pub use host::{
     CALL_DEADLINE, FetchFuture, Fetcher, PluginStorage, Sandbox, Services, SleepFuture, Stop,
     Timer, allowed_url, storage::FileStorage,

@@ -38,6 +38,17 @@ spki = { version = "0.8", features = ["alloc"] }
 pkcs1 = { version = "0.8", features = ["alloc"] }
 scraper = { version = "0.29", default-features = false, features = ["errors"] }
 ego-tree = "0.11"
+ureq = { version = "3.5", optional = true }
+
+[features]
+# The command line plugin runner (src/cli.rs, the ntv-plugin bin): only for debugging plugins on the computer, the app does not enable it
+cli = ["dep:ureq"]
+
+[[bin]]
+name = "ntv-plugin"
+required-features = ["cli"]
 
 [dev-dependencies]
 nsh-core = { version = "=0.7.1", features = ["shader"] }
+ureq = "3.5"
+

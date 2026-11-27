@@ -49,6 +49,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`html`、`crypto`、`storage`、`console`、`config`） |
 | `infrastructure/worker.rs`、`net.rs` | 插件线程：调用在专用线程上执行，网络与计时经通道回到引擎线程（`net.rs`：nsh 的 `fetch`、`timer`） |
 | `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
+| `cli.rs`、`infrastructure/cli_net.rs`、`bin/ntv-plugin.rs` | 命令行插件运行器（`--features cli`，应用不打开）：与应用相同的用例与沙箱，网络换成 `ureq`（每个请求一个线程）与按地址指定的本地样本，结果按 TSX 看到的字段名输出 JSON（领域类型为此带 `Serialize`） |
 | `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
 
 插件作者用的类型定义是 `docs/plugins/ntv-plugin.d.ts`（手写，与宿主一起维护）：应用的 `tsconfig.json` 排除了 `docs/plugins`（插件的全局对象不能混进应用），`docs/plugins/tsconfig.json` 单独检查示例与内置插件（`tools/check-plugins.ps1`）。

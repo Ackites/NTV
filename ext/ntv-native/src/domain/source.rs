@@ -156,7 +156,8 @@ impl From<RawEpisode> for Episode {
 }
 
 /// One page of videos.
-#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SourcePage {
     /// This page's videos (invalid ones already dropped).
     pub items: Vec<SourceItem>,

@@ -1,5 +1,37 @@
 # 调试与测试
 
+## 在电脑上跑（命令行）
+
+最快的办法：不装应用，在电脑上直接调插件的导出，看宿主整理后的结果（就是应用拿到的数据）。用的是与应用完全相同的沙箱与整理规则，只是网络换成电脑的。
+
+```powershell
+cd ext/ntv-native
+cargo run --features cli --bin ntv-plugin -- ../../docs/plugins/examples/hello-catalog.js catalog.home
+cargo run --features cli --bin ntv-plugin -- plugins/douban.js catalog.list movie_top250 1
+cargo run --features cli --bin ntv-plugin -- plugins/maccms.js source.search 霸王别姬 --config api=https://站点/api.php/provide/vod/
+```
+
+| 调用 | 参数 |
+|---|---|
+| `catalog.home`、`theme.get`、`validate`、`source.validate` | 无 |
+| `catalog.list` / `catalog.search` / `source.search` | 榜单 id 或关键词，页码（默认 1） |
+| `catalog.detail` / `catalog.related` / `source.detail` | id |
+| `resolver.resolve` | 地址 |
+
+参数能按 JSON 解析的按 JSON（`1`、`true`、`[1,2]`），否则当作字符串。
+
+| 选项 | 说明 |
+|---|---|
+| `--config 名称=值` | 配置项，可重复（插件级与实例级写在一起） |
+| `--fixture 地址=文件` | 这个地址的请求用文件内容作响应（状态 200），可重复；地址须与插件请求的完全相同（日志里有） |
+| `--offline` | 只用 `--fixture`，其余请求一律失败：离线复现、写测试样本 |
+| `--storage 目录` | 插件存储放在这个目录（默认只在内存里，跑完即丢）：调试登录状态、缓存 |
+| `--raw` | 打印插件的原始返回值，不经宿主整理（看看哪些字段被丢了） |
+
+结果（JSON）在标准输出，日志在标准错误：插件的 `console`、每个请求的地址、状态、大小与耗时，最后是总用时。可以 `> out.json` 只留结果。出错时退出码为 1，打印的原因与应用里看到的一样。
+
+先把接口响应存成文件（`curl -o list.json 地址`），再用 `--fixture` 加 `--offline` 反复跑，改插件不用每次联网；这些文件也就是自动测试的样本（见下文）。
+
 ## 在真机上试
 
 插件文件放进一个目录，起静态服务器，把端口转到手机（MuMu 等模拟器同样）：

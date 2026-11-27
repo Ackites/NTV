@@ -2,12 +2,12 @@
 use std::collections::BTreeMap;
 
 use nsh_core::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::source::clean_headers;
 
 /// A resolved playback URL.
-#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Resolved {
     /// The media URL (http / https).

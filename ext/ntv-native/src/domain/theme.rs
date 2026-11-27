@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use nsh_core::{JsonValue, prelude::*};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// The shader source limit (the same as nsh's).
 const MAX_SHADER_BYTES: usize = 64 * 1024;
@@ -23,7 +23,8 @@ const DEFAULT_BLUR: f64 = 24.0;
 const MAX_RADIUS: f64 = 24.0;
 
 /// Dark or light.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Appearance {
     /// Dark (the default).
     #[default]
@@ -33,7 +34,7 @@ pub enum Appearance {
 }
 
 /// The radii (points); the app's own are used when omitted.
-#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShapeSpec {
     /// The radius of cards, inputs, landscape still cards and category tiles, 0 to 24.
@@ -45,7 +46,7 @@ pub struct ShapeSpec {
 }
 
 /// One theme.
-#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeSpec {
     /// Dark or light; dark when omitted or unrecognized.
@@ -63,7 +64,7 @@ pub struct ThemeSpec {
 }
 
 /// The glass material.
-#[derive(Debug, Clone, PartialEq, JsObject, Deserialize)]
+#[derive(Debug, Clone, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GlassSpec {
     /// The backdrop blur radius (points), 0 to 64; also the fallback when a shader is unavailable.

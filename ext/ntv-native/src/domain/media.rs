@@ -6,12 +6,12 @@
 //! treating an empty string as absent and clamping the rating to (0, 10].
 
 use nsh_core::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::section::Section;
 
 /// One media in the media library: a movie or a series.
-#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Media {
     /// An id unique within the plugin, handed back unchanged to the plugin's `detail`.
@@ -77,7 +77,7 @@ impl Media {
 }
 
 /// A cast or crew member.
-#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Person {
     /// The name.
@@ -102,7 +102,7 @@ impl Person {
 }
 
 /// A media detail.
-#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaDetail {
     /// The entry itself (a plugin returns it on the same level as the fields below).
@@ -131,7 +131,7 @@ pub struct MediaDetail {
     pub backdrops: Vec<String>,
     /// The sections of the detail body (below the playback area), normalized; the default order of the     /// built-in sections when the plugin writes no `sections`.
     /// The `sections` a plugin returns are read and normalized by the use case layer on their own     /// ([`super::normalize_sections`]) and are not deserialized here.
-    #[serde(skip)]
+    #[serde(skip_deserializing)]
     pub sections: Vec<Section>,
 }
 
@@ -161,7 +161,8 @@ impl MediaDetail {
 }
 
 /// One page of media.
-#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MediaPage {
     /// This page's entries (invalid ones already dropped).
     pub items: Vec<Media>,
