@@ -198,11 +198,18 @@ const looksLikeUrl = (segment) => segment.includes("://") || segment.trimStart()
  * without a URL-like piece it splits at the last $.
  */
 function splitEpisode(item) {
+  // The most common "name$url" (with one $): no array is built (a long series has thousands of episodes and this is the hot path)
+  const first = item.indexOf("$");
+  if (first >= 0 && item.indexOf("$", first + 1) < 0) {
+    const label = item.slice(0, first);
+    const url = item.slice(first + 1);
+    if (looksLikeUrl(url) || !looksLikeUrl(label)) return [label.trim(), url.trim()];
+  }
   const segments = item.split("$");
   let at = -1;
-  segments.forEach((s, i) => {
-    if (looksLikeUrl(s)) at = i;
-  });
+  for (let i = 0; i < segments.length; i++) {
+    if (looksLikeUrl(segments[i])) at = i;
+  }
   if (at >= 0) return [segments.slice(0, at).join("$").trim(), segments[at].trim()];
   const cut = item.lastIndexOf("$");
   return cut >= 0 ? [item.slice(0, cut).trim(), item.slice(cut + 1).trim()] : ["", item];

@@ -3,6 +3,8 @@
 //!
 //! They measure: an empty call (creating a runtime and an environment, installing the host objects, parsing a minimal module), parsing the built-in Douban plugin,
 //! parsing 83 KB of JSON alone, one full call (the Douban plugin parsing a page of a real list sample); the Apple CMS plugin searching a page of a real resource site sample
+//! (87 KB of JSON and 51 KB of Ocean CMS XML, including play string parsing); `html.parse` parsing a list page of about 100 KB and taking 300 entries out of it;
+//! the Apple CMS fetching a detail of 5 lines × 1000 episodes, and the cost of a result that size crossing back from JS to Rust.
 
 use std::{rc::Rc, time::Instant};
 
@@ -120,5 +122,38 @@ fn bench() {
     let label = format!("html 刮削（{} KB，300 条）", page.len() / 1024);
     time(&label, || {
         block_on(call(probe, &sandbox, "scrape", &[])).unwrap();
+    });
+
+    // A very long series (5 lines × 1000 episodes): the cost of parsing the play strings and turning the result back into Rust
+    let line: Vec<String> = (1..=1000)
+        .map(|i| format!("第{i:04}集$https://cdn.example.com/v/{i}/index.m3u8"))
+        .collect();
+    let line = line.join("#");
+    let play_url = vec![line.as_str(); 5].join("$$$");
+    let huge = serde_json::json!({
+        "code": 1, "page": 1, "pagecount": 1,
+        "list": [{ "vod_id": 7, "vod_name": "长剧", "vod_play_from": "a$$$b$$$c$$$d$$$e", "vod_play_url": play_url }],
+    })
+    .to_string();
+    let sandbox = Sandbox {
+        plugin: "bench",
+        hosts: &hosts,
+        config: &config,
+        services: Services::with_fetcher(Rc::new(Fixture(huge.clone()))),
+    };
+    let label = format!("苹果 CMS 详情（5 × 1000 集，{} KB）", huge.len() / 1024);
+    time(&label, || {
+        block_on(call(
+            maccms,
+            &sandbox,
+            "source.detail",
+            &[serde_json::json!("7")],
+        ))
+        .unwrap();
+    });
+    let probe =
+        "export async function echo() { return JSON.parse(await http.get(\"https://a.com/x\")); }";
+    time("  其中：结果转回 Rust（同样大小）", || {
+        block_on(call(probe, &sandbox, "echo", &[])).unwrap();
     });
 }
