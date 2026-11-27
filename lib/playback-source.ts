@@ -40,21 +40,47 @@ export async function resolvePlayback(
     }
   }
 
-  const searches = await Promise.allSettled(sources.map((s) => Sources.search(cancellable(s.ref, signal), target.title, 1)));
-  for (const [i, result] of searches.entries()) {
-    if (result.status !== "fulfilled") continue;
-    const candidates = result.value.items
-      .filter((item) => sameTitle(item, target.title, target.year))
-      .slice(0, MAX_CANDIDATES_PER_SOURCE);
-    for (const candidate of candidates) {
-      try {
-        const detail = await Sources.detail(cancellable(sources[i].ref, signal), candidate.id);
-        if (isPlayable(detail)) return { state: "ready", source: sources[i], detail, matched: true };
-      } catch {
+  const scope = new AbortController();
+  const abort = () => scope.abort();
+  if (signal?.aborted) scope.abort();
+  else signal?.addEventListener("abort", abort, { once: true });
+  try {
+    const lookups = sources.map((source) => lookup(source, target, scope.signal));
+    let failed = 0;
+    let firstError: unknown = null;
+    for (const [i, pending] of lookups.entries()) {
+      const outcome = await pending;
+      if (outcome.state === "found") return { state: "ready", source: sources[i], detail: outcome.detail, matched: true };
+      if (outcome.state === "failed") {
+        failed += 1;
+        firstError ??= outcome.error;
       }
     }
+    if (failed === sources.length) return { state: "error", message: errorMessage(firstError) };
+    return { state: "choose" };
+  } finally {
+    scope.abort();
+    signal?.removeEventListener("abort", abort);
   }
-  const failures = searches.filter((r): r is PromiseRejectedResult => r.status === "rejected");
-  if (failures.length === searches.length) return { state: "error", message: errorMessage(failures[0].reason) };
-  return { state: "choose" };
+}
+
+/** The search result on one playback source. */
+type Lookup = { state: "found"; detail: SourceDetail } | { state: "none" } | { state: "failed"; error: unknown };
+
+async function lookup(source: ActiveInstance, target: { title: string; year: string | null }, signal: AbortSignal): Promise<Lookup> {
+  let items;
+  try {
+    items = (await Sources.search(cancellable(source.ref, signal), target.title, 1)).items;
+  } catch (error) {
+    return { state: "failed", error };
+  }
+  const details = items
+    .filter((item) => sameTitle(item, target.title, target.year))
+    .slice(0, MAX_CANDIDATES_PER_SOURCE)
+    .map((candidate) => Sources.detail(cancellable(source.ref, signal), candidate.id).catch(() => null));
+  for (const pending of details) {
+    const detail = await pending;
+    if (isPlayable(detail)) return { state: "found", detail };
+  }
+  return { state: "none" };
 }

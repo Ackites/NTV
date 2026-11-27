@@ -638,6 +638,15 @@ test("播放源：长按调整顺序，排在前面的先用", async () => {
   await app.waitFor("线路B · 第01集");
 });
 
+test("播放源：排在前面的找到了就直接用，不等后面的慢站", async () => {
+  const network = { ...BOTH_SITES, [`${SITE_B}*`]: { body: cmsBody("肖申克的救赎", "1994", "线路B"), delay: 60_000 } };
+  const app = await open("./App.tsx", { storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("线路A · 第01集");
+});
+
 test("播放源：插件配置项没填全的播放源不可用，查找时跳过", async () => {
   const app = await open("./App.tsx", {
     storage: subscribed(DRIVE_PLUGIN, {
