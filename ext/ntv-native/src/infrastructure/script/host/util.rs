@@ -18,11 +18,10 @@ use rquickjs::{
     Coerced, Ctx, Function, Object, Value as JsValue,
     function::{Async, Opt},
 };
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use sha2::Digest;
 
 use super::js_error;
-use crate::infrastructure::script::to_js;
 
 /// The `sleep` limit.
 const MAX_SLEEP: Duration = Duration::from_secs(10);
@@ -171,9 +170,40 @@ fn resolve_url(
         })
 }
 
+/// `util.parseXml(text)`: builds the element tree in JS directly (without a JSON text round trip).
 fn parse_xml<'js>(ctx: Ctx<'js>, text: Coerced<String>) -> rquickjs::Result<JsValue<'js>> {
-    let tree = xml_tree(&text.0).map_err(|e| js_error(&ctx, e))?;
-    to_js(&ctx, &tree)
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..roxmltree::ParsingOptions::default()
+    };
+    let doc =
+        roxmltree::Document::parse_with_options(text.0.trim_start_matches('\u{feff}'), options)
+            .map_err(|e| js_error(&ctx, format!("XML 格式错误：{e}")))?;
+    Ok(js_element(&ctx, doc.root_element())?.into_value())
+}
+
+/// One element → `{ tag, attrs, text, children }`: `tag` has no namespace prefix, `text` is the direct text (CDATA included) trimmed
+/// and `children` holds only child elements.
+fn js_element<'js>(ctx: &Ctx<'js>, node: roxmltree::Node<'_, '_>) -> rquickjs::Result<Object<'js>> {
+    let object = Object::new(ctx.clone())?;
+    object.set("tag", node.tag_name().name())?;
+    let attrs = Object::new(ctx.clone())?;
+    for attr in node.attributes() {
+        attrs.set(attr.name(), attr.value())?;
+    }
+    object.set("attrs", attrs)?;
+    let text: String = node
+        .children()
+        .filter(|c| c.is_text())
+        .filter_map(|c| c.text())
+        .collect();
+    object.set("text", text.trim())?;
+    let children = rquickjs::Array::new(ctx.clone())?;
+    for (i, child) in node.children().filter(|c| c.is_element()).enumerate() {
+        children.set(i, js_element(ctx, child)?)?;
+    }
+    object.set("children", children)?;
+    Ok(object)
 }
 
 async fn sleep<'js>(ctx: Ctx<'js>, ms: Opt<f64>) -> rquickjs::Result<()> {
@@ -216,40 +246,6 @@ pub(crate) fn sign(algorithm: &str, key: &[u8], input: &[u8]) -> Result<String, 
     })
 }
 
-pub(crate) fn xml_tree(input: &str) -> Result<Value, String> {
-    let options = roxmltree::ParsingOptions {
-        allow_dtd: true,
-        ..roxmltree::ParsingOptions::default()
-    };
-    let doc =
-        roxmltree::Document::parse_with_options(input.trim_start_matches('\u{feff}'), options)
-            .map_err(|e| format!("XML 格式错误：{e}"))?;
-    Ok(element(doc.root_element()))
-}
-
-fn element(node: roxmltree::Node<'_, '_>) -> Value {
-    let attrs: Map<String, Value> = node
-        .attributes()
-        .map(|a| (a.name().to_owned(), Value::String(a.value().to_owned())))
-        .collect();
-    let text: String = node
-        .children()
-        .filter(|c| c.is_text())
-        .filter_map(|c| c.text())
-        .collect();
-    let children: Vec<Value> = node
-        .children()
-        .filter(|c| c.is_element())
-        .map(element)
-        .collect();
-    json!({
-        "tag": node.tag_name().name(),
-        "attrs": attrs,
-        "text": text.trim(),
-        "children": children,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,19 +270,6 @@ mod tests {
             sign("sha256", b"Jefe", b"what do ya want for nothing?").unwrap(),
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
-    }
-
-    #[test]
-    fn 解析_xml() {
-        let tree = xml_tree(
-            r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/a.mp4</d:href><d:propstat><d:prop><d:getcontentlength>12</d:getcontentlength></d:prop></d:propstat></d:response><x n="1"><![CDATA[ 片 ]]></x></d:multistatus>"#,
-        )
-        .unwrap();
-        assert_eq!(tree["tag"], "multistatus");
-        assert_eq!(tree["children"][0]["children"][0]["text"], "/a.mp4");
-        assert_eq!(tree["children"][1]["attrs"]["n"], "1");
-        assert_eq!(tree["children"][1]["text"], "片");
-        assert!(xml_tree("<a>").is_err());
     }
 
     #[test]

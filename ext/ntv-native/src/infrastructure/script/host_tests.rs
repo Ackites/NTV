@@ -87,6 +87,12 @@ export async function cached() {
   const d = await http.get("https://pan.example/target");
   return [a, b, c, d];
 }
+export function xml() {
+  const t = util.parseXml('\uFEFF<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/a.mp4</d:href></d:response><x n="1" m="二"><![CDATA[ 片 ]]></x></d:multistatus>');
+  let error = null;
+  try { util.parseXml("<a>"); } catch (e) { error = e.message.startsWith("XML 格式错误"); }
+  return [t.tag, t.children[0].children[0].text, t.children[1].attrs, t.children[1].text, t.children[1].children.length, error];
+}
 export async function notThrowing() {
   const r = await http.request({ url: "https://pan.example/missing" });
   let thrown = null;
@@ -342,4 +348,12 @@ fn 写了_cache_的请求在有效期内只发一次_按插件隔开() {
     // The same plugin calling again hits every cache, so only the call without cache goes out
     let (_, again) = run(&storage, "cache-a", "cached", &[]);
     assert_eq!(again.sent.borrow().len(), 1);
+}
+
+#[test]
+fn 解析_xml_直接建成_js_对象() {
+    assert_eq!(
+        ok("xml").0,
+        json!(["multistatus", "/a.mp4", { "n": "1", "m": "二" }, "片", 0, true])
+    );
 }
