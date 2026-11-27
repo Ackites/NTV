@@ -5,7 +5,7 @@ use url::Url;
 
 use super::{catalog, resolver, runtime::PluginRef, source, theme};
 use crate::{
-    domain::{Capability, ListLayout, PluginManifest},
+    domain::{Capability, PluginManifest, SectionLayout},
     infrastructure::{
         http::{Reply, Request},
         script::{FetchFuture, Fetcher, Services, block_on},
@@ -57,11 +57,11 @@ impl Fetcher for NoNetwork {
 fn 最小媒体库() {
     let p = plugin(HELLO, &[]);
     let services = || Services::with_fetcher(Rc::new(NoNetwork));
-    let lists = block_on(catalog::lists(&p, services())).unwrap();
-    assert_eq!(lists.len(), 3);
+    let sections = block_on(catalog::home(&p, services())).unwrap();
+    assert_eq!(sections.len(), 3);
     assert_eq!(
-        (lists[0].layout, lists[1].icon.as_deref()),
-        (ListLayout::Hero, Some("tv"))
+        (sections[0].layout, sections[1].tiles[0].icon.as_deref()),
+        (SectionLayout::Hero, Some("tv"))
     );
     let tv = block_on(catalog::list(&p, services(), "tv", 1)).unwrap();
     assert_eq!(tv.items.len(), 1);
@@ -69,6 +69,21 @@ fn 最小媒体库() {
         .unwrap()
         .unwrap();
     assert_eq!(d.media.title, "肖申克的救赎");
+    let layouts: Vec<_> = d
+        .sections
+        .iter()
+        .map(|s| (s.id.as_str(), s.layout))
+        .collect();
+    assert_eq!(
+        layouts,
+        [
+            ("overview", SectionLayout::Posters),
+            ("facts", SectionLayout::Facts),
+            ("more", SectionLayout::Posters),
+            ("notes", SectionLayout::Text),
+        ]
+    );
+    assert_eq!(d.sections[2].media.len(), 2);
     let found = block_on(catalog::search(&p, services(), "霸王", 1)).unwrap();
     assert_eq!(found.items[0].id, "movie/2");
 }

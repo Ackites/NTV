@@ -1,6 +1,6 @@
 // The media library: which plugin providing catalog serves the home page, the rankings and search (the home source the user picked) and how data is taken through it.
 // Pages take data through the functions here rather than calling Catalog themselves, since this carries the plugin's source and settings along.
-import { Catalog, type Media, type MediaDetail, type MediaList, type MediaPage } from "ntv-native";
+import { Catalog, type Media, type MediaDetail, type MediaPage, type Section } from "ntv-native";
 import { persisted } from "./persist";
 import { builtinPlugins, type Plugin, pluginById, provides } from "./plugins";
 import { isConfigured, refOf, settingsLoaded, settingsOf } from "./settings";
@@ -46,7 +46,8 @@ export function primaryKey(): string {
   return `${plugin.manifest.id}|${plugin.manifest.version}|${JSON.stringify(settingsOf(plugin))}`;
 }
 
-export const fetchLists = (plugin: Plugin): Promise<MediaList[]> => Catalog.lists(refOf(plugin));
+/** The home page's sections (the plugin's catalog.home(), tidied up). */
+export const fetchHome = (plugin: Plugin): Promise<Section[]> => Catalog.home(refOf(plugin));
 
 export const fetchList = (plugin: Plugin, listId: string, page: number): Promise<MediaPage> =>
   Catalog.list(refOf(plugin), listId, page);

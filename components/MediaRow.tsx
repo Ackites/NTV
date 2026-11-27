@@ -1,11 +1,13 @@
+// A row of posters (scrolling horizontally), shared by the posters sections of the home and detail pages, the recommendations and the related items.
 // An undefined items shows placeholder skeletons while both error and onRetry show "这一排加载失败" with a retry.
-import { Scroll, Text, View } from "nsh";
+import { Scroll, View } from "nsh";
 import type { Media } from "ntv-native";
 import { isTablet } from "../lib/device";
 import { openMedia } from "../nav";
 import { imageReferer, type Plugin } from "../store/plugins";
-import { Button, SectionHeader, Skeleton } from "../ui";
+import { SectionHeader, Skeleton } from "../ui";
 import { PosterTile } from "./MediaTiles";
+import { FailedRow } from "./sections/media-rows";
 
 /** The poster width: w-28 on a phone and w-36 on a tablet. */
 const TILE = isTablet ? "w-36" : "w-28";
@@ -24,12 +26,7 @@ export function MediaRow(props: {
       <SectionHeader title={props.title} onAction={props.onMore} />
       <If
         when={!(props.error && props.onRetry)}
-        else={
-          <View class="flex-row items-center gap-3 px-4">
-            <Text class="flex-1 text-[15px] text-muted-foreground">这一排加载失败</Text>
-            <Button label="重试" size="sm" variant="secondary" onPress={() => props.onRetry?.()} />
-          </View>
-        }
+        else={<FailedRow onRetry={() => props.onRetry?.()} />}
       >
         <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
           <If

@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id           tmdb
 // @name         TMDB
-// @version      4
+// @version      5
 // @api          2
 // @provides     catalog
 // @description  The Movie Database：全球电影与剧集资料，背景图干净、带片名 Logo。令牌在 themoviedb.org 的“设置 → API”中获取（API 读访问令牌）
@@ -16,6 +16,10 @@ const API = "https://api.themoviedb.org/3";
 const IMAGE = "https://image.tmdb.org/t/p";
 const KINDS = ["movie", "tv"];
 
+/**
+ * A list: path is the API path and kind the entry type (for a mixed trending/all it comes from each result's own media_type).
+ * layout is the home arrangement (the first hero being large still cards) and tiles are merged into one row of category tiles (icon being the icon).
+ */
 const LISTS = [
   { id: "trending_day", title: "今日热门", layout: "hero", path: "/trending/all/day" },
   { id: "movie_popular", title: "热门电影", path: "/movie/popular", kind: "movie" },
@@ -54,8 +58,40 @@ const COUNTRIES = {
   AU: "澳大利亚", RU: "俄罗斯", NZ: "新西兰", IE: "爱尔兰", SE: "瑞典", DK: "丹麦", BR: "巴西", MX: "墨西哥",
 };
 
-function lists() {
-  return LISTS.map(({ id, title, layout, icon }) => ({ id, title, layout, icon }));
+/** The home page: the hero and each poster row take a row and the category tiles are merged into one "分类" row placed after the hero. */
+function home() {
+  const rows = LISTS.filter((l) => l.layout !== "tiles").map(({ id, title, layout }) => ({ id, title, layout: layout || "posters", list: id }));
+  const tiles = LISTS.filter((l) => l.layout === "tiles").map(({ id, title, icon }) => ({ title, icon, list: id }));
+  return [rows[0], { id: "categories", title: "分类", layout: "tiles", items: tiles }, ...rows.slice(1)];
+}
+
+/** Chinese names of original languages; anything outside the table uses the English name the API gives. */
+const LANGUAGES = {
+  en: "英语", zh: "汉语", cn: "粤语", ja: "日语", ko: "韩语", fr: "法语", de: "德语", es: "西班牙语",
+  it: "意大利语", ru: "俄语", hi: "印地语", th: "泰语", pt: "葡萄牙语", sv: "瑞典语", da: "丹麦语",
+};
+
+/** Chinese for the release and airing statuses. */
+const STATUS = {
+  Released: "已上映", "In Production": "制作中", "Post Production": "后期制作", Planned: "筹备中",
+  Rumored: "传闻", Canceled: "已取消", Ended: "已完结", "Returning Series": "连载中", Pilot: "试播",
+};
+
+/** A dollar amount: in hundreds of millions or ten thousands of dollars. */
+function dollars(amount) {
+  if (!amount) return null;
+  return amount >= 1e8 ? `${(amount / 1e8).toFixed(2)} 亿美元` : `${Math.round(amount / 1e4)} 万美元`;
+}
+
+/** The detail page's "facts": for a movie the release date, status, original language, production companies, budget and revenue; for a series the first airing, status, season count and network. */
+function facts(d, kind) {
+  const language = d.original_language ? LANGUAGES[d.original_language] || ((d.spoken_languages || []).find((l) => l.iso_639_1 === d.original_language) || {}).english_name : null;
+  const names = (list) => (list || []).slice(0, 3).map((c) => c.name).join(" / ");
+  const rows =
+    kind === "movie"
+      ? [["上映日期", d.release_date], ["状态", STATUS[d.status] || d.status], ["原始语言", language], ["出品公司", names(d.production_companies)], ["预算", dollars(d.budget)], ["票房", dollars(d.revenue)]]
+      : [["首播", d.first_air_date], ["状态", STATUS[d.status] || d.status], ["原始语言", language], ["季数", d.number_of_seasons ? `${d.number_of_seasons} 季` : null], ["电视网", names(d.networks)]];
+  return rows.filter(([, value]) => value).map(([label, value]) => ({ label, value: String(value) }));
 }
 
 /** Testing the connection when the token is saved: fetching today's trending once. */
@@ -64,6 +100,14 @@ export async function validate() {
 }
 
 async function list(id, page) {
+  // Collection works (a detail page section): collection/<id>, all at once
+  const collection = /^collection\/(\d+)$/.exec(String(id));
+  if (collection) {
+    if (page > 1) return { items: [], hasMore: false };
+    const data = await get(`/collection/${collection[1]}`);
+    const parts = (data.parts || []).sort((a, b) => (a.release_date || "9999").localeCompare(b.release_date || "9999"));
+    return { items: parts.map((r) => media(r, "movie")), hasMore: false };
+  }
   const def = LISTS.find((l) => l.id === id);
   if (!def) throw new Error(`没有这个榜单：${id}`);
   const data = await get(`${def.path}${def.path.includes("?") ? "&" : "?"}page=${page}`);
@@ -120,6 +164,15 @@ async function detail(id) {
     directors,
     cast: (credits.cast || []).slice(0, 20).map((c) => person(c, c.character)),
     backdrops,
+    // The detail body: synopsis, cast, collection works (for a movie in a collection), facts, stills and related
+    sections: [
+      { id: "overview" },
+      { id: "people" },
+      d.belongs_to_collection ? { id: "collection", title: "系列作品", layout: "posters", list: `collection/${d.belongs_to_collection.id}` } : null,
+      { id: "facts", title: "资料", layout: "facts", items: facts(d, kind) },
+      { id: "stills" },
+      { id: "related" },
+    ].filter(Boolean),
   };
 }
 
@@ -195,4 +248,4 @@ function image(path, size) {
   return path ? `${IMAGE}/${size}${path}` : null;
 }
 
-export const catalog = { lists, list, search, detail, related };
+export const catalog = { home, list, search, detail, related };

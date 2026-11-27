@@ -14,9 +14,9 @@ use nsh_core::prelude::*;
 
 pub use application::{builtins::BuiltinPlugin, runtime::PluginRef};
 pub use domain::{
-    Capability, ConfigField, ConfigOption, Episode, FieldKind, GlassSpec, ListLayout, Media,
-    MediaDetail, MediaList, MediaPage, Person, PlayLine, PluginManifest, Resolved, SourceDetail,
-    SourceItem, SourcePage, ThemeSpec,
+    BuiltinSection, Capability, ConfigField, ConfigOption, Episode, Fact, FieldKind, GlassSpec,
+    Media, MediaDetail, MediaPage, Person, PlayLine, PluginManifest, Resolved, Section,
+    SectionLayout, SourceDetail, SourceItem, SourcePage, ThemeSpec, Tile,
 };
 
 use application::{builtins, catalog, resolver, runtime, source, theme};
@@ -64,13 +64,15 @@ impl Plugins {
     }
 }
 
+/// The media library (the `catalog` extension point): the home sections, the rankings, the detail, search and the related items.
 #[module]
 pub struct Catalog;
 
 #[module]
 impl Catalog {
-    pub async fn lists(plugin: PluginRef) -> Result<Vec<MediaList>, String> {
-        catalog::lists(&plugin, services())
+    /// The home page's sections (tidied up).
+    pub async fn home(plugin: PluginRef) -> Result<Vec<Section>, String> {
+        catalog::home(&plugin, services())
             .await
             .map_err(|e| e.to_string())
     }

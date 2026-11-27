@@ -23,7 +23,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 ```
 
 - **Rust 无状态**：插件源码、配置项随每次调用传入（`PluginRef`）；状态全在 TSX 的 `Storage`（上限 5 MB）。唯一的例外是插件自己的存储（`storage`），存在应用数据目录下的文件里。
-- **插件只给数据**：插件不画界面。榜单怎么排（`layout`、`icon`）、主题（颜色 token、玻璃着色器）都是描述，由框架用自己的组件画出来。
+- **插件只给数据**：插件不画界面。首页与详情页由哪些区块组成、每块用哪种排布（`domain/section.rs`，排布是封闭的清单）、主题（颜色 token、玻璃着色器）都是描述，由框架用自己的组件画出来。
 - **页面只用 `ui/`**：颜色、圆角、字号只来自主题 token；`ui/` 组件只接受 variant、size、状态和插槽，`class` 只调布局。
 - **单一导航栈**（`nav.ts`）：根页面是三个 Tab（`pages/Main.tsx` + `ui/tab-layout.tsx`，未选中的 Tab 只隐藏不卸载）；详情、播放等页面压在上面，Android 返回键逐层退出。
 
@@ -31,7 +31,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 | 扩展点 | 插件导出 | 框架怎么用 | 内置 |
 |---|---|---|---|
-| `catalog` | `catalog.{lists, list, detail, search, related?}` | 首页（用户选的首页来源）、榜单页、搜索、影视详情、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
+| `catalog` | `catalog.{home, list, detail, search, related?}` | 首页的区块（用户选的首页来源）、榜单页、搜索、影视详情与详情页正文的区块、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
 | `source` | `source.{search, detail, validate?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配 | 苹果 CMS（原生） |
 | `resolver` | `resolver.resolve` | 选集不是媒体地址且域名在 `@match` 内时，播放前换成媒体地址与请求头 | — |
 | `theme` | `theme.get` | 颜色 token 叠在 `theme.json` 上交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
@@ -44,7 +44,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 | 层 | 内容 |
 |---|---|
-| `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`MediaList` 的 `layout`/`icon`）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
+| `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
 | `application/` | `runtime.rs` 插件运行时：按 `PluginRef` 找到后端（脚本源码 / 原生 id），检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
 | `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`host/` 宿主能力（`http`、`util`、`storage`、`console`、`config`），`net.rs` 网络出口 |
 | `infrastructure/maccms/` | 苹果 CMS V10 协议：地址规范化、JSON / XML（含海洋 CMS 的 xmlsea）解析、播放串解析；`plugin.rs` 把它包装成原生内置播放源插件 |
@@ -121,10 +121,10 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | 页面 | 内容 |
 |---|---|
 | `Main.tsx` | 三个 Tab；首页来源、配置项与订阅都读完后才加载首页与搜索（换来源或改配置项时整页重建）；后台检查订阅更新；套用当前主题 |
-| `Home.tsx` | 按插件给的 `layout` 画：第一排“继续观看”或第一个 `hero` 榜单的横版剧照卡；有历史或收藏时接着“猜你喜欢”（`lib/recommend.ts` 合成）；`tiles` 榜单合成一排分类方块（图标用插件给的 `icon`，不认识时轮换通用图标）；其余每个榜单一排海报 |
+| `Home.tsx` | 按 `catalog.home()` 的区块画（`components/sections/`）：第一排“继续观看”或第一个 `hero` 区块的大横版卡；有历史或收藏时接着“猜你喜欢”（`lib/recommend.ts` 合成）；其余区块按顺序（海报行、横版行、分类方块的图标不认识时轮换通用图标、人物、图片、资料、文字），有榜单的区块“查看全部”进榜单页 |
 | `MediaList.tsx` | 一个榜单的海报网格（手机 3 列、平板 6 列），分页加载 |
 | `Search.tsx` | 在首页来源中搜索，海报网格 |
-| `MediaDetail.tsx` | 大背景图、片名（Logo）、元信息与评分、播放区（`components/PlaybackSection.tsx`）、简介、演职员、剧照、相关推荐（`components/MediaRow.tsx`，与首页的海报行共用） |
+| `MediaDetail.tsx` | 大背景图、片名（Logo）、元信息与评分、播放区（`components/PlaybackSection.tsx`）；正文按详情的 `sections` 排：内置区块（简介、演职员、剧照、相关推荐）用详情本身的数据，插件的区块与首页共用 `components/sections/`，按需加载失败或为空时收起 |
 | `Match.tsx` | 手动选择播放源：各实例的搜索结果按实例分组（`components/SourceResults.tsx`），默认只列片名一致的 |
 | `Player.tsx` | 播放（见下） |
 | `History.tsx`、`Favorites.tsx` | 海报网格，可编辑删除 |
@@ -255,7 +255,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 | 决定 | 原因 |
 |---|---|
 | 一切业务都走插件，内置的也是 | 框架只留通用部分；内置插件走同一份约定，等于随时在验证约定够不够用 |
-| 插件不画界面，只给描述（`layout`、`icon`、主题 token 与着色器） | release 构建禁止执行字符串代码，TSX 侧跑不了插件的界面；签名包要我们签名、还得自己嵌原生视图，第三方用不了。描述式既能定制，又保证外观统一 |
+| 插件不画界面，只给描述（区块与排布、主题 token 与着色器） | release 构建禁止执行字符串代码，TSX 侧跑不了插件的界面；签名包要我们签名、还得自己嵌原生视图，第三方用不了。描述式既能定制，又保证外观统一 |
 | 插件引擎用 nsh 自带的 QuickJS（`quickjs-jit` 同版本） | 同一个 crate 在构建图里只有一份，不重复链接 C 库；比 Boa 快 3～5 倍，APK 小 17.8 MB |
 | 每次调用一个新运行时，状态放 `storage` | 插件之间、调用之间完全隔离，限制按调用计；创建一次约 0.1 ms |
 | 苹果 CMS 做成原生插件 | 已有成熟、带真实样本测试的 Rust 实现；按同一份约定输出 JSON，由应用层统一整理 |

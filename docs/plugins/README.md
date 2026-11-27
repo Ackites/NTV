@@ -25,14 +25,14 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 
 | 扩展点 | 插件导出 | 框架用它做什么 | 内置的 |
 |---|---|---|---|
-| `catalog` 媒体库 | `catalog.lists`、`list`、`detail`、`search`，可选 `related` | 首页（用户选一个“首页来源”）、榜单页、搜索、影视详情 | 豆瓣、TMDB |
+| `catalog` 媒体库 | `catalog.home`、`list`、`detail`、`search`，可选 `related` | 首页（用户选一个“首页来源”）与详情页正文的区块、榜单页、搜索 | 豆瓣、TMDB |
 | `source` 播放源 | `source.search`、`detail`，可选 `validate` | 点“播放”时按片名在所有播放源中找同名影片，列出线路与选集 | 苹果 CMS（原生实现） |
 | `resolver` 地址解析 | `resolver.resolve` | 选集不是媒体地址（网页播放页等）时，播放前换成媒体地址与请求头 | — |
 | `theme` 主题 | `theme.get` | 改颜色 token 与浮层控件背后的玻璃材质 | 液态玻璃 |
 
 插件级配置项（`@setting`）的测试连接是顶层导出的 `validate()`（可选）。一个插件可以同时提供几个扩展点，每个扩展点一个导出对象，同名函数互不冲突（见[清单](manifest.md#字段)）。
 
-插件**不能**画自己的界面：界面全部由框架用自己的组件画，插件给的是数据（榜单怎么排、主题颜色与着色器这类描述）。这样外观统一，插件也碰不到界面以外的东西。
+插件**不能**画自己的界面：界面全部由框架用自己的组件画，插件给的是数据（首页与详情页由哪些区块组成、每块用哪种排布，主题颜色与着色器这类描述）。这样外观统一，插件也碰不到界面以外的东西。
 
 插件能用的只有宿主提供的几个全局对象（见[宿主能力](host-api.md)）：联网（只能访问清单声明的域名）、工具函数、插件自己的存储、日志、用户填写的配置项。没有文件系统、没有其他插件的数据。
 
@@ -58,8 +58,11 @@ const MOVIES = [
 ];
 
 export const catalog = {
-  lists() {
-    return [{ id: "hot", title: "热门", layout: "hero" }, { id: "all", title: "全部" }];
+  home() {
+    return [
+      { id: "hot", title: "热门", layout: "hero", list: "hot" },
+      { id: "all", title: "全部", layout: "posters", list: "all" },
+    ];
   },
   list(id, page) {
     return { items: page === 1 ? MOVIES : [], hasMore: false };
@@ -104,7 +107,7 @@ async function list(id, page) {
   return { items: data.items.map(toMedia), hasMore: data.page < data.pages };
 }
 
-export const catalog = { lists, list, detail, search };
+export const catalog = { home, list, detail, search };
 ```
 
 不在 `@hosts` 里的域名一律拒绝（重定向的每一跳也查）。需要 API key 的，用 `@setting` 声明，让用户在应用里填写，脚本从 `config` 读，**不要把密钥写进插件文件**：

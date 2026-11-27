@@ -19,10 +19,12 @@ import {
   Panel,
   ProgressRing,
   SectionHeader,
+  SelectRow,
   Separator,
   Skeleton,
   Spinner,
   TextField,
+  Toggle,
 } from "../ui";
 
 /** A Douban poster and still (The Shawshank Redemption) to check the loading of images needing a Referer. */
@@ -57,6 +59,8 @@ export function UiGallery() {
   const episode = signal(1);
   const favorite = signal(false);
   const busy = signal(false);
+  const enabled = signal(true);
+  const region = signal("cn");
   const panel = signal<"right" | "bottom" | null>(null);
 
   const startBusy = () => {
@@ -206,6 +210,19 @@ export function UiGallery() {
             </ListSection>
             <ListSection>
               <ListItem title="删除全部源" destructive onPress={() => {}} chevron={false} />
+            </ListSection>
+            <ListSection title="开关与选项">
+              <ListItem title="启用" trailing={<Toggle checked={enabled()} onChange={(v) => enabled.set(v)} label="启用" />} />
+              <Separator />
+              <SelectRow
+                label="地区"
+                value={region()}
+                options={[
+                  { value: "cn", label: "中国大陆" },
+                  { value: "us", label: "美国" },
+                ]}
+                onChange={(v) => region.set(v)}
+              />
             </ListSection>
           </Section>
 

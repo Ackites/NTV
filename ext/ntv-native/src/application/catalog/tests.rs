@@ -2,13 +2,13 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use super::{detail, list, lists, related, search};
+use super::{detail, home, list, related, search};
 use crate::{
     application::{
         builtins,
         runtime::{PluginError, PluginRef},
     },
-    domain::{ListLayout, PluginManifest},
+    domain::{BuiltinSection, PluginManifest, SectionLayout},
     infrastructure::{
         http::{Reply, Request},
         script::{FetchFuture, Fetcher, Services, block_on},
@@ -91,19 +91,39 @@ fn 内置豆瓣插件的清单() {
 }
 
 #[test]
-fn 榜单列表() {
-    let lists = block_on(lists(&douban(), services(&fixtures()))).unwrap();
-    assert_eq!(lists.len(), 15);
-    assert_eq!(lists[0].id, "movie_real_time_hotest");
-    assert_eq!(lists[0].layout, ListLayout::Hero);
-    let tiles: Vec<_> = lists
-        .iter()
-        .filter(|l| l.layout == ListLayout::Tiles)
-        .map(|l| (l.title.as_str(), l.icon.as_deref()))
-        .collect();
-    assert_eq!(tiles[0], ("国产剧", Some("tv")));
-    assert_eq!(tiles.len(), 6);
-    assert!(lists.iter().any(|l| l.layout == ListLayout::Posters));
+fn 首页区块() {
+    let sections = block_on(home(&douban(), services(&fixtures()))).unwrap();
+    // A hero, category tiles and 8 poster rows
+    assert_eq!(sections.len(), 10);
+    let first = &sections[0];
+    assert_eq!(
+        (first.id.as_str(), first.layout, first.list.as_deref()),
+        (
+            "movie_real_time_hotest",
+            SectionLayout::Hero,
+            Some("movie_real_time_hotest")
+        )
+    );
+    let tiles = &sections[1];
+    assert_eq!(
+        (tiles.title.as_str(), tiles.layout),
+        ("分类", SectionLayout::Tiles)
+    );
+    let first_tile = &tiles.tiles[0];
+    assert_eq!(
+        (
+            first_tile.title.as_str(),
+            first_tile.icon.as_deref(),
+            first_tile.list.as_str()
+        ),
+        ("国产剧", Some("tv"), "tv_domestic")
+    );
+    assert_eq!(tiles.tiles.len(), 6);
+    assert!(
+        sections[2..]
+            .iter()
+            .all(|s| s.layout == SectionLayout::Posters && s.list.is_some())
+    );
 }
 
 #[test]
@@ -204,6 +224,35 @@ fn 电影详情() {
             .all(|u| u.starts_with("https://img3.doubanio.com/view/photo/l/public/p"))
     );
     assert_eq!(d.media.backdrop.as_ref(), d.backdrops.first());
+    // The detail body: a "facts" group inserted between the built-in sections
+    let order: Vec<_> = d
+        .sections
+        .iter()
+        .map(|s| (s.id.as_str(), s.builtin))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("overview", Some(BuiltinSection::Overview)),
+            ("people", Some(BuiltinSection::People)),
+            ("facts", None),
+            ("stills", Some(BuiltinSection::Stills)),
+            ("related", Some(BuiltinSection::Related)),
+        ]
+    );
+    let facts: Vec<_> = d.sections[2]
+        .facts
+        .iter()
+        .map(|f| (f.label.as_str(), f.value.as_str()))
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("又名", "月黑高飞(港) / 刺激1995(台) / 地狱诺言"),
+            ("上映日期", "2026-08-28(中国大陆)"),
+            ("语言", "英语")
+        ]
+    );
 }
 
 #[test]
@@ -217,6 +266,7 @@ fn 剧集详情_演职员与剧照失败不影响() {
     );
     assert_eq!(d.episode_count, Some(26));
     assert!(d.cast.is_empty() && d.backdrops.is_empty());
+    assert_eq!(d.sections[2].facts[1].label, "首播");
 }
 
 #[test]
@@ -291,7 +341,7 @@ fn 相关推荐() {
 
 #[test]
 fn 没有_related_导出的插件推荐为空() {
-    let src = custom("export const catalog = { lists() { return []; } };");
+    let src = custom("export const catalog = { home() { return []; } };");
     assert!(
         block_on(related(&ext(&src), services(&fixtures()), "x"))
             .unwrap()
@@ -335,29 +385,56 @@ fn 宽松整理插件返回的条目() {
 }
 
 #[test]
-fn 宽松整理插件返回的榜单() {
+fn 宽松整理插件返回的首页区块() {
     let src = custom(
-        r#"export const catalog = { lists() { return [
-            { id: 1, title: " 热门 ", layout: "hero", icon: " " },
-            { id: " ", title: "没有 id" },
-            { id: "x", title: "" },
-            { id: "y", title: "分类榜", layout: "tiles", icon: " tv " },
-            { id: "z", title: "排布不认识", layout: "carousel" },
+        r#"export const catalog = { home() { return [
+            { id: 1, title: " 热门 ", layout: "hero", list: "hot" },
+            { id: " ", title: "没有 id", list: "x" },
+            { id: "x", title: "", list: "x" },
+            { id: "y", title: "分类", layout: "tiles", items: [{ title: "剧", icon: " tv ", list: "tv" }] },
+            { id: "z", title: "排布不认识", layout: "carousel", list: "z" },
         ]; } };"#,
     );
-    let lists = block_on(lists(&ext(&src), services(&fixtures()))).unwrap();
-    let got: Vec<_> = lists
+    let sections = block_on(home(&ext(&src), services(&fixtures()))).unwrap();
+    let got: Vec<_> = sections
         .iter()
-        .map(|l| (l.id.as_str(), l.title.as_str(), l.layout, l.icon.as_deref()))
+        .map(|s| (s.id.as_str(), s.title.as_str(), s.layout))
         .collect();
     assert_eq!(
         got,
         [
-            ("1", "热门", ListLayout::Hero, None),
-            ("y", "分类榜", ListLayout::Tiles, Some("tv")),
-            ("z", "排布不认识", ListLayout::Posters, None),
+            ("1", "热门", SectionLayout::Hero),
+            ("y", "分类", SectionLayout::Tiles),
+            ("z", "排布不认识", SectionLayout::Posters),
         ]
     );
+    assert_eq!(sections[1].tiles[0].icon.as_deref(), Some("tv"));
+}
+
+#[test]
+fn 详情没写区块时用默认顺序_写了不是数组也一样() {
+    for sections in ["", "sections: 3,"] {
+        let src = custom(&format!(
+            r#"export const catalog = {{ detail(id) {{ return {{ id, kind: "movie", title: "片", {sections} }}; }} }};"#
+        ));
+        let d = block_on(detail(&ext(&src), services(&fixtures()), "1"))
+            .unwrap()
+            .unwrap();
+        let ids: Vec<_> = d.sections.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["overview", "people", "stills", "related"],
+            "{sections}"
+        );
+    }
+    // An empty array written: the body has no sections
+    let src = custom(
+        r#"export const catalog = { detail(id) { return { id, kind: "movie", title: "片", sections: [] }; } };"#,
+    );
+    let d = block_on(detail(&ext(&src), services(&fixtures()), "1"))
+        .unwrap()
+        .unwrap();
+    assert!(d.sections.is_empty());
 }
 
 #[test]
@@ -373,14 +450,12 @@ fn 返回格式不对时报错() {
         e,
         PluginError::Invalid("list 应返回 { items, hasMore }".to_owned())
     );
-    let e = block_on(lists(
-        &ext(&custom(
-            "export const catalog = { lists() { return {}; } };",
-        )),
+    let e = block_on(home(
+        &ext(&custom("export const catalog = { home() { return {}; } };")),
         services(&fixtures()),
     ))
     .unwrap_err();
-    assert!(e.to_string().contains("lists 应返回数组"));
+    assert!(e.to_string().contains("home 应返回数组"));
     let e = block_on(detail(
         &ext(&custom(
             "export const catalog = { detail() { return { id: 1 }; } };",
@@ -390,8 +465,8 @@ fn 返回格式不对时报错() {
     ))
     .unwrap_err();
     assert!(e.to_string().starts_with("插件返回的数据无效"), "{e}");
-    let e = block_on(lists(
-        &ext("export const catalog = { lists() {} };"),
+    let e = block_on(home(
+        &ext("export const catalog = { home() {} };"),
         services(&fixtures()),
     ))
     .unwrap_err();
@@ -400,17 +475,17 @@ fn 返回格式不对时报错() {
         id: "nope".to_owned(),
         ..PluginRef::default()
     };
-    let e = block_on(lists(&unknown, services(&fixtures()))).unwrap_err();
+    let e = block_on(home(&unknown, services(&fixtures()))).unwrap_err();
     assert_eq!(e, PluginError::UnknownBuiltin("nope".to_owned()));
 }
 
 #[test]
 fn 声明域名之外不能访问() {
     let src = custom(
-        r#"export const catalog = { async lists() { await http.get("https://m.douban.com/x"); return []; } };"#,
+        r#"export const catalog = { async home() { await http.get("https://m.douban.com/x"); return []; } };"#,
     );
     let f = fixtures();
-    let e = block_on(lists(&ext(&src), services(&f))).unwrap_err();
+    let e = block_on(home(&ext(&src), services(&f))).unwrap_err();
     assert!(e.to_string().contains("不在插件声明的域名内"));
     assert!(f.requests.borrow().is_empty());
 }
@@ -430,7 +505,7 @@ fn 只交出清单声明过的配置项() {
 // @option MODE a
 // @option MODE b
 // ==/NTVPlugin==
-        export const catalog = { lists() { return [{ id: \"a\", title: [config.TOKEN, config.EMPTY ?? \"-\", config.OTHER ?? \"-\", config.FLAG, config.MODE].join(\"|\") }]; } };";
+        export const catalog = { home() { return [{ id: \"a\", list: \"a\", title: [config.TOKEN, config.EMPTY ?? \"-\", config.OTHER ?? \"-\", config.FLAG, config.MODE].join(\"|\") }]; } };";
     let mut plugin = ext(src);
     plugin.config = BTreeMap::from(
         [
@@ -441,7 +516,7 @@ fn 只交出清单声明过的配置项() {
         ]
         .map(|(k, v)| (k.to_owned(), v.to_owned())),
     );
-    let lists = block_on(lists(&plugin, services(&fixtures()))).unwrap();
+    let sections = block_on(home(&plugin, services(&fixtures()))).unwrap();
     // An unfilled switch is false; choices follow the stored value
-    assert_eq!(lists[0].title, "k|-|-|false|b");
+    assert_eq!(sections[0].title, "k|-|-|false|b");
 }

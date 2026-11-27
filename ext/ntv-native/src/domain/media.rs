@@ -1,3 +1,5 @@
+//! Media library data (the `catalog` extension point): media entries, details, people and paging. //! It comes from media library plugins (Douban and so on) and has nothing to do with playback sources.
+//! How the home and detail pages are arranged is in [`super::section`].
 //!
 //! These types are both the data exported to TSX (`JsObject`, fields in camelCase) and the format of //! plugin return values
 //! (`Deserialize`, camelCase as well). What a plugin returns is normalized by [`Media::normalize`] and //! the like: trimming,
@@ -5,6 +7,8 @@
 
 use nsh_core::prelude::*;
 use serde::Deserialize;
+
+use super::section::Section;
 
 /// One media in the media library: a movie or a series.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
@@ -86,6 +90,17 @@ pub struct Person {
     pub avatar: Option<String>,
 }
 
+impl Person {
+    /// Normalizes a person a plugin returned; `None` without a name.
+    pub fn normalize(self) -> Option<Self> {
+        Some(Self {
+            name: clean(Some(self.name))?,
+            role: clean(self.role),
+            avatar: clean(self.avatar),
+        })
+    }
+}
+
 /// A media detail.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +129,10 @@ pub struct MediaDetail {
     /// More landscape stills.
     #[serde(default)]
     pub backdrops: Vec<String>,
+    /// The sections of the detail body (below the playback area), normalized; the default order of the     /// built-in sections when the plugin writes no `sections`.
+    /// The `sections` a plugin returns are read and normalized by the use case layer on their own     /// ([`super::normalize_sections`]) and are not deserialized here.
+    #[serde(skip)]
+    pub sections: Vec<Section>,
 }
 
 impl MediaDetail {
@@ -132,48 +151,12 @@ impl MediaDetail {
         self.episode_count = self.episode_count.filter(|n| *n > 0);
         let people = |v: Vec<Person>| {
             v.into_iter()
-                .filter_map(|p| {
-                    let name = clean(Some(p.name))?;
-                    Some(Person {
-                        name,
-                        role: clean(p.role),
-                        avatar: clean(p.avatar),
-                    })
-                })
+                .filter_map(Person::normalize)
                 .collect::<Vec<_>>()
         };
         self.directors = people(self.directors);
         self.cast = people(self.cast);
         Some(self)
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
-pub enum ListLayout {
-    Hero,
-    Tiles,
-    #[default]
-    Posters,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MediaList {
-    #[serde(deserialize_with = "lenient::string")]
-    pub id: String,
-    pub title: String,
-    #[serde(default, deserialize_with = "lenient::layout")]
-    pub layout: ListLayout,
-    #[serde(default)]
-    pub icon: Option<String>,
-}
-
-impl MediaList {
-    pub fn normalize(mut self) -> Option<Self> {
-        self.id = self.id.trim().to_owned();
-        self.title = self.title.trim().to_owned();
-        self.icon = clean(self.icon.take());
-        (!self.id.is_empty() && !self.title.is_empty()).then_some(self)
     }
 }
 
@@ -187,7 +170,7 @@ pub struct MediaPage {
 }
 
 /// Trims; an empty string counts as absent.
-fn clean(value: Option<String>) -> Option<String> {
+pub(super) fn clean(value: Option<String>) -> Option<String> {
     value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
@@ -195,16 +178,6 @@ fn clean(value: Option<String>) -> Option<String> {
 pub(crate) mod lenient {
     use serde::{Deserialize, Deserializer, de::Error};
     use serde_json::Value;
-
-    use super::ListLayout;
-
-    pub fn layout<'de, D: Deserializer<'de>>(d: D) -> Result<ListLayout, D::Error> {
-        Ok(match Value::deserialize(d)? {
-            Value::String(s) if s.trim() == "hero" => ListLayout::Hero,
-            Value::String(s) if s.trim() == "tiles" => ListLayout::Tiles,
-            _ => ListLayout::Posters,
-        })
-    }
 
     pub fn string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
         match Value::deserialize(d)? {

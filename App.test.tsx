@@ -315,6 +315,7 @@ test("插件：存储里损坏的配置项视为没填，首页仍用豆瓣", as
   await app.waitFor("需要配置");
 });
 
+/** The URL and source of a subscribed plugin: a hero section on the home page and a category tile (with an unrecognized icon) pointing at another ranking, one film each; `hosts` are the reachable hosts it declares. */
 const PLUGIN_URL = "https://ext.example/demo.js";
 function demoPlugin(version: number, hosts = "api.demo.example", id = "demo") {
   return [
@@ -328,7 +329,7 @@ function demoPlugin(version: number, hosts = "api.demo.example", id = "demo") {
     `// @hosts ${hosts}`,
     "// ==/NTVPlugin==",
     "export const catalog = {",
-    '  lists() { return [{ id: "hot", title: "示例热门", layout: "hero" }, { id: "cat", title: "示例分类", layout: "tiles", icon: "不认识" }]; },',
+    '  home() { return [{ id: "hot", title: "示例热门", layout: "hero", list: "hot" }, { id: "cats", title: "分类", layout: "tiles", items: [{ title: "示例分类", icon: "不认识", list: "cat" }] }]; },',
     '  list(id, page) { return { items: [{ id: id + "1", kind: "movie", title: "示例的片" + id }], hasMore: false }; },',
     "  detail(id) { return null; },",
     "  search(keyword, page) { return { items: [], hasMore: false }; },",
@@ -431,6 +432,48 @@ test("插件订阅：新增域名的新版本要确认后才更新", async () =>
   await app.waitFor("已更新到版本 3");
   await app.waitFor("版本 3 · 订阅");
   expect(app.dialogs()[0].message).toContain("新版本需要访问新的域名：cdn.other.example");
+});
+
+/** An example plugin whose detail carries sections: the information, the synopsis (built in), an on-demand same-series section, a failing section and a passage of text. */
+function sectionsPlugin() {
+  return demoPlugin(1)
+    .replace(
+      '  list(id, page) { return { items: [{ id: id + "1", kind: "movie", title: "示例的片" + id }], hasMore: false }; },',
+      '  list(id, page) { if (id === "boom") throw new Error("坏了"); return { items: [{ id: id + "1", kind: "movie", title: "示例的片" + id }], hasMore: false }; },',
+    )
+    .replace(
+      "  detail(id) { return null; },",
+      [
+        '  detail(id) { return { id, kind: "movie", title: "示例的片" + id, overview: "示例简介", sections: [',
+        '    { id: "facts", title: "资料", layout: "facts", items: [{ label: "年份", value: 1994 }] },',
+        '    { id: "overview" },',
+        '    { id: "series", title: "同系列", layout: "posters", list: "cat" },',
+        '    { id: "broken", title: "坏的区块", layout: "posters", list: "boom" },',
+        '    { id: "notes", title: "幕后", layout: "text", text: "幕后的一段话" },',
+        "  ] }; },",
+      ].join("\n"),
+    );
+}
+
+test("详情页区块：插件给出资料与文字、按需加载的海报行可进榜单页，加载失败的区块不显示", async () => {
+  const app = await open("./App.tsx", {
+    storage: subscribed(sectionsPlugin(), { "ntv.catalog.v1": JSON.stringify({ primary: "demo" }) }),
+    network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: sectionsPlugin() } },
+  });
+  await app.press("label:示例的片hot");
+  await app.waitFor("资料");
+  await app.waitFor("1994");
+  await app.waitFor("示例简介");
+  await app.waitFor("幕后的一段话");
+  await app.waitFor("label:示例的片cat");
+  expect(app.count("坏的区块")).toBe(0);
+  // The built-in sections not given (credits, stills, related) do not show
+  expect(app.count("相关推荐")).toBe(0);
+  // Opening the ranking page: the title is the section's name and the detail page's body is gone
+  await app.press("查看全部");
+  await app.waitUntil(() => app.count("幕后的一段话") === 0);
+  await app.waitFor("同系列");
+  await app.waitFor("label:示例的片cat");
 });
 
 test("插件订阅：删除正在使用的插件，首页退回豆瓣", async () => {

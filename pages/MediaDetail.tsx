@@ -1,6 +1,10 @@
-import { resource, Scroll, signal, Text, View } from "nsh";
-import type { MediaDetail as Detail, Person } from "ntv-native";
+// and the plugin's own through components/sections, with an on-demand section failing or coming up empty left out.
+import { resource, Scroll, Text, View } from "nsh";
+import type { MediaDetail as Detail, Section } from "ntv-native";
 import { PlaybackSection } from "../components/PlaybackSection";
+import { SectionBlock } from "../components/sections/SectionBlock";
+import { ImageRow, PeopleRow } from "../components/sections/rows";
+import { TextBlock } from "../components/sections/text";
 import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
@@ -9,9 +13,10 @@ import { MediaRow } from "../components/MediaRow";
 import { fetchDetail, fetchRelated } from "../store/catalog";
 import { imageReferer, type Plugin, pluginById } from "../store/plugins";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
-import { ActionButton, Artwork, Badge, Button, Empty, Page, SectionHeader, Skeleton } from "../ui";
+import { ActionButton, Artwork, Badge, Button, Empty, Page, Skeleton } from "../ui";
 
-const OVERVIEW_FOLD_LENGTH = 90;
+/** The most stills shown. */
+const MAX_STILLS = 12;
 
 export function MediaDetail(props: MediaRef) {
   const plugin = pluginById(props.catalog);
@@ -95,13 +100,12 @@ export function MediaDetail(props: MediaRef) {
                 </View>
               </If>
             }>
-              {(d) => <DetailBody detail={d()} referer={referer} />}
+              {(d) => <DetailBody plugin={plugin!} id={props.id} detail={d()} referer={referer} />}
             </If>
             <If when={detail() === null}>
               <Empty icon="film" title="没有找到这部影视的资料" />
             </If>
           </If>
-          <If when={plugin}>{(p) => <RelatedRow plugin={p()} id={props.id} />}</If>
           <View class="h-6" />
         </View>
       </Scroll>
@@ -110,13 +114,11 @@ export function MediaDetail(props: MediaRef) {
 }
 
 /** The related items: the row stays hidden when the plugin offers none, fails or comes up empty. */
-function RelatedRow(props: { plugin: Plugin; id: string }) {
+function RelatedRow(props: { plugin: Plugin; id: string; title: string }) {
   const items = resource(() => props.id, (id) => fetchRelated(props.plugin, id));
   return (
     <If when={!items.error() && (items()?.length ?? 1) > 0}>
-      <View class="-mx-4">
-        <MediaRow title="相关推荐" plugin={props.plugin} items={items()} />
-      </View>
+      <MediaRow title={props.title} plugin={props.plugin} items={items()} />
     </If>
   );
 }
@@ -127,56 +129,39 @@ function metaLine(d: Detail): string {
   return [d.media.year, d.countries.slice(0, 2).join(" "), length].filter(Boolean).join(" · ");
 }
 
-function DetailBody(props: { detail: Detail; referer: string | null }) {
-  const expanded = signal(false);
-  const overview = () => props.detail.media.overview ?? "";
-  const people = () => [...props.detail.directors.map((p) => ({ ...p, role: p.role ?? "导演" })), ...props.detail.cast];
+function DetailBody(props: { plugin: Plugin; id: string; detail: Detail; referer: string | null }) {
   return (
-    <>
-      <If when={overview()}>
-        <View class="gap-1">
-          <Text class="text-[15px] leading-[22px] text-foreground" style={{ numberOfLines: expanded() ? 0 : 4 }} onPress={() => expanded.update((e) => !e)}>
-            {overview()}
-          </Text>
-          <If when={overview().length > OVERVIEW_FOLD_LENGTH}>
-            <Text class="text-[15px] font-semibold text-muted-foreground" onPress={() => expanded.update((e) => !e)}>
-              {expanded() ? "收起" : "更多"}
-            </Text>
-          </If>
-        </View>
-      </If>
-
-      <If when={people().length > 0}>
-        <View class="-mx-4 gap-3">
-          <SectionHeader title="演职员" />
-          <Scroll horizontal scrollbar={false} contentClass="flex-row gap-4 px-4">
-            <Each of={people()} key={(p, i) => `${p.name}-${i}`}>
-              {(person) => <PersonTile person={person()} referer={props.referer} />}
-            </Each>
-          </Scroll>
-        </View>
-      </If>
-
-      <If when={props.detail.backdrops.length > 0}>
-        <View class="-mx-4 gap-3">
-          <SectionHeader title="剧照" />
-          <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
-            <Each of={props.detail.backdrops.slice(0, 12)}>
-              {(src) => <Artwork src={src()} referer={props.referer} ratio={16 / 9} class="w-60 rounded-[10px]" />}
-            </Each>
-          </Scroll>
-        </View>
-      </If>
-    </>
+    <View class="-mx-4 gap-7">
+      <Each of={props.detail.sections} key={(s) => s.id}>
+        {(section) => <DetailSection {...props} section={section()} />}
+      </Each>
+    </View>
   );
 }
 
-function PersonTile(props: { person: Person; referer: string | null }) {
-  return (
-    <View class="w-20 items-center gap-1.5">
-      <Artwork src={props.person.avatar} referer={props.referer} ratio={1} class="w-20 rounded-full" />
-      <Text class="text-[13px] text-foreground text-center line-clamp-1">{props.person.name}</Text>
-      <Text class="text-[11px] text-muted-foreground text-center line-clamp-1">{props.person.role ?? " "}</Text>
-    </View>
-  );
+/** One section: a built-in one uses the detail's own data (hidden without any) and a plugin's goes to SectionBlock, with a default title when none is given. */
+function DetailSection(props: { plugin: Plugin; id: string; detail: Detail; referer: string | null; section: Section }) {
+  const d = props.detail;
+  const title = (fallback: string) => props.section.title || fallback;
+  const people = () => [...d.directors.map((p) => ({ ...p, role: p.role ?? "导演" })), ...d.cast];
+  switch (props.section.builtin) {
+    case "overview":
+      return <If when={d.media.overview}>{(text) => <TextBlock title={props.section.title || undefined} text={text()} />}</If>;
+    case "people":
+      return (
+        <If when={people().length > 0}>
+          <PeopleRow title={title("演职员")} people={people()} referer={props.referer} />
+        </If>
+      );
+    case "stills":
+      return (
+        <If when={d.backdrops.length > 0}>
+          <ImageRow title={title("剧照")} images={d.backdrops.slice(0, MAX_STILLS)} referer={props.referer} />
+        </If>
+      );
+    case "related":
+      return <RelatedRow plugin={props.plugin} id={props.id} title={title("相关推荐")} />;
+    default:
+      return <SectionBlock plugin={props.plugin} section={props.section} quiet />;
+  }
 }

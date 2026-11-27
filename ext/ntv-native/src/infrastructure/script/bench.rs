@@ -61,14 +61,14 @@ fn bench() {
     time("空调用（环境 + 最小模块）", || {
         run(PROBE, "nothing", &[])
     });
-    time("lists()（解析豆瓣插件）", || {
-        run(douban, "lists", &[])
+    time("catalog.home()（解析豆瓣插件）", || {
+        run(douban, "catalog.home", &[])
     });
     time("只解析 83 KB JSON", || run(PROBE, "parseOnly", &[]));
-    time("list()（解析 20 部）", || {
+    time("catalog.list()（解析 20 部）", || {
         run(
             douban,
-            "list",
+            "catalog.list",
             &[serde_json::json!("movie_top250"), serde_json::json!(1)],
         )
     });

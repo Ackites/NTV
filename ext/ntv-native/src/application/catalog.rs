@@ -1,3 +1,4 @@
+//! The media library use cases (the `catalog` extension point): fetching the home sections, paged lists, details (including the detail page's sections), search and related recommendations (optional) through a media library plugin.
 //!
 //! Plugin return values are normalized into domain types with single invalid entries dropped; a wrong overall shape is an error.
 
@@ -6,17 +7,17 @@ use serde_json::{Value, json};
 
 use super::runtime::{self, PluginError, PluginRef};
 use crate::{
-    domain::{Capability, Media, MediaDetail, MediaList, MediaPage},
+    domain::{
+        Capability, Media, MediaDetail, MediaPage, Page, Section, default_detail_sections,
+        normalize_sections,
+    },
     infrastructure::script::{ScriptError, Services},
 };
 
-pub async fn lists(plugin: &PluginRef, services: Services) -> Result<Vec<MediaList>, PluginError> {
-    let value = call(plugin, services, "lists", &[]).await?;
-    let lists = array(value, "lists")?
-        .into_iter()
-        .filter_map(|v| serde_json::from_value::<MediaList>(v).ok()?.normalize())
-        .collect();
-    Ok(lists)
+/// The home sections (`catalog.home()`) in the order the plugin gave; invalid ones are dropped.
+pub async fn home(plugin: &PluginRef, services: Services) -> Result<Vec<Section>, PluginError> {
+    let value = call(plugin, services, "home", &[]).await?;
+    Ok(normalize_sections(array(value, "home")?, Page::Home))
 }
 
 /// Page `page` (starting at 1) of the list `list_id`.
@@ -60,12 +61,18 @@ pub async fn detail(
 ) -> Result<Option<MediaDetail>, PluginError> {
     match call(plugin, services, "detail", &[json!(id)]).await? {
         Value::Null => Ok(None),
-        value => {
+        mut value => {
+            // The detail page's sections are normalized separately: the default order of the built-in ones is used when absent (or not an array)
+            let sections = match value.as_object_mut().and_then(|o| o.remove("sections")) {
+                Some(Value::Array(items)) => normalize_sections(items, Page::Detail),
+                _ => default_detail_sections(),
+            };
             let detail: MediaDetail = parse(value, "detail")?;
-            detail
+            let mut detail = detail
                 .normalize()
-                .map(Some)
-                .ok_or_else(|| PluginError::Invalid("detail 缺少 id、title 或 kind".to_owned()))
+                .ok_or_else(|| PluginError::Invalid("detail 缺少 id、title 或 kind".to_owned()))?;
+            detail.sections = sections;
+            Ok(Some(detail))
         }
     }
 }

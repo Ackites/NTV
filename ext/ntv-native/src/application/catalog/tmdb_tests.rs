@@ -2,10 +2,10 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use super::{detail, list, lists, related, search};
+use super::{detail, home, list, related, search};
 use crate::{
     application::{builtins, runtime::PluginRef},
-    domain::{FieldKind, ListLayout, PluginManifest},
+    domain::{FieldKind, PluginManifest, SectionLayout},
     infrastructure::{
         http::{Reply, Request},
         script::{FetchFuture, Fetcher, Services, block_on},
@@ -48,6 +48,8 @@ impl Fetcher for Fixtures {
         };
         let result = match (self.status, file) {
             (Some(status), _) => Err(format!("服务器返回 HTTP {status}")),
+            // A collection: a minimal sample built after the TMDB /collection API's format (not a recorded real response)
+            (None, None) if path == "/collection/10" => Ok(Reply::text(COLLECTION.to_owned())),
             (None, Some(name)) => {
                 let path = format!(
                     "{}/tests/fixtures/tmdb/{name}.json",
@@ -60,6 +62,12 @@ impl Fetcher for Fixtures {
         Box::pin(async move { result })
     }
 }
+
+const COLLECTION: &str = r#"{"id":10,"name":"示例系列","parts":[
+    {"id":2,"title":"续集","release_date":"2003-05-01","poster_path":"/b.jpg","vote_average":7.5,"vote_count":50},
+    {"id":1,"title":"第一部","release_date":"1999-03-31","poster_path":"/a.jpg","vote_average":8.7,"vote_count":100},
+    {"id":3,"title":"未定档","release_date":"","poster_path":null,"vote_average":0,"vote_count":0}
+]}"#;
 
 fn source() -> &'static str {
     builtins::script("tmdb")
@@ -97,17 +105,28 @@ fn 清单声明令牌配置项() {
 }
 
 #[test]
-fn 榜单排布与图标() {
+fn 首页区块() {
     let ext = tmdb();
-    let lists = block_on(lists(&ext, services(&fixtures()))).unwrap();
-    assert_eq!(lists[0].id, "trending_day");
-    assert_eq!(lists[0].layout, ListLayout::Hero);
-    let tiles: Vec<_> = lists
-        .iter()
-        .filter(|l| l.layout == ListLayout::Tiles)
-        .collect();
-    assert_eq!(tiles.len(), 6);
-    assert!(tiles.iter().all(|l| l.icon.is_some()));
+    let sections = block_on(home(&ext, services(&fixtures()))).unwrap();
+    assert_eq!(
+        (sections[0].id.as_str(), sections[0].layout),
+        ("trending_day", SectionLayout::Hero)
+    );
+    let tiles = &sections[1];
+    assert_eq!(tiles.layout, SectionLayout::Tiles);
+    assert_eq!(tiles.tiles.len(), 6);
+    assert!(
+        tiles
+            .tiles
+            .iter()
+            .all(|t| t.icon.is_some() && t.list.starts_with("genre_"))
+    );
+    // The home page goes online for nothing: entries come from `list`, which the host calls on demand
+    assert!(
+        sections[2..]
+            .iter()
+            .all(|s| s.layout == SectionLayout::Posters && s.list.is_some())
+    );
 }
 
 #[test]
@@ -168,6 +187,25 @@ fn 电影详情() {
     );
     assert!(!d.backdrops.is_empty() && d.backdrops.len() <= 12);
     assert_eq!(d.media.backdrop.as_deref(), Some(d.backdrops[0].as_str()));
+    // Not part of a collection: no "series works"; the facts are written in Chinese
+    let ids: Vec<_> = d.sections.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["overview", "people", "facts", "stills", "related"]);
+    let facts: Vec<_> = d.sections[2]
+        .facts
+        .iter()
+        .map(|f| (f.label.as_str(), f.value.as_str()))
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("上映日期", "1994-09-23"),
+            ("状态", "已上映"),
+            ("原始语言", "英语"),
+            ("出品公司", "Castle Rock Entertainment"),
+            ("预算", "2500 万美元"),
+            ("票房", "2834 万美元"),
+        ]
+    );
 }
 
 #[test]
@@ -186,6 +224,21 @@ fn 剧集详情() {
             .all(|p| p.role.as_deref() == Some("主创"))
     );
     assert!(d.media.logo.is_some());
+    let facts: Vec<_> = d.sections[2]
+        .facts
+        .iter()
+        .map(|f| (f.label.as_str(), f.value.as_str()))
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("首播", "2011-04-17"),
+            ("状态", "已完结"),
+            ("原始语言", "英语"),
+            ("季数", "8 季"),
+            ("电视网", "HBO")
+        ]
+    );
 }
 
 #[test]
@@ -265,4 +318,33 @@ fn 相关推荐_去掉自己_没有推荐时退回相似() {
     assert!(tv.iter().all(|m| m.kind == "tv"));
     let requests = f.requests.borrow();
     assert!(requests.iter().any(|r| r.contains("/tv/1399/similar")));
+}
+
+#[test]
+fn 系列作品按上映时间排() {
+    let ext = tmdb();
+    let page = block_on(list(&ext, services(&fixtures()), "collection/10", 1)).unwrap();
+    let titles: Vec<_> = page
+        .items
+        .iter()
+        .map(|m| (m.id.as_str(), m.title.as_str()))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            ("movie/1", "第一部"),
+            ("movie/2", "续集"),
+            ("movie/3", "未定档")
+        ]
+    );
+    assert!(!page.has_more);
+    // All at once: the second page is empty and nothing more is requested
+    let f = fixtures();
+    assert!(
+        block_on(list(&ext, services(&f), "collection/10", 2))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(f.requests.borrow().is_empty());
 }
