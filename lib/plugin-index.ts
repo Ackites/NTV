@@ -1,13 +1,22 @@
+// A plugin repository (index): one JSON file listing several plugins' URLs, capabilities and descriptions, so the user adds it once and can browse by capability and install from it.
+// Underneath it still subscribes by URL one by one and the update and permission rules are unchanged: the capabilities an index states only group the display while the manifest decides on install.
+// It holds no state (the added repositories are in store/indexes).
 //
 // {
-//   "ntvPluginIndex": 1,
+//   "ntvPluginIndex": 2,
 //   "name": "示例插件库",
 //   "description": "optional",
-//   "plugins": [{ "url": "douban-plus.js", "name": "豆瓣增强", "description": "可选" }]
+//   "plugins": [{ "url": "douban-plus.js", "name": "豆瓣增强", "provides": ["catalog"], "description": "optional" }]
 // }
 //
+// A plugin URL may be relative (to the repository file) and an invalid entry (without a URL, a name or a capability) is skipped on its own.
+import type { Capability } from "ntv-native";
 
-export const INDEX_FORMAT = 1;
+/** The index format's version, which has to match (a newer app cannot read it and an older one lacks the capability grouping). */
+export const INDEX_FORMAT = 2;
+
+/** The recognized capabilities (the same as a plugin manifest's @provides). */
+const CAPABILITIES: readonly Capability[] = ["catalog", "source", "resolver", "theme"];
 
 /** At most this many entries are read. */
 const MAX_ENTRIES = 200;
@@ -16,6 +25,8 @@ export interface IndexEntry {
   /** The plugin URL (absolute). */
   url: string;
   name: string;
+  /** The capabilities provided (as the index states them, in the manifest's order, at least one). */
+  provides: Capability[];
   description: string | null;
 }
 
@@ -45,6 +56,9 @@ export function parseIndex(source: string, baseUrl: string): PluginIndex | null 
   if (typeof r.ntvPluginIndex !== "number" || r.ntvPluginIndex > INDEX_FORMAT) {
     throw new Error("这个插件仓库的格式比应用新，请更新应用");
   }
+  if (r.ntvPluginIndex < INDEX_FORMAT) {
+    throw new Error("这个插件仓库的格式太旧（没有写插件提供的功能），请联系仓库作者更新");
+  }
   const name = text(r.name);
   if (!name) throw new Error("插件仓库缺少 name");
   if (!Array.isArray(r.plugins)) throw new Error("插件仓库缺少 plugins 列表");
@@ -54,11 +68,19 @@ export function parseIndex(source: string, baseUrl: string): PluginIndex | null 
     const e = (typeof item === "object" && item !== null ? item : {}) as Record<string, unknown>;
     const url = absolute(text(e.url), baseUrl);
     const entryName = text(e.name);
-    if (!url || !entryName || seen.has(url)) continue;
+    const provides = capabilities(e.provides);
+    if (!url || !entryName || provides.length === 0 || seen.has(url)) continue;
     seen.add(url);
-    entries.push({ url, name: entryName, description: text(e.description) });
+    entries.push({ url, name: entryName, provides, description: text(e.description) });
   }
   return { name, description: text(r.description), entries };
+}
+
+/** The capability list: recognized ones only, deduplicated and in written order, empty when it is not an array. */
+function capabilities(value: unknown): Capability[] {
+  if (!Array.isArray(value)) return [];
+  const known = value.filter((v): v is Capability => typeof v === "string" && (CAPABILITIES as string[]).includes(v));
+  return [...new Set(known)];
 }
 
 /** A URL relative to the repository file becomes absolute, null when it is not http(s). */

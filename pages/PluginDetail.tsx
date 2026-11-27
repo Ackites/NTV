@@ -1,6 +1,7 @@
 // A plugin page: the description and the reachable hosts, the plugin level settings to fill in (a TMDB token, say, kept on this device only) and save (testing the connection along the way when the plugin has a validate);
 import { Plugins as PluginApi } from "ntv-native";
 import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { CAPABILITY_LOOKS } from "../components/capabilities";
 import { ConfigForm } from "../components/ConfigForm";
 import { errorMessage } from "../lib/error";
 import { addedHosts, CAPABILITY_LABELS, describeAccess, describeHosts, type Downloaded } from "../lib/plugin-source";
@@ -147,25 +148,21 @@ function FeatureSection(props: { plugin: Plugin }) {
     props.plugin.manifest.provides.map((capability) => {
       switch (capability) {
         case "catalog":
-          return { capability, icon: "film", color: "blue", state: isPrimary(props.plugin) ? "首页来源" : "未选用", route: "catalogs" } as const;
+          return { capability, state: isPrimary(props.plugin) ? "首页来源" : "未选用", route: "catalogs" } as const;
         case "source":
           return {
             capability,
-            icon: "server",
-            color: "green",
             state: instances() === 0 ? "未添加播放源" : `${enabledInstances()} / ${instances()} 个播放源启用`,
             route: "sources",
           } as const;
         case "resolver":
           return {
             capability,
-            icon: "bolt",
-            color: "orange",
             state: `${isResolverEnabled(props.plugin) ? "已启用" : "已停用"} · ${describeHosts(props.plugin.manifest.matches)}`,
             route: "resolvers",
           } as const;
         case "theme":
-          return { capability, icon: "sparkles", color: "purple", state: isActiveTheme(props.plugin) ? "使用中" : "未选用", route: "themes" } as const;
+          return { capability, state: isActiveTheme(props.plugin) ? "使用中" : "未选用", route: "themes" } as const;
       }
     });
   return (
@@ -179,7 +176,7 @@ function FeatureSection(props: { plugin: Plugin }) {
             <ListItem
               title={CAPABILITY_LABELS[row().capability]}
               subtitle={row().state}
-              leading={<IconTile icon={row().icon} color={row().color} />}
+              leading={<IconTile icon={CAPABILITY_LOOKS[row().capability].icon} color={CAPABILITY_LOOKS[row().capability].color} />}
               onPress={() => nav.push({ name: row().route })}
             />
           </View>

@@ -1,4 +1,8 @@
+// A plugin repository: opening it downloads the index again and lists its plugins (name, capabilities, description) with a capability filter at the top;
+// a subscribed one reads "已安装" while the others can be added one by one (with the same confirmation as the "添加插件" page, the manifest being the last word). The repository itself can be deleted (without affecting installed plugins).
+import type { Capability } from "ntv-native";
 import { cleanup, resource, Scroll, signal, Text, View } from "nsh";
+import { CapabilityFilter, CapabilityTile, capabilityNames } from "../components/capabilities";
 import { errorMessage } from "../lib/error";
 import { type IndexEntry, parseIndex } from "../lib/plugin-index";
 import { installPlugin } from "../lib/plugin-install";
@@ -19,6 +23,12 @@ export function PluginIndexPage(props: { url: string }) {
     },
   );
   const title = () => index()?.name ?? indexByUrl(props.url)?.name ?? "插件仓库";
+  /** The capability filtered by; null for all. */
+  const filter = signal<Capability | null>(null);
+  const shown = (entries: readonly IndexEntry[]) => {
+    const f = filter();
+    return f ? entries.filter((e) => e.provides.includes(f)) : [...entries];
+  };
   const remove = async () => {
     const ok = await confirm({
       title: `删除仓库「${title()}」？`,
@@ -50,8 +60,9 @@ export function PluginIndexPage(props: { url: string }) {
                     {(d) => <Text class="px-1 text-[15px] leading-[22px] text-foreground">{d()}</Text>}
                   </If>
                   <If when={i().entries.length > 0} else={<Empty icon="grid" title="仓库里还没有插件" />}>
-                    <ListSection title={`插件（${i().entries.length}）`}>
-                      <Each of={i().entries} key={(e) => e.url}>
+                    <CapabilityFilter present={i().entries.flatMap((e) => e.provides)} value={filter()} onChange={(c) => filter.set(c)} />
+                    <ListSection title={`${shown(i().entries).length} 个`}>
+                      <Each of={shown(i().entries)} key={(e) => e.url}>
                         {(entry, n) => (
                           <View>
                             <If when={n() > 0}>
@@ -106,7 +117,8 @@ function EntryRow(props: { entry: IndexEntry }) {
     <View>
       <ListItem
         title={props.entry.name}
-        subtitle={error() ?? props.entry.description ?? undefined}
+        subtitle={error() ?? [capabilityNames(props.entry.provides), props.entry.description].filter(Boolean).join(" · ")}
+        leading={<CapabilityTile provides={props.entry.provides} active={installed()} />}
         trailing={
           <If
             when={installed()}

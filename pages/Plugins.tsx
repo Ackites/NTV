@@ -2,7 +2,7 @@
 // The icon tile takes the icon of a single capability and the generic one for several, colored while in use and grey otherwise.
 import type { Capability } from "ntv-native";
 import { Scroll, signal, View } from "nsh";
-import { CAPABILITY_LABELS } from "../lib/plugin-source";
+import { CapabilityFilter, CapabilityTile, capabilityNames } from "../components/capabilities";
 import { nav } from "../nav";
 import { isPrimary } from "../store/catalog";
 import { allIndexes } from "../store/indexes";
@@ -12,19 +12,11 @@ import { isResolverEnabled } from "../store/resolvers";
 import { isConfigured } from "../store/settings";
 import { subscriptionByUrl } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
-import { Badge, Button, Chip, type IconName, IconTile, ListItem, ListSection, Page, Separator, type TileColor } from "../ui";
-
-const CAPABILITIES: readonly { capability: Capability; icon: IconName; color: TileColor }[] = [
-  { capability: "catalog", icon: "film", color: "blue" },
-  { capability: "source", icon: "server", color: "green" },
-  { capability: "resolver", icon: "bolt", color: "orange" },
-  { capability: "theme", icon: "sparkles", color: "purple" },
-];
+import { Badge, Button, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
 
 export function Plugins() {
   /** The capability filtered by; null for all. */
   const filter = signal<Capability | null>(null);
-  const available = () => CAPABILITIES.filter((c) => allPlugins().some((p) => provides(p, c.capability)));
   const shown = () => {
     const f = filter();
     return f ? allPlugins().filter((p) => provides(p, f)) : allPlugins();
@@ -33,18 +25,11 @@ export function Plugins() {
     <Page title="插件" onBack={() => nav.pop()}>
       <Scroll class="flex-1" scrollbar={false}>
         <View class="gap-6 p-4 pb-[env(safe-area-inset-bottom)]">
-          <Scroll horizontal scrollbar={false} class="-mx-4" contentClass="flex-row gap-2 px-4">
-            <Chip label="全部" selected={filter() === null} onPress={() => filter.set(null)} />
-            <Each of={available()} key={(c) => c.capability}>
-              {(c) => (
-                <Chip
-                  label={CAPABILITY_LABELS[c().capability]}
-                  selected={filter() === c().capability}
-                  onPress={() => filter.set(c().capability)}
-                />
-              )}
-            </Each>
-          </Scroll>
+          <CapabilityFilter
+            present={allPlugins().flatMap((p) => p.manifest.provides)}
+            value={filter()}
+            onChange={(c) => filter.set(c)}
+          />
           <ListSection title={`${shown().length} 个`}>
             <Each of={shown()} key={(p) => p.manifest.id}>
               {(plugin, index) => (
@@ -55,7 +40,7 @@ export function Plugins() {
                   <ListItem
                     title={plugin().manifest.name}
                     subtitle={describe(plugin())}
-                    leading={<PluginTile plugin={plugin()} />}
+                    leading={<CapabilityTile provides={plugin().manifest.provides} active={inUse(plugin())} />}
                     trailing={<PluginBadge plugin={plugin()} />}
                     onPress={() => nav.push({ name: "plugin", id: plugin().manifest.id })}
                   />
@@ -96,17 +81,9 @@ export function Plugins() {
   );
 }
 
-function PluginTile(props: { plugin: Plugin }) {
-  const look = () => {
-    const own = CAPABILITIES.filter((c) => provides(props.plugin, c.capability));
-    return own.length === 1 ? own[0] : { icon: "grid" as IconName, color: "indigo" as TileColor };
-  };
-  return <IconTile icon={look().icon} color={inUse(props.plugin) ? look().color : "gray"} />;
-}
-
 /** The subtitle: the capabilities · the origin ("内置" or a subscribed version) · the number of playback sources. */
 function describe(plugin: Plugin): string {
-  const parts = [plugin.manifest.provides.map((c) => CAPABILITY_LABELS[c]).join("、")];
+  const parts = [capabilityNames(plugin.manifest.provides)];
   parts.push(plugin.url ? `订阅 · 版本 ${plugin.manifest.version}` : "内置");
   if (provides(plugin, "source")) {
     const count = activeInstances().filter((i) => i.plugin.manifest.id === plugin.manifest.id).length;

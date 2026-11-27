@@ -50,28 +50,29 @@
 
 ## 插件仓库（索引）
 
-一个 JSON 文件列出你的若干插件，用户添加一次就能浏览、挑着装：
+一个 JSON 文件列出你的若干插件，用户添加一次就能按功能浏览、挑着装：
 
 ```json
 {
-  "ntvPluginIndex": 1,
+  "ntvPluginIndex": 2,
   "name": "示例插件库",
   "description": "可选：仓库的说明",
   "plugins": [
-    { "url": "webdav.js", "name": "WebDAV", "description": "WebDAV 目录当播放源" },
-    { "url": "https://cdn.example.com/ntv/theme-orange.js", "name": "橙色主题" }
+    { "url": "webdav.js", "name": "WebDAV", "provides": ["source"], "description": "WebDAV 目录当播放源" },
+    { "url": "https://cdn.example.com/ntv/theme-orange.js", "name": "橙色主题", "provides": ["theme"] },
+    { "url": "site.js", "name": "某站", "provides": ["catalog", "source"] }
   ]
 }
 ```
 
 | 字段 | 说明 |
 |---|---|
-| `ntvPluginIndex` | 必填，索引格式版本，目前为 `1`；比应用认识的新时提示更新应用 |
+| `ntvPluginIndex` | 必填，索引格式版本，目前为 `2`，必须与应用的相同：更新的提示更新应用，更旧的（`1`，没有写功能）提示联系仓库作者更新 |
 | `name` | 必填，仓库名 |
 | `description` | 可选 |
-| `plugins` | 必填，数组；每项 `url`（必填，可以是相对仓库文件的地址）、`name`（必填）、`description`（可选）。无效与重复的条目单独跳过，最多读 200 条 |
+| `plugins` | 必填，数组；每项 `url`（必填，可以是相对仓库文件的地址）、`name`（必填）、`provides`（必填，插件提供的功能，写法同清单的 `@provides`：`catalog`、`source`、`resolver`、`theme`，至少一个认识的）、`description`（可选）。无效与重复的条目单独跳过，最多读 200 条 |
 
-用户在“添加插件”里填仓库地址，应用识别出是仓库（JSON 且有 `ntvPluginIndex`）后记下它并打开：列出里面的插件，已订阅的标“已安装”，其余点“添加”（同样的确认流程）。「我的 → 插件」下方列出已添加的仓库，每次打开都重新下载索引，所以仓库里新增的插件用户马上能看到。删除仓库不影响已经装上的插件。
+用户在“添加插件”里填仓库地址，应用识别出是仓库（JSON 且有 `ntvPluginIndex`）后记下它并打开：列出里面的插件（副标题写提供的功能与简介，顶部可按功能筛选），已订阅的标“已安装”，其余点“添加”（同样的确认流程）。`provides` 只用来分类展示：添加时确认框里写的功能与可访问的域名以插件文件的清单为准，所以要和清单保持一致。「我的 → 插件」下方列出已添加的仓库，每次打开都重新下载索引，所以仓库里新增的插件用户马上能看到。删除仓库不影响已经装上的插件。
 
 仓库只是一份目录：每个插件仍然按自己的地址订阅、按自己的版本更新。
 

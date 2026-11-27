@@ -867,12 +867,12 @@ test("插件仓库：添加仓库地址后列出其中的插件，逐个添加�
       ...DOUBAN_NETWORK,
       [INDEX_URL]: {
         body: {
-          ntvPluginIndex: 1,
+          ntvPluginIndex: 2,
           name: "示例仓库",
           description: "测试用的插件仓库",
           plugins: [
-            { url: "demo.js", name: "示例来源", description: "一个媒体库插件" },
-            { url: "drive.js", name: "示例网盘" },
+            { url: "demo.js", name: "示例来源", provides: ["catalog"], description: "一个媒体库插件" },
+            { url: "drive.js", name: "示例网盘", provides: ["source"] },
           ],
         },
       },
@@ -887,7 +887,13 @@ test("插件仓库：添加仓库地址后列出其中的插件，逐个添加�
   await app.type("label:插件地址", INDEX_URL);
   await app.press("role:button[下载并添加]");
   await app.waitFor("测试用的插件仓库");
-  await app.waitFor("插件（2）");
+  await app.waitFor("2 个");
+  await app.waitFor("媒体库 · 一个媒体库插件");
+  // Filtering by capability
+  await app.press("role:button[播放源]");
+  await app.waitFor("1 个");
+  expect(app.count("示例来源")).toBe(0);
+  await app.press("role:button[全部]");
   await app.press("role:button[添加示例来源]");
   await app.waitFor("已安装");
   expect(app.dialogs()[0].message).toContain("提供：媒体库");
@@ -907,7 +913,7 @@ test("插件仓库：删除仓库不影响已装的插件", async () => {
     }),
     network: {
       ...DOUBAN_NETWORK,
-      [INDEX_URL]: { body: { ntvPluginIndex: 1, name: "示例仓库", plugins: [{ url: "demo.js", name: "示例来源" }] } },
+      [INDEX_URL]: { body: { ntvPluginIndex: 2, name: "示例仓库", plugins: [{ url: "demo.js", name: "示例来源", provides: ["catalog"] }] } },
       [PLUGIN_URL]: { body: demoPlugin(1) },
     },
   });
