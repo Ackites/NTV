@@ -121,6 +121,7 @@ function InstanceForm(props: { plugin: Plugin }) {
                 name.set(v);
                 error.set(null);
               }}
+              placeholder="如：量子资源"
               accessibilityLabel="名称"
               returnKeyType="done"
               onSubmit={save}

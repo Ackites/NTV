@@ -165,7 +165,7 @@ export function UiGallery() {
             <TextField
               value={query()}
               onChange={(v) => query.set(v)}
-              accessibilityLabel="搜索片名"
+              placeholder="搜索片名"
               icon="search"
               clearable
               returnKeyType="search"
@@ -174,7 +174,7 @@ export function UiGallery() {
               <TextField
                 value={url()}
                 onChange={(v) => url.set(v)}
-                accessibilityLabel="接口地址"
+                placeholder="https://…/api.php/provide/vod/"
                 keyboardType="url"
                 autoCapitalize="none"
                 autoCorrect={false}

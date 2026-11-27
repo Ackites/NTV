@@ -45,6 +45,7 @@ export function SourceEdit(props: { id: string }) {
                 <TextField
                   value={name()}
                   onChange={(v) => name.set(v)}
+                  placeholder="如：量子资源"
                   accessibilityLabel="名称"
                   returnKeyType="done"
                   onSubmit={save}

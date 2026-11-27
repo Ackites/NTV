@@ -22,6 +22,7 @@ export function ConfigForm(props: {
             <TextField
               value={props.values[field().name] ?? ""}
               onChange={(v) => props.onChange(field().name, v)}
+              placeholder={field().kind === "url" ? "https://…" : undefined}
               accessibilityLabel={field().label}
               masked={field().kind === "secret"}
               keyboardType={field().kind === "url" ? "url" : undefined}

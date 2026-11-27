@@ -42,6 +42,7 @@ export function Search() {
           value={draft()}
           onChange={change}
           onSubmit={run}
+          placeholder="电影、剧集、综艺"
           accessibilityLabel="搜索片名"
           icon="search"
           clearable
