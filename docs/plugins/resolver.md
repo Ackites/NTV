@@ -16,18 +16,20 @@
 
 ## 导出函数
 
+放在导出对象 `resolver` 里：`export const resolver = { resolve };`
+
 ### `resolve(url)` → `{ url, headers? } | null`
 
 | 返回 | 含义 |
 |---|---|
 | `{ url, headers }` | 媒体地址（须为 http / https，否则报错）与播放时带的请求头 |
 | `null` | 解析不了：播放页显示“播放失败：无法解析播放地址：「插件名」没能解析这个地址” |
-| 抛错 | 显示“播放失败：无法解析播放地址：插件的 resolve 出错：原因” |
+| 抛错 | 显示“播放失败：无法解析播放地址：插件的 resolver.resolve 出错：原因” |
 
 用户可以点“重试”，会再调一次 `resolve`。
 
 ```js
-export async function resolve(url) {
+async function resolve(url) {
   const html = await http.get(url, { Referer: url });
   const m = /"url"\s*:\s*"([^"]+\.m3u8[^"]*)"/.exec(html);
   if (!m) return null;

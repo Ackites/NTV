@@ -67,6 +67,12 @@ export function settings() {
   return [config.TOKEN, written, config.OTHER ?? null, Object.keys(config)];
 }
 export function boom() { throw new Error("坏了"); }
+// An extension point's functions live on the exported object and are called with it as `this`; config items are given by type
+export const catalog = {
+  prefix: "榜单",
+  title(id) { return `${this.prefix}${id}`; },
+  async adult() { return [config.ADULT, typeof config.ADULT]; },
+};
 export async function rejected() { throw new Error("异步坏了"); }
 "#;
 
@@ -76,7 +82,10 @@ fn run(export: &str, args: &[Value]) -> (Result<Value, String>, Rc<Fake>) {
     let sandbox = Sandbox {
         plugin: "test",
         hosts: &hosts,
-        config: &[("TOKEN".to_owned(), "abc".to_owned())],
+        config: &[
+            ("TOKEN".to_owned(), json!("abc")),
+            ("ADULT".to_owned(), json!(true)),
+        ],
         services: Services::with_fetcher(fake.clone()),
     };
     let result = block_on(call(SCRIPT, &sandbox, export, args)).map_err(|e| e.to_string());
@@ -226,5 +235,26 @@ fn 域名白名单_按标准解析_不被特殊写法绕过() {
 #[test]
 fn 配置项只读() {
     let (result, _) = run("settings", &[]);
-    assert_eq!(result.unwrap(), json!(["abc", false, null, ["TOKEN"]]));
+    assert_eq!(
+        result.unwrap(),
+        json!(["abc", false, null, ["TOKEN", "ADULT"]])
+    );
+}
+
+#[test]
+fn 调用导出对象里的函数() {
+    let (result, _) = run("catalog.title", &[json!("1")]);
+    assert_eq!(result.unwrap(), json!("榜单1"));
+    let (result, _) = run("catalog.adult", &[]);
+    assert_eq!(result.unwrap(), json!([true, "boolean"]));
+    // A missing object or function, or one that is not a function, all count as "not exported" (which is how optional functions are skipped)
+    for export in [
+        "catalog.missing",
+        "catalog.prefix",
+        "source.search",
+        "boom.x",
+    ] {
+        let (result, _) = run(export, &[]);
+        assert_eq!(result.unwrap_err(), format!("插件没有导出函数 {export}"));
+    }
 }

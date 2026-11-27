@@ -46,10 +46,11 @@ export function Sources() {
   );
 }
 
+/** The caption: the plugin name and the first text or URL setting (an API address, say), stating it when the plugin is gone. */
 function describe(instance: Instance): string {
   const plugin = pluginById(instance.plugin);
   if (!plugin) return `插件已删除（${instance.plugin}）`;
-  const shown = plugin.manifest.fields.find((f) => f.kind !== "secret");
+  const shown = plugin.manifest.fields.find((f) => f.kind === "text" || f.kind === "url");
   const value = shown ? instance.config[shown.name] : undefined;
   return value ? `${plugin.manifest.name} · ${value}` : plugin.manifest.name;
 }

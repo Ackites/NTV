@@ -1,5 +1,7 @@
+// The plugin level settings (the manifest's @setting, such as API tokens and switches): plugin id → { name: value }, kept on the device only (the value rules are in lib/config-fields).
 // It also builds the PluginRef used to call a plugin: the plugin settings plus the instance settings (a playback source instance's @field).
 import type { ConfigField, PluginRef } from "ntv-native";
+import { missingFields } from "../lib/config-fields";
 import { persisted } from "./persist";
 import type { Plugin } from "./plugins";
 
@@ -30,9 +32,10 @@ export function removeSettings(pluginId: string) {
   });
 }
 
-export const missingSettings = (plugin: Plugin): ConfigField[] =>
-  plugin.manifest.settings.filter((field) => !settingsOf(plugin)[field.name]);
+/** The required plugin settings not filled in yet. */
+export const missingSettings = (plugin: Plugin): ConfigField[] => missingFields(plugin.manifest.settings, settingsOf(plugin));
 
+/** The plugin is usable: every required plugin setting is filled in. */
 export const isConfigured = (plugin: Plugin) => missingSettings(plugin).length === 0;
 
 export function refOf(plugin: Plugin, fields: Record<string, string> = {}): PluginRef {

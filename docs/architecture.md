@@ -31,23 +31,25 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 | 扩展点 | 插件导出 | 框架怎么用 | 内置 |
 |---|---|---|---|
-| `catalog` | `lists`、`list`、`detail`、`search`、`related?`、`validate?` | 首页（用户选的首页来源）、榜单页、搜索、影视详情、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
-| `source` | `search`、`detail`、`validate?` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配 | 苹果 CMS（原生） |
-| `resolver` | `resolve` | 选集不是媒体地址且域名在 `@match` 内时，播放前换成媒体地址与请求头 | — |
-| `theme` | `theme` | 颜色 token 叠在 `theme.json` 上交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
+| `catalog` | `catalog.{lists, list, detail, search, related?}` | 首页（用户选的首页来源）、榜单页、搜索、影视详情、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
+| `source` | `source.{search, detail, validate?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配 | 苹果 CMS（原生） |
+| `resolver` | `resolver.resolve` | 选集不是媒体地址且域名在 `@match` 内时，播放前换成媒体地址与请求头 | — |
+| `theme` | `theme.get` | 颜色 token 叠在 `theme.json` 上交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
 
-清单（`// ==NTVPlugin==` 声明块）声明 id、版本、插件 API 版本（`@api`，目前 1）、扩展点（`@provides`）、可访问域名（`@hosts`）、配置项（`@setting` 插件级、`@field` 实例级）与解析范围（`@match`）。详见 [plugins/manifest.md](plugins/manifest.md)。
+每个扩展点的函数在与扩展点同名的导出对象里，运行时按「扩展点.函数名」调用，所以一个插件可以同时提供几个扩展点、同名函数互不冲突；插件级配置项的测试是顶层的 `validate?`。
+
+清单（`// ==NTVPlugin==` 声明块）声明 id、版本、插件 API 版本（`@api`，目前 2，必须与应用一致，不兼容旧版本）、扩展点（`@provides`）、可访问域名（`@hosts`）、配置项（`@setting` 插件级、`@field` 实例级，类型 `text` / `secret` / `url` / `bool` / `select`，`@option` 是 `select` 的选项）与解析范围（`@match`）。详见 [plugins/manifest.md](plugins/manifest.md)。
 
 ## ntv-native（`ext/ntv-native`，领域驱动分层）
 
 | 层 | 内容 |
 |---|---|
-| `domain/` | `plugin.rs` 清单与校验；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`MediaList` 的 `layout`/`icon`）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
-| `application/` | `runtime.rs` 插件运行时：按 `PluginRef` 找到后端（脚本源码 / 原生 id），检查 `@provides`，只交出清单声明过的配置项，`validate`；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
+| `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`MediaList` 的 `layout`/`icon`）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
+| `application/` | `runtime.rs` 插件运行时：按 `PluginRef` 找到后端（脚本源码 / 原生 id），检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
 | `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`host/` 宿主能力（`http`、`util`、`storage`、`console`、`config`），`net.rs` 网络出口 |
 | `infrastructure/maccms/` | 苹果 CMS V10 协议：地址规范化、JSON / XML（含海洋 CMS 的 xmlsea）解析、播放串解析；`plugin.rs` 把它包装成原生内置播放源插件 |
 | `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`get_text` 跟随重定向（原生插件），`send_once` 任意方法、不跟随重定向（脚本插件，由运行时逐跳检查域名） |
-| `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`、`Resolvers`、`Themes`，错误转成中文字符串 |
+| `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
 
 `tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（量子、非凡、暴风、红牛、看看、光速）。`docs/plugins/examples/` 的示例插件也由 `application/doc_examples.rs` 跑着。
 
@@ -61,13 +63,13 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
   - `util`：Base64、md5/sha1/sha256 与 HMAC、XML → 元素树（roxmltree）、拼接地址、`sleep`；
   - `storage`：按插件 id 隔开的持久化键值，256 KB，`<应用数据目录>/plugin-storage/<id>.json`，引擎线程上带内存缓存，卸载插件时删除；
   - `console`：写应用日志，前缀 `ntv.plugin[id]`；
-  - `config`：冻结的只读对象。
-- **错误**：给用户的只有异常消息（“插件的 list 出错：…”），完整信息与脚本调用栈写日志。
+  - `config`：冻结的只读对象，按类型给出（开关为布尔值）。
+- **错误**：给用户的只有异常消息（“插件的 catalog.list 出错：…”），完整信息与脚本调用栈写日志。
 - **线程**：插件跑在 nsh 引擎线程上（nsh 的 `fetch` 只能在引擎任务里用），等网络时让出；一次调用一两毫秒，不需要挪到别的线程。
 
 ### 原生内置插件
 
-苹果 CMS 是 Rust 实现的插件：清单是代码里的一段声明块（`@hosts *`、`@field api url 接口地址`），调用时 TSX 不传源码，`runtime` 按 id 找到 `maccms::plugin::call`，导出 `validate`、`search`、`detail`，返回约定格式的 JSON，再由应用层统一整理。
+苹果 CMS 是 Rust 实现的插件：清单是代码里的一段声明块（`@hosts *`、`@field api url 接口地址`），调用时 TSX 不传源码，`runtime` 按 id 找到 `maccms::plugin::call`，导出 `source.validate`、`source.search`、`source.detail`，返回约定格式的 JSON，再由应用层统一整理。
 
 兼容性（实测影视站长圈列出的 15 个资源站、41 个接口地址的 `ac=list` / `detail` / `videolist` 全部能解析）：
 
@@ -128,10 +130,10 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `History.tsx`、`Favorites.tsx` | 海报网格，可编辑删除 |
 | `Downloads.tsx`、`DownloadDetail.tsx` | 下载：按影视分组的海报网格（“已下载 3 集 · 下载中 2”），可编辑删除；一部影视的下载按线路列出选集，已下载的点按离线播放（线路只含下载完的集，从历史续播），下载中可暂停、暂停或失败的可继续，每集可删除，删光后返回 |
 | `Plugins.tsx` | 插件列表（内置 / 已订阅，徽章：使用中 / 需要配置 / 有更新）、插件仓库、添加插件 |
-| `PluginDetail.tsx` | 说明、提供的功能与可访问域名；插件级配置项（`components/ConfigForm.tsx` 按清单生成，保存并测试连接）；按扩展点：设为首页来源 / 添加播放源 / 使用这个主题 / 能解析的地址；订阅：检查更新（新增域名要确认）、删除 |
+| `PluginDetail.tsx` | 说明、提供的功能与可访问域名；插件级配置项（`components/ConfigForm.tsx` 按清单生成：文本类输入框，开关与选项行；保存时调顶层 `validate` 测试）；按扩展点：设为首页来源 / 添加播放源 / 使用这个主题 / 能解析的地址；订阅：检查更新（新增域名要确认）、删除 |
 | `PluginAdd.tsx` | 按地址添加插件或插件仓库（自动识别） |
 | `PluginIndex.tsx` | 插件仓库：列出插件，已装的标出，其余逐个添加；删除仓库 |
-| `Sources.tsx`、`SourceAdd.tsx`、`SourceEdit.tsx` | 播放源实例：列表（不可用的标出）；添加（先选插件，只有一个时直接用它；表单按 `@field` 生成，加名称，`validate` 测试并整理配置项，重复的不加）；改名、删除 |
+| `Sources.tsx`、`SourceAdd.tsx`、`SourceEdit.tsx` | 播放源实例：列表（不可用的标出）；添加（先选插件，只有一个时直接用它；表单按 `@field` 生成，加名称，`source.validate` 测试并整理配置项，重复的不加）；改名、改开关与选项、删除 |
 | `Mine.tsx` | 播放历史、收藏、插件（写首页来源）、播放源（写数量）、关于（写版本）；组件展示只在开发构建（`appInfo().development`）里有入口 |
 | `About.tsx` | 关于：logo、名称、版本（取自构建时的 `nsh.json`） |
 

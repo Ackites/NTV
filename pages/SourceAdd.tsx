@@ -1,6 +1,8 @@
-import { Plugins as PluginApi } from "ntv-native";
+// → call the plugin's source.validate to test the connection and tidy the settings (normalizing an API address, say) → save it as an instance.
+import { Sources as SourceApi } from "ntv-native";
 import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { ConfigForm } from "../components/ConfigForm";
+import { completeValues, missingFields } from "../lib/config-fields";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
 import { addInstance, hasInstance } from "../store/instances";
@@ -66,16 +68,17 @@ function InstanceForm(props: { plugin: Plugin }) {
     alive = false;
   });
   const fields = () => props.plugin.manifest.fields;
-  const complete = () => !!name().trim() && fields().every((f) => !!values()[f.name]?.trim());
+  const complete = () => !!name().trim() && missingFields(fields(), values()).length === 0;
 
   const save = async () => {
     if (busy() || !complete()) return;
     const plugin = props.plugin;
-    const draft = Object.fromEntries(fields().map((f) => [f.name, values()[f.name].trim()]));
+    const draft = completeValues(fields(), values());
     error.set(null);
     busy.set(true);
     try {
-      const config = (await PluginApi.validate(refOf(plugin, draft))) ?? draft;
+      // What the plugin tidied goes over the filled values while the items it did not return (switches, say) stay as they are
+      const config = { ...draft, ...((await SourceApi.validate(refOf(plugin, draft))) ?? {}) };
       if (!alive) return;
       if (hasInstance(plugin.manifest.id, config)) {
         error.set("这个播放源已经添加过了");
@@ -118,7 +121,6 @@ function InstanceForm(props: { plugin: Plugin }) {
                 name.set(v);
                 error.set(null);
               }}
-              placeholder="如：量子资源"
               accessibilityLabel="名称"
               returnKeyType="done"
               onSubmit={save}

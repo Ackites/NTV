@@ -9,6 +9,7 @@ import { allInstances } from "../store/instances";
 import { applyTheme } from "../lib/theme";
 import { type Plugin, pluginById, provides } from "../store/plugins";
 import { isConfigured, refOf, setSetting, settingsOf } from "../store/settings";
+import { completeValues } from "../lib/config-fields";
 import { checkUpdate, replaceSource, subscriptionByUrl } from "../store/subscriptions";
 import { isActiveTheme, setActiveTheme } from "../store/theme";
 import { uninstall } from "../store/uninstall";
@@ -66,8 +67,11 @@ function PluginBody(props: { plugin: Plugin }) {
   );
 }
 
+/**
+ * The plugin level settings: saved first and then tested by calling the plugin's top level validate (a plain save when it exports none), storing the tidied values validate hands back.
+ * The instance settings (@field) are not here and are tested by source.validate when adding a playback source.
+ */
 function SettingsSection(props: { plugin: Plugin }) {
-  const testing = () => props.plugin.manifest.fields.length === 0;
   /** The settings being typed, written only on save. */
   const drafts = signal<Record<string, string>>({ ...settingsOf(props.plugin) });
   const busy = signal(false);
@@ -77,23 +81,30 @@ function SettingsSection(props: { plugin: Plugin }) {
     alive = false;
   });
 
+  /** Writes the plugin level settings: switches and options always write their current value and empty text counts as a deletion. */
+  const write = (p: Plugin, values: Record<string, string>) => {
+    const complete = completeValues(p.manifest.settings, values);
+    for (const field of p.manifest.settings) setSetting(p, field.name, complete[field.name] ?? "");
+  };
+
   const save = async () => {
     if (busy()) return;
     const p = props.plugin;
-    for (const field of p.manifest.settings) setSetting(p, field.name, drafts()[field.name] ?? "");
+    write(p, drafts());
     if (!isConfigured(p)) {
       status.set({ ok: false, text: "还有没填写的配置项" });
-      return;
-    }
-    if (!testing()) {
-      status.set({ ok: true, text: "已保存" });
       return;
     }
     busy.set(true);
     status.set(null);
     try {
-      await PluginApi.validate(refOf(p));
-      if (alive) status.set({ ok: true, text: "连接成功" });
+      const normalized = await PluginApi.validate(refOf(p));
+      if (normalized) {
+        const next = { ...settingsOf(p), ...normalized };
+        write(p, next);
+        if (alive) drafts.set(next);
+      }
+      if (alive) status.set({ ok: true, text: "已保存" });
     } catch (err) {
       if (alive) status.set({ ok: false, text: `连接失败：${errorMessage(err)}` });
     } finally {
@@ -113,8 +124,8 @@ function SettingsSection(props: { plugin: Plugin }) {
         }}
       />
       <Button
-        label={busy() ? "正在测试连接" : testing() ? "保存并测试连接" : "保存"}
-        accessibilityLabel={testing() ? "保存并测试连接" : "保存"}
+        label={busy() ? "正在保存" : "保存"}
+        accessibilityLabel="保存"
         icon="check"
         size="lg"
         variant="secondary"

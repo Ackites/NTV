@@ -1,8 +1,8 @@
 // ==NTVPlugin==
 // @id           tmdb
 // @name         TMDB
-// @version      3
-// @api          1
+// @version      4
+// @api          2
 // @provides     catalog
 // @description  The Movie Database：全球电影与剧集资料，背景图干净、带片名 Logo。令牌在 themoviedb.org 的“设置 → API”中获取（API 读访问令牌）
 // @hosts        api.themoviedb.org
@@ -54,7 +54,7 @@ const COUNTRIES = {
   AU: "澳大利亚", RU: "俄罗斯", NZ: "新西兰", IE: "爱尔兰", SE: "瑞典", DK: "丹麦", BR: "巴西", MX: "墨西哥",
 };
 
-export function lists() {
+function lists() {
   return LISTS.map(({ id, title, layout, icon }) => ({ id, title, layout, icon }));
 }
 
@@ -63,19 +63,19 @@ export async function validate() {
   await get("/trending/all/day?page=1");
 }
 
-export async function list(id, page) {
+async function list(id, page) {
   const def = LISTS.find((l) => l.id === id);
   if (!def) throw new Error(`没有这个榜单：${id}`);
   const data = await get(`${def.path}${def.path.includes("?") ? "&" : "?"}page=${page}`);
   return pageOf(data, def.kind);
 }
 
-export async function search(keyword, page) {
+async function search(keyword, page) {
   const data = await get(`/search/multi?query=${encodeURIComponent(keyword)}&page=${page}`);
   return pageOf(data);
 }
 
-export async function detail(id) {
+async function detail(id) {
   const [kind, tid] = String(id).split("/");
   if (!KINDS.includes(kind) || !/^\d+$/.test(tid || "")) return null;
   let d;
@@ -124,7 +124,7 @@ export async function detail(id) {
 }
 
 /** Related: TMDB's recommendations, falling back to "similar" when there are none. */
-export async function related(id) {
+async function related(id) {
   const [kind, tid] = String(id).split("/");
   if (!KINDS.includes(kind) || !/^\d+$/.test(tid || "")) return [];
   const recommended = pageOf(await get(`/${kind}/${tid}/recommendations?page=1`), kind).items;
@@ -194,3 +194,5 @@ function person(p, role) {
 function image(path, size) {
   return path ? `${IMAGE}/${size}${path}` : null;
 }
+
+export const catalog = { lists, list, search, detail, related };

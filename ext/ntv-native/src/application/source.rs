@@ -1,6 +1,9 @@
 //! The playback source use cases (the `source` extension point): searching videos by title on one playback source instance and fetching a video's lines and episodes.
 //!
 //! An instance is a plugin plus one set of instance config items (such as a resource site's API URL), passed in through [`PluginRef::config`].
+//! Adding an instance tests the connection and normalizes the instance config items with [`validate`] (`source.validate()`).
+
+use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
@@ -12,6 +15,14 @@ use crate::{
     domain::{Capability, SourceDetail, SourceItem, SourcePage},
     infrastructure::script::Services,
 };
+
+/// Tests whether the instance config items work (`source.validate()`, passing when not exported) and returns the instance config items the plugin normalized.
+pub async fn validate(
+    plugin: &PluginRef,
+    services: Services,
+) -> Result<Option<BTreeMap<String, String>>, PluginError> {
+    runtime::validate(plugin, runtime::Scope::Instance, services).await
+}
 
 /// Page `page` of a search by keyword; the plugin is not called with an empty keyword.
 pub async fn search(
@@ -77,7 +88,7 @@ mod tests {
     /// A script playback source plugin whose instance config item `site` decides the title prefix it returns.
     fn plugin(body: &str, site: &str) -> PluginRef {
         let source = format!(
-            "// ==NTVPlugin==\n// @id demo-source\n// @name 示例源\n// @version 1\n// @api 1\n// @provides source\n// @field site text 站点\n// ==/NTVPlugin==\n{body}"
+            "// ==NTVPlugin==\n// @id demo-source\n// @name 示例源\n// @version 1\n// @api 2\n// @provides source\n// @field site text 站点\n// ==/NTVPlugin==\n{body}"
         );
         PluginRef {
             id: "demo-source".to_owned(),
@@ -89,11 +100,11 @@ mod tests {
     #[test]
     fn 按实例配置搜索_无效条目丢弃() {
         let p = plugin(
-            r#"export function search(kw, page) { return { hasMore: page < 2, items: [
+            r#"export const source = { search(kw, page) { return { hasMore: page < 2, items: [
                 { id: 1, title: config.site + kw, year: 2020 },
                 { id: "", title: "无 id" },
                 "不是对象",
-            ] }; }"#,
+            ] }; } };"#,
             "甲站：",
         );
         let page = block_on(search(&p, fetcher(), " 片 ", 1)).unwrap();
@@ -109,11 +120,11 @@ mod tests {
     #[test]
     fn 详情整理与格式错误() {
         let p = plugin(
-            r#"export function detail(id) {
+            r#"export const source = { detail(id) {
                 if (id === "none") return null;
                 if (id === "bad") return { title: "缺 id" };
                 return { id, title: "片", lines: [{ name: "线路", episodes: [{ name: "1", url: "https://a.com/1.m3u8" }] }] };
-            }"#,
+            } };"#,
             "x",
         );
         let d = block_on(detail(&p, fetcher(), "7")).unwrap().unwrap();
@@ -127,7 +138,7 @@ mod tests {
     fn 没有声明_source_的插件不能当播放源() {
         let p = PluginRef {
             source: Some(
-                "// ==NTVPlugin==\n// @id c\n// @name c\n// @version 1\n// @api 1\n// @provides catalog\n// ==/NTVPlugin==\nexport function search() { return { items: [] }; }".to_owned(),
+                "// ==NTVPlugin==\n// @id c\n// @name c\n// @version 1\n// @api 2\n// @provides catalog\n// ==/NTVPlugin==\nexport const catalog = { search() { return { items: [] }; } };".to_owned(),
             ),
             ..PluginRef::default()
         };

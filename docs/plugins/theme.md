@@ -4,22 +4,24 @@
 
 示例：[examples/orange-theme.js](examples/orange-theme.js)（只改颜色与模糊）、`ext/ntv-native/plugins/liquid-glass.js`（液态玻璃着色器）。
 
-用户在插件页点“使用这个主题”：宿主先调用一次 `theme()` 并套用，成功了才记下；失败时显示“主题套用失败：原因”，界面保持原样。“恢复默认主题”回到应用自带的主题。应用启动时自动套用记下的主题；插件更新、配置项变了会重新套用。
+用户在插件页点“使用这个主题”：宿主先调用一次 `theme.get()` 并套用，成功了才记下；失败时显示“主题套用失败：原因”，界面保持原样。“恢复默认主题”回到应用自带的主题。应用启动时自动套用记下的主题；插件更新、配置项变了会重新套用。
 
 ## 导出函数
 
-### `theme()` → `{ colors?, glass? }`
+### `theme.get()` → `{ colors?, glass? }`
 
 ```js
-export function theme() {
-  return {
-    colors: { highlight: "#ff9f0a", glass: "#3a2a1a99", "glass-border": "#ffb34733" },
-    glass: { blur: 32 },
-  };
-}
+export const theme = {
+  get() {
+    return {
+      colors: { highlight: "#ff9f0a", glass: "#3a2a1a99", "glass-border": "#ffb34733" },
+      glass: { blur: 32 },
+    };
+  },
+};
 ```
 
-可以是 `async`（比如按配置项从网上取配色），但要快：启动时会等它。
+可以是 `async`（比如按配置项从网上取配色），但要快：启动时会等它。主题插件用 `@setting` 的 `select` / `bool` 给用户几种配色或效果可选，比发几个插件好：改了配置项、点“保存”后宿主重新调用 `theme.get()` 套用。
 
 ## 颜色 `colors`
 

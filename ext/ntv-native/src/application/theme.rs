@@ -12,9 +12,10 @@ use crate::{
     infrastructure::script::Services,
 };
 
+/// The theme `theme.get()` gave.
 pub async fn theme(plugin: &PluginRef, services: Services) -> Result<ThemeSpec, PluginError> {
-    let value = runtime::call(plugin, Capability::Theme, "theme", &[], services).await?;
-    let mut spec = parse::<ThemeSpec>(value, "theme")?.normalize();
+    let value = runtime::call(plugin, Capability::Theme, "get", &[], services).await?;
+    let mut spec = parse::<ThemeSpec>(value, "theme.get")?.normalize();
     if let Some(source) = &spec.glass.shader
         && let Err(e) = nsh_core::shader::Shader::compile(source)
     {
@@ -49,8 +50,8 @@ mod tests {
     fn 取主题并整理() {
         let p = PluginRef {
             source: Some(
-                "// ==NTVPlugin==\n// @id t\n// @name 橙\n// @version 1\n// @api 1\n// @provides theme\n// ==/NTVPlugin==\n\
-                 export function theme() { return { colors: { highlight: \"#FF9500\", ring: \"red\" }, glass: { blur: 12, shader: \"fn shade(uv: vec2f) -> vec4f { return sample_backdrop(uv); }\", uniforms: { tint: \"#ffffff22\" } } }; }"
+                "// ==NTVPlugin==\n// @id t\n// @name 橙\n// @version 1\n// @api 2\n// @provides theme\n// ==/NTVPlugin==\n\
+                 export const theme = { get() { return { colors: { highlight: \"#FF9500\", ring: \"red\" }, glass: { blur: 12, shader: \"fn shade(uv: vec2f) -> vec4f { return sample_backdrop(uv); }\", uniforms: { tint: \"#ffffff22\" } } }; } };"
                     .to_owned(),
             ),
             ..PluginRef::default()

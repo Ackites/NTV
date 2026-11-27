@@ -3,11 +3,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use url::Url;
 
-use super::{
-    catalog, resolver,
-    runtime::{self, PluginRef},
-    source, theme,
-};
+use super::{catalog, resolver, runtime::PluginRef, source, theme};
 use crate::{
     domain::{Capability, ListLayout, PluginManifest},
     infrastructure::{
@@ -159,7 +155,7 @@ fn webdav_播放源() {
             ("password", "p"),
         ],
     );
-    let config = block_on(runtime::validate(&p, services.clone()))
+    let config = block_on(source::validate(&p, services.clone()))
         .unwrap()
         .unwrap();
     assert_eq!(config["url"], ROOT);
@@ -196,7 +192,7 @@ fn webdav_播放源() {
         WEBDAV,
         &[("url", ROOT), ("username", "u"), ("password", "x")],
     );
-    let e = block_on(runtime::validate(
+    let e = block_on(source::validate(
         &wrong,
         Services::with_fetcher(dav.clone()),
     ))

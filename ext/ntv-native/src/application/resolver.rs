@@ -55,7 +55,7 @@ mod tests {
     fn plugin(body: &str) -> PluginRef {
         PluginRef {
             source: Some(format!(
-                "// ==NTVPlugin==\n// @id r\n// @name 解析\n// @version 1\n// @api 1\n// @provides resolver\n// @match *.share.example\n// ==/NTVPlugin==\n{body}"
+                "// ==NTVPlugin==\n// @id r\n// @name 解析\n// @version 1\n// @api 2\n// @provides resolver\n// @match *.share.example\n// ==/NTVPlugin==\n{body}"
             )),
             ..PluginRef::default()
         }
@@ -68,11 +68,11 @@ mod tests {
     #[test]
     fn 解析出地址与请求头() {
         let p = plugin(
-            r#"export function resolve(url) {
+            r#"export const resolver = { resolve(url) {
                 if (url.endsWith("/none")) return null;
                 if (url.endsWith("/bad")) return { url: "file:///etc/passwd" };
                 return { url: url.replace("/share/", "/media/") + ".m3u8", headers: { Referer: "https://v.share.example/" } };
-            }"#,
+            } };"#,
         );
         let r = run(&p, " https://v.share.example/share/1 ")
             .unwrap()

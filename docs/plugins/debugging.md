@@ -33,12 +33,13 @@ ntv.plugin: 插件的 detail 出错：用户名或密码不对
 
 | 用户看到 | 原因 | 怎么办 |
 |---|---|---|
-| 插件的 list 出错：不允许访问 https://x.com/…：不在插件声明的域名内 | 域名（或重定向的目标）没写进 `@hosts` | 加到 `@hosts` |
-| 插件的 list 出错：服务器返回 HTTP 403 | 接口要 Referer / UA / 令牌 | `http.get(url, { Referer, "User-Agent" })` |
-| 插件的 list 出错：请求超时 | 15 秒没响应 | 换更快的接口；分页取小一点 |
-| 插件的 list 出错：执行太久（可能是死循环），已中断 | 死循环，或在脚本里做了极重的计算 | 检查循环；重活交给 `util` |
-| 插件的 lists 出错：TypeError: cannot read property 'map' of undefined | 接口返回的结构和预想的不一样 | 先 `console.log` 看看返回了什么；对缺字段做容错 |
-| 插件没有导出函数 search | 扩展点要求的函数没导出（或名字拼错） | `export function search(...)` |
+| 插件的 catalog.list 出错：不允许访问 https://x.com/…：不在插件声明的域名内 | 域名（或重定向的目标）没写进 `@hosts` | 加到 `@hosts` |
+| 插件的 catalog.list 出错：服务器返回 HTTP 403 | 接口要 Referer / UA / 令牌 | `http.get(url, { Referer, "User-Agent" })` |
+| 插件的 catalog.list 出错：请求超时 | 15 秒没响应 | 换更快的接口；分页取小一点 |
+| 插件的 catalog.list 出错：执行太久（可能是死循环），已中断 | 死循环，或在脚本里做了极重的计算 | 检查循环；重活交给 `util` |
+| 插件的 catalog.lists 出错：TypeError: cannot read property 'map' of undefined | 接口返回的结构和预想的不一样 | 先 `console.log` 看看返回了什么；对缺字段做容错 |
+| 插件没有导出函数 source.search | 扩展点要求的函数没放进同名的导出对象（或名字拼错） | `export const source = { search, detail }` |
+| 插件用的是旧的 API 版本 1，应用需要 2，请更新插件 | 插件还是旧写法（顶层导出各函数） | 按扩展点把函数放进导出对象，`@api 2` |
 | 插件脚本有语法错误：SyntaxError: … | 语法错误 | 复制一份改名为 `.mjs`，用 `node --check 文件.mjs` 先查一遍（插件是 ES 模块） |
 | 插件脚本有语法错误：ReferenceError: could not load module 'x.js' | 用了 `import` | 插件只能是一个文件，把代码合进来 |
 | 插件不提供播放源（@provides 没有声明） | 清单没写对应的扩展点 | `@provides source` |

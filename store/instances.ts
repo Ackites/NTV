@@ -53,8 +53,9 @@ export function addInstance(plugin: string, name: string, config: Record<string,
   return instance;
 }
 
-export function renameInstance(id: string, name: string) {
-  state.update((list) => list.map((i) => (i.id === id ? { ...i, name } : i)));
+/** Changes the name and the settings (with the caller trimming the name and keeping it non-empty). */
+export function updateInstance(id: string, name: string, config: Record<string, string>) {
+  state.update((list) => list.map((i) => (i.id === id ? { ...i, name, config } : i)));
 }
 
 export function removeInstance(id: string) {

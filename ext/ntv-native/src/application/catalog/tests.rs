@@ -291,18 +291,18 @@ fn 相关推荐() {
 
 #[test]
 fn 没有_related_导出的插件推荐为空() {
-    let src = custom("export function lists() { return []; }");
+    let src = custom("export const catalog = { lists() { return []; } };");
     assert!(
         block_on(related(&ext(&src), services(&fixtures()), "x"))
             .unwrap()
             .is_empty()
     );
     // Exported but returning something other than an array: an error
-    let src = custom("export function related() { return {}; }");
+    let src = custom("export const catalog = { related() { return {}; } };");
     assert!(block_on(related(&ext(&src), services(&fixtures()), "x")).is_err());
 }
 
-const HEAD: &str = "// ==NTVPlugin==\n// @id t\n// @name 测试\n// @version 1\n// @api 1\n// @provides catalog\n// ==/NTVPlugin==\n";
+const HEAD: &str = "// ==NTVPlugin==\n// @id t\n// @name 测试\n// @version 1\n// @api 2\n// @provides catalog\n// ==/NTVPlugin==\n";
 
 fn custom(body: &str) -> String {
     format!("{HEAD}{body}")
@@ -311,13 +311,13 @@ fn custom(body: &str) -> String {
 #[test]
 fn 宽松整理插件返回的条目() {
     let src = custom(
-        r#"export function list() { return { hasMore: true, items: [
+        r#"export const catalog = { list() { return { hasMore: true, items: [
             { id: 1, kind: "Movie", title: " 片 ", year: 2020, rating: 0, poster: "", originalTitle: "片" },
             { id: "2", kind: "anime", title: "类型不认识" },
             { id: "3", kind: "tv" },
             "不是对象",
             { id: "4", kind: "tv", title: "剧", rating: 8.5 },
-        ] }; }"#,
+        ] }; } };"#,
     );
     let page = block_on(list(&ext(&src), services(&fixtures()), "x", 1)).unwrap();
     assert!(page.has_more);
@@ -337,13 +337,13 @@ fn 宽松整理插件返回的条目() {
 #[test]
 fn 宽松整理插件返回的榜单() {
     let src = custom(
-        r#"export function lists() { return [
+        r#"export const catalog = { lists() { return [
             { id: 1, title: " 热门 ", layout: "hero", icon: " " },
             { id: " ", title: "没有 id" },
             { id: "x", title: "" },
             { id: "y", title: "分类榜", layout: "tiles", icon: " tv " },
             { id: "z", title: "排布不认识", layout: "carousel" },
-        ]; }"#,
+        ]; } };"#,
     );
     let lists = block_on(lists(&ext(&src), services(&fixtures()))).unwrap();
     let got: Vec<_> = lists
@@ -363,7 +363,7 @@ fn 宽松整理插件返回的榜单() {
 #[test]
 fn 返回格式不对时报错() {
     let e = block_on(list(
-        &ext(&custom("export function list() { return []; }")),
+        &ext(&custom("export const catalog = { list() { return []; } };")),
         services(&fixtures()),
         "x",
         1,
@@ -374,20 +374,24 @@ fn 返回格式不对时报错() {
         PluginError::Invalid("list 应返回 { items, hasMore }".to_owned())
     );
     let e = block_on(lists(
-        &ext(&custom("export function lists() { return {}; }")),
+        &ext(&custom(
+            "export const catalog = { lists() { return {}; } };",
+        )),
         services(&fixtures()),
     ))
     .unwrap_err();
     assert!(e.to_string().contains("lists 应返回数组"));
     let e = block_on(detail(
-        &ext(&custom("export function detail() { return { id: 1 }; }")),
+        &ext(&custom(
+            "export const catalog = { detail() { return { id: 1 }; } };",
+        )),
         services(&fixtures()),
         "1",
     ))
     .unwrap_err();
     assert!(e.to_string().starts_with("插件返回的数据无效"), "{e}");
     let e = block_on(lists(
-        &ext("export function lists() {}"),
+        &ext("export const catalog = { lists() {} };"),
         services(&fixtures()),
     ))
     .unwrap_err();
@@ -403,7 +407,7 @@ fn 返回格式不对时报错() {
 #[test]
 fn 声明域名之外不能访问() {
     let src = custom(
-        r#"export async function lists() { await http.get("https://m.douban.com/x"); return []; }"#,
+        r#"export const catalog = { async lists() { await http.get("https://m.douban.com/x"); return []; } };"#,
     );
     let f = fixtures();
     let e = block_on(lists(&ext(&src), services(&f))).unwrap_err();
@@ -417,17 +421,27 @@ fn 只交出清单声明过的配置项() {
 // @id t
 // @name 测试
 // @version 1
-// @api 1
+// @api 2
 // @provides catalog
 // @setting TOKEN secret 令牌
-// @setting EMPTY text
+// @setting EMPTY text?
+// @setting FLAG bool 开关
+// @setting MODE select 模式
+// @option MODE a
+// @option MODE b
 // ==/NTVPlugin==
-        export function lists() { return [{ id: \"a\", title: [config.TOKEN, config.EMPTY ?? \"-\", config.OTHER ?? \"-\"].join(\"|\") }]; }";
+        export const catalog = { lists() { return [{ id: \"a\", title: [config.TOKEN, config.EMPTY ?? \"-\", config.OTHER ?? \"-\", config.FLAG, config.MODE].join(\"|\") }]; } };";
     let mut plugin = ext(src);
     plugin.config = BTreeMap::from(
-        [("TOKEN", " k "), ("EMPTY", "  "), ("OTHER", "x")]
-            .map(|(k, v)| (k.to_owned(), v.to_owned())),
+        [
+            ("TOKEN", " k "),
+            ("EMPTY", "  "),
+            ("OTHER", "x"),
+            ("MODE", "b"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned())),
     );
     let lists = block_on(lists(&plugin, services(&fixtures()))).unwrap();
-    assert_eq!(lists[0].title, "k|-|-");
+    // An unfilled switch is false; choices follow the stored value
+    assert_eq!(lists[0].title, "k|-|-|false|b");
 }

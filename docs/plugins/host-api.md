@@ -45,17 +45,23 @@
 
 ## `config`：配置项
 
-清单 `@setting` 与 `@field` 声明、用户填了的配置项，合在一个只读对象里：
+清单 `@setting` 与 `@field` 声明的配置项，合在一个只读对象里，按类型给出：
 
 ```js
-// @setting TOKEN secret 访问令牌
-// @field   url   url    站点地址
+// @setting TOKEN  secret 访问令牌
+// @setting HD     bool   只要高清
+// @setting REGION select 地区
+// @option  REGION cn 中国大陆
+// @option  REGION us 美国
+// @field   url    url    站点地址
 
 const headers = { Authorization: `Bearer ${config.TOKEN}` };
 const base = config.url;
+if (config.HD) { /* true / false */ }
+const region = config.REGION; // "cn" 或 "us"，没选时是第一项 "cn"
 ```
 
-- 只有**声明过**的名称；值是去掉首尾空白的字符串；用户没填的项**不存在**（`config.TOKEN === undefined`）。
+- 只有**声明过**的名称。文本类（`text` / `secret` / `url`）是去掉首尾空白的字符串，用户没填的**不存在**（`config.TOKEN === undefined`）；`bool` 总是 `true` / `false`（没动过为 `false`）；`select` 总是某个选项的值（没选过为第一项）。
 - 播放源插件被调用时，`config` 里是插件级配置项加上**这一个实例**的配置项。
 - 对象已冻结，改它在模块（严格模式）里抛 `TypeError`。
 - 没填时最好给出明确的提示，而不是发一个必然失败的请求：

@@ -14,9 +14,9 @@ use nsh_core::prelude::*;
 
 pub use application::{builtins::BuiltinPlugin, runtime::PluginRef};
 pub use domain::{
-    Capability, ConfigField, Episode, FieldKind, GlassSpec, ListLayout, Media, MediaDetail,
-    MediaList, MediaPage, Person, PlayLine, PluginManifest, Resolved, SourceDetail, SourceItem,
-    SourcePage, ThemeSpec,
+    Capability, ConfigField, ConfigOption, Episode, FieldKind, GlassSpec, ListLayout, Media,
+    MediaDetail, MediaList, MediaPage, Person, PlayLine, PluginManifest, Resolved, SourceDetail,
+    SourceItem, SourcePage, ThemeSpec,
 };
 
 use application::{builtins, catalog, resolver, runtime, source, theme};
@@ -46,8 +46,9 @@ impl Plugins {
         PluginManifest::parse(&source).map_err(|e| e.to_string())
     }
 
+    /// Tests the plugin level settings by calling the plugin's top level `validate()` (a pass when it exports none), returning the settings the plugin tidied or null.
     pub async fn validate(plugin: PluginRef) -> Result<Option<BTreeMap<String, String>>, String> {
-        runtime::validate(&plugin, services())
+        runtime::validate(&plugin, runtime::Scope::Plugin, services())
             .await
             .map_err(|e| e.to_string())
     }
@@ -113,6 +114,13 @@ pub struct Sources;
 
 #[module]
 impl Sources {
+    /// Tests a playback source instance by calling `source.validate()` (a pass when it exports none), returning the instance settings the plugin tidied or null.
+    pub async fn validate(plugin: PluginRef) -> Result<Option<BTreeMap<String, String>>, String> {
+        source::validate(&plugin, services())
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     /// Page `page` of a keyword search (starting at 1).
     pub async fn search(
         plugin: PluginRef,

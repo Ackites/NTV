@@ -6,6 +6,7 @@
 //! | `util` | Base64, hashes and HMAC, XML parsing, URL joining, waiting | [`util`] |
 //! | `storage` | The plugin's own persistent key-values (a login state, a cache) | [`storage`] |
 //! | `console` | Logging (`log` / `info` / `warn` / `error`) into the app log | [`console`] |
+//! | `config` | The config items the user filled in (read-only, only the declared ones, given by type: switches as booleans) | this file |
 //!
 
 pub mod console;
@@ -16,6 +17,7 @@ pub mod util;
 use std::rc::Rc;
 
 use rquickjs::{Ctx, Exception, JsLifetime, Object};
+use serde_json::Value;
 
 pub use http::{FetchFuture, Fetcher, allowed_url};
 pub use storage::PluginStorage;
@@ -36,10 +38,11 @@ impl Services {
     }
 }
 
+/// One call's sandbox: the plugin id (which separates storage and log lines), the reachable hosts, the config items (already converted by type) and the external services.
 pub struct Sandbox<'a> {
     pub plugin: &'a str,
     pub hosts: &'a [String],
-    pub config: &'a [(String, String)],
+    pub config: &'a [(String, Value)],
     pub services: Services,
 }
 
@@ -70,14 +73,14 @@ impl Host {
 pub(super) fn install<'js>(
     ctx: &Ctx<'js>,
     host: Host,
-    config: &[(String, String)],
+    config: &[(String, Value)],
 ) -> rquickjs::Result<()> {
     if ctx.store_userdata(host).is_err() {
         return Err(Exception::throw_internal(ctx, "宿主数据已安装"));
     }
     let values = Object::new(ctx.clone())?;
     for (name, value) in config {
-        values.set(name.as_str(), value.as_str())?;
+        values.set(name.as_str(), super::to_js(ctx, value)?)?;
     }
     ctx.globals().set("config", values)?;
     // Config items are read-only: the object is frozen and the global name cannot be reassigned either (a module is in strict mode, so that throws a TypeError)

@@ -2,14 +2,14 @@
 // @id          orange-theme-example
 // @name        橙色主题示例
 // @version     1
-// @api         1
+// @api         2
 // @provides    theme
 // @description 强调色换成橙色，毛玻璃更厚一些。不写着色器，只改颜色与模糊
 // ==/NTVPlugin==
 
 // ext/ntv-native/plugins/liquid-glass.js.
 
-export function theme() {
+function get() {
   return {
     colors: {
       highlight: "#ff9f0a",
@@ -20,3 +20,5 @@ export function theme() {
     glass: { blur: 32 },
   };
 }
+
+export const theme = { get };

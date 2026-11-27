@@ -1,13 +1,14 @@
 // ==NTVPlugin==
 // @id          liquid-glass
 // @name        液态玻璃
-// @version     2
-// @api         1
+// @version     3
+// @api         2
 // @provides    theme
 // @description 浮在画面上的导航栏、返回钮、播放钮换成液态玻璃：边缘像透镜一样折射背后的画面，带一圈高光。设备不支持着色器时仍是毛玻璃
 // ==/NTVPlugin==
 
-// theme() → { colors?: { token: "#rrggbb[aa]" }, glass?: { blur?, shader?, uniforms? } }
+// The built-in theme plugin, and an example of how to write one (see docs_zh/plugins/theme.md):
+// theme.get() → { colors?: { token: "#rrggbb[aa]" }, glass?: { blur?, shader?, uniforms? } }
 // The shader is WGSL defining fn shade(uv: vec2f) -> vec4f; sample_backdrop(uv) reads the picture behind the control and nsh.size is the control's size (points).
 // Glass controls are all capsules or circles, so the distance to the edge is computed with "corner radius = half the short side".
 // Before the backdrop has been grabbed sample_backdrop is transparent: samples are accumulated premultiplied and the backdrop's alpha is output,
@@ -62,10 +63,12 @@ fn shade(uv: vec2f) -> vec4f {
 }
 `;
 
-export function theme() {
+function get() {
   return {
     // Clearer glass: the base color barely tints and the edge is a little brighter
     colors: { glass: "#ffffff0f", "glass-border": "#ffffff33" },
     glass: { blur: 20, shader: SHADER, uniforms: { tint: "#ffffff10", strength: 9 } },
   };
 }
+
+export const theme = { get };

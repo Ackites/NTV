@@ -17,8 +17,8 @@ pub const MANIFEST: &str = "\
 // ==NTVPlugin==
 // @id          maccms
 // @name        苹果 CMS
-// @version     2
-// @api         1
+// @version     3
+// @api         2
 // @provides    source
 // @description 苹果 CMS 采集接口（V10 / V8，JSON / XML / 海洋 xmlsea，UTF-8 / GBK；兼容海洋、飞飞、马克斯、赞片、赤兔等 CMS 资源站）；每个资源站添加为一个播放源
 // @hosts       *
@@ -26,7 +26,7 @@ pub const MANIFEST: &str = "\
 // ==/NTVPlugin==
 ";
 
-pub fn call(export: String, args: Vec<Value>, config: Vec<(String, String)>) -> NativeFuture {
+pub fn call(export: String, args: Vec<Value>, config: Vec<(String, Value)>) -> NativeFuture {
     Box::pin(run(Nsh, export, args, config))
 }
 
@@ -52,15 +52,22 @@ async fn run(
     net: impl Get,
     export: String,
     args: Vec<Value>,
-    config: Vec<(String, String)>,
+    config: Vec<(String, Value)>,
 ) -> Result<Value, ScriptError> {
+    if !matches!(
+        export.as_str(),
+        "source.validate" | "source.search" | "source.detail"
+    ) {
+        return Err(ScriptError::MissingExport(export));
+    }
     let api = config
         .into_iter()
         .find_map(|(name, value)| (name == "api").then_some(value))
+        .and_then(|v| v.as_str().map(str::to_owned))
         .ok_or_else(|| failed("请填写接口地址"))?;
     let base = endpoint::normalize(&api).map_err(failed)?;
     match export.as_str() {
-        "validate" => {
+        "source.validate" => {
             fetch(&net, &base, &[("ac", "list")])
                 .await
                 .map_err(failed)?;
@@ -72,13 +79,13 @@ async fn run(
                 Ok(_) => Ok(json!({ "api": base })),
             }
         }
-        "search" => {
+        "source.search" => {
             let keyword = args.first().and_then(Value::as_str).unwrap_or_default();
             let page = page_arg(args.get(1)).to_string();
             let response = vod(&net, &base, &[("wd", keyword), ("pg", page.as_str())]).await;
             Ok(page_json(response.map_err(failed)?))
         }
-        "detail" => {
+        "source.detail" => {
             let id = args.first().and_then(Value::as_str).unwrap_or_default();
             let items = vod(&net, &base, &[("ids", id)])
                 .await
@@ -259,17 +266,14 @@ mod tests {
     const LIST: &str = r#"{"code":1,"page":1,"pagecount":1,"total":0,"list":[]}"#;
     const ONE: &str = r#"{"code":1,"page":1,"pagecount":3,"list":[{"vod_id":7,"vod_name":"片7","vod_play_from":"m3u8","vod_play_url":"第1集$https://a.com/1.m3u8"}]}"#;
 
-    fn api() -> Vec<(String, String)> {
-        vec![(
-            "api".to_owned(),
-            "a.com/api.php/provide/vod/at/xml".to_owned(),
-        )]
+    fn api() -> Vec<(String, Value)> {
+        vec![("api".to_owned(), json!("a.com/api.php/provide/vod/at/xml"))]
     }
 
     #[test]
     fn 测试连接_规范化地址并试搜索() {
         let s = site(vec![("list", Ok(LIST)), ("detail", Ok(ONE))]);
-        let v = block_on(run(&s, "validate".into(), vec![], api())).unwrap();
+        let v = block_on(run(&s, "source.validate".into(), vec![], api())).unwrap();
         assert_eq!(v, json!({ "api": "http://a.com/api.php/provide/vod/" }));
         let log = s.log.borrow();
         assert_eq!(log.len(), 2);
@@ -287,7 +291,7 @@ mod tests {
             ("detail", Ok(forbid)),
             ("videolist", Ok(forbid)),
         ]);
-        let e = block_on(run(&s, "validate".into(), vec![], api())).unwrap_err();
+        let e = block_on(run(&s, "source.validate".into(), vec![], api())).unwrap_err();
         assert!(e.to_string().contains("不支持按片名搜索"), "{e}");
         assert_eq!(s.log.borrow().len(), 2);
     }
@@ -296,16 +300,22 @@ mod tests {
     fn 不认_ac_detail_的老站退回_videolist() {
         let page = "<!DOCTYPE html><html><body>首页</body></html>";
         let s = site(vec![("detail", Ok(page)), ("videolist", Ok(ONE))]);
-        let v = block_on(run(&s, "search".into(), vec![json!("片"), json!(1)], api())).unwrap();
+        let v = block_on(run(
+            &s,
+            "source.search".into(),
+            vec![json!("片"), json!(1)],
+            api(),
+        ))
+        .unwrap();
         assert_eq!(v["items"][0]["id"], json!("7"));
         assert_eq!(v["hasMore"], json!(true));
-        let v = block_on(run(&s, "detail".into(), vec![json!("7")], api())).unwrap();
+        let v = block_on(run(&s, "source.detail".into(), vec![json!("7")], api())).unwrap();
         assert_eq!(
             v["lines"][0]["episodes"][0]["url"],
             json!("https://a.com/1.m3u8")
         );
         let s = site(vec![("videolist", Ok(ONE))]);
-        assert!(block_on(run(&s, "detail".into(), vec![json!("7")], api())).is_ok());
+        assert!(block_on(run(&s, "source.detail".into(), vec![json!("7")], api())).is_ok());
     }
 
     #[test]
@@ -314,20 +324,21 @@ mod tests {
             ("detail", Err(HttpError::Timeout)),
             ("videolist", Ok(ONE)),
         ]);
-        let e = block_on(run(&s, "detail".into(), vec![json!("7")], api())).unwrap_err();
+        let e = block_on(run(&s, "source.detail".into(), vec![json!("7")], api())).unwrap_err();
         assert_eq!(e.to_string(), "请求超时");
         assert_eq!(s.log.borrow().len(), 1);
     }
 
     #[test]
     fn 缺少接口地址或不认识的导出() {
-        let e = block_on(call("search".into(), vec![], vec![])).unwrap_err();
+        let e = block_on(call("source.search".into(), vec![], vec![])).unwrap_err();
         assert_eq!(e.to_string(), "请填写接口地址");
-        let config = vec![("api".to_owned(), "ftp://a.com/".to_owned())];
-        let e = block_on(call("search".into(), vec![], config)).unwrap_err();
+        let config = vec![("api".to_owned(), json!("ftp://a.com/"))];
+        let e = block_on(call("source.search".into(), vec![], config)).unwrap_err();
         assert!(e.to_string().contains("http"), "{e}");
-        let config = vec![("api".to_owned(), "https://a.com/".to_owned())];
-        let e = block_on(call("lists".into(), vec![], config)).unwrap_err();
-        assert_eq!(e, ScriptError::MissingExport("lists".to_owned()));
+        for export in ["validate", "catalog.lists", "search"] {
+            let e = block_on(call(export.into(), vec![], vec![])).unwrap_err();
+            assert_eq!(e, ScriptError::MissingExport(export.to_owned()));
+        }
     }
 }

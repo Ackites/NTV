@@ -1,6 +1,8 @@
 // The app's own ui layer (a dark design): pages import controls only from here, never using nsh/base's controls directly or writing colors, radii and font sizes themselves.
 export { Artwork } from "./artwork";
 export { ActionButton, Button, Chip, IconButton } from "./button";
+export { SelectRow, Toggle } from "./choice";
+export type { ChoiceOption } from "./choice";
 export type { ButtonProps, ButtonSize, ButtonVariant, IconButtonVariant } from "./button";
 export { GlassBackdrop, GlassGroup, glassLook, setGlassLook } from "./glass";
 export type { GlassLook } from "./glass";

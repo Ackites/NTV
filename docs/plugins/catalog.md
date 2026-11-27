@@ -8,6 +8,12 @@
 
 ## 导出函数
 
+都放在导出对象 `catalog` 里：
+
+```js
+export const catalog = { lists, list, detail, search, related };
+```
+
 | 函数 | 返回 | 何时调用 |
 |---|---|---|
 | `lists()` | `MediaList[]` | 首页加载时（换首页来源、改配置项后重新加载） |
@@ -15,9 +21,10 @@
 | `detail(id)` | `MediaDetail \| null` | 打开影视详情；没有这一条时返回 `null`（显示“没有找到这部影视的资料”） |
 | `search(keyword, page)` | `{ items: Media[], hasMore }` | 搜索 Tab：停止输入 0.5 秒后。`keyword` 已去首尾空白，空关键词不会调用 |
 | `related(id)` | `Media[]` | 可选。详情页的“相关推荐”与首页的“猜你喜欢”（最近看过、其次收藏的 3 部各自的推荐轮流合成一排，去掉看过与收藏的）。没导出、返回空数组或出错时那一排不显示；与 `id` 相同的条目自动去掉，最多取 30 条 |
-| `validate()` | 任意 | 可选。插件页“保存并测试连接”时调用，抛错即“连接失败：原因” |
 
 都可以是 `async`。整体形状不对会报错（如 `list` 返回数组：“插件返回的数据无效：list 应返回 { items, hasMore }”）；单个条目无效只丢掉它自己。
+
+插件有 `@setting`（如 API 令牌）时，测试连接用**顶层**导出的 `validate()`，不在 `catalog` 里，见下文。
 
 ## 榜单 `MediaList`
 
@@ -94,7 +101,7 @@
 
 ## validate（可选）
 
-插件有 `@setting` 时，插件页有“保存并测试连接”：先保存，再调 `validate()`。没导出 `validate` 时只保存。建议请求一个最便宜的接口，把令牌无效这类错误转成清楚的中文：
+插件页“保存”时先存下插件级配置项，再调顶层导出的 `validate()`：抛错即“连接失败：原因”；返回对象时，其中声明过的插件级配置项按整理后的值存下（如去掉令牌两端的空白）。没导出 `validate` 时只保存。建议请求一个最便宜的接口，把令牌无效这类错误转成清楚的中文：
 
 ```js
 export async function validate() {
@@ -109,7 +116,7 @@ export async function validate() {
 给一部影视的相关推荐，条目格式与榜单相同。没有推荐时返回 `[]`，不要抛错（比如接口对这部片 404）：
 
 ```js
-export async function related(id) {
+async function related(id) {
   const [kind, sid] = String(id).split("/");
   try {
     const data = JSON.parse(await http.get(`https://api.example/${kind}/${sid}/recommendations`));

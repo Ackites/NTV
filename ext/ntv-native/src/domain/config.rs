@@ -1,0 +1,310 @@
+//! Config items: the manifest's `@setting` (plugin level, filled in once by the user) and `@field`
+//! (instance level, one per playback source instance), plus `@option` (the choices of a `select` item).
+//!
+//! ```js
+//! // @setting TOKEN  secret    read access token
+//! // @setting PROXY  url?      proxy URL
+//! // @setting ADULT  bool      show age-restricted content
+//! // @setting REGION select    region
+//! // @option  REGION cn Mainland China
+//! // @option  REGION us United States
+//! ```
+//!
+//! - Types: `text`, `secret` (hidden input), `url` (URL keyboard), `bool` (switch), `select` (choose one);
+//! - `text` / `secret` / `url` are required by default and become optional with a `?` after the type;
+//!   `bool` defaults to off and `select` to its first choice, neither ever makes a plugin "needs
+//!   configuration", so neither can take a `?`;
+//! - What the user fills in is always stored as a string on the device (switches as `"true"` /
+
+use nsh_core::prelude::*;
+use serde_json::Value;
+
+use super::ManifestError;
+
+/// The type of a config item: it decides the control in the UI and the value handed to the plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+pub enum FieldKind {
+    /// Plain text.
+    Text,
+    /// Secret: a hidden input.
+    Secret,
+    /// URL: the URL keyboard.
+    Url,
+    /// Switch: the plugin gets `true` / `false`, off by default.
+    Bool,
+    /// Choose one: the plugin gets the selected value, the first choice by default.
+    Select,
+}
+
+impl FieldKind {
+    /// Whether it is text-like (an input field): it may be empty, hence required and optional ones.
+    fn textual(self) -> bool {
+        matches!(self, Self::Text | Self::Secret | Self::Url)
+    }
+}
+
+/// One choice of a `select` config item.
+#[derive(Debug, Clone, PartialEq, Eq, JsObject)]
+pub struct ConfigOption {
+    /// The value stored and handed to the plugin.
+    pub value: String,
+    /// The name shown to the user.
+    pub label: String,
+}
+
+/// One config item.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct ConfigField {
+    /// The name: starts with a letter, then letters, digits and `_`; in a script it is `config.name`.
+    pub name: String,
+    /// The type.
+    pub kind: FieldKind,
+    /// The name shown to the user.
+    pub label: String,
+    /// Whether it is optional (only text-like items can be; switches and choices always have a default).
+    pub optional: bool,
+    /// The choices of a `select`, in declaration order; empty for other types.
+    pub options: Vec<ConfigOption>,
+}
+
+impl ConfigField {
+    /// Reads `name type[?] description`; the name is used when there is no description. `what` is the
+    pub(super) fn parse(value: &str, what: &str) -> Result<Self, ManifestError> {
+        let err = |m: String| ManifestError(m);
+        let mut parts = value.splitn(3, char::is_whitespace);
+        let name = parts.next().unwrap_or_default();
+        let kind = parts.next().unwrap_or_default();
+        let label = parts.next().unwrap_or_default().trim();
+        if !valid_name(name) {
+            return Err(err(format!("{what} 的名称应为字母开头的字母、数字、_")));
+        }
+        let (kind, optional) = match kind.strip_suffix('?') {
+            Some(kind) => (kind, true),
+            None => (kind, false),
+        };
+        let kind = match kind {
+            "text" => FieldKind::Text,
+            "secret" => FieldKind::Secret,
+            "url" => FieldKind::Url,
+            "bool" => FieldKind::Bool,
+            "select" => FieldKind::Select,
+            _ => {
+                return Err(err(format!(
+                    "{what} {name} 的类型应为 text、secret、url、bool 或 select"
+                )));
+            }
+        };
+        if optional && !kind.textual() {
+            return Err(err(format!(
+                "{what} {name}：bool 与 select 总有默认值，不能加 ?"
+            )));
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            kind,
+            label: if label.is_empty() { name } else { label }.to_owned(),
+            optional,
+            options: Vec::new(),
+        })
+    }
+
+    /// Whether the user has to fill it in: the plugin is unusable until they do.
+    pub fn required(&self) -> bool {
+        self.kind.textual() && !self.optional
+    }
+
+    /// The value handed to the plugin: `raw` is the string stored on the device (`None` when unfilled).
+    /// Text-like items are trimmed and empty ones are left out; a switch only accepts `"true"`; a
+    pub fn value(&self, raw: Option<&str>) -> Option<Value> {
+        let raw = raw.map(str::trim).filter(|s| !s.is_empty());
+        match self.kind {
+            FieldKind::Text | FieldKind::Secret | FieldKind::Url => raw.map(Value::from),
+            FieldKind::Bool => Some(Value::Bool(raw == Some("true"))),
+            FieldKind::Select => {
+                let chosen = self.options.iter().find(|o| Some(o.value.as_str()) == raw);
+                chosen
+                    .or(self.options.first())
+                    .map(|o| Value::from(o.value.as_str()))
+            }
+        }
+    }
+
+    pub fn stored(&self, value: &Value) -> Option<String> {
+        match (self.kind, value) {
+            (FieldKind::Bool, Value::Bool(b)) => Some(b.to_string()),
+            (FieldKind::Select, Value::String(s)) => self
+                .options
+                .iter()
+                .any(|o| o.value == *s)
+                .then(|| s.clone()),
+            (FieldKind::Text | FieldKind::Secret | FieldKind::Url, Value::String(s)) => {
+                Some(s.trim().to_owned()).filter(|s| !s.is_empty())
+            }
+            _ => None,
+        }
+    }
+}
+
+/// One line of `@option name value display name` (the value is used when there is no display name):
+pub(super) fn parse_option(value: &str) -> Result<(String, ConfigOption), ManifestError> {
+    let mut parts = value.splitn(3, char::is_whitespace);
+    let name = parts.next().unwrap_or_default();
+    let option = parts.next().unwrap_or_default();
+    let label = parts.next().unwrap_or_default().trim();
+    if !valid_name(name) || option.is_empty() {
+        return Err(ManifestError(
+            "@option 应写成「配置项名称 值 显示名」".to_owned(),
+        ));
+    }
+    let label = if label.is_empty() { option } else { label };
+    Ok((
+        name.to_owned(),
+        ConfigOption {
+            value: option.to_owned(),
+            label: label.to_owned(),
+        },
+    ))
+}
+
+/// Attaches the choices read to the `select` config items of the same name and checks that every
+pub(super) fn attach_options(
+    fields: &mut [ConfigField],
+    options: Vec<(String, ConfigOption)>,
+) -> Result<(), ManifestError> {
+    let err = |m: String| Err(ManifestError(m));
+    for (name, option) in options {
+        let Some(field) = fields.iter_mut().find(|f| f.name == name) else {
+            return err(format!("@option {name}：没有这个配置项"));
+        };
+        if field.kind != FieldKind::Select {
+            return err(format!("@option {name}：只有 select 配置项有选项"));
+        }
+        if field.options.iter().any(|o| o.value == option.value) {
+            return err(format!("@option {name}：选项「{}」重复", option.value));
+        }
+        field.options.push(option);
+    }
+    match fields
+        .iter()
+        .find(|f| f.kind == FieldKind::Select && f.options.is_empty())
+    {
+        Some(field) => err(format!(
+            "select 配置项 {} 要用 @option 声明选项",
+            field.name
+        )),
+        None => Ok(()),
+    }
+}
+
+/// A config item name: starts with a letter, then letters, digits and `_`.
+fn valid_name(name: &str) -> bool {
+    name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn field(value: &str) -> ConfigField {
+        ConfigField::parse(value, "@setting").unwrap()
+    }
+
+    fn select() -> ConfigField {
+        let mut fields = [field("REGION select 地区")];
+        let options = ["REGION cn 中国大陆", "REGION us"]
+            .into_iter()
+            .map(|o| parse_option(o).unwrap())
+            .collect();
+        attach_options(&mut fields, options).unwrap();
+        fields[0].clone()
+    }
+
+    #[test]
+    fn 读出配置项() {
+        let f = field("PROXY url? 代理地址");
+        assert_eq!(
+            (f.kind, f.optional, f.label.as_str()),
+            (FieldKind::Url, true, "代理地址")
+        );
+        assert!(!f.required());
+        assert!(field("TOKEN secret").required());
+        assert!(!field("ADULT bool 显示").required());
+        let s = select();
+        assert_eq!(
+            s.options,
+            [
+                ConfigOption {
+                    value: "cn".into(),
+                    label: "中国大陆".into()
+                },
+                ConfigOption {
+                    value: "us".into(),
+                    label: "us".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn 无效的配置项() {
+        let cases = [
+            ("1x text", "名称"),
+            ("KEY number", "类型"),
+            ("KEY bool?", "不能加 ?"),
+            ("KEY select?", "不能加 ?"),
+        ];
+        for (value, expected) in cases {
+            let e = ConfigField::parse(value, "@setting").unwrap_err().0;
+            assert!(e.contains(expected), "{value:?} -> {e}");
+        }
+        assert!(parse_option("REGION").is_err());
+        let attach = |fields: &mut [ConfigField], option: &str| {
+            attach_options(fields, vec![parse_option(option).unwrap()])
+                .unwrap_err()
+                .0
+        };
+        assert!(attach(&mut [field("A text")], "B x").contains("没有这个配置项"));
+        assert!(attach(&mut [field("A text")], "A x").contains("只有 select"));
+        let mut fields = [select()];
+        assert!(attach(&mut fields, "REGION cn").contains("重复"));
+        let e = attach_options(&mut [field("A select")], vec![])
+            .unwrap_err()
+            .0;
+        assert!(e.contains("要用 @option"), "{e}");
+    }
+
+    #[test]
+    fn 按类型交给插件() {
+        let text = field("T text");
+        assert_eq!(text.value(Some("  a ")), Some(json!("a")));
+        assert_eq!(text.value(Some("  ")), None);
+        assert_eq!(text.value(None), None);
+        let flag = field("B bool");
+        assert_eq!(flag.value(Some("true")), Some(json!(true)));
+        assert_eq!(flag.value(Some("yes")), Some(json!(false)));
+        assert_eq!(flag.value(None), Some(json!(false)));
+        let s = select();
+        assert_eq!(s.value(Some("us")), Some(json!("us")));
+        assert_eq!(s.value(Some("jp")), Some(json!("cn")));
+        assert_eq!(s.value(None), Some(json!("cn")));
+    }
+
+    #[test]
+    fn 插件交回的值() {
+        assert_eq!(
+            field("T url").stored(&json!(" https://a/ ")).as_deref(),
+            Some("https://a/")
+        );
+        assert_eq!(field("T url").stored(&json!(1)), None);
+        assert_eq!(
+            field("B bool").stored(&json!(true)).as_deref(),
+            Some("true")
+        );
+        assert_eq!(field("B bool").stored(&json!("true")), None);
+        assert_eq!(select().stored(&json!("us")).as_deref(), Some("us"));
+        assert_eq!(select().stored(&json!("jp")), None);
+    }
+}

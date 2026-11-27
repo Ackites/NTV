@@ -290,8 +290,8 @@ test("插件：填写 TMDB 令牌、测试连接后设为首页来源", async ()
   await app.press("TMDB");
   expect(app.enabled("role:button[设为首页来源]")).toBe(false);
   await app.type("label:API 读访问令牌", "test-token");
-  await app.press("role:button[保存并测试连接]");
-  await app.waitFor("连接成功");
+  await app.press("role:button[保存]");
+  await app.waitFor("已保存");
   await app.press("role:button[设为首页来源]");
   await app.waitFor("首页正在使用这个来源");
   await app.back();
@@ -322,15 +322,17 @@ function demoPlugin(version: number, hosts = "api.demo.example", id = "demo") {
     `// @id ${id}`,
     "// @name 示例来源",
     `// @version ${version}`,
-    "// @api 1",
+    "// @api 2",
     "// @provides catalog",
     "// @description 测试用插件",
     `// @hosts ${hosts}`,
     "// ==/NTVPlugin==",
-    'export function lists() { return [{ id: "hot", title: "示例热门", layout: "hero" }, { id: "cat", title: "示例分类", layout: "tiles", icon: "不认识" }]; }',
-    'export function list(id, page) { return { items: [{ id: id + "1", kind: "movie", title: "示例的片" + id }], hasMore: false }; }',
-    "export function detail(id) { return null; }",
-    "export function search(keyword, page) { return { items: [], hasMore: false }; }",
+    "export const catalog = {",
+    '  lists() { return [{ id: "hot", title: "示例热门", layout: "hero" }, { id: "cat", title: "示例分类", layout: "tiles", icon: "不认识" }]; },',
+    '  list(id, page) { return { items: [{ id: id + "1", kind: "movie", title: "示例的片" + id }], hasMore: false }; },',
+    "  detail(id) { return null; },",
+    "  search(keyword, page) { return { items: [], hasMore: false }; },",
+    "};",
   ].join("\n");
 }
 
@@ -371,7 +373,8 @@ test("插件订阅：取消确认不添加；重名、不是插件、API 版本�
       [PLUGIN_URL]: { body: demoPlugin(1) },
       "https://ext.example/douban.js": { body: demoPlugin(1, "x.example", "douban") },
       "https://ext.example/page.html": { body: "<html>不是插件</html>" },
-      "https://ext.example/future.js": { body: demoPlugin(1).replace("// @api 1", "// @api 9") },
+      "https://ext.example/future.js": { body: demoPlugin(1).replace("// @api 2", "// @api 9") },
+      "https://ext.example/old.js": { body: demoPlugin(1).replace("// @api 2", "// @api 1") },
       "https://ext.example/gone.js": { status: 404, body: "" },
     },
   });
@@ -392,7 +395,9 @@ test("插件订阅：取消确认不添加；重名、不是插件、API 版本�
   await tryAdd("https://ext.example/page.html");
   await app.waitFor("不是有效的 NTV 插件：插件清单无效：缺少 // ==NTVPlugin== 声明块");
   await tryAdd("https://ext.example/future.js");
-  await app.waitFor("不是有效的 NTV 插件：插件清单无效：插件需要 API 版本 9，应用只支持到 1，请更新应用");
+  await app.waitFor("不是有效的 NTV 插件：插件清单无效：插件需要 API 版本 9，应用只支持到 2，请更新应用");
+  await tryAdd("https://ext.example/old.js");
+  await app.waitFor("不是有效的 NTV 插件：插件清单无效：插件用的是旧的 API 版本 1，应用需要 2，请更新插件");
   await tryAdd("https://ext.example/gone.js");
   await app.waitFor("下载失败：服务器返回 HTTP 404");
   await app.back();
@@ -453,16 +458,23 @@ const DRIVE_PLUGIN = [
   "// @id drive",
   "// @name 示例网盘",
   "// @version 1",
-  "// @api 1",
+  "// @api 2",
   "// @provides source",
   "// @description 测试用播放源插件",
   "// @hosts *",
   "// @setting TOKEN secret 访问令牌",
   "// @field site url 站点地址",
+  "// @field original bool 原画优先",
+  "// @field region select 地区",
+  "// @option region cn 国内",
+  "// @option region hk 香港",
   "// ==/NTVPlugin==",
-  'export function validate() { if (config.TOKEN !== "t") throw new Error("令牌不对"); return { site: config.site.replace(/[/]+$/, "") }; }',
-  'export function search(keyword) { return { items: [{ id: "f1", title: keyword, year: "1994", remarks: "网盘" }], hasMore: false }; }',
-  'export function detail(id) { return { id, title: "肖申克的救赎", lines: [{ name: "原画", episodes: [{ name: "上", url: config.site + "/a.mp4" }, { name: "下", url: config.site + "/b.mkv" }] }] }; }',
+  'export function validate() { if (config.TOKEN !== "t") throw new Error("令牌不对"); }',
+  "export const source = {",
+  '  validate() { return { site: config.site.replace(/[/]+$/, "") }; },',
+  '  search(keyword) { return { items: [{ id: "f1", title: keyword, year: "1994", remarks: "网盘" }], hasMore: false }; },',
+  '  detail(id) { const name = (config.original ? "原画" : "流畅") + "-" + config.region; return { id, title: "肖申克的救赎", lines: [{ name, episodes: [{ name: "上", url: config.site + "/a.mp4" }, { name: "下", url: config.site + "/b.mkv" }] }] }; },',
+  "};",
 ].join("\n");
 
 test("播放源插件：订阅后先填插件配置，再按插件声明的字段添加播放源，点播放用它匹配", async () => {
@@ -478,19 +490,29 @@ test("播放源插件：订阅后先填插件配置，再按插件声明的字�
   await app.press("示例网盘");
   await app.waitFor("先配置「示例网盘」");
   await app.press("role:button[去配置]");
+  // The plugin level validate only tests the token
+  await app.type("label:访问令牌", "x");
+  await app.press("role:button[保存]");
+  await app.waitFor("连接失败：插件的 validate 出错：令牌不对");
+  await app.clear("label:访问令牌");
   await app.type("label:访问令牌", "t");
   await app.press("role:button[保存]");
   await app.waitFor("已保存");
   await app.back();
   await app.type("label:站点地址", "https://pan.example/share/");
   await app.type("label:名称", "我的网盘");
+  // Switches and options: switches off by default and options on the first item
+  await app.press("label:原画优先");
+  await app.press("label:地区");
+  await app.press("香港");
   await app.press("role:button[测试并保存]");
+  // The address tidied by source.validate goes into the instance
   await app.waitFor("示例网盘 · https://pan.example/share");
   await app.back();
   await app.press("role:tab[首页]");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("原画 · 上");
+  await app.waitFor("原画-hk · 上");
 });
 
 test("播放源插件：删除插件时一并删除用它添加的播放源", async () => {
@@ -618,16 +640,18 @@ const RESOLVER_PLUGIN = [
   "// @id share-resolver",
   "// @name 示例解析",
   "// @version 1",
-  "// @api 1",
+  "// @api 2",
   "// @provides resolver",
   "// @hosts api.share.example",
   "// @match *.share.example",
   "// ==/NTVPlugin==",
-  "export async function resolve(url) {",
-  '  if (url.includes("fail")) return null;',
-  '  const r = await http.request({ method: "POST", url: "https://api.share.example/parse", body: JSON.stringify({ url }) });',
-  '  return { url: JSON.parse(r.body).m3u8, headers: { Referer: "https://v.share.example/" } };',
-  "}",
+  "export const resolver = {",
+  "  async resolve(url) {",
+  '    if (url.includes("fail")) return null;',
+  '    const r = await http.request({ method: "POST", url: "https://api.share.example/parse", body: JSON.stringify({ url }) });',
+  '    return { url: JSON.parse(r.body).m3u8, headers: { Referer: "https://v.share.example/" } };',
+  "  },",
+  "};",
 ].join("\n");
 
 /** A resource site whose lines are only playback pages (unplayable without a resolver plugin). */
@@ -687,17 +711,17 @@ test("主题：插件给出的主题出错时不选用，并说明原因", async
     "// @id broken-theme",
     "// @name 坏主题",
     "// @version 1",
-    "// @api 1",
+    "// @api 2",
     "// @provides theme",
     "// ==/NTVPlugin==",
-    'export function theme() { throw new Error("颜色表丢了"); }',
+    'export const theme = { get() { throw new Error("颜色表丢了"); } };',
   ].join("\n");
   const app = await open("./App.tsx", { storage: subscribed(broken, {}, "https://ext.example/theme.js"), network: DOUBAN_NETWORK });
   await app.press("role:tab[我的]");
   await app.press("插件");
   await app.press("坏主题");
   await app.press("role:button[使用这个主题]");
-  await app.waitFor("主题套用失败：插件的 theme 出错：颜色表丢了");
+  await app.waitFor("主题套用失败：插件的 theme.get 出错：颜色表丢了");
   expect(app.count("正在使用这个主题")).toBe(0);
 });
 

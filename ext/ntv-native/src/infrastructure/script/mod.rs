@@ -25,8 +25,9 @@ use std::{
 };
 
 use rquickjs::{
-    AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Function, Module,
-    Value as JsValue, function::Rest, promise::MaybePromise,
+    AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Module, Value as JsValue,
+    function::{Rest, This},
+    promise::MaybePromise,
 };
 use serde_json::Value;
 
@@ -77,6 +78,8 @@ impl fmt::Display for ScriptError {
 }
 
 /// Runs the plugin `source` in the sandbox `sandbox` and calls the exported function `export` with `args` (the items of a JSON array passed in order).
+/// `export` may be a top-level export (`validate`) or "exported object.function name" (`catalog.list`),
+/// the latter called with that object as `this`. The return value becomes JSON; `undefined` becomes `null`.
 pub async fn call(
     source: &str,
     sandbox: &Sandbox<'_>,
@@ -113,7 +116,7 @@ pub async fn call(
 async fn run<'js>(
     ctx: Ctx<'js>,
     host: host::Host,
-    config: &[(String, String)],
+    config: &[(String, Value)],
     source: &str,
     export: &str,
     args: &[Value],
@@ -133,18 +136,39 @@ async fn run<'js>(
         .catch(&ctx)
         .map_err(|e| caught("插件加载失败", e))?;
 
-    let function: Function = module
-        .get::<_, JsValue>(export)
-        .ok()
-        .and_then(|v| v.into_function())
-        .ok_or_else(|| ScriptError::MissingExport(export.to_owned()))?;
+    // Fetch the exported function (and the object it lives on) and call it
+    let missing = || ScriptError::MissingExport(export.to_owned());
+    let (receiver, function) = match export.split_once('.') {
+        None => {
+            let function = module
+                .get::<_, JsValue>(export)
+                .ok()
+                .and_then(|v| v.into_function());
+            (
+                JsValue::new_undefined(ctx.clone()),
+                function.ok_or_else(missing)?,
+            )
+        }
+        Some((namespace, name)) => {
+            let object = module
+                .get::<_, JsValue>(namespace)
+                .ok()
+                .and_then(|v| v.into_object())
+                .ok_or_else(missing)?;
+            let function = object
+                .get::<_, JsValue>(name)
+                .ok()
+                .and_then(|v| v.into_function());
+            (object.into_value(), function.ok_or_else(missing)?)
+        }
+    };
     let what = format!("插件的 {export} 出错");
     let mut js_args = Vec::with_capacity(args.len());
     for arg in args {
         js_args.push(to_js(&ctx, arg).map_err(|e| failed("参数无效", e))?);
     }
     let returned: MaybePromise = function
-        .call((Rest(js_args),))
+        .call((This(receiver), Rest(js_args)))
         .catch(&ctx)
         .map_err(|e| caught(&what, e))?;
     // An async function returns a Promise: wait for it (driving the host's network requests here while waiting)

@@ -5,7 +5,7 @@
 //! // @id           douban
 //! // @name         Douban
 //! // @version      1
-//! // @api          1
+//! // @api          2
 //! // @provides     catalog
 //! // @description  Douban movie and series lists, media details and search
 //! // @hosts        m.douban.com
@@ -16,16 +16,24 @@
 //! - `@hosts`: the hosts the script may reach through `http.get` (subdomains included; `*` for any host);
 //! - `@setting name type description`: plugin-level config items, filled in once by the user (such as an API token);
 //! - `@field name type description`: instance-level config items (`source` only): one filled in per instance (such as a resource site's API URL);
+//! - `@option name value display name`: the choices of a `select` config item;
 //!
+//! The types and values of config items are in [`super::config`]; the values are only stored on the user's device and the script reads them from the global `config`.
+//!
+//! A plugin exports an object named after each extension point (`export const catalog = { lists, ... }`) and the host calls "extension point.function name";
+//! the plugin-level `validate` is exported at the top level.
 
 use std::fmt;
 
 use nsh_core::prelude::*;
 
+use super::config::{self, ConfigField, ConfigOption};
+
 const BEGIN: &str = "==NTVPlugin==";
 const END: &str = "==/NTVPlugin==";
 
-pub const API_VERSION: u32 = 1;
+/// The plugin API version the host implements: the manifest's `@api` must equal it (older plugin versions are not supported).
+pub const API_VERSION: u32 = 2;
 
 /// The extension points a plugin can provide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
@@ -40,6 +48,16 @@ pub enum Capability {
 }
 
 impl Capability {
+    /// The name in the manifest and the script: how `@provides` writes it, and the name of the object the plugin exports.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Catalog => "catalog",
+            Self::Source => "source",
+            Self::Resolver => "resolver",
+            Self::Theme => "theme",
+        }
+    }
+
     fn parse(value: &str) -> Option<Self> {
         match value {
             "catalog" => Some(Self::Catalog),
@@ -59,26 +77,6 @@ impl Capability {
             Self::Theme => "主题",
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
-pub enum FieldKind {
-    /// Plain text.
-    Text,
-    /// Secret: a hidden input.
-    Secret,
-    /// URL: the URL keyboard.
-    Url,
-}
-
-/// One config item.
-#[derive(Debug, Clone, PartialEq, JsObject)]
-pub struct ConfigField {
-    /// The name: starts with a letter, then letters, digits and `_`; in a script it is `config.name`.
-    pub name: String,
-    /// The type.
-    pub kind: FieldKind,
-    pub label: String,
 }
 
 /// A plugin manifest.
@@ -124,11 +122,9 @@ impl PluginManifest {
         self.provides.contains(&capability)
     }
 
-    pub fn config_names(&self) -> impl Iterator<Item = &str> {
-        self.settings
-            .iter()
-            .chain(&self.fields)
-            .map(|f| f.name.as_str())
+    /// All the config items, plugin level and instance level.
+    pub fn config_fields(&self) -> impl Iterator<Item = &ConfigField> {
+        self.settings.iter().chain(&self.fields)
     }
 
     /// Reads the manifest out of a plugin's source.
@@ -177,6 +173,7 @@ struct Draft {
     image_referer: Option<String>,
     settings: Vec<ConfigField>,
     fields: Vec<ConfigField>,
+    options: Vec<(String, ConfigOption)>,
     matches: Vec<String>,
 }
 
@@ -208,8 +205,9 @@ impl Draft {
             "description" => self.description = Some(value.to_owned()).filter(|s| !s.is_empty()),
             "hosts" => self.hosts.extend(domains(value)),
             "imageReferer" => self.image_referer = Some(value.to_owned()).filter(|s| !s.is_empty()),
-            "setting" => self.settings.push(config_field(value, "@setting")?),
-            "field" => self.fields.push(config_field(value, "@field")?),
+            "setting" => self.settings.push(ConfigField::parse(value, "@setting")?),
+            "field" => self.fields.push(ConfigField::parse(value, "@field")?),
+            "option" => self.options.push(config::parse_option(value)?),
             "match" => self.matches.extend(domains(value)),
             // Unknown fields are left for a later API version
             _ => {}
@@ -217,7 +215,7 @@ impl Draft {
         Ok(())
     }
 
-    fn finish(self) -> Result<PluginManifest, ManifestError> {
+    fn finish(mut self) -> Result<PluginManifest, ManifestError> {
         let err = |m: &str| Err(ManifestError(m.to_owned()));
         let id_ok = !self.id.is_empty()
             && self
@@ -239,6 +237,11 @@ impl Draft {
         if api > API_VERSION {
             return Err(ManifestError(format!(
                 "插件需要 API 版本 {api}，应用只支持到 {API_VERSION}，请更新应用"
+            )));
+        }
+        if api < API_VERSION {
+            return Err(ManifestError(format!(
+                "插件用的是旧的 API 版本 {api}，应用需要 {API_VERSION}，请更新插件"
             )));
         }
         if self.provides.is_empty() {
@@ -265,6 +268,13 @@ impl Draft {
         if let Some(pair) = names.windows(2).find(|w| w[0] == w[1]) {
             return Err(ManifestError(format!("配置项「{}」重名", pair[0])));
         }
+        // Names are unique, so every choice attaches to exactly one config item: plugin level and instance level are merged to attach them, then split apart again
+        let settings_len = self.settings.len();
+        let mut all = std::mem::take(&mut self.settings);
+        all.append(&mut self.fields);
+        config::attach_options(&mut all, std::mem::take(&mut self.options))?;
+        self.fields = all.split_off(settings_len);
+        self.settings = all;
         Ok(PluginManifest {
             id: self.id,
             name: self.name,
@@ -286,35 +296,6 @@ fn domains(value: &str) -> impl Iterator<Item = String> + '_ {
     value.split_whitespace().map(str::to_ascii_lowercase)
 }
 
-fn config_field(value: &str, what: &str) -> Result<ConfigField, ManifestError> {
-    let mut parts = value.splitn(3, char::is_whitespace);
-    let name = parts.next().unwrap_or_default();
-    let kind = parts.next().unwrap_or_default();
-    let label = parts.next().unwrap_or_default().trim();
-    let name_ok = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !name_ok {
-        return Err(ManifestError(format!(
-            "{what} 的名称应为字母开头的字母、数字、_"
-        )));
-    }
-    let kind = match kind {
-        "text" => FieldKind::Text,
-        "secret" => FieldKind::Secret,
-        "url" => FieldKind::Url,
-        _ => {
-            return Err(ManifestError(format!(
-                "{what} {name} 的类型应为 text、secret 或 url"
-            )));
-        }
-    };
-    Ok(ConfigField {
-        name: name.to_owned(),
-        kind,
-        label: if label.is_empty() { name } else { label }.to_owned(),
-    })
-}
-
 /// The text of a `// text` line.
 fn comment(line: &str) -> Option<&str> {
     line.strip_prefix("//").map(str::trim)
@@ -323,8 +304,9 @@ fn comment(line: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::FieldKind;
 
-    const HEAD: &str = "// ==NTVPlugin==\n// @id douban\n// @name 豆瓣\n// @version 2\n// @api 1\n";
+    const HEAD: &str = "// ==NTVPlugin==\n// @id douban\n// @name 豆瓣\n// @version 2\n// @api 2\n";
 
     fn parse(body: &str) -> Result<PluginManifest, String> {
         PluginManifest::parse(&format!("{HEAD}{body}// ==/NTVPlugin==\n"))
@@ -334,12 +316,12 @@ mod tests {
     #[test]
     fn 读出清单() {
         let m = parse(
-            "// @provides catalog\n// @provides source catalog\n// @description  说明\n// @hosts m.douban.com\n// @hosts  API.example.com x.org\n// @imageReferer https://m.douban.com/\n// @setting TMDB_TOKEN secret TMDB 读访问令牌\n// @field api url 接口地址\n// @field note text\n// @future 忽略\n",
+            "// @provides catalog\n// @provides source catalog\n// @description  说明\n// @hosts m.douban.com\n// @hosts  API.example.com x.org\n// @imageReferer https://m.douban.com/\n// @setting TMDB_TOKEN secret TMDB 读访问令牌\n// @field api url 接口地址\n// @field note text?\n// @field mode select 模式\n// @option mode m3u8 只要 m3u8\n// @option mode all\n// @future 忽略\n",
         )
         .unwrap();
         assert_eq!(
             (m.id.as_str(), m.name.as_str(), m.version, m.api),
-            ("douban", "豆瓣", 2, 1)
+            ("douban", "豆瓣", 2, 2)
         );
         assert_eq!(m.provides, [Capability::Catalog, Capability::Source]);
         assert_eq!(m.description.as_deref(), Some("说明"));
@@ -347,7 +329,7 @@ mod tests {
         assert_eq!(m.image_referer.as_deref(), Some("https://m.douban.com/"));
         let fields = |v: &[ConfigField]| {
             v.iter()
-                .map(|f| (f.name.clone(), f.kind, f.label.clone()))
+                .map(|f| (f.name.clone(), f.kind, f.label.clone(), f.optional))
                 .collect::<Vec<_>>()
         };
         assert_eq!(
@@ -355,19 +337,39 @@ mod tests {
             [(
                 "TMDB_TOKEN".to_owned(),
                 FieldKind::Secret,
-                "TMDB 读访问令牌".to_owned()
+                "TMDB 读访问令牌".to_owned(),
+                false
             )]
         );
         assert_eq!(
             fields(&m.fields),
             [
-                ("api".to_owned(), FieldKind::Url, "接口地址".to_owned()),
-                ("note".to_owned(), FieldKind::Text, "note".to_owned())
+                (
+                    "api".to_owned(),
+                    FieldKind::Url,
+                    "接口地址".to_owned(),
+                    false
+                ),
+                ("note".to_owned(), FieldKind::Text, "note".to_owned(), true),
+                (
+                    "mode".to_owned(),
+                    FieldKind::Select,
+                    "模式".to_owned(),
+                    false
+                )
             ]
         );
+        let options: Vec<_> = m.fields[2]
+            .options
+            .iter()
+            .map(|o| (o.value.as_str(), o.label.as_str()))
+            .collect();
+        assert_eq!(options, [("m3u8", "只要 m3u8"), ("all", "all")]);
         assert_eq!(
-            m.config_names().collect::<Vec<_>>(),
-            ["TMDB_TOKEN", "api", "note"]
+            m.config_fields()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>(),
+            ["TMDB_TOKEN", "api", "note", "mode"]
         );
     }
 
@@ -423,6 +425,11 @@ mod tests {
             ),
             ("// @provides catalog\n// @setting 1x text\n", "名称"),
             ("// @provides catalog\n// @setting KEY number\n", "类型"),
+            (
+                "// @provides catalog\n// @setting KEY select\n",
+                "要用 @option",
+            ),
+            ("// @provides catalog\n// @option KEY a\n", "没有这个配置项"),
             ("// @provides catalog\n// @setting\n", "名称"),
             ("// @provides catalog\n// @field api url\n", "@field 只用于"),
             ("// @provides resolver\n", "@match"),
@@ -446,10 +453,14 @@ mod tests {
         };
         let e = PluginManifest::parse(&src("")).unwrap_err().to_string();
         assert!(e.contains("缺少 @api"), "{e}");
-        let e = PluginManifest::parse(&src("// @api 2\n"))
+        let e = PluginManifest::parse(&src("// @api 3\n"))
             .unwrap_err()
             .to_string();
         assert!(e.contains("请更新应用"), "{e}");
+        let e = PluginManifest::parse(&src("// @api 1\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("请更新插件"), "{e}");
         let e = PluginManifest::parse(&src("// @api 0\n"))
             .unwrap_err()
             .to_string();

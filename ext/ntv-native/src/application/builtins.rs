@@ -20,7 +20,7 @@ pub type NativeFuture = Pin<Box<dyn Future<Output = Result<Value, ScriptError>>>
 
 pub struct Native {
     pub manifest: &'static str,
-    pub call: fn(export: String, args: Vec<Value>, config: Vec<(String, String)>) -> NativeFuture,
+    pub call: fn(export: String, args: Vec<Value>, config: Vec<(String, Value)>) -> NativeFuture,
 }
 
 const NATIVES: &[Native] = &[Native {

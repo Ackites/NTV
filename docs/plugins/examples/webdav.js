@@ -2,7 +2,7 @@
 // @id          webdav-example
 // @name        WebDAV 示例
 // @version     1
-// @api         1
+// @api         2
 // @provides    source
 // @description 把 WebDAV 目录里的视频当作播放源：按片名匹配子文件夹（剧集，一个文件一集）或视频文件（电影）。AList / OpenList 挂载的夸克、阿里等网盘也是 WebDAV
 // @hosts       *
@@ -69,12 +69,12 @@ function yearOf(name) {
 
 const normalize = (s) => s.toLowerCase().replace(/\s+/g, "");
 
-export async function validate() {
+async function validate() {
   await listDir(root());
   return { url: root() };
 }
 
-export async function search(keyword) {
+async function search(keyword) {
   const kw = normalize(keyword);
   const items = (await rootEntries())
     .filter((e) => (e.dir || VIDEO.test(e.name)) && normalize(titleOf(e.name)).includes(kw))
@@ -82,7 +82,7 @@ export async function search(keyword) {
   return { items, hasMore: false };
 }
 
-export async function detail(id) {
+async function detail(id) {
   const name = decodeURIComponent(id.replace(/\/$/, "").split("/").pop());
   const isDir = id.endsWith("/");
   const files = isDir
@@ -114,3 +114,5 @@ function find(node, tag) {
   }
   return null;
 }
+
+export const source = { validate, search, detail };

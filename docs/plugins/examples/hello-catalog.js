@@ -2,7 +2,7 @@
 // @id          hello-catalog
 // @name        你好媒体库
 // @version     1
-// @api         1
+// @api         2
 // @provides    catalog
 // @description 最小的媒体库插件：两个写死的榜单，不联网。用来照着改
 // ==/NTVPlugin==
@@ -14,7 +14,7 @@ const MOVIES = [
   { id: "tv/3", kind: "tv", title: "请回答1988", year: "2015", subtitle: "20 集" },
 ];
 
-export function lists() {
+function lists() {
   return [
     { id: "hot", title: "热门", layout: "hero" },
     { id: "tv", title: "剧集", layout: "tiles", icon: "tv" },
@@ -22,16 +22,18 @@ export function lists() {
   ];
 }
 
-export function list(id, page) {
+function list(id, page) {
   const items = id === "tv" ? MOVIES.filter((m) => m.kind === "tv") : MOVIES;
   return { items: page === 1 ? items : [], hasMore: false };
 }
 
-export function detail(id) {
+function detail(id) {
   const m = MOVIES.find((x) => x.id === id);
   return m ? { ...m, genres: ["剧情"], countries: [], directors: [], cast: [], backdrops: [] } : null;
 }
 
-export function search(keyword, page) {
+function search(keyword, page) {
   return { items: MOVIES.filter((m) => m.title.includes(keyword)), hasMore: false };
 }
+
+export const catalog = { lists, list, detail, search };

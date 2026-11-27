@@ -1,14 +1,15 @@
 // ==NTVPlugin==
 // @id           douban
 // @name         豆瓣
-// @version      3
-// @api          1
+// @version      4
+// @api          2
 // @provides     catalog
 // @description  豆瓣电影与剧集榜单、影视资料与搜索（m.douban.com 移动端接口）
 // @hosts        m.douban.com
 // @imageReferer https://m.douban.com/
 // ==/NTVPlugin==
 
+// The built-in media library plugin, and an example of how to write one. The contract (see docs_zh/plugins/catalog.md) lives in the exported catalog object:
 // - lists()             → [{ id, title, layout?, icon? }]
 // - list(id, page)      → { items: Media[], hasMore }
 // - detail(id)          → MediaDetail | null
@@ -39,18 +40,18 @@ const LISTS = [
   { id: "show_hot", title: "综艺", layout: "tiles", icon: "mic" },
 ];
 
-export function lists() {
+function lists() {
   return LISTS;
 }
 
-export async function list(id, page) {
+async function list(id, page) {
   const start = (page - 1) * PAGE_SIZE;
   const data = await get(`/subject_collection/${encodeURIComponent(id)}/items?start=${start}&count=${PAGE_SIZE}`);
   const items = (data.subject_collection_items || []).filter((s) => KINDS.includes(s.type)).map((s) => media(s, s.type));
   return { items, hasMore: start + PAGE_SIZE < (data.total || 0) };
 }
 
-export async function search(keyword, page) {
+async function search(keyword, page) {
   const start = (page - 1) * PAGE_SIZE;
   const data = await get(`/search/movie?q=${encodeURIComponent(keyword)}&start=${start}&count=${PAGE_SIZE}`);
   const items = (data.items || [])
@@ -59,7 +60,7 @@ export async function search(keyword, page) {
   return { items, hasMore: start + PAGE_SIZE < (data.total || 0) };
 }
 
-export async function detail(id) {
+async function detail(id) {
   const [kind, sid] = String(id).split("/");
   if (!KINDS.includes(kind) || !/^\d+$/.test(sid || "")) return null;
   const path = `/${kind}/${sid}`;
@@ -97,7 +98,7 @@ export async function detail(id) {
 }
 
 /** Related: Douban's "people who like this also like". A few entries have none (the API answers 404), which gives an empty list. */
-export async function related(id) {
+async function related(id) {
   const [kind, sid] = String(id).split("/");
   if (!KINDS.includes(kind) || !/^\d+$/.test(sid || "")) return [];
   let data;
@@ -150,3 +151,5 @@ function photo(url, size) {
 async function get(path) {
   return JSON.parse(await http.get(API + path, HEADERS));
 }
+
+export const catalog = { lists, list, search, detail, related };

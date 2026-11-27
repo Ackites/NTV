@@ -17,6 +17,12 @@
 
 ## 导出函数
 
+都放在导出对象 `source` 里（与媒体库的 `catalog.search`、`catalog.detail` 互不冲突）：
+
+```js
+export const source = { search, detail, validate };
+```
+
 | 函数 | 返回 | 何时调用 |
 |---|---|---|
 | `search(keyword, page)` | `{ items: SourceItem[], hasMore }` | 匹配播放源、“选择播放源”页。`keyword` 是影视的片名（已去首尾空白），`page` 目前总是 1 |
@@ -25,18 +31,18 @@
 
 ### validate：测试连接并整理配置项
 
-添加实例时，宿主用用户填的配置项调用 `validate()`：
+添加实例时，宿主用用户填的配置项调用 `source.validate()`：
 
 - **抛错** → 表单显示“连接失败：原因”，不保存；
-- **返回对象** → 用其中的字符串值作为这个实例最终保存的配置项（只认清单声明过的名称）。用来规范化用户的写法，比如苹果 CMS 去掉查询串与 `/at/xml/`，WebDAV 补上末尾的 `/`；
+- **返回对象** → 其中声明过的**实例级**配置项按返回的值保存（类型要对得上：`bool` 要布尔值、`select` 要是声明过的选项），没返回的项保持用户填的。用来规范化用户的写法，比如苹果 CMS 去掉查询串与 `/at/xml/`，WebDAV 补上末尾的 `/`；
 - **什么都不返回**（或没导出 `validate`）→ 原样保存。
 
 同一个插件里配置项完全相同的实例不能重复添加（“这个播放源已经添加过了”），比较的是整理之后的值，所以把等价的写法规范成同一种很重要。
 
-有 `@field` 的插件，插件页上的插件级配置项只保存、不测试（这时还没有实例配置项），测试留到添加实例时。
+插件级配置项（`@setting`，如账号令牌）由顶层的 `validate()` 在插件页“保存”时测试，与实例无关；两个 `validate` 各管各的配置项。实例的开关与选项在“编辑播放源”里改，不重新测试。
 
 ```js
-export async function validate() {
+async function validate() {
   const base = config.url.replace(/\/*$/, "/");
   const r = await http.request({ method: "PROPFIND", url: base, headers: { ...auth(), Depth: "0" } });
   if (r.status === 401) throw new Error("用户名或密码不对");
