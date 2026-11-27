@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "strictNullChecks": true,
+    "types": []
+  },
+  "files": ["ntv-plugin.d.ts"],
+  "include": ["examples/*.js", "../../ext/ntv-native/plugins/*.js"]
+}

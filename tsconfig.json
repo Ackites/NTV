@@ -1,4 +1,6 @@
 {
   "extends": "./.nsh/tsconfig.json",
-  "include": ["**/*.ts", "**/*.tsx"]
+  "include": ["**/*.ts", "**/*.tsx"],
+  // The plugin type definitions declare the sandbox's globals and serve plugins only (plugin-sdk/tsconfig.json)
+  "exclude": ["docs/plugins", "node_modules"]
 }

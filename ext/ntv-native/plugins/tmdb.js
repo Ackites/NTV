@@ -19,6 +19,7 @@ const KINDS = ["movie", "tv"];
 /**
  * A list: path is the API path and kind the entry type (for a mixed trending/all it comes from each result's own media_type).
  * layout is the home arrangement (the first hero being large still cards) and tiles are merged into one row of category tiles (icon being the icon).
+ * @type {Array<{ id: string, title: string, layout?: string, icon?: string, path: string, kind?: string }>}
  */
 const LISTS = [
   { id: "trending_day", title: "今日热门", layout: "hero", path: "/trending/all/day" },
@@ -28,14 +29,14 @@ const LISTS = [
   { id: "tv_on_the_air", title: "正在播出", path: "/tv/on_the_air", kind: "tv" },
   { id: "movie_top_rated", title: "高分电影", path: "/movie/top_rated", kind: "movie" },
   { id: "tv_top_rated", title: "高分剧集", path: "/tv/top_rated", kind: "tv" },
-  ...[
+  .../** @type {Array<[string, string, number, string]>} */ ([
     ["action", "动作", 28, "bolt"],
     ["scifi", "科幻", 878, "rocket"],
     ["comedy", "喜剧", 35, "smile"],
     ["horror", "恐怖", 27, "ghost"],
     ["animation", "动画", 16, "sparkles"],
     ["documentary", "纪录片", 99, "globe"],
-  ].map(([id, title, genre, icon]) => ({
+  ]).map(([id, title, genre, icon]) => ({
     id: `genre_${id}`,
     title,
     layout: "tiles",
@@ -248,4 +249,5 @@ function image(path, size) {
   return path ? `${IMAGE}/${size}${path}` : null;
 }
 
+/** @type {NTV.Catalog} */
 export const catalog = { home, list, search, detail, related };

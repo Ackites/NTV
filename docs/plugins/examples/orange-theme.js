@@ -7,6 +7,9 @@
 // @description 强调色换成橙色，毛玻璃更厚一些。不写着色器，只改颜色与模糊
 // ==/NTVPlugin==
 
+// @ts-check
+/// <reference path="../ntv-plugin.d.ts" />
+
 // ext/ntv-native/plugins/liquid-glass.js.
 
 function get() {
@@ -21,4 +24,5 @@ function get() {
   };
 }
 
+/** @type {NTV.Theme} */
 export const theme = { get };

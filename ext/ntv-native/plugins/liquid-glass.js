@@ -71,4 +71,5 @@ function get() {
   };
 }
 
+/** @type {NTV.Theme} */
 export const theme = { get };

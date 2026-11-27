@@ -9,6 +9,9 @@
 // @match       video.example.com
 // ==/NTVPlugin==
 
+// @ts-check
+/// <reference path="../ntv-plugin.d.ts" />
+
 
 const PATTERNS = [/["']?(?:url|src|video)["']?\s*[:=]\s*["']([^"']+\.m3u8[^"']*)["']/i, /(https?:\/\/[^"'\s]+\.m3u8[^"'\s]*)/i];
 
@@ -24,4 +27,5 @@ async function resolve(url) {
   return null;
 }
 
+/** @type {NTV.Resolver} */
 export const resolver = { resolve };

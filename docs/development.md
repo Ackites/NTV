@@ -18,6 +18,7 @@
 nsh check                               # cargo check + tsc，导出给 TSX 的类型生成在 .nsh/types
 nsh build                               # 打 JS bundle：会报 tsc 看不到的问题（未知类名、View 里的裸文本）
 nsh test                                # cargo test + *.test.tsx 无头测试
+pwsh tools/check-plugins.ps1            # 示例与内置插件按 docs/plugins/ntv-plugin.d.ts 做类型检查
 nsh package --target android --run      # 调试签名打包、安装、启动
 ```
 

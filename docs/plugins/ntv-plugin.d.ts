@@ -1,0 +1,388 @@
+// Type definitions for NTV plugins (API 2): the globals the host puts in the sandbox and the shapes of each extension point's exports and return values.
+//
+// Usage: at the top of a plugin file write
+//
+//   // @ts-check
+//   /// <reference path="./ntv-plugin.d.ts" />
+//
+// then type the exported object and the editor completes and checks it:
+//
+//   /** @type {NTV.Catalog} */
+//   export const catalog = { home, list, detail, search };
+//
+// The return types are what the host "accepts": the host tidies them (trimming, numbers to strings, case insensitive, dropping invalid entries),
+// so some fields are wider than the tidied form, as `id` may be a number, `kind` may be uppercase and an optional `null` counts as absent.
+// See the documentation of each extension point under docs/plugins.
+// This file is maintained with the host (tools/check-plugins.ps1 uses it to check the example and built-in plugins).
+
+declare namespace NTV {
+  /** A synchronous or asynchronous result: every exported function may be `async`. */
+  type MaybePromise<T> = T | Promise<T>;
+
+  /** One of the known values, or another spelling the host tidies itself (the editor still completes the known ones). */
+  type Loose<T extends string> = T | (string & {});
+
+  /** An id inside a plugin: a string or a number, handed back as it is to `detail(id)` and the like (as a string when handed back). */
+  type Id = string | number;
+
+  // ---------- The media library: catalog ----------
+
+  /** The media library's exported object: `export const catalog = { ... }`. */
+  interface Catalog {
+    /** The home page's sections. They only describe the arrangement and must not go online: `list` fetches the entries on demand. */
+    home?(): MaybePromise<Section[]>;
+    /** Page `page` of a ranking (starting at 1). */
+    list?(id: string, page: number): MaybePromise<Page<Media>>;
+    /** A detail; `null` when the entry is not there. */
+    detail?(id: string): MaybePromise<MediaDetail | null>;
+    /** Page `page` of a search (starting at 1), with `keyword` already trimmed. */
+    search?(keyword: string, page: number): MaybePromise<Page<Media>>;
+    /** The related items; `[]` without any, and never an error. */
+    related?(id: string): MaybePromise<Media[]>;
+  }
+
+  /** A page of results. */
+  interface Page<T> {
+    items: T[];
+    /** Whether there is another page; a missing value counts as `false`. */
+    hasMore?: boolean | null;
+  }
+
+  /** A media entry. */
+  interface Media {
+    id: Id;
+    /** `"movie"` or `"tv"` (series, variety shows and animation all being `tv`), case insensitive. */
+    kind: Loose<"movie" | "tv">;
+    /** The title, Chinese where possible since it is compared against the playback sources. */
+    title: string;
+    originalTitle?: string | null;
+    year?: string | number | null;
+    /** 0 to 10; anything outside (0, 10] is dropped. */
+    rating?: number | null;
+    /** A portrait poster (2:3). */
+    poster?: string | null;
+    /** A landscape backdrop (16:9). */
+    backdrop?: string | null;
+    /** A title logo on a transparent background. */
+    logo?: string | null;
+    /** The card's subtitle, such as "更新至12集". */
+    subtitle?: string | null;
+    overview?: string | null;
+  }
+
+  /** A detail: the `Media` fields at the same level plus these. */
+  interface MediaDetail extends Media {
+    genres?: string[] | null;
+    countries?: string[] | null;
+    /** Such as `"142分钟"`. */
+    runtime?: string | null;
+    episodeCount?: number | null;
+    directors?: Person[] | null;
+    cast?: Person[] | null;
+    /** More landscape stills. */
+    backdrops?: string[] | null;
+    /** The sections of the detail page's body; without them the built-in sections keep their default order, with them that order is used. */
+    sections?: Array<Section | null> | null;
+  }
+
+  interface Person {
+    name: string;
+    /** A job or a character name. */
+    role?: string | null;
+    avatar?: string | null;
+  }
+
+  /** A section's arrangement. */
+  type SectionLayout = "hero" | "posters" | "backdrops" | "tiles" | "people" | "images" | "facts" | "text";
+
+  /** A built-in section of the detail page (reserved ids, only `title` being read). */
+  type BuiltinSection = "overview" | "people" | "stills" | "related";
+
+  /**
+   * One section of the home page or of a detail page's body. The items of `items` follow the arrangement:
+   * `hero` / `posters` / `backdrops` take `Media`, `tiles` a `Tile`, `people` a `Person`,
+   * `images` an image URL and `facts` a `Fact`, while `text` uses the `text` field.
+   */
+  interface Section {
+    /** Unique within one page; a detail page uses `BuiltinSection` to reference a built-in section. */
+    id: Loose<BuiltinSection> | number;
+    /** Required (a built-in section may leave it out and take the default title). */
+    title?: string | null;
+    /** `posters` when absent or unrecognized. */
+    layout?: Loose<SectionLayout> | null;
+    items?: Array<Media | Tile | Person | Fact | string> | null;
+    /** The ranking id of a media arrangement: the host calls `list(id, 1)` on demand and offers "查看全部". */
+    list?: Id | null;
+    /** The text of a `text` arrangement (5000 characters at most). */
+    text?: string | null;
+  }
+
+  /** A category tile: a tap opens the ranking `list`. */
+  interface Tile {
+    title: string;
+    icon?: Loose<IconName> | null;
+    list: Id;
+  }
+
+  /** One row of the facts card. */
+  interface Fact {
+    label: string;
+    value: string | number;
+  }
+
+  type IconName =
+    | "home" | "search" | "user" | "play" | "pause" | "star" | "history" | "refresh" | "grid" | "list"
+    | "server" | "gear" | "alert" | "more" | "tv" | "film" | "clapper" | "sparkles" | "mic" | "heart"
+    | "sun" | "bolt" | "rocket" | "smile" | "ghost" | "globe";
+
+  // ---------- The playback source: source ----------
+
+  /** The playback source's exported object: `export const source = { ... }`. */
+  interface Source {
+    /** Searches by title; nothing found gives `{ items: [], hasMore: false }` rather than an error. */
+    search(keyword: string, page: number): MaybePromise<Page<SourceItem>>;
+    /** A film's detail (its lines and episodes); `null` without this film. */
+    detail(id: string): MaybePromise<SourceDetail | null>;
+    /** Tests the connection when adding an instance: an error fails it, and an object's instance settings are saved from the return value. */
+    validate?(): MaybePromise<ConfigValues | void | null | undefined>;
+  }
+
+  interface SourceItem {
+    id: Id;
+    /** The title itself only, without decorations such as "[HD]" or "第一季". */
+    title: string;
+    year?: string | number | null;
+    poster?: string | null;
+    /** Such as "更新至第8集". */
+    remarks?: string | null;
+  }
+
+  interface SourceDetail extends SourceItem {
+    lines: Line[];
+  }
+
+  /** One line. */
+  interface Line {
+    /** An empty one is filled in as "线路N". */
+    name?: string | null;
+    episodes: Episode[];
+  }
+
+  /** One episode. */
+  interface Episode {
+    /** An empty one is filled in as "第N集". */
+    name?: string | null;
+    url: string;
+    /** Whether it can go straight to the player; a missing value is judged by the extension (.m3u8, .mp4 and so on). */
+    playable?: boolean | null;
+    headers?: Record<string, string> | null;
+  }
+
+
+  interface Resolver {
+    /** Turns a URL inside `@match` into a media URL; `null` when it cannot resolve it. */
+    resolve(url: string): MaybePromise<Resolved | null>;
+  }
+
+  interface Resolved {
+    url: string;
+    headers?: Record<string, string> | null;
+  }
+
+  // ---------- The theme: theme ----------
+
+  /** The theme's exported object: `export const theme = { get }`. */
+  interface Theme {
+    get(): MaybePromise<ThemeSpec>;
+  }
+
+  interface ThemeSpec {
+    /** `"dark"` by default. */
+    appearance?: Loose<"dark" | "light"> | null;
+    /** A token name → `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa`; only what changes. */
+    colors?: Record<string, string> | null;
+    shape?: {
+      /** 0 to 24 points, 12 by default. */
+      radius?: number | null;
+      /** 0 to 24 points, 10 by default. */
+      artworkRadius?: number | null;
+    };
+    glass?: {
+      /** 0 to 64 points, 24 by default. */
+      blur?: number | null;
+      /** WGSL defining `fn shade(uv: vec2f) -> vec4f`; 64 KB at most. */
+      shader?: string | null;
+      /** The value of each member of `struct Uniforms`: a number, an array of numbers or a color string. */
+      uniforms?: Record<string, number | number[] | string> | null;
+    };
+  }
+
+  // ---------- Settings and the top level validate ----------
+
+  /** A setting's value: a string for `text` / `secret` / `url` / `select` and a boolean for `bool`; `undefined` when optional and empty. */
+  type ConfigValue = string | boolean;
+
+  type ConfigValues = Record<string, ConfigValue>;
+
+  /** The top level `validate()` exported: it tests the plugin level settings on the plugin page's "保存". */
+  type Validate = () => MaybePromise<ConfigValues | void | null | undefined>;
+
+  // ---------- Host capabilities ----------
+
+  interface Http {
+    /** A GET following redirects and returning the text decoded by its encoding; a non-2xx throws a reason such as "服务器返回 HTTP 404". */
+    get(url: string, headers?: Record<string, string>, options?: { cache?: number }): Promise<string>;
+    /** Any request, throwing nothing over a status code. */
+    request(options: RequestOptions): Promise<Response>;
+  }
+
+  interface RequestOptions {
+    url: string;
+    /** `"GET"` by default. */
+    method?: string;
+    headers?: Record<string, string>;
+    /** Sent as UTF-8. */
+    body?: string;
+    /** `"follow"` by default; with `"manual"` a 3xx comes back as it is. */
+    redirect?: "follow" | "manual";
+    /** `"text"` by default; with `"base64"` the body is Base64. */
+    responseType?: "text" | "base64";
+    /** Cache seconds: within that time an identical request reuses the last 2xx response. */
+    cache?: number;
+  }
+
+  interface Response {
+    status: number;
+    /** The URL of the last hop. */
+    url: string;
+    /** The names in lowercase, same-named ones joined with ", " (except `set-cookie`). */
+    headers: Record<string, string>;
+    /** One entry per `Set-Cookie`. */
+    setCookie: string[];
+    body: string;
+  }
+
+  /** How bytes are written in a string. */
+  type Encoding = "utf8" | "hex" | "base64" | "latin1";
+
+  type HashAlgorithm = Loose<"md5" | "sha1" | "sha256" | "sha384" | "sha512">;
+
+  interface Util {
+    base64Encode(text: string): string;
+    base64Decode(text: string): string;
+    /** A digest, reading utf8 and writing lowercase hexadecimal by default. */
+    hash(algorithm: HashAlgorithm, text: string, options?: { input?: Encoding; output?: Encoding }): string;
+    hmac(
+      algorithm: HashAlgorithm,
+      key: string,
+      text: string,
+      options?: { key?: Encoding; input?: Encoding; output?: Encoding },
+    ): string;
+    /** The same as `JSON.parse`, but an integer beyond the safe range comes back as a string. */
+    parseJson(text: string): any;
+    /** XML → an element tree; a malformed document throws. */
+    parseXml(text: string): XmlElement;
+    /** Joins a relative URL by the WHATWG URL standard. */
+    resolveUrl(base: string, reference: string): string;
+    /** Waits, 10 seconds at most. */
+    sleep(ms: number): Promise<void>;
+  }
+
+  interface XmlElement {
+    /** Without a namespace prefix. */
+    tag: string;
+    attrs: Record<string, string>;
+    /** The direct text (CDATA included), trimmed. */
+    text: string;
+    /** The child elements only. */
+    children: XmlElement[];
+  }
+
+  interface Html {
+    /** Parses by the browser's rules and returns a document node; 8 MB at most per call. */
+    parse(text: string): HtmlNode;
+  }
+
+  /** A document or element from `html.parse` (a handle: its members are computed on access and `JSON.stringify` gives `{}`). */
+  interface HtmlNode {
+    /** The descendants matching a CSS selector in document order; `:scope` on an element refers to itself. */
+    select(css: string): HtmlNode[];
+    /** The first matching element, `null` without one. */
+    selectOne(css: string): HtmlNode | null;
+    attr(name: string): string | null;
+    /** The lowercase tag name; `null` for a document. */
+    readonly tag: string | null;
+    readonly attrs: Record<string, string>;
+    /** All the text with runs of whitespace collapsed into one space and the ends trimmed. */
+    readonly text: string;
+    /** All the text as it is (for the code inside `<script>`). */
+    readonly rawText: string;
+    /** The inner HTML. */
+    readonly html: string;
+    /** The HTML including itself. */
+    readonly outerHtml: string;
+    readonly children: HtmlNode[];
+    /** The parent node: the root element's parent is the document and a document's is `null`. */
+    readonly parent: HtmlNode | null;
+  }
+
+  type Cipher = Loose<"aes-ecb" | "aes-cbc" | "aes-ctr" | "aes-gcm" | "des-ecb" | "des-cbc" | "3des-ecb" | "3des-cbc">;
+
+  interface CipherOptions {
+    cipher: Cipher;
+    key: string;
+    /** The same as the block length for CBC / CTR, 12 bytes for GCM and unused by ECB. */
+    iv?: string;
+    data: string;
+    /** The padding of ECB / CBC, `pkcs7` by default. */
+    padding?: "pkcs7" | "zero" | "none";
+    /** The key and iv are utf8 by default; encrypting reads data as utf8 and writes base64, and decrypting does the reverse. */
+    encoding?: { key?: Encoding; iv?: Encoding; data?: Encoding; output?: Encoding };
+  }
+
+  interface Crypto {
+    encrypt(options: CipherOptions): string;
+    decrypt(options: CipherOptions): string;
+    /** RSA public key encryption (a different result every time). */
+    rsaEncrypt(options: {
+      /** PEM (SPKI or PKCS#1, on one line too), or a key body of Base64 only. */
+      publicKey: string;
+      data: string;
+      /** `pkcs1` by default. */
+      padding?: "pkcs1" | "oaep-sha1" | "oaep-sha256";
+      encoding?: { data?: Encoding; output?: Encoding };
+    }): string;
+    /** 1 to 1024 random bytes, hexadecimal by default. */
+    randomBytes(count: number, encoding?: Encoding): string;
+    /** Encoding conversion. */
+    convert(text: string, from: Encoding, to: Encoding): string;
+  }
+
+  interface Storage {
+    get(key: string): string | null;
+    /** The values have to be strings, 256 KB in total per plugin. */
+    set(key: string, value: string): void;
+    remove(key: string): void;
+    keys(): string[];
+  }
+
+  interface Console {
+    log(...values: unknown[]): void;
+    info(...values: unknown[]): void;
+    debug(...values: unknown[]): void;
+    warn(...values: unknown[]): void;
+    error(...values: unknown[]): void;
+  }
+}
+
+/** The settings the user filled in (read only): a string for `text` / `secret` / `url` / `select` and a boolean for `bool`. */
+declare const config: { readonly [name: string]: any };
+declare const http: NTV.Http;
+declare const util: NTV.Util;
+declare const html: NTV.Html;
+declare const crypto: NTV.Crypto;
+declare const storage: NTV.Storage;
+declare const console: NTV.Console;
+declare function atob(data: string): string;
+declare function btoa(data: string): string;
+declare function queueMicrotask(callback: () => void): void;

@@ -12,6 +12,9 @@
 // @setting     ROUND bool 更圆的卡片
 // ==/NTVPlugin==
 
+// @ts-check
+/// <reference path="../ntv-plugin.d.ts" />
+
 
 const ACCENTS = { blue: "#007aff", orange: "#ff9500", green: "#34c759" };
 
@@ -25,4 +28,5 @@ function get() {
   };
 }
 
+/** @type {NTV.Theme} */
 export const theme = { get };

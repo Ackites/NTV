@@ -7,6 +7,9 @@
 // @description 最小的媒体库插件：首页与详情页的区块写死在代码里，不联网。用来照着改
 // ==/NTVPlugin==
 
+// @ts-check
+/// <reference path="../ntv-plugin.d.ts" />
+
 
 const MOVIES = [
   { id: "movie/1", kind: "movie", title: "肖申克的救赎", year: "1994", rating: 9.7, overview: "一场谋杀案使银行家安迪蒙冤入狱。" },
@@ -50,4 +53,5 @@ function search(keyword, page) {
   return { items: MOVIES.filter((m) => m.title.includes(keyword)), hasMore: false };
 }
 
+/** @type {NTV.Catalog} */
 export const catalog = { home, list, detail, search };

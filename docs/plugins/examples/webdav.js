@@ -11,6 +11,9 @@
 // @field       password secret 密码
 // ==/NTVPlugin==
 
+// @ts-check
+/// <reference path="../ntv-plugin.d.ts" />
+
 
 const VIDEO = /\.(mp4|mkv|m3u8|mov|m4v|webm|flv|ts)$/i;
 const CACHE_MS = 10 * 60 * 1000;
@@ -115,4 +118,5 @@ function find(node, tag) {
   return null;
 }
 
+/** @type {NTV.Source} */
 export const source = { validate, search, detail };

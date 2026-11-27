@@ -65,10 +65,7 @@ function endpointUrl(base, params) {
 
 /** A parse failure: kind is unrecognized (not an API response), malformed (broken format), api (the API returned an error) or status (an HTTP error). */
 function failure(kind, message, detail) {
-  const e = new Error(message);
-  e.kind = kind;
-  e.detail = detail;
-  return e;
+  return Object.assign(new Error(message), { kind, detail });
 }
 
 /** Looks like the API does not take this ac (ac=videolist may work): a web page, non-API content, a broken format, or an HTTP 4xx or 5xx. */
@@ -242,6 +239,7 @@ function pick(items, id) {
   return items.find((v) => v.id === id) ?? (items.length === 1 ? items[0] : null);
 }
 
+/** @type {NTV.Source} */
 export const source = {
   /** Tests the connection: the category list parses and search by title is allowed; hands back the normalized URL. */
   async validate() {

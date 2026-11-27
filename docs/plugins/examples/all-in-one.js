@@ -10,6 +10,9 @@
 // @option      ACCENT pink 粉
 // ==/NTVPlugin==
 
+// @ts-check
+/// <reference path="../ntv-plugin.d.ts" />
+
 
 const MOVIES = [
   { id: "m1", kind: "movie", title: "示例电影", year: "2024", overview: "一体插件写死的一部电影。" },
@@ -27,6 +30,7 @@ const EPISODES = {
 const find = (id) => MOVIES.find((m) => m.id === id) ?? null;
 const matching = (keyword) => MOVIES.filter((m) => m.title.includes(keyword));
 
+/** @type {NTV.Catalog} */
 export const catalog = {
   home() {
     return [{ id: "all", title: "全部", layout: "posters", items: MOVIES }];
@@ -50,6 +54,7 @@ export const catalog = {
   },
 };
 
+/** @type {NTV.Source} */
 export const source = {
   search(keyword) {
     return { items: matching(keyword).map(({ id, title, year }) => ({ id, title, year })), hasMore: false };
@@ -62,6 +67,7 @@ export const source = {
 
 const ACCENTS = { teal: "#40c8e0", pink: "#ff375f" };
 
+/** @type {NTV.Theme} */
 export const theme = {
   get() {
     const accent = ACCENTS[config.ACCENT] ?? ACCENTS.teal;

@@ -10,7 +10,8 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 |---|---|
 | 本页 | 插件是什么、能做什么、十分钟写出第一个插件 |
 | [清单](manifest.md) | 声明块的每个字段、校验规则、配置项 |
-| [宿主能力](host-api.md) | 沙箱里能用的全局对象：`http`、`util`、`storage`、`console`、`config`；限制与错误 |
+| [宿主能力](host-api.md) | 沙箱里能用的全局对象：`http`、`util`、`html`、`crypto`、`storage`、`console`、`config`；限制、取消与错误 |
+| [类型定义](ntv-plugin.d.ts) | 全局对象与各扩展点返回值的 TypeScript 类型：编辑器补全与检查 |
 | [媒体库 `catalog`](catalog.md) | 首页榜单、影视详情、搜索；首页怎么排 |
 | [播放源 `source`](source.md) | 播放源实例、按片名匹配、线路与选集、播放请求头；WebDAV / 网盘 |
 | [地址解析 `resolver`](resolver.md) | 把网页播放页换成媒体地址 |
@@ -81,6 +82,18 @@ export const catalog = {
 - 声明块必须全是 `//` 注释行，从 `// ==NTVPlugin==` 到 `// ==/NTVPlugin==`；`@id`、`@name`、`@version`、`@api`、`@provides` 必填；
 - 扩展点的函数放在与扩展点同名的导出对象里（这里是 `catalog`），可以是同步的，也可以是 `async`；参数与返回值都是 JSON 能表示的值；
 - 返回值由宿主整理：缺 `id` / `title` 的条目单独丢掉，不影响同页其他条目。
+
+**编辑器补全与检查**（可选，推荐）：把 [ntv-plugin.d.ts](ntv-plugin.d.ts) 放在插件旁边，文件开头（声明块之后）写两行，再给导出对象标上类型：
+
+```js
+// @ts-check
+/// <reference path="./ntv-plugin.d.ts" />
+
+/** @type {NTV.Catalog} */
+export const catalog = { home, list, detail, search };
+```
+
+VS Code 等编辑器就会补全 `http`、`util`、`html` 的参数，并指出写错的字段（`titel`）、放错位置的参数、可能为 `null` 的值。这两行都是注释，不影响插件运行。TypeScript 7 默认是严格模式，JS 里没标类型的参数会报“implicitly has an 'any' type”：在插件目录放一个 `jsconfig.json` 写 `{ "compilerOptions": { "strict": false, "strictNullChecks": true, "checkJs": true, "lib": ["ES2023"], "types": [] } }` 即可（`lib` 不含 DOM：沙箱里没有 `fetch`、`document`）。
 
 ### 2. 在手机上试
 

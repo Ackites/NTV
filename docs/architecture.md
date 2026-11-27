@@ -51,6 +51,8 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
 | `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
 
+插件作者用的类型定义是 `docs/plugins/ntv-plugin.d.ts`（手写，与宿主一起维护）：应用的 `tsconfig.json` 排除了 `docs/plugins`（插件的全局对象不能混进应用），`docs/plugins/tsconfig.json` 单独检查示例与内置插件（`tools/check-plugins.ps1`）。
+
 `tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（量子、非凡、暴风、红牛、看看、光速）。`docs/plugins/examples/` 的示例插件也由 `application/doc_examples.rs` 跑着。
 
 ### 插件运行时

@@ -179,4 +179,5 @@ async function get(path) {
   return JSON.parse(await http.get(API + path, HEADERS));
 }
 
+/** @type {NTV.Catalog} */
 export const catalog = { home, list, search, detail, related };
