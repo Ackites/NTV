@@ -84,13 +84,15 @@ function token() {
 
 没给 `User-Agent` 时带应用默认的（`Mozilla/5.0 (Linux; Android 15) NTV/0.1`）。
 
-### `http.get(url, headers?)` → `Promise<string>`
+### `http.get(url, headers?, options?)` → `Promise<string>`
 
 最常用的写法：GET，自动跟随重定向，返回响应文本（按编码解码：BOM → `Content-Type` 的 charset → XML 声明 → 合法 UTF-8 → GB18030，GBK 的老站点也能直接拿到正确的文字）。**非 2xx 抛错**，消息形如“服务器返回 HTTP 404”。
 
 ```js
 const data = JSON.parse(await http.get(`${API}/movie/${id}`, { Referer: "https://m.douban.com/" }));
 ```
+
+`options.cache`：缓存秒数，见下文“缓存”。
 
 区分“没有这一条”与真正的错误：
 
@@ -115,6 +117,7 @@ try {
 | `body` | 无 | 请求体，字符串（按 UTF-8 发出）。JSON 请自己 `JSON.stringify` 并设 `Content-Type` |
 | `redirect` | `"follow"` | `"manual"` 时不跟随：3xx 原样交回，目标在 `headers.location` |
 | `responseType` | `"text"` | `"base64"` 时正文为 Base64（图片、二进制） |
+| `cache` | 不缓存 | 缓存秒数，见下文“缓存” |
 
 | 响应字段 | 说明 |
 |---|---|
@@ -148,6 +151,23 @@ const tree = util.parseXml(list.body);
 ```
 
 ---
+
+
+### 缓存
+
+请求写了 `cache: 秒数`，有效期内**完全相同**的请求（方法、地址、请求头、请求体、是否跟随重定向都相同）直接用上次的响应，不再联网：
+
+```js
+// 分类目录十分钟内不重取
+const tree = JSON.parse(await http.get(`${API}/categories`, {}, { cache: 600 }));
+// http.request 也一样
+const r = await http.request({ method: "PROPFIND", url: base, headers: { Depth: "1" }, cache: 600 });
+```
+
+- 只缓存 2xx 响应；单个响应超过 2 MB 不缓存；有效期最长一天；
+- 按插件隔开：别的插件看不到你的缓存；
+- 放在内存里，所有插件合计 16 MB，最久没用的先丢；应用重启后清空。要跨重启保留的数据（登录令牌）放 `storage`；
+- 会变的数据（搜索结果、播放地址、带签名的直链）别缓存，或者缓存很短。
 
 ## `util`：工具
 

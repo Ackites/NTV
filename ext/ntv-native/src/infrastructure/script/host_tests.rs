@@ -80,6 +80,13 @@ export async function manual() {
 export async function binary() {
   return (await http.request({ url: "https://pan.example/binary", responseType: "base64" })).body;
 }
+export async function cached() {
+  const a = await http.get("https://pan.example/target", {}, { cache: 60 });
+  const b = await http.get("https://pan.example/target", {}, { cache: 60 });
+  const c = (await http.request({ url: "https://pan.example/target", cache: 60 })).body;
+  const d = await http.get("https://pan.example/target");
+  return [a, b, c, d];
+}
 export async function notThrowing() {
   const r = await http.request({ url: "https://pan.example/missing" });
   let thrown = null;
@@ -317,4 +324,22 @@ fn 大整数不丢精度的_json_解析() {
             true
         ])
     );
+}
+
+#[test]
+fn 写了_cache_的请求在有效期内只发一次_按插件隔开() {
+    let storage = Rc::new(MemoryStorage::default());
+    let (result, drive) = run(&storage, "cache-a", "cached", &[]);
+    assert_eq!(
+        result.unwrap(),
+        json!(["arrived", "arrived", "arrived", "arrived"])
+    );
+    // The first three are one request (a GET through http.request being the same as http.get) sent once, while one without cache is always sent
+    assert_eq!(drive.sent.borrow().len(), 2, "{:?}", drive.sent.borrow());
+    // Another plugin on the same thread does not see cache-a's cache
+    let (_, other) = run(&storage, "cache-b", "cached", &[]);
+    assert_eq!(other.sent.borrow().len(), 2);
+    // The same plugin calling again hits every cache, so only the call without cache goes out
+    let (_, again) = run(&storage, "cache-a", "cached", &[]);
+    assert_eq!(again.sent.borrow().len(), 1);
 }

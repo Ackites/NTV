@@ -11,6 +11,7 @@
 
 pub mod console;
 pub mod http;
+mod http_cache;
 pub mod storage;
 pub mod util;
 
