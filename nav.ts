@@ -1,5 +1,6 @@
 import { createNavStack } from "nsh/base";
 import type { PlayLine } from "ntv-native";
+import type { MatchTarget } from "./lib/match/target";
 import type { MediaRef, MediaSnapshot } from "./store/snapshot";
 
 export type Route =
@@ -28,7 +29,8 @@ export type Route =
   /** A ranking page: the media library plugin id, the ranking id and its name. */
   | { name: "media-list"; catalog: string; listId: string; title: string }
   | ({ name: "media" } & MediaRef)
-  | { name: "match"; catalog: string; id: string; title: string; year: string | null }
+  /** Choosing a playback source: looking for a media (media library plugin + entry id) across the sources by its match target (title, alternative titles, year and so on) and remembering the choice. */
+  | { name: "match"; catalog: string; id: string; target: MatchTarget }
   /** Playback: the media snapshot (for the history), the matched playback source instance and film, every line, the starting line and episode index and the starting position (seconds, for resuming). */
   | {
       name: "player";

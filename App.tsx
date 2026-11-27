@@ -77,7 +77,7 @@ function App() {
                 />
               );
             case "match":
-              return <Match catalog={route.catalog} id={route.id} title={route.title} year={route.year} />;
+              return <Match catalog={route.catalog} id={route.id} target={route.target} />;
             case "player":
               return (
                 <Player

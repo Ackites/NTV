@@ -1,6 +1,8 @@
+// The same keywords searched across every playback source instance: queried concurrently, recorded per instance and displayed as they come back.
+// One source's several keywords are searched at once with the results merged in keyword order and deduplicated by film id; one success counts as success and only all failing is a failure.
 // Every search has a generation whose stale results are dropped and cancelled, and leaving the component cancels and stops writing too. It has to be created inside a component.
 import { batch, cleanup, signal } from "nsh";
-import { type SourceItem, Sources } from "ntv-native";
+import { type SourceItem, type SourcePage, Sources } from "ntv-native";
 import { cancellable, latest } from "./cancel";
 import type { ActiveInstance } from "../store/instances";
 import { errorMessage } from "./error";
@@ -13,18 +15,19 @@ export type SourceResult =
 
 export interface SourceSearch {
   /** The keywords of the last search; null before one. */
-  keyword: () => string | null;
+  keywords: () => readonly string[] | null;
   /** The sources this search covers (a snapshot taken when it started, so adding or removing sources mid-search does not change the grouping). */
   searched: () => ActiveInstance[];
   /** The results of each source, by instance id. */
   results: () => Record<string, SourceResult>;
   /** A one sentence progress note. */
   summary: () => string;
-  run: (keyword: string, sources: ActiveInstance[]) => void;
+  /** Starts a search (ignored without keywords or sources). */
+  run: (keywords: readonly string[], sources: ActiveInstance[]) => void;
 }
 
 export function sourceSearch(): SourceSearch {
-  const keyword = signal<string | null>(null);
+  const keywords = signal<readonly string[] | null>(null);
   const searched = signal<ActiveInstance[]>([]);
   const results = signal<Record<string, SourceResult>>({});
   let generation = 0;
@@ -40,21 +43,20 @@ export function sourceSearch(): SourceSearch {
     results.update((m) => ({ ...m, [id]: result }));
   };
 
-  const run = (raw: string, sources: ActiveInstance[]) => {
-    const kw = raw.trim();
-    if (!kw || sources.length === 0) return;
+  const run = (raw: readonly string[], sources: ActiveInstance[]) => {
+    const kws = raw.map((k) => k.trim()).filter(Boolean);
+    if (kws.length === 0 || sources.length === 0) return;
     const gen = ++generation;
     const signal = searches.next();
     batch(() => {
-      keyword.set(kw);
+      keywords.set(kws);
       searched.set(sources);
       results.set(Object.fromEntries(sources.map((s) => [s.instance.id, { state: "pending" } as SourceResult])));
     });
     for (const source of sources) {
       const id = source.instance.id;
-      Sources.search(cancellable(source.ref, signal), kw, 1).then(
-        (page) => settle(gen, id, { state: "ready", items: page.items }),
-        (e) => settle(gen, id, { state: "error", message: errorMessage(e) }),
+      Promise.allSettled(kws.map((kw) => Sources.search(cancellable(source.ref, signal), kw, 1))).then((pages) =>
+        settle(gen, id, mergePages(pages)),
       );
     }
   };
@@ -68,5 +70,17 @@ export function sourceSearch(): SourceSearch {
       : `搜索了 ${searched().length} 个播放源，${hit} 个有结果`;
   };
 
-  return { keyword: () => keyword(), searched: () => searched(), results: () => results(), summary, run };
+  return { keywords: () => keywords(), searched: () => searched(), results: () => results(), summary, run };
+}
+
+/** The keywords' results merged in order and deduplicated, with the first failure's reason when all fail. */
+function mergePages(pages: PromiseSettledResult<SourcePage>[]): SourceResult {
+  const ok = pages.filter((p): p is PromiseFulfilledResult<SourcePage> => p.status === "fulfilled");
+  if (ok.length === 0) {
+    const first = pages.find((p): p is PromiseRejectedResult => p.status === "rejected");
+    return { state: "error", message: errorMessage(first?.reason) };
+  }
+  const seen = new Set<string>();
+  const items = ok.flatMap((p) => p.value.items).filter((item) => !seen.has(item.id) && !!seen.add(item.id));
+  return { state: "ready", items };
 }

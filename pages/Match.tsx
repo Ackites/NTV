@@ -1,24 +1,32 @@
+// Choosing a playback source: the matching keywords (the title, the main title without its season number, the alternative titles, see lib/match/keywords) searched across every source,
+// listing only the matches by default (lib/match/score, by confidence); a pick is remembered as this media's source and goes back to the detail.
+// The source in use is marked as selected (listed even when it does not match) and "自动匹配" forgets the choice so a tap on play in the detail matches again.
 // It is entered from the detail page when automatic matching fails or another source is wanted.
 import { effect, Scroll, signal, Text, untracked, View } from "nsh";
 import type { SourceItem } from "ntv-native";
 import { SourceSection } from "../components/SourceResults";
+import { searchKeywords } from "../lib/match/keywords";
+import { createMatcher, rankItems } from "../lib/match/score";
+import type { MatchTarget } from "../lib/match/target";
 import { sourceSearch } from "../lib/source-search";
-import { sameTitle } from "../lib/title-match";
 import { nav } from "../nav";
 import { bindingOf, removeBinding, setBinding } from "../store/bindings";
 import { type ActiveInstance, activeInstances, instancesLoaded } from "../store/instances";
 import { Button, Chip, Empty, Page } from "../ui";
 
-export function Match(props: { catalog: string; id: string; title: string; year: string | null }) {
+export function Match(props: { catalog: string; id: string; target: MatchTarget }) {
   const key = { catalog: props.catalog, id: props.id };
   const search = sourceSearch();
+  const matcher = createMatcher(props.target);
+  /** The matches, by confidence from highest down. */
+  const rank = (items: readonly SourceItem[]) => rankItems(items, matcher).map((r) => r.item);
   const showAll = signal(false);
   // The source list is read asynchronously at start-up, searching once it arrives
   let started = false;
   effect(() => {
     if (started || !instancesLoaded()) return;
     started = true;
-    untracked(() => search.run(props.title, activeInstances()));
+    untracked(() => search.run(searchKeywords(props.target), activeInstances()));
   });
   const choose = (source: ActiveInstance, item: SourceItem) => {
     setBinding(key, { instance: source.instance.id, itemId: item.id, title: item.title });
@@ -40,11 +48,11 @@ export function Match(props: { catalog: string; id: string; title: string; year:
           <View class="gap-5 pb-[env(safe-area-inset-bottom)]">
             <View class="gap-3 px-4">
               <Text class="text-[22px] font-bold text-foreground line-clamp-2">
-                {props.year ? `${props.title}（${props.year}）` : props.title}
+                {props.target.year ? `${props.target.title}（${props.target.year}）` : props.target.title}
               </Text>
               <Text class="text-[13px] text-muted-foreground">{search.summary()}</Text>
               <View class="flex-row items-center gap-2">
-                <Chip label="片名一致" selected={!showAll()} onPress={() => showAll.set(false)} />
+                <Chip label="匹配" selected={!showAll()} onPress={() => showAll.set(false)} />
                 <Chip label="全部结果" selected={showAll()} onPress={() => showAll.set(true)} />
                 <View class="flex-1" />
                 <If when={current()}>
@@ -67,7 +75,7 @@ export function Match(props: { catalog: string; id: string; title: string; year:
                   source={source()}
                   result={search.results()[source().instance.id]}
                   selectedId={current()?.instance === source().instance.id ? current()?.itemId : undefined}
-                  filter={showAll() ? undefined : (item) => sameTitle(item, props.title, props.year)}
+                  rank={showAll() ? undefined : rank}
                   onOpen={(item) => choose(source(), item)}
                 />
               )}

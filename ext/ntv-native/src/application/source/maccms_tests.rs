@@ -146,6 +146,45 @@ fn json_搜索分页与数字写成字符串的字段() {
 }
 
 #[test]
+fn 搜索结果带着匹配用的信息() {
+    let site = Site::new(&[("detail", body(&fixture("ff-search.json")))]);
+    let items = block_on(search(&plugin(API), services(&site), "凡人", 1))
+        .unwrap()
+        .items;
+    let by_title = |t: &str| items.iter().find(|i| i.title == t).unwrap();
+    // A series: the "国产剧" category is a series carrying a Douban id and aliases, with the director before the actors
+    let drama = by_title("凡人修仙传(剧版)");
+    assert_eq!(drama.kind.as_deref(), Some("tv"));
+    assert_eq!(
+        drama.ids.get("douban").map(String::as_str),
+        Some("35861087")
+    );
+    assert_eq!(drama.aliases, ["The Immortal Ascension"]);
+    assert!(
+        drama.people.contains(&"杨洋".to_owned()),
+        "{:?}",
+        drama.people
+    );
+    // Anime cannot be told apart as a series or a movie; "爱情片" is a movie; a Douban id of 0 counts as absent
+    assert_eq!(by_title("凡人修仙传").kind, None);
+    let film = by_title("凡人传之相忘江湖");
+    assert_eq!((film.kind.as_deref(), film.ids.len()), (Some("movie"), 0));
+    // The separators between aliases: / and runs of spaces
+    let site = Site::new(&[("detail", body(&fixture("ff-detail-page.json")))]);
+    let items = block_on(search(&plugin(API), services(&site), "片", 1))
+        .unwrap()
+        .items;
+    assert_eq!(
+        items[0].aliases,
+        [
+            "冷淡的佐藤同學只對我撒嬌",
+            "Shiotaiou no Satou-san ga Ore ni dake Amai",
+            "The Cold Sato-san is Only Sweet to Me"
+        ]
+    );
+}
+
+#[test]
 fn json_详情线路_网页线路排后() {
     let all = every_detail("lz-detail-page.json");
     assert_eq!(all.len(), 20);

@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::media::lenient;
+use super::media::{MAX_ALIASES, clean, clean_ids, clean_texts, lenient};
+
+/// At most this many cast and crew names are kept.
+const MAX_PEOPLE: usize = 40;
 
 const MEDIA_EXTENSIONS: &[&str] = &[".m3u8", ".mp4", ".flv", ".mkv", ".webm", ".mov", ".m4v"];
 
@@ -30,9 +33,21 @@ pub struct SourceItem {
     /// A note, such as "更新至第8集" or "HD".
     #[serde(default)]
     pub remarks: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Aliases (other translations, Traditional titles, English titles and so on), excluding the title.
+    #[serde(default, deserialize_with = "lenient::strings")]
+    pub aliases: Vec<String>,
+    /// External ids, keyed like the media detail's `ids` (such as `douban`).
+    #[serde(default, deserialize_with = "lenient::string_map")]
+    pub ids: BTreeMap<String, String>,
+    /// The names of the director and the lead actors.
+    #[serde(default, deserialize_with = "lenient::strings")]
+    pub people: Vec<String>,
 }
 
 impl SourceItem {
+    /// Normalizes a video a plugin returned; `None` when the id or title is missing. An unrecognized kind counts as uncertain.
     pub fn normalize(mut self) -> Option<Self> {
         self.id = self.id.trim().to_owned();
         self.title = self.title.trim().to_owned();
@@ -42,6 +57,16 @@ impl SourceItem {
         for field in [&mut self.year, &mut self.poster, &mut self.remarks] {
             *field = clean(field.take());
         }
+        self.kind = clean(self.kind.take())
+            .map(|k| k.to_ascii_lowercase())
+            .filter(|k| matches!(k.as_str(), "movie" | "tv" | "extra"));
+        let title = self.title.as_str();
+        self.aliases = clean_texts(std::mem::take(&mut self.aliases), MAX_ALIASES)
+            .into_iter()
+            .filter(|a| a != title)
+            .collect();
+        self.ids = clean_ids(std::mem::take(&mut self.ids));
+        self.people = clean_texts(std::mem::take(&mut self.people), MAX_PEOPLE);
         Some(self)
     }
 }
@@ -189,11 +214,6 @@ pub(crate) fn clean_headers(headers: BTreeMap<String, String>) -> BTreeMap<Strin
         .collect()
 }
 
-/// Trims; an empty string counts as absent.
-fn clean(value: Option<String>) -> Option<String> {
-    value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -276,5 +296,34 @@ mod tests {
         assert!(item(json!({ "id": " ", "title": "x" })).is_none());
         assert!(item(json!({ "id": "1", "title": "" })).is_none());
         assert!(item(json!({ "id": [], "title": "x" })).is_none());
+    }
+
+    #[test]
+    fn 整理匹配用的字段_写得不规范的项丢掉() {
+        let item = serde_json::from_value::<SourceItem>(json!({
+            "id": 1, "title": "片", "kind": " TV ",
+            "aliases": [" 别名 ", "片", "", null, 2046, "别名"],
+            "ids": { " Douban ": 123, "imdb": " ", "x": null },
+            "people": "张三",
+        }))
+        .unwrap()
+        .normalize()
+        .unwrap();
+        assert_eq!(item.kind.as_deref(), Some("tv"));
+        // Ones equal to the title, empty and duplicate ones dropped, numbers taken as text
+        assert_eq!(item.aliases, ["别名", "2046"]);
+        assert_eq!(
+            item.ids,
+            BTreeMap::from([("douban".to_owned(), "123".to_owned())])
+        );
+        assert_eq!(item.people, ["张三"]);
+        // An unrecognized kind and `ids` that is not an object both count as absent
+        let item = serde_json::from_value::<SourceItem>(
+            json!({ "id": 1, "title": "片", "kind": "short", "ids": [1] }),
+        )
+        .unwrap()
+        .normalize()
+        .unwrap();
+        assert_eq!((item.kind, item.ids.len()), (None, 0));
     }
 }

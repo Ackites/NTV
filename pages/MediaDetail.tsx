@@ -7,6 +7,7 @@ import { ImageRow, PeopleRow } from "../components/sections/rows";
 import { TextBlock } from "../components/sections/text";
 import { isTablet } from "../lib/device";
 import { errorMessage } from "../lib/error";
+import { type MatchTarget, matchTargetOf, titleTarget } from "../lib/match/target";
 import { nav } from "../nav";
 import { isFavorite, toggleFavorite } from "../store/favorites";
 import { MediaRow } from "../components/MediaRow";
@@ -34,10 +35,10 @@ export function MediaDetail(props: MediaRef) {
     return { catalog: props.catalog, id: props.id, title: props.title, poster: props.poster ?? null, backdrop: props.backdrop ?? null, year: null, rating: null };
   };
   const favorite = () => isFavorite(props);
-  const target = () => {
-    const m = media();
-    if (m) return { title: m.title, year: m.year ?? null };
-    return detail.loading() ? null : { title: props.title, year: null };
+  const target = (): MatchTarget | null => {
+    const d = detail();
+    if (d) return matchTargetOf(d);
+    return detail.loading() ? null : titleTarget(props.title);
   };
 
   return (

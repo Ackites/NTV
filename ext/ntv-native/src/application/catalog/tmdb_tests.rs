@@ -177,6 +177,9 @@ fn 电影详情() {
     assert_eq!(d.directors[0].name, "弗兰克·德拉邦特");
     assert_eq!(d.directors[0].role.as_deref(), Some("导演"));
     assert_eq!(d.cast[0].role.as_deref(), Some("Andy Dufresne"));
+    // External ids: tmdb and the imdb id the movie itself carries
+    assert_eq!(d.ids.get("tmdb").map(String::as_str), Some("278"));
+    assert_eq!(d.ids.get("imdb").map(String::as_str), Some("tt0111161"));
     assert!(d.media.overview.is_some());
     // A Chinese logo wins; backdrops must be textless, at most 12, the first being the main one
     assert!(
@@ -251,6 +254,9 @@ fn 没有简体译名时用其他地区的中文名() {
     assert_eq!(d.media.title, "银翼杀手 2099");
     assert_eq!(d.media.original_title.as_deref(), Some("Blade Runner 2099"));
     assert_eq!(d.genres, ["科幻奇幻"]);
+    // Chinese titles from other regions become aliases (a Traditional one differing from the title) and are used to match playback sources
+    assert_eq!(d.aliases, ["銀翼殺手2099"]);
+    assert_eq!(d.ids.get("tmdb").map(String::as_str), Some("171802"));
 }
 
 #[test]

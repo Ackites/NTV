@@ -81,6 +81,10 @@ declare namespace NTV {
     cast?: Person[] | null;
     /** More landscape stills. */
     backdrops?: string[] | null;
+    /** Alternative titles (translations, traditional forms and so on), compared like the title when matching a source. */
+    aliases?: string[] | null;
+    /** External ids keyed by the lowercase site name: `douban`, `tmdb`, `imdb`. */
+    ids?: Record<string, string | number> | null;
     /** The sections of the detail page's body; without them the built-in sections keep their default order, with them that order is used. */
     sections?: Array<Section | null> | null;
   }
@@ -155,6 +159,14 @@ declare namespace NTV {
     poster?: string | null;
     /** Such as "更新至第8集". */
     remarks?: string | null;
+    /** A movie, a series, or not the feature (commentary, trailer, extras); left out when uncertain. */
+    kind?: Loose<"movie" | "tv" | "extra"> | null;
+    /** Alternative titles (translations, traditional forms, English names and so on). */
+    aliases?: string[] | null;
+    /** External ids keyed as in the media library detail's `ids` (such as `{ douban: "35235320" }`). */
+    ids?: Record<string, string | number> | null;
+    /** The names of the director and the leads. */
+    people?: string[] | null;
   }
 
   interface SourceDetail extends SourceItem {

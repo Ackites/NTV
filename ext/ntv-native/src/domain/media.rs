@@ -5,6 +5,8 @@
 //! (`Deserialize`, camelCase as well). What a plugin returns is normalized by [`Media::normalize`] and //! the like: trimming,
 //! treating an empty string as absent and clamping the rating to (0, 10].
 
+use std::collections::BTreeMap;
+
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -129,6 +131,12 @@ pub struct MediaDetail {
     /// More landscape stills.
     #[serde(default)]
     pub backdrops: Vec<String>,
+    /// Aliases (other translations, regional titles, Simplified and Traditional spellings and so on),     /// compared like the title when matching playback sources; excludes the title and original title.
+    #[serde(default, deserialize_with = "lenient::strings")]
+    pub aliases: Vec<String>,
+    /// External ids keyed by lowercase site name: `douban` (the Douban entry id), `tmdb`, `imdb`. A     /// playback source video carrying the same key is recognized as the same work by it.
+    #[serde(default, deserialize_with = "lenient::string_map")]
+    pub ids: BTreeMap<String, String>,
     /// The sections of the detail body (below the playback area), normalized; the default order of the     /// built-in sections when the plugin writes no `sections`.
     /// The `sections` a plugin returns are read and normalized by the use case layer on their own     /// ([`super::normalize_sections`]) and are not deserialized here.
     #[serde(skip_deserializing)]
@@ -147,6 +155,15 @@ impl MediaDetail {
         self.genres = texts(self.genres);
         self.countries = texts(self.countries);
         self.backdrops = texts(self.backdrops);
+        let names = [
+            Some(self.media.title.as_str()),
+            self.media.original_title.as_deref(),
+        ];
+        self.aliases = clean_texts(std::mem::take(&mut self.aliases), MAX_ALIASES)
+            .into_iter()
+            .filter(|a| !names.contains(&Some(a.as_str())))
+            .collect();
+        self.ids = clean_ids(std::mem::take(&mut self.ids));
         self.runtime = clean(self.runtime.take());
         self.episode_count = self.episode_count.filter(|n| *n > 0);
         let people = |v: Vec<Person>| {
@@ -175,6 +192,34 @@ pub(super) fn clean(value: Option<String>) -> Option<String> {
     value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
+/// At most this many aliases are kept (they are compared pairwise, so this bounds the cost).
+pub(super) const MAX_ALIASES: usize = 20;
+
+/// At most this many external ids are kept.
+const MAX_IDS: usize = 10;
+
+/// A list of strings: trimmed, empty and duplicate ones dropped (order kept), at most `limit`.
+pub(super) fn clean_texts(values: Vec<String>, limit: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for value in values.into_iter().filter_map(|s| clean(Some(s))) {
+        if out.len() == limit {
+            break;
+        }
+        if !out.contains(&value) {
+            out.push(value);
+        }
+    }
+    out
+}
+
+/// External ids: keys trimmed and lowercased, values trimmed; entries with an empty key or value are /// dropped, at most [`MAX_IDS`].
+pub(super) fn clean_ids(ids: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    ids.into_iter()
+        .filter_map(|(key, value)| Some((clean(Some(key))?.to_lowercase(), clean(Some(value))?)))
+        .take(MAX_IDS)
+        .collect()
+}
+
 /// A lenient field: a string or a number is accepted (plugins often write ids and years as numbers).
 pub(crate) mod lenient {
     use serde::{Deserialize, Deserializer, de::Error};
@@ -195,5 +240,36 @@ pub(crate) mod lenient {
             Value::Number(n) => Ok(Some(n.to_string())),
             other => Err(D::Error::custom(format!("应为字符串或数字：{other}"))),
         }
+    }
+
+    /// A string or number value; `None` for anything else (null, objects and so on).
+    fn scalar(value: Value) -> Option<String> {
+        match value {
+            Value::String(s) => Some(s),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }
+    }
+
+    /// A list of strings: the strings and numbers of an array, other items skipped; a single string     /// counts as one item; null is empty.
+    /// Used for the nice-to-have fields (aliases, cast): a badly written item is dropped instead of     /// invalidating the whole video.
+    pub fn strings<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::Array(items) => items.into_iter().filter_map(scalar).collect(),
+            other => scalar(other).into_iter().collect(),
+        })
+    }
+
+    /// A key to string map: values are strings or numbers, other items skipped; empty when it is not an     /// object.
+    pub fn string_map<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<std::collections::BTreeMap<String, String>, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::Object(map) => map
+                .into_iter()
+                .filter_map(|(k, v)| Some((k, scalar(v)?)))
+                .collect(),
+            _ => Default::default(),
+        })
     }
 }

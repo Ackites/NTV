@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id           tmdb
 // @name         TMDB
-// @version      5
+// @version      6
 // @api          2
 // @provides     catalog
 // @description  The Movie Database：全球电影与剧集资料，背景图干净、带片名 Logo。令牌在 themoviedb.org 的“设置 → API”中获取（API 读访问令牌）
@@ -125,7 +125,7 @@ async function detail(id) {
   if (!KINDS.includes(kind) || !/^\d+$/.test(tid || "")) return null;
   let d;
   try {
-    d = await get(`/${kind}/${tid}?append_to_response=credits,images,translations&include_image_language=zh,en,null`);
+    d = await get(`/${kind}/${tid}?append_to_response=credits,images,translations,external_ids&include_image_language=zh,en,null`);
   } catch (e) {
     if (String(e.message).includes("HTTP 404")) return null;
     throw e;
@@ -152,9 +152,14 @@ async function detail(id) {
     kind === "movie" ? (d.production_countries || []).map((c) => COUNTRIES[c.iso_3166_1] || c.name) : (d.origin_country || []).map((c) => COUNTRIES[c] || c);
   const runtime = kind === "movie" ? d.runtime : (d.episode_run_time || [])[0];
   const base = media(d, kind);
+  const title = chineseTitle(d) || base.title;
+  const imdb = d.imdb_id || (d.external_ids && d.external_ids.imdb_id);
   return {
     ...base,
-    title: chineseTitle(d) || base.title,
+    title,
+    // Chinese titles from other regions and the external ids are used to match playback sources (a resource site's title is sometimes Traditional or a Taiwan or Hong Kong one)
+    aliases: chineseTitles(d).filter((t) => t !== title),
+    ids: { tmdb: String(d.id), ...(imdb ? { imdb } : {}) },
     backdrop: backdrops[0] || base.backdrop,
     logo: logo ? image(logo.file_path, "w500") : null,
     overview: overview || null,
@@ -239,6 +244,16 @@ function chineseTitle(d) {
     if (name) return name;
   }
   return null;
+}
+
+/** The Chinese titles of each region (Simplified, Singapore, Taiwan and Hong Kong, in order), deduplicated. */
+function chineseTitles(d) {
+  const zh = ((d.translations && d.translations.translations) || []).filter((t) => t.iso_639_1 === "zh");
+  const names = TITLE_REGIONS.map((region) => {
+    const t = zh.find((x) => x.iso_3166_1 === region);
+    return t && t.data && (t.data.title || t.data.name);
+  });
+  return [...new Set(names.filter(Boolean))];
 }
 
 function person(p, role) {

@@ -1,4 +1,6 @@
 // One playback source's search results (the "选择播放源" page): the source's name and state, with the first page of posters in a row when there are results and the source's note as the caption (updated to episode N / HD).
+// By default only the matches are listed (by confidence) and all the results can be listed too.
+// The one in use is always listed (even when it does not match, such as a differently named film picked by hand) and comes first, so it is clear which one is in use before switching.
 import { List, Text, View } from "nsh";
 import type { SourceItem } from "ntv-native";
 import type { SourceResult } from "../lib/source-search";
@@ -11,11 +13,14 @@ export function SourceSection(props: {
   result: SourceResult | undefined;
   /** The id of the film in use belonging to this playback source, outlined on its poster. */
   selectedId?: string;
-  filter?: (item: SourceItem) => boolean;
+  /** Picks and orders what to list (the matches, by confidence); without one everything is listed in search order. */
+  rank?: (items: readonly SourceItem[]) => SourceItem[];
   onOpen: (item: SourceItem) => void;
 }) {
   const all = () => (props.result?.state === "ready" ? props.result.items : []);
-  const matched = () => (props.filter ? all().filter(props.filter) : all());
+  /** What was picked (the state badge counts by it). */
+  const matched = () => (props.rank ? props.rank(all()) : all());
+  /** What is listed: the one in use (picked or not) first and the rest in the picked order. */
   const items = () => {
     const selected = all().find((item) => item.id === props.selectedId);
     return selected ? [selected, ...matched().filter((item) => item !== selected)] : matched();
@@ -26,7 +31,8 @@ export function SourceSection(props: {
     if (!r || r.state === "pending") return null;
     if (r.state === "error") return <Badge label="失败" variant="danger" />;
     if (matched().length > 0) return <Badge label={`${matched().length} 条`} />;
-    return all().length > 0 ? <Badge label={`无同名（共 ${all().length} 条）`} /> : <Badge label="无结果" />;
+    // The pick is empty although the source has results, which only means nothing matched
+    return all().length > 0 ? <Badge label={`无匹配（共 ${all().length} 条）`} /> : <Badge label="无结果" />;
   };
 
   return (

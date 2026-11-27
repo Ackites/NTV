@@ -213,6 +213,18 @@ fn 电影详情() {
     assert_eq!(d.episode_count, None);
     assert_eq!(d.directors[0].name, "弗兰克·德拉邦特");
     assert_eq!(d.directors[0].role, None);
+    // For matching playback sources: the aliases lose their region tags and the Douban id is there
+    assert_eq!(
+        d.aliases,
+        [
+            "月黑高飞",
+            "刺激1995",
+            "地狱诺言",
+            "铁窗岁月",
+            "消香克的救赎"
+        ]
+    );
+    assert_eq!(d.ids.get("douban").map(String::as_str), Some("1292052"));
     assert_eq!(d.cast[0].name, "蒂姆·罗宾斯");
     assert_eq!(d.cast[0].role.as_deref(), Some("安迪·杜佛兰 Andy Dufresne"));
     assert!(d.cast[0].avatar.is_some());

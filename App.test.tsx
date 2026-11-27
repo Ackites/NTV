@@ -66,6 +66,19 @@ test("播放历史：损坏的数据被丢弃", async () => {
 /** A minimal fake of the Douban API: one media per ranking (The Shawshank Redemption for Top250 and the rest named after the ranking id) plus The Shawshank Redemption's detail.
  * The credits, the stills and the image requests are left out (they fail) and the pages should still display. */
 const DOUBAN = "https://m.douban.com/rexxar/api/v2";
+/** The Douban detail of The Shawshank Redemption, with `more` overriding or adding fields. */
+const shawshank = (more: Record<string, unknown> = {}) => ({
+  id: "1292052",
+  title: "肖申克的救赎",
+  original_title: "The Shawshank Redemption",
+  year: "1994",
+  intro: "一场谋杀案使银行家安迪蒙冤入狱。",
+  genres: ["剧情", "犯罪"],
+  countries: ["美国"],
+  durations: ["142分钟"],
+  rating: { count: 10, value: 9.7 },
+  ...more,
+});
 const DOUBAN_NETWORK = {
   [`${DOUBAN}/subject_collection/*`]: (request: { url: string }) => {
     const listId = request.url.split("/subject_collection/")[1].split("/")[0];
@@ -86,19 +99,7 @@ const DOUBAN_NETWORK = {
       },
     };
   },
-  [`${DOUBAN}/movie/1292052`]: {
-    body: {
-      id: "1292052",
-      title: "肖申克的救赎",
-      original_title: "The Shawshank Redemption",
-      year: "1994",
-      intro: "一场谋杀案使银行家安迪蒙冤入狱。",
-      genres: ["剧情", "犯罪"],
-      countries: ["美国"],
-      durations: ["142分钟"],
-      rating: { count: 10, value: 9.7 },
-    },
-  },
+  [`${DOUBAN}/movie/1292052`]: { body: shawshank() },
   // The related items: another film plus itself (which should be dropped)
   [`${DOUBAN}/movie/1292052/recommendations`]: {
     body: [
@@ -183,9 +184,9 @@ test("播放源：没有同名影片时手动选择，选中后记住", async ()
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("没有找到片名一致的播放源");
+  await app.waitFor("没有找到匹配的播放源");
   await app.press("role:button[选择播放源]");
-  await app.waitFor("无同名（共 1 条）");
+  await app.waitFor("无匹配（共 1 条）");
   await app.press("全部结果");
   await app.waitFor("label:肖申克");
   await app.press("label:肖申克");
@@ -194,7 +195,7 @@ test("播放源：没有同名影片时手动选择，选中后记住", async ()
   // Coming back, the manual pick (a different title) is listed among the "片名一致" ones and marked selected
   await app.press("role:button[更换播放源，当前：甲站 · 线路A]");
   await app.waitFor("label:肖申克，已选中");
-  await app.waitFor("无同名（共 1 条）");
+  await app.waitFor("无匹配（共 1 条）");
   // "自动匹配" forgets the choice, so back in the detail a tap on play searches by title again
   await app.press("role:button[自动匹配]");
   await app.waitFor("role:button[更换播放源]");
@@ -215,7 +216,7 @@ test("选择播放源：结果按站分组，失败的站单独标出", async ()
   // Picking by hand works without tapping play first
   await app.press("role:button[更换播放源]");
   await app.waitFor("甲站");
-  await app.waitFor("无同名（共 1 条）");
+  await app.waitFor("无匹配（共 1 条）");
   await app.waitFor("乙站");
   await app.waitFor("失败");
   await app.waitFor("搜索了 2 个播放源，1 个有结果");
@@ -658,6 +659,67 @@ test("播放源：排在前面的找到了就直接用，不等后面的慢站",
   await app.waitFor("甲站 · 第01集");
 });
 
+test("播放源：前面的站只有年份差一年的弱匹配时，用后面站上片名与年份都一致的", async () => {
+  const network = {
+    ...DOUBAN_NETWORK,
+    [`${SITE_A}*`]: { body: cmsBody("肖申克的救赎", "1995", "线路甲") },
+    [`${SITE_B}*`]: { body: cmsBody("肖申克的救赎", "1994", "线路乙") },
+  };
+  const app = await open("./App.tsx", { storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("乙站 · 第01集");
+});
+
+test("播放源：各站都只有弱匹配时，用排在前面的", async () => {
+  const network = {
+    ...DOUBAN_NETWORK,
+    [`${SITE_A}*`]: { body: cmsBody("肖申克的救赎", "1995", "线路甲") },
+    [`${SITE_B}*`]: { body: cmsBody("肖申克的救赎(国语)", "1994", "线路乙") },
+  };
+  const app = await open("./App.tsx", { storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("甲站 · 第01集");
+});
+
+test("播放源：片名搜不到时换豆瓣的又名再搜；豆瓣 id 一致就选中，选择页也列出它", async () => {
+  const keywords: string[] = [];
+  const film = (vod: Record<string, unknown>) => ({
+    body: {
+      code: 1,
+      page: 1,
+      pagecount: 1,
+      list: [{ vod_id: 9, vod_year: "1994", vod_play_from: "线路甲", vod_play_url: "第01集$https://a.example/1.m3u8", ...vod }],
+    },
+  });
+  const network = {
+    ...DOUBAN_NETWORK,
+    // Douban's alternative titles carry region tags (which the plugin strips)
+    [`${DOUBAN}/movie/1292052`]: { body: shawshank({ aka: ["刺激1995(台)"] }) },
+    [`${SITE_A}*`]: (request: { url: string }) => {
+      const wd = decodeURIComponent((/[?&]wd=([^&]*)/.exec(request.url)?.[1] ?? "").replace(/\+/g, " "));
+      keywords.push(wd);
+      // The site only has the Taiwanese title, which the title cannot be compared by, so the Douban id decides
+      return wd === "刺激1995" || /[?&]ids=9\b/.test(request.url) ? film({ vod_name: "刺激1995", vod_douban_id: 1292052, type_name: "剧情片" }) : { body: { code: 1, page: 1, pagecount: 1, list: [] } };
+    },
+  };
+  const app = await open("./App.tsx", { storage: cmsInstances(["a", "甲站", SITE_A]), network });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
+  await app.press("role:button[播放]");
+  await app.waitFor("甲站 · 第01集");
+  expect(keywords).toEqual(["肖申克的救赎", "刺激1995"]);
+  // The picker page searches the same keywords and lists it under the matches
+  await app.back();
+  await app.press("role:button[更换播放源，当前：甲站 · 线路甲]");
+  await app.waitFor("label:刺激1995，已选中");
+  await app.waitFor("1 条");
+});
+
 test("播放源：插件配置项没填全的播放源不可用，查找时跳过", async () => {
   const app = await open("./App.tsx", {
     storage: subscribed(DRIVE_PLUGIN, {
@@ -794,7 +856,7 @@ test("地址解析：没有解析插件时网页播放页线路不能播，订�
   await withoutResolver.waitFor("label:肖申克的救赎");
   await withoutResolver.press("label:肖申克的救赎");
   await withoutResolver.press("role:button[播放]");
-  await withoutResolver.waitFor("没有找到片名一致的播放源");
+  await withoutResolver.waitFor("没有找到匹配的播放源");
 
   let parsed = 0;
   const app = await open("./App.tsx", {
@@ -835,7 +897,7 @@ test("地址解析：在我的 → 地址解析停用后，网页播放页线路
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
-  await app.waitFor("没有找到片名一致的播放源");
+  await app.waitFor("没有找到匹配的播放源");
 });
 
 test("主题：在我的 → 主题选用内置的液态玻璃，插件列表标为使用中，可恢复默认", async () => {

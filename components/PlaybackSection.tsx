@@ -3,6 +3,7 @@
 import { effect, type JSX, resource, Scroll, signal, Text, untracked, View } from "nsh";
 import { errorMessage } from "../lib/error";
 import { firstPlayableLine } from "../lib/playability";
+import { type MatchTarget, titleTarget } from "../lib/match/target";
 import { type Playback, resolvePlayback } from "../lib/playback-source";
 import { formatDuration } from "../lib/time";
 import { nav } from "../nav";
@@ -22,7 +23,8 @@ const bindingFor = (r: Extract<Playback, { state: "ready" }>) => ({
 
 export function PlaybackSection(props: {
   media: MediaSnapshot;
-  target: { title: string; year: string | null } | null;
+  /** The information used to match a source (null while the detail loads and only the title after it failed). */
+  target: MatchTarget | null;
   children?: JSX.Element;
 }) {
   const key = { catalog: props.media.catalog, id: props.media.id };
@@ -72,7 +74,7 @@ export function PlaybackSection(props: {
   const episodes = () => ready()?.detail.lines[line()]?.episodes ?? [];
 
   const choose = () =>
-    nav.push({ name: "match", catalog: key.catalog, id: key.id, title: props.target?.title ?? props.media.title, year: props.target?.year ?? null });
+    nav.push({ name: "match", catalog: key.catalog, id: key.id, target: props.target ?? titleTarget(props.media.title) });
   const play = (episode: number, start: number) => {
     const r = ready();
     if (!r) return;
@@ -229,7 +231,7 @@ function SourceNote(props: { playback: Playback | undefined; error: unknown; sea
       case "ready":
         return "";
       case "choose":
-        return "没有找到片名一致的播放源";
+        return "没有找到匹配的播放源";
       case "no-sources":
         return "播放需要先添加播放源（如苹果 CMS 资源站）";
       case "error":

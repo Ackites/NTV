@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          maccms
 // @name        苹果 CMS
-// @version     5
+// @version     6
 // @api         2
 // @provides    source
 // @description 苹果 CMS 采集接口（V10 / V8，JSON / XML / 海洋 xmlsea，UTF-8 / GBK；兼容海洋、飞飞、马克斯、赞片、赤兔等 CMS 资源站）；每个资源站添加为一个播放源
@@ -131,7 +131,19 @@ function parseJsonResponse(body) {
 
 function jsonVod(v) {
   if (!v || typeof v !== "object") return null;
-  return vod(text(v.vod_id), text(v.vod_name), text(v.vod_pic), text(v.vod_remarks), text(v.vod_year), jsonLines(text(v.vod_play_from), text(v.vod_play_url)));
+  return vod({
+    id: text(v.vod_id),
+    title: text(v.vod_name),
+    poster: text(v.vod_pic),
+    remarks: text(v.vod_remarks),
+    year: text(v.vod_year),
+    category: text(v.type_name),
+    aliases: text(v.vod_sub),
+    doubanId: text(v.vod_douban_id),
+    actors: text(v.vod_actor),
+    directors: text(v.vod_director),
+    lines: jsonLines(text(v.vod_play_from), text(v.vod_play_url)),
+  });
 }
 
 /** XML (at=xml and Ocean CMS's at=xmlsea): <rss><list page pagecount ...><video>...<dl><dd flag="line">第1集$url#...</dd></dl></video></list></rss>. */
@@ -154,14 +166,69 @@ function xmlVideo(node) {
   const field = (tag) => text(child(node, tag)?.text);
   const dds = (child(node, "dl")?.children ?? []).filter((n) => n.tag === "dd");
   const lines = dds.map((dd, i) => line(dd.attrs?.flag ?? "", dd.text ?? "", i)).filter(Boolean);
-  return vod(field("id"), field("name"), field("pic"), field("note"), field("year"), lines);
+  return vod({
+    id: field("id"),
+    title: field("name"),
+    poster: field("pic"),
+    remarks: field("note"),
+    year: field("year"),
+    category: field("type"),
+    // XML carries no aliases and no Douban id
+    aliases: null,
+    doubanId: null,
+    actors: field("actor"),
+    directors: field("director"),
+    lines,
+  });
 }
 
 const child = (node, tag) => (node?.children ?? []).find((n) => n.tag === tag);
 
-function vod(id, title, poster, remarks, year, lines) {
+/**
+ * One video; null without an id or title. A year of 0 counts as absent.
+ * The information matching uses: the category name becomes the kind, vod_sub is split into aliases, the Douban id (0 meaning none) and the director and actors are split into names.
+ */
+function vod({ id, title, poster, remarks, year, category, aliases, doubanId, actors, directors, lines }) {
   if (!id || !title) return null;
-  return { id, title, poster, remarks, year: year === "0" ? null : year, lines };
+  return {
+    id,
+    title,
+    poster,
+    remarks,
+    year: year === "0" ? null : year,
+    kind: kindOf(category),
+    aliases: splitNames(aliases, ALIAS_SEPARATOR),
+    ids: doubanId && /^[1-9]\d*$/.test(doubanId) ? { douban: doubanId } : {},
+    people: [...splitNames(directors, PEOPLE_SEPARATOR), ...splitNames(actors, PEOPLE_SEPARATOR)].filter((n) => !UNKNOWN_PERSON.test(n)),
+    lines,
+  };
+}
+
+// ---------- The information matching uses ----------
+
+/** The separators between aliases in vod_sub: / , ， | or two or more spaces in a row ("冷淡的佐藤同學  Shiotaiou no ..."). */
+const ALIAS_SEPARATOR = /\s*[/,，|]\s*|\s{2,}/;
+
+/** The separator between cast and crew. */
+const PEOPLE_SEPARATOR = /\s*[/,，、|]\s*/;
+
+/** A placeholder name. */
+const UNKNOWN_PERSON = /^(未知|内详|不详|暂无|无)$/;
+
+function splitNames(raw, separator) {
+  return raw ? raw.split(separator).map((s) => s.trim()).filter(Boolean) : [];
+}
+
+/**
+ * "xx剧", variety shows and galas are series. Anime (series and movies mixed together), documentaries (possibly a series) and other uncertain ones are null.
+ */
+function kindOf(category) {
+  const c = category || "";
+  if (/解说|预告|花絡|片花|资讯/.test(c)) return "extra";
+  if (/动漫|动画|纪录|记录/.test(c)) return null;
+  if (/片$|电影/.test(c)) return "movie";
+  if (/剧$|剧集|综艺|晚会|真人秀/.test(c)) return "tv";
+  return null;
 }
 
 // ---------- Play strings ----------
@@ -275,7 +342,7 @@ export const source = {
     for (const v of r.items) {
       if (v.lines?.length) cache.set(detailKey(api, v.id), JSON.stringify(v), DETAIL_TTL);
     }
-    const items = r.items.map(({ id, title, poster, remarks, year }) => ({ id, title, poster, remarks, year }));
+    const items = r.items.map(({ lines: _lines, ...item }) => item);
     return { items, hasMore: r.page < r.pageCount };
   },
 

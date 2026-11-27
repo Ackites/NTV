@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id           douban
 // @name         豆瓣
-// @version      5
+// @version      6
 // @api          2
 // @provides     catalog
 // @description  豆瓣电影与剧集榜单、影视资料与搜索（m.douban.com 移动端接口）
@@ -103,6 +103,9 @@ async function detail(id) {
     .map(([label, value]) => ({ label, value }));
   return {
     ...base,
+    // The aliases and the Douban id are used to match playback sources (resource sites usually carry the Douban id)
+    aliases: (subject.aka || []).map(stripRegion),
+    ids: { douban: sid },
     backdrop: backdrops[0] || base.backdrop,
     subtitle: subject.card_subtitle || null,
     overview: subject.intro || null,
@@ -156,6 +159,13 @@ function media(s, kind) {
     subtitle: s.episodes_info || s.card_subtitle || null,
     overview: s.comment || s.description || null,
   };
+}
+
+/** The region tag at the end of an alias: "月黑高飞(港)", "刺激1995(台)". */
+const REGION_MARK = /\s*[(（](港|台|中国香港|中国台湾|大陆|中国大陆|新加坡|马来西亚|港台)[)）]$/;
+
+function stripRegion(name) {
+  return String(name).replace(REGION_MARK, "");
 }
 
 function person(p) {
