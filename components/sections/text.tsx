@@ -1,19 +1,31 @@
 // The text layouts: a passage of text (text, collapsed when long and expanded on a tap) and a set of "name: value" pairs (facts, one per line in a dark grey rounded card).
+// Like the horizontal rows they fill the page width and leave the page margins themselves; on a tablet the line width is capped (720 points at most) so a long passage does not stretch across the whole screen.
 import { signal, Text, View } from "nsh";
 import type { Fact } from "ntv-native";
-import { Card, SectionHeader, Separator } from "../../ui";
+import { Card, GUTTER_MX, GUTTER_X, SectionHeader, Separator, TABLET } from "../../ui";
 
 /** Only beyond this many characters is the text collapsed with "更多" showing. */
 const FOLD_LENGTH = 90;
 
-export function TextBlock(props: { title?: string; text: string }) {
+/** The maximum width of the body text and the facts card on a tablet. */
+const MEASURE = TABLET ? "max-w-[720px]" : "";
+
+/**
+ * A passage of text; an empty `title` leaves the heading out (the detail page's synopsis).
+ * `flush` leaves out the page margins and the line width cap (for a column that already has margins, such as the side column of a tablet detail page) and `lines` is the line count when collapsed (4 by default).
+ */
+export function TextBlock(props: { title?: string; text: string; flush?: boolean; lines?: number }) {
   const expanded = signal(false);
   const toggle = () => expanded.update((e) => !e);
   return (
     <View class="gap-3">
       <If when={props.title}>{(title) => <SectionHeader title={title()} />}</If>
-      <View class="gap-1 px-4">
-        <Text class="text-[15px] leading-[22px] text-foreground" style={{ numberOfLines: expanded() ? 0 : 4 }} onPress={toggle}>
+      <View class={`gap-1 ${props.flush ? "" : `${GUTTER_X} ${MEASURE}`}`}>
+        <Text
+          class="text-[15px] leading-[22px] text-foreground"
+          style={{ numberOfLines: expanded() ? 0 : (props.lines ?? 4) }}
+          onPress={toggle}
+        >
           {props.text}
         </Text>
         <If when={props.text.length > FOLD_LENGTH}>
@@ -31,7 +43,7 @@ export function FactList(props: { title: string; facts: readonly Fact[] }) {
   return (
     <View class="gap-3">
       <SectionHeader title={props.title} />
-      <Card class="mx-4">
+      <Card class={`${GUTTER_MX} ${MEASURE}`}>
         <Each of={props.facts as Fact[]} key={(f, i) => `${f.label}-${i}`}>
           {(fact, i) => (
             <View>

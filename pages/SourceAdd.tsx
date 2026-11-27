@@ -1,6 +1,6 @@
 // → call the plugin's source.validate to test the connection and tidy the settings (normalizing an API address, say) → save it as an instance.
 import { Sources as SourceApi } from "ntv-native";
-import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import { ConfigForm } from "../components/ConfigForm";
 import { completeValues, missingFields } from "../lib/config-fields";
 import { errorMessage } from "../lib/error";
@@ -8,7 +8,7 @@ import { nav } from "../nav";
 import { addInstance, hasInstance } from "../store/instances";
 import { type Plugin, pluginById, pluginsProviding } from "../store/plugins";
 import { isConfigured, refOf } from "../store/settings";
-import { Button, Empty, Field, IconTile, ListItem, ListSection, Page, Separator, TextField } from "../ui";
+import { Button, Empty, Field, IconTile, ListItem, ListSection, Page, PageBody, Separator, TextField } from "../ui";
 
 export function SourceAdd(props: { plugin?: string }) {
   const chosen = signal<string | null>(props.plugin ?? null);
@@ -32,27 +32,25 @@ function PluginPicker(props: { onPick: (id: string) => void }) {
   const plugins = () => pluginsProviding("source");
   return (
     <If when={plugins().length > 0} else={<Empty icon="server" title="没有提供播放源的插件" class="flex-1" />}>
-      <Scroll class="flex-1" scrollbar={false}>
-        <View class="p-4 pb-[env(safe-area-inset-bottom)]">
-          <ListSection title="选择插件">
-            <Each of={plugins()} key={(p) => p.manifest.id}>
-              {(p, index) => (
-                <View>
-                  <If when={index() > 0}>
-                    <Separator inset />
-                  </If>
-                  <ListItem
-                    title={p().manifest.name}
-                    subtitle={p().manifest.description ?? undefined}
-                    leading={<IconTile icon="server" color="green" />}
-                    onPress={() => props.onPick(p().manifest.id)}
-                  />
-                </View>
-              )}
-            </Each>
-          </ListSection>
-        </View>
-      </Scroll>
+      <PageBody>
+        <ListSection title="选择插件">
+          <Each of={plugins()} key={(p) => p.manifest.id}>
+            {(p, index) => (
+              <View>
+                <If when={index() > 0}>
+                  <Separator inset />
+                </If>
+                <ListItem
+                  title={p().manifest.name}
+                  subtitle={p().manifest.description ?? undefined}
+                  leading={<IconTile icon="server" color="green" />}
+                  onPress={() => props.onPick(p().manifest.id)}
+                />
+              </View>
+            )}
+          </Each>
+        </ListSection>
+      </PageBody>
     </If>
   );
 }
@@ -102,45 +100,43 @@ function InstanceForm(props: { plugin: Plugin }) {
         </Empty>
       }
     >
-      <Scroll class="flex-1" scrollbar={false} keyboardDismissMode="on-drag">
-        <View class="gap-5 p-4 pb-[env(safe-area-inset-bottom)]">
-          <Text class="px-1 text-[13px] text-muted-foreground">{props.plugin.manifest.description ?? props.plugin.manifest.name}</Text>
-          <ConfigForm
-            fields={fields()}
-            values={values()}
-            disabled={busy()}
-            onChange={(field, value) => {
-              values.update((v) => ({ ...v, [field]: value }));
+      <PageBody class="gap-5" keyboardDismiss>
+        <Text class="px-1 text-[13px] text-muted-foreground">{props.plugin.manifest.description ?? props.plugin.manifest.name}</Text>
+        <ConfigForm
+          fields={fields()}
+          values={values()}
+          disabled={busy()}
+          onChange={(field, value) => {
+            values.update((v) => ({ ...v, [field]: value }));
+            error.set(null);
+          }}
+        />
+        <Field label="名称" error={error()}>
+          <TextField
+            value={name()}
+            onChange={(v) => {
+              name.set(v);
               error.set(null);
             }}
+            placeholder="如：量子资源"
+            accessibilityLabel="名称"
+            returnKeyType="done"
+            onSubmit={save}
+            invalid={!!error()}
+            disabled={busy()}
           />
-          <Field label="名称" error={error()}>
-            <TextField
-              value={name()}
-              onChange={(v) => {
-                name.set(v);
-                error.set(null);
-              }}
-              placeholder="如：量子资源"
-              accessibilityLabel="名称"
-              returnKeyType="done"
-              onSubmit={save}
-              invalid={!!error()}
-              disabled={busy()}
-            />
-          </Field>
-          <Button
-            label={busy() ? "正在测试连接" : "测试并保存"}
-            accessibilityLabel="测试并保存"
-            icon="check"
-            size="lg"
-            busy={busy()}
-            disabled={!complete()}
-            class="self-stretch"
-            onPress={save}
-          />
-        </View>
-      </Scroll>
+        </Field>
+        <Button
+          label={busy() ? "正在测试连接" : "测试并保存"}
+          accessibilityLabel="测试并保存"
+          icon="check"
+          size="lg"
+          busy={busy()}
+          disabled={!complete()}
+          class="self-stretch"
+          onPress={save}
+        />
+      </PageBody>
     </If>
   );
 }

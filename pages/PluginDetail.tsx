@@ -1,6 +1,6 @@
 // A plugin page: the description and the reachable hosts, the plugin level settings to fill in (a TMDB token, say, kept on this device only) and save (testing the connection along the way when the plugin has a validate);
 import { Plugins as PluginApi } from "ntv-native";
-import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import { CAPABILITY_LOOKS } from "../components/capabilities";
 import { ConfigForm } from "../components/ConfigForm";
 import { errorMessage } from "../lib/error";
@@ -15,7 +15,7 @@ import { completeValues } from "../lib/config-fields";
 import { checkUpdate, replaceSource, subscriptionByUrl } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
 import { uninstall } from "../store/uninstall";
-import { Button, Card, confirm, Empty, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
+import { Button, Card, confirm, Empty, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
 
 export function PluginDetail(props: { id: string }) {
   const plugin = () => pluginById(props.id);
@@ -36,35 +36,33 @@ function PluginBody(props: { plugin: Plugin }) {
   const plugin = () => pluginById(props.plugin.manifest.id) ?? props.plugin;
   const manifest = () => plugin().manifest;
   return (
-    <Scroll class="flex-1" scrollbar={false} keyboardDismissMode="on-drag">
-      <View class="gap-6 p-4 pb-[env(safe-area-inset-bottom)]">
-        <Card padded class="gap-2">
-          <Text class="text-[22px] font-bold text-foreground">{manifest().name}</Text>
-          <Text class="text-[13px] text-muted-foreground">{`版本 ${manifest().version} · ${plugin().url ? "订阅" : "内置"}`}</Text>
-          <If when={manifest().description}>
-            {(description) => <Text class="text-[15px] leading-[22px] text-foreground">{description()}</Text>}
-          </If>
-          <Text class="text-[13px] text-muted-foreground">{`可访问：${describeHosts(manifest().hosts)}`}</Text>
-        </Card>
+    <PageBody keyboardDismiss>
+      <Card padded class="gap-2">
+        <Text class="text-[22px] font-bold text-foreground">{manifest().name}</Text>
+        <Text class="text-[13px] text-muted-foreground">{`版本 ${manifest().version} · ${plugin().url ? "订阅" : "内置"}`}</Text>
+        <If when={manifest().description}>
+          {(description) => <Text class="text-[15px] leading-[22px] text-foreground">{description()}</Text>}
+        </If>
+        <Text class="text-[13px] text-muted-foreground">{`可访问：${describeHosts(manifest().hosts)}`}</Text>
+      </Card>
 
-        <If when={manifest().settings.length > 0}>
-          <SettingsSection plugin={plugin()} />
-        </If>
-        <FeatureSection plugin={plugin()} />
-        <If when={provides(plugin(), "source")}>
-          <Button
-            label="添加播放源"
-            icon="plus"
-            size="lg"
-            variant="secondary"
-            class="self-stretch"
-            disabled={!isConfigured(plugin())}
-            onPress={() => nav.push({ name: "source-add", plugin: manifest().id })}
-          />
-        </If>
-        <If when={plugin().url}>{(url) => <SubscriptionSection plugin={plugin()} url={url()} />}</If>
-      </View>
-    </Scroll>
+      <If when={manifest().settings.length > 0}>
+        <SettingsSection plugin={plugin()} />
+      </If>
+      <FeatureSection plugin={plugin()} />
+      <If when={provides(plugin(), "source")}>
+        <Button
+          label="添加播放源"
+          icon="plus"
+          size="lg"
+          variant="secondary"
+          class="self-stretch"
+          disabled={!isConfigured(plugin())}
+          onPress={() => nav.push({ name: "source-add", plugin: manifest().id })}
+        />
+      </If>
+      <If when={plugin().url}>{(url) => <SubscriptionSection plugin={plugin()} url={url()} />}</If>
+    </PageBody>
   );
 }
 

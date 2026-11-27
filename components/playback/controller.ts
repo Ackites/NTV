@@ -1,37 +1,43 @@
-// with a row of round action buttons below: the playback source (its current site written underneath and tapping it switches), downloads (opening the same bottom download panel as the playback page) and whatever the caller puts in (the favorite);
+// The state and actions of a media detail's playback area (drawing no UI), shared by the play button (PlayActions) and the season and episode picking (EpisodeRows)
+// while the detail page places them by layout (centered under the still on a phone; the buttons in the side column and the episodes full width below on a sideways tablet).
+//
 // Opening a detail does not search the playback sources by title: only a tap on "播放" searches them (lib/playback-source), and a hit is remembered and played at once;
-import { effect, type JSX, resource, Scroll, signal, Text, untracked, View } from "nsh";
-import type { Season } from "ntv-native";
-import { errorMessage } from "../lib/error";
-import { firstPlayableLine } from "../lib/playability";
-import { type MatchTarget, titleTarget } from "../lib/match/target";
-import { type Playback, resolvePlayback } from "../lib/playback-source";
-import { formatDuration } from "../lib/time";
-import { nav } from "../nav";
-import { bindingOf, bindingsLoaded, sameBinding, setBinding } from "../store/bindings";
-import { historyOf, progressOf, resumeTarget, type ResumeTarget } from "../store/history";
-import { type MediaKey, mediaKeyOf, type MediaSnapshot, seasonLabel } from "../store/snapshot";
-import { activeInstances, instancesLoaded } from "../store/instances";
-import { ActionButton, Button, Chip, Panel, SectionHeader } from "../ui";
-import { DownloadPanel } from "./player/DownloadPanel";
+// A media with a remembered source (watched or picked before) loads that source as it opens, so the episodes list and "继续播放" shows; with no source at all "添加播放源" is offered at once.
+// Changing the season starts over with the new one: the earlier search is cancelled and a season without a remembered source waits for another tap on play (the source binding and the resume position are per season).
+import { effect, resource, signal, untracked } from "nsh";
+import { errorMessage } from "../../lib/error";
+import { type MatchTarget, titleTarget } from "../../lib/match/target";
+import { firstPlayableLine } from "../../lib/playability";
+import { type Playback, resolvePlayback } from "../../lib/playback-source";
+import { formatDuration } from "../../lib/time";
+import { nav } from "../../nav";
+import { bindingOf, bindingsLoaded, sameBinding, setBinding } from "../../store/bindings";
+import { historyOf, progressOf, resumeTarget, type ResumeTarget } from "../../store/history";
+import { activeInstances, instancesLoaded } from "../../store/instances";
+import { type MediaKey, mediaKeyOf, type MediaSnapshot } from "../../store/snapshot";
+
+type Ready = Extract<Playback, { state: "ready" }>;
 
 /** The binding of the found playback source film. */
-const bindingFor = (r: Extract<Playback, { state: "ready" }>) => ({
+const bindingFor = (r: Ready) => ({
   instance: r.source.instance.id,
   itemId: r.detail.item.id,
   title: r.detail.item.title,
 });
 
-export function PlaybackSection(props: {
-  media: MediaSnapshot;
+export type PlaybackController = ReturnType<typeof createPlaybackController>;
+
+export function createPlaybackController(source: {
+  /** This media (this season of a multi-season show, for the history; only the card's information before the detail loads). */
+  media: () => MediaSnapshot;
   /** The information used to match a source (null while the detail loads and only the title after it failed). */
-  target: MatchTarget | null;
-  seasons: readonly Season[];
-  onSeason: (season: number) => void;
-  children?: JSX.Element;
+  target: () => MatchTarget | null;
 }) {
   /** The key of this media (of this season of a multi-season show), used for the binding, the history and the downloads. */
-  const key = (): MediaKey => ({ catalog: props.media.catalog, id: props.media.id, season: props.media.season ?? null });
+  const key = (): MediaKey => {
+    const m = source.media();
+    return { catalog: m.catalog, id: m.id, season: m.season ?? null };
+  };
   /** The user tapped "播放": a search by title starts. */
   const requested = signal(false);
   /** "播放" or "下载" was tapped before a source was ready: it carries on once one is. */
@@ -39,9 +45,10 @@ export function PlaybackSection(props: {
   /** The download panel is open. */
   const downloading = signal(false);
   /** Whether to load the sources: the user asked, a source is remembered, or no source is available (a result that needs no network). */
-  const started = () =>
-    requested() || !!bindingOf(key()) || (instancesLoaded() && activeInstances().length === 0);
-  let last: Extract<Playback, { state: "ready" }> | null = null;
+  const started = () => requested() || !!bindingOf(key()) || (instancesLoaded() && activeInstances().length === 0);
+  // The last result found: writing the binding after an automatic match changes the playback below, so it is reused instead of requested again
+  let last: Ready | null = null;
+  // A season change discards the earlier requests and results (the search itself is cancelled when the playback's source changes)
   let shown = mediaKeyOf(untracked(key));
   effect(() => {
     const k = mediaKeyOf(key());
@@ -56,9 +63,10 @@ export function PlaybackSection(props: {
   });
   const playback = resource(
     () => {
-      if (!instancesLoaded() || !bindingsLoaded() || !started() || !props.target) return null;
+      const target = source.target();
+      if (!instancesLoaded() || !bindingsLoaded() || !started() || !target) return null;
       const k = key();
-      return { key: k, target: props.target, binding: bindingOf(k), sources: activeInstances() };
+      return { key: k, target, binding: bindingOf(k), sources: activeInstances() };
     },
     async ({ key: k, target, binding, sources }, { signal }) => {
       if (last && binding && sameBinding(bindingFor(last), binding)) return last;
@@ -73,7 +81,7 @@ export function PlaybackSection(props: {
     },
   );
 
-  const ready = () => {
+  const ready = (): Ready | null => {
     const p = playback();
     return p?.state === "ready" ? p : null;
   };
@@ -90,20 +98,24 @@ export function PlaybackSection(props: {
   };
   const episodes = () => ready()?.detail.lines[line()]?.episodes ?? [];
 
-  const choose = () =>
+  /** Opens "选择播放源". */
+  const choose = () => {
+    const m = source.media();
     nav.push({
       name: "match",
-      catalog: props.media.catalog,
-      id: props.media.id,
-      season: props.media.season ?? null,
-      target: props.target ?? titleTarget(props.media.title),
+      catalog: m.catalog,
+      id: m.id,
+      season: m.season ?? null,
+      target: source.target() ?? titleTarget(m.title),
     });
+  };
+  /** Plays one episode (from second `start`). */
   const play = (episode: number, start: number) => {
     const r = ready();
     if (!r) return;
     nav.push({
       name: "player",
-      media: props.media,
+      media: source.media(),
       instance: r.source.instance.id,
       itemId: r.detail.item.id,
       lines: r.detail.lines,
@@ -132,7 +144,9 @@ export function PlaybackSection(props: {
     });
   });
 
-  const searching = () => started() && (!props.target || playback.loading() || (!playback() && !playback.error()));
+  const searching = () => started() && (!source.target() || playback.loading() || (!playback() && !playback.error()));
+
+  /** The play button's text. */
   const label = () => {
     const p = playback();
     if (searching()) return "正在查找播放源";
@@ -162,6 +176,7 @@ export function PlaybackSection(props: {
     const e = entry();
     return e && (resume()?.position ?? 0) > 0 ? progressOf(e) : 0;
   };
+  /** A tap on the play button: search when nothing was searched, search again after a failure and play once found. */
   const press = () => {
     if (!started()) {
       requested.set(true);
@@ -188,7 +203,8 @@ export function PlaybackSection(props: {
   /** Without a source there is nothing to choose and during a search it waits for the result. */
   const canChoose = () => !searching() && playback()?.state !== "no-sources";
   /** Downloads: the panel opens when a source is found, a search comes first otherwise (opening it on a hit) and a failed search is retried. It is unavailable without a same-named match or without any source (the button and the caption already guide). */
-  const canDownload = () => !searching() && (!playback() || playback()?.state === "ready" || playback()?.state === "error" || !!playback.error());
+  const canDownload = () =>
+    !searching() && (!playback() || playback()?.state === "ready" || playback()?.state === "error" || !!playback.error());
   const download = () => {
     if (ready()) return downloading.set(true);
     pending.set("download");
@@ -196,76 +212,10 @@ export function PlaybackSection(props: {
     else playback.refetch();
   };
 
-  return (
-    <View class="gap-4">
-      {/* 宽度随文字：至少 224 点，长的“继续播放 集名 时间”再加宽 */}
-      <Button
-        label={label()}
-        icon={searching() ? undefined : "play"}
-        busy={searching()}
-        progress={progress()}
-        class="min-w-56 self-center px-8"
-        onPress={press}
-      />
-      <View class="flex-row justify-center gap-1">
-        <ActionButton
-          icon="server"
-          label={ready()?.source.instance.name ?? "播放源"}
-          accessibilityLabel={sourceLabel()}
-          disabled={!canChoose()}
-          onPress={choose}
-        />
-        <ActionButton icon="download" label="下载" disabled={!canDownload()} onPress={download} />
-        {props.children}
-      </View>
-      <SourceNote playback={playback()} error={playback.error()} searching={searching()} />
-      <If when={props.seasons.length > 0}>
-        <View class="-mx-4 gap-3 pt-3">
-          <SectionHeader title="季" />
-          <Scroll horizontal scrollbar={false} contentClass="flex-row gap-2 px-4">
-            <Each of={props.seasons} key={(s) => s.number}>
-              {(season) => (
-                <Chip
-                  label={seasonLabel(season())}
-                  selected={props.media.season === season().number}
-                  class="max-w-56"
-                  onPress={() => props.onSeason(season().number)}
-                />
-              )}
-            </Each>
-          </Scroll>
-        </View>
-      </If>
-      <If when={episodes().length > 1}>
-        <View class="-mx-4 gap-3 pt-3">
-          <SectionHeader title={`选集（${episodes().length}）`} />
-          <Scroll horizontal scrollbar={false} contentClass="flex-row gap-2 px-4">
-            <Each of={episodes()} key={(e, i) => `${i}-${e.name}`}>
-              {(episode, i) => (
-                <Chip label={episode().name} selected={resume()?.episode === i()} class="max-w-56" onPress={() => play(i(), 0)} />
-              )}
-            </Each>
-          </Scroll>
-        </View>
-      </If>
-      <Panel open={downloading()} side="bottom" title="下载" onClose={() => downloading.set(false)}>
-        <If when={ready()}>
-          {(r) => (
-            <If when={r().detail.lines[line()]}>
-              {(l) => <DownloadPanel media={props.media} instance={r().source.instance.id} itemId={r().detail.item.id} line={l()} />}
-            </If>
-          )}
-        </If>
-      </Panel>
-    </View>
-  );
-}
-
-function SourceNote(props: { playback: Playback | undefined; error: unknown; searching: boolean }) {
-  const text = () => {
-    const p = props.playback;
-    if (props.searching) return "";
-    if (props.error) return `查找失败：${errorMessage(props.error)}`;
+  const note = () => {
+    const p = playback();
+    if (searching()) return "";
+    if (playback.error()) return `查找失败：${errorMessage(playback.error())}`;
     if (!p) return "";
     switch (p.state) {
       case "ready":
@@ -278,9 +228,26 @@ function SourceNote(props: { playback: Playback | undefined; error: unknown; sea
         return `查找失败：${p.message}`;
     }
   };
-  return (
-    <If when={text()}>
-      {(t) => <Text class="px-1 text-[13px] text-muted-foreground text-center line-clamp-2">{t()}</Text>}
-    </If>
-  );
+
+  return {
+    media: source.media,
+    ready,
+    resume,
+    line,
+    episodes,
+    searching,
+    label,
+    progress,
+    note,
+    press,
+    play,
+    choose,
+    canChoose,
+    sourceLabel,
+    canDownload,
+    download,
+    /** The download panel is open. */
+    downloading: () => downloading(),
+    closeDownload: () => downloading.set(false),
+  };
 }

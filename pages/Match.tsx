@@ -13,7 +13,7 @@ import { nav } from "../nav";
 import { bindingOf, removeBinding, setBinding } from "../store/bindings";
 import { type ActiveInstance, activeInstances, instancesLoaded } from "../store/instances";
 import type { MediaKey } from "../store/snapshot";
-import { Button, Chip, Empty, Page } from "../ui";
+import { Button, Chip, Empty, GUTTER_X, Page } from "../ui";
 
 export function Match(props: { media: MediaKey; target: MatchTarget }) {
   /** This media (this season of a multi-season show), which the choice is remembered against. */
@@ -54,7 +54,7 @@ export function Match(props: { media: MediaKey; target: MatchTarget }) {
       >
         <Scroll class="flex-1" scrollbar={false}>
           <View class="gap-5 pb-[env(safe-area-inset-bottom)]">
-            <View class="gap-3 px-4">
+            <View class={`gap-3 ${GUTTER_X}`}>
               <Text class="text-[22px] font-bold text-foreground line-clamp-2">
                 {heading()}
               </Text>

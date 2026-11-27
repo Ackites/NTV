@@ -15,7 +15,7 @@ import { allFavorites } from "../store/favorites";
 import { allHistory, progressCaption, progressOf } from "../store/history";
 import { type Plugin, refererFor } from "../store/plugins";
 import { mediaKeyOf } from "../store/snapshot";
-import { Button, Empty, SectionHeader, Spinner, TabBarSpacer } from "../ui";
+import { Button, Empty, GUTTER_X, SectionHeader, Spinner, TabBarSpacer } from "../ui";
 
 export function Home(props: { onReady?: () => void }) {
   const plugin = primaryCatalog();
@@ -61,7 +61,7 @@ function ContinueRow() {
   return (
     <View class="gap-3">
       <SectionHeader title="继续观看" action="全部" onAction={() => nav.push({ name: "history" })} />
-      <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
+      <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
         <Each of={allHistory().slice(0, 10)} key={(e) => mediaKeyOf(e.media)}>
           {(entry) => (
             <View style={{ width: wideWidth() }}>

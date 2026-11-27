@@ -3,7 +3,7 @@ import { MediaGrid } from "../components/MediaGrid";
 import { pagedList } from "../lib/paged";
 import { fetchSearch, primaryCatalog } from "../store/catalog";
 import { imageReferer } from "../store/plugins";
-import { Empty, TabBarSpacer, TextField } from "../ui";
+import { Empty, GUTTER_X, TabBarSpacer, TextField } from "../ui";
 
 const AUTO_SEARCH_DELAY = 500;
 
@@ -37,18 +37,20 @@ export function Search() {
 
   return (
     <View class="flex-1">
-      <View class="px-4 pt-2 pb-3">
-        <TextField
-          value={draft()}
-          onChange={change}
-          onSubmit={run}
-          placeholder="电影、剧集、综艺"
-          accessibilityLabel="搜索片名"
-          icon="search"
-          clearable
-          returnKeyType="search"
-          autoCorrect={false}
-        />
+      <View class={`${GUTTER_X} pt-2 pb-3`}>
+        <View class="w-full max-w-[640px] self-center">
+          <TextField
+            value={draft()}
+            onChange={change}
+            onSubmit={run}
+            placeholder="电影、剧集、综艺"
+            accessibilityLabel="搜索片名"
+            icon="search"
+            clearable
+            returnKeyType="search"
+            autoCorrect={false}
+          />
+        </View>
       </View>
       <If
         when={keyword()}

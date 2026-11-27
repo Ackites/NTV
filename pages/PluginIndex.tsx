@@ -1,7 +1,7 @@
 // A plugin repository: opening it downloads the index again and lists its plugins (name, capabilities, description) with a capability filter at the top;
 // a subscribed one reads "已安装" while the others can be added one by one (with the same confirmation as the "添加插件" page, the manifest being the last word). The repository itself can be deleted (without affecting installed plugins).
 import type { Capability } from "ntv-native";
-import { cleanup, resource, Scroll, signal, Text, View } from "nsh";
+import { cleanup, resource, signal, Text, View } from "nsh";
 import { CapabilityFilter, CapabilityTile, capabilityNames } from "../components/capabilities";
 import { errorMessage } from "../lib/error";
 import { type IndexEntry, parseIndex } from "../lib/plugin-index";
@@ -10,7 +10,7 @@ import { downloadPlugin, downloadText } from "../lib/plugin-source";
 import { nav } from "../nav";
 import { indexByUrl, removeIndex, saveIndex } from "../store/indexes";
 import { subscriptionByUrl } from "../store/subscriptions";
-import { Badge, Button, Card, confirm, Empty, ListItem, ListSection, Page, Separator, Spinner } from "../ui";
+import { Badge, Button, Card, confirm, Empty, ListItem, ListSection, Page, PageBody, Separator, Spinner } from "../ui";
 
 export function PluginIndexPage(props: { url: string }) {
   const index = resource(
@@ -43,48 +43,46 @@ export function PluginIndexPage(props: { url: string }) {
 
   return (
     <Page title={title()} onBack={() => nav.pop()}>
-      <Scroll class="flex-1" scrollbar={false}>
-        <View class="gap-6 p-4 pb-[env(safe-area-inset-bottom)]">
-          <If
-            when={!index.error()}
-            else={
-              <Empty icon="alert" title="仓库加载失败" description={errorMessage(index.error())}>
-                <Button label="重试" icon="refresh" variant="secondary" onPress={() => index.refetch()} />
-              </Empty>
-            }
-          >
-            <If when={index()} else={<View class="items-center p-8"><Spinner /></View>}>
-              {(i) => (
-                <View class="gap-6">
-                  <If when={i().description}>
-                    {(d) => <Text class="px-1 text-[15px] leading-[22px] text-foreground">{d()}</Text>}
-                  </If>
-                  <If when={i().entries.length > 0} else={<Empty icon="grid" title="仓库里还没有插件" />}>
-                    <CapabilityFilter present={i().entries.flatMap((e) => e.provides)} value={filter()} onChange={(c) => filter.set(c)} />
-                    <ListSection title={`${shown(i().entries).length} 个`}>
-                      <Each of={shown(i().entries)} key={(e) => e.url}>
-                        {(entry, n) => (
-                          <View>
-                            <If when={n() > 0}>
-                              <Separator inset />
-                            </If>
-                            <EntryRow entry={entry()} />
-                          </View>
-                        )}
-                      </Each>
-                    </ListSection>
-                  </If>
-                </View>
-              )}
-            </If>
+      <PageBody>
+        <If
+          when={!index.error()}
+          else={
+            <Empty icon="alert" title="仓库加载失败" description={errorMessage(index.error())}>
+              <Button label="重试" icon="refresh" variant="secondary" onPress={() => index.refetch()} />
+            </Empty>
+          }
+        >
+          <If when={index()} else={<View class="items-center p-8"><Spinner /></View>}>
+            {(i) => (
+              <View class="gap-6">
+                <If when={i().description}>
+                  {(d) => <Text class="px-1 text-[15px] leading-[22px] text-foreground">{d()}</Text>}
+                </If>
+                <If when={i().entries.length > 0} else={<Empty icon="grid" title="仓库里还没有插件" />}>
+                  <CapabilityFilter present={i().entries.flatMap((e) => e.provides)} value={filter()} onChange={(c) => filter.set(c)} />
+                  <ListSection title={`${shown(i().entries).length} 个`}>
+                    <Each of={shown(i().entries)} key={(e) => e.url}>
+                      {(entry, n) => (
+                        <View>
+                          <If when={n() > 0}>
+                            <Separator inset />
+                          </If>
+                          <EntryRow entry={entry()} />
+                        </View>
+                      )}
+                    </Each>
+                  </ListSection>
+                </If>
+              </View>
+            )}
           </If>
-          <Card padded class="gap-1">
-            <Text class="text-[13px] text-muted-foreground">仓库地址</Text>
-            <Text class="text-[15px] text-foreground line-clamp-3">{props.url}</Text>
-          </Card>
-          <Button label="删除仓库" icon="trash" variant="danger" size="lg" class="self-stretch" onPress={remove} />
-        </View>
-      </Scroll>
+        </If>
+        <Card padded class="gap-1">
+          <Text class="text-[13px] text-muted-foreground">仓库地址</Text>
+          <Text class="text-[15px] text-foreground line-clamp-3">{props.url}</Text>
+        </Card>
+        <Button label="删除仓库" icon="trash" variant="danger" size="lg" class="self-stretch" onPress={remove} />
+      </PageBody>
     </Page>
   );
 }

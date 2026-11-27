@@ -1,8 +1,7 @@
 // The horizontal rows of the other layouts: category tiles, people and images.
 import { Scroll, Text, View } from "nsh";
 import type { Person, Tile } from "ntv-native";
-import { isTablet } from "../../lib/device";
-import { Artwork, ICON_NAMES, type IconName, SectionHeader } from "../../ui";
+import { Artwork, GUTTER_X, ICON_NAMES, type IconName, SectionHeader, TABLET } from "../../ui";
 import { CategoryTile, type TileLook } from "../MediaTiles";
 
 /** The category tiles' gradient colors, rotating by position. */
@@ -14,6 +13,11 @@ const GRADIENTS = [
   "bg-linear-to-br from-tile-green to-tile-teal",
   "bg-linear-to-br from-tile-purple to-tile-indigo",
 ];
+
+/** The width of a category tile, an avatar and a landscape image, one step wider on a tablet. */
+const TILE = TABLET ? "w-44" : "w-36";
+const AVATAR = TABLET ? "w-24" : "w-20";
+const IMAGE = TABLET ? "w-80" : "w-60";
 
 /** Used in rotation when a plugin gives no icon or one the framework does not recognize. */
 const FALLBACK_ICONS: IconName[] = ["film", "clapper", "tv", "sparkles", "globe", "heart"];
@@ -33,13 +37,13 @@ export function TileRow(props: { title: string; tiles: readonly Tile[]; onOpen: 
   return (
     <View class="gap-3">
       <SectionHeader title={props.title} />
-      <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
+      <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
         <Each of={props.tiles as Tile[]} key={(t) => t.list}>
           {(tile, i) => (
             <CategoryTile
               title={tile().title}
               look={lookOf(tile(), i())}
-              class={isTablet ? "w-48" : "w-36"}
+              class={TILE}
               onPress={() => props.onOpen(tile())}
             />
           )}
@@ -54,11 +58,11 @@ export function PeopleRow(props: { title: string; people: readonly Person[]; ref
   return (
     <View class="gap-3">
       <SectionHeader title={props.title} />
-      <Scroll horizontal scrollbar={false} contentClass="flex-row gap-4 px-4">
+      <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-4 ${GUTTER_X}`}>
         <Each of={props.people as Person[]} key={(p, i) => `${p.name}-${i}`}>
           {(person) => (
-            <View class="w-20 items-center gap-1.5">
-              <Artwork src={person().avatar} referer={props.referer} ratio={1} class="w-20 rounded-full" />
+            <View class={`${AVATAR} items-center gap-1.5`}>
+              <Artwork src={person().avatar} referer={props.referer} ratio={1} class={`${AVATAR} rounded-full`} />
               <Text class="text-[13px] text-foreground text-center line-clamp-1">{person().name}</Text>
               <Text class="text-[11px] text-muted-foreground text-center line-clamp-1">{person().role ?? " "}</Text>
             </View>
@@ -74,9 +78,9 @@ export function ImageRow(props: { title: string; images: readonly string[]; refe
   return (
     <View class="gap-3">
       <SectionHeader title={props.title} />
-      <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
+      <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
         <Each of={props.images as string[]}>
-          {(src) => <Artwork src={src()} referer={props.referer} ratio={16 / 9} class="w-60 rounded-(--radius-artwork)" />}
+          {(src) => <Artwork src={src()} referer={props.referer} ratio={16 / 9} class={`${IMAGE} rounded-(--radius-artwork)`} />}
         </Each>
       </Scroll>
     </View>

@@ -1,4 +1,4 @@
-import { cleanup, Scroll, signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import { errorMessage } from "../lib/error";
 import { parseIndex } from "../lib/plugin-index";
 import { installPlugin } from "../lib/plugin-install";
@@ -6,7 +6,7 @@ import { checkPlugin, downloadText, normalizePluginUrl } from "../lib/plugin-sou
 import { nav } from "../nav";
 import { saveIndex } from "../store/indexes";
 import { subscriptionByUrl } from "../store/subscriptions";
-import { Button, Field, Page, TextField } from "../ui";
+import { Button, Field, Page, PageBody, TextField } from "../ui";
 
 export function PluginAdd() {
   const url = signal("");
@@ -55,39 +55,37 @@ export function PluginAdd() {
 
   return (
     <Page title="添加插件" onBack={() => nav.pop()}>
-      <Scroll class="flex-1" scrollbar={false} keyboardDismissMode="on-drag">
-        <View class="gap-5 p-4 pb-[env(safe-area-inset-bottom)]">
-          <Field label="插件地址" error={error()}>
-            <TextField
-              value={url()}
-              onChange={(v) => {
-                url.set(v);
-                error.set(null);
-              }}
-              placeholder="https://…/plugin.js"
-              accessibilityLabel="插件地址"
-              keyboardType="url"
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="done"
-              onSubmit={add}
-              invalid={!!error()}
-              clearable
-              disabled={busy()}
-            />
-          </Field>
-          <Button
-            label={busy() ? "正在下载" : "下载并添加"}
-            accessibilityLabel="下载并添加"
-            icon="plus"
-            size="lg"
-            busy={busy()}
-            disabled={!url().trim()}
-            class="self-stretch"
-            onPress={add}
+      <PageBody class="gap-5" keyboardDismiss>
+        <Field label="插件地址" error={error()}>
+          <TextField
+            value={url()}
+            onChange={(v) => {
+              url.set(v);
+              error.set(null);
+            }}
+            placeholder="https://…/plugin.js"
+            accessibilityLabel="插件地址"
+            keyboardType="url"
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="done"
+            onSubmit={add}
+            invalid={!!error()}
+            clearable
+            disabled={busy()}
           />
-        </View>
-      </Scroll>
+        </Field>
+        <Button
+          label={busy() ? "正在下载" : "下载并添加"}
+          accessibilityLabel="下载并添加"
+          icon="plus"
+          size="lg"
+          busy={busy()}
+          disabled={!url().trim()}
+          class="self-stretch"
+          onPress={add}
+        />
+      </PageBody>
     </Page>
   );
 }

@@ -1,12 +1,12 @@
 // a long press on a row changes the order and a tap opens the plugin page. A plugin with incomplete required settings reads "需要配置" and takes no part.
-import { Scroll, View } from "nsh";
+import { View } from "nsh";
 import { MOVE_LABELS, type Move, movesAt } from "../lib/order";
 import { describeHosts } from "../lib/plugin-source";
 import { nav } from "../nav";
 import type { Plugin } from "../store/plugins";
 import { isResolverEnabled, moveResolver, orderedResolvers, setResolverEnabled } from "../store/resolvers";
 import { isConfigured } from "../store/settings";
-import { Badge, Button, Empty, HoldMenu, IconTile, ListItem, ListSection, Page, Separator, Toggle } from "../ui";
+import { Badge, Button, Empty, HoldMenu, IconTile, ListItem, ListSection, Page, PageBody, Separator, Toggle } from "../ui";
 
 export function Resolvers() {
   return (
@@ -20,27 +20,25 @@ export function Resolvers() {
             </Empty>
           }
         >
-          <Scroll class="flex-1" scrollbar={false}>
-            <View class="p-4 pb-[env(safe-area-inset-bottom)]">
-              <ListSection>
-                <Each of={orderedResolvers()} key={(p) => p.manifest.id}>
-                  {(plugin, index) => (
-                    <View>
-                      <If when={index() > 0}>
-                        <Separator inset />
-                      </If>
-                      <HoldMenu
-                        actions={movesAt(index(), orderedResolvers().length).map((m) => ({ id: m, label: MOVE_LABELS[m] }))}
-                        onSelect={(move) => moveResolver(plugin(), move as Move)}
-                      >
-                        <ResolverRow plugin={plugin()} />
-                      </HoldMenu>
-                    </View>
-                  )}
-                </Each>
-              </ListSection>
-            </View>
-          </Scroll>
+          <PageBody>
+            <ListSection>
+              <Each of={orderedResolvers()} key={(p) => p.manifest.id}>
+                {(plugin, index) => (
+                  <View>
+                    <If when={index() > 0}>
+                      <Separator inset />
+                    </If>
+                    <HoldMenu
+                      actions={movesAt(index(), orderedResolvers().length).map((m) => ({ id: m, label: MOVE_LABELS[m] }))}
+                      onSelect={(move) => moveResolver(plugin(), move as Move)}
+                    >
+                      <ResolverRow plugin={plugin()} />
+                    </HoldMenu>
+                  </View>
+                )}
+              </Each>
+            </ListSection>
+          </PageBody>
         </If>
       </View>
     </Page>

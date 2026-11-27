@@ -1,7 +1,9 @@
 // The page skeleton: the system title bar is hidden and replaced by a transparent top bar (a frosted glass back button on the left, the title in the middle and frosted glass actions on the right).
-import { type JSX, Text, View } from "nsh";
+// Every navigation stack page uses it rather than NavPage directly. List and form pages put their body in PageBody (centered into a readable width column on a tablet).
+import { type JSX, Scroll, Text, View } from "nsh";
 import { NavPage } from "nsh/base";
 import { IconButton } from "./button";
+import { READABLE } from "./layout";
 
 export interface PageProps {
   /** The page title, shown in the middle of the top bar and used as the name in the screen reader and the system's task switcher. */
@@ -73,5 +75,16 @@ function TopBar(props: { title?: string; onBack?: () => void; actions?: JSX.Elem
       </If>
       <View class="flex-row items-center gap-2">{props.actions}</View>
     </View>
+  );
+}
+
+/**
+ * rather than stretching the grouped lists and inputs across the screen (as an iPad's settings page does). `class` only gives the content's spacing (gap-6 by default).
+ */
+export function PageBody(props: { children: JSX.Element; class?: string; keyboardDismiss?: boolean }) {
+  return (
+    <Scroll class="flex-1" scrollbar={false} keyboardDismissMode={props.keyboardDismiss ? "on-drag" : undefined}>
+      <View class={`${READABLE} p-4 pb-[env(safe-area-inset-bottom)] ${props.class ?? "gap-6"}`}>{props.children}</View>
+    </Scroll>
   );
 }

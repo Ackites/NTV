@@ -4,11 +4,15 @@
 // everything sharing the title's 16 point left margin. The option lists popping up from the bottom (choose one, the long press menu) share the panel's background, radii and scrim.
 import { type JSX, Scroll, Text, View } from "nsh";
 import { Sheet } from "nsh/base";
+import { TABLET } from "./layout";
 
 /** The scrim behind the panel. */
 export const SHEET_BACKDROP = "bg-scrim/60";
 
-export const BOTTOM_SHEET = "rounded-t-[20px] bg-card pb-[env(safe-area-inset-bottom)]";
+/**
+ * On a tablet it does not fill the screen's width but centers at 600 points at most (what Material's bottom panels do on large screens).
+ */
+export const BOTTOM_SHEET = `rounded-t-[20px] bg-card pb-[env(safe-area-inset-bottom)] ${TABLET ? "w-full max-w-[600px] mx-auto" : ""}`;
 
 export function Panel(props: {
   open: boolean;

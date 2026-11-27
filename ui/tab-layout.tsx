@@ -1,12 +1,13 @@
 // nsh/base's Tabs/Tab provide the selected state, the screen reader and the indicator: the slightly lighter block behind the selected item springs to its new place natively, without JS,
 // while the newly shown tab's content fades in (`TabPane`). Both land at once where the system asks for reduced animation.
 // The system TabBar is not used, since its icons on Android need drawable resources while ours are drawn on a Canvas.
-import { createMotion, effect, type JSX, platform, Text, View } from "nsh";
+import { createMotion, effect, type JSX, Text, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { GlassBackdrop } from "./glass";
 import { Icon, type IconName } from "./icon";
+import { RAIL_WIDTH, TABLET } from "./layout";
 
-const SIDEBAR = platform.idiom === "pad";
+const SIDEBAR = TABLET;
 
 export interface TabItem<T extends string> {
   id: T;
@@ -103,7 +104,7 @@ function BottomBar<T extends string>(props: NavProps<T>) {
 
 function SideBar<T extends string>(props: NavProps<T>) {
   return (
-    <View class="w-24 items-center border-r border-border pt-4 pb-[env(safe-area-inset-bottom)]">
+    <View class="items-center border-r border-border pt-4 pb-[env(safe-area-inset-bottom)]" style={{ width: RAIL_WIDTH }}>
       <Tabs
         orientation="vertical"
         accessibilityLabel="主导航"

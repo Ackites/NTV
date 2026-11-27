@@ -9,6 +9,8 @@ export function Artwork(props: {
   referer?: string | null;
   /** cover fills and crops, showing a dark grey placeholder until loaded (the default); contain shows the whole image on a transparent background (a title logo). */
   fit?: "cover" | "contain";
+  /** Where the image sits in its box (CSS object-position, such as "left bottom"); centered by default. */
+  position?: string;
   /** The aspect ratio, such as 2 / 3 for a poster and 16 / 9 for a still; `class` sets the size without one. */
   ratio?: number;
   children?: JSX.Element;
@@ -25,7 +27,7 @@ export function Artwork(props: {
       style={props.ratio ? { aspectRatio: props.ratio } : undefined}
     >
       <If when={props.src && loaded()}>
-        {(url) => <Image src={url()} class="absolute inset-0 size-full" style={{ objectFit: props.fit ?? "cover" }} />}
+        {(url) => <Image src={url()} class="absolute inset-0 size-full" style={{ objectFit: props.fit ?? "cover", objectPosition: props.position }} />}
       </If>
       {props.children}
     </View>

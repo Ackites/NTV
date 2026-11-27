@@ -1,18 +1,26 @@
+// The landscape rows of a media layout: hero (the home page's first row of large still cards, about 80% of a phone's screen width, with more than two per screen on a sideways tablet and more than one upright) and backdrops (a row of smaller still cards).
 // A row of posters uses components/MediaRow. An undefined items shows skeletons while both error and onRetry show "这一排加载失败" with a retry.
 import { type JSX, Scroll, Text, View, windowSize } from "nsh";
 import type { Media } from "ntv-native";
-import { isTablet } from "../../lib/device";
 import { openMedia } from "../../nav";
 import { imageReferer, type Plugin } from "../../store/plugins";
-import { Button, SectionHeader, Skeleton } from "../../ui";
+import { Button, GUTTER, GUTTER_X, SectionHeader, Skeleton, TABLET, tabContentWidth, wideLayout } from "../../ui";
 import { BackdropTile } from "../MediaTiles";
 
-export const wideWidth = () => Math.round(windowSize().width * (isTablet ? 0.42 : 0.82));
+/**
+ * The width of a large landscape card (used only on the home tab), so the next card's edge always shows.
+ */
+export function wideWidth(): number {
+  if (!TABLET) return Math.round(windowSize().width * 0.82);
+  const available = tabContentWidth() - 2 * GUTTER;
+  return Math.round(available / (wideLayout() ? 2.2 : 1.25));
+}
 
 /** The most cards in one landscape row. */
 const MAX_CARDS = 10;
 
-const SMALL = isTablet ? "w-80" : "w-64";
+/** The width of a small landscape card: w-64 on a phone and w-72 on a tablet. */
+const SMALL = TABLET ? "w-72" : "w-64";
 
 export function BackdropRow(props: {
   title: string;
@@ -30,7 +38,7 @@ export function BackdropRow(props: {
     <View class="gap-3">
       <SectionHeader title={props.title} onAction={props.onMore} />
       <If when={!(props.error && props.onRetry)} else={<FailedRow onRetry={() => props.onRetry?.()} />}>
-        <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
+        <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
           <If
             when={props.items}
             else={card(() => <Skeleton class="rounded-(--radius)" style={{ aspectRatio: 16 / 9 }} />)}
@@ -58,7 +66,7 @@ export function BackdropRow(props: {
 /** A failed row: the explanation and a retry (shared by the poster and landscape rows). */
 export function FailedRow(props: { onRetry: () => void }) {
   return (
-    <View class="flex-row items-center gap-3 px-4">
+    <View class={`flex-row items-center gap-3 ${GUTTER_X}`}>
       <Text class="flex-1 text-[15px] text-muted-foreground">这一排加载失败</Text>
       <Button label="重试" size="sm" variant="secondary" onPress={() => props.onRetry()} />
     </View>

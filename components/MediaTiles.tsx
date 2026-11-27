@@ -2,7 +2,7 @@
 // The corner radii come from the theme: radius-artwork for a poster and radius for a landscape card and a category tile.
 import { Text, View } from "nsh";
 import type { Media } from "ntv-native";
-import { Artwork, GlassBackdrop, Icon, type IconName, Pressable, ProgressRing } from "../ui";
+import { Artwork, GlassBackdrop, Icon, type IconName, Pressable, ProgressRing, TABLET } from "../ui";
 
 /** The fields a card needs, satisfied both by a media library plugin's item (Media) and by a snapshot in the history or the favorites. */
 export type TileMedia = Pick<Media, "title" | "poster" | "backdrop" | "year" | "rating"> & { subtitle?: string | null };
@@ -122,11 +122,14 @@ export interface TileLook {
   icon: IconName;
 }
 
+/** The height of a category tile's block, one step taller with the width on a tablet. */
+const CATEGORY_HEIGHT = TABLET ? "h-24" : "h-[86px]";
+
 /** A category tile: a colored gradient rounded block with a white icon and its name below (the "收藏" row). */
 export function CategoryTile(props: { title: string; look: TileLook; onPress: () => void; class?: string }) {
   return (
     <Pressable onPress={() => props.onPress()} accessibilityLabel={props.title} class={`gap-1.5 ${props.class ?? ""}`}>
-      <View class={`h-[86px] items-center justify-center rounded-(--radius) ${props.look.gradient}`}>
+      <View class={`${CATEGORY_HEIGHT} items-center justify-center rounded-(--radius) ${props.look.gradient}`}>
         <Icon name={props.look.icon} size="xl" />
       </View>
       <Text class="text-[15px] text-foreground line-clamp-1">{props.title}</Text>

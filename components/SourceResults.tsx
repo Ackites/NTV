@@ -5,7 +5,7 @@ import { List, Text, View } from "nsh";
 import type { SourceItem } from "ntv-native";
 import type { SourceResult } from "../lib/source-search";
 import type { ActiveInstance } from "../store/instances";
-import { Badge, Spinner } from "../ui";
+import { Badge, GUTTER_X, Spinner } from "../ui";
 import { PosterTile } from "./MediaTiles";
 
 export function SourceSection(props: {
@@ -37,14 +37,14 @@ export function SourceSection(props: {
 
   return (
     <View class="gap-2">
-      <View class="flex-row items-center gap-2 px-4">
+      <View class={`flex-row items-center gap-2 ${GUTTER_X}`}>
         <Text class="flex-1 text-[17px] font-semibold text-foreground line-clamp-1">{props.source.instance.name}</Text>
         <If when={props.result?.state !== "pending"} else={<Spinner size="sm" />}>
           {status()}
         </If>
       </View>
       <If when={failure()}>
-        {(message) => <Text class="px-4 text-[13px] text-muted-foreground line-clamp-2">{message()}</Text>}
+        {(message) => <Text class={`text-[13px] text-muted-foreground line-clamp-2 ${GUTTER_X}`}>{message()}</Text>}
       </If>
       <If when={items().length > 0}>
         <List
@@ -53,7 +53,7 @@ export function SourceSection(props: {
           keyExtractor={(item) => item.id}
           estimatedItemSize={124}
           class="h-60"
-          contentClass="gap-3 px-4"
+          contentClass={`gap-3 ${GUTTER_X}`}
           scrollbar={false}
         >
           {(item) => (

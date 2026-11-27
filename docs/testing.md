@@ -44,7 +44,8 @@ AppCrash                     # 应用的崩溃记录
 - 手势中途的画面：`input swipe` 进行中截图拿到的是旧画面，看不到手势提示。要按住手指截图，用 `A shell "input motionevent DOWN x y; input motionevent MOVE …"`，截完再 `input motionevent UP x y`。
 - 两次 `input tap` 间隔不到 0.3 秒会被当成双击（播放 / 暂停）。
 - 设备上装的是正式签名的包时，调试签名的包装不上（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。不想卸载（会清数据）就用发布密钥打到别处：`nsh package --target android --abi x86_64 --out .nsh/devpkg --keystore keys/ntv-release.p12 --key-alias ntv`（密码经 `NSH_KEYSTORE_PASSWORD` 传入，见 `tools/release-android.ps1`），再 `adb install -r`。
-- 平板布局：`A shell wm size 1920x1200; A shell wm density 240`，测完 `wm size reset; wm density reset`。
+- 平板布局：`A shell wm size 1920x1200; A shell wm density 240`，测完 `wm size reset; wm density reset`（MuMu 默认的 1080×1920 @280 已是平板，约 617×1097dp）。转屏：`A shell settings put system accelerometer_rotation 0` 后 `A shell settings put system user_rotation 1`（横）/ `0`（竖），测完把 `accelerometer_rotation` 改回 1。
+- 无头测试的 `platform.idiom` 不是平板（`TABLET` 在启动时定下），平板版式只能真机看，每次改界面横竖各过一遍：首页（大横版卡露出下一张的边）、详情页（横放：背景图铺满、左栏靠左、选集在第一屏底部露出；竖放：居中；旋转后“继续播放”等状态还在）、搜索与历史的网格（左右边缘与分区标题对齐）、“我的”（横放两栏）、插件 / 播放源等列表页（居中一栏）、播放页（横放非全屏左右分栏，播放设置从右侧出来）、详情页下载面板（底部居中、最宽 600）。
 
 ## 后台播放
 

@@ -2,15 +2,14 @@
 // An undefined items shows placeholder skeletons while both error and onRetry show "这一排加载失败" with a retry.
 import { Scroll, View } from "nsh";
 import type { Media } from "ntv-native";
-import { isTablet } from "../lib/device";
 import { openMedia } from "../nav";
 import { imageReferer, type Plugin } from "../store/plugins";
-import { SectionHeader, Skeleton } from "../ui";
+import { GUTTER_X, SectionHeader, Skeleton, TABLET } from "../ui";
 import { PosterTile } from "./MediaTiles";
 import { FailedRow } from "./sections/media-rows";
 
 /** The poster width: w-28 on a phone and w-36 on a tablet. */
-const TILE = isTablet ? "w-36" : "w-28";
+const TILE = TABLET ? "w-36" : "w-28";
 
 export function MediaRow(props: {
   title: string;
@@ -28,7 +27,7 @@ export function MediaRow(props: {
         when={!(props.error && props.onRetry)}
         else={<FailedRow onRetry={() => props.onRetry?.()} />}
       >
-        <Scroll horizontal scrollbar={false} contentClass="flex-row gap-3 px-4">
+        <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
           <If
             when={props.items}
             else={<Each of={[0, 1, 2, 3]}>{() => <Skeleton class={`${TILE} h-48 rounded-(--radius-artwork)`} />}</Each>}

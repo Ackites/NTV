@@ -1,5 +1,5 @@
 // a downloading one can be paused and a paused or failed one resumed, and every episode can be deleted. Deleting everything goes back.
-import { cleanup, effect, Scroll, View } from "nsh";
+import { cleanup, effect, View } from "nsh";
 import { formatBytes, stateLabel } from "../lib/download-label";
 import { nav } from "../nav";
 import {
@@ -13,7 +13,7 @@ import {
 } from "../store/downloads";
 import { historyOf } from "../store/history";
 import { sameMedia } from "../store/snapshot";
-import { IconButton, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
+import { IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
 
 export function DownloadDetail(props: { catalog: string; id: string; season: number | null }) {
   cleanup(watchDownloads());
@@ -57,33 +57,31 @@ export function DownloadDetail(props: { catalog: string; id: string; season: num
 
   return (
     <Page title={group()?.media.title ?? "下载"} onBack={() => nav.pop()}>
-      <Scroll class="flex-1" scrollbar={false}>
-        <View class="gap-6 p-4 pb-[env(safe-area-inset-bottom)]">
-          <Each of={lines()} key={(l) => l.name}>
-            {(line) => (
-              <ListSection title={line().name}>
-                <Each of={line().items} key={(d) => d.id}>
-                  {(d, index) => (
-                    <View>
-                      <If when={index() > 0}>
-                        <Separator inset />
-                      </If>
-                      <ListItem
-                        title={d().meta.episodeName}
-                        subtitle={d().state === "done" ? formatBytes(d().bytes) : stateLabel(d())}
-                        leading={<IconTile icon={d().state === "done" ? "play" : "download"} color={d().state === "done" ? "green" : d().state === "failed" ? "red" : "blue"} />}
-                        trailing={<Actions download={d()} />}
-                        chevron={false}
-                        onPress={d().state === "done" ? () => play(d()) : undefined}
-                      />
-                    </View>
-                  )}
-                </Each>
-              </ListSection>
-            )}
-          </Each>
-        </View>
-      </Scroll>
+      <PageBody>
+        <Each of={lines()} key={(l) => l.name}>
+          {(line) => (
+            <ListSection title={line().name}>
+              <Each of={line().items} key={(d) => d.id}>
+                {(d, index) => (
+                  <View>
+                    <If when={index() > 0}>
+                      <Separator inset />
+                    </If>
+                    <ListItem
+                      title={d().meta.episodeName}
+                      subtitle={d().state === "done" ? formatBytes(d().bytes) : stateLabel(d())}
+                      leading={<IconTile icon={d().state === "done" ? "play" : "download"} color={d().state === "done" ? "green" : d().state === "failed" ? "red" : "blue"} />}
+                      trailing={<Actions download={d()} />}
+                      chevron={false}
+                      onPress={d().state === "done" ? () => play(d()) : undefined}
+                    />
+                  </View>
+                )}
+              </Each>
+            </ListSection>
+          )}
+        </Each>
+      </PageBody>
     </Page>
   );
 }

@@ -1,11 +1,12 @@
+// A poster grid of media snapshots (playback history, favorites, downloads; the column count is in PosterGrid) where a poster tap opens the detail (or the caller's onPress).
 // In edit mode every poster carries a delete button at its top right, stacked outside the poster rather than nested inside the poster's button. The top bar's "编辑 / 完成 / 清空" is in EditActions.
-import { type JSX, List, View } from "nsh";
-import { POSTER_COLUMNS } from "../lib/device";
+import { type JSX, View } from "nsh";
 import { openMedia } from "../nav";
 import { refererFor } from "../store/plugins";
 import { type MediaSnapshot, mediaKeyOf } from "../store/snapshot";
 import { Button, IconButton } from "../ui";
 import { PosterTile } from "./MediaTiles";
+import { PosterGrid } from "./PosterGrid";
 
 export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
   items: T[];
@@ -24,19 +25,15 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
   empty: JSX.Element;
 }) {
   return (
-    <List
-      scrollbar={false}
+    <PosterGrid
       each={props.items}
-      numColumns={POSTER_COLUMNS}
       keyExtractor={(e) => mediaKeyOf(e.media)}
-      estimatedItemSize={220}
-      class="flex-1"
-      contentClass="px-2.5 pt-2 pb-[env(safe-area-inset-bottom)]"
+      contentClass="pt-2 pb-[env(safe-area-inset-bottom)]"
       empty={<View class="items-center p-8">{props.empty}</View>}
     >
       {/* 单元格会被复用：在用到的地方读 item()，不在这里存状态 */}
       {(item) => (
-        <View class="flex-1 p-1.5">
+        <>
           <PosterTile
             media={item().media}
             referer={refererFor(item().media.catalog)}
@@ -55,9 +52,9 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
               />
             </View>
           </If>
-        </View>
+        </>
       )}
-    </List>
+    </PosterGrid>
   );
 }
 

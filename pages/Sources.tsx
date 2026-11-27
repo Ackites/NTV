@@ -1,12 +1,12 @@
 // Playback sources: the added instances in the order used for automatic matching, with a switch at the right enabling or disabling each (a disabled one keeping its settings and taking no part);
 // a long press on a row changes the order (to the front, up, down), a tap opens the editing (name, switches and options, deletion) and adding is at the top right.
 // An instance whose plugin is gone or whose required plugin settings are incomplete reads "不可用" and is skipped when looking for a source.
-import { Scroll, View } from "nsh";
+import { View } from "nsh";
 import { MOVE_LABELS, type Move, movesAt } from "../lib/order";
 import { nav } from "../nav";
 import { activate, allInstances, type Instance, moveInstance, setInstanceEnabled } from "../store/instances";
 import { pluginById } from "../store/plugins";
-import { Badge, Button, Empty, HoldMenu, IconButton, IconTile, ListItem, ListSection, Page, Separator, Toggle } from "../ui";
+import { Badge, Button, Empty, HoldMenu, IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator, Toggle } from "../ui";
 
 export function Sources() {
   const add = () => nav.push({ name: "source-add" });
@@ -22,27 +22,25 @@ export function Sources() {
             </Empty>
           }
         >
-          <Scroll class="flex-1" scrollbar={false}>
-            <View class="p-4 pb-[env(safe-area-inset-bottom)]">
-              <ListSection title={`已添加 ${allInstances().length} 个`}>
-                <Each of={allInstances()} key={(i) => i.id}>
-                  {(instance, index) => (
-                    <View>
-                      <If when={index() > 0}>
-                        <Separator inset />
-                      </If>
-                      <HoldMenu
-                        actions={movesAt(index(), allInstances().length).map((m) => ({ id: m, label: MOVE_LABELS[m] }))}
-                        onSelect={(move) => moveInstance(instance().id, move as Move)}
-                      >
-                        <InstanceRow instance={instance()} />
-                      </HoldMenu>
-                    </View>
-                  )}
-                </Each>
-              </ListSection>
-            </View>
-          </Scroll>
+          <PageBody>
+            <ListSection title={`已添加 ${allInstances().length} 个`}>
+              <Each of={allInstances()} key={(i) => i.id}>
+                {(instance, index) => (
+                  <View>
+                    <If when={index() > 0}>
+                      <Separator inset />
+                    </If>
+                    <HoldMenu
+                      actions={movesAt(index(), allInstances().length).map((m) => ({ id: m, label: MOVE_LABELS[m] }))}
+                      onSelect={(move) => moveInstance(instance().id, move as Move)}
+                    >
+                      <InstanceRow instance={instance()} />
+                    </HoldMenu>
+                  </View>
+                )}
+              </Each>
+            </ListSection>
+          </PageBody>
         </If>
       </View>
     </Page>

@@ -2,7 +2,7 @@
 import { type JSX, Scroll, View } from "nsh";
 import type { PlayLine } from "ntv-native";
 import { canPlay, lineCanPlay } from "../../lib/playability";
-import { Chip, PanelSection, SectionHeader } from "../../ui";
+import { Chip, GUTTER_X, PanelSection, SectionHeader } from "../../ui";
 
 export function EpisodePanel(props: {
   lines: PlayLine[];
@@ -16,6 +16,8 @@ export function EpisodePanel(props: {
 }) {
   const current = () => props.lines[props.line];
   const playableLines = () => props.lines.filter(lineCanPlay).length;
+  /** The horizontal margins of the chip row, aligned with the section title. */
+  const inset = props.variant === "panel" ? "px-4" : GUTTER_X;
   const Section = (section: { title: string; children: JSX.Element }) =>
     props.variant === "panel" ? (
       <PanelSection title={section.title}>{section.children}</PanelSection>
@@ -29,7 +31,7 @@ export function EpisodePanel(props: {
     <>
       <If when={playableLines() > 1}>
         <Section title="线路">
-          <Scroll horizontal scrollbar={false} contentClass="flex-row gap-2 px-4">
+          <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-2 ${inset}`}>
             <Each of={props.lines}>
               {(l, index) => (
                 <If when={lineCanPlay(l())}>
@@ -47,7 +49,7 @@ export function EpisodePanel(props: {
         </Section>
       </If>
       <Section title={`选集（${current()?.episodes.length ?? 0}）`}>
-        <View class="flex-row flex-wrap gap-2 px-4">
+        <View class={`flex-row flex-wrap gap-2 ${inset}`}>
           <Each of={current()?.episodes ?? []}>
             {(e, index) => (
               <Chip

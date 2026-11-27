@@ -2,11 +2,13 @@
 // A tab root page carries no large page title (as commercial media apps do) and its content starts at the top.
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { GUTTER_X } from "./layout";
 import { PRESS_TRANSITION, touchSlop } from "./press";
 
+/** A section title: the title on the left and an optional accent colored action on the right ("查看全部" by default), with the page margins either side (16 on a phone, 32 on a tablet) lining it up with the rows below. */
 export function SectionHeader(props: { title: string; action?: string; onAction?: () => void; class?: string }) {
   return (
-    <View class={`h-9 flex-row items-center justify-between gap-3 px-4 ${props.class ?? ""}`}>
+    <View class={`h-9 flex-row items-center justify-between gap-3 ${GUTTER_X} ${props.class ?? ""}`}>
       <Text role="header" class="flex-1 text-[22px] leading-7 font-bold text-foreground line-clamp-1">
         {props.title}
       </Text>

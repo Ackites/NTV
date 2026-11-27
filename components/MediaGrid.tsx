@@ -1,11 +1,12 @@
-import { type JSX, List, View } from "nsh";
+// A poster grid of media (the column count is in PosterGrid): paged loading, the next page when scrolled to the bottom, with a hint while loading, on failure and when empty. Shared by the ranking pages and search.
+import { type JSX, View } from "nsh";
 import type { Media } from "ntv-native";
-import { POSTER_COLUMNS } from "../lib/device";
 import { errorMessage } from "../lib/error";
 import type { PagedList } from "../lib/paged";
 import { openMedia } from "../nav";
 import { Button, Empty, Spinner } from "../ui";
 import { PosterTile } from "./MediaTiles";
+import { PosterGrid } from "./PosterGrid";
 
 export function MediaGrid(props: {
   /** The id of the media library plugin the item belongs to. */
@@ -40,24 +41,15 @@ export function MediaGrid(props: {
     </View>
   );
   return (
-    <List
-      scrollbar={false}
+    <PosterGrid
       each={feed.items()}
-      numColumns={POSTER_COLUMNS}
       keyExtractor={(m) => m.id}
-      estimatedItemSize={220}
-      class="flex-1"
-      contentClass="px-2.5"
-      keyboardDismissMode="on-drag"
+      dismissKeyboard
       footer={footer}
       empty={empty}
       onLoadMore={feed.loadMore}
     >
-      {(media) => (
-        <View class="flex-1 p-1.5">
-          <PosterTile media={media()} referer={props.referer} onPress={() => openMedia(props.catalog, media())} />
-        </View>
-      )}
-    </List>
+      {(media) => <PosterTile media={media()} referer={props.referer} onPress={() => openMedia(props.catalog, media())} />}
+    </PosterGrid>
   );
 }
