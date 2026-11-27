@@ -1,6 +1,6 @@
 import type { ResizeMode } from "../components/VideoPlayer";
 import { persisted } from "./persist";
-import { type MediaKey, mediaKeyOf } from "./snapshot";
+import { type MediaKey, showKeyOf } from "./snapshot";
 
 /** The selectable speeds. */
 export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3] as const;
@@ -22,6 +22,7 @@ export interface Skip {
 interface Prefs {
   rate: number;
   resizeMode: ResizeMode;
+  /** A media key (showKeyOf, shared by the seasons of a multi-season show since the intro and credits rarely change) → the skipping settings. */
   skips: Record<string, Skip>;
 }
 
@@ -44,12 +45,12 @@ export function setResizeMode(mode: ResizeMode) {
 }
 
 /** This media's skipping settings; 0 and 0 when never set. */
-export const skipOf = (m: MediaKey): Skip => state.get().skips[mediaKeyOf(m)] ?? { intro: 0, outro: 0 };
+export const skipOf = (m: MediaKey): Skip => state.get().skips[showKeyOf(m)] ?? { intro: 0, outro: 0 };
 
 /** Changes this media's skipping settings, dropping the entry when both are 0. */
 export function setSkip(m: MediaKey, next: Partial<Skip>) {
   state.update((p) => {
-    const key = mediaKeyOf(m);
+    const key = showKeyOf(m);
     const skip = { ...(p.skips[key] ?? { intro: 0, outro: 0 }), ...next };
     const rest = Object.entries(p.skips).filter(([k]) => k !== key);
     const kept = skip.intro > 0 || skip.outro > 0 ? [...rest, [key, skip] as const] : rest;

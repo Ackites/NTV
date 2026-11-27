@@ -12,10 +12,12 @@ import { sourceSearch } from "../lib/source-search";
 import { nav } from "../nav";
 import { bindingOf, removeBinding, setBinding } from "../store/bindings";
 import { type ActiveInstance, activeInstances, instancesLoaded } from "../store/instances";
+import type { MediaKey } from "../store/snapshot";
 import { Button, Chip, Empty, Page } from "../ui";
 
-export function Match(props: { catalog: string; id: string; target: MatchTarget }) {
-  const key = { catalog: props.catalog, id: props.id };
+export function Match(props: { media: MediaKey; target: MatchTarget }) {
+  /** This media (this season of a multi-season show), which the choice is remembered against. */
+  const key = props.media;
   const search = sourceSearch();
   const matcher = createMatcher(props.target);
   /** The matches, by confidence from highest down. */
@@ -33,6 +35,12 @@ export function Match(props: { catalog: string; id: string; target: MatchTarget 
     nav.pop();
   };
   const current = () => bindingOf(key);
+  /** The title: the name (with the season number for a multi-season show) and the year. */
+  const heading = () => {
+    const t = props.target;
+    const name = t.season ? `${t.title} 第 ${t.season} 季` : t.title;
+    return t.year ? `${name}（${t.year}）` : name;
+  };
 
   return (
     <Page title="选择播放源" onBack={() => nav.pop()}>
@@ -48,7 +56,7 @@ export function Match(props: { catalog: string; id: string; target: MatchTarget 
           <View class="gap-5 pb-[env(safe-area-inset-bottom)]">
             <View class="gap-3 px-4">
               <Text class="text-[22px] font-bold text-foreground line-clamp-2">
-                {props.target.year ? `${props.target.title}（${props.target.year}）` : props.target.title}
+                {heading()}
               </Text>
               <Text class="text-[13px] text-muted-foreground">{search.summary()}</Text>
               <View class="flex-row items-center gap-2">

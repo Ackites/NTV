@@ -503,6 +503,87 @@ test("详情页区块：插件给出资料与文字、按需加载的海报行�
   await app.waitFor("label:示例的片cat");
 });
 
+/** An example media library with one show of two seasons (like TMDB: one entry for the show and the detail listing the seasons). */
+function seasonsPlugin() {
+  return demoPlugin(1)
+    .replace(
+      '  list(id, page) { return { items: [{ id: id + "1", kind: "movie", title: "示例的片" + id }], hasMore: false }; },',
+      '  list(id, page) { return { items: [{ id: "show", kind: "tv", title: "示例剧" }], hasMore: false }; },',
+    )
+    .replace(
+      "  detail(id) { return null; },",
+      [
+        '  detail(id) { return { id, kind: "tv", title: "示例剧", year: 2011, ids: { tmdb: 9 }, seasons: [',
+        '    { number: 1, title: "第 1 季", year: 2011 }, { number: 2, title: "第 2 季", year: 2012 },',
+        "  ] }; },",
+      ].join("\n"),
+    );
+}
+
+test("多季的剧：打开时选中最后看的季，按这一季匹配（先搜“片名第二季”）；绑定按季分开，收藏按整部剧", async () => {
+  const keywords: string[] = [];
+  const vod = (id: number, name: string, year: string) => ({
+    vod_id: id,
+    vod_name: name,
+    vod_year: year,
+    type_name: "欧美剧",
+    vod_play_from: "线路甲",
+    vod_play_url: `第01集$https://a.example/${id}-1.m3u8#第02集$https://a.example/${id}-2.m3u8`,
+  });
+  const all = [vod(21, "示例剧", "2011"), vod(22, "示例剧第二季", "2012")];
+  // Season 2's episode 02 was watched (without a remembered source)
+  const history = [
+    {
+      media: { catalog: "demo", id: "show", season: 2, title: "示例剧 第 2 季", poster: null, backdrop: null, year: "2012", rating: null },
+      instance: "a",
+      itemId: "22",
+      lineName: "线路甲",
+      episodeIndex: 1,
+      episodeName: "第02集",
+      position: 754,
+      duration: 2700,
+      updatedAt: 1,
+    },
+  ];
+  const app = await open("./App.tsx", {
+    storage: subscribed(seasonsPlugin(), {
+      "ntv.catalog.v1": JSON.stringify({ primary: "demo" }),
+      "ntv.history.v3": JSON.stringify(history),
+      ...cmsInstances(["a", "甲站", SITE_A]),
+    }),
+    network: {
+      ...DOUBAN_NETWORK,
+      [PLUGIN_URL]: { body: seasonsPlugin() },
+      [`${SITE_A}*`]: (request: { url: string }) => {
+        const wd = decodeURIComponent((/[?&]wd=([^&]*)/.exec(request.url)?.[1] ?? "").replace(/\+/g, " "));
+        if (wd) keywords.push(wd);
+        const list = all.filter((v) => (wd ? v.vod_name.includes(wd) : request.url.includes(`ids=${v.vod_id}`)));
+        return { body: { code: 1, page: 1, pagecount: 1, list } };
+      },
+    },
+  });
+  await app.waitFor("label:示例剧");
+  await app.press("label:示例剧");
+  await app.waitFor("第 1 季");
+  await app.waitUntil(() => app.accessibility("role:button[第 2 季]")?.selected === true);
+  await app.press("role:button[继续播放 12:34]");
+  await app.waitFor("甲站 · 第02集");
+  expect(keywords).toEqual(["示例剧第二季"]);
+  await app.back();
+  await app.waitFor("label:更换播放源，当前：甲站 · 线路甲");
+  expect(JSON.parse(app.storage()["ntv.bindings.v2"])["demo|show|s2"].itemId).toBe("22");
+  // Switching to season 1, never watched with no remembered source, searches only on a tap on play and matches the one without a season number
+  await app.press("第 1 季");
+  await app.waitFor("role:button[播放]");
+  await app.press("role:button[播放]");
+  await app.waitFor("甲站 · 第01集");
+  expect(JSON.parse(app.storage()["ntv.bindings.v2"])["demo|show|s1"].itemId).toBe("21");
+  await app.back();
+  await app.press("role:button[收藏]");
+  const favorites = JSON.parse(app.storage()["ntv.favorites.v3"]);
+  expect([favorites[0].media.title, favorites[0].media.season]).toEqual(["示例剧", undefined]);
+});
+
 test("插件订阅：删除正在使用的插件，首页退回豆瓣", async () => {
   const app = await open("./App.tsx", {
     storage: subscribed(demoPlugin(1), { "ntv.catalog.v1": JSON.stringify({ primary: "demo" }) }),

@@ -220,6 +220,19 @@ fn 剧集详情() {
     assert_eq!(d.media.kind, "tv");
     assert_eq!(d.media.title, "权力的游戏");
     assert_eq!(d.episode_count, Some(73));
+    // The seasons: specials (season 0) are not listed, and each carries its name, year, episode count and poster
+    assert_eq!(d.seasons.len(), 8);
+    let s = &d.seasons[1];
+    assert_eq!(
+        (
+            s.number,
+            s.title.as_deref(),
+            s.year.as_deref(),
+            s.episode_count
+        ),
+        (2, Some("第 2 季"), Some("2012"), Some(10))
+    );
+    assert!(s.poster.as_deref().is_some_and(|p| p.contains("/w500/")));
     assert_eq!(d.countries, ["美国"]);
     assert!(
         d.directors

@@ -160,6 +160,17 @@ async function detail(id) {
     // Chinese titles from other regions and the external ids are used to match playback sources (a resource site's title is sometimes Traditional or a Taiwan or Hong Kong one)
     aliases: chineseTitles(d).filter((t) => t !== title),
     ids: { tmdb: String(d.id), ...(imdb ? { imdb } : {}) },
+    // The seasons of a series: the detail page picks one and matches playback sources per season (a resource site has one work per season); the host does not list season 0 (specials)
+    seasons:
+      kind === "tv"
+        ? (d.seasons || []).map((s) => ({
+            number: s.season_number,
+            title: s.name || null,
+            year: (s.air_date || "").slice(0, 4) || null,
+            episodeCount: s.episode_count || null,
+            poster: image(s.poster_path, "w500"),
+          }))
+        : [],
     backdrop: backdrops[0] || base.backdrop,
     logo: logo ? image(logo.file_path, "w500") : null,
     overview: overview || null,

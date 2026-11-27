@@ -85,8 +85,22 @@ declare namespace NTV {
     aliases?: string[] | null;
     /** External ids keyed by the lowercase site name: `douban`, `tmdb`, `imdb`. */
     ids?: Record<string, string | number> | null;
+    /** The seasons of a series (for a library with one entry per show); season 0 (the specials) is not listed. */
+    seasons?: Array<Season | null> | null;
     /** The sections of the detail page's body; without them the built-in sections keep their default order, with them that order is used. */
     sections?: Array<Section | null> | null;
+  }
+
+  /** One season of a series. */
+  interface Season {
+    /** The season number, starting at 1. */
+    number: number;
+    /** Such as "第 2 季"; the framework writes "第 N 季" without one. */
+    title?: string | null;
+    /** The year this season first aired. */
+    year?: string | number | null;
+    episodeCount?: number | null;
+    poster?: string | null;
   }
 
   interface Person {

@@ -39,9 +39,17 @@ const TITLE_SCORE = {
 /** The same start needs at least this many characters, since something very short ("哪吒") catches anything. */
 const MIN_PREFIX = 3;
 
+/**
+ * Builds the comparison function for a target (its title parsed once and used to compare many films).
+ * With a season picked (a multi-season show) a title without a season number is compared as the picked season.
+ */
 export function createMatcher(target: MatchTarget): Matcher {
-  const primary = parseTitle(target.title);
-  const others = [target.originalTitle, ...target.aliases].filter((t): t is string => !!t).map(parseTitle);
+  const parse = (title: string): ParsedTitle => {
+    const p = parseTitle(title);
+    return target.season !== null && p.season === null ? { ...p, season: target.season } : p;
+  };
+  const primary = parse(target.title);
+  const others = [target.originalTitle, ...target.aliases].filter((t): t is string => !!t).map(parse);
   const people = new Set(target.people.map(normalizeName).filter(Boolean));
   const year = toYear(target.year);
 

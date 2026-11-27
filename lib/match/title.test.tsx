@@ -1,6 +1,6 @@
 // Unit tests for the title parsing: the forms come from real samples of resource sites, Douban and TMDB.
 import { expect, test } from "nsh/test";
-import { parseNumber, parseTitle, sameSeason, UNKNOWN_SEASON } from "./title";
+import { chineseNumber, parseNumber, parseTitle, sameSeason, UNKNOWN_SEASON } from "./title";
 
 const parts = (title: string) => {
   const p = parseTitle(title);
@@ -50,6 +50,9 @@ test("中文数字", () => {
     2, 10, 12, 24, 105, 12,
   ]);
   expect(parseNumber("第")).toBe(null);
+  expect([1, 2, 10, 12, 20, 24, 100, 105, 110].map(chineseNumber)).toEqual(["一", "二", "十", "十二", "二十", "二十四", "一百", "一百零五", "一百一十"]);
+  // Written back and parsed again it gives the same number
+  for (const n of [3, 17, 99, 101, 999]) expect(parseNumber(chineseNumber(n))).toBe(n);
 });
 
 test("季号比对：没写当作第 1 季，不知第几季的都不冲突", () => {

@@ -103,6 +103,50 @@ impl Person {
     }
 }
 
+/// One season of a series: when the media library has a multi-season show as one entry (TMDB) it lists /// the seasons, and the detail page picks one and matches playback sources per season.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Season {
+    /// The season number, starting at 1 (season 0, specials and the like, is not listed).
+    pub number: u32,
+    /// The name, such as "第 2 季"; the framework writes "第 N 季" when there is none.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// This season's year (its first airing).
+    #[serde(default, deserialize_with = "lenient::opt_string")]
+    pub year: Option<String>,
+    /// This season's episode count.
+    #[serde(default)]
+    pub episode_count: Option<u32>,
+    /// This season's poster.
+    #[serde(default)]
+    pub poster: Option<String>,
+}
+
+/// At most this many seasons are listed.
+const MAX_SEASONS: usize = 100;
+
+/// The seasons: season 0 and duplicate numbers dropped, sorted by number; movies have no seasons.
+fn normalize_seasons(seasons: Vec<Season>, kind: &str) -> Vec<Season> {
+    if kind != "tv" {
+        return Vec::new();
+    }
+    let mut out: Vec<Season> = Vec::new();
+    for mut s in seasons {
+        if s.number == 0 || out.iter().any(|o| o.number == s.number) {
+            continue;
+        }
+        s.title = clean(s.title.take());
+        s.year = clean(s.year.take());
+        s.poster = clean(s.poster.take());
+        s.episode_count = s.episode_count.filter(|n| *n > 0);
+        out.push(s);
+    }
+    out.sort_by_key(|s| s.number);
+    out.truncate(MAX_SEASONS);
+    out
+}
+
 /// A media detail.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,6 +181,9 @@ pub struct MediaDetail {
     /// External ids keyed by lowercase site name: `douban` (the Douban entry id), `tmdb`, `imdb`. A     /// playback source video carrying the same key is recognized as the same work by it.
     #[serde(default, deserialize_with = "lenient::string_map")]
     pub ids: BTreeMap<String, String>,
+    /// The seasons (series only, and only when the media library has the seasons as one entry), sorted     /// by number. A badly written season is dropped on its own.
+    #[serde(default, deserialize_with = "lenient::list")]
+    pub seasons: Vec<Season>,
     /// The sections of the detail body (below the playback area), normalized; the default order of the     /// built-in sections when the plugin writes no `sections`.
     /// The `sections` a plugin returns are read and normalized by the use case layer on their own     /// ([`super::normalize_sections`]) and are not deserialized here.
     #[serde(skip_deserializing)]
@@ -164,6 +211,7 @@ impl MediaDetail {
             .filter(|a| !names.contains(&Some(a.as_str())))
             .collect();
         self.ids = clean_ids(std::mem::take(&mut self.ids));
+        self.seasons = normalize_seasons(std::mem::take(&mut self.seasons), &self.media.kind);
         self.runtime = clean(self.runtime.take());
         self.episode_count = self.episode_count.filter(|n| *n > 0);
         let people = |v: Vec<Person>| {
@@ -260,6 +308,19 @@ pub(crate) mod lenient {
         })
     }
 
+    /// A list of objects: the items of an array that read as `T`, unreadable ones skipped on their own;     /// empty when it is not an array.
+    pub fn list<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
+        d: D,
+    ) -> Result<Vec<T>, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::Array(items) => items
+                .into_iter()
+                .filter_map(|v| serde_json::from_value(v).ok())
+                .collect(),
+            _ => Vec::new(),
+        })
+    }
+
     /// A key to string map: values are strings or numbers, other items skipped; empty when it is not an     /// object.
     pub fn string_map<'de, D: Deserializer<'de>>(
         d: D,
@@ -271,5 +332,59 @@ pub(crate) mod lenient {
                 .collect(),
             _ => Default::default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn detail(v: serde_json::Value) -> MediaDetail {
+        serde_json::from_value::<MediaDetail>(v)
+            .unwrap()
+            .normalize()
+            .unwrap()
+    }
+
+    #[test]
+    fn 整理各季_去掉第0季与重复的_按季号排_写错的单独丢掉() {
+        let d = detail(json!({
+            "id": 1, "kind": "tv", "title": "剧",
+            "seasons": [
+                { "number": 2, "title": " 第 2 季 ", "year": 2012, "episodeCount": 0, "poster": "" },
+                { "number": 0, "title": "特别篇" },
+                { "number": 1 },
+                { "number": 2, "title": "重复" },
+                { "number": "x" },
+                null,
+            ],
+        }));
+        let seasons: Vec<_> = d
+            .seasons
+            .iter()
+            .map(|s| {
+                (
+                    s.number,
+                    s.title.as_deref(),
+                    s.year.as_deref(),
+                    s.episode_count,
+                    s.poster.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seasons,
+            [
+                (1, None, None, None, None),
+                (2, Some("第 2 季"), Some("2012"), None, None)
+            ]
+        );
+        // Movies have no seasons
+        let d = detail(
+            json!({ "id": 1, "kind": "movie", "title": "片", "seasons": [{ "number": 1 }] }),
+        );
+        assert!(d.seasons.is_empty());
     }
 }

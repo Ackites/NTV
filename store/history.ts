@@ -1,10 +1,11 @@
 // The playback history: one entry per media (media library plugin + entry) recording the playback source film used, the line, the episode and the position seen, most recent first and persisted on the device.
 // A different source keeps the same entry: resuming finds the line by name and the episode by name or index on the new source.
+// A multi-season show gets one entry recording the season last watched (the snapshot carrying the season number), which the detail page opens, and the other seasons have no resume position.
 import type { PlayLine } from "ntv-native";
 import { firstPlayableLine, lineCanPlay } from "../lib/playability";
 import { formatDuration } from "../lib/time";
 import { persisted } from "./persist";
-import { isSnapshot, type MediaKey, type MediaSnapshot, sameMedia } from "./snapshot";
+import { isSnapshot, type MediaKey, type MediaSnapshot, sameMedia, sameShow } from "./snapshot";
 
 export interface HistoryEntry {
   media: MediaSnapshot;
@@ -32,16 +33,21 @@ const state = persisted<HistoryEntry[]>("ntv.history.v3", [], parseEntries);
 /** The whole history, most recent first. */
 export const allHistory = () => state.get();
 
+/** One media's history (this season of a multi-season show); null without one. */
 export const historyOf = (m: MediaKey) => state.get().find((e) => sameMedia(e.media, m)) ?? null;
 
+/** The season of a show last watched; null when never watched or without seasons. */
+export const lastSeasonOf = (m: MediaKey) => state.get().find((e) => sameShow(e.media, m))?.media.season ?? null;
+
+/** Records (or updates) a media's progress and moves it to the front (replacing the show's earlier entry for a multi-season show). */
 export function recordHistory(entry: Omit<HistoryEntry, "updatedAt">) {
   state.update((list) =>
-    [{ ...entry, updatedAt: Date.now() }, ...list.filter((e) => !sameMedia(e.media, entry.media))].slice(0, MAX_ENTRIES),
+    [{ ...entry, updatedAt: Date.now() }, ...list.filter((e) => !sameShow(e.media, entry.media))].slice(0, MAX_ENTRIES),
   );
 }
 
 export function removeHistory(m: MediaKey) {
-  state.update((list) => list.filter((e) => !sameMedia(e.media, m)));
+  state.update((list) => list.filter((e) => !sameShow(e.media, m)));
 }
 
 export function clearHistory() {

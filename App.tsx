@@ -45,7 +45,7 @@ function App() {
             case "downloads":
               return <Downloads />;
             case "download-detail":
-              return <DownloadDetail catalog={route.catalog} id={route.id} />;
+              return <DownloadDetail catalog={route.catalog} id={route.id} season={route.season} />;
             case "gallery":
               return <UiGallery />;
             case "about":
@@ -74,10 +74,11 @@ function App() {
                   title={route.title}
                   poster={route.poster}
                   backdrop={route.backdrop}
+                  season={route.season}
                 />
               );
             case "match":
-              return <Match catalog={route.catalog} id={route.id} target={route.target} />;
+              return <Match media={{ catalog: route.catalog, id: route.id, season: route.season }} target={route.target} />;
             case "player":
               return (
                 <Player

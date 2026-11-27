@@ -12,12 +12,13 @@ import {
   watchDownloads,
 } from "../store/downloads";
 import { historyOf } from "../store/history";
+import { sameMedia } from "../store/snapshot";
 import { IconButton, IconTile, ListItem, ListSection, Page, Separator } from "../ui";
 
-export function DownloadDetail(props: { catalog: string; id: string }) {
+export function DownloadDetail(props: { catalog: string; id: string; season: number | null }) {
   cleanup(watchDownloads());
-  const key = { catalog: props.catalog, id: props.id };
-  const group = () => downloadGroups().find((g) => g.media.catalog === props.catalog && g.media.id === props.id);
+  const key = { catalog: props.catalog, id: props.id, season: props.season };
+  const group = () => downloadGroups().find((g) => sameMedia(g.media, key));
   const lines = () => {
     const out: { name: string; items: Download[] }[] = [];
     for (const d of group()?.items ?? []) {

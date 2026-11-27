@@ -34,7 +34,7 @@ export function Downloads() {
         caption={(g) => groupCaption(g.items)}
         removeLabel={(g) => `删除${g.media.title}的下载`}
         onRemove={(g) => removeDownloads(g.media)}
-        onPress={(g) => nav.push({ name: "download-detail", catalog: g.media.catalog, id: g.media.id })}
+        onPress={(g) => nav.push({ name: "download-detail", catalog: g.media.catalog, id: g.media.id, season: g.media.season ?? null })}
         empty={<Empty icon="download" title="还没有下载" />}
       />
     </Page>

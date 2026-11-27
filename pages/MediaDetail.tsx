@@ -1,6 +1,6 @@
 // and the plugin's own through components/sections, with an on-demand section failing or coming up empty left out.
-import { resource, Scroll, Text, View } from "nsh";
-import type { MediaDetail as Detail, Section } from "ntv-native";
+import { resource, Scroll, signal, Text, View } from "nsh";
+import type { MediaDetail as Detail, Season, Section } from "ntv-native";
 import { PlaybackSection } from "../components/PlaybackSection";
 import { SectionBlock } from "../components/sections/SectionBlock";
 import { ImageRow, PeopleRow } from "../components/sections/rows";
@@ -10,6 +10,7 @@ import { errorMessage } from "../lib/error";
 import { type MatchTarget, matchTargetOf, titleTarget } from "../lib/match/target";
 import { nav } from "../nav";
 import { isFavorite, toggleFavorite } from "../store/favorites";
+import { lastSeasonOf } from "../store/history";
 import { MediaRow } from "../components/MediaRow";
 import { fetchDetail, fetchRelated } from "../store/catalog";
 import { imageReferer, type Plugin, pluginById } from "../store/plugins";
@@ -20,6 +21,7 @@ import { ActionButton, Artwork, Badge, Button, Empty, Page, Skeleton } from "../
 const MAX_STILLS = 12;
 
 export function MediaDetail(props: MediaRef) {
+  const show = { catalog: props.catalog, id: props.id };
   const plugin = pluginById(props.catalog);
   const referer = plugin ? imageReferer(plugin) : null;
   const detail = resource(
@@ -29,15 +31,31 @@ export function MediaDetail(props: MediaRef) {
   const media = () => detail()?.media;
   const title = () => media()?.title ?? props.title;
   const backdrop = () => media()?.backdrop ?? props.backdrop ?? media()?.poster ?? props.poster ?? null;
+  /** The seasons of a multi-season show (a single season does not count as one). */
+  const seasons = (): Season[] => {
+    const list = detail()?.seasons ?? [];
+    return list.length > 1 ? list : [];
+  };
+  /** The season the user picked. */
+  const chosen = signal<number | null>(null);
+  /** The current season: the one picked, otherwise the one named on opening (continue watching, the history), otherwise the one last watched and otherwise the first; null without seasons. */
+  const season = (): Season | null => {
+    const list = seasons();
+    if (list.length === 0) return null;
+    const want = chosen() ?? props.season ?? lastSeasonOf(show);
+    return list.find((s) => s.number === want) ?? list[0];
+  };
+  /** The snapshot of this season (of the film without seasons), for the history, the downloads and the binding, using the card's information before the details load. */
   const snapshot = (): MediaSnapshot => {
     const m = media();
-    if (m) return snapshotOf(props.catalog, m);
+    if (m) return snapshotOf(props.catalog, m, season());
     return { catalog: props.catalog, id: props.id, title: props.title, poster: props.poster ?? null, backdrop: props.backdrop ?? null, year: null, rating: null };
   };
-  const favorite = () => isFavorite(props);
+  const favorite = () => isFavorite(show);
+  /** The information used to match a source (title, alternative titles, year, kind, external ids, credits and this season of a multi-season show): null while loading and only the title after a failure or with the plugin gone. */
   const target = (): MatchTarget | null => {
     const d = detail();
-    if (d) return matchTargetOf(d);
+    if (d) return matchTargetOf(d, season());
     return detail.loading() ? null : titleTarget(props.title);
   };
 
@@ -76,7 +94,7 @@ export function MediaDetail(props: MediaRef) {
         </Artwork>
 
         <View class="gap-7 px-4 pt-3 pb-[env(safe-area-inset-bottom)]">
-          <PlaybackSection media={snapshot()} target={target()}>
+          <PlaybackSection media={snapshot()} target={target()} seasons={seasons()} onSeason={(n) => chosen.set(n)}>
             {/* 资料加载出来才能收藏（要存片名与海报） */}
             <ActionButton
               icon={favorite() ? "star-filled" : "star"}
@@ -84,7 +102,10 @@ export function MediaDetail(props: MediaRef) {
               accessibilityLabel={favorite() ? "取消收藏" : "收藏"}
               active={favorite()}
               disabled={!media()}
-              onPress={() => toggleFavorite(snapshot())}
+              onPress={() => {
+                const m = media();
+                if (m) toggleFavorite(snapshotOf(props.catalog, m));
+              }}
             />
           </PlaybackSection>
           <If when={!detail.error()} else={

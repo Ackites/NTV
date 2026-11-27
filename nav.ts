@@ -12,7 +12,7 @@ export type Route =
   | { name: "history" }
   /** Downloads grouped by media, and one media's downloads (the episodes, pausing, deleting, offline playback). */
   | { name: "downloads" }
-  | { name: "download-detail"; catalog: string; id: string }
+  | { name: "download-detail"; catalog: string; id: string; season: number | null }
   | { name: "favorites" }
   /** The component gallery, reachable only from a development build's "我的". */
   | { name: "gallery" }
@@ -30,7 +30,7 @@ export type Route =
   | { name: "media-list"; catalog: string; listId: string; title: string }
   | ({ name: "media" } & MediaRef)
   /** Choosing a playback source: looking for a media (media library plugin + entry id) across the sources by its match target (title, alternative titles, year and so on) and remembering the choice. */
-  | { name: "match"; catalog: string; id: string; target: MatchTarget }
+  | { name: "match"; catalog: string; id: string; season: number | null; target: MatchTarget }
   /** Playback: the media snapshot (for the history), the matched playback source instance and film, every line, the starting line and episode index and the starting position (seconds, for resuming). */
   | {
       name: "player";
@@ -45,6 +45,7 @@ export type Route =
 
 export const nav = createNavStack<Route>([{ name: "main" }]);
 
+/** Opens a media detail, showing the card's title, poster and backdrop first and replacing them once the detail loads. A season number (continue watching, the history) opens that season. */
 export function openMedia(catalog: string, m: Omit<MediaRef, "catalog">) {
-  nav.push({ name: "media", catalog, id: m.id, title: m.title, poster: m.poster ?? null, backdrop: m.backdrop ?? null });
+  nav.push({ name: "media", catalog, id: m.id, title: m.title, poster: m.poster ?? null, backdrop: m.backdrop ?? null, season: m.season ?? null });
 }

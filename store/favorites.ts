@@ -1,5 +1,6 @@
+// Favorites: one entry per media (media library plugin + entry), newest first and persisted on the device. A multi-season show is favorited as a whole (without a season number).
 import { persisted } from "./persist";
-import { isSnapshot, type MediaKey, type MediaSnapshot, sameMedia } from "./snapshot";
+import { isSnapshot, type MediaKey, type MediaSnapshot, sameShow } from "./snapshot";
 
 export interface Favorite {
   media: MediaSnapshot;
@@ -15,7 +16,7 @@ const state = persisted<Favorite[]>("ntv.favorites.v3", [], parseEntries);
 export const allFavorites = () => state.get();
 
 /** Whether it is favorited (subscribed where read). */
-export const isFavorite = (m: MediaKey) => state.get().some((f) => sameMedia(f.media, m));
+export const isFavorite = (m: MediaKey) => state.get().some((f) => sameShow(f.media, m));
 
 /** Favorites or unfavorites it, returning whether it is favorited afterwards. */
 export function toggleFavorite(media: MediaSnapshot): boolean {
@@ -28,7 +29,7 @@ export function toggleFavorite(media: MediaSnapshot): boolean {
 }
 
 export function removeFavorite(m: MediaKey) {
-  state.update((list) => list.filter((f) => !sameMedia(f.media, m)));
+  state.update((list) => list.filter((f) => !sameShow(f.media, m)));
 }
 
 export function clearFavorites() {

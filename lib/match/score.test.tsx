@@ -69,6 +69,17 @@ test("打分：片名末尾带年份、季号在末尾的写法", () => {
   expect(tier(target({ title: "权力的游戏", year: "2011", people: ["彼特·丁拉基", "琳娜·海蒂"] }), item("权力的游戏第二季", { year: "2012", people: ["彼特·丁拉基", "琳娜·海蒂"] }))).toBe(null);
 });
 
+test("打分：多季的剧按选中的季比，片名里没写季号的当作选中的季", () => {
+  const second = target({ title: "权力的游戏", year: "2012", kind: "tv", season: 2 });
+  expect(tier(second, item("权力的游戏第二季", { year: "2012" }))).toBe("strong");
+  expect(tier(second, item("权力的游戏 Season 2", { year: "2012" }))).toBe("strong");
+  expect(tier(second, item("权力的游戏", { year: "2011" }))).toBe(null);
+  expect(tier(second, item("权力的游戏第三季", { year: "2013" }))).toBe(null);
+  const first = target({ title: "权力的游戏", year: "2011", kind: "tv", season: 1 });
+  expect(tier(first, item("权力的游戏", { year: "2011" }))).toBe("strong");
+  expect(tier(first, item("权力的游戏第一季", { year: "2011" }))).toBe("strong");
+});
+
 test("排序：强的在前，同档按分数，同分保持原顺序", () => {
   const t = target({ title: "繁花", year: "2023" });
   const a = item("繁花", { id: "a", year: "2024" });
@@ -84,4 +95,7 @@ test("关键词：片名，再去掉季号与括号，再主标题，再带汉�
   expect(searchKeywords(target({ title: "Blade Runner 2099", aliases: ["銀翼殺手2099"] }))).toEqual(["Blade Runner 2099", "銀翼殺手2099"]);
   expect(searchKeywords(target({ title: "哪吒之魔童闹海", aliases: ["哪吒2", "哪吒2之魔童闹海", "敖丙"] }))).toEqual(["哪吒之魔童闹海", "哪吒2", "敖丙"]);
   expect(searchKeywords(titleTarget("  繁花 "))).toEqual(["繁花"]);
+  // From season 2 on "片名第N季" is searched first while season 1 works as before
+  expect(searchKeywords(target({ title: "海军罪案调查处", season: 24 }))).toEqual(["海军罪案调查处第二十四季", "海军罪案调查处"]);
+  expect(searchKeywords(target({ title: "权力的游戏", season: 1 }))).toEqual(["权力的游戏"]);
 });

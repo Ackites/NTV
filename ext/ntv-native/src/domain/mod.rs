@@ -8,7 +8,7 @@ mod source;
 mod theme;
 
 pub use config::{ConfigField, ConfigOption, FieldKind};
-pub use media::{Media, MediaDetail, MediaPage, Person};
+pub use media::{Media, MediaDetail, MediaPage, Person, Season};
 pub use plugin::{Capability, ManifestError, PluginManifest};
 pub use resolve::Resolved;
 pub use section::{

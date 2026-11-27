@@ -5,8 +5,10 @@
 // 3. the main title before a colon or a dash ("碟中谍7：致命清算" → "碟中谍7"), at least two characters;
 // 4. an alternative title with Chinese characters (Douban's alternative titles, TMDB's traditional Chinese ones and so on).
 // A keyword containing an earlier one would only return part of that one's results, so it is not searched. At most 3.
+// With season 2 or later picked (a multi-season show) "片名第N季" is searched first (Chinese numerals being what resource sites mostly write) and then the order above follows:
+// searching only the title mixes every season of a long-running show with other films of the same name and the first page may not hold the season wanted.
 import type { MatchTarget } from "./target";
-import { hasHan } from "./title";
+import { chineseNumber, hasHan } from "./title";
 
 const MAX_KEYWORDS = 3;
 
@@ -21,8 +23,9 @@ export function searchKeywords(target: MatchTarget): string[] {
   const base = title.replace(SEASON, " ").replace(BRACKETED, " ").replace(/\s+/g, " ").trim();
   const main = base.split(SUBTITLE)[0]?.trim() ?? "";
   const aliases = target.aliases.map((a) => a.trim()).filter(hasHan);
+  const seasonal = target.season !== null && target.season > 1 ? `${base}第${chineseNumber(target.season)}季` : "";
   const out: string[] = [];
-  for (const keyword of [title, base, Array.from(main).length >= 2 ? main : "", ...aliases]) {
+  for (const keyword of [seasonal, title, base, Array.from(main).length >= 2 ? main : "", ...aliases]) {
     if (out.length === MAX_KEYWORDS) break;
     const k = keyword.toLowerCase();
     if (!k || out.some((prev) => k.includes(prev.toLowerCase()))) continue;

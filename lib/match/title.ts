@@ -90,6 +90,19 @@ export function parseNumber(text: string): number | null {
   return total + current;
 }
 
+/** A positive integer written in Chinese numerals (1 to 999): 2 → 二, 12 → 十二, 24 → 二十四 and 105 → 一百零五. */
+export function chineseNumber(n: number): string {
+  const digits = "零一二三四五六七八九";
+  const hundreds = Math.floor(n / 100);
+  const tens = Math.floor((n % 100) / 10);
+  const ones = n % 10;
+  let out = hundreds > 0 ? `${digits[hundreds]}百` : "";
+  if (tens > 0) out += `${tens === 1 && hundreds === 0 ? "" : digits[tens]}十`;
+  else if (hundreds > 0 && ones > 0) out += "零";
+  if (ones > 0) out += digits[ones];
+  return out || "零";
+}
+
 /** Takes the season number out, returning the title without it and the number. */
 function takeSeason(s: string): { rest: string; season: number | null } {
   const nth = NTH_SEASON.exec(s);

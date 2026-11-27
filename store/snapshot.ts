@@ -1,9 +1,15 @@
 // A media snapshot, used by the playback history, the favorites and the "continue watching" cards. It stores only the fields needed to display and to reopen the detail, with the full information fetched from the media library plugin on the detail page.
-import type { Media } from "ntv-native";
+//
+// Seasons: when a media library presents a multi-season show as one entry (TMDB) every season is a separate "film" (with its own source binding, downloads and resume position)
+// and the key carries the season number, while the favorites and the intro and end credits skipping go by the whole show (`sameShow`, `showKeyOf`). Libraries such as Douban list each season as its own entry, where the season number is empty.
+import type { Media, Season } from "ntv-native";
 
+/** Locating a media: the media library plugin id plus the entry id inside it, with the season number for a multi-season show. */
 export interface MediaKey {
   catalog: string;
   id: string;
+  /** The season number; empty without seasons. */
+  season?: number | null;
 }
 
 /** What opening a media detail needs: the location plus the title, poster and backdrop shown before the detail loads (from the card). */
@@ -21,19 +27,34 @@ export interface MediaSnapshot extends MediaKey {
   rating: number | null;
 }
 
-export const sameMedia = (a: MediaKey, b: MediaKey) => a.catalog === b.catalog && a.id === b.id;
+/** The same show, whatever the season. */
+export const sameShow = (a: MediaKey, b: MediaKey) => a.catalog === b.catalog && a.id === b.id;
 
-export const mediaKeyOf = (m: MediaKey) => `${m.catalog}|${m.id}`;
+/** The same film (the same season for a multi-season show). */
+export const sameMedia = (a: MediaKey, b: MediaKey) => sameShow(a, b) && (a.season ?? null) === (b.season ?? null);
 
-export function snapshotOf(catalog: string, m: Media): MediaSnapshot {
+/** The whole show's string key. */
+export const showKeyOf = (m: MediaKey) => `${m.catalog}|${m.id}`;
+
+/** A media's string key (a list key, a binding's storage key), carrying the season number for a multi-season show. */
+export const mediaKeyOf = (m: MediaKey) => (m.season ? `${showKeyOf(m)}|s${m.season}` : showKeyOf(m));
+
+/** A season's name: the plugin's ("第 2 季") or "第 N 季" without one. */
+export const seasonLabel = (s: Season) => s.title ?? `第 ${s.number} 季`;
+
+/**
+ * Builds a snapshot from an entry a media library plugin gives. With a season it is that season: the season name after the title and that season's poster and year.
+ */
+export function snapshotOf(catalog: string, m: Media, season?: Season | null): MediaSnapshot {
   return {
     catalog,
     id: m.id,
-    title: m.title,
-    poster: m.poster ?? null,
+    title: season ? `${m.title} ${seasonLabel(season)}` : m.title,
+    poster: season?.poster ?? m.poster ?? null,
     backdrop: m.backdrop ?? null,
-    year: m.year ?? null,
+    year: season?.year ?? m.year ?? null,
     rating: m.rating ?? null,
+    ...(season ? { season: season.number } : {}),
   };
 }
 
@@ -50,6 +71,7 @@ export function isSnapshot(value: unknown): value is MediaSnapshot {
     optionalString(v.poster) &&
     optionalString(v.backdrop) &&
     optionalString(v.year) &&
-    (typeof v.rating === "number" || v.rating === null)
+    (typeof v.rating === "number" || v.rating === null) &&
+    (v.season === undefined || v.season === null || (Number.isInteger(v.season) && (v.season as number) > 0))
   );
 }
