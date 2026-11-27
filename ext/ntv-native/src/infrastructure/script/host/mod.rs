@@ -15,6 +15,7 @@ mod html;
 pub mod http;
 mod http_cache;
 pub mod storage;
+mod ttl_cache;
 pub mod util;
 
 use std::rc::Rc;
@@ -50,7 +51,7 @@ pub trait Timer {
 #[derive(Clone)]
 pub struct Services {
     pub fetcher: Rc<dyn Fetcher>,
-    pub storage: Rc<dyn PluginStorage>,
+    pub storage: PluginStorage,
     pub timer: Rc<dyn Timer>,
     /// This call's cancellation token.
     pub cancel: CancelToken,
@@ -64,7 +65,7 @@ impl Services {
     pub fn with_fetcher(fetcher: Rc<dyn Fetcher>) -> Self {
         Self {
             fetcher,
-            storage: Rc::new(storage::MemoryStorage::default()),
+            storage: PluginStorage::memory(),
             timer: Rc::new(ThreadTimer),
             cancel: CancelToken::default(),
             deadline: CALL_DEADLINE,

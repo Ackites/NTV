@@ -3,7 +3,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use serde_json::{Value, json};
 
-use super::{FetchFuture, Fetcher, MemoryStorage, Sandbox, Services, block_on, call};
+use super::{FetchFuture, Fetcher, PluginStorage, Sandbox, Services, block_on, call};
 use crate::infrastructure::http::{Reply, Request};
 
 #[derive(Default)]
@@ -183,7 +183,7 @@ export function remember(value) {
 "#;
 
 fn run(
-    storage: &Rc<MemoryStorage>,
+    storage: &PluginStorage,
     plugin: &str,
     export: &str,
     args: &[Value],
@@ -204,7 +204,7 @@ fn run(
 }
 
 fn ok(export: &str) -> (Value, Rc<Drive>) {
-    let (result, drive) = run(&Rc::default(), "t", export, &[]);
+    let (result, drive) = run(&PluginStorage::memory(), "t", export, &[]);
     (result.unwrap(), drive)
 }
 
@@ -242,7 +242,7 @@ fn 二进制正文为_base64_非2xx不抛错() {
         ok("notThrowing").0,
         json!([404, "nope", "服务器返回 HTTP 404"])
     );
-    let (result, drive) = run(&Rc::default(), "t", "badMethod", &[]);
+    let (result, drive) = run(&PluginStorage::memory(), "t", "badMethod", &[]);
     assert!(result.unwrap_err().contains("不支持的请求方法"));
     assert!(drive.sent.borrow().is_empty());
 }
@@ -281,7 +281,7 @@ fn 工具函数() {
 
 #[test]
 fn 存储跨调用保留且按插件隔开() {
-    let storage = Rc::new(MemoryStorage::default());
+    let storage = PluginStorage::memory();
     let (first, _) = run(&storage, "a", "remember", &[json!("t1")]);
     assert_eq!(first.unwrap(), json!([null, ["token"], true]));
     let (second, _) = run(&storage, "a", "remember", &[json!("t2")]);
@@ -379,7 +379,7 @@ fn 大整数不丢精度的_json_解析() {
 
 #[test]
 fn 写了_cache_的请求在有效期内只发一次_按插件隔开() {
-    let storage = Rc::new(MemoryStorage::default());
+    let storage = PluginStorage::memory();
     let (result, drive) = run(&storage, "cache-a", "cached", &[]);
     assert_eq!(
         result.unwrap(),
@@ -447,4 +447,50 @@ fn 解析_html_用_css_选择器查找() {
             [1, "霸王别姬", 1]
         ])
     );
+}
+
+/// Every request waits a round before answering, so several requests really are in flight at one moment.
+#[derive(Default)]
+struct Slow {
+    sent: RefCell<usize>,
+}
+
+impl Fetcher for Slow {
+    fn send(&self, _: Request) -> FetchFuture {
+        *self.sent.borrow_mut() += 1;
+        let mut waited = false;
+        Box::pin(std::future::poll_fn(move |cx| {
+            if waited {
+                return std::task::Poll::Ready(Ok(Reply::text("目录")));
+            }
+            waited = true;
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }))
+    }
+}
+
+#[test]
+fn 同时发出的同样的可缓存请求只联网一次() {
+    const PROBE: &str = r#"
+export async function together() {
+  const get = () => http.get("https://pan.example/dir", {}, { cache: 60 });
+  const all = await Promise.all([get(), get(), get()]);
+  // Requests without cache go out on their own as usual
+  await Promise.all([http.get("https://pan.example/x"), http.get("https://pan.example/x")]);
+  return all;
+}
+"#;
+    let slow = Rc::new(Slow::default());
+    let hosts = ["pan.example".to_owned()];
+    let sandbox = Sandbox {
+        // The cache is global, so this test uses a plugin id of its own
+        plugin: "single-flight",
+        hosts: &hosts,
+        config: &[],
+        services: Services::with_fetcher(slow.clone()),
+    };
+    let got = block_on(call(PROBE, &sandbox, "together", &[])).unwrap();
+    assert_eq!(got, json!(["目录", "目录", "目录"]));
+    assert_eq!(*slow.sent.borrow(), 1 + 2);
 }

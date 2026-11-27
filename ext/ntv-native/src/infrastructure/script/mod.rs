@@ -19,7 +19,6 @@ mod tests;
 
 use std::{
     fmt,
-    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -35,11 +34,9 @@ use serde_json::Value;
 
 #[cfg(test)]
 pub use host::ThreadTimer;
-#[cfg(any(test, feature = "cli"))]
-pub use host::storage::MemoryStorage;
 pub use host::{
     CALL_DEADLINE, FetchFuture, Fetcher, PluginStorage, Sandbox, Services, SleepFuture, Stop,
-    Timer, allowed_url, storage::FileStorage,
+    Timer, allowed_url,
 };
 
 /// A minimal executor for tests: it only polls and never waits, which suits a fake Fetcher that is ready at once.
@@ -99,7 +96,8 @@ pub async fn call(
     if host.stopped() == Some(Stop::Cancelled) {
         return Err(ScriptError::Cancelled);
     }
-    let compiled: Option<Rc<[u8]>> = bytecode::get(source);
+    // The compiled bytecode (QuickJS copies it while reading it in and no longer references that memory afterwards)
+    let compiled: Option<Arc<[u8]>> = bytecode::get(source);
     let setup = |e: rquickjs::Error| failed("创建脚本环境失败", e);
     let runtime = AsyncRuntime::new().map_err(setup)?;
     runtime.set_memory_limit(MEMORY_LIMIT).await;
@@ -143,7 +141,6 @@ pub async fn call(
     };
     drop(context);
     drop(runtime);
-    drop(compiled);
     result
 }
 
@@ -165,6 +162,7 @@ async fn run<'js>(
 
     // Parse (or read in the compiled bytecode) and run the module's top level
     let declared = match code {
+        // SAFETY: the bytecode was compiled by the same QuickJS in this process (the bytecode cache only holds what is written here), not data from outside
         Code::Compiled(bytes) => unsafe { Module::load(ctx.clone(), bytes) }
             .catch(&ctx)
             .map_err(|e| caught("插件加载失败", e))?,

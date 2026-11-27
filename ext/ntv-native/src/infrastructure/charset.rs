@@ -7,7 +7,23 @@ use encoding_rs::{Encoding, GB18030, UTF_8};
 
 /// Decodes a body into text with the inferred encoding (undecodable bytes become U+FFFD).
 pub fn decode(body: &[u8], content_type: Option<&str>) -> String {
-    let encoding = Encoding::for_bom(body)
+    // decode recognizes and drops the BOM
+    detect(body, content_type).decode(body).0.into_owned()
+}
+
+pub fn decode_owned(body: Vec<u8>, content_type: Option<&str>) -> String {
+    let encoding = detect(&body, content_type);
+    if encoding == UTF_8 && Encoding::for_bom(&body).is_none() {
+        return match String::from_utf8(body) {
+            Ok(text) => text,
+            Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+        };
+    }
+    encoding.decode(&body).0.into_owned()
+}
+
+fn detect(body: &[u8], content_type: Option<&str>) -> &'static Encoding {
+    Encoding::for_bom(body)
         .map(|(encoding, _)| encoding)
         .or_else(|| content_type.and_then(charset_of))
         .or_else(|| xml_encoding(body))
@@ -17,9 +33,7 @@ pub fn decode(body: &[u8], content_type: Option<&str>) -> String {
             } else {
                 GB18030
             }
-        });
-    // decode recognizes and drops the BOM
-    encoding.decode(body).0.into_owned()
+        })
 }
 
 /// The encoding in `text/xml; charset=gbk`.
@@ -73,6 +87,25 @@ mod tests {
         ]
         .concat();
         assert!(decode(&declared, None).contains("凡人修仙传"));
+    }
+
+    #[test]
+    fn 拿走正文的解码与复制的一致() {
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend_from_slice("影视".as_bytes());
+        let cases: [(Vec<u8>, Option<&str>); 4] = [
+            ("凡人修仙传".as_bytes().to_vec(), None),
+            (bom, None),
+            (gbk("<rss>剧集</rss>"), Some("text/xml")),
+            // UTF-8 declared but the content is invalid: replacement characters
+            (vec![0x61, 0xFF, 0x62], Some("text/plain; charset=utf-8")),
+        ];
+        for (body, content_type) in cases {
+            assert_eq!(
+                decode_owned(body.clone(), content_type),
+                decode(&body, content_type)
+            );
+        }
     }
 
     #[test]

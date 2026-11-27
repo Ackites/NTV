@@ -47,7 +47,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
 | `application/` | `runtime.rs` 插件运行时：读 `PluginRef` 里源码的清单，检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
 | `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`html`、`crypto`、`storage`、`console`、`config`） |
-| `infrastructure/worker.rs`、`net.rs` | 插件线程：调用在专用线程上执行，网络与计时经通道回到引擎线程（`net.rs`：nsh 的 `fetch`、`timer`） |
+| `infrastructure/worker.rs`、`net.rs` | 插件线程池：调用在 2～4 个专用线程上并行执行，网络与计时经通道回到引擎线程（`net.rs`：nsh 的 `fetch`、`timer`） |
 | `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
 | `cli.rs`、`infrastructure/cli_net.rs`、`bin/ntv-plugin.rs` | 命令行插件运行器（`--features cli`，应用不打开）：与应用相同的用例与沙箱，网络换成 `ureq`（每个请求一个线程）与按地址指定的本地样本，结果按 TSX 看到的字段名输出 JSON（领域类型为此带 `Serialize`） |
 | `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
@@ -65,16 +65,16 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 - **JSON 桥**：参数、宿主函数的复杂参数与返回值都在 JS 与 Rust 之间按 JSON 转换（`ctx.json_parse` / `json_stringify`，QuickJS 原生实现）。
 - **宿主能力**（[plugins/host-api.md](plugins/host-api.md)）：
   - `http.get` / `http.request`：只能访问 `@hosts` 内的域名（WHATWG URL 解析后比对，检查与请求用同一个结果），重定向由运行时逐跳跟随、每跳重新检查，最多 5 次，Fetch 规范的 303 / POST 降级；`request` 支持任意方法、请求体、响应头与 `Set-Cookie`、手动重定向、Base64 正文；
-  - 写了 `cache: 秒数` 的请求在有效期内直接用缓存的响应（`host/http_cache.rs`：插件线程上的内存缓存，按插件隔开，只缓存 2xx，合计 16 MB，最久没用的先丢）；
+  - 写了 `cache: 秒数` 的请求在有效期内直接用缓存的响应（`host/http_cache.rs`：所有插件线程共用的内存缓存，按插件隔开，只缓存 2xx，合计 16 MB，最久没用的先丢；同一时刻同样的可缓存请求只发一次，其余等它的结果）；
   - 文本正文按编码解码（`charset.rs`：BOM → `Content-Type` 的 charset → XML 声明 → 合法 UTF-8 → GB18030），GBK 的老站点也能直接拿到文字；
   - `util`：Base64、md5/sha1/sha256 与 HMAC、不丢大整数精度的 JSON 解析（`parseJson`：没有 16 位以上的数字时直接走原生 `JSON.parse`）、XML → 元素树（roxmltree，直接建成 JS 对象，不经 JSON 文本中转）、拼接地址、`sleep`；
   - `html`（`host/html.rs`，scraper / html5ever）：按浏览器规则解析网页、CSS 选择器查找；树在 Rust 里，JS 节点是共用原型上取值成员的句柄（只存一个隐藏编号，原型的闭包只持有 Rust 数据，不与 JS 对象成环）；
   - `crypto`（`host/crypto.rs`）：AES（ECB / CBC / CTR / GCM）、DES、3DES 加解密（RustCrypto），RSA 公钥加密（PKCS#1 v1.5、OAEP；密钥用 `spki` / `pkcs1` 读，运算用 `num-bigint` 自己做：RustCrypto 的 `rsa` 0.10 的依赖与 nsh 生成的工作区解析冲突，而公钥运算没有需保密的数据，不需要常数时间实现），随机字节，utf8 / hex / base64 / latin1 编码转换；`util.hash` / `hmac` 另有 sha384、sha512 与编码选项；
-  - `storage`：按插件 id 隔开的持久化键值，256 KB，`<应用数据目录>/plugin-storage/<id>.json`，插件线程上带内存缓存，卸载插件时删除；
+  - `storage`：按插件 id 隔开的持久化键值，256 KB，`<应用数据目录>/plugin-storage/<id>.json`，所有插件线程共用一份内存数据（读写只锁一下），一次调用里的写入在调用结束时合并写盘一次（先写临时文件再改名），卸载插件时删除；
   - `console`：写应用日志，前缀 `ntv.plugin[id]`；
   - `config`：冻结的只读对象，按类型给出（开关为布尔值）。
 - **错误**：给用户的只有异常消息（“插件的 catalog.list 出错：…”），完整信息与脚本调用栈写日志。
-- **线程**（`worker.rs`）：插件在专用的插件线程上执行（`futures` 的 `LocalPool`，多个调用并发），不占用 TSX 界面所在的引擎线程：插件再重的计算（解析大页面、被中断前一两秒的死循环）也不会让界面卡。nsh 的 `fetch` 与 `timer` 只能在引擎任务里用，所以每次调用在引擎这一侧有一个对应的 future：把作业交给插件线程，替它做网络与计时（经通道往返），直到结果交回；插件那边放弃的请求，引擎这边也随之丢弃。一个调用 panic 只丢这一次。
+- **线程**（`worker.rs`）：插件在专用的插件线程池上执行，不占用 TSX 界面所在的引擎线程：插件再重的计算（解析大页面、被中断前一两秒的死循环）也不会让界面卡。线程数为 CPU 核数减一、限制在 2～4 个；每个线程是一个 `futures` 的 `LocalPool`，上面的多个调用在等网络时互相让出；新调用交给手上调用最少的线程（QuickJS 运行时不能跨线程，一次调用从头到尾在同一个线程上）。几个播放源的响应同时到达时解析真正并行（8 个苹果 CMS 搜索：1 个线程 21 ms，4 个线程 5.6 ms），一个算得慢的插件也只挡住同一个线程上的调用。线程之间共用插件存储、字节码缓存与 HTTP 响应缓存，各自加锁、只在内存操作时持锁。每次调用记下排队时间、计算时间（占用插件线程、不含等网络）与总时间，写进调试日志，排队或计算超过 100 ms 的写成警告（`ntv.plugin: <插件> <调用> 排队 … ms，计算 … ms，共 … ms`）。nsh 的 `fetch` 与 `timer` 只能在引擎任务里用，所以每次调用在引擎这一侧有一个对应的 future：把作业交给插件线程，替它做网络与计时（经通道往返），直到结果交回；插件那边放弃的请求，引擎这边也随之丢弃。一个调用 panic 只丢这一次。
 
 ### 内置的苹果 CMS 插件
 

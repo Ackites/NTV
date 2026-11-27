@@ -27,9 +27,7 @@ use crate::{
     domain::Capability,
     infrastructure::{
         cli_net::{CliFetcher, CliTimer},
-        script::{
-            CALL_DEADLINE, FileStorage, MemoryStorage, PluginStorage, Services, cancel::CancelToken,
-        },
+        script::{CALL_DEADLINE, PluginStorage, Services, cancel::CancelToken},
     },
 };
 
@@ -139,13 +137,11 @@ fn execute(options: &Options) -> Result<Value, String> {
             std::fs::read(file).map_err(|e| format!("读不了样本文件 {}：{e}", file.display()))?;
         fixtures.insert(url.clone(), body);
     }
-    let storage: Rc<dyn PluginStorage> = match &options.storage {
-        Some(dir) => Rc::new(FileStorage::new(Some(dir.clone()))),
-        None => Rc::new(MemoryStorage::default()),
-    };
+    // With a directory given, plugin-storage/ is created under it and flushed when the run ends
+    let storage = PluginStorage::new(options.storage.clone());
     let services = Services {
         fetcher: Rc::new(CliFetcher::new(fixtures, options.offline)),
-        storage,
+        storage: storage.clone(),
         timer: Rc::new(CliTimer),
         cancel: CancelToken::default(),
         deadline: CALL_DEADLINE,
@@ -157,6 +153,7 @@ fn execute(options: &Options) -> Result<Value, String> {
     };
     let started = Instant::now();
     let result = futures::executor::block_on(dispatch(options, &plugin, services));
+    storage.flush();
     eprintln!(
         "ntv-plugin: {} 用时 {} ms",
         options.call,

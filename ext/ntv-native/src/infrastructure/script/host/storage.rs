@@ -3,9 +3,18 @@
 //!
 //! - `storage.get(key)` → a string or `null`; `storage.set(key, value)` (the value must be a string);
 //!   `storage.remove(key)`; `storage.keys()` → every key.
+//! - Each plugin has a total limit of [`MAX_BYTES`] and `set` throws beyond it.
 //!
+//! The store ([`PluginStorage`]): one in-memory copy shared by all plugin threads (locking only briefly and never copying the whole thing),
+//! reading `<app data dir>/plugin-storage/<plugin id>.json` the first time a plugin is used.
+//! A write changes memory first and records that it changed; when a call ends the plugin thread flushes it all ([`PluginStorage::flush`]):
+//! however many writes one call makes, the file is written once, and it is written as a temp file then renamed, so a power cut midway leaves no broken file.
 
-use std::{cell::RefCell, collections::BTreeMap, collections::HashMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard},
+};
 
 use rquickjs::{Coerced, Ctx, Exception, Function, Object, Value as JsValue};
 
@@ -14,88 +23,185 @@ use super::{host, js_error};
 /// Each plugin's storage limit (the bytes of keys and values together).
 pub const MAX_BYTES: usize = 256 * 1024;
 
-pub type Entries = BTreeMap<String, String>;
+/// One plugin's key-values with their total byte count.
+#[derive(Debug, Default)]
+struct Bucket {
+    entries: BTreeMap<String, String>,
+    bytes: usize,
+}
 
-pub trait PluginStorage {
-    fn load(&self, plugin: &str) -> Entries;
-    fn save(&self, plugin: &str, entries: &Entries);
+impl Bucket {
+    fn new(entries: BTreeMap<String, String>) -> Self {
+        let bytes = entries.iter().map(|(k, v)| k.len() + v.len()).sum();
+        Self { entries, bytes }
+    }
+
+    /// Writes one entry; beyond the limit nothing is written and `false` is returned.
+    fn set(&mut self, key: &str, value: &str) -> bool {
+        let old = self.entries.get(key).map_or(0, |v| key.len() + v.len());
+        let bytes = self.bytes - old + key.len() + value.len();
+        if bytes > MAX_BYTES {
+            return false;
+        }
+        self.bytes = bytes;
+        self.entries.insert(key.to_owned(), value.to_owned());
+        true
+    }
+
+    /// Removes one entry, returning whether it existed.
+    fn remove(&mut self, key: &str) -> bool {
+        match self.entries.remove(key) {
+            Some(value) => {
+                self.bytes -= key.len() + value.len();
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 #[derive(Default)]
-pub struct MemoryStorage {
-    data: RefCell<HashMap<String, Entries>>,
+struct State {
+    /// The plugins already read into memory (no entry means the file has not been read yet).
+    buckets: HashMap<String, Bucket>,
+    /// The plugins changed but not yet written to disk.
+    dirty: HashSet<String>,
 }
 
-impl PluginStorage for MemoryStorage {
-    fn load(&self, plugin: &str) -> Entries {
-        self.data.borrow().get(plugin).cloned().unwrap_or_default()
-    }
-
-    fn save(&self, plugin: &str, entries: &Entries) {
-        let mut data = self.data.borrow_mut();
-        if entries.is_empty() {
-            data.remove(plugin);
-        } else {
-            data.insert(plugin.to_owned(), entries.clone());
-        }
-    }
-}
-
-pub struct FileStorage {
+struct Inner {
+    /// `<app data dir>/plugin-storage`; when empty everything stays in memory (tests, the command line).
     dir: Option<PathBuf>,
-    cache: MemoryStorage,
-    loaded: RefCell<std::collections::HashSet<String>>,
+    state: Mutex<State>,
+    /// Held while writing: two flushes never interleave and a later snapshot is always written later.
+    writer: Mutex<()>,
 }
 
-impl FileStorage {
-    pub fn new(dir: Option<PathBuf>) -> Self {
-        Self {
-            dir: dir.map(|d| d.join("plugin-storage")),
-            cache: MemoryStorage::default(),
-            loaded: RefCell::default(),
-        }
+/// The plugin storage: shared by all plugin threads (a clone is only one more reference).
+#[derive(Clone)]
+pub struct PluginStorage(Arc<Inner>);
+
+impl PluginStorage {
+    /// Stored under `<data_dir>/plugin-storage/`; in memory only when `None`.
+    pub fn new(data_dir: Option<PathBuf>) -> Self {
+        Self(Arc::new(Inner {
+            dir: data_dir.map(|d| d.join("plugin-storage")),
+            state: Mutex::default(),
+            writer: Mutex::default(),
+        }))
     }
 
-    fn path(&self, plugin: &str) -> Option<PathBuf> {
-        // A plugin id only holds lowercase letters, digits and -_. (the manifest is validated), so it can be a file name directly
-        Some(self.dir.as_ref()?.join(format!("{plugin}.json")))
-    }
-}
-
-impl PluginStorage for FileStorage {
-    fn load(&self, plugin: &str) -> Entries {
-        if self.loaded.borrow_mut().insert(plugin.to_owned()) {
-            let entries = self
-                .path(plugin)
-                .and_then(|p| std::fs::read_to_string(p).ok())
-                .and_then(|text| serde_json::from_str::<Entries>(&text).ok())
-                .unwrap_or_default();
-            self.cache.save(plugin, &entries);
-        }
-        self.cache.load(plugin)
+    /// Storage that stays in memory (for tests).
+    #[cfg(test)]
+    pub fn memory() -> Self {
+        Self::new(None)
     }
 
-    fn save(&self, plugin: &str, entries: &Entries) {
-        self.loaded.borrow_mut().insert(plugin.to_owned());
-        self.cache.save(plugin, entries);
-        let Some(path) = self.path(plugin) else {
+    pub fn get(&self, plugin: &str, key: &str) -> Option<String> {
+        self.with(plugin, |bucket, _| bucket.entries.get(key).cloned())
+    }
+
+    /// Writes one entry; beyond the plugin's limit nothing is written and `false` is returned.
+    pub fn set(&self, plugin: &str, key: &str, value: &str) -> bool {
+        self.with(plugin, |bucket, dirty| {
+            let written = bucket.set(key, value);
+            *dirty |= written;
+            written
+        })
+    }
+
+    pub fn remove(&self, plugin: &str, key: &str) {
+        self.with(plugin, |bucket, dirty| *dirty |= bucket.remove(key));
+    }
+
+    pub fn keys(&self, plugin: &str) -> Vec<String> {
+        self.with(plugin, |bucket, _| bucket.entries.keys().cloned().collect())
+    }
+
+    /// Removes all of a plugin's key-values (when the plugin is uninstalled).
+    pub fn clear(&self, plugin: &str) {
+        let mut state = self.lock();
+        state.buckets.insert(plugin.to_owned(), Bucket::default());
+        state.dirty.insert(plugin.to_owned());
+    }
+
+    /// Writes the changed plugins to disk (the plugin thread calls it when a call ends); it does nothing when nothing changed.
+    pub fn flush(&self) {
+        let Some(dir) = &self.0.dir else {
+            self.lock().dirty.clear();
             return;
         };
-        let result = if entries.is_empty() {
-            std::fs::remove_file(&path).or_else(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => Ok(()),
-                _ => Err(e),
-            })
-        } else {
-            path.parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| {
-                    std::fs::write(&path, serde_json::to_string(entries).unwrap_or_default())
-                })
-        };
-        if let Err(e) = result {
-            log::warn!("ntv.plugin[{plugin}]: 保存插件存储失败：{e}");
+        if self.lock().dirty.is_empty() {
+            return;
         }
+        let _writer = self.0.writer.lock().unwrap_or_else(|e| e.into_inner());
+        // The snapshot is taken while holding the flush lock, so a later flush always gets a newer snapshot and the file is never overwritten with old content
+        let pending: Vec<(String, Option<String>)> = {
+            let mut state = self.lock();
+            let dirty: Vec<String> = state.dirty.drain().collect();
+            dirty
+                .into_iter()
+                .map(|plugin| {
+                    let text = state
+                        .buckets
+                        .get(&plugin)
+                        .filter(|b| !b.entries.is_empty())
+                        .map(|b| serde_json::to_string(&b.entries).unwrap_or_default());
+                    (plugin, text)
+                })
+                .collect()
+        };
+        for (plugin, text) in pending {
+            // A plugin id only holds lowercase letters, digits and -_. (the manifest is validated), so it can be a file name directly
+            let path = dir.join(format!("{plugin}.json"));
+            let result = match text {
+                None => std::fs::remove_file(&path).or_else(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound => Ok(()),
+                    _ => Err(e),
+                }),
+                Some(text) => {
+                    let temp = dir.join(format!("{plugin}.json.tmp"));
+                    std::fs::create_dir_all(dir)
+                        .and_then(|()| std::fs::write(&temp, text))
+                        .and_then(|()| std::fs::rename(&temp, &path))
+                }
+            };
+            if let Err(e) = result {
+                log::warn!("ntv.plugin[{plugin}]: 保存插件存储失败：{e}");
+            }
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // Only in-memory work happens while holding the lock; even a poisoned one (a panic elsewhere) leaves the data intact and usable
+        self.0.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Does one thing to a plugin's key-values (reading the file first when the plugin is first used, without holding the lock while reading); the second argument of `f` being set means it changed.
+    fn with<T>(&self, plugin: &str, f: impl FnOnce(&mut Bucket, &mut bool) -> T) -> T {
+        let loaded = self.lock().buckets.contains_key(plugin);
+        let from_file = (!loaded).then(|| Bucket::new(self.read(plugin)));
+        let mut guard = self.lock();
+        let state = &mut *guard;
+        // Another thread read the file in the meantime: the in-memory copy wins (it may already have been changed)
+        let bucket = state
+            .buckets
+            .entry(plugin.to_owned())
+            .or_insert_with(|| from_file.unwrap_or_default());
+        let mut dirty = false;
+        let value = f(bucket, &mut dirty);
+        if dirty {
+            state.dirty.insert(plugin.to_owned());
+        }
+        value
+    }
+
+    fn read(&self, plugin: &str) -> BTreeMap<String, String> {
+        self.0
+            .dir
+            .as_ref()
+            .and_then(|dir| std::fs::read_to_string(dir.join(format!("{plugin}.json"))).ok())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
     }
 }
 
@@ -110,7 +216,7 @@ pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
 
 fn get(ctx: Ctx<'_>, key: Coerced<String>) -> rquickjs::Result<Option<String>> {
     let host = host(&ctx)?;
-    Ok(host.services.storage.load(&host.plugin).remove(&key.0))
+    Ok(host.services.storage.get(&host.plugin, &key.0))
 }
 
 fn set<'js>(ctx: Ctx<'js>, key: Coerced<String>, value: JsValue<'js>) -> rquickjs::Result<()> {
@@ -121,34 +227,94 @@ fn set<'js>(ctx: Ctx<'js>, key: Coerced<String>, value: JsValue<'js>) -> rquickj
         ));
     };
     let host = host(&ctx)?;
-    let mut entries = host.services.storage.load(&host.plugin);
-    entries.insert(key.0, value);
-    let size: usize = entries.iter().map(|(k, v)| k.len() + v.len()).sum();
-    if size > MAX_BYTES {
+    if !host.services.storage.set(&host.plugin, &key.0, &value) {
         return Err(js_error(
             &ctx,
             format!("插件存储已满（上限 {} KB）", MAX_BYTES / 1024),
         ));
     }
-    host.services.storage.save(&host.plugin, &entries);
     Ok(())
 }
 
 fn remove(ctx: Ctx<'_>, key: Coerced<String>) -> rquickjs::Result<()> {
     let host = host(&ctx)?;
-    let mut entries = host.services.storage.load(&host.plugin);
-    if entries.remove(&key.0).is_some() {
-        host.services.storage.save(&host.plugin, &entries);
-    }
+    host.services.storage.remove(&host.plugin, &key.0);
     Ok(())
 }
 
 fn keys(ctx: Ctx<'_>) -> rquickjs::Result<Vec<String>> {
     let host = host(&ctx)?;
-    Ok(host
-        .services
-        .storage
-        .load(&host.plugin)
-        .into_keys()
-        .collect())
+    Ok(host.services.storage.keys(&host.plugin))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ntv-storage-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn 写入在_flush_时才落盘_重新打开能读回() {
+        let dir = temp_dir("flush");
+        let storage = PluginStorage::new(Some(dir.clone()));
+        assert!(storage.set("p", "a", "1"));
+        assert!(storage.set("p", "b", "2"));
+        storage.remove("p", "b");
+        let file = dir.join("plugin-storage/p.json");
+        assert!(!file.exists(), "flush 之前不写盘");
+        storage.flush();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"a":"1"}"#);
+        assert!(!dir.join("plugin-storage/p.json.tmp").exists());
+        // A new instance (after an app restart) reads it back from the file
+        let again = PluginStorage::new(Some(dir.clone()));
+        assert_eq!(again.get("p", "a").as_deref(), Some("1"));
+        assert_eq!(again.keys("p"), ["a"]);
+        // The file is deleted once emptied
+        again.clear("p");
+        again.flush();
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 上限按字节合计_覆盖同一个键不重复计算() {
+        let storage = PluginStorage::memory();
+        let half = "x".repeat(MAX_BYTES / 2 - 1);
+        assert!(storage.set("p", "k", &half));
+        // Overwriting the same key: the old value no longer counts
+        assert!(storage.set("p", "k", &half));
+        assert!(!storage.set("p", "k2", &half), "两份合计超出上限");
+        assert_eq!(storage.keys("p"), ["k"]);
+        storage.remove("p", "k");
+        assert!(storage.set("p", "k2", &half));
+        // Plugins never affect each other
+        assert!(storage.get("q", "k2").is_none());
+    }
+
+    #[test]
+    fn 多个线程同时写同一个插件不丢写入() {
+        let dir = temp_dir("threads");
+        let storage = PluginStorage::new(Some(dir.clone()));
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                let storage = storage.clone();
+                std::thread::spawn(move || {
+                    for i in 0..50 {
+                        storage.set("p", &format!("{t}-{i}"), "v");
+                        storage.flush();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let again = PluginStorage::new(Some(dir.clone()));
+        assert_eq!(again.keys("p").len(), 400);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -1,15 +1,29 @@
+//! The plugin thread pool: plugin scripts all run on dedicated plugin threads rather than the engine thread (where the TSX UI runs),
 //! so even a plugin's heaviest work (parsing a big page, a loop spinning for the second or two before it is interrupted) never makes the UI stutter.
+//!
+//! There are as many threads as CPU cores minus one, kept between [`MIN_THREADS`] and [`MAX_THREADS`]: when several sources' responses arrive at once the parsing really runs in parallel
+//! and a slow plugin only blocks the calls on its own thread. Every thread is a `LocalPool` whose calls
+//! yield to each other while waiting on the network. A new call goes to the thread with the fewest calls in hand (rotating when equal). A QuickJS runtime cannot cross threads,
+//! so one call stays on one thread from start to finish.
 //!
 //! Only one thing has to go back to the engine thread: nsh's `fetch` and `timer` work in an engine task only. So every call:
 //!
 //! ```text
+//! the engine thread (the async function exported to TSX)          some plugin thread (a LocalPool with several calls at once)
 //!   run(work) ── the job ───────────────────────▶ work(services) runs the plugin
 //!     ◀── Io::Fetch / Io::Sleep ───────────────── services.fetcher / timer (coming back over a channel)
 //!     nsh fetch / timer, the result handed back over a oneshot ───▶
+//!     ◀── the result ──────────────────────────── the call ends and the changed plugin storage is written
 //! ```
 //!
 //! The engine side's `run` does this call's network and timing while it waits ([`Engine`]: nsh's `fetch` and `timer` in the app
 //! and a fake in the tests); when the plugin side drops a request (a cancel, a timeout) the engine side drops it too.
+//!
+//! Shared across the threads: the plugin storage ([`PluginStorage`], writing what changed at the end of every call), the bytecode cache and the HTTP response cache
+//! (both in `script`, locking themselves). A panicking call is lost on its own and the thread carries on.
+//!
+//! Every call records its queue time (from handing over the job to starting), its time on the plugin thread (the script really computing, without waiting on the network)
+//! and its total time, all into the debug log with anything above [`SLOW`] logged as a warning.
 
 use std::{
     future::Future,
@@ -17,16 +31,19 @@ use std::{
     path::PathBuf,
     pin::pin,
     rc::Rc,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     task::Poll,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::{
     http::{Reply, Request},
     script::{
-        CALL_DEADLINE, FetchFuture, Fetcher, FileStorage, PluginStorage, Services, SleepFuture,
-        Timer, cancel::CancelToken,
+        CALL_DEADLINE, FetchFuture, Fetcher, PluginStorage, Services, SleepFuture, Timer,
+        cancel::CancelToken,
     },
 };
 use futures::{
@@ -45,8 +62,14 @@ pub struct Engine {
     pub timer: Rc<dyn Timer>,
 }
 
+/// At least this many plugin threads, so one slow plugin does not block every call.
+const MIN_THREADS: usize = 2;
+/// At most this many plugin threads, since more only take more memory (every call having a runtime of its own) and the sources' responses rarely arrive in greater numbers at once.
+const MAX_THREADS: usize = 4;
 /// The plugin threads' stack: QuickJS caps itself at 1 MB, with room left for the host functions and parsing.
 const STACK_SIZE: usize = 8 * 1024 * 1024;
+/// A queue or compute time beyond this is logged as a warning.
+const SLOW: Duration = Duration::from_millis(100);
 
 /// The I/O the plugin thread has done for it.
 enum Io {
@@ -54,56 +77,116 @@ enum Io {
     Sleep(Duration, oneshot::Sender<()>),
 }
 
-type Job = Box<dyn FnOnce(Rc<dyn PluginStorage>) -> LocalBoxFuture<'static, ()> + Send>;
+type Job = Box<dyn FnOnce(PluginStorage) -> LocalBoxFuture<'static, ()> + Send>;
 
-static JOBS: OnceLock<Mutex<mpsc::UnboundedSender<Job>>> = OnceLock::new();
+/// One plugin thread: the job entry point and the calls it holds.
+struct Worker {
+    jobs: mpsc::UnboundedSender<Job>,
+    load: Arc<AtomicUsize>,
+}
 
+/// The plugin thread pool.
+struct Pool {
+    workers: Vec<Worker>,
+    /// Which thread to start from when the call counts are equal (rotating).
+    next: AtomicUsize,
+}
+
+static POOL: OnceLock<Pool> = OnceLock::new();
+
+/// Starts the plugin thread pool (once only). `data_dir` is the app data directory holding the plugin storage.
 pub fn start(data_dir: Option<PathBuf>) {
-    JOBS.get_or_init(|| {
-        let (tx, mut rx) = mpsc::unbounded::<Job>();
-        std::thread::Builder::new()
-            .name("ntv-plugins".to_owned())
-            .stack_size(STACK_SIZE)
-            .spawn(move || {
-                let storage: Rc<dyn PluginStorage> = Rc::new(FileStorage::new(data_dir));
-                let mut pool = LocalPool::new();
-                let spawner = pool.spawner();
-                pool.run_until(async move {
-                    while let Some(job) = rx.next().await {
-                        let work = AssertUnwindSafe(job(storage.clone())).catch_unwind();
-                        let task = work.map(|outcome| {
-                            if outcome.is_err() {
-                                log::error!("ntv.plugin: 插件调用 panic，已丢弃这次调用");
-                            }
-                        });
-                        if spawner.spawn_local(task).is_err() {
-                            log::error!("ntv.plugin: 插件线程无法再接收调用");
+    POOL.get_or_init(|| Pool::new(thread_count(), PluginStorage::new(data_dir)));
+}
+
+/// The CPU core count minus one (leaving one for the engine thread), kept between [`MIN_THREADS`] and [`MAX_THREADS`].
+fn thread_count() -> usize {
+    std::thread::available_parallelism()
+        .map_or(MIN_THREADS, |n| n.get().saturating_sub(1))
+        .clamp(MIN_THREADS, MAX_THREADS)
+}
+
+impl Pool {
+    fn new(count: usize, storage: PluginStorage) -> Self {
+        let workers = (0..count).map(|i| spawn(i, storage.clone())).collect();
+        log::info!("ntv.plugin: 插件线程 {count} 个");
+        Self {
+            workers,
+            next: AtomicUsize::new(0),
+        }
+    }
+
+    /// Hands it to the thread with the fewest calls in hand.
+    fn submit(&self, job: Job) -> Result<(), String> {
+        let count = self.workers.len();
+        let first = self.next.fetch_add(1, Ordering::Relaxed);
+        let worker = (0..count)
+            .map(|i| &self.workers[(first + i) % count])
+            .min_by_key(|w| w.load.load(Ordering::Relaxed))
+            .ok_or("插件线程还没有启动")?;
+        worker.load.fetch_add(1, Ordering::Relaxed);
+        worker.jobs.unbounded_send(job).map_err(|_| {
+            worker.load.fetch_sub(1, Ordering::Relaxed);
+            "插件线程已停止".to_owned()
+        })
+    }
+}
+
+/// Starts plugin thread `index`.
+fn spawn(index: usize, storage: PluginStorage) -> Worker {
+    let (jobs, mut rx) = mpsc::unbounded::<Job>();
+    let load = Arc::new(AtomicUsize::new(0));
+    let counter = load.clone();
+    std::thread::Builder::new()
+        .name(format!("ntv-plugins-{index}"))
+        .stack_size(STACK_SIZE)
+        .spawn(move || {
+            let mut pool = LocalPool::new();
+            let spawner = pool.spawner();
+            pool.run_until(async move {
+                while let Some(job) = rx.next().await {
+                    let (storage, counter) = (storage.clone(), counter.clone());
+                    let task = async move {
+                        let outcome = AssertUnwindSafe(job(storage.clone())).catch_unwind().await;
+                        if outcome.is_err() {
+                            log::error!("ntv.plugin: 插件调用 panic，已丢弃这次调用");
                         }
+                        // The plugin storage this call changed is written (once per call)
+                        storage.flush();
+                        counter.fetch_sub(1, Ordering::Relaxed);
+                    };
+                    if spawner.spawn_local(task).is_err() {
+                        log::error!("ntv.plugin: 插件线程无法再接收调用");
                     }
-                });
-            })
-            .expect("启动插件线程失败");
-        Mutex::new(tx)
-    });
+                }
+            });
+        })
+        .expect("启动插件线程失败");
+    Worker { jobs, load }
 }
 
 fn submit(job: Job) -> Result<(), String> {
-    let jobs = JOBS.get().ok_or("插件线程还没有启动")?;
-    let sender = jobs.lock().map_err(|_| "插件线程不可用")?;
-    sender
-        .unbounded_send(job)
-        .map_err(|_| "插件线程已停止".to_owned())
+    POOL.get().ok_or("插件线程还没有启动")?.submit(job)
 }
 
 /// Runs one call `work` on a plugin thread (which gets this call's host services) while the engine side does its network and timing until the result comes back.
-pub async fn run<T, F>(engine: Engine, cancel: CancelToken, work: F) -> Result<T, String>
+/// `label` is the name written into the timing log (such as "maccms source.search"). A panicking call gives "插件运行时出错".
+/// It has to be called in an engine task (the exported async functions are).
+pub async fn run<T, F>(
+    label: String,
+    engine: Engine,
+    cancel: CancelToken,
+    work: F,
+) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce(Services) -> LocalBoxFuture<'static, T> + Send + 'static,
 {
     let (io_tx, mut io_rx) = mpsc::unbounded::<Io>();
     let (done_tx, done_rx) = oneshot::channel::<T>();
+    let queued = Instant::now();
     submit(Box::new(move |storage| {
+        let started = Instant::now();
         let proxy = Rc::new(Proxy(io_tx));
         let services = Services {
             fetcher: proxy.clone(),
@@ -113,7 +196,9 @@ where
             deadline: CALL_DEADLINE,
         };
         Box::pin(async move {
-            let _ = done_tx.send(work(services).await);
+            let (value, busy) = timed(work(services)).await;
+            report(&label, started - queued, busy, started.elapsed());
+            let _ = done_tx.send(value);
         })
     }))?;
 
@@ -137,9 +222,39 @@ where
     .await
 }
 
-pub fn post(job: impl FnOnce(Rc<dyn PluginStorage>) + Send + 'static) {
+/// Runs `work` while accumulating the time it holds the thread (the sum of every poll's duration, the script computing without waiting on the network).
+async fn timed<T>(mut work: LocalBoxFuture<'static, T>) -> (T, Duration) {
+    let mut busy = Duration::ZERO;
+    let value = std::future::poll_fn(|cx| {
+        let polled = Instant::now();
+        let poll = work.as_mut().poll(cx);
+        busy += polled.elapsed();
+        poll
+    })
+    .await;
+    (value, busy)
+}
+
+/// Writes one call's timings: queue, compute and total.
+fn report(label: &str, waited: Duration, busy: Duration, total: Duration) {
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let line = format!(
+        "ntv.plugin: {label} 排队 {:.1} ms，计算 {:.1} ms，共 {:.1} ms",
+        ms(waited),
+        ms(busy),
+        ms(total)
+    );
+    if waited >= SLOW || busy >= SLOW {
+        log::warn!("{line}");
+    } else {
+        log::debug!("{line}");
+    }
+}
+
+/// Hands a job to a plugin thread without waiting for it (deleting plugin storage, say); storage changed afterwards is still written.
+pub fn post(job: impl FnOnce(&PluginStorage) + Send + 'static) {
     let job: Job = Box::new(move |storage| {
-        job(storage);
+        job(&storage);
         Box::pin(async {})
     });
     if let Err(e) = submit(job) {
@@ -254,7 +369,7 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
         cancel: CancelToken,
     ) -> Result<(Result<serde_json::Value, ScriptError>, Option<String>), String> {
         start(None);
-        block_on(run(engine(net), cancel, |services| {
+        block_on(run("t twice".to_owned(), engine(net), cancel, |services| {
             Box::pin(async move {
                 let thread = std::thread::current().name().map(str::to_owned);
                 let hosts = ["a.com".to_owned()];
@@ -274,7 +389,7 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
         let net = Rc::new(FakeNet::default());
         let (result, thread) = twice(&net, CancelToken::default()).unwrap();
         assert_eq!(result, Ok(json!(42)));
-        assert_eq!(thread.as_deref(), Some("ntv-plugins"));
+        assert!(thread.unwrap().starts_with("ntv-plugins-"));
         // The request goes out on the thread calling run (the test thread here and the engine thread in the app)
         let caller = std::thread::current().name().map(str::to_owned);
         assert_eq!(*net.threads.borrow(), [caller]);
@@ -301,6 +416,7 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
         start(None);
         let net = Rc::new(FakeNet::default());
         let e = block_on(run(
+            "t panic".to_owned(),
             engine(&net),
             CancelToken::default(),
             |_| -> LocalBoxFuture<'static, ()> { Box::pin(async { panic!("坏了") }) },
@@ -309,5 +425,114 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
         assert!(e.contains("插件运行时出错"), "{e}");
         let (result, _) = twice(&net, CancelToken::default()).unwrap();
         assert_eq!(result, Ok(json!(42)));
+    }
+
+    #[test]
+    fn 同时的调用交给不同的线程() {
+        let pool = Pool::new(2, PluginStorage::memory());
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..2 {
+            let tx = tx.clone();
+            pool.submit(Box::new(move |_| {
+                let name = std::thread::current().name().map(str::to_owned);
+                Box::pin(async move {
+                    // Never ending, so the calls in hand stay at 1 and the next call should go to another thread
+                    let _ = tx.send(name);
+                    std::future::pending::<()>().await;
+                })
+            }))
+            .unwrap();
+        }
+        let timeout = Duration::from_secs(5);
+        let a = rx.recv_timeout(timeout).unwrap();
+        let b = rx.recv_timeout(timeout).unwrap();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn 调用结束时改过的存储写盘() {
+        let dir = std::env::temp_dir().join(format!("ntv-worker-flush-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pool = Pool::new(1, PluginStorage::new(Some(dir.clone())));
+        let (tx, rx) = std::sync::mpsc::channel();
+        pool.submit(Box::new(move |storage| {
+            storage.set("p", "k", "v");
+            Box::pin(async move {
+                let _ = tx.send(());
+            })
+        }))
+        .unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let file = dir.join("plugin-storage/p.json");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"k":"v"}"#);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A timing measurement (not run by default): 8 Apple CMS searches (87 KB of JSON) arriving at once, how long until all are parsed.
+    /// `cargo test --release pool_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore = "耗时测量，手动运行"]
+    fn pool_bench() {
+        use crate::{application::builtins, infrastructure::script::Services};
+
+        struct Fixture(Arc<String>);
+        impl Fetcher for Fixture {
+            fn send(&self, _: Request) -> FetchFuture {
+                let body = (*self.0).clone();
+                Box::pin(async move { Ok(Reply::text(body)) })
+            }
+        }
+        let body = Arc::new(
+            std::fs::read_to_string(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/maccms/lz-search.json"
+            ))
+            .unwrap(),
+        );
+        const CALLS: usize = 8;
+        for threads in [1, 2, 4] {
+            let pool = Pool::new(threads, PluginStorage::memory());
+            let mut best = Duration::MAX;
+            for _ in 0..20 {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let started = Instant::now();
+                for _ in 0..CALLS {
+                    let (tx, body) = (tx.clone(), body.clone());
+                    pool.submit(Box::new(move |_| {
+                        Box::pin(async move {
+                            let hosts = ["*".to_owned()];
+                            let config = [(
+                                "api".to_owned(),
+                                json!("https://a.com/api.php/provide/vod/"),
+                            )];
+                            let sandbox = Sandbox {
+                                plugin: "bench",
+                                hosts: &hosts,
+                                config: &config,
+                                services: Services::with_fetcher(Rc::new(Fixture(body))),
+                            };
+                            let args = [json!("片"), json!(1)];
+                            let result =
+                                call(builtins::script("maccms"), &sandbox, "source.search", &args)
+                                    .await;
+                            let _ = tx.send(result.is_ok());
+                        })
+                    }))
+                    .unwrap();
+                }
+                for _ in 0..CALLS {
+                    assert!(rx.recv().unwrap());
+                }
+                best = best.min(started.elapsed());
+            }
+            println!(
+                "{CALLS} 个搜索同时到达，{threads} 个插件线程：{:.1} ms",
+                best.as_secs_f64() * 1000.0
+            );
+        }
     }
 }

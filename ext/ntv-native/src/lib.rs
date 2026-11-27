@@ -46,7 +46,8 @@ fn native(registry: &mut Registry) {
 }
 
 /// Runs one call on a plugin thread, registering its cancellation token and turning a failure into a Chinese string (a cancelled call giving "已取消").
-async fn invoke<T, F, Fut>(plugin: PluginRef, call: F) -> Result<T, String>
+/// `what` is the call's name (such as `source.search`), written into the timing log with the plugin id.
+async fn invoke<T, F, Fut>(plugin: PluginRef, what: &str, call: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce(PluginRef, Services) -> Fut + Send + 'static,
@@ -54,11 +55,15 @@ where
 {
     let registration = cancel::register(plugin.cancel);
     let token = registration.token.clone();
+    let label = match PluginManifest::parse(&plugin.source) {
+        Ok(manifest) => format!("{} {what}", manifest.id),
+        Err(_) => what.to_owned(),
+    };
     let work = move |services| -> futures::future::LocalBoxFuture<'static, Result<T, String>> {
         Box::pin(async move { call(plugin, services).await.map_err(|e| e.to_string()) })
     };
     worker::start(data_dir());
-    worker::run(net::engine(), token, work).await?
+    worker::run(label, net::engine(), token, work).await?
 }
 
 /// The plugins themselves: the built-in ones, manifests, settings validation and cancelling calls. A failure rejects with a Chinese reason.
@@ -79,7 +84,7 @@ impl Plugins {
 
     /// Tests the plugin level settings by calling the plugin's top level `validate()` (a pass when it exports none), returning the settings the plugin tidied or null.
     pub async fn validate(plugin: PluginRef) -> Result<Option<BTreeMap<String, String>>, String> {
-        invoke(plugin, |p, s| async move {
+        invoke(plugin, "validate", |p, s| async move {
             runtime::validate(&p, runtime::Scope::Plugin, s).await
         })
         .await
@@ -98,7 +103,7 @@ impl Plugins {
     /// Deletes a plugin's storage (on uninstalling it).
     pub async fn clear_storage(id: String) {
         worker::start(data_dir());
-        worker::post(move |storage| storage.save(&id, &Default::default()));
+        worker::post(move |storage| storage.clear(&id));
     }
 }
 
@@ -110,12 +115,15 @@ pub struct Catalog;
 impl Catalog {
     /// The home page's sections (tidied up).
     pub async fn home(plugin: PluginRef) -> Result<Vec<Section>, String> {
-        invoke(plugin, |p, s| async move { catalog::home(&p, s).await }).await
+        invoke(plugin, "catalog.home", |p, s| async move {
+            catalog::home(&p, s).await
+        })
+        .await
     }
 
     /// Page `page` of a ranking (starting at 1).
     pub async fn list(plugin: PluginRef, list_id: String, page: u32) -> Result<MediaPage, String> {
-        invoke(plugin, move |p, s| async move {
+        invoke(plugin, "catalog.list", move |p, s| async move {
             catalog::list(&p, s, &list_id, page).await
         })
         .await
@@ -123,7 +131,7 @@ impl Catalog {
 
     /// An entry's detail; null when the plugin does not have it.
     pub async fn detail(plugin: PluginRef, id: String) -> Result<Option<MediaDetail>, String> {
-        invoke(plugin, move |p, s| async move {
+        invoke(plugin, "catalog.detail", move |p, s| async move {
             catalog::detail(&p, s, &id).await
         })
         .await
@@ -135,7 +143,7 @@ impl Catalog {
         keyword: String,
         page: u32,
     ) -> Result<MediaPage, String> {
-        invoke(plugin, move |p, s| async move {
+        invoke(plugin, "catalog.search", move |p, s| async move {
             catalog::search(&p, s, &keyword, page).await
         })
         .await
@@ -143,7 +151,7 @@ impl Catalog {
 
     /// The media related to an entry (the related items and the recommendations), an empty array when the plugin offers none.
     pub async fn related(plugin: PluginRef, id: String) -> Result<Vec<Media>, String> {
-        invoke(plugin, move |p, s| async move {
+        invoke(plugin, "catalog.related", move |p, s| async move {
             catalog::related(&p, s, &id).await
         })
         .await
@@ -158,7 +166,10 @@ pub struct Sources;
 impl Sources {
     /// Tests a playback source instance by calling `source.validate()` (a pass when it exports none), returning the instance settings the plugin tidied or null.
     pub async fn validate(plugin: PluginRef) -> Result<Option<BTreeMap<String, String>>, String> {
-        invoke(plugin, |p, s| async move { source::validate(&p, s).await }).await
+        invoke(plugin, "source.validate", |p, s| async move {
+            source::validate(&p, s).await
+        })
+        .await
     }
 
     /// Page `page` of a keyword search (starting at 1).
@@ -167,7 +178,7 @@ impl Sources {
         keyword: String,
         page: u32,
     ) -> Result<SourcePage, String> {
-        invoke(plugin, move |p, s| async move {
+        invoke(plugin, "source.search", move |p, s| async move {
             source::search(&p, s, &keyword, page).await
         })
         .await
@@ -175,7 +186,7 @@ impl Sources {
 
     /// A film's detail; null when the source does not have it.
     pub async fn detail(plugin: PluginRef, id: String) -> Result<Option<SourceDetail>, String> {
-        invoke(plugin, move |p, s| async move {
+        invoke(plugin, "source.detail", move |p, s| async move {
             source::detail(&p, s, &id).await
         })
         .await
@@ -189,7 +200,7 @@ pub struct Resolvers;
 impl Resolvers {
     /// Resolves `url`; null when the plugin cannot.
     pub async fn resolve(plugin: PluginRef, url: String) -> Result<Option<Resolved>, String> {
-        invoke(plugin, move |p, s| async move {
+        invoke(plugin, "resolver.resolve", move |p, s| async move {
             resolver::resolve(&p, s, &url).await
         })
         .await
@@ -204,6 +215,9 @@ pub struct Themes;
 impl Themes {
     /// The theme the plugin gives (tidied up).
     pub async fn theme(plugin: PluginRef) -> Result<ThemeSpec, String> {
-        invoke(plugin, |p, s| async move { theme::theme(&p, s).await }).await
+        invoke(plugin, "theme.get", |p, s| async move {
+            theme::theme(&p, s).await
+        })
+        .await
     }
 }

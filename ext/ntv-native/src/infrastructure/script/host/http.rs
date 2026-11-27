@@ -12,7 +12,7 @@
 //! Only the hosts a plugin declares can be reached (subdomains included, `*` for any host) and only http / https is allowed. Redirects are followed here hop by hop
 //! with the host checked again on every hop (otherwise one open redirect on a declared host could take the request to any host);
 
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use base64::Engine;
 use rquickjs::{
@@ -22,7 +22,11 @@ use rquickjs::{
 use serde_json::{Map, Value, json};
 use url::Url;
 
-use super::{host, http_cache, js_error};
+use super::{
+    host,
+    http_cache::{self, Hit, Turn},
+    js_error, stop_error,
+};
 use crate::infrastructure::{
     charset,
     http::{Reply, Request},
@@ -61,17 +65,23 @@ async fn get<'js>(
     };
     let headers = string_pairs(&object(headers.0));
     let ttl = http_cache::ttl_of(object(options.0).get("cache").and_then(Value::as_f64));
-    let reply = cached(&ctx, Request::get(url.0, headers), true, ttl)
-        .await?
-        .0;
-    if !(200..300).contains(&reply.status) {
-        return Err(js_error(&ctx, format!("服务器返回 HTTP {}", reply.status)));
+    let hit = cached(&ctx, Request::get(url.0, headers), true, ttl).await?;
+    let status = hit.0.status;
+    if !(200..300).contains(&status) {
+        return Err(js_error(&ctx, format!("服务器返回 HTTP {status}")));
     }
-    Ok(text_of(&reply))
+    Ok(text_of(hit))
 }
 
-fn text_of(reply: &Reply) -> String {
-    charset::decode(&reply.body, reply.header("content-type"))
+/// Decodes the response body into text by encoding; when nobody else shares the response (it is not cached) the body is taken over instead of copied.
+fn text_of(hit: Hit) -> String {
+    match Arc::try_unwrap(hit) {
+        Ok((reply, _)) => {
+            let content_type = reply.header("content-type").map(str::to_owned);
+            charset::decode_owned(reply.body, content_type.as_deref())
+        }
+        Err(shared) => charset::decode(&shared.0.body, shared.0.header("content-type")),
+    }
 }
 
 /// `http.request(options)`.
@@ -101,15 +111,11 @@ async fn request<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<
     let follow = text("redirect").as_deref() != Some("manual");
     let base64 = text("responseType").as_deref() == Some("base64");
     let ttl = http_cache::ttl_of(options.get("cache").and_then(Value::as_f64));
-    let (reply, url) = cached(&ctx, request, follow, ttl).await?;
-    let body = if base64 {
-        base64::engine::general_purpose::STANDARD.encode(&reply.body)
-    } else {
-        text_of(&reply)
-    };
+    let hit = cached(&ctx, request, follow, ttl).await?;
+    let (status, url) = (hit.0.status, hit.1.clone());
     let mut headers = Map::new();
     let mut cookies = Vec::new();
-    for (name, value) in &reply.headers {
+    for (name, value) in &hit.0.headers {
         if name == "set-cookie" {
             cookies.push(Value::String(value.clone()));
             continue;
@@ -121,8 +127,13 @@ async fn request<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<
         };
         headers.insert(name.clone(), Value::String(merged));
     }
+    let body = if base64 {
+        base64::engine::general_purpose::STANDARD.encode(&hit.0.body)
+    } else {
+        text_of(hit)
+    };
     let result = json!({
-        "status": reply.status,
+        "status": status,
         "url": url,
         "headers": headers,
         "setCookie": cookies,
@@ -131,22 +142,42 @@ async fn request<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<
     to_js(&ctx, &result)
 }
 
+/// Sends a request, checking the cache first when `ttl` is set and storing the result on success (the key holds the plugin id, so plugins cannot see each other's);
+/// an identical request already in flight is waited for instead of sent again ([`http_cache::join`]).
 async fn cached(
     ctx: &Ctx<'_>,
     request: Request,
     follow: bool,
     ttl: Option<Duration>,
-) -> rquickjs::Result<(Reply, String)> {
+) -> rquickjs::Result<Hit> {
     let Some(ttl) = ttl else {
-        return exchange(ctx, request, follow).await;
+        return exchange(ctx, request, follow).await.map(Arc::new);
     };
-    let key = http_cache::Key::new(&host(ctx)?.plugin, &request, follow);
-    if let Some(hit) = http_cache::get(&key) {
-        return Ok(hit);
+    let host = host(ctx)?;
+    let key = http_cache::Key::new(&host.plugin, &request, follow);
+    loop {
+        if let Some(hit) = http_cache::get(&key) {
+            return Ok(hit);
+        }
+        match http_cache::join(&key) {
+            Turn::Leader(leader) => {
+                // The previous leader finished right in between: the cache already has it
+                if let Some(hit) = http_cache::get(&key) {
+                    return Ok(hit);
+                }
+                // On failure or interruption the leader is dropped and the waiters each start over
+                let hit = Arc::new(exchange(ctx, request, follow).await?);
+                leader.finish(&hit, ttl);
+                return Ok(hit);
+            }
+            Turn::Follower(waiting) => match host.guarded(waiting).await {
+                Ok(Ok(hit)) => return Ok(hit),
+                // The leader gave up: start over
+                Ok(Err(_)) => continue,
+                Err(stop) => return Err(stop_error(ctx, stop)),
+            },
+        }
     }
-    let (reply, url) = exchange(ctx, request, follow).await?;
-    http_cache::put(key, &reply, &url, ttl);
-    Ok((reply, url))
 }
 
 /// Sends a request: checks the host and follows redirects hop by hop as needed, returning the last hop's response and its URL.
