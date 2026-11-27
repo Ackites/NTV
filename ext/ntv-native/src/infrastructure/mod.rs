@@ -3,6 +3,7 @@
 pub mod charset;
 #[cfg(any(test, feature = "cli"))]
 pub mod cli_net;
+pub mod host_limit;
 pub mod http;
 pub mod net;
 pub mod script;
