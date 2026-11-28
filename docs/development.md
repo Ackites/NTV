@@ -11,6 +11,7 @@
 | LLVM | 提供 `libclang.dll`（QuickJS 的 bindgen 需要：nsh 的界面运行时与插件运行时共用这份 QuickJS，Android 目标没有预生成的绑定）；`LIBCLANG_PATH=C:/Program Files/LLVM/bin` |
 | Node | 运行 `tools/*.mjs` |
 | nsh-maven | 仅更换 Android 依赖时需要：`cargo install nsh-maven` |
+| MSYS2 | 仅重编 FFmpeg 音频解码扩展时需要：`scoop install msys2`，再在 MSYS2 里 `pacman -S make diffutils`；另要 SDK 自带的 CMake（`cmake;3.22.1`，带 ninja） |
 
 ## 常用命令
 
@@ -38,8 +39,9 @@ CLI、宿主与 crate 必须是同一版本：
 
 - **nsh 打包不编译 Java**。改了 `ext/ntv-player/android/java/` 或 `android/AndroidManifest.xml` 后运行 `ext/ntv-player/android/build-glue.ps1`，并提交生成的 `android/glue/ntv-player-glue.aar`；否则装上去的还是旧代码。发布脚本会自动先跑它。
 - 胶水打成 AAR 而不是 jar：nsh 会把 AAR 清单里的 `<service>`、`<provider>`、权限合并进应用清单（下载的前台服务、启动初始化）；清单里可用 `${applicationId}`。nsh.json 本身只能配权限。
-- Media3 等 AAR/JAR 在 `ext/ntv-player/android/maven/`，由 nsh-maven 维护并列在 `Cargo.toml` 的 `[package.metadata.nsh.android] libraries`；第一项是本 crate 自己的胶水 jar（`nsh-maven add` 会删掉库清单上方的说明注释，记得补回）。直接添加的是 `media3-exoplayer`、`media3-exoplayer-hls` 与 `media3-datasource-okhttp`（HTTP 用 OkHttp，见 architecture.md），其余是它们的依赖。
-- `build-glue.ps1` 要用 PowerShell 7（`pwsh`）跑：Windows 自带的 5.1 传不对 `jar --date` 的参数。
+- Media3 等 AAR/JAR 在 `ext/ntv-player/android/maven/`，由 nsh-maven 维护并列在 `Cargo.toml` 的 `[package.metadata.nsh.android] libraries`；前两项是本 crate 自己编的胶水与 FFmpeg 扩展（`nsh-maven add` 会删掉库清单上方的说明注释，记得补回，也要确认这两项还在）。直接添加的是 `media3-exoplayer`、`media3-exoplayer-hls` 与 `media3-datasource-okhttp`（HTTP 用 OkHttp，见 architecture.md），其余是它们的依赖。
+- `build-glue.ps1` 要用 PowerShell 7（`pwsh`）跑：Windows 自带的 5.1 传不对 `jar --date` 的参数。编译与打 AAR 的共用函数在 `android/aar.ps1`。
+- **FFmpeg 音频解码扩展**（`android/ffmpeg/media3-decoder-ffmpeg-<Media3 版本>.aar`）：Media3 的 `decoder_ffmpeg` 模块 + FFmpeg，由 `pwsh ext/ntv-player/android/ffmpeg/build.ps1` 生成并提交（约 3 分钟；源码缓存在 `.nsh/ffmpeg`）。Google 不发布这个模块，Jellyfin 的预编译包是 GPL-3.0 且版本落后，所以自己编：版本与应用的 Media3 锁定（脚本开头的 `$Media3Version`，对不上 `android/maven` 时报错），FFmpeg 锁在 `n6.0.1`（Media3 推荐 6.0），只开音频解码器（清单在脚本里，都是 LGPL-2.1，不开 `--enable-gpl`）。FFmpeg 的 configure / make 在 MSYS2 里跑（`build-ffmpeg.sh`：Windows 版 NDK 没有 `<目标><API>-clang` 这样的可执行文件，换成调 `clang.exe --target=…` 的小脚本），JNI 封装用 SDK 的 CMake + NDK 编（Media3 原样的 `CMakeLists.txt`，16 KB 页对齐），Java 类用 javac 编（编译期要 `checker-qual` 的空值注解，按版本与 SHA-256 下载，不打进 AAR）。AAR 含 `arm64-v8a`、`armeabi-v7a`、`x86_64` 三种 ABI（nsh 要求库覆盖包里的每种 ABI），每种约 1.4 MB。**升级 Media3 时一并改 `$Media3Version`、`Cargo.toml` 里的文件名，重编并真机验证**（testing.md「音频解码」）。`libffmpegJNI.so` 静态链接了 FFmpeg（LGPL-2.1）：对外分发时要附上 FFmpeg 的许可声明，并提供 FFmpeg 源码与重新链接所需的材料（Media3 的 JNI 源码与本仓库的编译脚本）。
 - Media3 1.11.1 要求 compileSdk ≥ 36，所以 `nsh.json` 的 `android.targetSdk` 为 36。
 - 资源站接口与 CDN 多为 http，`android.usesCleartextTraffic` 已开启。
 

@@ -83,7 +83,12 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         setBackgroundColor(Color.BLACK);
         surface = new SurfaceView(context);
         addView(surface, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
-        DefaultRenderersFactory renderers = new DefaultRenderersFactory(context).setEnableDecoderFallback(true);
+        // When the preferred decoder fails to initialize (the device's hardware decoder slots are taken, or some profile is not really supported) the next decoder that can handle it is used.
+        // The extension renderers (the FFmpeg audio decoding of android/ffmpeg: AC-3, E-AC-3, DTS, TrueHD and so on) come after the system decoders:
+        // whatever the system can decode stays with the system (less power, possibly hardware accelerated) and the rest goes to FFmpeg, so there is no more picture without sound.
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(context)
+                .setEnableDecoderFallback(true)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
         player = new ExoPlayer.Builder(context, renderers)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)

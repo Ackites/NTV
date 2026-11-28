@@ -217,7 +217,9 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 画面输出到 `SurfaceView`（Media3 推荐）：HDR10 / HLG / 杜比视界要经 SurfaceView 才按 HDR 显示（`TextureView` 只有 Android 13 起的有限支持），也更省电，并按片源帧率切换屏幕刷新率（Media3 默认只在能无缝切换时切）。代价：画面不在应用的绘制树里，压在视频上的玻璃控件取不到背后的画面，只剩半透明底；SurfaceView 也不受父布局裁切，所以“填充”不能靠把画面层放大后裁掉，改由解码器在画面层范围内裁切。解码器打开回退（`setEnableDecoderFallback`）：首选的硬件解码器初始化失败时换下一个能解的。
 
-Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
+音频解码：系统解码器优先，系统解不了的交给 FFmpeg 扩展（`android/ffmpeg`，`EXTENSION_RENDERER_MODE_ON`：`FfmpegAudioRenderer` 排在 `MediaCodecAudioRenderer` 之后，由 `DefaultRenderersFactory` 按类名反射加载）。扩展编进了 AC-3、E-AC-3（含全景声的床层）、DTS（含 DTS-HD 的核心层）、TrueHD / MLP、ALAC，以及兜底的 FLAC、MP3、AAC、PCM；手机普遍没有前几种的系统解码器，原盘 / Remux 的音轨以前只有画面没有声音（不支持的音轨不列在音轨里）。视频只用系统解码器（硬解覆盖 H.264 / HEVC / VP9 / AV1，手机软解 4K 不现实），没有编 Media3 的实验性 FFmpeg 视频渲染器。音轨名后面带编码与声道（`TrackMenu`：“英语 · TrueHD 7.1”），原盘常有同一语言的几条音轨。
+
+Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换，音轨名带编码与声道）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
 
 HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代理共用一个客户端和连接池）：重定向跳到别的源（协议、主机或端口与最初的地址不同）时，网络拦截器去掉 `Authorization`、`Cookie`、`Proxy-Authorization`，网盘的凭据不会随重定向带到 CDN 或别的站；同源的照常带，http 与 https 之间的重定向照常跟随。不用 Media3 自带的 `DefaultHttpDataSource`：它每一跳都原样带上全部请求头，又没有按跳改请求头的地方。没给 User-Agent 时用系统的（`http.agent`，与原来的 HttpURLConnection 一样）；TLS 先用现代套件，握不上时退到兼容套件（老资源站）。
 

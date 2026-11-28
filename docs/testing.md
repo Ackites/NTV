@@ -110,6 +110,29 @@ node tools/fake-cms.mjs https://v.fengbao14.com/video/shiwankuanghuarumenglai/83
 
 调出控制层时点画面左侧（如 `120,450`）：画面中间一排是后退 10 秒、播放/暂停、前进 10 秒，点中会跳转或暂停。
 
+## 音频解码（FFmpeg 扩展）
+
+MuMu 的系统音频解码器只有 AAC 与 FLAC（`A shell "cat /vendor/etc/media_codecs*.xml /apex/com.android.media.swcodec/etc/media_codecs*.xml"` 可查），正好用来验证 AC-3 / E-AC-3 / DTS / TrueHD 都由 FFmpeg 解。生成一部 5 条音轨的测试片（语言各不相同，菜单里好认），用假资源站交给应用：
+
+```powershell
+$pan = 'pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0'
+ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25:duration=180 -f lavfi -i sine=frequency=440:duration=180 `
+  -filter_complex "[1:a]asplit=5[a0][a1][a2][a3][a4];[a1]$pan[s1];[a2]$pan[s2];[a3]$pan[s3];[a4]$pan,aresample=48000[s4]" `
+  -map 0:v -map '[a0]' -map '[s1]' -map '[s2]' -map '[s3]' -map '[s4]' -c:v libx264 -preset veryfast -b:v 500k `
+  -c:a:0 aac -ac:a:0 2 -c:a:1 ac3 -c:a:2 eac3 -c:a:3 dca -c:a:4 truehd -strict -2 `
+  -metadata:s:a:0 language=chi -metadata:s:a:1 language=eng -metadata:s:a:2 language=jpn -metadata:s:a:3 language=fre -metadata:s:a:4 language=ger .nsh/hls/codecs.mkv
+node tools/fake-cms.mjs http://127.0.0.1:8090/hls/codecs.mkv
+. tools/adb.ps1; A reverse tcp:8090 tcp:8090
+```
+
+添加播放源 `http://127.0.0.1:8090/api.php/provide/vod/`，在任一部影视的“选择播放源”里切到“全部结果”选「重试测试片」并播放：
+
+- 日志应有 `DefaultRenderersFactory: Loaded FfmpegAudioRenderer.`；
+- 播放设置的“音轨”列出 5 条：中文 · AAC 立体声、英语 · AC-3 5.1、日语 · E-AC-3 5.1、法语 · DTS 5.1、德语 · TrueHD 5.1（没有扩展时只有第一条）；
+- 逐个切换：画面接着走、不报错，`A shell dumpsys media.audio_flinger` 的输出线程 `Standby: no`（有 PCM 在写），日志里不再新建 `c2.android.*` 音频解码器。
+
+测完把那部影视的播放源换回去，删除这个播放源，`A reverse --remove tcp:8090`。连着切轨道时关面板点背景，别连按返回键：面板没开时会退出播放页甚至应用。
+
 ## 请求头（Referer）
 
 ```powershell
@@ -125,6 +148,6 @@ node tools/referer-proxy.mjs            # 只放行 Referer 为 https://ntv.test
 2. 详情 → 播放：自动播放、后退/前进 10 秒、拖动进度、全屏锁横屏、返回先退全屏、下一集、自动连播。
 3. 退出再进详情显示「继续播放」，杀进程重启后历史、收藏、插件、播放源都在。
 4. 打开一部影视：自动匹配到播放源后显示「播放」与选集；点「播放源」进入选择播放源，结果按播放源分组。
-5. 断流重试、去广告（上面两节）。
+5. 断流重试、去广告、音频解码（上面三节）。画面：适应 / 填充 / 16:9 / 4:3 在非全屏与全屏下各看一次（填充不应溢出到视频下方的内容），退到后台再回来画面接着出；HDR 片源只能在有 HDR 屏的真机上看。
 6. 播放一会儿后返回：详情按钮为「继续播放」，首页第一排为「继续观看」；详情页点「收藏」后出现在我的 → 收藏；历史、收藏页「编辑」后可删除。
 7. 插件：按地址订阅一个插件与一个插件仓库（见 [plugins/debugging.md](plugins/debugging.md#在真机上试)），检查更新；选用液态玻璃主题，看底部导航与返回钮的玻璃效果，再恢复默认。
