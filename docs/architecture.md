@@ -10,7 +10,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 │ ui/         设计系统（只认 token；深浅、圆角、玻璃材质可由主题换）       │
 │ store/      持久化状态：插件订阅、配置项、播放源实例、首页来源、主题、   │
 │             绑定、历史、收藏、插件仓库                                   │
-│ lib/        无状态逻辑：插件下载与更新判定、播放源匹配、能否播放与解析、 │
+│ lib/        不持久化的逻辑：插件下载与更新判定、播放源匹配、能否播放与解析、│
 │             套用主题、片名解析与匹配打分、分页、图片加载、错误文案       │
 └───────┬───────────────────────────────────────────────┬─────────────────┘
         │ Plugins / Catalog / Sources / Resolvers / Themes│ nativeComponent("ntv.player")、Downloads、Cast
@@ -45,7 +45,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | 层 | 内容 |
 |---|---|
 | `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
-| `application/` | `runtime.rs` 插件运行时：读 `PluginRef` 里源码的清单，检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
+| `application/` | `runtime.rs` 插件运行时：读 `PluginRef` 里源码的清单，检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`），以及各用例共用的返回值读取（`decode`、`array`、`page_parts`：形状不对时报“插件返回的数据无效”）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
 | `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`html`、`crypto`、`storage`、`cache`、`console`、`config`） |
 | `infrastructure/worker.rs`、`net.rs`、`host_limit.rs` | 插件线程池：调用在 2～4 个专用线程上并行执行，网络与计时经通道回到引擎线程（`net.rs`：nsh 的 `fetch`、`timer`；`host_limit.rs`：同一站点同时最多 6 个请求，多出的排队，排队的不等了就让给下一个） |
 | `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
@@ -64,7 +64,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 - **时限与取消**：一次调用最多 30 秒（网络等待算在内，按真实时间：不用 nsh 的计时器，无头测试的手动时钟也跳不过去）。TSX 给调用带上取消凭据（`PluginRef.cancel`，`lib/cancel.ts`：resource 的 `signal`、分页与播放源搜索的“只有最新一次算数”），中止时 `Plugins.cancel`：等待中的网络与 `util.sleep` 立即放弃，正在执行的脚本在下一次中断检查时停下，调用以“已取消”结束——即使脚本接住了异常照常返回也一样。
 - **JSON 桥**：参数、宿主函数的复杂参数与返回值都在 JS 与 Rust 之间按 JSON 转换（`ctx.json_parse` / `json_stringify`，QuickJS 原生实现）。
 - **宿主能力**（[plugins/host-api.md](plugins/host-api.md)）：
-  - `http.get` / `http.request`：只能访问 `@hosts` 内的域名（WHATWG URL 解析后比对，检查与请求用同一个结果），重定向由运行时逐跳跟随、每跳重新检查，最多 5 次，Fetch 规范的 303 / POST 降级；`request` 支持任意方法、请求体、响应头与 `Set-Cookie`、手动重定向、Base64 正文；
+  - `http.get` / `http.request`：只能访问 `@hosts` 内的域名（WHATWG URL 解析后比对，检查与请求用同一个结果），重定向由运行时逐跳跟随、每跳重新检查，最多 5 次，Fetch 规范的 303 / POST 降级，跳到别的源（协议、主机或端口不同）时去掉 `Authorization`、`Cookie`、`Proxy-Authorization`；`request` 支持任意方法、请求体、响应头与 `Set-Cookie`、手动重定向、Base64 正文；
   - 写了 `cache: 秒数` 的请求在有效期内直接用缓存的响应（`host/http_cache.rs`：所有插件线程共用的内存缓存，按插件隔开，只缓存 2xx，合计 16 MB，最久没用的先丢；同一时刻同样的可缓存请求只发一次，其余等它的结果）；
   - 文本正文按编码解码（`charset.rs`：BOM → `Content-Type` 的 charset → XML 声明 → 合法 UTF-8 → GB18030），GBK 的老站点也能直接拿到文字；
   - `util`：Base64、md5/sha1/sha256 与 HMAC、不丢大整数精度的 JSON 解析（`parseJson`：没有 16 位以上的数字时直接走原生 `JSON.parse`）、XML → 元素树（roxmltree，直接建成 JS 对象，不经 JSON 文本中转）、拼接地址、`sleep`；
@@ -181,6 +181,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 - 选集交给播放器前经 `playUrlOf`：可直接播放的原样用（带选集的 `headers`）；否则交给第一个匹配的 `resolver`，请求头合并（解析结果优先）；解析失败与播放出错一样显示在错误层，可重试（重新解析）。
 - 播放页的组件在 `components/player/`：
+  - `session.ts` “正在播放”的状态与规则（不画界面，与详情页的 `components/playback/controller.ts` 同一种分工）：当前线路与选集、解析出的地址与请求头、进度与时长、缓冲与加载圈、错误与重试、续播与跳过片头片尾、记历史、播完换下一集、换线路停在同一集；原生播放器的事件（`onLoad`、`onProgress`、`onBuffer`、`onError`、`onEnd`、`onTracks`、`onCues`）与投屏时电视的进度（`castProgress`、结束投屏后的 `resumeAt`）都交给它。`Player.tsx` 只管版式、控制层的显示与各部分的接线。
   - `PlayerControls.tsx` 控制层：上下渐变遮罩；返回、片名与“播放源名 · 集名”（资源站的线路名多是 lzm3u8 这类代号，只在几条能播的线路时才加上）、下一集、选集（全屏时）、播放设置；左侧居中锁屏（全屏时）；后退 10 秒、播放/暂停（缓冲时为加载圈）、前进 10 秒；进度条与剩余时间，最右是全屏 / 退出全屏。3 秒无操作自动隐藏；拖动、暂停、出错、面板打开时保持显示。锁屏后只剩解锁钮。
   - `PlayerGestures.tsx` 手势层（`PanResponder`，铺在视频上、控制层之下，控制层是 `box-none`，空白处的触摸落到它）：轻点显示/隐藏控制层；双击播放/暂停；长按 0.5 秒临时加速（不到 2 倍时 2 倍，否则 3 倍），松手恢复；移动超过 12 点后按方向锁定：横滑拖进度（整屏宽 = 本集时长与 3 分钟中较短的），左半屏竖滑亮度、右半屏竖滑音量（整屏高 = 0～1）。锁屏时只认轻点。
   - `gesture-state.ts` 把相对变化换成目标值（起点在手势开始时取一次）并驱动 `GestureHud.tsx`（进度“目标 / 时长”与增量、亮度 / 音量条、加速倍数）；手势中控制层收起，只留提示，松手后提示再留 0.6 秒。
