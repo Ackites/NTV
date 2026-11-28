@@ -131,6 +131,49 @@ test("粘贴脚本：直接粘贴插件脚本添加（本地，不检查更新�
   await app.waitFor("插件 id「douban」与内置插件重名");
 });
 
+/** A playback source plugin needing nothing filled in (no @field) beyond the plugin level token. */
+const SOLO_PLUGIN = [
+  "// ==NTVPlugin==",
+  "// @id solo",
+  "// @name 单源网盘",
+  "// @version 1",
+  "// @api 2",
+  "// @provides source",
+  "// @hosts api.solo.example",
+  "// @setting TOKEN secret 访问令牌",
+  "// ==/NTVPlugin==",
+  "export const source = { search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
+].join("\n");
+
+test("播放源插件：添加时什么都不用填的，装上就建好它的播放源（令牌没填时不可用）；删了才显示“添加播放源”", async () => {
+  const app = await open(APP, { network: DOUBAN_NETWORK });
+  app.onDialog((d) => (d.title === "添加「单源网盘」？" ? "添加" : d.title === "删除“单源网盘”？" ? "删除" : null));
+  await app.press("role:tab[我的]");
+  await app.press("插件");
+  await app.press("role:button[添加插件]");
+  await app.type("label:插件地址或脚本", SOLO_PLUGIN);
+  await app.press("role:button[添加脚本]");
+  await app.waitFor("版本 1 · 本地");
+  const instances = () => JSON.parse(app.storage()["ntv.instances.v1"] ?? "[]");
+  expect(instances()).toMatchObject([{ plugin: "solo", name: "单源网盘", config: {}, enabled: true }]);
+  expect(app.count("role:button[添加播放源]")).toBe(0);
+  // The source becomes usable once the token is filled in and saved
+  await app.type("label:访问令牌", "t");
+  await app.press("role:button[保存]");
+  await app.waitFor("已保存");
+  await app.back();
+  await app.back();
+  await app.press("播放源");
+  await app.press("单源网盘");
+  await app.press("role:button[删除播放源]");
+  await app.waitFor("还没有播放源");
+  await app.back();
+  await app.press("插件");
+  await app.press("单源网盘");
+  await app.waitFor("role:button[添加播放源]");
+  expect(instances()).toEqual([]);
+});
+
 test("粘贴脚本：与按地址订阅的插件 id 相同时不顶替它", async () => {
   const app = await open(APP, { storage: subscribed(demoPlugin(1)), network: DOUBAN_NETWORK });
   await app.press("role:tab[我的]");

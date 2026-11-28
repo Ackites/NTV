@@ -101,7 +101,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `plugins.ts` | — | 注册表：内置插件（`Plugins.builtins()`）+ 订阅的插件；`pluginById`、`pluginsProviding(扩展点)` |
 | `subscriptions.ts` | `ntv.plugins.v1` | 第三方插件（按插件 id 认）：地址（粘贴脚本添加的为 null）、源码、检查时间、待确认的版本；按地址订阅的每天自动检查更新，粘贴的不检查 |
 | `settings.ts` | `ntv.plugin-settings.v1` | 插件级配置项；`refOf(插件, 实例配置项)` 拼出调用用的 `PluginRef` |
-| `instances.ts` | `ntv.instances.v1` | 播放源实例（id、插件、名称、实例配置项、是否启用），按列表顺序（用户可调整）；`activeInstances()` 只含启用且可用的 |
+| `instances.ts` | `ntv.instances.v1` | 播放源实例（id、插件、名称、实例配置项、是否启用），按列表顺序（用户可调整）；`activeInstances()` 只含启用且可用的；没有 `@field` 的播放源插件只有一个实例，装上时自动建好（`addDefaultInstance`，删了之后插件页才显示“添加播放源”） |
 | `resolvers.ts` | `ntv.resolvers.v1` | 地址解析插件的优先级与停用的插件（只记调整过的，新装的按安装顺序在后、默认启用）；`activeResolvers()` 为启用且配置项填全的，按优先级 |
 | `catalog.ts` | `ntv.catalog.v1` | 首页来源；取首页区块、榜单、详情、搜索、相关推荐 |
 | `theme.ts` | `ntv.theme.v1` | 当前主题插件 |

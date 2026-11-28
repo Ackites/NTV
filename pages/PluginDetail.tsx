@@ -9,7 +9,7 @@ import { installScript } from "../lib/plugin-install";
 import { addedHosts, CAPABILITY_LABELS, describeAccess, describeHosts, checkScript, type Downloaded, isScript } from "../lib/plugin-source";
 import { nav } from "../nav";
 import { isPrimary } from "../store/catalog";
-import { activeInstances, allInstances } from "../store/instances";
+import { activeInstances, allInstances, instanceCountOf, singleInstance } from "../store/instances";
 import { ORIGIN_LABELS, type Plugin, pluginById, provides } from "../store/plugins";
 import { isResolverEnabled } from "../store/resolvers";
 import { isConfigured, refOf, setSetting, settingsOf } from "../store/settings";
@@ -55,7 +55,7 @@ function PluginBody(props: { plugin: Plugin }) {
         <SettingsSection plugin={plugin()} />
       </If>
       <FeatureSection plugin={plugin()} />
-      <If when={provides(plugin(), "source")}>
+      <If when={provides(plugin(), "source") && (!singleInstance(plugin()) || instanceCountOf(manifest().id) === 0)}>
         <Button
           label="添加播放源"
           icon="plus"

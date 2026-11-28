@@ -56,6 +56,16 @@ export const activeInstances = (): ActiveInstance[] =>
 export const hasInstance = (plugin: string, config: Record<string, string>) =>
   state.get().some((i) => i.plugin === plugin && sameConfig(i.config, config));
 
+export const singleInstance = (plugin: Plugin) => provides(plugin, "source") && plugin.manifest.fields.length === 0;
+
+/** How many instances plugin `plugin` has. */
+export const instanceCountOf = (plugin: string) => state.get().filter((i) => i.plugin === plugin).length;
+
+/** A freshly installed plugin: a single instance one gets its source created (named after the plugin, last in the list and enabled), which is unusable until the plugin's settings are complete. */
+export function addDefaultInstance(plugin: Plugin) {
+  if (singleInstance(plugin) && instanceCountOf(plugin.manifest.id) === 0) addInstance(plugin.manifest.id, plugin.manifest.name, {});
+}
+
 /** Adds an instance (last in the list and enabled). */
 export function addInstance(plugin: string, name: string, config: Record<string, string>): Instance {
   const instance: Instance = { id: newId(), plugin, name, config, enabled: true };

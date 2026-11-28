@@ -1,5 +1,7 @@
 // Installing a downloaded (or pasted) plugin: check the id for conflicts → list the version, the capabilities and the reachable hosts for the user to confirm → subscribe.
+// Shared by the "添加插件" page and the plugin repository page, so the rules live in one place. A playback source plugin needing nothing filled in gets its source created along with the install.
 // A pasted script with the id of an already pasted plugin is an update: after confirming (listing any newly reachable hosts) the source is replaced while the settings, storage and playback source stay.
+import { addDefaultInstance } from "../store/instances";
 import { isBuiltinId, pluginById } from "../store/plugins";
 import { addSubscription, replaceSource } from "../store/subscriptions";
 import { confirm } from "../ui";
@@ -13,6 +15,8 @@ export async function installPlugin(downloaded: Downloaded): Promise<boolean> {
   const ok = await confirm({ title: `添加「${name}」？`, description: describeAccess(downloaded.manifest), confirmLabel: "添加" });
   if (!ok) return false;
   addSubscription(downloaded);
+  const installed = pluginById(id);
+  if (installed) addDefaultInstance(installed);
   return true;
 }
 
