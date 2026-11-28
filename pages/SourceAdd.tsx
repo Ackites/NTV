@@ -105,7 +105,7 @@ function InstanceForm(props: { plugin: Plugin }) {
         <ConfigForm
           fields={fields()}
           values={values()}
-          disabled={busy()}
+          readonly={busy()}
           onChange={(field, value) => {
             values.update((v) => ({ ...v, [field]: value }));
             error.set(null);
@@ -123,11 +123,12 @@ function InstanceForm(props: { plugin: Plugin }) {
             returnKeyType="done"
             onSubmit={save}
             invalid={!!error()}
-            disabled={busy()}
+            readonly={busy()}
           />
         </Field>
         <Button
-          label={busy() ? "正在测试连接" : "测试并保存"}
+          label="测试并保存"
+          busyLabel="正在测试连接"
           accessibilityLabel="测试并保存"
           icon="check"
           size="lg"

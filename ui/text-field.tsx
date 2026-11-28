@@ -17,6 +17,8 @@ export interface TextFieldProps {
   /** Invalid content: a red border (with `Field` showing the error text). */
   invalid?: boolean;
   disabled?: boolean;
+  /** Temporarily unchangeable (its form is saving): the look stays, nothing dims and the clear button stays too (doing nothing when pressed). */
+  readonly?: boolean;
   /** Hides the content (tokens, keys). */
   masked?: boolean;
   /** Multi-line: 160 points tall, Enter starting a new line and longer content scrolling inside (for pasting a script). */
@@ -40,7 +42,7 @@ export function TextField(props: TextFieldProps) {
         onChange={({ value }) => props.onChange(value)}
         onSubmit={() => props.onSubmit?.()}
         placeholder={props.placeholder}
-        readonly={props.disabled}
+        readonly={props.disabled || props.readonly}
         masked={props.masked}
         multiline={props.multiline}
         scrollbar={props.multiline ? false : undefined}
@@ -70,7 +72,7 @@ export function TextField(props: TextFieldProps) {
       </If>
       <If when={props.clearable && !props.disabled && props.value}>
         <View class="absolute inset-y-0 right-1 justify-center">
-          <IconButton icon="close" label="清除" size="sm" onPress={() => props.onChange("")} />
+          <IconButton icon="close" label="清除" size="sm" onPress={() => !props.readonly && props.onChange("")} />
         </View>
       </If>
     </View>

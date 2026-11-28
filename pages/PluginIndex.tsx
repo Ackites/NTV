@@ -122,7 +122,8 @@ function EntryRow(props: { entry: IndexEntry }) {
             when={installed()}
             else={
               <Button
-                label={busy() ? "正在下载" : "添加"}
+                label="添加"
+                busyLabel="正在下载"
                 accessibilityLabel={`添加${props.entry.name}`}
                 size="sm"
                 variant="secondary"

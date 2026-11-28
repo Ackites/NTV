@@ -75,6 +75,7 @@ export function PluginAdd() {
 
   /** Reads the clipboard, taking a URL or a script. */
   const paste = async () => {
+    if (busy()) return;
     try {
       const text = await Clipboard.readText();
       if (!alive) return;
@@ -105,13 +106,14 @@ export function PluginAdd() {
             autoCapitalize="none"
             autoCorrect={false}
             invalid={!!error()}
-            disabled={busy()}
+            readonly={busy()}
           />
         </Field>
         <View class="flex-row gap-3">
-          <Button label="粘贴" icon="paste" variant="secondary" size="lg" disabled={busy()} class="flex-1" onPress={paste} />
+          <Button label="粘贴" icon="paste" variant="secondary" size="lg" class="flex-1" onPress={paste} />
           <Button
-            label={busy() ? "正在下载" : script() ? "添加脚本" : "下载并添加"}
+            label={script() ? "添加脚本" : "下载并添加"}
+            busyLabel="正在下载"
             accessibilityLabel={script() ? "添加脚本" : "下载并添加"}
             icon="plus"
             size="lg"

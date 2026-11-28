@@ -109,7 +109,7 @@ export function UiGallery() {
           <View class="flex-row flex-wrap items-center gap-2">
             <Button label="小" size="sm" onPress={() => {}} />
             <Button label="中" variant="secondary" onPress={() => {}} />
-            <Button label={busy() ? "保存中" : "保存"} busy={busy()} onPress={startBusy} />
+            <Button label="保存" busyLabel="保存中" busy={busy()} onPress={startBusy} />
           </View>
         </Section>
 

@@ -10,7 +10,8 @@ export function ConfigForm(props: {
   fields: readonly ConfigField[];
   values: Record<string, string>;
   onChange: (name: string, value: string) => void;
-  disabled?: boolean;
+  /** Saving: the text items cannot be changed for now (looking the same, without flicker) while switches and options stay tappable, with the user's last choice winning once saved. */
+  readonly?: boolean;
 }) {
   const texts = () => props.fields.filter(isTextual);
   const choices = () => props.fields.filter((f) => !isTextual(f));
@@ -29,7 +30,7 @@ export function ConfigForm(props: {
               autoCapitalize="none"
               autoCorrect={false}
               clearable
-              disabled={props.disabled}
+              readonly={props.readonly}
             />
           </Field>
         )}
@@ -42,7 +43,7 @@ export function ConfigForm(props: {
                 <If when={index() > 0}>
                   <Separator />
                 </If>
-                <ChoiceField field={field()} values={props.values} onChange={props.onChange} disabled={props.disabled} />
+                <ChoiceField field={field()} values={props.values} onChange={props.onChange} />
               </View>
             )}
           </Each>
@@ -57,7 +58,6 @@ function ChoiceField(props: {
   field: ConfigField;
   values: Record<string, string>;
   onChange: (name: string, value: string) => void;
-  disabled?: boolean;
 }) {
   const value = () => valueOf(props.field, props.values);
   return (
@@ -69,7 +69,6 @@ function ChoiceField(props: {
           value={value()}
           options={props.field.options}
           onChange={(v) => props.onChange(props.field.name, v)}
-          disabled={props.disabled}
         />
       }
     >
@@ -80,7 +79,6 @@ function ChoiceField(props: {
             checked={value() === "true"}
             onChange={(on) => props.onChange(props.field.name, on ? "true" : "false")}
             label={props.field.label}
-            disabled={props.disabled}
           />
         }
       />

@@ -30,6 +30,9 @@ export function PluginDetail(props: { id: string }) {
   );
 }
 
+/** How long (ms) the button reads "已保存" after a successful save. */
+const SAVED_MS = 2000;
+
 /** The note on the result of an action. */
 type Status = { ok: boolean; text: string };
 
@@ -78,11 +81,20 @@ function SettingsSection(props: { plugin: Plugin }) {
   /** The settings being typed, written only on save. */
   const drafts = signal<Record<string, string>>({ ...settingsOf(props.plugin) });
   const busy = signal(false);
+  /** The reason for a failure (shown under the button); a successful save writes nothing here and the button briefly reads "已保存" (saved). */
   const status = signal<Status | null>(null);
+  const saved = signal(false);
+  let savedTimer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
   cleanup(() => {
     alive = false;
+    clearTimeout(savedTimer);
   });
+  const showSaved = () => {
+    saved.set(true);
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => saved.set(false), SAVED_MS);
+  };
 
   /** Writes the plugin level settings: switches and options always write their current value and empty text counts as a deletion. */
   const write = (p: Plugin, values: Record<string, string>) => {
@@ -100,14 +112,15 @@ function SettingsSection(props: { plugin: Plugin }) {
     }
     busy.set(true);
     status.set(null);
+    saved.set(false);
     try {
       const normalized = await PluginApi.validate(refOf(p));
       if (normalized) {
-        const next = { ...settingsOf(p), ...normalized };
-        write(p, next);
-        if (alive) drafts.set(next);
+        write(p, { ...settingsOf(p), ...normalized });
+        // Only the items the plugin tidied are replaced, so switches and options the user changed during the save are not overwritten
+        if (alive) drafts.update((d) => ({ ...d, ...normalized }));
       }
-      if (alive) status.set({ ok: true, text: "已保存" });
+      if (alive) showSaved();
     } catch (err) {
       if (alive) status.set({ ok: false, text: `连接失败：${errorMessage(err)}` });
     } finally {
@@ -120,14 +133,16 @@ function SettingsSection(props: { plugin: Plugin }) {
       <ConfigForm
         fields={props.plugin.manifest.settings}
         values={drafts()}
-        disabled={busy()}
+        readonly={busy()}
         onChange={(name, value) => {
           drafts.update((d) => ({ ...d, [name]: value }));
           status.set(null);
+          saved.set(false);
         }}
       />
       <Button
-        label={busy() ? "正在保存" : "保存"}
+        label={saved() ? "已保存" : "保存"}
+        busyLabel="正在保存"
         accessibilityLabel="保存"
         icon="check"
         size="lg"
@@ -294,7 +309,8 @@ function InstalledSection(props: { plugin: Plugin }) {
               {(v) => <Text class="px-1 text-[13px] text-muted-foreground">{`有新版本 ${v()}：需要访问新的域名，确认后才会更新`}</Text>}
             </If>
             <Button
-              label={busy() ? "正在检查" : pending() !== null ? `更新到版本 ${pending()}` : "检查更新"}
+              label={pending() !== null ? `更新到版本 ${pending()}` : "检查更新"}
+              busyLabel="正在检查"
               accessibilityLabel={pending() !== null ? "更新插件" : "检查更新"}
               icon="refresh"
               variant="secondary"

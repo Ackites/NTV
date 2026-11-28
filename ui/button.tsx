@@ -1,6 +1,6 @@
 // Buttons, icon buttons and choice chips (always capsule shaped, a primary button being black text on light grey and one floating over a picture using frosted glass).
 // The caller gives only the semantics (variant, size, state) and the content while `class` only serves the layout (width, flex, margins, alignment).
-import { Text, View } from "nsh";
+import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { GlassBackdrop } from "./glass";
 import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
@@ -64,15 +64,43 @@ export interface ButtonProps {
   progress?: number;
   /** Unavailable: dimmed and ignoring taps. */
   disabled?: boolean;
+  /**
+   * The action it started is running: taps are ignored and it dims (clearly not tappable) with a spinner at the icon and the label replaced by busyLabel for at least MIN_BUSY,
+   * so an operation finishing quickly (saving or testing a connection mostly takes under half a second) is still visible instead of flashing by.
+   */
   busy?: boolean;
+  /** The label shown while busy (see busy), such as "正在保存"; the label stays as it is without one. */
+  busyLabel?: string;
   /** The screen reader text (label by default). */
   accessibilityLabel?: string;
   /** Only for the layout. */
   class?: string;
 }
 
+/** The spinner and busyLabel show for at least this long (ms). */
+const MIN_BUSY = 600;
+
 /** A capsule button with text. */
 export function Button(props: ButtonProps) {
+  /** Shows the spinner and busyLabel: while busy, or just finished with MIN_BUSY not yet served. */
+  const showBusy = signal(false);
+  let since = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(timer));
+  effect(() => {
+    const busy = !!props.busy;
+    untracked(() => {
+      clearTimeout(timer);
+      if (busy) {
+        if (!showBusy()) since = Date.now();
+        showBusy.set(true);
+        return;
+      }
+      const left = MIN_BUSY - (Date.now() - since);
+      if (left <= 0) showBusy.set(false);
+      else timer = setTimeout(() => showBusy.set(false), left);
+    });
+  });
   const variant = () => props.variant ?? "primary";
   const size = () => SIZE[props.size ?? "md"];
   const progress = () => Math.min(1, Math.max(0, props.progress ?? 0));
@@ -85,7 +113,7 @@ export function Button(props: ButtonProps) {
       onPress={() => {
         if (!props.busy) props.onPress();
       }}
-      class={`flex-row items-center justify-center overflow-hidden rounded-full disabled:opacity-40 ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
+      class={`flex-row items-center justify-center overflow-hidden rounded-full disabled:opacity-40 ${showBusy() ? "opacity-60" : ""} ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
@@ -99,12 +127,12 @@ export function Button(props: ButtonProps) {
         />
       </If>
       <If
-        when={props.busy}
+        when={showBusy()}
         else={<If when={props.icon}>{(name) => <Icon name={name()} size={size().icon} tone={ICON_TONE[variant()]} />}</If>}
       >
         <Spinner size="sm" tone={SPINNER_TONE[variant()]} />
       </If>
-      <Text class={`font-semibold line-clamp-1 ${LABEL[variant()]} ${size().label}`}>{props.label}</Text>
+      <Text class={`font-semibold line-clamp-1 ${LABEL[variant()]} ${size().label}`}>{showBusy() && props.busyLabel ? props.busyLabel : props.label}</Text>
     </BaseButton>
   );
 }
