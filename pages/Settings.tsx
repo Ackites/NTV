@@ -22,8 +22,9 @@ export function Settings(props: {
     <Page title="我的" bar="bare">
       <View class="flex-1 flex-row">
         <Sidebar />
-        {/* 右栏裁到自己的范围：推进 / 返回的转场里，滑出去的那一页不能盖到左栏上（不裁的话左栏右半边会被它盖住、一闪一闪） */}
-        <View class="flex-1 overflow-hidden border-l border-border">
+        {/* 右栏裁到自己的范围：推进 / 返回的转场里，滑出去的那一页不能盖到左栏上（不裁的话左栏右半边会被它盖住、一闪一闪）。
+            分隔线画在左栏的右边、不画在右栏上：裁剪包含边框，画在右栏上会被滑过的页面盖住、转场时消失 */}
+        <View class="flex-1 overflow-hidden">
           <PaneLevel.Provider value={{ depth: () => paneStack.routes().length }}>
             <NavStack state={paneStack} class="flex-1">
               {(route) => props.render(route)}
@@ -40,7 +41,7 @@ function Sidebar() {
   /** The picked item: the route name of the column's first page. */
   const selected = (entry: MineEntry) => paneStack.routes()[0]?.name === entry.route.name;
   return (
-    <View class="bg-card pt-[env(safe-area-inset-top)]" style={{ width: sidebarWidth() }}>
+    <View class="border-r border-border bg-card pt-[env(safe-area-inset-top)]" style={{ width: sidebarWidth() }}>
       <Scroll class="flex-1" scrollbar={false}>
         <View class={`gap-7 px-4 pt-2 ${PAGE_END}`}>
           <IconButton icon="back" label="返回" variant="secondary" onPress={closeSettings} />
