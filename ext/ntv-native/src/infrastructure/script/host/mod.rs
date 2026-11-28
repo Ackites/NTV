@@ -64,9 +64,9 @@ pub struct Services {
     pub deadline: Duration,
 }
 
+#[cfg(test)]
 impl Services {
     /// A thread that only replaces the network, keeps storage in memory and uses real timers (for tests).
-    #[cfg(test)]
     pub fn with_fetcher(fetcher: Rc<dyn Fetcher>) -> Self {
         Self {
             fetcher,
@@ -76,6 +76,17 @@ impl Services {
             cancel: CancelToken::default(),
             deadline: CALL_DEADLINE,
         }
+    }
+
+    /// Services that cannot go online (for tests): a plugin request panics, which confirms a path never goes online.
+    pub fn offline() -> Self {
+        struct NoNetwork;
+        impl Fetcher for NoNetwork {
+            fn send(&self, request: crate::infrastructure::http::Request) -> FetchFuture {
+                panic!("不应联网：{}", request.url)
+            }
+        }
+        Self::with_fetcher(Rc::new(NoNetwork))
     }
 }
 

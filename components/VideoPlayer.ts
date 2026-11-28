@@ -5,9 +5,8 @@
 // Background playback: a session hooks up the system media session and foreground service (the media notification, lock screen control and playback in the background with the screen off);
 // actions on the notification and the headphone buttons, and the system stopping it (another app making a sound, headphones unplugged) all come back as media events for the playback page to carry out.
 import { nativeComponent } from "nsh";
-
-/** The aspect: fit shows the whole picture, fill covers and crops and 16:9 / 4:3 show it whole in that ratio. */
-export type ResizeMode = "fit" | "fill" | "16:9" | "4:3";
+import type { CastState } from "ntv-player";
+import type { ResizeMode } from "../store/player-prefs";
 
 export interface VideoPlayerProps {
   src: string;
@@ -31,8 +30,7 @@ export interface PlaybackInfo {
 }
 
 export interface CastInfo {
-  /** connecting, loading, playing, paused, stopped, error. */
-  state: string;
+  state: CastState;
   position: number;
   duration: number;
   deviceName: string;

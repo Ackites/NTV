@@ -190,15 +190,8 @@ async fn dispatch(
         let (capability, export) = call
             .split_once('.')
             .ok_or_else(|| format!("--raw 要写「扩展点.函数名」：{call}"))?;
-        let capability = [
-            Capability::Catalog,
-            Capability::Source,
-            Capability::Resolver,
-            Capability::Theme,
-        ]
-        .into_iter()
-        .find(|c| c.key() == capability)
-        .ok_or_else(|| format!("不认识的扩展点：{capability}"))?;
+        let capability =
+            Capability::parse(capability).ok_or_else(|| format!("不认识的扩展点：{capability}"))?;
         return runtime::call(plugin, capability, export, &options.args, services)
             .await
             .map_err(failed);

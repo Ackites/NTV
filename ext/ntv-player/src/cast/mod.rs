@@ -69,11 +69,30 @@ pub struct CastRequest {
     pub local: bool,
 }
 
+/// How far casting has got.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CastState {
+    /// Not casting.
+    #[default]
+    Idle,
+    /// Connecting to the TV and setting the URL.
+    Connecting,
+    /// The TV is loading.
+    Loading,
+    Playing,
+    Paused,
+    /// The TV stopped (it finished, or another remote stopped it).
+    Stopped,
+    /// Failed (the reason is in `CastStatus.error`).
+    Error,
+}
+
 /// The current casting state.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CastStatus {
-    pub state: String,
+    pub state: CastState,
     pub device: String,
     pub device_name: String,
     pub position: f64,
@@ -142,8 +161,10 @@ impl Cast {
         }
     }
 
-    ///
+    /// Casts one episode: ends the casting in progress (changing episodes does that too) and connects to the TV on a new thread. The result shows in `status`.
     pub fn start(request: CastRequest) -> Result<(), String> {
+        // Changing episodes keeps one proxy service for the new and the previous episode (only the proxy session changes). The proxy is only closed when casting really ends: when the previous episode's session thread
+        // exits it is not closed if a new episode has taken over. Opening, taking over and closing the proxy all happen under `ACTIVE`'s lock, so the proxy a new episode just opened is never closed.
         let renderer = DISCOVERY
             .lock()
             .ok()
@@ -166,7 +187,9 @@ impl Cast {
             let mine = status.clone();
             session::run(renderer, media, receiver, status);
             if let Ok(active) = ACTIVE.lock() {
-                let replaced = active.as_ref().is_some_and(|a| !Arc::ptr_eq(&a.status, &mine));
+                let replaced = active
+                    .as_ref()
+                    .is_some_and(|a| !Arc::ptr_eq(&a.status, &mine));
                 if !replaced {
                     platform::close_proxy();
                 }
@@ -180,14 +203,14 @@ impl Cast {
         let active = ACTIVE.lock().ok();
         let Some(a) = active.as_ref().and_then(|a| a.as_ref()) else {
             return CastStatus {
-                state: "idle".to_owned(),
+                state: CastState::Idle,
                 volume: -1.0,
                 ..CastStatus::default()
             };
         };
         let s = a.status.lock().map(|s| s.clone()).unwrap_or_default();
         CastStatus {
-            state: s.state.to_owned(),
+            state: s.state,
             device: a.renderer.id.clone(),
             device_name: a.renderer.name.clone(),
             position: s.position,

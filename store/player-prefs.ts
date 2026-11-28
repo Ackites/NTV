@@ -1,9 +1,11 @@
-import type { ResizeMode } from "../components/VideoPlayer";
 import { persisted } from "./persist";
 import { type MediaKey, showKeyOf } from "./snapshot";
 
 /** The selectable speeds. */
 export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3] as const;
+
+/** The aspect: fit shows the whole picture, fill covers and crops and 16:9 / 4:3 show it whole in that ratio. */
+export type ResizeMode = "fit" | "fill" | "16:9" | "4:3";
 
 /** The selectable aspects and their names. */
 export const RESIZE_MODES: { mode: ResizeMode; label: string }[] = [

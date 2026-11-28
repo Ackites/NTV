@@ -58,7 +58,8 @@ impl Capability {
         }
     }
 
-    fn parse(value: &str) -> Option<Self> {
+    /// Reads an extension point from its [`Self::key`] notation; `None` when unrecognized.
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "catalog" => Some(Self::Catalog),
             "source" => Some(Self::Source),

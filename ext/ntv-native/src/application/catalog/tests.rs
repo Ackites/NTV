@@ -8,7 +8,7 @@ use crate::{
         builtins,
         runtime::{PluginError, PluginRef},
     },
-    domain::{BuiltinSection, PluginManifest, SectionLayout},
+    domain::{BuiltinSection, MediaKind, PluginManifest, SectionLayout},
     infrastructure::{
         http::{Reply, Request},
         script::{FetchFuture, Fetcher, Services, block_on},
@@ -134,8 +134,8 @@ fn 电影榜单分页() {
     assert!(page.has_more);
     let first = &page.items[0];
     assert_eq!(
-        (first.id.as_str(), first.kind.as_str(), first.title.as_str()),
-        ("movie/1292052", "movie", "肖申克的救赎")
+        (first.id.as_str(), first.kind, first.title.as_str()),
+        ("movie/1292052", MediaKind::Movie, "肖申克的救赎")
     );
     assert_eq!(first.rating, Some(9.7));
     assert_eq!(first.year.as_deref(), Some("1994"));
@@ -165,8 +165,8 @@ fn 剧集榜单_未开分没有评分() {
     let page = block_on(list(&douban(), services(&fixtures()), "tv_hot", 1)).unwrap();
     let first = &page.items[0];
     assert_eq!(
-        (first.id.as_str(), first.kind.as_str()),
-        ("tv/35235320", "tv")
+        (first.id.as_str(), first.kind),
+        ("tv/35235320", MediaKind::Tv)
     );
     assert_eq!(first.rating, None);
     assert_eq!(first.subtitle.as_deref(), Some("更新至12集"));
@@ -273,8 +273,8 @@ fn 剧集详情_演职员与剧照失败不影响() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        (d.media.kind.as_str(), d.media.title.as_str()),
-        ("tv", "两京十五日")
+        (d.media.kind, d.media.title.as_str()),
+        (MediaKind::Tv, "两京十五日")
     );
     assert_eq!(d.episode_count, Some(26));
     assert!(d.cast.is_empty() && d.backdrops.is_empty());
@@ -306,7 +306,7 @@ fn 搜索() {
     let page = block_on(search(&douban(), services(&f), " 霸王别姬 ", 1)).unwrap();
     assert_eq!(page.items[0].title, "霸王别姬");
     assert_eq!(page.items[0].id, "movie/1291546");
-    assert_eq!(page.items[1].kind, "tv");
+    assert_eq!(page.items[1].kind, MediaKind::Tv);
     assert_eq!(
         page.items[0].poster.as_deref(),
         Some("https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2911205318.jpg")
@@ -331,13 +331,13 @@ fn 相关推荐() {
     assert!(
         items
             .iter()
-            .all(|m| m.kind == "movie" && m.id.starts_with("movie/"))
+            .all(|m| m.kind == MediaKind::Movie && m.id.starts_with("movie/"))
     );
     assert!(items.iter().all(|m| m.poster.is_some()));
     assert!(items.iter().all(|m| m.id != "movie/1292052"));
     assert!(f.requests.borrow()[0].ends_with("/movie/1292052/recommendations"));
     let tv = block_on(related(&douban(), services(&f), "tv/35235320")).unwrap();
-    assert!(!tv.is_empty() && tv.iter().all(|m| m.kind == "tv"));
+    assert!(!tv.is_empty() && tv.iter().all(|m| m.kind == MediaKind::Tv));
     // No recommendations (404) and an invalid id: empty, without an error
     assert!(
         block_on(related(&douban(), services(&f), "tv/1"))
@@ -387,8 +387,8 @@ fn 宽松整理插件返回的条目() {
     assert_eq!(ids, ["1", "4"]);
     let m = &page.items[0];
     assert_eq!(
-        (m.kind.as_str(), m.title.as_str(), m.year.as_deref()),
-        ("movie", "片", Some("2020"))
+        (m.kind, m.title.as_str(), m.year.as_deref()),
+        (MediaKind::Movie, "片", Some("2020"))
     );
     assert_eq!(
         (m.rating, m.poster.as_deref(), m.original_title.as_deref()),

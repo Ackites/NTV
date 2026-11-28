@@ -8,8 +8,8 @@ use nsh_core::prelude::*;
 mod cast;
 mod downloads;
 
-pub use cast::{Cast, CastDevice, CastDevices, CastRequest, CastStatus};
-pub use downloads::{DownloadItem, DownloadTask, Downloads};
+pub use cast::{Cast, CastDevice, CastDevices, CastRequest, CastState, CastStatus};
+pub use downloads::{DownloadItem, DownloadState, DownloadTask, Downloads};
 
 /// What is exported to TSX: `import { Cast, Downloads } from "ntv-player"`.
 #[native_module("ntv-player")]

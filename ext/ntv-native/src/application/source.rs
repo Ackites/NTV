@@ -7,10 +7,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::{
-    catalog::{page_parts, parse},
-    runtime::{self, PluginError, PluginRef},
-};
+use super::runtime::{self, PluginError, PluginRef, decode, page_parts};
 use crate::{
     domain::{Capability, SourceDetail, SourceItem, SourcePage},
     infrastructure::script::Services,
@@ -54,7 +51,7 @@ pub async fn detail(
     match runtime::call(plugin, Capability::Source, "detail", &[json!(id)], services).await? {
         Value::Null => Ok(None),
         value => {
-            let detail: SourceDetail = parse(value, "detail")?;
+            let detail: SourceDetail = decode(value, "detail")?;
             detail
                 .normalize()
                 .map(Some)
@@ -68,25 +65,10 @@ mod maccms_tests;
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, rc::Rc};
+    use std::collections::BTreeMap;
 
     use super::*;
-    use crate::infrastructure::{
-        http::Request,
-        script::{FetchFuture, Fetcher, block_on},
-    };
-
-    struct NoNetwork;
-
-    impl Fetcher for NoNetwork {
-        fn send(&self, request: Request) -> FetchFuture {
-            panic!("不应联网：{}", request.url)
-        }
-    }
-
-    fn fetcher() -> Services {
-        Services::with_fetcher(Rc::new(NoNetwork))
-    }
+    use crate::infrastructure::script::block_on;
 
     /// A script playback source plugin whose instance config item `site` decides the title prefix it returns.
     fn plugin(body: &str, site: &str) -> PluginRef {
@@ -110,13 +92,13 @@ mod tests {
             ] }; } };"#,
             "甲站：",
         );
-        let page = block_on(search(&p, fetcher(), " 片 ", 1)).unwrap();
+        let page = block_on(search(&p, Services::offline(), " 片 ", 1)).unwrap();
         assert!(page.has_more);
         assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].title, "甲站：片");
         assert_eq!(page.items[0].year.as_deref(), Some("2020"));
         // An empty keyword does not call the plugin
-        let empty = block_on(search(&plugin("", "x"), fetcher(), " ", 1)).unwrap();
+        let empty = block_on(search(&plugin("", "x"), Services::offline(), " ", 1)).unwrap();
         assert!(empty.items.is_empty());
     }
 
@@ -130,10 +112,16 @@ mod tests {
             } };"#,
             "x",
         );
-        let d = block_on(detail(&p, fetcher(), "7")).unwrap().unwrap();
+        let d = block_on(detail(&p, Services::offline(), "7"))
+            .unwrap()
+            .unwrap();
         assert!(d.lines[0].playable);
-        assert!(block_on(detail(&p, fetcher(), "none")).unwrap().is_none());
-        let e = block_on(detail(&p, fetcher(), "bad")).unwrap_err();
+        assert!(
+            block_on(detail(&p, Services::offline(), "none"))
+                .unwrap()
+                .is_none()
+        );
+        let e = block_on(detail(&p, Services::offline(), "bad")).unwrap_err();
         assert!(e.to_string().starts_with("插件返回的数据无效"), "{e}");
     }
 
@@ -143,7 +131,7 @@ mod tests {
             source: "// ==NTVPlugin==\n// @id c\n// @name c\n// @version 1\n// @api 2\n// @provides catalog\n// ==/NTVPlugin==\nexport const catalog = { search() { return { items: [] }; } };".to_owned(),
             ..PluginRef::default()
         };
-        let e = block_on(search(&p, fetcher(), "x", 1)).unwrap_err();
+        let e = block_on(search(&p, Services::offline(), "x", 1)).unwrap_err();
         assert_eq!(e, PluginError::Unsupported(Capability::Source));
     }
 }

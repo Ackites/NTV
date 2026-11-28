@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use super::{detail, home, list, related, search};
 use crate::{
     application::{builtins, runtime::PluginRef},
-    domain::{FieldKind, PluginManifest, SectionLayout},
+    domain::{FieldKind, MediaKind, PluginManifest, SectionLayout},
     infrastructure::{
         http::{Reply, Request},
         script::{FetchFuture, Fetcher, Services, block_on},
@@ -137,7 +137,12 @@ fn 今日热门混合电影与剧集() {
     assert!(!page.items.is_empty());
     assert!(page.has_more);
     for m in &page.items {
-        assert!(m.id.starts_with(&format!("{}/", m.kind)), "{}", m.id);
+        let prefix = if m.kind == MediaKind::Movie {
+            "movie/"
+        } else {
+            "tv/"
+        };
+        assert!(m.id.starts_with(prefix), "{}", m.id);
         assert!(
             m.poster
                 .as_deref()
@@ -158,7 +163,7 @@ fn 榜单翻页() {
     let f = fixtures();
     let page = block_on(list(&ext, services(&f), "movie_popular", 2)).unwrap();
     assert_eq!(page.items.len(), 20);
-    assert!(page.items.iter().all(|m| m.kind == "movie"));
+    assert!(page.items.iter().all(|m| m.kind == MediaKind::Movie));
     assert!(f.requests.borrow()[0].contains("page=2"));
 }
 
@@ -217,7 +222,7 @@ fn 剧集详情() {
     let d = block_on(detail(&ext, services(&fixtures()), "tv/1399"))
         .unwrap()
         .unwrap();
-    assert_eq!(d.media.kind, "tv");
+    assert_eq!(d.media.kind, MediaKind::Tv);
     assert_eq!(d.media.title, "权力的游戏");
     assert_eq!(d.episode_count, Some(73));
     // The seasons: specials (season 0) are not listed, and each carries its name, year, episode count and poster
@@ -329,12 +334,12 @@ fn 相关推荐_去掉自己_没有推荐时退回相似() {
     assert!(
         items
             .iter()
-            .all(|m| m.kind == "movie" && m.id != "movie/278")
+            .all(|m| m.kind == MediaKind::Movie && m.id != "movie/278")
     );
     assert_eq!(items[0].title, "繁殖者");
     let tv = block_on(related(&tmdb(), services(&f), "tv/1399")).unwrap();
     assert_eq!(tv.len(), 5);
-    assert!(tv.iter().all(|m| m.kind == "tv"));
+    assert!(tv.iter().all(|m| m.kind == MediaKind::Tv));
     let requests = f.requests.borrow();
     assert!(requests.iter().any(|r| r.contains("/tv/1399/similar")));
 }

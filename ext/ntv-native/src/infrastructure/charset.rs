@@ -11,29 +11,38 @@ pub fn decode(body: &[u8], content_type: Option<&str>) -> String {
     detect(body, content_type).decode(body).0.into_owned()
 }
 
+/// Like [`decode`] but taking the body: in the most common case ("valid UTF-8 as it is, no BOM") it becomes text directly without a copy
+/// and UTF-8 is only checked once (without a declared encoding that check decides between UTF-8 and GB18030).
 pub fn decode_owned(body: Vec<u8>, content_type: Option<&str>) -> String {
-    let encoding = detect(&body, content_type);
-    if encoding == UTF_8 && Encoding::for_bom(&body).is_none() {
-        return match String::from_utf8(body) {
-            Ok(text) => text,
-            Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
-        };
+    match declared(&body, content_type) {
+        Some(encoding) if encoding == UTF_8 && Encoding::for_bom(&body).is_none() => {
+            String::from_utf8(body)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+        }
+        Some(encoding) => encoding.decode(&body).0.into_owned(),
+        None => {
+            String::from_utf8(body).unwrap_or_else(|e| GB18030.decode(e.as_bytes()).0.into_owned())
+        }
     }
-    encoding.decode(&body).0.into_owned()
 }
 
+/// Infers the body's encoding: a declared one is used, otherwise valid UTF-8 means UTF-8 and invalid means GB18030.
 fn detect(body: &[u8], content_type: Option<&str>) -> &'static Encoding {
+    declared(body, content_type).unwrap_or_else(|| {
+        if std::str::from_utf8(body).is_ok() {
+            UTF_8
+        } else {
+            GB18030
+        }
+    })
+}
+
+/// The body's declared encoding: BOM → the `Content-Type` charset → the XML declaration; `None` when there is none (the content has to decide).
+fn declared(body: &[u8], content_type: Option<&str>) -> Option<&'static Encoding> {
     Encoding::for_bom(body)
         .map(|(encoding, _)| encoding)
         .or_else(|| content_type.and_then(charset_of))
         .or_else(|| xml_encoding(body))
-        .unwrap_or_else(|| {
-            if std::str::from_utf8(body).is_ok() {
-                UTF_8
-            } else {
-                GB18030
-            }
-        })
 }
 
 /// The encoding in `text/xml; charset=gbk`.
@@ -93,12 +102,14 @@ mod tests {
     fn 拿走正文的解码与复制的一致() {
         let mut bom = vec![0xEF, 0xBB, 0xBF];
         bom.extend_from_slice("影视".as_bytes());
-        let cases: [(Vec<u8>, Option<&str>); 4] = [
+        let cases: [(Vec<u8>, Option<&str>); 5] = [
             ("凡人修仙传".as_bytes().to_vec(), None),
             (bom, None),
             (gbk("<rss>剧集</rss>"), Some("text/xml")),
             // UTF-8 declared but the content is invalid: replacement characters
             (vec![0x61, 0xFF, 0x62], Some("text/plain; charset=utf-8")),
+            // Nothing declared and not UTF-8: GB18030
+            (gbk("凡人修仙传"), None),
         ];
         for (body, content_type) in cases {
             assert_eq!(

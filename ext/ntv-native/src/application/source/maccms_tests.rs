@@ -10,7 +10,7 @@ use std::{
 use super::{detail, search, validate};
 use crate::{
     application::{builtins, runtime::PluginRef},
-    domain::SourceDetail,
+    domain::{SourceDetail, SourceKind},
     infrastructure::{
         http::{Reply, Request},
         script::{FetchFuture, Fetcher, Services, block_on},
@@ -154,7 +154,7 @@ fn 搜索结果带着匹配用的信息() {
     let by_title = |t: &str| items.iter().find(|i| i.title == t).unwrap();
     // A series: the "国产剧" category is a series carrying a Douban id and aliases, with the director before the actors
     let drama = by_title("凡人修仙传(剧版)");
-    assert_eq!(drama.kind.as_deref(), Some("tv"));
+    assert_eq!(drama.kind, Some(SourceKind::Tv));
     assert_eq!(
         drama.ids.get("douban").map(String::as_str),
         Some("35861087")
@@ -168,7 +168,20 @@ fn 搜索结果带着匹配用的信息() {
     // Anime cannot be told apart as a series or a movie; "爱情片" is a movie; a Douban id of 0 counts as absent
     assert_eq!(by_title("凡人修仙传").kind, None);
     let film = by_title("凡人传之相忘江湖");
-    assert_eq!((film.kind.as_deref(), film.ids.len()), (Some("movie"), 0));
+    assert_eq!((film.kind, film.ids.len()), (Some(SourceKind::Movie), 0));
+    // Categories that are not the feature: extras, trailers and commentary are all `extra` (automatic matching does not pick them)
+    let extras = r#"{"code":1,"page":1,"pagecount":1,"list":[
+        {"vod_id":1,"vod_name":"片花絮","type_name":"花絮"},
+        {"vod_id":2,"vod_name":"片预告","type_name":"预告片"},
+        {"vod_id":3,"vod_name":"片解说","type_name":"电影解说"}]}"#;
+    let site = Site::new(&[("detail", body(extras))]);
+    let kinds: Vec<_> = block_on(search(&plugin(API), services(&site), "片", 1))
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|i| i.kind)
+        .collect();
+    assert_eq!(kinds, [Some(SourceKind::Extra); 3]);
     // The separators between aliases: / and runs of spaces
     let site = Site::new(&[("detail", body(&fixture("ff-detail-page.json")))]);
     let items = block_on(search(&plugin(API), services(&site), "片", 1))

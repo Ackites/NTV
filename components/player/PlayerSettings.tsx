@@ -1,8 +1,8 @@
 import { type JSX, Text, View } from "nsh";
 import { formatDuration } from "../../lib/time";
-import { RATES, RESIZE_MODES, type Skip } from "../../store/player-prefs";
+import { RATES, RESIZE_MODES, type ResizeMode, type Skip } from "../../store/player-prefs";
 import { Button, Chip, PanelSection } from "../../ui";
-import type { ResizeMode, Track } from "../VideoPlayer";
+import type { Track } from "../VideoPlayer";
 
 export function PlayerSettings(props: {
   rate: number;

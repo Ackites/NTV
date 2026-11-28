@@ -15,6 +15,29 @@ const MAX_PEOPLE: usize = 40;
 
 const MEDIA_EXTENSIONS: &[&str] = &[".m3u8", ".mp4", ".flv", ".mkv", ".webm", ".mov", ".m4v"];
 
+/// The kind of a playback source video. The plugin's spelling is case insensitive and may carry spaces; absent or unrecognized counts as uncertain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceKind {
+    /// A movie.
+    Movie,
+    /// A series (variety shows and animated series count too).
+    Tv,
+    /// Not the feature: commentary, trailers, extras.
+    Extra,
+}
+
+impl SourceKind {
+    pub(super) fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "movie" => Some(Self::Movie),
+            "tv" => Some(Self::Tv),
+            "extra" => Some(Self::Extra),
+            _ => None,
+        }
+    }
+}
+
 /// One video on a playback source: an item of the search results.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,8 +56,9 @@ pub struct SourceItem {
     /// A note, such as "更新至第8集" or "HD".
     #[serde(default)]
     pub remarks: Option<String>,
-    #[serde(default)]
-    pub kind: Option<String>,
+    /// The kind; empty when uncertain. When matching, one whose kind disagrees with the media library's and any `extra` are never picked automatically.
+    #[serde(default, deserialize_with = "lenient::source_kind")]
+    pub kind: Option<SourceKind>,
     /// Aliases (other translations, Traditional titles, English titles and so on), excluding the title.
     #[serde(default, deserialize_with = "lenient::strings")]
     pub aliases: Vec<String>,
@@ -57,9 +81,6 @@ impl SourceItem {
         for field in [&mut self.year, &mut self.poster, &mut self.remarks] {
             *field = clean(field.take());
         }
-        self.kind = clean(self.kind.take())
-            .map(|k| k.to_ascii_lowercase())
-            .filter(|k| matches!(k.as_str(), "movie" | "tv" | "extra"));
         let title = self.title.as_str();
         self.aliases = clean_texts(std::mem::take(&mut self.aliases), MAX_ALIASES)
             .into_iter()
@@ -309,7 +330,7 @@ mod tests {
         .unwrap()
         .normalize()
         .unwrap();
-        assert_eq!(item.kind.as_deref(), Some("tv"));
+        assert_eq!(item.kind, Some(SourceKind::Tv));
         // Ones equal to the title, empty and duplicate ones dropped, numbers taken as text
         assert_eq!(item.aliases, ["别名", "2046"]);
         assert_eq!(

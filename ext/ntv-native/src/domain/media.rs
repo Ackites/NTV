@@ -12,6 +12,27 @@ use serde::{Deserialize, Serialize};
 
 use super::section::Section;
 
+/// The kind of a media. The plugin's spelling is case insensitive and may carry spaces (`" TV "`); an /// unrecognized one makes the whole media invalid.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaKind {
+    /// A movie.
+    #[default]
+    Movie,
+    /// A series (variety shows and animated series count too).
+    Tv,
+}
+
+impl MediaKind {
+    fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "movie" => Some(Self::Movie),
+            "tv" => Some(Self::Tv),
+            _ => None,
+        }
+    }
+}
+
 /// One media in the media library: a movie or a series.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +40,9 @@ pub struct Media {
     /// An id unique within the plugin, handed back unchanged to the plugin's `detail`.
     #[serde(deserialize_with = "lenient::string")]
     pub id: String,
-    pub kind: String,
+    /// A movie or a series.
+    #[serde(deserialize_with = "lenient::media_kind")]
+    pub kind: MediaKind,
     /// The title.
     pub title: String,
     /// The original title (empty when it equals the title).
@@ -49,14 +72,11 @@ pub struct Media {
 }
 
 impl Media {
+    /// Normalizes an entry a plugin returned; `None` when the id or title is missing (an unrecognized     /// kind is already invalid at deserialization).
     pub fn normalize(mut self) -> Option<Self> {
         self.id = self.id.trim().to_owned();
         self.title = self.title.trim().to_owned();
-        self.kind = self.kind.trim().to_ascii_lowercase();
-        if self.id.is_empty()
-            || self.title.is_empty()
-            || !matches!(self.kind.as_str(), "movie" | "tv")
-        {
+        if self.id.is_empty() || self.title.is_empty() {
             return None;
         }
         for field in [
@@ -127,8 +147,8 @@ pub struct Season {
 const MAX_SEASONS: usize = 100;
 
 /// The seasons: season 0 and duplicate numbers dropped, sorted by number; movies have no seasons.
-fn normalize_seasons(seasons: Vec<Season>, kind: &str) -> Vec<Season> {
-    if kind != "tv" {
+fn normalize_seasons(seasons: Vec<Season>, kind: MediaKind) -> Vec<Season> {
+    if kind != MediaKind::Tv {
         return Vec::new();
     }
     let mut out: Vec<Season> = Vec::new();
@@ -211,7 +231,7 @@ impl MediaDetail {
             .filter(|a| !names.contains(&Some(a.as_str())))
             .collect();
         self.ids = clean_ids(std::mem::take(&mut self.ids));
-        self.seasons = normalize_seasons(std::mem::take(&mut self.seasons), &self.media.kind);
+        self.seasons = normalize_seasons(std::mem::take(&mut self.seasons), self.media.kind);
         self.runtime = clean(self.runtime.take());
         self.episode_count = self.episode_count.filter(|n| *n > 0);
         let people = |v: Vec<Person>| {
@@ -288,6 +308,23 @@ pub(crate) mod lenient {
             Value::Number(n) => Ok(Some(n.to_string())),
             other => Err(D::Error::custom(format!("应为字符串或数字：{other}"))),
         }
+    }
+
+    /// The kind of a media: case insensitive, spaces removed; an unrecognized one is an error (the     /// whole media is invalid).
+    pub fn media_kind<'de, D: Deserializer<'de>>(d: D) -> Result<super::MediaKind, D::Error> {
+        let text = String::deserialize(d)?;
+        super::MediaKind::parse(&text)
+            .ok_or_else(|| D::Error::custom(format!("kind 应为 movie 或 tv：{text}")))
+    }
+
+    /// The kind of a playback source video: case insensitive, spaces removed; `None` when absent, not     /// a string or unrecognized (taken as uncertain).
+    pub fn source_kind<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<crate::domain::SourceKind>, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::String(s) => crate::domain::SourceKind::parse(&s),
+            _ => None,
+        })
     }
 
     /// A string or number value; `None` for anything else (null, objects and so on).

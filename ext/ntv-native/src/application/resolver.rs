@@ -2,10 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::{
-    catalog::parse,
-    runtime::{self, PluginError, PluginRef},
-};
+use super::runtime::{self, PluginError, PluginRef, decode};
 use crate::{
     domain::{Capability, Resolved},
     infrastructure::script::Services,
@@ -27,7 +24,7 @@ pub async fn resolve(
     .await?
     {
         Value::Null => Ok(None),
-        value => parse::<Resolved>(value, "resolve")?
+        value => decode::<Resolved>(value, "resolve")?
             .normalize()
             .map(Some)
             .ok_or_else(|| PluginError::Invalid("resolve 应返回 http(s) 地址".to_owned())),
@@ -36,21 +33,8 @@ pub async fn resolve(
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
     use super::*;
-    use crate::infrastructure::{
-        http::Request,
-        script::{FetchFuture, Fetcher, block_on},
-    };
-
-    struct NoNetwork;
-
-    impl Fetcher for NoNetwork {
-        fn send(&self, request: Request) -> FetchFuture {
-            panic!("不应联网：{}", request.url)
-        }
-    }
+    use crate::infrastructure::script::block_on;
 
     fn plugin(body: &str) -> PluginRef {
         PluginRef {
@@ -62,7 +46,7 @@ mod tests {
     }
 
     fn run(p: &PluginRef, url: &str) -> Result<Option<Resolved>, PluginError> {
-        block_on(resolve(p, Services::with_fetcher(Rc::new(NoNetwork)), url))
+        block_on(resolve(p, Services::offline(), url))
     }
 
     #[test]

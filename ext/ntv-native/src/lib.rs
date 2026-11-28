@@ -24,8 +24,9 @@ use nsh_core::prelude::*;
 pub use application::{builtins::BuiltinPlugin, runtime::PluginRef};
 pub use domain::{
     Appearance, BuiltinSection, Capability, ConfigField, ConfigOption, Episode, Fact, FieldKind,
-    GlassSpec, Media, MediaDetail, MediaPage, Person, PlayLine, PluginManifest, Resolved, Season,
-    Section, SectionLayout, ShapeSpec, SourceDetail, SourceItem, SourcePage, ThemeSpec, Tile,
+    GlassSpec, Media, MediaDetail, MediaKind, MediaPage, Person, PlayLine, PluginManifest,
+    Resolved, Season, Section, SectionLayout, ShapeSpec, SourceDetail, SourceItem, SourceKind,
+    SourcePage, ThemeSpec, Tile,
 };
 
 use application::{builtins, catalog, resolver, runtime, runtime::PluginError, source, theme};

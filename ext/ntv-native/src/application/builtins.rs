@@ -52,24 +52,11 @@ mod tests {
             application::{runtime::PluginRef, theme},
             infrastructure::script::{Services, block_on},
         };
-        struct NoNetwork;
-        impl crate::infrastructure::script::Fetcher for NoNetwork {
-            fn send(
-                &self,
-                r: crate::infrastructure::http::Request,
-            ) -> crate::infrastructure::script::FetchFuture {
-                panic!("不应联网：{}", r.url)
-            }
-        }
         let plugin = PluginRef {
             source: script("liquid-glass").to_owned(),
             ..PluginRef::default()
         };
-        let t = block_on(theme::theme(
-            &plugin,
-            Services::with_fetcher(std::rc::Rc::new(NoNetwork)),
-        ))
-        .unwrap();
+        let t = block_on(theme::theme(&plugin, Services::offline())).unwrap();
         let shader = t.glass.shader.unwrap();
         assert!(
             shader.contains("fn shade(uv: vec2f) -> vec4f") && shader.contains("sample_backdrop")

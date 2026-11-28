@@ -2,7 +2,7 @@
 // Every download is one episode whose id is built from the media, the line name and the episode index, with the metadata (the media snapshot, the playback source instance and film, the line, the episode) stored in the download,
 import { signal } from "nsh";
 import type { Episode, PlayLine } from "ntv-native";
-import { type DownloadItem, Downloads } from "ntv-player";
+import { type DownloadItem, Downloads, type DownloadState } from "ntv-player";
 import { playUrlOf } from "../lib/playability";
 import { isSnapshot, type MediaKey, type MediaSnapshot, mediaKeyOf, sameMedia } from "./snapshot";
 
@@ -15,8 +15,6 @@ export interface DownloadMeta {
   episodeIndex: number;
   episodeName: string;
 }
-
-export type DownloadState = "queued" | "downloading" | "paused" | "done" | "failed" | "removing";
 
 export interface Download {
   id: string;
@@ -38,8 +36,6 @@ export interface DownloadGroup {
 
 const POLL_ACTIVE = 1000;
 const POLL_IDLE = 5000;
-
-const STATES: DownloadState[] = ["queued", "downloading", "paused", "done", "failed", "removing"];
 
 const items = signal<Download[]>([]);
 let watchers = 0;
@@ -155,8 +151,7 @@ function parseItem(d: DownloadItem): Download | null {
     return null;
   }
   if (!isMeta(meta)) return null;
-  const state = STATES.includes(d.state as DownloadState) ? (d.state as DownloadState) : "queued";
-  return { id: d.id, url: d.url, headers: d.headers, state, percent: d.percent, bytes: d.bytes, addedAt: d.addedAt, meta };
+  return { id: d.id, url: d.url, headers: d.headers, state: d.state, percent: d.percent, bytes: d.bytes, addedAt: d.addedAt, meta };
 }
 
 function isMeta(v: unknown): v is DownloadMeta {

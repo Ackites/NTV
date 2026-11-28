@@ -9,6 +9,7 @@ use std::{
 };
 
 use super::{
+    CastState,
     device::{self, Renderer},
     http,
     session::{self, Command, Media, Status},
@@ -131,18 +132,18 @@ fn 取描述_投放_开播后跳到起播位置_控制_结束() {
     let (s2, r2) = (status.clone(), renderer.clone());
     let handle = thread::spawn(move || session::run(r2, media, receiver, s2));
 
-    wait_until(|| status.lock().unwrap().state == "playing");
+    wait_until(|| status.lock().unwrap().state == CastState::Playing);
     {
         let s = status.lock().unwrap();
         assert_eq!((s.position, s.duration, s.volume), (100.0, 2766.0, 30));
     }
     sender.send(Command::Pause).unwrap();
-    wait_until(|| status.lock().unwrap().state == "paused");
+    wait_until(|| status.lock().unwrap().state == CastState::Paused);
     sender.send(Command::Seek(90.0)).unwrap();
     sender.send(Command::Volume(55)).unwrap();
     sender.send(Command::Stop).unwrap();
     handle.join().unwrap();
-    assert_eq!(status.lock().unwrap().state, "stopped");
+    assert_eq!(status.lock().unwrap().state, CastState::Stopped);
     let actions = tv.actions.lock().unwrap().clone();
     assert_eq!(
         actions,
@@ -177,6 +178,6 @@ fn 电视连不上时报错() {
     };
     session::run(renderer, media, receiver, status.clone());
     let s = status.lock().unwrap();
-    assert_eq!(s.state, "error");
+    assert_eq!(s.state, CastState::Error);
     assert!(s.error.is_some());
 }

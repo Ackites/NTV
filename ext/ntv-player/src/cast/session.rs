@@ -10,6 +10,7 @@ use std::{
 };
 
 use super::{
+    CastState,
     device::Renderer,
     soap::{self, Transport},
 };
@@ -26,8 +27,7 @@ const MAX_FAILURES: u32 = 5;
 /// The session's state (the snapshot TSX sees).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Status {
-    /// connecting, loading, playing, paused, stopped, error, idle.
-    pub(crate) state: &'static str,
+    pub(crate) state: CastState,
     pub(crate) position: f64,
     pub(crate) duration: f64,
     /// 0 to 100; -1 when the TV does not support volume.
@@ -38,7 +38,7 @@ pub(crate) struct Status {
 impl Default for Status {
     fn default() -> Self {
         Self {
-            state: "connecting",
+            state: CastState::Connecting,
             position: 0.0,
             duration: 0.0,
             volume: -1,
@@ -80,7 +80,7 @@ pub(crate) fn run(
     };
     let fail = |message: String| {
         set(&|s| {
-            s.state = "error";
+            s.state = CastState::Error;
             s.error = Some(message.clone());
         })
     };
@@ -93,7 +93,7 @@ pub(crate) fn run(
         fail(e);
         return;
     }
-    set(&|s| s.state = "loading");
+    set(&|s| s.state = CastState::Loading);
     let volume_of = || {
         renderer
             .rendering
@@ -111,7 +111,7 @@ pub(crate) fn run(
         match commands.recv_timeout(POLL) {
             Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => {
                 let _ = soap::stop(av);
-                set(&|s| s.state = "stopped");
+                set(&|s| s.state = CastState::Stopped);
                 return;
             }
             Ok(command) => {
@@ -137,10 +137,10 @@ pub(crate) fn run(
                 }
                 set(&|s| {
                     s.state = match transport {
-                        Transport::Playing => "playing",
-                        Transport::Paused => "paused",
-                        Transport::Loading => "loading",
-                        Transport::Stopped | Transport::NoMedia => "stopped",
+                        Transport::Playing => CastState::Playing,
+                        Transport::Paused => CastState::Paused,
+                        Transport::Loading => CastState::Loading,
+                        Transport::Stopped | Transport::NoMedia => CastState::Stopped,
                     };
                     s.position = position;
                     if duration > 0.0 {

@@ -10,6 +10,7 @@
 use std::{collections::BTreeMap, fmt};
 
 use nsh_core::prelude::*;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::{
@@ -147,6 +148,36 @@ async fn run(
     Ok(script::call(&plugin.source, &sandbox, export, args).await?)
 }
 
+// ---------- Reading plugin return values (shared by the use cases of every extension point): a wrong shape reports "the plugin returned invalid data" ----------
+
+/// Deserializes into a domain type (normalized afterwards by the type's own `normalize`). `export` goes into the error message.
+pub(super) fn decode<T: DeserializeOwned>(value: Value, export: &str) -> Result<T, PluginError> {
+    serde_json::from_value(value).map_err(|e| PluginError::Invalid(format!("{export}：{e}")))
+}
+
+/// A return value that should be an array.
+pub(super) fn array(value: Value, export: &str) -> Result<Vec<Value>, PluginError> {
+    match value {
+        Value::Array(items) => Ok(items),
+        _ => Err(PluginError::Invalid(format!("{export} 应返回数组"))),
+    }
+}
+
+/// The two parts of a paged return value `{ items, hasMore }`: the entry array and whether there is another page (false when omitted). Shared by the media library and playback sources.
+pub(super) fn page_parts(value: Value, export: &str) -> Result<(Vec<Value>, bool), PluginError> {
+    let Value::Object(mut object) = value else {
+        return Err(PluginError::Invalid(format!(
+            "{export} 应返回 {{ items, hasMore }}"
+        )));
+    };
+    let items = array(object.remove("items").unwrap_or(Value::Null), export)?;
+    let has_more = object
+        .get("hasMore")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Ok((items, has_more))
+}
+
 /// The config items handed to the plugin: only declared ones, converted by type (an unfilled optional text item is left out while switches and choices always have a value).
 fn declared_config(
     manifest: &PluginManifest,
@@ -163,21 +194,8 @@ fn declared_config(
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
     use super::*;
-    use crate::infrastructure::{
-        http::Request,
-        script::{FetchFuture, Fetcher, block_on},
-    };
-
-    struct NoNetwork;
-
-    impl Fetcher for NoNetwork {
-        fn send(&self, request: Request) -> FetchFuture {
-            panic!("不应联网：{}", request.url)
-        }
-    }
+    use crate::infrastructure::script::block_on;
 
     /// A playback source plugin with both plugin-level and instance-level config items: the two `validate`s mind their own business.
     const SOURCE: &str = "// ==NTVPlugin==
@@ -214,11 +232,7 @@ export const source = {
     }
 
     fn run(p: &PluginRef, scope: Scope) -> Result<Option<BTreeMap<String, String>>, PluginError> {
-        block_on(validate(
-            p,
-            scope,
-            Services::with_fetcher(Rc::new(NoNetwork)),
-        ))
+        block_on(validate(p, scope, Services::offline()))
     }
 
     #[test]

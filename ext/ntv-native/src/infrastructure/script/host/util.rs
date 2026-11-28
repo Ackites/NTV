@@ -122,22 +122,12 @@ fn base64_encode(text: Coerced<String>) -> String {
     base64::engine::general_purpose::STANDARD.encode(text.0)
 }
 
+/// The decoding rules are `crypto`'s base64 ones (the URL-safe alphabet and missing padding are accepted) and the result is decoded as UTF-8 text.
 fn base64_decode(ctx: Ctx<'_>, text: Coerced<String>) -> rquickjs::Result<String> {
-    let cleaned: String = text
-        .0
-        .trim()
-        .chars()
-        .map(|c| match c {
-            '-' => '+',
-            '_' => '/',
-            c => c,
-        })
-        .filter(|c| *c != '=' && !c.is_whitespace())
-        .collect();
-    let bytes = base64::engine::general_purpose::STANDARD_NO_PAD
-        .decode(cleaned)
-        .map_err(|e| js_error(&ctx, format!("不是有效的 Base64：{e}")))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let bytes = Encoding::Base64
+        .decode(&text.0)
+        .map_err(|e| js_error(&ctx, e))?;
+    Ok(Encoding::Utf8.encode(&bytes))
 }
 
 /// `util.hash(algorithm, text, { input?, output? })`: the input is taken as utf8 bytes and the output is hexadecimal by default.

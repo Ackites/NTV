@@ -3,7 +3,7 @@
 // both have the credits. Whatever there is gets used and a missing item takes no part in the comparison (costing no points).
 // A multi-season show (one TMDB entry per show) is matched as the picked season: resource sites list each season as its own film, so the season number and that season's year have to line up
 // and the external ids belong to the whole show without naming a season, so they are not used then.
-import type { MediaDetail, Season } from "ntv-native";
+import type { MediaDetail, MediaKind, Season } from "ntv-native";
 
 export interface MatchTarget {
   /** The title (the library's, Chinese where possible). */
@@ -14,7 +14,7 @@ export interface MatchTarget {
   aliases: string[];
   year: string | null;
   /** A film or a series; null when unknown. */
-  kind: "movie" | "tv" | null;
+  kind: MediaKind | null;
   /** The external ids (`douban`, `tmdb`, `imdb`). */
   ids: Record<string, string>;
   /** The names of the directors and the cast. */
@@ -34,7 +34,7 @@ export function matchTargetOf(detail: MediaDetail, season: Season | null = null)
     originalTitle: m.originalTitle ?? null,
     aliases: detail.aliases,
     year: (season ? season.year : null) ?? m.year ?? null,
-    kind: m.kind === "movie" || m.kind === "tv" ? m.kind : null,
+    kind: m.kind,
     ids: season ? {} : detail.ids,
     people: [...detail.directors, ...detail.cast.slice(0, MAX_CAST)].map((p) => p.name),
     season: season?.number ?? null,

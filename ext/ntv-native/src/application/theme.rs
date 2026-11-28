@@ -3,10 +3,7 @@
 //! A shader is first checked with nsh's compiler here: one that does not compile is dropped (with a log line) and the glass falls back to the backdrop blur.
 //! Otherwise the shader view in the UI would only draw the background color and the glass would turn transparent.
 
-use super::{
-    catalog::parse,
-    runtime::{self, PluginError, PluginRef},
-};
+use super::runtime::{self, PluginError, PluginRef, decode};
 use crate::{
     domain::{Capability, PluginManifest, ThemeSpec},
     infrastructure::script::Services,
@@ -15,7 +12,7 @@ use crate::{
 /// The theme `theme.get()` gave.
 pub async fn theme(plugin: &PluginRef, services: Services) -> Result<ThemeSpec, PluginError> {
     let value = runtime::call(plugin, Capability::Theme, "get", &[], services).await?;
-    let mut spec = parse::<ThemeSpec>(value, "theme.get")?.normalize();
+    let mut spec = decode::<ThemeSpec>(value, "theme.get")?.normalize();
     if let Some(source) = &spec.glass.shader
         && let Err(e) = nsh_core::shader::Shader::compile(source)
     {
@@ -31,21 +28,8 @@ pub async fn theme(plugin: &PluginRef, services: Services) -> Result<ThemeSpec, 
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
     use super::*;
-    use crate::infrastructure::{
-        http::Request,
-        script::{FetchFuture, Fetcher, block_on},
-    };
-
-    struct NoNetwork;
-
-    impl Fetcher for NoNetwork {
-        fn send(&self, request: Request) -> FetchFuture {
-            panic!("不应联网：{}", request.url)
-        }
-    }
+    use crate::infrastructure::script::block_on;
 
     #[test]
     fn 取主题并整理() {
@@ -55,7 +39,7 @@ mod tests {
                     .to_owned(),
             ..PluginRef::default()
         };
-        let t = block_on(theme(&p, Services::with_fetcher(Rc::new(NoNetwork)))).unwrap();
+        let t = block_on(theme(&p, Services::offline())).unwrap();
         assert_eq!(t.colors.len(), 1);
         assert_eq!(t.colors["highlight"], "#ff9500");
         assert_eq!(t.glass.blur, 12.0);
@@ -68,7 +52,7 @@ mod tests {
                 .replace("return sample_backdrop(uv);", "return nope;"),
             ..p.clone()
         };
-        let t = block_on(theme(&broken, Services::with_fetcher(Rc::new(NoNetwork)))).unwrap();
+        let t = block_on(theme(&broken, Services::offline())).unwrap();
         assert_eq!((t.glass.shader, t.glass.blur), (None, 12.0));
     }
 }

@@ -1,11 +1,13 @@
 // The picture while casting: it covers the local video, the top bar shows the title and "device · state" and it controls the TV — back / forward 10 seconds, play / pause, the progress bar, the volume and ending the cast.
 // It only displays and reports actions while the playback page reads the state from store/cast.
 import { signal, Text, View } from "nsh";
-import type { CastStatus } from "ntv-player";
+import type { CastState, CastStatus } from "ntv-player";
 import { formatDuration } from "../../lib/time";
 import { Button, Icon, IconButton, SeekBar, Spinner } from "../../ui";
 
-const LABEL: Record<string, string> = {
+/** The state text (the casting view only shows while casting and idle appears only for the instant before a cast starts). */
+const LABEL: Record<CastState, string> = {
+  idle: "",
   connecting: "连接中",
   loading: "加载中",
   playing: "播放中",
@@ -40,7 +42,7 @@ export function CastOverlay(props: {
           <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
           <View class="flex-row items-center gap-1.5">
             <Icon name="cast" size="sm" />
-            <Text class="flex-1 text-[13px] text-scrim-foreground/70 line-clamp-1">{`${s().deviceName} · ${LABEL[s().state] ?? ""}`}</Text>
+            <Text class="flex-1 text-[13px] text-scrim-foreground/70 line-clamp-1">{`${s().deviceName} · ${LABEL[s().state]}`}</Text>
           </View>
         </View>
         <Button label="结束投屏" size="sm" variant="glass" onPress={props.onStop} />

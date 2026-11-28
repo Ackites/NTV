@@ -5,7 +5,7 @@ use url::Url;
 
 use super::{catalog, resolver, runtime::PluginRef, source, theme};
 use crate::{
-    domain::{Appearance, Capability, PluginManifest, SectionLayout},
+    domain::{Appearance, Capability, MediaKind, PluginManifest, SectionLayout},
     infrastructure::{
         http::{Reply, Request},
         script::{FetchFuture, Fetcher, Services, block_on},
@@ -49,18 +49,10 @@ fn 示例清单都有效() {
     assert_eq!(fields, ["url", "username", "password"]);
 }
 
-struct NoNetwork;
-
-impl Fetcher for NoNetwork {
-    fn send(&self, request: Request) -> FetchFuture {
-        panic!("不应联网：{}", request.url)
-    }
-}
-
 #[test]
 fn 最小媒体库() {
     let p = plugin(HELLO, &[]);
-    let services = || Services::with_fetcher(Rc::new(NoNetwork));
+    let services = || Services::offline();
     let sections = block_on(catalog::home(&p, services())).unwrap();
     assert_eq!(sections.len(), 3);
     assert_eq!(
@@ -256,11 +248,7 @@ fn 网页播放页解析() {
 
 #[test]
 fn 橙色主题() {
-    let t = block_on(theme::theme(
-        &plugin(THEME, &[]),
-        Services::with_fetcher(Rc::new(NoNetwork)),
-    ))
-    .unwrap();
+    let t = block_on(theme::theme(&plugin(THEME, &[]), Services::offline())).unwrap();
     assert_eq!(t.colors["highlight"], "#ff9f0a");
     assert_eq!(t.colors.len(), 4);
     assert_eq!((t.glass.blur, t.glass.shader.as_deref()), (32.0, None));
@@ -269,11 +257,7 @@ fn 橙色主题() {
 #[test]
 fn 浅色主题_按配置项选强调色与圆角() {
     let run = |config: &[(&str, &str)]| {
-        block_on(theme::theme(
-            &plugin(LIGHT, config),
-            Services::with_fetcher(Rc::new(NoNetwork)),
-        ))
-        .unwrap()
+        block_on(theme::theme(&plugin(LIGHT, config), Services::offline())).unwrap()
     };
     let t = run(&[]);
     assert_eq!(t.appearance, Appearance::Light);
@@ -290,7 +274,7 @@ fn 浅色主题_按配置项选强调色与圆角() {
 #[test]
 fn 一体插件_同名函数各归各的扩展点() {
     let p = plugin(ALL_IN_ONE, &[("ACCENT", "pink")]);
-    let services = || Services::with_fetcher(Rc::new(NoNetwork));
+    let services = || Services::offline();
     let m = PluginManifest::parse(ALL_IN_ONE).unwrap();
     assert_eq!(
         m.provides,
@@ -298,12 +282,8 @@ fn 一体插件_同名函数各归各的扩展点() {
     );
     let media = block_on(catalog::search(&p, services(), "示例", 1)).unwrap();
     assert_eq!(
-        media
-            .items
-            .iter()
-            .map(|m| m.kind.as_str())
-            .collect::<Vec<_>>(),
-        ["movie", "tv"]
+        media.items.iter().map(|m| m.kind).collect::<Vec<_>>(),
+        [MediaKind::Movie, MediaKind::Tv]
     );
     let items = block_on(source::search(&p, services(), "剧集", 1)).unwrap();
     assert_eq!(items.items.len(), 1);

@@ -24,6 +24,35 @@ pub struct DownloadTask {
     pub meta: String,
 }
 
+/// How far one download has got (the name Java's `Downloads.stateName` writes; an unrecognized one counts as queued).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase", from = "String")]
+pub enum DownloadState {
+    /// Queued (including one waiting to resume after a restart).
+    #[default]
+    Queued,
+    Downloading,
+    /// Paused: what was downloaded is kept.
+    Paused,
+    Done,
+    Failed,
+    /// Being deleted.
+    Removing,
+}
+
+impl From<String> for DownloadState {
+    fn from(name: String) -> Self {
+        match name.as_str() {
+            "downloading" => Self::Downloading,
+            "paused" => Self::Paused,
+            "done" => Self::Done,
+            "failed" => Self::Failed,
+            "removing" => Self::Removing,
+            _ => Self::Queued,
+        }
+    }
+}
+
 /// The current state of one download.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -32,8 +61,7 @@ pub struct DownloadItem {
     pub url: String,
     pub headers: BTreeMap<String, String>,
     pub meta: String,
-    /// queued, downloading, paused, done, failed, removing.
-    pub state: String,
+    pub state: DownloadState,
     /// 0 to 100.
     pub percent: f64,
     /// The bytes downloaded.
@@ -137,5 +165,31 @@ mod platform {
 
     pub(super) fn remove(_: &str) -> Result<(), String> {
         Err(UNSUPPORTED.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 下载状态按名字读出_不认识的当作排队() {
+        let items: Vec<DownloadItem> = serde_json::from_str(
+            r#"[{"id":"a","state":"done","percent":100},{"id":"b","state":"restarting"},{"id":"c"}]"#,
+        )
+        .unwrap();
+        let states: Vec<_> = items.iter().map(|d| d.state).collect();
+        assert_eq!(
+            states,
+            [
+                DownloadState::Done,
+                DownloadState::Queued,
+                DownloadState::Queued
+            ]
+        );
+        assert_eq!(
+            serde_json::to_value(DownloadState::Removing).unwrap(),
+            "removing"
+        );
     }
 }

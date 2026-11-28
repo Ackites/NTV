@@ -8,12 +8,12 @@ mod source;
 mod theme;
 
 pub use config::{ConfigField, ConfigOption, FieldKind};
-pub use media::{Media, MediaDetail, MediaPage, Person, Season};
+pub use media::{Media, MediaDetail, MediaKind, MediaPage, Person, Season};
 pub use plugin::{Capability, ManifestError, PluginManifest};
 pub use resolve::Resolved;
 pub use section::{
     BuiltinSection, Fact, Page, Section, SectionLayout, Tile, default_detail_sections,
     normalize_sections,
 };
-pub use source::{Episode, PlayLine, SourceDetail, SourceItem, SourcePage};
+pub use source::{Episode, PlayLine, SourceDetail, SourceItem, SourceKind, SourcePage};
 pub use theme::{Appearance, GlassSpec, ShapeSpec, ThemeSpec};

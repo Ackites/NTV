@@ -2,10 +2,9 @@
 //!
 //! Plugin return values are normalized into domain types with single invalid entries dropped; a wrong overall shape is an error.
 
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::runtime::{self, PluginError, PluginRef};
+use super::runtime::{self, PluginError, PluginRef, array, decode, page_parts};
 use crate::{
     domain::{
         Capability, Media, MediaDetail, MediaPage, Page, Section, default_detail_sections,
@@ -67,7 +66,7 @@ pub async fn detail(
                 Some(Value::Array(items)) => normalize_sections(items, Page::Detail),
                 _ => default_detail_sections(),
             };
-            let detail: MediaDetail = parse(value, "detail")?;
+            let detail: MediaDetail = decode(value, "detail")?;
             let mut detail = detail
                 .normalize()
                 .ok_or_else(|| PluginError::Invalid("detail 缺少 id、title 或 kind".to_owned()))?;
@@ -116,31 +115,6 @@ fn page_of(value: Value, export: &str) -> Result<MediaPage, PluginError> {
         .filter_map(|v| serde_json::from_value::<Media>(v).ok()?.normalize())
         .collect();
     Ok(MediaPage { items, has_more })
-}
-
-pub(super) fn page_parts(value: Value, export: &str) -> Result<(Vec<Value>, bool), PluginError> {
-    let Value::Object(mut object) = value else {
-        return Err(PluginError::Invalid(format!(
-            "{export} 应返回 {{ items, hasMore }}"
-        )));
-    };
-    let items = array(object.remove("items").unwrap_or(Value::Null), export)?;
-    let has_more = object
-        .get("hasMore")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    Ok((items, has_more))
-}
-
-fn array(value: Value, export: &str) -> Result<Vec<Value>, PluginError> {
-    match value {
-        Value::Array(items) => Ok(items),
-        _ => Err(PluginError::Invalid(format!("{export} 应返回数组"))),
-    }
-}
-
-pub(super) fn parse<T: DeserializeOwned>(value: Value, export: &str) -> Result<T, PluginError> {
-    serde_json::from_value(value).map_err(|e| PluginError::Invalid(format!("{export}：{e}")))
 }
 
 #[cfg(test)]

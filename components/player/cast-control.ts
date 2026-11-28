@@ -1,5 +1,6 @@
 // The playback page's casting control: starting and ending a cast, casting the new episode on an episode change, handing the TV's progress back to the playback page and telling it to move on when the TV finishes an episode.
 import { cleanup, effect, signal, untracked } from "nsh";
+import type { CastState } from "ntv-player";
 import { castStatus, startCast, stopCast, watchCast } from "../../store/cast";
 
 /** The TV stopping this close to the end counts as finishing the episode. */
@@ -29,11 +30,12 @@ export function castControl(deps: {
   /** Where the next cast starts: the local position when starting a cast and 0 after an episode change. */
   let nextStart = 0;
   /** The TV's last reported state and position (to tell whether the episode finished). */
-  let last = { state: "", position: 0, duration: 0 };
+  const fresh = (): { state: CastState; position: number; duration: number } => ({ state: "idle", position: 0, duration: 0 });
+  let last = fresh();
 
   const cast = (device: string, media: CastMedia, start: number) => {
     castUrl = media.url;
-    last = { state: "", position: 0, duration: 0 };
+    last = fresh();
     void startCast({ device, url: media.url, headers: media.headers, title: media.title, start, local: media.local });
   };
 
