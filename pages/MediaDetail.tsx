@@ -14,7 +14,7 @@ import { EpisodeRows } from "../components/playback/EpisodeRows";
 import { PlayActions } from "../components/playback/PlayActions";
 import { MediaRow } from "../components/MediaRow";
 import { SectionBlock } from "../components/sections/SectionBlock";
-import { ImageRow, PeopleRow } from "../components/sections/rows";
+import { creditsOf, ImageRow, PeopleRow } from "../components/sections/rows";
 import { TextBlock } from "../components/sections/text";
 import { errorMessage } from "../lib/error";
 import { type MatchTarget, matchTargetOf, titleTarget } from "../lib/match/target";
@@ -271,7 +271,7 @@ function DetailBody(props: { plugin: Plugin; id: string; detail: Detail; referer
 function DetailSection(props: { plugin: Plugin; id: string; detail: Detail; referer: string | null; overview: boolean; section: Section }) {
   const d = props.detail;
   const title = (fallback: string) => props.section.title || fallback;
-  const people = () => [...d.directors.map((p) => ({ ...p, role: p.role ?? "导演" })), ...d.cast];
+  const people = () => creditsOf(d);
   switch (props.section.builtin) {
     case "overview":
       return (

@@ -38,6 +38,10 @@ export const missingSettings = (plugin: Plugin): ConfigField[] => missingFields(
 /** The plugin is usable: every required plugin setting is filled in. */
 export const isConfigured = (plugin: Plugin) => missingSettings(plugin).length === 0;
 
+/** The identity of a plugin with its version and settings: a change to any of them makes its users (the home page, the theme) reload. */
+export const pluginKey = (plugin: Plugin): string =>
+  `${plugin.manifest.id}|${plugin.manifest.version}|${JSON.stringify(settingsOf(plugin))}`;
+
 /** The reference used to call a plugin: the plugin settings plus the instance settings `fields` (the instance winning on a clash, which the manifest rules out). It cannot be cancelled; see lib/cancel for that. */
 export function refOf(plugin: Plugin, fields: Record<string, string> = {}): PluginRef {
   return { source: plugin.source, config: { ...settingsOf(plugin), ...fields } };

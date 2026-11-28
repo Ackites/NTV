@@ -1,6 +1,6 @@
 // The horizontal rows of the other layouts: category tiles, people and images.
 import { Scroll, Text, View } from "nsh";
-import type { Person, Tile } from "ntv-native";
+import type { MediaDetail, Person, Tile } from "ntv-native";
 import { Artwork, GUTTER_X, ICON_NAMES, type IconName, SectionHeader, TABLET } from "../../ui";
 import { CategoryTile, type TileLook } from "../MediaTiles";
 
@@ -52,6 +52,12 @@ export function TileRow(props: { title: string; tiles: readonly Tile[]; onOpen: 
     </View>
   );
 }
+
+/** A detail's credits: the directors first (unlabeled ones counting as directors) and then the cast. */
+export const creditsOf = (detail: MediaDetail): Person[] => [
+  ...detail.directors.map((p) => ({ ...p, role: p.role ?? "导演" })),
+  ...detail.cast,
+];
 
 /** A row of people: round avatars with the name and role below. */
 export function PeopleRow(props: { title: string; people: readonly Person[]; referer: string | null }) {

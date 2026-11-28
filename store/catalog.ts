@@ -4,7 +4,7 @@ import { Catalog, type Media, type MediaDetail, type MediaPage, type Section } f
 import { cancellable } from "../lib/cancel";
 import { persisted } from "./persist";
 import { builtinPlugins, type Plugin, pluginById, provides } from "./plugins";
-import { isConfigured, refOf, settingsLoaded, settingsOf } from "./settings";
+import { isConfigured, pluginKey, refOf, settingsLoaded } from "./settings";
 import { subscriptionsLoaded } from "./subscriptions";
 
 /** The home source the user picked (a plugin id). */
@@ -42,10 +42,7 @@ export function forgetPrimary(pluginId: string) {
 export const catalogReady = () => choice.loaded() && settingsLoaded() && subscriptionsLoaded();
 
 /** The identity of the home source and its settings, which recreates the home page and search when it changes (a new source or a changed token both need a reload). */
-export function primaryKey(): string {
-  const plugin = primaryCatalog();
-  return `${plugin.manifest.id}|${plugin.manifest.version}|${JSON.stringify(settingsOf(plugin))}`;
-}
+export const primaryKey = (): string => pluginKey(primaryCatalog());
 
 // The functions taking data below all accept a `signal` (a resource's info.signal and the like), which stops the plugin side too when aborted (lib/cancel).
 

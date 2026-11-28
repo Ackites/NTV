@@ -1,7 +1,7 @@
 // The theme: the theme plugin the user picked (the theme extension point), or the app's own theme (theme.json) and frosted glass without one. See lib/theme for applying it.
 import { persisted } from "./persist";
 import { type Plugin, pluginById, provides } from "./plugins";
-import { isConfigured, settingsOf } from "./settings";
+import { isConfigured, pluginKey } from "./settings";
 
 /** The id of the theme plugin the user picked; null for the default theme. */
 const choice = persisted<{ plugin: string | null }>("ntv.theme.v1", { plugin: null }, (raw) => {
@@ -34,5 +34,5 @@ export function forgetTheme(pluginId: string) {
 /** The current theme's identity, reapplied only when the plugin, the version or the settings change. */
 export function themeKey(): string {
   const plugin = activeTheme();
-  return plugin ? `${plugin.manifest.id}|${plugin.manifest.version}|${JSON.stringify(settingsOf(plugin))}` : "";
+  return plugin ? pluginKey(plugin) : "";
 }

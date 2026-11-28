@@ -1,0 +1,337 @@
+// The playback page's "now playing": which line and episode, how far it has got, resuming and skipping the intro and end credits, when to record the history, moving on when an episode ends and retrying after an error.
+// It only holds the state and the rules without drawing any UI (the same split as components/playback/controller on the detail page):
+// and drives the player with the URL, headers, paused flag and speed it gives while drawing the controls from its progress and state; the TV's progress comes back here too while casting (castProgress).
+//
+// - Resuming, retrying and skipping the intro all use "seek once after this episode loads" (pendingSeek), and no history is recorded before that (which would overwrite the resume position with 0).
+// - With an intro set playback starts after it (resuming as usual when the resume position is past it), and reaching "remaining ≤ the end credits" moves straight to the next episode (once only, and not on the last one).
+// - The history is recorded on starting, pausing, seeking, changing episodes, finishing and leaving, at most every 5 seconds during playback, and an episode is marked watched before moving on (so resuming starts at the next one).
+// - Changing the line tries to stay on the same episode.
+// It has to be created inside a component (the URL resolving resources and timers die with the component, which records the history once on unmount).
+import { batch, cleanup, effect, type NativeComponentRef, resource, signal, untracked } from "nsh";
+import type { PlayLine } from "ntv-native";
+import { errorMessage } from "../../lib/error";
+import { describePlaybackError, type PlaybackError } from "../../lib/playback-error";
+import { playUrlOf } from "../../lib/playability";
+import { recordHistory } from "../../store/history";
+import { playbackRate, skipOf } from "../../store/player-prefs";
+import type { MediaSnapshot } from "../../store/snapshot";
+import type { Track } from "../VideoPlayer";
+
+/** The minimum interval (ms) between history records during playback. */
+const SAVE_INTERVAL = 5000;
+
+/** Once playing, the buffering has to last this long (ms) before the spinner shows, so the brief buffering a 10 second seek causes does not flash the play button into a spinner. */
+const STALL_DELAY = 600;
+
+/** A resume position under this many seconds starts from the beginning and one this close to the end is not seeked to. */
+const RESUME_MARGIN = 5;
+
+/** A retry clears the URL first and sets it back this long (ms) later so the player reloads the same URL. */
+const RELOAD_GAP = 50;
+
+/** The speed of a long press speed up: 2x below 2x and 3x at 2x or above. */
+export const boostOf = (rate: number) => (rate < 2 ? 2 : 3);
+
+export interface Tracks {
+  audio: Track[];
+  text: Track[];
+  textOff: boolean;
+}
+
+export type PlayerSession = ReturnType<typeof playerSession>;
+
+export function playerSession(deps: {
+  /** This media, which the history and the intro and end credits skipping are recorded against. */
+  media: MediaSnapshot;
+  /** The matched playback source instance and film id (for the history). */
+  instance: string;
+  itemId: string;
+  lines: PlayLine[];
+  /** The starting line, episode index and position (seconds, 0 for the beginning), read once at creation and held here afterwards. */
+  line: number;
+  episode: number;
+  start: number;
+  /** The native player (undefined before it is attached), which seek commands go to. */
+  player: () => NativeComponentRef | undefined;
+  /** Something the user should see changed (a new episode, a seek, a pause, an error, the end), which makes the playback page show the controls. */
+  onActivity: () => void;
+}) {
+  const lineIndex = signal(deps.line);
+  const episodeIndex = signal(deps.episode);
+  const paused = signal(false);
+  const time = signal(0);
+  const duration = signal(0);
+  const buffering = signal(true);
+  const error = signal<string | null>(null);
+  /** The preview position while the progress bar (or a horizontal swipe) is dragged; null when it is not. */
+  const scrub = signal<number | null>(null);
+  /** Retrying: the URL is cleared and set back. */
+  const reloading = signal(false);
+  /** Speeding up on a long press. */
+  const boosting = signal(false);
+  const cue = signal("");
+  const tracks = signal<Tracks>({ audio: [], text: [], textOff: true });
+
+  const line = () => deps.lines[lineIndex()];
+  const episode = () => line()?.episodes[episodeIndex()];
+  const hasNext = () => episodeIndex() + 1 < (line()?.episodes.length ?? 0);
+  const skip = () => skipOf(deps.media);
+  /** The URL and headers handed to the player for this episode (resolved again on a retry). */
+  const playUrl = resource(
+    () => (reloading() ? null : (episode() ?? null)),
+    (e, { signal }) => playUrlOf(e, signal),
+  );
+
+  /** The position to seek to: seeked once after this episode loads (resuming, retrying, skipping the intro). */
+  let pendingSeek = deps.start;
+  /** Whether this episode has loaded: time is still 0 before that, so recording would overwrite the resume position with 0. */
+  let loaded = false;
+  /** Whether this episode has already moved on by the end credits setting (once only). */
+  let outroDone = false;
+  let lastSave = 0;
+  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Records the playback history. */
+  const save = () => {
+    const l = line();
+    const e = episode();
+    if (!loaded || !l || !e) return;
+    lastSave = Date.now();
+    recordHistory({
+      media: deps.media,
+      instance: deps.instance,
+      itemId: deps.itemId,
+      lineName: l.name,
+      episodeIndex: episodeIndex(),
+      episodeName: e.name,
+      position: time(),
+      duration: duration(),
+    });
+  };
+  /** During playback: recorded only when SAVE_INTERVAL has passed since the last record. */
+  const saveSometimes = () => {
+    if (Date.now() - lastSave > SAVE_INTERVAL) save();
+  };
+
+  cleanup(() => {
+    save();
+    clearTimeout(reloadTimer);
+    clearTimeout(stallTimer);
+  });
+
+  // A URL that cannot be resolved enters the error state like a playback error and can be retried
+  effect(() => {
+    const failure = playUrl.error();
+    if (!failure) return;
+    untracked(() => {
+      batch(() => {
+        error.set(`无法解析播放地址：${errorMessage(failure)}`);
+        buffering.set(false);
+      });
+      deps.onActivity();
+    });
+  });
+
+  /** Whether the spinner shows: at once while this episode loads, after STALL_DELAY of buffering once playing and hidden at once when it ends. */
+  const stalled = signal(true);
+  effect(() => {
+    const isBuffering = buffering();
+    const started = duration() > 0;
+    clearTimeout(stallTimer);
+    if (!isBuffering) stalled.set(false);
+    else if (!started) stalled.set(true);
+    else stallTimer = setTimeout(() => stalled.set(true), STALL_DELAY);
+  });
+
+  const seekTo = (seconds: number) => {
+    deps.player()?.command("seek", seconds);
+    batch(() => {
+      time.set(seconds);
+      scrub.set(null);
+    });
+    save();
+    deps.onActivity();
+  };
+
+  /** Plays episode `e` of line `l` from the beginning, first recording the current episode's progress. */
+  const playEpisode = (l: number, e: number) => {
+    save();
+    loaded = false;
+    outroDone = false;
+    pendingSeek = 0;
+    batch(() => {
+      lineIndex.set(l);
+      episodeIndex.set(e);
+      time.set(0);
+      duration.set(0);
+      error.set(null);
+      paused.set(false);
+      buffering.set(true);
+      cue.set("");
+    });
+    deps.onActivity();
+  };
+
+  /** Changing the line tries to stay on the same episode. */
+  const switchLine = (index: number) => {
+    const target = Math.min(episodeIndex(), (deps.lines[index]?.episodes.length ?? 1) - 1);
+    playEpisode(index, Math.max(target, 0));
+  };
+
+  /** Moves to the next episode, marking this one watched first (so resuming starts at the next one). */
+  const advance = () => {
+    time.set(duration());
+    playEpisode(lineIndex(), episodeIndex() + 1);
+  };
+
+  /** Retries after an error: resolved again, loaded again and back at the position it failed at. */
+  const retry = () => {
+    pendingSeek = time();
+    loaded = false;
+    batch(() => {
+      error.set(null);
+      buffering.set(true);
+      reloading.set(true);
+    });
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => reloading.set(false), RELOAD_GAP);
+  };
+
+  const setPaused = (value: boolean) => {
+    paused.set(value);
+    save();
+    deps.onActivity();
+  };
+
+  /** A relative seek (forward or back 10 seconds) kept within this episode, with no seek while the duration is unknown. */
+  const skipBy = (delta: number) => {
+    const d = duration();
+    if (d <= 0) return;
+    seekTo(Math.min(Math.max(time() + delta, 0), d));
+  };
+
+  // ---------- The native player's events ----------
+
+  const onLoad = (e: { duration: number }) => {
+    loaded = true;
+    outroDone = false;
+    batch(() => {
+      duration.set(e.duration);
+      buffering.set(false);
+    });
+    // An intro is set and playback starts from the beginning: it starts after the intro
+    const intro = untracked(skip).intro;
+    if (intro > 0 && pendingSeek < intro && (e.duration <= 0 || intro < e.duration - RESUME_MARGIN)) pendingSeek = intro;
+    if (pendingSeek > RESUME_MARGIN && (e.duration <= 0 || pendingSeek < e.duration - RESUME_MARGIN)) {
+      deps.player()?.command("seek", pendingSeek);
+      time.set(pendingSeek);
+    }
+    pendingSeek = 0;
+    save();
+  };
+
+  const onProgress = (e: { currentTime: number; duration: number }) => {
+    batch(() => {
+      if (untracked(scrub) === null) time.set(e.currentTime);
+      if (e.duration > 0) duration.set(e.duration);
+    });
+    // The set end credits are reached: straight to the next episode
+    const outro = untracked(skip).outro;
+    if (!outroDone && outro > 0 && e.duration > 0 && e.duration - e.currentTime <= outro && untracked(hasNext)) {
+      outroDone = true;
+      advance();
+      return;
+    }
+    saveSometimes();
+  };
+
+  const onError = (e: PlaybackError) => {
+    // The raw error code and message only go to the log while the UI shows a Chinese explanation
+    console.warn(`ntv.player 播放错误 code=${e.code ?? ""} status=${e.status ?? ""} message=${e.message}`);
+    batch(() => {
+      error.set(describePlaybackError(e));
+      buffering.set(false);
+    });
+    deps.onActivity();
+  };
+
+  /** This episode ended: the next one plays if there is one, otherwise it stops at the end. */
+  const onEnd = () => {
+    if (untracked(hasNext)) return advance();
+    time.set(untracked(duration));
+    save();
+    paused.set(true);
+    deps.onActivity();
+  };
+
+  // ---------- Casting ----------
+
+  /** The TV's progress while casting, recorded as this episode's progress in the history. */
+  const castProgress = (position: number, total: number) => {
+    loaded = true;
+    batch(() => {
+      time.set(position);
+      duration.set(total);
+    });
+    saveSometimes();
+  };
+
+  /** Ends the cast and carries on from `position` on the phone. */
+  const resumeAt = (position: number) => {
+    time.set(position);
+    deps.player()?.command("seek", position);
+    paused.set(false);
+    deps.onActivity();
+  };
+
+  return {
+    lineIndex: () => lineIndex(),
+    episodeIndex: () => episodeIndex(),
+    line,
+    episode,
+    hasNext,
+    /** This episode's resolved URL and headers (casting uses them too); undefined while resolving. */
+    playUrl: () => playUrl(),
+    src: () => (reloading() ? "" : (playUrl()?.url ?? "")),
+    headers: () => playUrl()?.headers ?? {},
+    paused: () => paused(),
+    /** The speed handed to the player, raised temporarily by a long press speed up. */
+    rate: () => (boosting() ? boostOf(playbackRate()) : playbackRate()),
+    /** This media's intro and end credits skipping settings. */
+    skip,
+    time: () => time(),
+    duration: () => duration(),
+    /** The position shown on the controls: the preview one while dragging. */
+    position: () => scrub() ?? time(),
+    scrubbing: () => scrub() !== null,
+    /** Shows the spinner. */
+    stalled: () => stalled(),
+    error: () => error(),
+    cue: () => cue(),
+    tracks: () => tracks(),
+
+    playEpisode,
+    switchLine,
+    advance,
+    retry,
+    seekTo,
+    skipBy,
+    setPaused,
+    togglePaused: () => setPaused(!untracked(paused)),
+    /** Previews `seconds` while dragging (the progress bar follows it and the player's progress does not override it for now); null ends the drag. */
+    preview: (seconds: number | null) => scrub.set(seconds),
+    boost: (on: boolean) => boosting.set(on),
+
+    onLoad,
+    onProgress,
+    onBuffer: (e: { isBuffering: boolean }) => buffering.set(e.isBuffering),
+    onError,
+    onEnd,
+    onTracks: (e: Tracks) => tracks.set(e),
+    onCues: (e: { text: string }) => cue.set(e.text),
+
+    castProgress,
+    resumeAt,
+  };
+}
