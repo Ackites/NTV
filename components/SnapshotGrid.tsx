@@ -4,7 +4,7 @@ import { type JSX, View } from "nsh";
 import { openMedia } from "../nav";
 import { refererFor } from "../store/plugins";
 import { type MediaSnapshot, mediaKeyOf } from "../store/snapshot";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton, PAGE_END } from "../ui";
 import { PosterTile } from "./MediaTiles";
 import { PosterGrid } from "./PosterGrid";
 
@@ -28,7 +28,7 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
     <PosterGrid
       each={props.items}
       keyExtractor={(e) => mediaKeyOf(e.media)}
-      contentClass="pt-2 pb-[env(safe-area-inset-bottom)]"
+      contentClass={`pt-2 ${PAGE_END}`}
       empty={<View class="items-center p-8">{props.empty}</View>}
     >
       {/* 单元格会被复用：在用到的地方读 item()，不在这里存状态 */}

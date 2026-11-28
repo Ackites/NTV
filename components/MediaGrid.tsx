@@ -4,7 +4,7 @@ import type { Media } from "ntv-native";
 import { errorMessage } from "../lib/error";
 import type { PagedList } from "../lib/paged";
 import { openMedia } from "../nav";
-import { Button, Empty, Spinner } from "../ui";
+import { Button, Empty, PAGE_END, Spinner } from "../ui";
 import { PosterTile } from "./MediaTiles";
 import { PosterGrid } from "./PosterGrid";
 
@@ -19,7 +19,7 @@ export function MediaGrid(props: {
 }) {
   const feed = props.feed;
   const footer = (
-    <View class="items-center p-4 pb-[env(safe-area-inset-bottom)]">
+    <View class={`items-center px-4 pt-4 ${PAGE_END}`}>
       <If when={feed.items().length > 0 && feed.loading()}>
         <Spinner />
       </If>

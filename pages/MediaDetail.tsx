@@ -24,7 +24,7 @@ import { isFavorite, toggleFavorite } from "../store/favorites";
 import { lastSeasonOf } from "../store/history";
 import { imageReferer, type Plugin, pluginById } from "../store/plugins";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
-import { ActionButton, Artwork, Badge, Button, Empty, GUTTER_X, Page, Skeleton, TABLET, wideLayout } from "../ui";
+import { ActionButton, Artwork, Badge, Button, Empty, GUTTER_X, Page, PAGE_END, Skeleton, TABLET, wideLayout } from "../ui";
 
 /** The most stills shown. */
 const MAX_STILLS = 12;
@@ -114,7 +114,7 @@ export function MediaDetail(props: MediaRef) {
             </SideHero>
           </If>
 
-          <View class="gap-7 pt-7 pb-[env(safe-area-inset-bottom)]">
+          <View class={`gap-7 pt-7 ${PAGE_END}`}>
             <EpisodeRows playback={playback} seasons={seasons()} onSeason={(n) => chosen.set(n)} />
             <If when={!detail.error()} else={
               <Empty icon="alert" title="资料加载失败" description={errorMessage(detail.error())}>

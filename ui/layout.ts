@@ -25,6 +25,12 @@ export const BLEED_X = TABLET ? "-mx-12" : "-mx-4";
 /** A readable width column, centered and at most 720 points on a tablet and the full width on a phone. */
 export const READABLE = "w-full max-w-[720px] self-center";
 
+/**
+ * The space at the end of a scrollable page: 24 points beyond the system gesture bar or navigation bar, so the last block does not touch the screen's bottom edge.
+ * The safe area alone (`pb-[env(safe-area-inset-bottom)]`) is not enough, since it is 0 with three button navigation and on devices without a gesture bar.
+ */
+export const PAGE_END = "pb-[calc(env(safe-area-inset-bottom)+24px)]";
+
 /** A wide screen: a sideways tablet (subscribed where read, changing on rotation). */
 export function wideLayout(): boolean {
   const { width, height } = windowSize();

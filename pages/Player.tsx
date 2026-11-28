@@ -43,7 +43,7 @@ import { imageReferer, pluginById } from "../store/plugins";
 import { instanceById } from "../store/instances";
 import { playbackRate, resizeMode, setPlaybackRate, setResizeMode, setSkip } from "../store/player-prefs";
 import type { MediaSnapshot } from "../store/snapshot";
-import { Button, GUTTER, GUTTER_X, IconButton, Panel, Spinner, TABLET, wideLayout } from "../ui";
+import { Button, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, Spinner, TABLET, wideLayout } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
@@ -419,7 +419,7 @@ export function Player(props: {
 
           {/* 视频下方：封面与片名、简介、线路与选集、演职员，占满整宽 */}
           <If when={!fullscreen()}>
-            <View class="gap-7 pt-6 pb-[env(safe-area-inset-bottom)]">
+            <View class={`gap-7 pt-6 ${PAGE_END}`}>
               <NowPlaying media={props.media} subtitle={subtitle()} detail={detail()} />
               <If when={detail()?.media.overview}>{(text) => <TextBlock text={text()} lines={3} />}</If>
               <EpisodePanel

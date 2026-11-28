@@ -12,7 +12,7 @@ export const SHEET_BACKDROP = "bg-scrim/60";
 /**
  * On a tablet it does not fill the screen's width but centers at 600 points at most (what Material's bottom panels do on large screens).
  */
-export const BOTTOM_SHEET = `rounded-t-[20px] bg-card pb-[env(safe-area-inset-bottom)] ${TABLET ? "w-full max-w-[600px] mx-auto" : ""}`;
+export const BOTTOM_SHEET = `rounded-t-[20px] bg-card pb-[calc(env(safe-area-inset-bottom)+12px)] ${TABLET ? "w-full max-w-[600px] mx-auto" : ""}`;
 
 export function Panel(props: {
   open: boolean;
@@ -47,7 +47,7 @@ export function Panel(props: {
         {props.title}
       </Text>
       <Scroll class="shrink" scrollbar={false}>
-        <View class="gap-6 pt-3 pb-5">{props.children}</View>
+        <View class="gap-6 pt-3 pb-2">{props.children}</View>
       </Scroll>
     </Sheet>
   );

@@ -4,7 +4,7 @@
 import { type JSX, Scroll, Text, untracked, View } from "nsh";
 import { NavPage } from "nsh/base";
 import { IconButton } from "./button";
-import { READABLE } from "./layout";
+import { PAGE_END, READABLE } from "./layout";
 import { PaneLevel } from "./pane";
 
 export interface PageProps {
@@ -91,12 +91,13 @@ function TopBar(props: { title?: string; onBack?: () => void; actions?: JSX.Elem
 }
 
 /**
+ * The body of list, form and explanatory pages: scrollable, 16 points around the content with PAGE_END after it and, on a tablet, centered into a column of 720 points at most
  * rather than stretching the grouped lists and inputs across the screen (as an iPad's settings page does). `class` only gives the content's spacing (gap-6 by default).
  */
 export function PageBody(props: { children: JSX.Element; class?: string; keyboardDismiss?: boolean }) {
   return (
     <Scroll class="flex-1" scrollbar={false} keyboardDismissMode={props.keyboardDismiss ? "on-drag" : undefined}>
-      <View class={`${READABLE} p-4 pb-[env(safe-area-inset-bottom)] ${props.class ?? "gap-6"}`}>{props.children}</View>
+      <View class={`${READABLE} px-4 pt-4 ${PAGE_END} ${props.class ?? "gap-6"}`}>{props.children}</View>
     </Scroll>
   );
 }

@@ -19,7 +19,7 @@ export type { TextFieldProps } from "./text-field";
 export { TabBarSpacer, TabLayout, TabPane } from "./tab-layout";
 export type { TabItem } from "./tab-layout";
 export { SectionHeader } from "./typography";
-export { BLEED_X, compactGrid, GUTTER, GUTTER_MX, GUTTER_X, posterColumns, READABLE, TABLET, wideLayout } from "./layout";
+export { BLEED_X, compactGrid, GUTTER, GUTTER_MX, GUTTER_X, PAGE_END, posterColumns, READABLE, TABLET, wideLayout } from "./layout";
 export { Page, PageBody } from "./page";
 export { PaneLevel } from "./pane";
 export { SearchField } from "./search-field";

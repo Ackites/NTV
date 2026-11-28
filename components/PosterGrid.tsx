@@ -10,6 +10,7 @@ const spacing = (width: number) => (compactGrid(width) ? { content: "px-2.5", ce
 export function PosterGrid<T>(props: {
   each: readonly T[];
   keyExtractor: (item: T, index: number) => string;
+  /** The vertical padding of the list content (such as `pt-2 ${PAGE_END}`). */
   contentClass?: string;
   footer?: ListSlot;
   empty?: ListSlot;
