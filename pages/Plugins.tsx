@@ -7,10 +7,10 @@ import { nav } from "../nav";
 import { isPrimary } from "../store/catalog";
 import { allIndexes } from "../store/indexes";
 import { activeInstances } from "../store/instances";
-import { allPlugins, type Plugin, provides } from "../store/plugins";
+import { allPlugins, originText, type Plugin, provides } from "../store/plugins";
 import { isResolverEnabled } from "../store/resolvers";
 import { isConfigured } from "../store/settings";
-import { subscriptionByUrl } from "../store/subscriptions";
+import { subscriptionById } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
 import { Badge, Button, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
 
@@ -82,7 +82,7 @@ export function Plugins() {
 /** The subtitle: the capabilities · the origin ("内置" or a subscribed version) · the number of playback sources. */
 function describe(plugin: Plugin): string {
   const parts = [capabilityNames(plugin.manifest.provides)];
-  parts.push(plugin.url ? `订阅 · 版本 ${plugin.manifest.version}` : "内置");
+  parts.push(originText(plugin));
   if (provides(plugin, "source")) {
     const count = activeInstances().filter((i) => i.plugin.manifest.id === plugin.manifest.id).length;
     if (count > 0) parts.push(`${count} 个播放源`);
@@ -98,7 +98,7 @@ const inUse = (plugin: Plugin) =>
 
 /** The state badge: in use > needs configuring > has an update waiting. */
 function PluginBadge(props: { plugin: Plugin }) {
-  const pending = () => (props.plugin.url ? (subscriptionByUrl(props.plugin.url)?.pendingVersion ?? null) : null);
+  const pending = () => (props.plugin.url ? (subscriptionById(props.plugin.manifest.id)?.pendingVersion ?? null) : null);
   return (
     <If
       when={inUse(props.plugin)}

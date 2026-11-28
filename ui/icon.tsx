@@ -302,6 +302,11 @@ const GLYPHS = {
     line(cx, [7, 10, 12, 15, 17, 10]);
     line(cx, [4, 15.5, 4, 20, 20, 20, 20, 15.5]);
   },
+  /** Paste: a clipboard (a clip holding a board). */
+  paste: (cx) => {
+    line(cx, [8.5, 4.5, 5.5, 4.5, 5.5, 20.5, 18.5, 20.5, 18.5, 4.5, 15.5, 4.5]);
+    line(cx, [9, 2.8, 15, 2.8, 15, 6.5, 9, 6.5, 9, 2.8]);
+  },
   /** The speed: a gauge with a needle. */
   gauge: (cx) => {
     cx.beginPath();

@@ -1,3 +1,4 @@
+// Text input: the field (single line, possibly with a leading icon and a clear button, or multi-line with a fixed height scrolling inside) and the form item of "label + control + caption or error".
 import { type JSX, Text, View } from "nsh";
 import { Input, type InputProps } from "nsh/base";
 import { IconButton } from "./button";
@@ -18,6 +19,8 @@ export interface TextFieldProps {
   disabled?: boolean;
   /** Hides the content (tokens, keys). */
   masked?: boolean;
+  /** Multi-line: 160 points tall, Enter starting a new line and longer content scrolling inside (for pasting a script). */
+  multiline?: boolean;
   autoFocus?: boolean;
   keyboardType?: InputProps["keyboardType"];
   returnKeyType?: InputProps["returnKeyType"];
@@ -28,6 +31,7 @@ export interface TextFieldProps {
   class?: string;
 }
 
+/** A text field 44 points tall on one line: a dark grey rounded background with no border (a search box) and a red outline on an error. */
 export function TextField(props: TextFieldProps) {
   return (
     <View class={`relative justify-center ${props.class ?? ""}`}>
@@ -38,14 +42,18 @@ export function TextField(props: TextFieldProps) {
         placeholder={props.placeholder}
         readonly={props.disabled}
         masked={props.masked}
+        multiline={props.multiline}
+        scrollbar={props.multiline ? false : undefined}
         autoFocus={props.autoFocus}
         keyboardType={props.keyboardType}
         returnKeyType={props.returnKeyType}
         autoCapitalize={props.autoCapitalize}
         autoCorrect={props.autoCorrect}
         accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
-        class="h-11 rounded-(--radius) border bg-input px-3 text-[17px] text-foreground caret-highlight placeholder:text-muted-foreground"
+        class="rounded-(--radius) border bg-input px-3 text-[17px] text-foreground caret-highlight placeholder:text-muted-foreground"
         classList={{
+          "h-11": !props.multiline,
+          "h-40 py-2.5 text-[13px]": !!props.multiline,
           "border-destructive": !!props.invalid,
           "border-transparent": !props.invalid,
           "pl-10": !!props.icon,

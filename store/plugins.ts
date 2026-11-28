@@ -1,15 +1,28 @@
+// The installed plugins: the built-in ones (shipped with the app) plus third-party ones (subscribed by URL or added by pasting a script). The app's media library, playback source and other capabilities all come from here.
 // A read-only registry: subscriptions are added, changed and removed in store/subscriptions and uninstalling (with the settings and instances) is in store/uninstall.
 import { type Capability, type PluginManifest, Plugins } from "ntv-native";
 import { allSubscriptions, manifestOf } from "./subscriptions";
 
+/** Where a plugin comes from: built in, subscribed by URL or added by pasting a script. */
+export type PluginOrigin = "builtin" | "subscribed" | "pasted";
+
+/** One installed plugin: its manifest, source code, origin and subscription URL (null unless subscribed by URL). */
 export interface Plugin {
   manifest: PluginManifest;
   source: string;
+  origin: PluginOrigin;
   url: string | null;
 }
 
+/** The origin's name, used in the plugin list and as the subtitle of the picker page. */
+export const ORIGIN_LABELS: Record<PluginOrigin, string> = { builtin: "内置", subscribed: "订阅", pasted: "本地" };
+
+/** The subtitle: "内置" alone for a built-in plugin and with the version for a third-party one. */
+export const originText = (plugin: Plugin) =>
+  plugin.origin === "builtin" ? ORIGIN_LABELS.builtin : `${ORIGIN_LABELS[plugin.origin]} · 版本 ${plugin.manifest.version}`;
+
 /** The built-in plugins, whose manifests are read at start-up; the first providing a media library is the default home source. */
-const builtins: Plugin[] = Plugins.builtins().map((b) => ({ manifest: b.manifest, source: b.source, url: null }));
+const builtins: Plugin[] = Plugins.builtins().map((b) => ({ manifest: b.manifest, source: b.source, origin: "builtin", url: null }));
 
 /** Whether it is a built-in plugin's id, which a subscribed plugin may not reuse. */
 export const isBuiltinId = (id: string) => builtins.some((p) => p.manifest.id === id);
@@ -17,18 +30,21 @@ export const isBuiltinId = (id: string) => builtins.some((p) => p.manifest.id ==
 /** The built-in plugins. */
 export const builtinPlugins = (): Plugin[] => builtins;
 
-const subscribed = new Map<string, Plugin>();
+/** Third-party plugins are cached by source, a new object only for changed source, so an unrelated field such as the check time does not rebuild the pages. */
+const installed = new Map<string, Plugin>();
 
+/** The third-party plugins, the first added first. */
 export const subscribedPlugins = (): Plugin[] =>
   allSubscriptions().map((s) => {
-    let plugin = subscribed.get(s.url);
-    if (plugin?.source !== s.source) {
-      plugin = { source: s.source, manifest: manifestOf(s.source), url: s.url };
-      subscribed.set(s.url, plugin);
+    let plugin = installed.get(s.source);
+    if (plugin?.url !== s.url) {
+      plugin = { source: s.source, manifest: manifestOf(s.source), origin: s.url === null ? "pasted" : "subscribed", url: s.url };
+      installed.set(s.source, plugin);
     }
     return plugin;
   });
 
+/** Every plugin: built-in ones first and third-party ones after. */
 export const allPlugins = (): Plugin[] => [...builtins, ...subscribedPlugins()];
 
 /** Finds a plugin by id; undefined without one. */

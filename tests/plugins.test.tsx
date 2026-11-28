@@ -67,7 +67,7 @@ test("插件订阅：按地址下载，确认版本与域名后添加，设为�
   await app.press("role:tab[我的]");
   await app.press("插件");
   await app.press("role:button[添加插件]");
-  await app.type("label:插件地址", PLUGIN_URL);
+  await app.type("label:插件地址或脚本", PLUGIN_URL);
   await app.press("role:button[下载并添加]");
   await app.waitFor("版本 1 · 订阅");
   expect(app.dialogs()[0].message).toContain("提供：媒体库");
@@ -90,6 +90,56 @@ test("插件订阅：按地址下载，确认版本与域名后添加，设为�
   await app.waitFor("示例的片cat");
 });
 
+test("粘贴脚本：直接粘贴插件脚本添加（本地，不检查更新）；再粘贴同一个插件的新版本即为更新，新增的域名列出来", async () => {
+  const app = await open(APP, { network: DOUBAN_NETWORK });
+  app.onDialog((d) => (d.title === "添加「示例来源」？" ? "添加" : d.title === "更新「示例来源」到版本 2？" ? "更新" : null));
+  await app.press("role:tab[我的]");
+  await app.press("插件");
+  await app.press("role:button[添加插件]");
+  await app.type("label:插件地址或脚本", demoPlugin(1));
+  // A script was filled in: the button becomes "添加脚本" and nothing goes online
+  await app.press("role:button[添加脚本]");
+  await app.waitFor("版本 1 · 本地");
+  expect(app.dialogs()[0].message).toContain("可访问：api.demo.example");
+  // No subscription URL and no update check, but pasting a new version and deleting
+  expect(app.count("role:button[检查更新]")).toBe(0);
+  await app.waitFor("role:button[粘贴新版本]");
+  await app.waitFor("role:button[删除插件]");
+  await app.back();
+  await app.waitFor("媒体库 · 本地 · 版本 1");
+  // Pasting a new version of the same plugin updates it after confirming, listing the new hosts
+  await app.press("role:button[添加插件]");
+  await app.type("label:插件地址或脚本", demoPlugin(2, "api.demo.example img.demo.example"));
+  await app.press("role:button[添加脚本]");
+  await app.waitFor("版本 2 · 本地");
+  expect(app.dialogs()[1].message).toContain("新版本需要访问新的域名：img.demo.example");
+  // Pasting the same script again says it already is that
+  await app.back();
+  await app.press("role:button[添加插件]");
+  await app.type("label:插件地址或脚本", demoPlugin(2, "api.demo.example img.demo.example"));
+  await app.press("role:button[添加脚本]");
+  await app.waitFor("「示例来源」已经是这份脚本");
+  // A script that is not a plugin and one sharing a built-in id both give the reason
+  await app.clear("label:插件地址或脚本");
+  await app.type("label:插件地址或脚本", demoPlugin(1, "api.demo.example", "newer").replace("// @api 2", "// @api 9"));
+  await app.press("role:button[添加脚本]");
+  await app.waitFor("不是有效的 NTV 插件：插件清单无效：插件需要 API 版本 9，应用只支持到 2，请更新应用");
+  await app.clear("label:插件地址或脚本");
+  await app.type("label:插件地址或脚本", demoPlugin(1, "api.demo.example", "douban"));
+  await app.press("role:button[添加脚本]");
+  await app.waitFor("插件 id「douban」与内置插件重名");
+});
+
+test("粘贴脚本：与按地址订阅的插件 id 相同时不顶替它", async () => {
+  const app = await open(APP, { storage: subscribed(demoPlugin(1)), network: DOUBAN_NETWORK });
+  await app.press("role:tab[我的]");
+  await app.press("插件");
+  await app.press("role:button[添加插件]");
+  await app.type("label:插件地址或脚本", demoPlugin(2));
+  await app.press("role:button[添加脚本]");
+  await app.waitFor("已经订阅过 id 为「demo」的插件");
+});
+
 test("插件订阅：取消确认不添加；重名、不是插件、API 版本太新、下载失败都给出原因", async () => {
   const app = await open(APP, {
     network: {
@@ -107,13 +157,13 @@ test("插件订阅：取消确认不添加；重名、不是插件、API 版本�
   await app.press("插件");
   await app.press("role:button[添加插件]");
   const tryAdd = async (url: string) => {
-    await app.clear("label:插件地址");
-    await app.type("label:插件地址", url);
+    await app.clear("label:插件地址或脚本");
+    await app.type("label:插件地址或脚本", url);
     await app.press("role:button[下载并添加]");
   };
   await tryAdd(PLUGIN_URL);
   await app.waitUntil(() => app.dialogs().length === 1);
-  await app.waitFor("label:插件地址");
+  await app.waitFor("label:插件地址或脚本");
   await tryAdd("https://ext.example/douban.js");
   await app.waitFor("插件 id「douban」与内置插件重名");
   await tryAdd("https://ext.example/page.html");
@@ -319,7 +369,7 @@ test("插件仓库：添加仓库地址后列出其中的插件，逐个添加�
   await app.press("role:tab[我的]");
   await app.press("插件");
   await app.press("role:button[添加插件]");
-  await app.type("label:插件地址", INDEX_URL);
+  await app.type("label:插件地址或脚本", INDEX_URL);
   await app.press("role:button[下载并添加]");
   await app.waitFor("测试用的插件仓库");
   await app.waitFor("2 个");

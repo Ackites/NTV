@@ -1,3 +1,4 @@
+// Where a third-party plugin comes from: tidying, downloading and validating a subscription URL, recognizing and validating a pasted script and deciding on updates. It holds no state (the subscriptions are in store/subscriptions).
 import { type Capability, type PluginManifest, Plugins } from "ntv-native";
 import { errorMessage } from "./error";
 
@@ -7,8 +8,10 @@ export const MAX_SIZE = 512 * 1024;
 /** The download timeout (ms). */
 const TIMEOUT = 20_000;
 
+/** A plugin downloaded (or pasted) and validated. */
 export interface Downloaded {
-  url: string;
+  /** The subscription URL; null for a pasted script. */
+  url: string | null;
   source: string;
   manifest: PluginManifest;
 }
@@ -51,8 +54,17 @@ export async function downloadText(url: string): Promise<string> {
   return text;
 }
 
+/** Whether what was pasted is a plugin script (with an `==NTVPlugin==` declaration block) rather than a URL. */
+export const isScript = (text: string) => text.includes("==NTVPlugin==");
+
+/** Validates a pasted script's size and manifest, throwing a Chinese reason when it is not a valid plugin. */
+export function checkScript(text: string): Downloaded {
+  if (text.length > MAX_SIZE) throw new Error(TOO_LARGE);
+  return checkPlugin(null, text.trim());
+}
+
 /** Reads a source's manifest, throwing a Chinese reason when it is not a valid plugin. */
-export function checkPlugin(url: string, source: string): Downloaded {
+export function checkPlugin(url: string | null, source: string): Downloaded {
   try {
     return { url, source, manifest: Plugins.manifest(source) };
   } catch (e) {

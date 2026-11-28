@@ -1,29 +1,34 @@
-import { cleanup, signal, Text, View } from "nsh";
+// Adding a plugin: one input taking a URL or a pasted script (a plugin being one file) and a "粘贴" button reading the clipboard.
+// - A URL is downloaded: a plugin repository (index) is recorded and opened to install from, while a plugin has its manifest validated → its version, capabilities and reachable hosts listed
+//   for the user to confirm → and is subscribed with its page opened.
+// - A script (holding an ==NTVPlugin== declaration block) has its manifest validated and is added after the same confirmation with its page opened; it has no URL and never updates itself. A pasted plugin's id
+//   matching an existing one makes it an update (installScript in lib/plugin-install).
+import { Clipboard, cleanup, signal, View } from "nsh";
 import { errorMessage } from "../lib/error";
 import { parseIndex } from "../lib/plugin-index";
-import { installPlugin } from "../lib/plugin-install";
-import { checkPlugin, downloadText, normalizePluginUrl } from "../lib/plugin-source";
+import { installPlugin, installScript } from "../lib/plugin-install";
+import { checkPlugin, downloadText, isScript, normalizePluginUrl } from "../lib/plugin-source";
 import { nav } from "../nav";
 import { saveIndex } from "../store/indexes";
 import { subscriptionByUrl } from "../store/subscriptions";
 import { Button, Field, Page, PageBody, TextField } from "../ui";
 
 export function PluginAdd() {
-  const url = signal("");
+  const input = signal("");
   const error = signal<string | null>(null);
   const busy = signal(false);
+  /** What was filled in is a script. */
+  const script = () => isScript(input());
   // After leaving the page a download in progress no longer counts
   let alive = true;
   cleanup(() => {
     alive = false;
   });
 
-  const add = async () => {
-    if (busy() || !url().trim()) return;
-    error.set(null);
+  const addUrl = async () => {
     let normalized: string;
     try {
-      normalized = normalizePluginUrl(url());
+      normalized = normalizePluginUrl(input());
     } catch (e) {
       error.set(errorMessage(e));
       return;
@@ -53,38 +58,69 @@ export function PluginAdd() {
     }
   };
 
+  const addScript = async () => {
+    try {
+      const result = await installScript(input());
+      if (result && alive) nav.replace({ name: "plugin", id: result.id });
+    } catch (e) {
+      if (alive) error.set(errorMessage(e));
+    }
+  };
+
+  const add = async () => {
+    if (busy() || !input().trim()) return;
+    error.set(null);
+    await (script() ? addScript() : addUrl());
+  };
+
+  /** Reads the clipboard, taking a URL or a script. */
+  const paste = async () => {
+    try {
+      const text = await Clipboard.readText();
+      if (!alive) return;
+      if (!text.trim()) {
+        error.set("剪贴板是空的");
+        return;
+      }
+      input.set(text);
+      error.set(null);
+    } catch (e) {
+      if (alive) error.set(errorMessage(e));
+    }
+  };
+
   return (
     <Page title="添加插件" onBack={() => nav.pop()}>
       <PageBody class="gap-5" keyboardDismiss>
-        <Field label="插件地址" error={error()}>
+        <Field label="插件地址或脚本" error={error()}>
           <TextField
-            value={url()}
+            value={input()}
             onChange={(v) => {
-              url.set(v);
+              input.set(v);
               error.set(null);
             }}
             placeholder="https://…/plugin.js"
-            accessibilityLabel="插件地址"
-            keyboardType="url"
+            accessibilityLabel="插件地址或脚本"
+            multiline
             autoCapitalize="none"
             autoCorrect={false}
-            returnKeyType="done"
-            onSubmit={add}
             invalid={!!error()}
-            clearable
             disabled={busy()}
           />
         </Field>
-        <Button
-          label={busy() ? "正在下载" : "下载并添加"}
-          accessibilityLabel="下载并添加"
-          icon="plus"
-          size="lg"
-          busy={busy()}
-          disabled={!url().trim()}
-          class="self-stretch"
-          onPress={add}
-        />
+        <View class="flex-row gap-3">
+          <Button label="粘贴" icon="paste" variant="secondary" size="lg" disabled={busy()} class="flex-1" onPress={paste} />
+          <Button
+            label={busy() ? "正在下载" : script() ? "添加脚本" : "下载并添加"}
+            accessibilityLabel={script() ? "添加脚本" : "下载并添加"}
+            icon="plus"
+            size="lg"
+            busy={busy()}
+            disabled={!input().trim()}
+            class="flex-[2]"
+            onPress={add}
+          />
+        </View>
       </PageBody>
     </Page>
   );

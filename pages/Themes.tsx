@@ -5,7 +5,7 @@ import { ChoiceMark } from "../components/ChoiceMark";
 import { errorMessage } from "../lib/error";
 import { applyTheme } from "../lib/theme";
 import { nav } from "../nav";
-import { type Plugin, pluginsProviding } from "../store/plugins";
+import { originText, type Plugin, pluginsProviding } from "../store/plugins";
 import { isConfigured } from "../store/settings";
 import { activeTheme, setActiveTheme } from "../store/theme";
 import { IconTile, ListItem, ListSection, Page, PageBody, Separator, Spinner } from "../ui";
@@ -60,7 +60,7 @@ export function Themes() {
                 <Separator inset />
                 <ListItem
                   title={plugin().manifest.name}
-                  subtitle={plugin().url ? `订阅 · 版本 ${plugin().manifest.version}` : "内置"}
+                  subtitle={originText(plugin())}
                   leading={<IconTile icon="sparkles" color={current() === plugin().manifest.id ? "purple" : "gray"} />}
                   trailing={
                     <If when={busy() === plugin().manifest.id} else={<ChoiceMark plugin={plugin()} chosen={current() === plugin().manifest.id} />}>

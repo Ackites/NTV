@@ -3,7 +3,7 @@
 import { View } from "nsh";
 import { nav } from "../nav";
 import { isPrimary, setPrimaryCatalog } from "../store/catalog";
-import { type Plugin, pluginsProviding } from "../store/plugins";
+import { originText, type Plugin, pluginsProviding } from "../store/plugins";
 import { isConfigured } from "../store/settings";
 import { ChoiceMark } from "../components/ChoiceMark";
 import { IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
@@ -25,7 +25,7 @@ export function Catalogs() {
                 </If>
                 <ListItem
                   title={plugin().manifest.name}
-                  subtitle={plugin().url ? `订阅 · 版本 ${plugin().manifest.version}` : "内置"}
+                  subtitle={originText(plugin())}
                   leading={<IconTile icon="film" color={isPrimary(plugin()) ? "blue" : "gray"} />}
                   trailing={<ChoiceMark plugin={plugin()} chosen={isPrimary(plugin())} />}
                   onPress={() => choose(plugin())}

@@ -9,9 +9,9 @@ import { removeSubscription } from "./subscriptions";
 import { forgetTheme } from "./theme";
 
 export function uninstall(plugin: Plugin) {
-  if (!plugin.url) return;
+  if (plugin.origin === "builtin") return;
   const id = plugin.manifest.id;
-  removeSubscription(plugin.url);
+  removeSubscription(id);
   removeSettings(id);
   removeInstancesOf(id);
   forgetPrimary(id);

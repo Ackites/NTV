@@ -1,18 +1,20 @@
 // A plugin page: the description and the reachable hosts, the plugin level settings to fill in (a TMDB token, say, kept on this device only) and save (testing the connection along the way when the plugin has a validate);
+// while one added by pasting a script has no URL and offers "粘贴新版本" (reading the clipboard and updating only the same id) and deletion.
 import { Plugins as PluginApi } from "ntv-native";
-import { cleanup, signal, Text, View } from "nsh";
+import { Clipboard, cleanup, signal, Text, View } from "nsh";
 import { CAPABILITY_LOOKS } from "../components/capabilities";
 import { ConfigForm } from "../components/ConfigForm";
 import { errorMessage } from "../lib/error";
-import { addedHosts, CAPABILITY_LABELS, describeAccess, describeHosts, type Downloaded } from "../lib/plugin-source";
+import { installScript } from "../lib/plugin-install";
+import { addedHosts, CAPABILITY_LABELS, describeAccess, describeHosts, checkScript, type Downloaded, isScript } from "../lib/plugin-source";
 import { nav } from "../nav";
 import { isPrimary } from "../store/catalog";
 import { activeInstances, allInstances } from "../store/instances";
-import { type Plugin, pluginById, provides } from "../store/plugins";
+import { ORIGIN_LABELS, type Plugin, pluginById, provides } from "../store/plugins";
 import { isResolverEnabled } from "../store/resolvers";
 import { isConfigured, refOf, setSetting, settingsOf } from "../store/settings";
 import { completeValues } from "../lib/config-fields";
-import { checkUpdate, replaceSource, subscriptionByUrl } from "../store/subscriptions";
+import { checkUpdate, replaceSource, subscriptionById } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
 import { uninstall } from "../store/uninstall";
 import { Button, Card, confirm, Empty, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
@@ -39,7 +41,7 @@ function PluginBody(props: { plugin: Plugin }) {
     <PageBody keyboardDismiss>
       <Card padded class="gap-2">
         <Text class="text-[22px] font-bold text-foreground">{manifest().name}</Text>
-        <Text class="text-[13px] text-muted-foreground">{`版本 ${manifest().version} · ${plugin().url ? "订阅" : "内置"}`}</Text>
+        <Text class="text-[13px] text-muted-foreground">{`版本 ${manifest().version} · ${ORIGIN_LABELS[plugin().origin]}`}</Text>
         <If when={manifest().description}>
           {(description) => <Text class="text-[15px] leading-[22px] text-foreground">{description()}</Text>}
         </If>
@@ -61,7 +63,9 @@ function PluginBody(props: { plugin: Plugin }) {
           onPress={() => nav.push({ name: "source-add", plugin: manifest().id })}
         />
       </If>
-      <If when={plugin().url}>{(url) => <SubscriptionSection plugin={plugin()} url={url()} />}</If>
+      <If when={plugin().origin !== "builtin"}>
+        <InstalledSection plugin={plugin()} />
+      </If>
     </PageBody>
   );
 }
@@ -192,14 +196,16 @@ function StatusText(props: { status: Status }) {
   );
 }
 
-function SubscriptionSection(props: { plugin: Plugin; url: string }) {
+/** A third-party plugin: a subscribed one has its URL and an update check (reading "更新到版本 N" with an update waiting) and a pasted one "粘贴新版本", and both can be deleted. */
+function InstalledSection(props: { plugin: Plugin }) {
   const busy = signal(false);
   const status = signal<Status | null>(null);
   let alive = true;
   cleanup(() => {
     alive = false;
   });
-  const pending = () => subscriptionByUrl(props.url)?.pendingVersion ?? null;
+  const id = () => props.plugin.manifest.id;
+  const pending = () => subscriptionById(id())?.pendingVersion ?? null;
 
   /** A version reaching new hosts: the new hosts are listed and replaced once the user confirms. */
   const confirmUpdate = async (current: Plugin, next: Downloaded) => {
@@ -210,18 +216,19 @@ function SubscriptionSection(props: { plugin: Plugin; url: string }) {
       confirmLabel: "更新",
     });
     if (!ok || !alive) return;
-    replaceSource(props.url, next.source);
+    replaceSource(id(), next.source);
     status.set({ ok: true, text: `已更新到版本 ${next.manifest.version}` });
   };
 
   const check = async () => {
-    const sub = subscriptionByUrl(props.url);
-    if (busy() || !sub) return;
+    const sub = subscriptionById(id());
+    const url = sub?.url;
+    if (busy() || !sub || !url) return;
     const current = props.plugin;
     busy.set(true);
     status.set(null);
     try {
-      const { kind, downloaded } = await checkUpdate(sub);
+      const { kind, downloaded } = await checkUpdate({ ...sub, url });
       if (!alive) return;
       busy.set(false);
       const version = downloaded.manifest.version;
@@ -233,6 +240,29 @@ function SubscriptionSection(props: { plugin: Plugin; url: string }) {
       if (alive) status.set({ ok: false, text: errorMessage(e) });
     } finally {
       if (alive) busy.set(false);
+    }
+  };
+
+  /** A pasted plugin: a script of the same plugin (the same id) on the clipboard updates it. */
+  const pasteUpdate = async () => {
+    if (busy()) return;
+    status.set(null);
+    try {
+      const text = await Clipboard.readText();
+      if (!alive) return;
+      if (!isScript(text)) {
+        status.set({ ok: false, text: "剪贴板里不是插件脚本" });
+        return;
+      }
+      // The plugin is identified first, since another plugin's script may not take this one's place (pasting here only updates)
+      if (checkScript(text).manifest.id !== id()) {
+        status.set({ ok: false, text: `剪贴板里不是「${props.plugin.manifest.name}」的脚本` });
+        return;
+      }
+      const result = await installScript(text);
+      if (result && alive) status.set({ ok: true, text: `已更新到版本 ${pluginById(id())?.manifest.version ?? ""}` });
+    } catch (e) {
+      if (alive) status.set({ ok: false, text: errorMessage(e) });
     }
   };
 
@@ -250,23 +280,32 @@ function SubscriptionSection(props: { plugin: Plugin; url: string }) {
 
   return (
     <View class="gap-3">
-      <Card padded class="gap-1">
-        <Text class="text-[13px] text-muted-foreground">订阅地址</Text>
-        <Text class="text-[15px] text-foreground line-clamp-3">{props.url}</Text>
-      </Card>
-      <If when={pending()}>
-        {(v) => <Text class="px-1 text-[13px] text-muted-foreground">{`有新版本 ${v()}：需要访问新的域名，确认后才会更新`}</Text>}
+      <If
+        when={props.plugin.url}
+        else={<Button label="粘贴新版本" icon="paste" variant="secondary" size="lg" class="self-stretch" onPress={pasteUpdate} />}
+      >
+        {(url) => (
+          <>
+            <Card padded class="gap-1">
+              <Text class="text-[13px] text-muted-foreground">订阅地址</Text>
+              <Text class="text-[15px] text-foreground line-clamp-3">{url()}</Text>
+            </Card>
+            <If when={pending()}>
+              {(v) => <Text class="px-1 text-[13px] text-muted-foreground">{`有新版本 ${v()}：需要访问新的域名，确认后才会更新`}</Text>}
+            </If>
+            <Button
+              label={busy() ? "正在检查" : pending() !== null ? `更新到版本 ${pending()}` : "检查更新"}
+              accessibilityLabel={pending() !== null ? "更新插件" : "检查更新"}
+              icon="refresh"
+              variant="secondary"
+              size="lg"
+              busy={busy()}
+              class="self-stretch"
+              onPress={check}
+            />
+          </>
+        )}
       </If>
-      <Button
-        label={busy() ? "正在检查" : pending() !== null ? `更新到版本 ${pending()}` : "检查更新"}
-        accessibilityLabel={pending() !== null ? "更新插件" : "检查更新"}
-        icon="refresh"
-        variant="secondary"
-        size="lg"
-        busy={busy()}
-        class="self-stretch"
-        onPress={check}
-      />
       <If when={status()}>{(s) => <StatusText status={s()} />}</If>
       <Button label="删除插件" icon="trash" variant="danger" size="lg" class="self-stretch" onPress={remove} />
     </View>
