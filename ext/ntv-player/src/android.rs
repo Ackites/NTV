@@ -120,6 +120,20 @@ impl NativeComponent for Player {
                     &[JValue::Double(rate.unwrap_or(1.0))],
                 );
             }
+            // The height (dp) subtitles must keep clear of the component's bottom edge; 0 (no avoidance) when absent or invalid
+            "subtitleInset" => {
+                let inset = value
+                    .and_then(JsonValue::as_f64)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .unwrap_or(0.0);
+                call(
+                    env,
+                    view,
+                    "setSubtitleInset",
+                    "(D)V",
+                    &[JValue::Double(inset)],
+                );
+            }
             "resizeMode" => {
                 let mode = value.and_then(JsonValue::as_str).unwrap_or("fit");
                 call_with_string(env, view, "setResizeMode", mode);

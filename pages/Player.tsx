@@ -48,6 +48,9 @@ import { Button, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, Spinner, TABLET,
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
 
+/** The height (points) the subtitles keep clear of while the controls show, for the progress bar and times along the bottom. */
+const SUBTITLE_INSET_CONTROLS = 56;
+
 /** Not full screen on a phone locks portrait, since merely releasing a landscape lock would leave it sideways without a gravity sensor (or with auto-rotate turned off). A tablet is not locked. */
 const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = TABLET ? undefined : ["portrait"];
 
@@ -293,6 +296,7 @@ export function Player(props: {
                 paused={session.paused() || casting.castingTo() !== null}
                 rate={session.rate()}
                 resizeMode={resizeMode()}
+                subtitleInset={controls() ? SUBTITLE_INSET_CONTROLS : 0}
                 session={{ title: props.media.title, subtitle: subtitle(), hasNext: session.hasNext() }}
                 cast={castInfo()}
                 style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
@@ -302,7 +306,6 @@ export function Player(props: {
                 onError={session.onError}
                 onEnd={session.onEnd}
                 onTracks={session.onTracks}
-                onCues={session.onCues}
                 onExpired={session.onExpired}
                 onLevels={(e) => levels.set(e)}
                 onMedia={(e) => applyMediaAction(e, mediaTarget())}
@@ -331,18 +334,6 @@ export function Player(props: {
                   gestures.level(kind, delta, done);
                 }}
               />
-              {/* 字幕：控制层显示时抬高，不压在进度条上 */}
-              <If when={session.cue()}>
-                {(text) => (
-                  <View
-                    class="absolute inset-x-6 items-center"
-                    classList={{ "bottom-14": controls(), "bottom-4": !controls() }}
-                    style={{ pointerEvents: "none" }}
-                  >
-                    <Text class="rounded-[6px] bg-scrim/70 px-2 py-0.5 text-center text-[17px] leading-6 text-scrim-foreground">{text()}</Text>
-                  </View>
-                )}
-              </If>
               {/* 控制层隐藏时仍显示缓冲圈 */}
               <If when={session.stalled() && !session.error() && !controls()}>
                 <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>

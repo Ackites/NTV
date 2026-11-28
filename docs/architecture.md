@@ -182,7 +182,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 - 选集交给播放器前经 `playUrlOf`，得到这一集的 `PlayMedia`（地址、请求头、文件标识 `key`、连接数、能否续期）：可直接播放的原样用（带选集的 `headers`）；否则交给第一个匹配的 `resolver`，请求头合并（解析结果优先），解析出的能续期；解析失败与播放出错一样显示在错误层，可重试（重新解析）。播放器报 `expired`（分段传输的直链过期）时再解析一次（`resource.refetch`），新地址交回同一个 `key`，播放器原处接着拉、不重新加载（见 [transfer.md](transfer.md)）。
 - 播放页的组件在 `components/player/`：
-  - `session.ts` “正在播放”的状态与规则（不画界面，与详情页的 `components/playback/controller.ts` 同一种分工）：当前线路与选集、解析出的地址与请求头、进度与时长、缓冲与加载圈、错误与重试、续播与跳过片头片尾、记历史、播完换下一集、换线路停在同一集；原生播放器的事件（`onLoad`、`onProgress`、`onBuffer`、`onError`、`onEnd`、`onTracks`、`onCues`）与投屏时电视的进度（`castProgress`、结束投屏后的 `resumeAt`）都交给它。`Player.tsx` 只管版式、控制层的显示与各部分的接线。
+  - `session.ts` “正在播放”的状态与规则（不画界面，与详情页的 `components/playback/controller.ts` 同一种分工）：当前线路与选集、解析出的地址与请求头、进度与时长、缓冲与加载圈、错误与重试、续播与跳过片头片尾、记历史、播完换下一集、换线路停在同一集；原生播放器的事件（`onLoad`、`onProgress`、`onBuffer`、`onError`、`onEnd`、`onTracks`）与投屏时电视的进度（`castProgress`、结束投屏后的 `resumeAt`）都交给它。`Player.tsx` 只管版式、控制层的显示与各部分的接线。
   - `PlayerControls.tsx` 控制层：上下渐变遮罩；返回、片名与“播放源名 · 集名”（资源站的线路名多是 lzm3u8 这类代号，只在几条能播的线路时才加上）、下一集、选集（全屏时）、播放设置；左侧居中锁屏（全屏时）；后退 10 秒、播放/暂停（缓冲时为加载圈）、前进 10 秒；进度条与剩余时间，最右是全屏 / 退出全屏。3 秒无操作自动隐藏；拖动、暂停、出错、面板打开时保持显示。锁屏后只剩解锁钮。
   - `PlayerGestures.tsx` 手势层（`PanResponder`，铺在视频上、控制层之下，控制层是 `box-none`，空白处的触摸落到它）：轻点显示/隐藏控制层；双击播放/暂停；长按 0.5 秒临时加速（不到 2 倍时 2 倍，否则 3 倍），松手恢复；移动超过 12 点后按方向锁定：横滑拖进度（整屏宽 = 本集时长与 3 分钟中较短的），左半屏竖滑亮度、右半屏竖滑音量（整屏高 = 0～1）。锁屏时只认轻点。
   - `gesture-state.ts` 把相对变化换成目标值（起点在手势开始时取一次）并驱动 `GestureHud.tsx`（进度“目标 / 时长”与增量、亮度 / 音量条、加速倍数）；手势中控制层收起，只留提示，松手后提示再留 0.6 秒。
@@ -195,7 +195,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
   - `media-actions.ts` 通知栏、锁屏、耳机按键上的操作（播放器的 `media` 事件）：播放页按是否在投屏给出对象（本地播放器或电视），这里换成对它的调用，跳转限定在本集范围内。
   - 面板用 `ui/sheet.tsx` 的 `Panel`：全屏时与平板上从右侧滑出（不挡视频），手机竖屏时从底部（顶端拖动条，可下滑关闭）；点背景、返回键关闭，不放关闭钮。
 - 倍速与画面比例全局记住，跳过片头片尾按影视记住（`store/player-prefs.ts`）：设了片头的从片头之后开始（续播位置在片头之后时照常续播）；播到“剩余 ≤ 片尾”时直接进下一集（只跳一次，最后一集不跳）。
-- 字幕由播放器上报文字（`cues`），TSX 画在画面底部（控制层显示时抬高），跟随主题。HLS 用 `DefaultHlsExtractorFactory(0, false)`：主列表没声明 `CLOSED-CAPTIONS` 时不假定 TS 里有 CEA-608（Media3 默认会列出一条无名的空字幕轨）；声明了的照常列出，无名的隐藏字幕叫“CC”。
+- 字幕由原生层画（`Subtitles.java`：Media3 的 `SubtitleView`，与画面同一个矩形），TSX 只给出要避让的高度（`subtitleInset`：控制层显示时 56 点，让出进度条）。原生画是因为图片字幕（PGS、VobSub、DVB）是位图，要按画面里的位置与比例摆放，文字字幕也保留片源里的样式（粗斜体、颜色、位置）。样式：白字黑描边、无底色；字号为画面高度的 5%、不小于 16dp，乘以系统“字幕”设置里的字号倍数。HLS 用 `DefaultHlsExtractorFactory(0, false)`：主列表没声明 `CLOSED-CAPTIONS` 时不假定 TS 里有 CEA-608（Media3 默认会列出一条无名的空字幕轨）；声明了的照常列出，无名的隐藏字幕叫“CC”。
 - 本集加载出时长之前，控制层只有上面一条、中间的加载圈与右下角的全屏钮；开播后缓冲持续 0.6 秒才显示加载圈。
 - 手机上非全屏锁竖屏、全屏锁横屏；平板不限制方向。非全屏时都是上下排，不分左右栏：视频、封面与片名（资料行写年份、地区、类型、评分；文字与封面垂直居中）、简介、线路与选集、演职员（简介与演职员取媒体库插件的详情，加载失败时不显示）。整页是一个滚动视图，视频是它的第一块：竖排时视频贴顶整宽、`position: sticky` 钉在顶上；平板横放时视频是页边距之间的大圆角块（宽度占满页边距之间，高度按 16:9、不超过第一屏扣掉状态栏、顶上间距与露出的一截），随页面滚动；全屏时这一块铺满整屏、页面回到顶上且 `scrollable` 关掉。几种版式只改尺寸、类名与样式，视频始终是同一个节点，旋转、进出全屏不重新加载。返回钮：平板非全屏时一直显示，竖放、横放都钉在视频左上角（控制层在那里留空位），不用先点视频；手机上与全屏时在控制层里，点视频显示控制层时才出现（不挡画面）。平板横放、非全屏时视频占了第一屏的大半，在视频上竖滑是滚动页面：手势层不拦原生滚动（`onShouldBlockNativeResponder` 返回 false），竖向拖动由页面接走，亮度与音量只在全屏时竖滑调；其余版式手势层一旦开始就不让给页面的滚动（`onPanResponderTerminationRequest`），亮度与音量按按下的位置在视频里的左右半边分。
 - 续播与重试都用「本集加载完成后跳转一次」（`pendingSeek`）；本集加载前不记录历史。剩余不到 15 秒视为看完，续播从下一集开头开始。换线路时尽量停在同一集。
@@ -209,17 +209,18 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 | `media` | object \| null | 这一集（`PlayMedia`，`src/media.rs`）：`{ url, headers, key, connections, renewable }`，null 停止。请求头作用于播放列表与全部分片；单个文件按 `key` 缓存（`customCacheKey`），要多条连接或能续期的走分段并发传输。同一个 `key` 只换了地址或请求头时是续期：交给传输引擎，不重新加载 |
 | `paused` | boolean | 默认 `false` |
 | `rate` | number | 播放速度，默认 1；换集后保持 |
+| `subtitleInset` | number | 字幕距组件底边要让出的高度（点），默认 0；画面下方的黑边已让出的部分不再重复让 |
 | `resizeMode` | string | `fit`（完整显示）、`fill`（铺满裁切）、`16:9`、`4:3`（按该比例完整显示）：完整显示的几种把画面层缩成该比例、居中；`fill` 让画面层铺满组件，由解码器保持比例放大、裁掉超出的部分（`VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING`；只认解码出的像素，非方形像素的片源在 `fill` 下略有变形） |
 | `session` | object \| null | 正在播放的信息 `{ title, subtitle, hasNext }`：给了就接系统的媒体会话与后台播放服务（见下面“后台播放”），null 收起 |
 | `cast` | object \| null | 投屏中电视的状态 `{ state, position, duration, deviceName }`：媒体会话改为显示、控制电视；null 为本地播放 |
 
-命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效）、`cues`（`{ text }`）、`levels`（`{ brightness, volume }`，创建时与每次调节后）、`media`（通知栏、锁屏、耳机按键上的操作与系统让播放器停下：`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）、`expired`（这一集分段传输的链接过期，等 TSX 交回新地址）。播放中保持亮屏。
+命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效）、`levels`（`{ brightness, volume }`，创建时与每次调节后）、`media`（通知栏、锁屏、耳机按键上的操作与系统让播放器停下：`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）、`expired`（这一集分段传输的链接过期，等 TSX 交回新地址）。播放中保持亮屏。
 
 画面输出到 `SurfaceView`（Media3 推荐）：HDR10 / HLG / 杜比视界要经 SurfaceView 才按 HDR 显示（`TextureView` 只有 Android 13 起的有限支持），也更省电，并按片源帧率切换屏幕刷新率（Media3 默认只在能无缝切换时切）。代价：画面不在应用的绘制树里，压在视频上的玻璃控件取不到背后的画面，只剩半透明底；SurfaceView 也不受父布局裁切，所以“填充”不能靠把画面层放大后裁掉，改由解码器在画面层范围内裁切。解码器打开回退（`setEnableDecoderFallback`）：首选的硬件解码器初始化失败时换下一个能解的。
 
 音频解码：系统解码器优先，系统解不了的交给 FFmpeg 扩展（`android/ffmpeg`，`EXTENSION_RENDERER_MODE_ON`：`FfmpegAudioRenderer` 排在 `MediaCodecAudioRenderer` 之后，由 `DefaultRenderersFactory` 按类名反射加载）。扩展编进了 AC-3、E-AC-3（含全景声的床层）、DTS（含 DTS-HD 的核心层）、TrueHD / MLP、ALAC，以及兜底的 FLAC、MP3、AAC、PCM；手机普遍没有前几种的系统解码器，原盘 / Remux 的音轨以前只有画面没有声音（不支持的音轨不列在音轨里）。视频只用系统解码器（硬解覆盖 H.264 / HEVC / VP9 / AV1，手机软解 4K 不现实），没有编 Media3 的实验性 FFmpeg 视频渲染器。音轨名后面带编码与声道（`TrackMenu`：“英语 · TrueHD 7.1”），原盘常有同一语言的几条音轨。
 
-Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换，音轨名带编码与声道）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
+Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`Subtitles`（字幕层）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换，音轨名带编码与声道）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
 
 HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代理共用一个客户端和连接池）：重定向跳到别的源（协议、主机或端口与最初的地址不同）时，网络拦截器去掉 `Authorization`、`Cookie`、`Proxy-Authorization`，网盘的凭据不会随重定向带到 CDN 或别的站；同源的照常带，http 与 https 之间的重定向照常跟随。不用 Media3 自带的 `DefaultHttpDataSource`：它每一跳都原样带上全部请求头，又没有按跳改请求头的地方。没给 User-Agent 时用系统的（`http.agent`，与原来的 HttpURLConnection 一样）；TLS 先用现代套件，握不上时退到兼容套件（老资源站）。
 

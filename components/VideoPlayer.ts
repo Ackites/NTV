@@ -6,6 +6,7 @@
 // and ref.command("brightness", 0 to 1, a negative value following the system again) plus ref.command("volume", 0 to 1).
 // Background playback: a session hooks up the system media session and foreground service (the media notification, lock screen control and playback in the background with the screen off);
 // actions on the notification and the headphone buttons, and the system stopping it (another app making a sound, headphones unplugged) all come back as media events for the playback page to carry out.
+// Subtitles are drawn natively (bitmap subtitles, the source's styling) and TSX only gives the height to keep clear (subtitleInset).
 import { nativeComponent } from "nsh";
 import type { CastState, PlayMedia } from "ntv-player";
 import type { ResizeMode } from "../store/player-prefs";
@@ -18,6 +19,8 @@ export interface VideoPlayerProps {
   /** The playback speed, 1 by default, kept across episodes. */
   rate?: number;
   resizeMode?: ResizeMode;
+  /** The height (points) subtitles keep clear of the component's bottom edge, making room for the progress bar while the controls show; 0 by default, no avoidance. */
+  subtitleInset?: number;
   /** The now-playing information (shown in the media notification and on the lock screen); null means none, so the notification goes away and there is no background playback. */
   session?: PlaybackInfo | null;
   /** The casting TV's state, shown in the notification and on the lock screen and controlling the TV; null for local playback. */
@@ -62,7 +65,6 @@ export interface VideoPlayerEvents {
   error: { message: string; code?: string; status?: number };
   end: Record<string, never>;
   tracks: { audio: Track[]; text: Track[]; textOff: boolean };
-  cues: { text: string };
   /** The current brightness and volume (0 to 1), reported on creation and after every adjustment. */
   levels: { brightness: number; volume: number };
   media: MediaAction;
@@ -71,6 +73,6 @@ export interface VideoPlayerEvents {
 }
 
 export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>("ntv.player", {
-  props: ["media", "paused", "rate", "resizeMode", "session", "cast"],
-  events: ["loadStart", "load", "progress", "buffer", "error", "end", "tracks", "cues", "levels", "media", "expired"],
+  props: ["media", "paused", "rate", "resizeMode", "subtitleInset", "session", "cast"],
+  events: ["loadStart", "load", "progress", "buffer", "error", "end", "tracks", "levels", "media", "expired"],
 });

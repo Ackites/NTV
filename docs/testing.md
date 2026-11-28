@@ -133,6 +133,24 @@ node tools/fake-cms.mjs http://127.0.0.1:8090/hls/codecs.mkv
 
 测完把那部影视的播放源换回去，删除这个播放源，`A reverse --remove tcp:8090`。连着切轨道时关面板点背景，别连按返回键：面板没开时会退出播放页甚至应用。
 
+## 字幕
+
+Media3 的测试素材里有 PGS、VobSub 样片（各约 1.2 秒），用 `-stream_loop` 铺满一段测试画面，再加一条 SRT（斜体、颜色）与一条 ASS（顶部样式、行内颜色与粗体、\\move 动画），封成一部 4 条字幕的测试片：
+
+```powershell
+$m = 'https://raw.githubusercontent.com/androidx/media/1.11.1/libraries/test_data/src/test/assets/media/mkv'
+Invoke-WebRequest "$m/sample_with_pgs_subtitles.mkv" -OutFile .nsh/subs/pgs.mkv
+Invoke-WebRequest "$m/sample_with_vobsub.mkv" -OutFile .nsh/subs/vobsub.mkv
+# text.srt、styled.ass 自己写几十句，每 4 秒一句
+ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25:duration=118 -f lavfi -i sine=duration=118 `
+  -stream_loop 94 -i .nsh/subs/pgs.mkv -stream_loop 94 -i .nsh/subs/vobsub.mkv -i .nsh/subs/text.srt -i .nsh/subs/styled.ass `
+  -map 0:v -map 1:a -map 2:s -map 3:s -map 4:s -map 5:s -c:v libx264 -c:a aac -c:s:0 copy -c:s:1 copy -c:s:2 srt -c:s:3 ass `
+  -metadata:s:s:0 title=PGS -metadata:s:s:1 title=VobSub -metadata:s:s:2 title=SRT -metadata:s:s:3 title=ASS -t 118 .nsh/hls/subs.mkv
+node tools/fake-cms.mjs http://127.0.0.1:8090/hls/subs.mkv
+```
+
+按「音频解码」一节的办法播放，“字幕”里有 PGS、VobSub、SRT、ASS 四条：PGS 与 VobSub 显示样片里的 “This is the first subtitle.”（位图）；SRT 的斜体与金色保留；控制层出现时，默认位置的字幕抬到进度条上方（竖屏与全屏各看一次）。
+
 ## 请求头（Referer）
 
 ```powershell

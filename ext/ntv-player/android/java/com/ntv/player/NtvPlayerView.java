@@ -16,7 +16,6 @@ import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
-import androidx.media3.common.text.Cue;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.CacheDataSource;
@@ -45,6 +44,8 @@ import org.json.JSONObject;
  * glass controls over the video cannot sample what is behind them and only show their translucent base, and a SurfaceView is not clipped by its parent layout either, so "fill" does not enlarge the view and clip it
  * but has the decoder crop and scale within the view ({@link #fitVideo}).
  *
+ * <p>The picture container ({@code frame}) stacks the picture and the subtitles ({@link Subtitles}) and is laid out to the picture's aspect ratio, so subtitles and picture share one rectangle.
+ *
  * <p>Threading contract: every public method, player callback and event send runs on the UI thread. Events go back to Rust through {@link #nativeEvent};
  * {@link #release()} zeroes {@code handle} before releasing the player, so no event is sent afterwards.
  */
@@ -53,7 +54,10 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     private static final long PROGRESS_INTERVAL_MS = 500;
 
     private final ExoPlayer player;
+    /** The picture container: laid out to the picture's aspect ratio and holding the picture and the subtitles. */
+    private final FrameLayout frame;
     private final SurfaceView surface;
+    private final Subtitles subtitles;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable progressTick = this::reportProgress;
     private final Runnable applySource = this::applySource;
@@ -81,8 +85,12 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         super(context);
         this.handle = handle;
         setBackgroundColor(Color.BLACK);
+        frame = new FrameLayout(context);
         surface = new SurfaceView(context);
-        addView(surface, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        frame.addView(surface, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        subtitles = new Subtitles(context);
+        frame.addView(subtitles.view(), new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        addView(frame, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
         // When the preferred decoder fails to initialize (the device's hardware decoder slots are taken, or some profile is not really supported) the next decoder that can handle it is used.
         // The extension renderers (the FFmpeg audio decoding of android/ffmpeg: AC-3, E-AC-3, DTS, TrueHD and so on) come after the system decoders:
         // whatever the system can decode stays with the system (less power, possibly hardware accelerated) and the rest goes to FFmpeg, so there is no more picture without sound.
@@ -135,6 +143,11 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     /** The state of the casting TV {"state","position","duration","deviceName"} (JSON); an empty string means local playback. */
     public void setCast(String json) {
         session.setCast(json);
+    }
+
+    /** The height (dp) subtitles must keep clear of the component's bottom edge, making room for the progress bar while the controls show; 0 means no avoidance. */
+    public void setSubtitleInset(double dp) {
+        subtitles.setInset(dp);
     }
 
     public void setResizeMode(String value) {
@@ -296,13 +309,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
 
     @Override
     public void onCues(CueGroup cues) {
-        StringBuilder text = new StringBuilder();
-        for (Cue cue : cues.cues) {
-            if (cue.text == null) continue;
-            if (text.length() > 0) text.append('\n');
-            text.append(cue.text);
-        }
-        emit("cues", put(new JSONObject(), "text", text.toString()));
+        subtitles.setCues(cues.cues);
     }
 
     @Override
@@ -342,7 +349,15 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         post(this::fitVideo);
     }
 
+    /** Hands the picture rectangle to the subtitle layer after every layout (which does nothing when it has not changed). */
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        subtitles.layout(frame.getHeight(), getHeight() - frame.getBottom());
+    }
+
     /**
+     * Lays out the picture container to the picture's aspect ratio: the whole-picture modes (fit, 16:9, 4:3) shrink the view to that ratio and center it while the decoder fills it proportionally;
      * fill makes the view cover the whole component and the decoder scales proportionally and crops what exceeds the view (a SurfaceView is not clipped by its parent layout, so the view cannot be enlarged).
      * Cropping and scaling only go by the decoded pixels, not by a non-square pixel ratio (anamorphic widescreen), so such a source is slightly distorted under fill, which is very rare.
      */
@@ -350,7 +365,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         boolean fill = "fill".equals(resizeMode);
         player.setVideoScalingMode(fill ? C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING : C.VIDEO_SCALING_MODE_SCALE_TO_FIT);
         if (fill) {
-            sizeSurface(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
+            sizeFrame(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
             return;
         }
         int w = getWidth();
@@ -369,14 +384,14 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         float sx = w / vw;
         float sy = h / vh;
         float scale = Math.min(sx, sy);
-        sizeSurface(Math.round(vw * scale), Math.round(vh * scale));
+        sizeFrame(Math.round(vw * scale), Math.round(vh * scale));
     }
 
     /** Layout params are not set again when the size has not changed (every set triggers a layout pass). */
-    private void sizeSurface(int width, int height) {
-        LayoutParams params = (LayoutParams) surface.getLayoutParams();
+    private void sizeFrame(int width, int height) {
+        LayoutParams params = (LayoutParams) frame.getLayoutParams();
         if (params.width == width && params.height == height) return;
-        surface.setLayoutParams(new LayoutParams(width, height, Gravity.CENTER));
+        frame.setLayoutParams(new LayoutParams(width, height, Gravity.CENTER));
     }
 
     // ---------------------------------------------------------------- Utilities

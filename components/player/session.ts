@@ -1,5 +1,6 @@
 // The playback page's "now playing": which line and episode, how far it has got, resuming and skipping the intro and end credits, when to record the history, moving on when an episode ends and retrying after an error.
 // It only holds the state and the rules without drawing any UI (the same split as components/playback/controller on the detail page):
+// the playback page hands the native player's events to it (onLoad, onProgress, onBuffer, onError, onEnd, onTracks)
 // and drives the player with the URL, headers, paused flag and speed it gives while drawing the controls from its progress and state; the TV's progress comes back here too while casting (castProgress).
 //
 // - An episode goes through playUrlOf before reaching the player: a directly playable one is used as it is, a cloud drive and the like has its URL resolved by the playback source itself and a web page by the web resolver (resolved again on a retry);
@@ -76,7 +77,6 @@ export function playerSession(deps: {
   const reloading = signal(false);
   /** Speeding up on a long press. */
   const boosting = signal(false);
-  const cue = signal("");
   const tracks = signal<Tracks>({ audio: [], text: [], textOff: true });
 
   const line = () => deps.lines[lineIndex()];
@@ -196,7 +196,6 @@ export function playerSession(deps: {
       error.set(null);
       paused.set(false);
       buffering.set(true);
-      cue.set("");
     });
     deps.onActivity();
   };
@@ -335,7 +334,6 @@ export function playerSession(deps: {
     /** Shows the spinner. */
     stalled: () => stalled(),
     error: () => error(),
-    cue: () => cue(),
     tracks: () => tracks(),
 
     playEpisode,
@@ -356,7 +354,6 @@ export function playerSession(deps: {
     onError,
     onEnd,
     onTracks: (e: Tracks) => tracks.set(e),
-    onCues: (e: { text: string }) => cue.set(e.text),
     /** An expired link: a renewable one is resolved again (and until the new URL arrives the player carries on with the data already fetched). */
     onExpired: () => {
       if (untracked(playUrl)?.renewable && !untracked(playUrl.loading)) playUrl.refetch();
