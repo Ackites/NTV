@@ -217,6 +217,8 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
 
+HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代理共用一个客户端和连接池）：重定向跳到别的源（协议、主机或端口与最初的地址不同）时，网络拦截器去掉 `Authorization`、`Cookie`、`Proxy-Authorization`，网盘的凭据不会随重定向带到 CDN 或别的站；同源的照常带，http 与 https 之间的重定向照常跟随。不用 Media3 自带的 `DefaultHttpDataSource`：它每一跳都原样带上全部请求头，又没有按跳改请求头的地方。没给 User-Agent 时用系统的（`http.agent`，与原来的 HttpURLConnection 一样）；TLS 先用现代套件，握不上时退到兼容套件（老资源站）。
+
 ### Android 库清单（`ext/ntv-player/android/AndroidManifest.xml`）
 
 nsh.json 只能配权限，声明不了服务；但 nsh 打包时会把 AAR 里清单的 `<service>`、`<provider>`、权限合并进应用清单。所以 Java 胶水打成 AAR（`android/build-glue.ps1` 生成 `glue/ntv-player-glue.aar`），清单里有：
@@ -254,7 +256,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 - **发现**（`ssdp.rs`、`device.rs`）：向 `239.255.255.250:1900` 发 M-SEARCH（媒体渲染器与 AVTransport 各两次），4 秒内收应答，并发取描述文档，留下有 AVTransport 的设备（内嵌设备里的服务也找）；搜索期间持有 Wi-Fi 组播锁（`CHANGE_WIFI_MULTICAST_STATE`）。
 - **控制**（`soap.rs`、`http.rs`）：局域网里只有 http，用一个最小的 HTTP/1.1 客户端（Content-Length / chunked）。`SetAVTransportURI` 带 DIDL-Lite 元数据（有的电视没有元数据不播），之后 `Play`；开播后才 `Seek` 到起播位置（很多电视加载中不接受跳转）。应答 XML 不规范（前缀没声明）时按文本取字段。
 - **会话**（`session.rs`）：一个线程，每秒取 `GetTransportInfo` + `GetPositionInfo`，命令（播放、暂停、跳转、音量、结束）经通道发来；连续 5 次取不到状态视为电视失联。模块函数只发命令、读快照，不阻塞引擎线程。换集时新的一集与上一集共用同一个代理服务（只换代理会话）：代理只在投屏真正结束时关，上一集的会话线程退出时若已被新的一集接替就不关；打开代理、接替与关代理都在同一把锁里。
-- **高性能代理**：HLS 交给电视的是手机上 `CastProxy`（Java，`ServerSocket` + 线程池）的地址，会话 id 随机。代理取原列表（与播放器同一套数据源：带请求头、先查下载缓存），经 JNI 调 `cast::rewrite`：主列表的子列表换成代理地址；媒体列表先去广告，再把分片、密钥、初始化分段换成**绝对地址（电视直连 CDN）**——手机只交一份几十 KB 的列表。要带请求头（Referer 等）或这一集已下载在本地时，分片才经代理中转（`/s`，支持 Range）。不需要请求头的 MP4 直接把原地址交给电视。
+- **高性能代理**：HLS 交给电视的是手机上 `CastProxy`（Java，`ServerSocket` + 线程池）的地址，会话 id 随机。代理取原列表（与播放器同一套数据源：带请求头、先查下载缓存），经 JNI 调 `cast::rewrite`：主列表的子列表换成代理地址；媒体列表先去广告，再把分片、密钥、初始化分段换成**绝对地址（电视直连 CDN）**——手机只交一份几十 KB 的列表。要带请求头（Referer 等）或这一集已下载在本地时，分片才经代理中转（`/s`，支持 Range）。不需要请求头的 MP4 直接把原地址交给电视。**只放行自己交出去的地址**：会话有一份放行清单，开头是这一集的地址，之后是改写列表时写进去的代理地址（`cast::rewrite` 交回的 `targets`：子列表，以及中转时的分片、密钥）；别的地址一律 403。所以拿到会话地址的设备（包括冒充电视的）也不能借手机带着这一集的请求头去访问别处。
 - **播放页**（`components/player/cast-control.ts`、`CastPanel.tsx`、`CastOverlay.tsx`）：投屏时本地播放器暂停（保留地址），画面换成投屏控制；投放只在一处发生——当前这一集解析出的地址与上次投出去的不同就投（开始投屏、手动换集、自动下一集都走这里）；电视的进度照常记历史；电视停下时位置离结尾不到 20 秒算播完，投下一集；结束投屏后在手机上从电视的位置接着播；离开播放页即结束投屏（没有别处能控制它）。退到后台、息屏时由后台播放服务保住进程（见“后台播放”），通知栏与锁屏控制的是电视。
 
 **错误文案在 TSX**：`lib/playback-error.ts` 把 `code` / `status` 转成中文；原始信息只写日志。

@@ -303,13 +303,19 @@ fn discover() {
     }
 }
 
+/// Through the proxy this episode's URL is the first one the session allows and the rest are added as the proxy rewrites playlists ([`rewrite::Rewritten::targets`]).
 fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> {
     let hls = request.url.to_ascii_lowercase().contains(".m3u8");
     let relay = !request.headers.is_empty() || request.local;
     let url = if hls || relay {
         let ip = local_ip_towards(&renderer.av_transport).ok_or("找不到手机在局域网里的地址")?;
-        let base = platform::open_proxy(&ip, &request.headers, relay)?;
-        rewrite::proxied(&base, if hls { "m" } else { "s" }, &request.url)
+        let route = if hls {
+            rewrite::Route::List
+        } else {
+            rewrite::Route::Relay
+        };
+        let base = platform::open_proxy(&ip, &request.headers, relay, route, &request.url)?;
+        rewrite::proxied(&base, route, &request.url)
     } else {
         request.url.clone()
     };
@@ -337,6 +343,7 @@ fn local_ip_towards(control_url: &str) -> Option<String> {
 mod platform {
     use std::collections::BTreeMap;
 
+    use super::rewrite::Route;
     use crate::jvm::{Arg, call_static};
 
     const PROXY: &str = "com.ntv.player.CastProxy";
@@ -352,8 +359,13 @@ mod platform {
         ip: &str,
         headers: &BTreeMap<String, String>,
         relay: bool,
+        route: Route,
+        url: &str,
     ) -> Result<String, String> {
-        let json = serde_json::json!({ "ip": ip, "headers": headers, "relay": relay }).to_string();
+        let json = serde_json::json!({
+            "ip": ip, "headers": headers, "relay": relay, "route": route.path(), "url": url,
+        })
+        .to_string();
         call_static(
             PROXY,
             "open",
@@ -372,12 +384,16 @@ mod platform {
 mod platform {
     use std::collections::BTreeMap;
 
+    use super::rewrite::Route;
+
     pub(super) fn multicast(_: bool) {}
 
     pub(super) fn open_proxy(
         _: &str,
         _: &BTreeMap<String, String>,
         _: bool,
+        _: Route,
+        _: &str,
     ) -> Result<String, String> {
         Err("投屏只在 Android 上可用".to_owned())
     }

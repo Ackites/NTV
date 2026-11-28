@@ -10,6 +10,7 @@ libraries = [
     "android/glue/ntv-player-glue.aar",
     "android/maven/androidx.media3/media3-exoplayer-1.11.1.aar",
     "android/maven/androidx.media3/media3-exoplayer-hls-1.11.1.aar",
+    "android/maven/androidx.media3/media3-datasource-okhttp-1.11.1.aar",
     "android/maven/androidx.exifinterface/exifinterface-1.3.6.aar",
     "android/maven/androidx.media3/media3-common-1.11.1.aar",
     "android/maven/androidx.media3/media3-container-1.11.1.aar",
@@ -18,14 +19,17 @@ libraries = [
     "android/maven/androidx.media3/media3-extractor-1.11.1.aar",
     "android/maven/androidx.media3/media3-database-1.11.1.aar",
     "android/maven/androidx.concurrent/concurrent-futures-1.2.0.jar",
+    "android/maven/com.squareup.okhttp3/okhttp-4.12.0.jar",
+    "android/maven/org.jetbrains.kotlin/kotlin-stdlib-2.2.10.jar",
     "android/maven/androidx.annotation/annotation-jvm-1.6.0.jar",
     "android/maven/com.google.guava/guava-33.3.1-android.jar",
     "android/maven/androidx.annotation/annotation-experimental-1.3.1.aar",
     "android/maven/com.google.guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
-    "android/maven/org.jetbrains.kotlin/kotlin-stdlib-1.8.0.jar",
-    "android/maven/com.google.guava/failureaccess-1.0.2.jar",
-    "android/maven/org.jetbrains.kotlin/kotlin-stdlib-common-1.8.0.jar",
+    "android/maven/org.jetbrains.kotlin/kotlin-stdlib-jdk8-1.9.10.jar",
     "android/maven/org.jetbrains/annotations-13.0.jar",
+    "android/maven/com.google.guava/failureaccess-1.0.2.jar",
+    "android/maven/com.squareup.okio/okio-jvm-3.6.0.jar",
+    "android/maven/org.jetbrains.kotlin/kotlin-stdlib-jdk7-1.9.10.jar",
 ]
 
 [workspace]

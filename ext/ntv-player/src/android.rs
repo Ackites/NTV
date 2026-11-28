@@ -14,7 +14,7 @@ use nsh::{
         JNIEnv,
         errors::Result as JniResult,
         objects::{GlobalRef, JClass, JObject, JString, JValue},
-        sys::{jboolean, jlong, jstring},
+        sys::{jboolean, jlong, jobjectArray, jstring},
     },
 };
 use nsh_core::JsonValue;
@@ -312,6 +312,9 @@ extern "system" fn Java_com_ntv_player_AdFilter_nativeStrip<'local>(
         .unwrap_or(std::ptr::null_mut())
 }
 
+/// `CastProxy.nativeRewrite`: rewrites the playlist handed to the TV (the rules are in [`crate::cast::rewrite`]).
+/// It returns a `String[]`: the first item is the rewritten playlist and the rest are the URLs in it that go through the proxy ("path original URL", such as `s https://...`),
+/// which the proxy adds to the session's allow list; null on failure. Called on the casting proxy's worker thread: only text processing.
 #[unsafe(no_mangle)]
 extern "system" fn Java_com_ntv_player_CastProxy_nativeRewrite<'local>(
     mut env: JNIEnv<'local>,
@@ -320,15 +323,30 @@ extern "system" fn Java_com_ntv_player_CastProxy_nativeRewrite<'local>(
     text: JString<'local>,
     base: JString<'local>,
     relay: jboolean,
-) -> jstring {
+) -> jobjectArray {
     let mut read = |s: &JString<'local>| env.get_string(s).map(String::from).ok();
     let (Some(url), Some(text), Some(base)) = (read(&url), read(&text), read(&base)) else {
         return std::ptr::null_mut();
     };
     let out = crate::cast::rewrite::rewrite(&url, &text, &base, relay != 0);
-    env.new_string(out)
-        .map(JString::into_raw)
-        .unwrap_or(std::ptr::null_mut())
+    let targets = out
+        .targets
+        .iter()
+        .map(|(route, target)| format!("{} {target}", route.path()));
+    let items: Vec<String> = std::iter::once(out.playlist).chain(targets).collect();
+    string_array(&mut env, &items).unwrap_or(std::ptr::null_mut())
+}
+
+/// A Java `String[]`. Items are built one by one and each local reference is released right away: a long series has over a thousand segments and must not fill the local reference table.
+fn string_array(env: &mut JNIEnv<'_>, items: &[String]) -> JniResult<jobjectArray> {
+    let length = i32::try_from(items.len()).unwrap_or(i32::MAX);
+    let array = env.new_object_array(length, "java/lang/String", JObject::null())?;
+    for (i, item) in items.iter().take(length as usize).enumerate() {
+        let text = env.new_string(item)?;
+        env.set_object_array_element(&array, i as i32, &text)?;
+        env.delete_local_ref(text)?;
+    }
+    Ok(array.into_raw())
 }
 
 /// `NtvPlayerView.nativeEvent`: a player event Java sends on the UI thread.

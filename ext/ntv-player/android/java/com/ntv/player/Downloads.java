@@ -10,7 +10,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.DataSource;
-import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.Cache;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.datasource.cache.NoOpCacheEvictor;
@@ -343,7 +343,7 @@ public final class Downloads {
 
         @Override
         public Downloader createDownloader(DownloadRequest request) {
-            DefaultHttpDataSource.Factory http = Http.http(Http.headers(parseData(request.data).optJSONObject("headers")));
+            HttpDataSource.Factory http = Http.http(Http.headers(parseData(request.data).optJSONObject("headers")));
             DataSource.Factory upstream = () -> new AdFreeDataSource(http.createDataSource());
             CacheDataSource.Factory cached = new CacheDataSource.Factory()
                     .setCache(cache)

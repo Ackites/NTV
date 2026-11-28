@@ -6,13 +6,46 @@
 //!   **Relayed** (headers are needed, or the episode is downloaded locally) sends the segments through the proxy too, the phone fetching them with the headers (or reading them from the download cache) and passing them on to the TV.
 //!
 //! The proxy paths: `{base}/m?u=<url>` is a playlist and `{base}/s?u=<url>` a segment (`base` being `http://phone IP:port/session`).
+//! Rewriting also hands back the proxy URLs written into the playlist ([`Rewritten::targets`]): the proxy only allows those and this episode's own URL,
+//! so a device that learns the session URL cannot use the phone (with this episode's headers) to reach anywhere else.
 
 use url::Url;
 
+/// The proxy's two paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// `m`: a playlist, fetched and rewritten by the proxy before being handed out.
+    List,
+    /// `s`: a segment, key, initialization segment or whole file relayed unchanged by the proxy.
+    Relay,
+}
+
+impl Route {
+    /// The path name in the proxy URL.
+    pub(crate) fn path(self) -> &'static str {
+        match self {
+            Self::List => "m",
+            Self::Relay => "s",
+        }
+    }
+}
+
+/// The result of rewriting.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Rewritten {
+    /// The playlist handed to the TV.
+    pub(crate) playlist: String,
+    /// The original URLs written into the playlist as proxy ones, in order of appearance: the sub-playlists of a master playlist plus, when relaying, the segments, keys and initialization segments.
+    pub(crate) targets: Vec<(Route, String)>,
+}
+
 /// Rewrites a playlist. `url` is its original URL, `base` the proxy session prefix and `relay` whether segments go through the proxy too.
-pub(crate) fn rewrite(url: &str, text: &str, base: &str, relay: bool) -> String {
+pub(crate) fn rewrite(url: &str, text: &str, base: &str, relay: bool) -> Rewritten {
     let Ok(origin) = Url::parse(url) else {
-        return text.to_owned();
+        return Rewritten {
+            playlist: text.to_owned(),
+            targets: Vec::new(),
+        };
     };
     let master = text.contains("#EXT-X-STREAM-INF");
     let stripped;
@@ -23,17 +56,22 @@ pub(crate) fn rewrite(url: &str, text: &str, base: &str, relay: bool) -> String 
         stripped.as_deref().unwrap_or(text)
     };
     // The sub-playlists of a master playlist always go through the proxy (for ad stripping) while a media playlist's segments follow `relay`
-    let target = |raw: &str| -> String {
+    let route = if master {
+        Some(Route::List)
+    } else {
+        relay.then_some(Route::Relay)
+    };
+    let mut targets = Vec::new();
+    let mut target = |raw: &str| -> String {
         let Ok(abs) = origin.join(raw.trim()) else {
             return raw.to_owned();
         };
-        if master {
-            proxied(base, "m", abs.as_str())
-        } else if relay {
-            proxied(base, "s", abs.as_str())
-        } else {
-            abs.into()
-        }
+        let Some(route) = route else {
+            return abs.into();
+        };
+        let address = proxied(base, route, abs.as_str());
+        targets.push((route, String::from(abs)));
+        address
     };
     let mut out = String::with_capacity(text.len() + text.len() / 2);
     for line in text.lines() {
@@ -43,24 +81,28 @@ pub(crate) fn rewrite(url: &str, text: &str, base: &str, relay: bool) -> String 
         }
         if !line.starts_with('#') {
             out.push_str(&target(line));
-        } else if let Some(rewritten) = rewrite_uri_attr(line, &target) {
+        } else if let Some(rewritten) = rewrite_uri_attr(line, &mut target) {
             out.push_str(&rewritten);
         } else {
             out.push_str(line);
         }
         out.push('\n');
     }
-    out
+    Rewritten {
+        playlist: out,
+        targets,
+    }
 }
 
+/// A proxy URL: `{base}/{path}?u=<encoded url>`. A space is encoded as `%20` rather than `+` because Android's `Uri.getQueryParameter` does not turn `+` back into a space
 /// (a `+` in the original URL is itself encoded as `%2B`, so a `+` in the output only ever means a space).
-pub(crate) fn proxied(base: &str, kind: &str, url: &str) -> String {
+pub(crate) fn proxied(base: &str, route: Route, url: &str) -> String {
     let encoded: String = form_urlencoded::byte_serialize(url.as_bytes()).collect();
-    format!("{base}/{kind}?u={}", encoded.replace('+', "%20"))
+    format!("{base}/{}?u={}", route.path(), encoded.replace('+', "%20"))
 }
 
 /// Turns the `URI="..."` in a tag (`#EXT-X-KEY`, `#EXT-X-MAP`, `#EXT-X-MEDIA` and so on) into the URL `target` gives; `None` without one.
-fn rewrite_uri_attr(line: &str, target: &impl Fn(&str) -> String) -> Option<String> {
+fn rewrite_uri_attr(line: &str, target: &mut impl FnMut(&str) -> String) -> Option<String> {
     let start = line.find("URI=\"")? + "URI=\"".len();
     let len = line[start..].find('"')?;
     let uri = &line[start..start + len];
@@ -85,7 +127,10 @@ mod tests {
     #[test]
     fn 主列表的子列表走代理() {
         let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\n2000k/hls/index.m3u8\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"audio/zh.m3u8\"\n";
-        let out = rewrite("https://cdn.a.com/v/1/index.m3u8?k=1", master, BASE, false);
+        let Rewritten {
+            playlist: out,
+            targets,
+        } = rewrite("https://cdn.a.com/v/1/index.m3u8?k=1", master, BASE, false);
         assert!(
             out.contains(&format!(
                 "{BASE}/m?u=https%3A%2F%2Fcdn.a.com%2Fv%2F1%2F2000k%2Fhls%2Findex.m3u8\n"
@@ -98,6 +143,15 @@ mod tests {
             )),
             "{out}"
         );
+        // Hands back the proxy URLs written into the playlist: the proxy only allows those
+        assert_eq!(
+            targets,
+            [
+                "https://cdn.a.com/v/1/2000k/hls/index.m3u8",
+                "https://cdn.a.com/v/1/audio/zh.m3u8"
+            ]
+            .map(|u| (Route::List, u.to_owned()))
+        );
     }
 
     #[test]
@@ -105,10 +159,25 @@ mod tests {
         let media = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.key\"\n#EXTINF:4,\nseg0.ts\n#EXTINF:4,\n/abs/seg1.ts\n#EXT-X-ENDLIST\n";
         let url = "http://cdn.b.com/x/y/index.m3u8";
         let direct = rewrite(url, media, BASE, false);
+        // Direct: the TV fetches by itself and there are no proxy URLs to allow
+        assert!(direct.targets.is_empty());
+        let direct = direct.playlist;
         assert!(direct.contains("\nhttp://cdn.b.com/x/y/seg0.ts\n"));
         assert!(direct.contains("\nhttp://cdn.b.com/abs/seg1.ts\n"));
         assert!(direct.contains("URI=\"http://cdn.b.com/x/y/key.key\""));
-        let relay = rewrite(url, media, BASE, true);
+        let Rewritten {
+            playlist: relay,
+            targets,
+        } = rewrite(url, media, BASE, true);
+        assert_eq!(
+            targets,
+            [
+                "http://cdn.b.com/x/y/key.key",
+                "http://cdn.b.com/x/y/seg0.ts",
+                "http://cdn.b.com/abs/seg1.ts"
+            ]
+            .map(|u| (Route::Relay, u.to_owned()))
+        );
         assert!(relay.contains(&format!(
             "\n{BASE}/s?u=http%3A%2F%2Fcdn.b.com%2Fx%2Fy%2Fseg0.ts\n"
         )));
@@ -122,7 +191,7 @@ mod tests {
     fn 媒体列表先去广告() {
         let text = include_str!("../../tests/fixtures/ads/lz-164325.m3u8");
         let url = "https://v.cdnlz28.com/20261030/17659_5fa67f8e/2000k/hls/index.m3u8";
-        let out = rewrite(url, text, BASE, false);
+        let out = rewrite(url, text, BASE, false).playlist;
         assert!(!out.contains("84_9109598f"), "广告分片不该交给电视");
         assert!(out.contains("https://v.cdnlz28.com/20261030/17659_5fa67f8e/2000k/hls/"));
     }
@@ -130,7 +199,7 @@ mod tests {
     #[test]
     fn 代理地址的编码() {
         assert_eq!(
-            proxied(BASE, "s", "http://a/b c+d.ts?x=1&y=2"),
+            proxied(BASE, Route::Relay, "http://a/b c+d.ts?x=1&y=2"),
             format!("{BASE}/s?u=http%3A%2F%2Fa%2Fb%20c%2Bd.ts%3Fx%3D1%26y%3D2")
         );
     }
@@ -139,9 +208,12 @@ mod tests {
     fn 不是地址的原样() {
         assert_eq!(
             rewrite("not a url", "#EXTM3U\nseg.ts\n", BASE, false),
-            "#EXTM3U\nseg.ts\n"
+            Rewritten {
+                playlist: "#EXTM3U\nseg.ts\n".to_owned(),
+                targets: Vec::new()
+            }
         );
         let line = "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://abc\"";
-        assert_eq!(rewrite_uri_attr(line, &|u: &str| format!("X{u}")), None);
+        assert_eq!(rewrite_uri_attr(line, &mut |u: &str| format!("X{u}")), None);
     }
 }

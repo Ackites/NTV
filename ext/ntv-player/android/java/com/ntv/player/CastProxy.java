@@ -20,6 +20,8 @@ import java.security.SecureRandom;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
@@ -31,6 +33,9 @@ import org.json.JSONObject;
  *   <li>{@code GET /session/m?u=url}: fetches the original playlist (with the headers, checking the download cache first) and hands it to the TV after Rust rewrites it ({@code cast::rewrite}: ad stripping,
  *       sub-playlists turned into proxy URLs and segments into absolute or proxy URLs);
  *   <li>{@code GET /session/s?u=url}: relays a segment (or an MP4) with Range support;
+ *   <li>There is only one session at a time (one TV at a time); the session id is random so other devices cannot guess it;
+ *   <li>Only URLs the proxy itself handed out are allowed: this episode's own, plus the sub-playlists written into the rewritten playlists and the relayed segments (the session's allow list);
+ *       every other URL gets a 403. A device that learns the session URL (including one posing as the TV) cannot use the phone, with this episode's headers (cloud drive credentials and so on), to reach anywhere else.
  * </ul>
  *
  * {@link #open}, {@link #close} and {@link #multicast} over JNI (from any thread).
@@ -40,6 +45,8 @@ public final class CastProxy {
     private static final int BUFFER = 64 * 1024;
     /** The size limit of a playlist (bytes). */
     private static final int MAX_PLAYLIST = 8 * 1024 * 1024;
+    /** A session allows at most this many URLs: four hours of two-second segments is only seven thousand odd, so this only stops a runaway live playlist. */
+    private static final int MAX_ALLOWED = 50_000;
 
     private static final Object LOCK = new Object();
     private static ServerSocket server;
@@ -51,11 +58,23 @@ public final class CastProxy {
         final String id;
         final Map<String, String> headers;
         final boolean relay;
+        /** The allowed URLs written as "path original URL" ({@code m https://...}), which is what the TV fetches from the playlist. Worker threads read and write it concurrently. */
+        private final Set<String> allowed = ConcurrentHashMap.newKeySet();
 
-        Session(String id, Map<String, String> headers, boolean relay) {
+        Session(String id, Map<String, String> headers, boolean relay, String first) {
             this.id = id;
             this.headers = headers;
             this.relay = relay;
+            allowed.add(first);
+        }
+
+        boolean allows(String route, String url) {
+            return allowed.contains(route + " " + url);
+        }
+
+        /** Allows the proxy URLs written into a rewritten playlist (the "path original URL" pairs {@link #nativeRewrite} hands back). */
+        void allow(String entry) {
+            if (allowed.size() < MAX_ALLOWED) allowed.add(entry);
         }
     }
 
@@ -78,15 +97,19 @@ public final class CastProxy {
         }
     }
 
+    /**
+     * it returns the session prefix {@code http://ip:port/session}, starting the service first when needed.
+     */
     public static String open(String json) throws Exception {
         JSONObject args = new JSONObject(json);
+        String first = args.getString("route") + " " + args.getString("url");
         synchronized (LOCK) {
             if (server == null || server.isClosed()) start();
             byte[] random = new byte[12];
             new SecureRandom().nextBytes(random);
             StringBuilder id = new StringBuilder();
             for (byte b : random) id.append(String.format(Locale.ROOT, "%02x", b));
-            session = new Session(id.toString(), Http.headers(args.optJSONObject("headers")), args.optBoolean("relay"));
+            session = new Session(id.toString(), Http.headers(args.optJSONObject("headers")), args.optBoolean("relay"), first);
             return "http://" + args.getString("ip") + ":" + server.getLocalPort() + "/" + id;
         }
     }
@@ -163,10 +186,19 @@ public final class CastProxy {
                 status(out, 404, "Not Found");
                 return;
             }
+            String route = path.get(1);
+            if (!route.equals("m") && !route.equals("s")) {
+                status(out, 404, "Not Found");
+                return;
+            }
+            if (!s.allows(route, target)) {
+                Log.w(TAG, "不是代理交出去的地址，拒绝：" + route + " " + target);
+                status(out, 403, "Forbidden");
+                return;
+            }
             String base = "http://" + (host != null ? host : c.getLocalAddress().getHostAddress() + ":" + c.getLocalPort()) + "/" + s.id;
-            if (path.get(1).equals("m")) playlist(out, s, target, base, head);
-            else if (path.get(1).equals("s")) relay(out, s, target, range, head);
-            else status(out, 404, "Not Found");
+            if (route.equals("m")) playlist(out, s, target, base, head);
+            else relay(out, s, target, range, head);
         } catch (IOException e) {
             // The TV dropping out midway is common (a seek, a stop)
         } catch (RuntimeException e) {
@@ -174,13 +206,18 @@ public final class CastProxy {
         }
     }
 
+    /** A playlist: fetched whole and handed out rewritten, with the proxy URLs written into it added to the session's allow list. */
     private static void playlist(OutputStream out, Session s, String url, String base, boolean head) throws IOException {
         byte[] body;
         try {
             byte[] original = readAll(s, url);
             String text = new String(original, StandardCharsets.UTF_8);
-            String rewritten = nativeRewrite(url, text, base, s.relay);
-            body = (rewritten != null ? rewritten : text).getBytes(StandardCharsets.UTF_8);
+            String[] rewritten = nativeRewrite(url, text, base, s.relay);
+            if (rewritten != null && rewritten.length > 0) {
+                for (int i = 1; i < rewritten.length; i++) s.allow(rewritten[i]);
+                text = rewritten[0];
+            }
+            body = text.getBytes(StandardCharsets.UTF_8);
         } catch (IOException e) {
             Log.w(TAG, "取播放列表失败：" + url, e);
             status(out, 502, "Bad Gateway");
@@ -276,5 +313,9 @@ public final class CastProxy {
         out.flush();
     }
 
-    private static native String nativeRewrite(String url, String text, String base, boolean relay);
+    /**
+     * Implemented in Rust (ntv-player's android.rs → cast::rewrite): rewrites the playlist for the TV. The first item is the rewritten playlist
+     * and the rest are the proxy URLs written into it ("path original URL"); null on failure.
+     */
+    private static native String[] nativeRewrite(String url, String text, String base, boolean relay);
 }

@@ -38,7 +38,8 @@ CLI、宿主与 crate 必须是同一版本：
 
 - **nsh 打包不编译 Java**。改了 `ext/ntv-player/android/java/` 或 `android/AndroidManifest.xml` 后运行 `ext/ntv-player/android/build-glue.ps1`，并提交生成的 `android/glue/ntv-player-glue.aar`；否则装上去的还是旧代码。发布脚本会自动先跑它。
 - 胶水打成 AAR 而不是 jar：nsh 会把 AAR 清单里的 `<service>`、`<provider>`、权限合并进应用清单（下载的前台服务、启动初始化）；清单里可用 `${applicationId}`。nsh.json 本身只能配权限。
-- Media3 等 AAR/JAR 在 `ext/ntv-player/android/maven/`，由 nsh-maven 维护并列在 `Cargo.toml` 的 `[package.metadata.nsh.android] libraries`；第一项是本 crate 自己的胶水 jar。
+- Media3 等 AAR/JAR 在 `ext/ntv-player/android/maven/`，由 nsh-maven 维护并列在 `Cargo.toml` 的 `[package.metadata.nsh.android] libraries`；第一项是本 crate 自己的胶水 jar（`nsh-maven add` 会删掉库清单上方的说明注释，记得补回）。直接添加的是 `media3-exoplayer`、`media3-exoplayer-hls` 与 `media3-datasource-okhttp`（HTTP 用 OkHttp，见 architecture.md），其余是它们的依赖。
+- `build-glue.ps1` 要用 PowerShell 7（`pwsh`）跑：Windows 自带的 5.1 传不对 `jar --date` 的参数。
 - Media3 1.11.1 要求 compileSdk ≥ 36，所以 `nsh.json` 的 `android.targetSdk` 为 36。
 - 资源站接口与 CDN 多为 http，`android.usesCleartextTraffic` 已开启。
 

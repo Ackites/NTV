@@ -92,7 +92,7 @@ async function validate() {
 | `name` | 集名，如“第01集”“HD”；空的补成“第N集” |
 | `url` | 播放地址：媒体地址，或要经[地址解析](resolver.md)的网页播放页等 |
 | `playable` | 能不能直接交给播放器。**不写时按地址判断**：http(s) 且路径以 `.m3u8`、`.mp4`、`.flv`、`.mkv`、`.webm`、`.mov`、`.m4v` 结尾。地址没有扩展名但确实是视频（网盘直链常这样）时写 `true` |
-| `headers` | 播放时带的请求头（`Referer`、`User-Agent`、`Authorization`、`Cookie`），作用于播放列表与全部分片。名称含空白或冒号、值含换行的会被丢掉 |
+| `headers` | 播放时带的请求头（`Referer`、`User-Agent`、`Authorization`、`Cookie`），作用于播放列表与全部分片。名称含空白或冒号、值含换行的会被丢掉。重定向跳到别的站（协议、主机或端口不同）时不再带 `Authorization`、`Cookie`、`Proxy-Authorization` |
 
 宿主整理：
 

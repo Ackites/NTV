@@ -201,6 +201,7 @@ declare namespace NTV {
     url: string;
     /** Whether it can go straight to the player; a missing value is judged by the extension (.m3u8, .mp4 and so on). */
     playable?: boolean | null;
+    /** The headers to play with (Referer, User-Agent, Authorization, Cookie); Authorization and Cookie are dropped when a redirect goes to another site. */
     headers?: Record<string, string> | null;
   }
 
