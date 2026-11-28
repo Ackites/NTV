@@ -1,4 +1,8 @@
 // The player controls: over the video with a gradient scrim at the top and at the bottom.
+// Top: back, the title and "playback source · episode name" with the next episode and the episodes (full screen only), casting, downloads and playback settings at the right; on the left, centered, the lock (full screen only);
+// middle: back 10 seconds, play / pause (a spinner while buffering) and forward 10 seconds; bottom: the elapsed time, the progress bar, the remaining time and full screen / exit full screen at the far right.
+// Before this episode's duration is loaded (or on an error) the bottom bar holds only the full screen button with a spinner in the middle (or the error message in its place). Locked, only the unlock button remains.
+// The back button: here when full screen; when not, the playback page pins a permanent back button to the video's top left and this leaves its place.
 // It only displays and reports actions while the playback page holds the playback state.
 import { type JSX, Text, View } from "nsh";
 import { formatDuration } from "../../lib/time";
@@ -68,13 +72,6 @@ export function PlayerControls(props: {
         </If>
         {props.actions}
         <IconButton icon="gear" label="播放设置" variant="glass" size="sm" onPress={props.onSettings} />
-        <IconButton
-          icon={props.fullscreen ? "fullscreen-exit" : "fullscreen"}
-          label={props.fullscreen ? "退出全屏" : "全屏"}
-          variant="glass"
-          size="sm"
-          onPress={props.onToggleFullscreen}
-        />
       </View>
 
       {/* 中：后退、播放/暂停、前进 */}
@@ -105,12 +102,12 @@ export function PlayerControls(props: {
         </View>
       </If>
 
-      {/* 下：时间与进度条 */}
-      <If when={seekable()}>
-        <View
-          class="absolute inset-x-0 bottom-0 flex-row items-center gap-3 bg-linear-to-t from-player/80 to-transparent px-4 pt-8 pb-1"
-          style={{ pointerEvents: "box-none" }}
-        >
+      {/* 下：时间与进度条（有时长时），最右是全屏钮（一直有） */}
+      <View
+        class="absolute inset-x-0 bottom-0 flex-row items-center justify-end gap-3 bg-linear-to-t from-player/80 to-transparent pl-4 pr-2 pt-8 pb-1"
+        style={{ pointerEvents: "box-none" }}
+      >
+        <If when={seekable()}>
           <Text class="min-w-11 text-[13px] text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
             {formatDuration(props.time)}
           </Text>
@@ -124,8 +121,14 @@ export function PlayerControls(props: {
           <Text class="min-w-11 text-right text-[13px] text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
             {`-${formatDuration(Math.max(0, props.duration - props.time))}`}
           </Text>
-        </View>
-      </If>
+        </If>
+        <IconButton
+          icon={props.fullscreen ? "fullscreen-exit" : "fullscreen"}
+          label={props.fullscreen ? "退出全屏" : "全屏"}
+          size="sm"
+          onPress={props.onToggleFullscreen}
+        />
+      </View>
     </View>
     </If>
   );

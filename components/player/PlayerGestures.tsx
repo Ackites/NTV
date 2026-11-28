@@ -1,6 +1,10 @@
 // The player gesture layer: over the video and below the controls (touches on the controls' empty spots land here).
 // A tap shows or hides the controls, a double tap plays or pauses and a long press speeds up for as long as it is held;
 // a horizontal swipe seeks (the video's width standing for the shorter of this episode's duration and 3 minutes), a vertical swipe on the left half sets the brightness and on the right half the volume (the video's height being 0 to 1).
+// The video may sit in a page that scrolls:
+// - a sideways tablet, not full screen (pageScroll): the video takes most of the first screen and vertical swipes have to stay with the page — native scrolling is not blocked (onShouldBlockNativeResponder)
+//   and the page's scroll view takes the vertical drag (a terminate arrives here), so the brightness and volume only follow vertical swipes in full screen while taps, double taps, long presses and horizontal swipes work as before.
+// - otherwise a gesture, once started, is not given to the page's scrolling.
 // Locked, only a tap counts (showing the unlock button) and the other gestures do nothing. It only reports gestures while the playback page holds the state.
 import { PanResponder, signal, View } from "nsh";
 
@@ -22,6 +26,8 @@ export function PlayerGestures(props: {
   locked: boolean;
   /** This episode's duration (seconds); no seeking while it is 0. */
   duration: number;
+  /** Vertical swipes scroll the page (without changing the brightness or volume). */
+  pageScroll: boolean;
   onTap: () => void;
   onDoubleTap: () => void;
   onBoost: (on: boolean) => void;
@@ -80,7 +86,7 @@ export function PlayerGestures(props: {
         if (Math.abs(g.dx) < SLOP && Math.abs(g.dy) < SLOP) return;
         clearTimeout(pressTimer);
         if (Math.abs(g.dx) > Math.abs(g.dy)) mode = props.duration > 0 ? "seek" : "none";
-        else mode = startX < size().width / 2 ? "brightness" : "volume";
+        else mode = props.pageScroll ? "none" : startX < size().width / 2 ? "brightness" : "volume";
         if (mode === "none") return;
       }
       if (mode === "seek") props.onSeek(seekDelta(g.dx), false);
@@ -88,7 +94,9 @@ export function PlayerGestures(props: {
     },
     onPanResponderRelease: (_, g) => finish(g.dx, g.dy, false),
     onPanResponderTerminate: (_, g) => finish(g.dx, g.dy, true),
-    onPanResponderTerminationRequest: () => false,
+    // A seek, brightness or volume change or speed up already under way is not given away; before it is settled the scrolling layout gives a vertical swipe to the page
+    onPanResponderTerminationRequest: () => props.pageScroll && mode === "none",
+    onShouldBlockNativeResponder: () => !props.pageScroll,
   });
 
   return (

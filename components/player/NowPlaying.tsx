@@ -1,4 +1,5 @@
 // The "now playing" below the video when the playback page is not full screen: the cover (poster) on the left and on the right the title, "playback source · episode name" and a line of facts (year, region, genre, rating,
+// only the year and rating before the detail loads), with the text and cover vertically centered (bottom alignment would leave a gap above the text);
 // plus the ambient backdrop filling the page behind (a still or poster heavily blurred and darkened, fading into the page's base color) so the playback page is more than a black block with text.
 import { Text, View } from "nsh";
 import type { MediaDetail } from "ntv-native";
@@ -31,7 +32,7 @@ export function NowPlaying(props: {
       .join(" · ");
   };
   return (
-    <View class={`flex-row items-end gap-4 ${GUTTER_X}`}>
+    <View class={`flex-row items-center gap-4 ${GUTTER_X}`}>
       <View class={POSTER}>
         <Artwork
           src={props.media.poster}

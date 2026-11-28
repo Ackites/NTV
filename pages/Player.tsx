@@ -1,6 +1,7 @@
 // The playback page: the video area (the gesture layer and the controls of components/player, hidden after 3 seconds without input) and below it "now playing" (the cover, the title, the source and the episode name,
 // the year, region, genres and rating from components/player/NowPlaying), the synopsis, the lines and episodes and the credits (the synopsis and credits coming from the media library plugin's detail);
 // when not full screen a blurred, darkened still fills the page behind (AmbientBackdrop). Everything is stacked vertically without columns, the whole page being one scroll view with the video as its first block:
+// - a sideways tablet, not full screen: the video is a large rounded block between the page margins taking most of the first screen and scrolling with the page, where a vertical swipe over it scrolls too (changing no brightness or volume).
 // - full screen: the video block fills the screen with the page back at the top and not scrolling, and the back button sits in the controls.
 // The layouts only change sizes, class names and styles while the video stays the same node, so rotating and entering or leaving full screen never reloads it.
 // Full screen locks landscape, hides the status bar and makes the back key leave it first; the episodes and the playback settings are a right side panel in full screen and on a tablet, while on an upright phone the settings are a bottom panel.
@@ -60,12 +61,13 @@ const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = TABLET ?
 
 /**
  * The video's size (points) on a sideways tablet not full screen: the width always fills between the page margins (lining up with the content, no gap at the right) and the height follows 16:9 without exceeding the first screen less the status bar,
+ * the top spacing and the part showing below (about 24 + 16 + 24 points), so the first screen is almost all video and scrolling down reveals the cover, the synopsis, the episodes and the credits.
  * With a window wider than 16:9 the height hits its limit first and the picture keeps letterbox bars in the block according to the scale mode.
  */
 function windowedVideo(): { width: number; height: number } {
   const { width, height } = windowSize();
   const w = width - 2 * GUTTER;
-  return { width: w, height: Math.min(Math.round((w * 9) / 16), height - 112) };
+  return { width: w, height: Math.min(Math.round((w * 9) / 16), height - 64) };
 }
 
 /** The speed of a long press speed up: 2x below 2x and 3x at 2x or above. */
@@ -431,9 +433,9 @@ export function Player(props: {
             classList={{ "pt-[env(safe-area-inset-top)]": !fullscreen(), "bg-player": portrait(), [GUTTER_X]: landscape() }}
             style={videoBlockStyle()}
           >
-            {/* 平板横放：给钉在页面左上角的返回钮让出一行 */}
+            {/* 平板横放：圆角块与状态栏之间留一点间距 */}
             <If when={landscape()}>
-              <View class="h-16" />
+              <View class="h-4" />
             </If>
             <View
               class="relative overflow-hidden bg-player"
@@ -508,6 +510,7 @@ export function Player(props: {
               <PlayerGestures
                 locked={locked()}
                 duration={error() ? 0 : duration()}
+                pageScroll={landscape()}
                 onTap={() => {
                   if (controls()) controls.set(false);
                   else poke();
@@ -580,7 +583,7 @@ export function Player(props: {
                     </>
                   }
                   onBack={back}
-                  back={fullscreen() ? "button" : portrait() ? "slot" : "none"}
+                  back={fullscreen() ? "button" : "slot"}
                   onTogglePaused={togglePaused}
                   onSkip={skipBy}
                   onNext={advance}
@@ -608,8 +611,8 @@ export function Player(props: {
                   onStop={casting.end}
                 />
               </If>
-              {/* 竖排：一直显示的返回钮，钉在视频左上角（控制层在这里留了空位） */}
-              <If when={portrait()}>
+              {/* 非全屏：一直显示的返回钮，钉在视频左上角（控制层在这里留了空位） */}
+              <If when={!fullscreen()}>
                 <View class="absolute left-3 top-2">
                   <IconButton icon="back" label="返回" variant="glass" size="sm" onPress={back} />
                 </View>
@@ -638,18 +641,6 @@ export function Player(props: {
           </If>
         </Scroll>
 
-        {/* 平板横放：一直显示的返回钮，钉在页面左上角；内容从它下面滚过时垫一道渐变 */}
-        <If when={landscape()}>
-          <View class="absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)]" style={{ pointerEvents: "box-none" }}>
-            <View
-              class="absolute inset-0 bg-linear-to-b from-background/90 via-background/70 to-transparent"
-              style={{ pointerEvents: "none" }}
-            />
-            <View class={`h-16 flex-row items-center ${GUTTER_X}`} style={{ pointerEvents: "box-none" }}>
-              <IconButton icon="back" label="返回" variant="glass" onPress={back} />
-            </View>
-          </View>
-        </If>
       </View>
 
       <Panel open={panel() === "settings"} side={panelSide()} title="播放设置" onClose={closePanel}>
