@@ -22,7 +22,8 @@ export function Settings(props: {
     <Page title="我的" bar="bare">
       <View class="flex-1 flex-row">
         <Sidebar />
-        <View class="flex-1 border-l border-border">
+        {/* 右栏裁到自己的范围：推进 / 返回的转场里，滑出去的那一页不能盖到左栏上（不裁的话左栏右半边会被它盖住、一闪一闪） */}
+        <View class="flex-1 overflow-hidden border-l border-border">
           <PaneLevel.Provider value={{ depth: () => paneStack.routes().length }}>
             <NavStack state={paneStack} class="flex-1">
               {(route) => props.render(route)}
