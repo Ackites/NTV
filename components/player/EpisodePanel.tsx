@@ -1,3 +1,4 @@
+// The lines and episodes: below the video when not full screen (page: the section title and margins matching the page) and in the side panel when full screen (panel: the panel's small title with 16 point margins).
 // It only displays and reports choices while the playback page holds the playback state.
 import { type JSX, Scroll, View } from "nsh";
 import type { PlayLine } from "ntv-native";

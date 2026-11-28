@@ -7,7 +7,8 @@ import { Artwork, GlassBackdrop, Icon, type IconName, Pressable, ProgressRing, T
 /** The fields a card needs, satisfied both by a media library plugin's item (Media) and by a snapshot in the history or the favorites. */
 export type TileMedia = Pick<Media, "title" | "poster" | "backdrop" | "year" | "rating"> & { subtitle?: string | null };
 
-function mediaCaption(media: TileMedia): string {
+/** The caption under a card: the year and the rating (also used under the title on the playback page). */
+export function mediaCaption(media: TileMedia): string {
   return [media.year, media.rating ? media.rating.toFixed(1) : null].filter(Boolean).join(" · ");
 }
 

@@ -11,6 +11,8 @@ export function Artwork(props: {
   fit?: "cover" | "contain";
   /** Where the image sits in its box (CSS object-position, such as "left bottom"); centered by default. */
   position?: string;
+  /** The blur radius (points) for use as an ambient backdrop (the playback page), where there is no dark grey placeholder and the box is transparent until loaded. */
+  blur?: number;
   /** The aspect ratio, such as 2 / 3 for a poster and 16 / 9 for a still; `class` sets the size without one. */
   ratio?: number;
   children?: JSX.Element;
@@ -23,11 +25,16 @@ export function Artwork(props: {
   );
   return (
     <View
-      class={`overflow-hidden ${props.fit === "contain" ? "" : "bg-card"} ${props.class ?? ""}`}
+      class={`overflow-hidden ${props.fit === "contain" || props.blur ? "" : "bg-card"} ${props.class ?? ""}`}
       style={props.ratio ? { aspectRatio: props.ratio } : undefined}
     >
       <If when={props.src && loaded()}>
-        {(url) => <Image src={url()} class="absolute inset-0 size-full" style={{ objectFit: props.fit ?? "cover", objectPosition: props.position }} />}
+        {(url) => <Image
+            src={url()}
+            blurRadius={props.blur}
+            class="absolute inset-0 size-full"
+            style={{ objectFit: props.fit ?? "cover", objectPosition: props.position }}
+          />}
       </If>
       {props.children}
     </View>

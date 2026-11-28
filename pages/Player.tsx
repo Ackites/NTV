@@ -4,13 +4,14 @@
 // In the background the player hooks up the system media session (controllable from the notification bar and the lock screen), local playback and casting both continue in the background and with the screen off, an episode ending moves on as usual
 // and the actions on the notification (media events) land on the local or the casting side as it stands (components/player/media-actions).
 // The hardware keyboard: space / K play and pause, ← / → back and forward 10 seconds, ↑ / ↓ the volume and F full screen (components/player/player-keys).
-import { batch, cleanup, effect, type NativeComponentRef, resource, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, effect, type NativeComponentRef, resource, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import { errorMessage } from "../lib/error";
 import { lineCanPlay, playUrlOf } from "../lib/playability";
 import { type Track, VideoPlayer } from "../components/VideoPlayer";
 import { EpisodePanel } from "../components/player/EpisodePanel";
+import { AmbientBackdrop, NowPlaying } from "../components/player/NowPlaying";
 import { GestureHud } from "../components/player/GestureHud";
 import { gestureState } from "../components/player/gesture-state";
 import { PlayerControls } from "../components/player/PlayerControls";
@@ -48,6 +49,12 @@ const RESUME_MARGIN = 5;
 /** Not full screen on a phone locks portrait, since merely releasing a landscape lock would leave it sideways without a gravity sensor (or with auto-rotate turned off). A tablet is not locked. */
 const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = TABLET ? undefined : ["portrait"];
 
+function windowedVideo(): { width: number; height: number } {
+  const { width, height } = windowSize();
+  const w = Math.min(Math.round((height * 0.56 * 16) / 9), Math.round(width * 0.6));
+  return { width: w, height: Math.round((w * 9) / 16) };
+}
+
 /** The speed of a long press speed up: 2x below 2x and 3x at 2x or above. */
 const boostOf = (rate: number) => (rate < 2 ? 2 : 3);
 
@@ -69,7 +76,7 @@ export function Player(props: {
   const episodeIndex = signal(props.episode);
   const paused = signal(false);
   const fullscreen = signal(false);
-  const split = () => !fullscreen() && wideLayout();
+  const landscape = () => !fullscreen() && wideLayout();
   /** Which side the panel comes from: the right in full screen and on a tablet (covering no video) and the bottom on an upright phone. */
   const panelSide = () => (fullscreen() || TABLET ? "right" : "bottom");
   const time = signal(0);
@@ -343,16 +350,18 @@ export function Player(props: {
     },
   });
 
-  const heading = () => (
-    <View class={`gap-1 ${GUTTER_X}`}>
-      <Text role="header" class="text-[22px] leading-7 font-bold text-foreground line-clamp-2">{props.media.title}</Text>
-      <Text class="text-[15px] text-muted-foreground line-clamp-1">{subtitle()}</Text>
-    </View>
-  );
+  /** The video's size: filling the screen in full screen, fixed in a landscape window and full width at 16:9 in portrait. */
+  const videoStyle = () => {
+    if (fullscreen()) return undefined;
+    if (!landscape()) return { aspectRatio: 16 / 9 };
+    const { width, height } = windowedVideo();
+    return { width, height };
+  };
 
-  const episodes = (variant: "page" | "panel") => (
+  /** The lines and episodes in the "选集" panel on the right in full screen. */
+  const episodes = () => (
     <EpisodePanel
-      variant={variant}
+      variant="panel"
       lines={props.lines}
       line={lineIndex()}
       episode={episodeIndex()}
@@ -373,12 +382,20 @@ export function Player(props: {
       android={{ supportedOrientations: fullscreen() ? ["landscape"] : WINDOWED_ORIENTATIONS }}
     >
       <View
-        class="flex-1 bg-background"
-        classList={{ "pt-[env(safe-area-inset-top)]": !fullscreen(), "bg-player": !fullscreen() && !split(), "flex-row": split() }}
+        class="flex-1"
+        classList={{ "pt-[env(safe-area-inset-top)]": !fullscreen(), "bg-player": !landscape(), "bg-background": landscape() }}
       >
-        {/* 视频一栏：全屏时铺满；分栏时占左边，视频下方写片名；竖排时只有视频这么高 */}
-        <View classList={{ "flex-1": fullscreen() || split() }}>
-          <View class="relative bg-player" classList={{ "flex-1": fullscreen() }} style={fullscreen() ? undefined : { aspectRatio: 16 / 9 }}>
+        {/* 横放窗口时氛围背景铺满整页（视频也压在上面） */}
+        <If when={landscape()}>
+          <AmbientBackdrop media={props.media} />
+        </If>
+        {/* 视频：全屏时铺满；横放窗口时是靠页边距的圆角块；竖排时贴顶、整宽 */}
+        <View classList={{ "flex-1": fullscreen(), "pt-4": landscape(), [GUTTER_X]: landscape() }}>
+          <View
+            class="relative overflow-hidden bg-player"
+            classList={{ "flex-1": fullscreen(), "rounded-(--radius)": landscape() }}
+            style={videoStyle()}
+          >
             <VideoPlayer
               ref={player}
               src={src()}
@@ -547,18 +564,29 @@ export function Player(props: {
               />
             </If>
           </View>
-          <If when={split()}>
-            <View class="pt-4">{heading()}</View>
-          </If>
         </View>
 
+        {/* 视频下方：封面与片名、线路与选集，占满整宽 */}
         <If when={!fullscreen()}>
-          <Scroll class="bg-background" classList={{ "flex-1": !split(), "w-[380px] border-l border-border": split() }} scrollbar={false}>
-            <View class="gap-6 pt-4 pb-[env(safe-area-inset-bottom)]">
-              <If when={!split()}>{heading()}</If>
-              {episodes(split() ? "panel" : "page")}
-            </View>
-          </Scroll>
+          <View class="flex-1" classList={{ "bg-background": !landscape() }}>
+            <If when={!landscape()}>
+              <AmbientBackdrop media={props.media} />
+            </If>
+            <Scroll class="flex-1" scrollbar={false}>
+              <View class="gap-7 pt-6 pb-[env(safe-area-inset-bottom)]">
+                <NowPlaying media={props.media} subtitle={subtitle()} />
+                <EpisodePanel
+                  variant="page"
+                  lines={props.lines}
+                  line={lineIndex()}
+                  episode={episodeIndex()}
+                  onLine={switchLine}
+                  onEpisode={(index) => playEpisode(lineIndex(), index)}
+                />
+                <View class="h-4" />
+              </View>
+            </Scroll>
+          </View>
         </If>
       </View>
 
@@ -579,7 +607,7 @@ export function Player(props: {
         />
       </Panel>
       <Panel open={panel() === "episodes"} side="right" title="选集" onClose={closePanel}>
-        {episodes("panel")}
+        {episodes()}
       </Panel>
       <Panel open={panel() === "cast"} side={panelSide()} title="投屏" onClose={closePanel}>
         <CastPanel
