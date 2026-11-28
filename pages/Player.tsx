@@ -58,10 +58,14 @@ const RESUME_MARGIN = 5;
 /** Not full screen on a phone locks portrait, since merely releasing a landscape lock would leave it sideways without a gravity sensor (or with auto-rotate turned off). A tablet is not locked. */
 const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = TABLET ? undefined : ["portrait"];
 
+/**
+ * The video's size (points) on a sideways tablet not full screen: the width always fills between the page margins (lining up with the content, no gap at the right) and the height follows 16:9 without exceeding the first screen less the status bar,
+ * With a window wider than 16:9 the height hits its limit first and the picture keeps letterbox bars in the block according to the scale mode.
+ */
 function windowedVideo(): { width: number; height: number } {
   const { width, height } = windowSize();
-  const w = Math.min(width - 2 * GUTTER, Math.round(((height - 112) * 16) / 9));
-  return { width: w, height: Math.round((w * 9) / 16) };
+  const w = width - 2 * GUTTER;
+  return { width: w, height: Math.min(Math.round((w * 9) / 16), height - 112) };
 }
 
 /** The speed of a long press speed up: 2x below 2x and 3x at 2x or above. */
