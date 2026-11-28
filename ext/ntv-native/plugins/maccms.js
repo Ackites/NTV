@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          maccms
 // @name        苹果 CMS
-// @version     6
+// @version     7
 // @api         2
 // @provides    source
 // @description 苹果 CMS 采集接口（V10 / V8，JSON / XML / 海洋 xmlsea，UTF-8 / GBK；兼容海洋、飞飞、马克斯、赞片、赤兔等 CMS 资源站）；每个资源站添加为一个播放源
@@ -220,11 +220,12 @@ function splitNames(raw, separator) {
 }
 
 /**
+ * Turns a resource site's category name (type_name) into a kind: commentary, trailers and extras are not the feature (extra); "xx片" and "电影" are movies;
  * "xx剧", variety shows and galas are series. Anime (series and movies mixed together), documentaries (possibly a series) and other uncertain ones are null.
  */
 function kindOf(category) {
   const c = category || "";
-  if (/解说|预告|花絡|片花|资讯/.test(c)) return "extra";
+  if (/解说|预告|花絮|片花|资讯/.test(c)) return "extra";
   if (/动漫|动画|纪录|记录/.test(c)) return null;
   if (/片$|电影/.test(c)) return "movie";
   if (/剧$|剧集|综艺|晚会|真人秀/.test(c)) return "tv";
