@@ -6,7 +6,7 @@
 //   and the page's scroll view takes the vertical drag (a terminate arrives here), so the brightness and volume only follow vertical swipes in full screen while taps, double taps, long presses and horizontal swipes work as before.
 // - otherwise a gesture, once started, is not given to the page's scrolling.
 // Locked, only a tap counts (showing the unlock button) and the other gestures do nothing. It only reports gestures while the playback page holds the state.
-import { PanResponder, signal, View } from "nsh";
+import { cleanup, PanResponder, signal, View } from "nsh";
 
 /** Moving more than this many points makes it a swipe, otherwise it is a tap or a long press. */
 const SLOP = 12;
@@ -42,6 +42,8 @@ export function PlayerGestures(props: {
   let lastTap = 0;
   /** The horizontal coordinate of the press within the video, splitting it into left and right halves. */
   let startX = 0;
+  // Leaving the playback page while holding: the long press timer is dropped and no speed up is reported
+  cleanup(() => clearTimeout(pressTimer));
 
   /** The seconds of a horizontal swipe: a full width standing for the smaller of this episode's duration and the limit. */
   const seekDelta = (dx: number) => (dx / size().width) * Math.min(props.duration, SEEK_SPAN_MAX);

@@ -33,16 +33,21 @@ export function normalizePluginUrl(input: string): string {
   return github ? `https://raw.githubusercontent.com/${github[1]}/${github[2]}/${github[3]}` : url;
 }
 
+const TOO_LARGE = "文件过大，不像是 NTV 插件";
+
+/** Downloads the text at a URL, throwing a Chinese reason on a network failure or an oversized file. When the declared size in the headers is already too large the body is not read. */
 export async function downloadText(url: string): Promise<string> {
   let text: string;
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT) });
     if (!response.ok) throw new Error(`服务器返回 HTTP ${response.status}`);
+    if (Number(response.headers.get("content-length")) > MAX_SIZE) throw new Error(TOO_LARGE);
     text = await response.text();
   } catch (e) {
+    if (e instanceof Error && e.message === TOO_LARGE) throw e;
     throw new Error(`下载失败：${errorMessage(e)}`);
   }
-  if (text.length > MAX_SIZE) throw new Error("文件过大，不像是 NTV 插件");
+  if (text.length > MAX_SIZE) throw new Error(TOO_LARGE);
   return text;
 }
 
