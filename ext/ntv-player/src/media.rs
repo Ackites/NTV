@@ -27,6 +27,9 @@ pub struct PlayMedia {
     /// The URL was resolved (by the playback source itself or by a web resolver) and can be resolved again after expiry: on expiry the app is first asked to renew (`expired` event, a download's `renew`) instead of reporting an error at once.
     #[serde(default)]
     pub renewable: bool,
+    /// When the URL expires (a millisecond timestamp): TSX resolves a new one before that (on the playback page, while polling downloads); null when unknown.
+    #[serde(default)]
+    pub expires_at: Option<f64>,
 }
 
 fn one() -> u32 {

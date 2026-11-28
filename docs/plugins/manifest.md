@@ -42,6 +42,7 @@
 | `@field` | 否 | 实例级配置项（**只用于 `source`**）：`@field 名称 类型 说明` |
 | `@option` | `select` 配置项必填 | `select` 配置项的一个选项：`@option 配置项名称 值 显示名` |
 | `@match` | `resolver` 必填 | 能解析的地址的域名，写法同 `@hosts` |
+| `@login` | 否 | 支持的登录方式，目前只有 `qrcode`（扫码登录）；要有 `@setting` 存放登录得到的凭据。见[扫码登录](login.md) |
 
 一个插件可以同时提供几个扩展点，比如一个站点既有影视资料又能播放，还带一套配色：`@provides catalog source theme`。
 

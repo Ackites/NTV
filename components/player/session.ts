@@ -4,6 +4,8 @@
 //
 // - An episode goes through playUrlOf before reaching the player: a directly playable one is used as it is, a cloud drive and the like has its URL resolved by the playback source itself and a web page by the web resolver (resolved again on a retry);
 //   failing to resolve a URL enters the error state like a playback error and can be retried. When a resolved signed direct link expires (the player's expired) it is resolved once more
+//   and the new URL handed back under the same key lets the player carry on fetching in place without reloading. A resolved URL that states an expiry is quietly renewed 1 minute before it (renewEarly)
+//   and, when that fails, tried again 30 seconds later, only going through expired once the real expiry hits.
 // - Resuming, retrying and skipping the intro all use "seek once after this episode loads" (pendingSeek), and no history is recorded before that (which would overwrite the resume position with 0).
 // - With an intro set playback starts after it (resuming as usual when the resume position is past it), and reaching "remaining ≤ the end credits" moves straight to the next episode (once only, and not on the last one).
 // - The history is recorded on starting, pausing, seeking, changing episodes, finishing and leaving, at most every 5 seconds during playback, and an episode is marked watched before moving on (so resuming starts at the next one).
@@ -13,7 +15,7 @@ import { batch, cleanup, effect, type NativeComponentRef, resource, signal, untr
 import type { PlayLine } from "ntv-native";
 import { errorMessage } from "../../lib/error";
 import { describePlaybackError, type PlaybackError } from "../../lib/playback-error";
-import { playUrlOf } from "../../lib/playability";
+import { playUrlOf, RENEW_AHEAD } from "../../lib/playability";
 import { recordHistory } from "../../store/history";
 import { playbackRate, skipOf } from "../../store/player-prefs";
 import type { MediaSnapshot } from "../../store/snapshot";
@@ -27,6 +29,9 @@ const STALL_DELAY = 600;
 
 /** A resume position under this many seconds starts from the beginning and one this close to the end is not seeked to. */
 const RESUME_MARGIN = 5;
+
+/** How long (ms) to wait before retrying an early renewal that failed, and at least how long between renewals (so a URL with a very short life is not renewed constantly). */
+const RENEW_RETRY = 30_000;
 
 /** A retry clears the URL first and sets it back this long (ms) later so the player reloads the same URL. */
 const RELOAD_GAP = 50;
@@ -120,6 +125,27 @@ export function playerSession(deps: {
     save();
     clearTimeout(reloadTimer);
     clearTimeout(stallTimer);
+    clearTimeout(renewTimer);
+  });
+
+  let renewTimer: ReturnType<typeof setTimeout> | undefined;
+  const renewEarly = async () => {
+    const e = untracked(episode);
+    if (!e) return;
+    try {
+      const fresh = await playUrlOf(e, deps.instance);
+      // A new episode makes this one unwanted
+      if (untracked(episode) === e && untracked(playUrl)?.key === fresh.key) playUrl.mutate(fresh);
+    } catch (err) {
+      console.warn(`ntv.player 提前换地址失败，稍后再试：${errorMessage(err)}`);
+      renewTimer = setTimeout(() => void renewEarly(), RENEW_RETRY);
+    }
+  };
+  effect(() => {
+    const media = playUrl();
+    if (!media?.renewable || media.expiresAt == null) return;
+    renewTimer = setTimeout(() => void renewEarly(), Math.max(media.expiresAt - RENEW_AHEAD - Date.now(), RENEW_RETRY));
+    return () => clearTimeout(renewTimer);
   });
 
   // A URL that cannot be resolved enters the error state like a playback error and can be retried

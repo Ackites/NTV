@@ -140,7 +140,8 @@ export const source = { search, detail, resolve };
 - 只在真正播放（下载、投屏）这一集时调用，不会在列选集时替每一集都去取；
 - 调用时 `config` 是插件级配置项加上**这个实例**的配置项，与 `search`、`detail` 一样；
 - 返回 `null` 或抛错：播放页显示“播放失败：…”，用户可以重试（再调一次）；
-- **续期**：换来的地址在播放、下载、投屏中过期（401 / 403 / 410）时，宿主再调一次 `resolve`，从断开处接着拉，播放不中断。签名直链放心返回，不必自己算有效期；
+- **续期**：换来的地址在播放、下载、投屏中过期（401 / 403 / 410）时，宿主再调一次 `resolve`，从断开处接着拉，播放不中断；
+- **提前换**：知道地址什么时候过期的（签名直链里常有 `Expires`），返回时写上 `expiresAt`（毫秒时间戳），宿主在到期前 1 分钟就换好新地址，播放不会卡一下：`return { url: link, headers, expiresAt: Number(expires) * 1000 }`；
 - `url` 是这个文件的标识：下载缓存、断点续传与续期都认它（与每次不同的直链无关），所以要稳定；
 - 与[网页解析](resolver.md)的分工：`resolve` 换的是**自己**的地址（只有你懂、要你的登录状态）；网页解析按网站域名处理**任何播放源**给出的网页播放页（如官方平台的播放页），由用户选装、排序。
 
@@ -158,7 +159,8 @@ export const source = { search, detail, resolve };
   - 选集地址是 `fid:文件id`、写 `resolve: true`，播放前由同一个插件的 `source.resolve` 换签名直链（见上文“自己换播放地址”）；直链过期时宿主再换一次，播放不中断；
   - 没有 `@field`：装上就建好它的播放源，填好 Cookie 就能用；
   - `connections: 4`：按单条连接限速的网盘必写，4K 原盘才流畅；
-  - 用户填的 Cookie 在 `@setting`，接口换发 `__puus` 时更新进 `storage`（用户改了 Cookie 就从新的开始）。
+  - Cookie 在 `@setting`，可以扫码登录（`@login qrcode`，见[扫码登录](login.md)）也可以手动粘贴；接口换发 `__puus` 时更新进 `storage`（用户改了 Cookie 就从新的开始）；
+  - 直链里的 `Expires` 交给宿主（`expiresAt`），到期前换新；接口请求遇到网络错误、429、5xx 时退避重试，带上网页版的 `Origin`、`Referer` 与 PC 客户端的 UA。
 
 ## 建议
 

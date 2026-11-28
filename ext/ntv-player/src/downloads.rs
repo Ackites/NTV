@@ -106,8 +106,15 @@ impl Downloads {
         platform::remove(&id)
     }
 
-    pub fn renew(id: String, url: String, headers: BTreeMap<String, String>) -> Result<(), String> {
-        let json = serde_json::json!({ "url": url, "headers": headers }).to_string();
+    /// Renews: this download's file has a new URL and headers (freshly resolved; `expires_at` is the new URL's expiry, null when it has none). One in progress carries on from where it stopped and a failed one restarts with the new URL.
+    pub fn renew(
+        id: String,
+        url: String,
+        headers: BTreeMap<String, String>,
+        expires_at: Option<f64>,
+    ) -> Result<(), String> {
+        let json = serde_json::json!({ "url": url, "headers": headers, "expiresAt": expires_at })
+            .to_string();
         platform::renew(&id, &json)
     }
 }

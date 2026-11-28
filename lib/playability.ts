@@ -45,6 +45,13 @@ export const lineCanPlay = (line: PlayLine): boolean => line.episodes.some(canPl
 /** The index of the first playable line; -1 without one. */
 export const firstPlayableLine = (lines: readonly PlayLine[]): number => lines.findIndex(lineCanPlay);
 
+/** A resolved URL is renewed this long (ms) before it expires, so playback and downloads never hit the expiry. */
+export const RENEW_AHEAD = 60_000;
+
+/** Whether this episode's URL should be renewed early: renewable, with a known expiry less than RENEW_AHEAD away. */
+export const renewDue = (media: PlayMedia, now = Date.now()): boolean =>
+  media.renewable && media.expiresAt != null && media.expiresAt - RENEW_AHEAD <= now;
+
 /** The episode handed to the player, downloads and casting. */
 export type PlayUrl = PlayMedia;
 
@@ -56,7 +63,7 @@ export type PlayUrl = PlayMedia;
 export async function playUrlOf(episode: Episode, instance: string, signal?: AbortSignal): Promise<PlayUrl> {
   const key = episode.key || episode.url;
   if (episode.playable) {
-    return { url: episode.url, headers: episode.headers, key, connections: episode.connections, renewable: false };
+    return { url: episode.url, headers: episode.headers, key, connections: episode.connections, renewable: false, expiresAt: null };
   }
   const resolved = episode.resolve ? await resolveBySource(episode, instance, signal) : await resolveByPage(episode, signal);
   return {
@@ -65,6 +72,7 @@ export async function playUrlOf(episode: Episode, instance: string, signal?: Abo
     key,
     connections: resolved.connections ?? episode.connections,
     renewable: true,
+    expiresAt: resolved.expiresAt ?? null,
   };
 }
 

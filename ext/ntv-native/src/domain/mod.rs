@@ -1,6 +1,7 @@
 //! The domain model: plugin manifests and the data of each extension point (media library and sections, playback sources, web resolvers, themes).
 
 mod config;
+mod login;
 mod media;
 mod plugin;
 mod resolve;
@@ -9,6 +10,7 @@ mod source;
 mod theme;
 
 pub use config::{ConfigField, ConfigOption, FieldKind};
+pub use login::{LoginKind, LoginPoll, LoginStatus, QrLogin, QrMatrix};
 pub use media::{Media, MediaDetail, MediaKind, MediaPage, Person, Season};
 pub use plugin::{Capability, ManifestError, PluginManifest};
 pub use resolve::Resolved;

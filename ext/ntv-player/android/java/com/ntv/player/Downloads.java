@@ -79,6 +79,11 @@ public final class Downloads {
     private static final Runnable tick = Downloads::refresh;
     /** The identities ({@link Media#key}) of the files whose link expired and which wait for TSX to renew them. */
     private static final Set<String> expired = ConcurrentHashMap.newKeySet();
+    /**
+     * The expiry of a renewed file's ({@link Media#key}) new URL: renewing one in progress does not change the stored request (that would make the manager reschedule its tasks),
+     * so the snapshot reports it from here; otherwise TSX would keep seeing the old expiry and renew early over and over.
+     */
+    private static final Map<String, Long> latestExpiry = new ConcurrentHashMap<>();
     /** The expiry notice has been registered with the transfer engine (read and written on the main thread). */
     private static boolean listening;
 
@@ -171,6 +176,7 @@ public final class Downloads {
     }
 
     /**
+     * Renewal: this download's file has a new URL ({"url","headers","expiresAt"}, freshly resolved by TSX, either ahead of the expiry or after it). One in progress is handed to the transfer engine to carry on;
      * one not running (failed, paused, queued) takes the new URL and a failed one restarts with it (what was downloaded stays in the cache by key and the download carries on).
      */
     public static void renew(String id, String json) throws JSONException {
@@ -185,8 +191,9 @@ public final class Downloads {
             Media old = stored == null ? null : Media.of(stored);
             if (old == null) return;
             Media media = new Media(fresh.optString("url", old.url), Http.headers(fresh.optJSONObject("headers")),
-                    old.key, old.connections, old.renewable);
+                    old.key, old.connections, old.renewable, fresh.optLong("expiresAt", 0));
             expired.remove(media.key);
+            latestExpiry.put(media.key, media.expiresAt);
             Http.hub().renew(media.key, media.url, media.headers);
             try {
                 data.put("media", media.toJson());
@@ -368,6 +375,11 @@ public final class Downloads {
         try {
             JSONObject media = data.optJSONObject("media") == null ? new JSONObject() : data.getJSONObject("media");
             o.put("id", id);
+            Long renewedExpiry = latestExpiry.get(media.optString("key", ""));
+            if (renewedExpiry != null) {
+                if (renewedExpiry > 0) media.put("expiresAt", renewedExpiry);
+                else media.remove("expiresAt");
+            }
             o.put("media", media);
             // The link expired and renewal is awaited (TSX resolves a new URL and calls renew)
             o.put("renew", expired.contains(media.optString("key", "")));
@@ -425,8 +437,8 @@ public final class Downloads {
             Media saved = stored == null ? null : Media.of(stored);
             // The URL comes from the request (renewed already) while the headers and transfer settings come from the stored episode
             Media media = saved == null
-                    ? new Media(request.uri.toString(), new HashMap<>(), request.customCacheKey, 1, false)
-                    : new Media(request.uri.toString(), saved.headers, saved.key, saved.connections, saved.renewable);
+                    ? new Media(request.uri.toString(), new HashMap<>(), request.customCacheKey, 1, false, 0)
+                    : new Media(request.uri.toString(), saved.headers, saved.key, saved.connections, saved.renewable, saved.expiresAt);
             DataSource.Factory network = Http.network(media);
             DataSource.Factory upstream = () -> new AdFreeDataSource(network.createDataSource());
             CacheDataSource.Factory cached = new CacheDataSource.Factory()

@@ -183,6 +183,47 @@ test("播放源插件：添加时什么都不用填的，装上就建好它的�
   expect(instances()[0]).toMatchObject({ plugin: "solo", name: "我的网盘" });
 });
 
+/** A playback source plugin supporting a QR code sign-in: the first poll still waits, the second is scanned and the third confirms and hands the token back; validate accepts only that token. */
+const LOGIN_PLUGIN = [
+  "// ==NTVPlugin==",
+  "// @id scan",
+  "// @name 扫码网盘",
+  "// @version 1",
+  "// @api 2",
+  "// @provides source",
+  "// @hosts api.scan.example",
+  "// @setting TOKEN secret 令牌",
+  "// @login qrcode",
+  "// ==/NTVPlugin==",
+  'export function validate() { if (config.TOKEN !== "from-scan") throw new Error("令牌不对"); }',
+  "export const source = { search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
+  "export const login = {",
+  '  start() { return { qrcode: "https://login.scan.example/q?t=1", session: "s1" }; },',
+  "  async poll(session) {",
+  '    const n = Number(await http.get("https://api.scan.example/poll"));',
+  '    return n === 1 ? { status: "waiting" } : n === 2 ? { status: "scanned" } : { status: "done", settings: { TOKEN: "from-scan" } };',
+  "  },",
+  "};",
+].join("\n");
+
+test("扫码登录：插件页显示二维码，扫码确认后令牌写进配置项并测试连接", async () => {
+  let polls = 0;
+  const app = await open(APP, {
+    storage: subscribed(LOGIN_PLUGIN, {}, "https://ext.example/scan.js"),
+    network: { ...DOUBAN_NETWORK, "https://api.scan.example/poll": () => ({ body: String(++polls) }) },
+  });
+  await app.press("role:tab[我的]");
+  await app.press("插件");
+  await app.press("扫码网盘");
+  await app.press("role:button[扫码登录]");
+  await app.waitFor("label:登录二维码");
+  await app.waitFor("等待扫码");
+  await app.waitFor("已扫码，等待确认", { timeout: 8000 });
+  await app.waitFor("已保存", { timeout: 8000 });
+  expect(app.count("label:登录二维码")).toBe(0);
+  expect(JSON.parse(app.storage()["ntv.plugin-settings.v1"]).scan).toEqual({ TOKEN: "from-scan" });
+});
+
 test("粘贴脚本：与按地址订阅的插件 id 相同时不顶替它", async () => {
   const app = await open(APP, { storage: subscribed(demoPlugin(1)), network: DOUBAN_NETWORK });
   await app.press("role:tab[我的]");
@@ -322,7 +363,9 @@ test("网页解析：没有解析插件时网页播放页线路不能播，订�
 });
 
 /** A cloud drive type source whose episode URLs use its own notation (fid:1) and which resolves a signed direct link itself before playback (source.resolve) over 4 connections. */
-const DISK_PLUGIN = [
+/** When `expiresIn` (ms) is given the resolved direct link carries an expiry. */
+const diskPlugin = (expiresIn?: number) =>
+  [
   "// ==NTVPlugin==",
   "// @id disk",
   "// @name 示例网盘",
@@ -336,10 +379,12 @@ const DISK_PLUGIN = [
   '  detail(id) { return { id, title: "肖申克的救赎", year: 1994, lines: [{ name: "原画", episodes: [{ name: "正片", url: "fid:1", resolve: true, connections: 4 }] }] }; },',
   "  async resolve(url) {",
   '    const r = await http.request({ method: "POST", url: "https://api.disk.example/link", body: url });',
-  '    return { url: JSON.parse(r.body).link, headers: { Cookie: "s=1" } };',
+  `    return { url: JSON.parse(r.body).link, headers: { Cookie: "s=1" }${expiresIn ? `, expiresAt: Date.now() + ${expiresIn}` : ""} };`,
   "  },",
   "};",
 ].join("\n");
+
+const DISK_PLUGIN = diskPlugin();
 
 test("播放源自己换地址：resolve 的选集能匹配、播放与下载，不经过网页解析；链接过期后由它再换一次", async () => {
   let links = 0;
@@ -373,6 +418,37 @@ test("播放源自己换地址：resolve 的选集能匹配、播放与下载，
   expect(fake.renewed[0].url).toBe(`https://cdn.disk.example/1.mkv?sign=${links}`);
 });
 
+test("播放源自己换地址：直链写了过期时间的，下载在到期前就换好新地址，30 秒内不反复换", async () => {
+  let links = 0;
+  const fake = fakeDownloads();
+  const app = await open(APP, {
+    storage: subscribed(diskPlugin(10_000), { "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "disk", name: "网盘", config: {} }]) }, "https://ext.example/disk.js"),
+    modules: { "ntv-player": fake.module },
+    network: {
+      ...DOUBAN_NETWORK,
+      "POST https://api.disk.example/link": () => {
+        links += 1;
+        return { body: { link: `https://cdn.disk.example/1.mkv?sign=${links}` } };
+      },
+    },
+  });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("网盘 · 正片");
+  await app.press("role:button[下载]");
+  await app.press("label:下载正片");
+  await app.waitUntil(() => fake.tasks.length === 1);
+  expect(fake.tasks[0].media.expiresAt ?? 0).toBeGreaterThan(Date.now());
+  // No expiry mark: polling sees the near expiry and renews by itself
+  await app.waitUntil(() => fake.renewed.length === 1, { timeout: 8000 });
+  expect(fake.renewed[0].url).toBe(`https://cdn.disk.example/1.mkv?sign=${links}`);
+  expect(fake.renewed[0].expiresAt ?? 0).toBeGreaterThan(Date.now());
+  // The new URL still expires in under a minute but is not renewed again within 30 seconds
+  await new Promise((r) => setTimeout(r, 3000));
+  expect(fake.renewed.length).toBe(1);
+});
+
 test("网页解析：解析出的地址能续期，下载的链接过期后用原选集再解析一次，新地址交回原生下载", async () => {
   let parsed = 0;
   const fake = fakeDownloads();
@@ -404,7 +480,7 @@ test("网页解析：解析出的地址能续期，下载的链接过期后用�
   fake.expire(task.id);
   await app.waitUntil(() => fake.renewed.length === 1, { timeout: 8000 });
   expect(parsed).toBe(before + 1);
-  expect(fake.renewed[0]).toEqual({ id: task.id, url: `https://cdn.share.example/1/v${parsed}.mkv`, headers: { Referer: "https://v.share.example/" } });
+  expect(fake.renewed[0]).toEqual({ id: task.id, url: `https://cdn.share.example/1/v${parsed}.mkv`, headers: { Referer: "https://v.share.example/" }, expiresAt: null });
 });
 
 test("网页解析：在我的 → 网页解析停用后，网页播放页线路又不能播", async () => {

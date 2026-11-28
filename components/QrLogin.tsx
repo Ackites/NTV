@@ -1,0 +1,130 @@
+// An expired QR code (the plugin says expired, or its expiresIn has passed) stops it and "刷新" starts over; closing the panel cancels the calls in progress.
+// An occasional failed poll (a network hiccup) does not interrupt it and the reason only shows after MAX_ERRORS failures in a row.
+import { effect, signal, Text, untracked, View } from "nsh";
+import { Plugins, type QrMatrix } from "ntv-native";
+import { cancellable } from "../lib/cancel";
+import { errorMessage } from "../lib/error";
+import type { Plugin } from "../store/plugins";
+import { refOf } from "../store/settings";
+import { Button, Panel, Spinner } from "../ui";
+import { QrCode } from "../ui/qr-code";
+
+/** The interval (ms) between polls of the scan result. */
+const POLL_MS = 2000;
+/** The reason shows only after this many failed polls in a row. */
+const MAX_ERRORS = 3;
+/** The side length of the QR code (points). */
+const QR_SIZE = 240;
+
+type State =
+  | { kind: "loading" }
+  | { kind: "ready"; matrix: QrMatrix; status: "waiting" | "scanned" }
+  | { kind: "expired" }
+  | { kind: "error"; message: string };
+
+const STATUS_TEXT: Record<"waiting" | "scanned", string> = { waiting: "等待扫码", scanned: "已扫码，等待确认" };
+
+export function QrLoginPanel(props: {
+  plugin: Plugin;
+  open: boolean;
+  onClose: () => void;
+  onDone: (settings: Record<string, string>) => void;
+}) {
+  return (
+    <Panel open={props.open} onClose={props.onClose} side="bottom" title="扫码登录">
+      <If when={props.open}>
+        <QrLoginBody plugin={props.plugin} onDone={props.onDone} />
+      </If>
+    </Panel>
+  );
+}
+
+function QrLoginBody(props: { plugin: Plugin; onDone: (settings: Record<string, string>) => void }) {
+  const state = signal<State>({ kind: "loading" });
+  /** The state while the QR code shows; null otherwise. */
+  const ready = () => {
+    const s = state();
+    return s.kind === "ready" ? s : null;
+  };
+  /** The reason for a failure; null without one. */
+  const failure = () => {
+    const s = state();
+    return s.kind === "error" ? s.message : null;
+  };
+  /** Refreshing: adding one starts over. */
+  const round = signal(0);
+
+  effect(() => {
+    round();
+    const controller = new AbortController();
+    untracked(() => void run(controller.signal));
+    return () => controller.abort();
+  });
+
+  const run = async (signal: AbortSignal) => {
+    state.set({ kind: "loading" });
+    try {
+      const ref = () => cancellable(refOf(props.plugin), signal);
+      const start = await Plugins.loginStart(ref());
+      if (signal.aborted) return;
+      const matrix = await Promise.resolve(Plugins.qrcode(start.qrcode));
+      state.set({ kind: "ready", matrix, status: "waiting" });
+      const deadline = start.expiresIn ? Date.now() + start.expiresIn * 1000 : Number.POSITIVE_INFINITY;
+      let errors = 0;
+      while (!signal.aborted) {
+        await wait(POLL_MS, signal);
+        if (signal.aborted) return;
+        if (Date.now() > deadline) return state.set({ kind: "expired" });
+        let result;
+        try {
+          result = await Plugins.loginPoll(ref(), start.session);
+          errors = 0;
+        } catch (e) {
+          if (signal.aborted) return;
+          errors += 1;
+          if (errors >= MAX_ERRORS) throw e;
+          continue;
+        }
+        if (signal.aborted) return;
+        if (result.status === "done") return props.onDone(result.settings);
+        if (result.status === "expired") return state.set({ kind: "expired" });
+        state.set({ kind: "ready", matrix, status: result.status === "scanned" ? "scanned" : "waiting" });
+      }
+    } catch (e) {
+      if (!signal.aborted) state.set({ kind: "error", message: errorMessage(e) });
+    }
+  };
+
+  return (
+    <View class="items-center gap-4 px-4 pt-2">
+      <View class="items-center justify-center" style={{ width: QR_SIZE, height: QR_SIZE }}>
+        <If when={ready()} else={<If when={state().kind === "loading"}><Spinner /></If>}>
+          {(s) => <QrCode matrix={s().matrix} size={QR_SIZE} label="登录二维码" />}
+        </If>
+      </View>
+      <If when={ready()}>{(s) => <Text class="text-[15px] text-muted-foreground">{STATUS_TEXT[s().status]}</Text>}</If>
+      <If when={state().kind === "expired"}>
+        <Text class="text-[15px] text-muted-foreground">二维码已过期</Text>
+        <Button label="刷新" icon="refresh" variant="secondary" onPress={() => round.update((n) => n + 1)} />
+      </If>
+      <If when={failure()}>
+        {(message) => (
+          <>
+            <Text class="text-center text-[15px] text-destructive">{message()}</Text>
+            <Button label="重试" icon="refresh" variant="secondary" onPress={() => round.update((n) => n + 1)} />
+          </>
+        )}
+      </If>
+    </View>
+  );
+}
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}

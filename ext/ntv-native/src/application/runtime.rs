@@ -83,6 +83,41 @@ pub async fn call(
     run(&manifest, plugin, &path, args, services).await
 }
 
+/// Calls the plugin's login function `login.export` (`login.start`, `login.poll`): the manifest must declare `@login`. The return value is unnormalized JSON.
+pub async fn call_login(
+    plugin: &PluginRef,
+    export: &str,
+    args: &[Value],
+    services: Services,
+) -> Result<(PluginManifest, Value), PluginError> {
+    let manifest = PluginManifest::parse(&plugin.source)?;
+    if manifest.login.is_none() {
+        return Err(PluginError::Invalid(
+            "插件不支持登录（@login 没有声明）".to_owned(),
+        ));
+    }
+    let value = run(
+        &manifest,
+        plugin,
+        &format!("login.{export}"),
+        args,
+        services,
+    )
+    .await?;
+    Ok((manifest, value))
+}
+
+/// The plugin-level config items a plugin hands back (shared by `validate` and login): only declared ones whose types match are adopted, stored as strings.
+pub(super) fn adopt(
+    fields: &[ConfigField],
+    map: &serde_json::Map<String, Value>,
+) -> BTreeMap<String, String> {
+    fields
+        .iter()
+        .filter_map(|f| Some((f.name.clone(), f.stored(map.get(&f.name)?)?)))
+        .collect()
+}
+
 /// The level config items are validated at: it decides which `validate` is called and which config items are normalized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
@@ -118,12 +153,7 @@ pub async fn validate(
     };
     match value {
         Value::Null => Ok(None),
-        Value::Object(map) => Ok(Some(
-            fields
-                .iter()
-                .filter_map(|f| Some((f.name.clone(), f.stored(map.get(&f.name)?)?)))
-                .collect(),
-        )),
+        Value::Object(map) => Ok(Some(adopt(fields, &map))),
         _ => Err(PluginError::Invalid(
             "validate 应返回整理过的配置项或什么都不返回".to_owned(),
         )),

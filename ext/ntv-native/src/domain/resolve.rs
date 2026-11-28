@@ -1,3 +1,4 @@
+//! A resolved playback URL: those a playback source resolves itself (`source.resolve`) and those a web resolver resolves (`resolver.resolve`) are both this, ready for the player.
 
 use std::collections::BTreeMap;
 
@@ -18,6 +19,10 @@ pub struct Resolved {
     /// How many connections to fetch ranges over at once (1 to 8, see an episode's `connections`); the episode's own when omitted.
     #[serde(default, deserialize_with = "super::media::lenient::connections")]
     pub connections: Option<u32>,
+    /// When the URL expires (a millisecond timestamp, such as a signed direct link's `Expires` × 1000): the host resolves a new one a minute before that so playback does not stall;
+    /// when omitted a new one is only resolved after it really expired (401 / 403 / 410).
+    #[serde(default, deserialize_with = "super::media::lenient::timestamp")]
+    pub expires_at: Option<f64>,
 }
 
 impl Resolved {
@@ -52,7 +57,23 @@ mod tests {
         .unwrap();
         assert_eq!(ok.url, "https://a.com/1.m3u8");
         assert_eq!(ok.headers["Referer"], "https://a.com/");
-        assert_eq!(ok.connections, None);
+        assert_eq!((ok.connections, ok.expires_at), (None, None));
+        let e =
+            r(json!({ "url": "https://a.com/1.mkv", "expiresAt": 1_800_000_000_000_i64 })).unwrap();
+        assert_eq!(e.expires_at, Some(1_800_000_000_000.0));
+        // A badly written one counts as not written
+        assert_eq!(
+            r(json!({ "url": "https://a.com/1.mkv", "expiresAt": "明天" }))
+                .unwrap()
+                .expires_at,
+            None
+        );
+        assert_eq!(
+            r(json!({ "url": "https://a.com/1.mkv", "expiresAt": -1 }))
+                .unwrap()
+                .expires_at,
+            None
+        );
         assert_eq!(
             r(json!({ "url": "https://a.com/1.mkv", "connections": 4 }))
                 .unwrap()

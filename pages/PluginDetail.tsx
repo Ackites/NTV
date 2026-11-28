@@ -7,6 +7,7 @@ import { type Capability, Plugins as PluginApi } from "ntv-native";
 import { Clipboard, cleanup, signal, Text, View } from "nsh";
 import { CAPABILITY_LOOKS } from "../components/capabilities";
 import { ConfigForm } from "../components/ConfigForm";
+import { QrLoginPanel } from "../components/QrLogin";
 import { errorMessage } from "../lib/error";
 import { installScript } from "../lib/plugin-install";
 import { addedHosts, CAPABILITY_LABELS, describeAccess, describeHosts, checkScript, type Downloaded, isScript } from "../lib/plugin-source";
@@ -76,6 +77,8 @@ function SettingsSection(props: { plugin: Plugin }) {
   /** The reason for a failure (shown under the button); a successful save writes nothing here and the button briefly reads "已保存" (saved). */
   const status = signal<Status | null>(null);
   const saved = signal(false);
+  /** The QR code sign-in panel is open. */
+  const scanning = signal(false);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
   let alive = true;
   cleanup(() => {
@@ -120,6 +123,13 @@ function SettingsSection(props: { plugin: Plugin }) {
     }
   };
 
+  /** A successful QR code sign-in: the settings the plugin hands back fill the form, which is then saved with the connection tested (as with filling them in by hand and saving). */
+  const loggedIn = (settings: Record<string, string>) => {
+    scanning.set(false);
+    drafts.update((d) => ({ ...d, ...settings }));
+    void save();
+  };
+
   return (
     <View class="gap-4">
       <ConfigForm
@@ -132,18 +142,26 @@ function SettingsSection(props: { plugin: Plugin }) {
           saved.set(false);
         }}
       />
-      <Button
-        label={saved() ? "已保存" : "保存"}
-        busyLabel="正在保存"
-        accessibilityLabel="保存"
-        icon="check"
-        size="lg"
-        variant="secondary"
-        busy={busy()}
-        class="self-stretch"
-        onPress={save}
-      />
+      <View class="flex-row gap-3">
+        <If when={props.plugin.manifest.login === "qrcode"}>
+          <Button label="扫码登录" icon="scan" size="lg" variant="secondary" disabled={busy()} class="flex-1" onPress={() => scanning.set(true)} />
+        </If>
+        <Button
+          label={saved() ? "已保存" : "保存"}
+          busyLabel="正在保存"
+          accessibilityLabel="保存"
+          icon="check"
+          size="lg"
+          variant="secondary"
+          busy={busy()}
+          class="flex-1"
+          onPress={save}
+        />
+      </View>
       <If when={status()}>{(s) => <StatusText status={s()} />}</If>
+      <If when={props.plugin.manifest.login === "qrcode"}>
+        <QrLoginPanel plugin={props.plugin} open={scanning()} onClose={() => scanning.set(false)} onDone={loggedIn} />
+      </If>
     </View>
   );
 }

@@ -33,6 +33,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 |---|---|---|---|
 | `catalog` | `catalog.{home, list, detail, search, related?}` | 首页的区块（用户选的首页来源）、榜单页、搜索、影视详情与详情页正文的区块、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
 | `source` | `source.{search, detail, validate?, resolve?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配；写了 `resolve: true` 的选集播放前由它自己的 `source.resolve` 换地址（网盘的签名直链） | 苹果 CMS |
+| （登录，不是扩展点） | `login.{start, poll}` | 清单声明 `@login qrcode` 的插件：插件页“扫码登录”（`components/QrLogin.tsx`），二维码由 Rust 编码（`Plugins.qrcode`，`qrcode` crate）、界面 Canvas 画（`ui/qr-code.tsx`）；每 2 秒查一次，确认后交回的插件级配置项按 `validate` 的规则采用、写入并测试连接 | — |
 | `resolver`（网页解析） | `resolver.resolve` | 跨播放源通用：选集是网页播放页（分享页、官方平台的播放页）且域名在 `@match` 内时，播放前换成媒体地址与请求头；用户选装、排优先级，没装时「我的」里没有这个入口 | — |
 | `theme` | `theme.get` | 深浅交给 nsh `setColorScheme`（播放页强制深色）；颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 `radius` / `radius-artwork`，交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
 
@@ -125,7 +126,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `plugin-index.ts` | 插件仓库（`ntvPluginIndex: 2`）解析：相对地址换成绝对地址，每个插件的 `provides` 只认识的（用于按功能筛选） |
 | `config-fields.ts` | 配置项的取值规则（与 Rust `domain/config.rs` 一致）：必填与可选、开关与选项的默认值、要存下的完整配置 |
 | `order.ts` | 列表排序（移到最前、上移、下移），播放源与网页解析的优先级共用 |
-| `playability.ts` | 能否播放：可直接播放，或由播放源自己换地址（`resolve`），或有 `resolver` 的 `@match` 匹配（按协议 + 域名缓存匹配结果）；`playUrlOf` 播放前换出地址与请求头（`resolve` 的交给这个播放源实例的 `Sources.resolve`，其余交给网页解析） |
+| `playability.ts` | 能否播放：可直接播放，或由播放源自己换地址（`resolve`），或有 `resolver` 的 `@match` 匹配（按协议 + 域名缓存匹配结果）；`playUrlOf` 播放前换出地址与请求头（`resolve` 的交给这个播放源实例的 `Sources.resolve`，其余交给网页解析），换来的带上过期时间（`expiresAt`）；`renewDue` 判断快到期（提前 1 分钟） |
 | `playback-source.ts` | 播放源匹配（见下） |
 | `match/` | 匹配的纯函数：`target.ts` 从影视详情取匹配目标；`title.ts` 片名解析；`score.ts` 打分与分档；`keywords.ts` 搜索关键词（见下） |
 | `source-search.ts` | 在所有实例上并发搜索一组关键词，每个实例的结果合并去重（“选择播放源”页） |

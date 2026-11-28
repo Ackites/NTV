@@ -302,6 +302,14 @@ const GLYPHS = {
     line(cx, [7, 10, 12, 15, 17, 10]);
     line(cx, [4, 15.5, 4, 20, 20, 20, 20, 15.5]);
   },
+  /** Scanning: four corner brackets with a scan line between them. */
+  scan: (cx) => {
+    line(cx, [4, 9, 4, 4, 9, 4]);
+    line(cx, [15, 4, 20, 4, 20, 9]);
+    line(cx, [20, 15, 20, 20, 15, 20]);
+    line(cx, [9, 20, 4, 20, 4, 15]);
+    line(cx, [7, 12, 17, 12]);
+  },
   /** Paste: a clipboard (a clip holding a board). */
   paste: (cx) => {
     line(cx, [8.5, 4.5, 5.5, 4.5, 5.5, 20.5, 18.5, 20.5, 18.5, 4.5, 15.5, 4.5]);

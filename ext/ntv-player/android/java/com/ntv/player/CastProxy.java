@@ -82,7 +82,7 @@ public final class CastProxy {
 
         /** What is used to fetch `url`: this episode itself follows its transfer settings while a playlist's segments and keys only carry the headers. */
         Media mediaFor(String url) {
-            return url.equals(media.url) ? media : new Media(url, media.headers, null, 1, false);
+            return url.equals(media.url) ? media : new Media(url, media.headers, null, 1, false, 0);
         }
     }
 

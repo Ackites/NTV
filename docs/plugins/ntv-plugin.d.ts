@@ -230,6 +230,16 @@ declare namespace NTV {
     headers?: Record<string, string> | null;
     /** How many connections to pull segments over (1 to 8); the episode's `connections` otherwise. */
     connections?: number | null;
+    /** When the URL expires (a millisecond timestamp): the host swaps in a new one a minute before, keeping playback smooth, and waits for the real expiry without one. */
+    expiresAt?: number | null;
+  }
+
+
+  /** The QR code sign-in's exported object: `export const login = { start, poll }`. */
+  interface Login {
+    /** Starts a QR code sign-in, giving the text to encode and the session (handed back to poll as it is). */
+    start(): MaybePromise<{ qrcode: string; session: string; expiresIn?: number | null }>;
+    poll(session: string): MaybePromise<{ status: "waiting" | "scanned" | "expired" | "done"; settings?: ConfigValues | null }>;
   }
 
   // ---------- The theme: theme ----------

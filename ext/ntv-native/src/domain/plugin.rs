@@ -18,6 +18,7 @@
 //! - `@setting name type description`: plugin-level config items, filled in once by the user (such as an API token);
 //! - `@field name type description`: instance-level config items (`source` only): one filled in per instance (such as a resource site's API URL);
 //! - `@option name value display name`: the choices of a `select` config item;
+//! - `@match`: the hosts of the URLs a `resolver` can resolve (same notation as `@hosts`);
 //!
 //! The types and values of config items are in [`super::config`]; the values are only stored on the user's device and the script reads them from the global `config`.
 //!
@@ -28,7 +29,10 @@ use std::fmt;
 
 use nsh_core::prelude::*;
 
-use super::config::{self, ConfigField, ConfigOption};
+use super::{
+    config::{self, ConfigField, ConfigOption},
+    login::LoginKind,
+};
 
 const BEGIN: &str = "==NTVPlugin==";
 const END: &str = "==/NTVPlugin==";
@@ -107,6 +111,7 @@ pub struct PluginManifest {
     pub fields: Vec<ConfigField>,
     /// The hosts of the URLs a `resolver` can resolve.
     pub matches: Vec<String>,
+    pub login: Option<LoginKind>,
 }
 
 /// Why a manifest is invalid.
@@ -178,6 +183,7 @@ struct Draft {
     fields: Vec<ConfigField>,
     options: Vec<(String, ConfigOption)>,
     matches: Vec<String>,
+    login: Option<LoginKind>,
 }
 
 impl Draft {
@@ -212,6 +218,12 @@ impl Draft {
             "field" => self.fields.push(ConfigField::parse(value, "@field")?),
             "option" => self.options.push(config::parse_option(value)?),
             "match" => self.matches.extend(domains(value)),
+            "login" => {
+                self.login = Some(
+                    LoginKind::parse(value)
+                        .ok_or_else(|| err(format!("@login 不认识「{value}」（只有 qrcode）")))?,
+                )
+            }
             // Unknown fields are left for a later API version
             _ => {}
         }
@@ -261,6 +273,9 @@ impl Draft {
         if self.provides.contains(&Capability::Resolver) && self.matches.is_empty() {
             return err("提供 resolver 的插件要用 @match 声明能解析的地址");
         }
+        if self.login.is_some() && self.settings.is_empty() {
+            return err("@login 要有 @setting 存放登录得到的凭据");
+        }
         let mut names: Vec<&str> = self
             .settings
             .iter()
@@ -290,6 +305,7 @@ impl Draft {
             settings: self.settings,
             fields: self.fields,
             matches: self.matches,
+            login: self.login,
         })
     }
 }
@@ -437,6 +453,14 @@ mod tests {
             ("// @provides catalog\n// @field api url\n", "@field 只用于"),
             ("// @provides resolver\n", "@match"),
             (
+                "// @provides source\n// @login qrcode\n",
+                "@login 要有 @setting",
+            ),
+            (
+                "// @provides source\n// @setting C secret C\n// @login sms\n",
+                "@login 不认识「sms」",
+            ),
+            (
                 "// @provides catalog\n// @imageReferer m.douban.com\n",
                 "@imageReferer",
             ),
@@ -445,6 +469,14 @@ mod tests {
             let e = parse(body).unwrap_err();
             assert!(e.contains(expected), "{body:?} -> {e}");
         }
+    }
+
+    #[test]
+    fn 扫码登录的声明() {
+        let m = parse("// @provides source\n// @setting COOKIE secret Cookie\n// @login qrcode\n")
+            .unwrap();
+        assert_eq!(m.login, Some(LoginKind::Qrcode));
+        assert_eq!(parse("// @provides source\n").unwrap().login, None);
     }
 
     #[test]

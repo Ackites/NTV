@@ -3,10 +3,11 @@
 // so the download list itself is the only source of truth (nothing is stored on the app side). Progress comes from polling: every second while a download runs with a page watching and every 5 seconds otherwise;
 // with no page watching but downloads still running (in the background too) it polls every 5 seconds, for the renewal:
 // when a cloud drive's signed direct link expires the native side marks the item renew, this resolves the stored episode once more and hands the new URL back (Downloads.renew),
+// and the download carries on from where it stopped (the transfer engine waiting up to 30 seconds for a renewal). A URL stating an expiry is renewed 1 minute before it rather than waiting for the expiry.
 import { signal } from "nsh";
 import type { Episode, PlayLine } from "ntv-native";
 import { type DownloadItem, Downloads, type DownloadState, type PlayMedia } from "ntv-player";
-import { playUrlOf } from "../lib/playability";
+import { playUrlOf, renewDue } from "../lib/playability";
 import { instanceById } from "./instances";
 import { isSnapshot, type MediaKey, type MediaSnapshot, mediaKeyOf, sameMedia } from "./snapshot";
 
@@ -52,6 +53,12 @@ let watchers = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** The downloads being renewed (by id), renewed once at a time. */
 const renewing = new Set<string>();
+/**
+ * When the URL was last resolved (id → ms), so it is not done on every poll but only after RENEW_RETRY. A real expiry (the renew mark) waits only after a failure
+ * while an early renewal (close to expiry) always waits, keeping a URL whose life is under a minute from being renewed constantly.
+ */
+const lastRenew = new Map<string, { at: number; ok: boolean }>();
+const RENEW_RETRY = 30_000;
 
 /** A download's id: media + line name + episode index. */
 export const downloadId = (media: MediaKey, lineName: string, episodeIndex: number) =>
@@ -111,12 +118,17 @@ export async function startDownload(meta: DownloadMeta) {
   poll();
 }
 
-async function renew(d: Download) {
-  if (renewing.has(d.id)) return;
+/** A download whose link expired (`expired`) or is close to: the stored episode is resolved once more and the new URL handed back. */
+async function renew(d: Download, expired: boolean) {
+  const last = lastRenew.get(d.id);
+  const waiting = !!last && Date.now() - last.at < RENEW_RETRY && (!expired || !last.ok);
+  if (renewing.has(d.id) || waiting) return;
   renewing.add(d.id);
+  lastRenew.set(d.id, { at: Date.now(), ok: false });
   try {
     const fresh = await playUrlOf(d.meta.episode, d.meta.instance);
-    await Downloads.renew(d.id, fresh.url, fresh.headers);
+    await Downloads.renew(d.id, fresh.url, fresh.headers, fresh.expiresAt ?? null);
+    lastRenew.set(d.id, { at: Date.now(), ok: true });
   } catch (e) {
     console.warn(`ntv.downloads 续期失败 ${d.id}：${e instanceof Error ? e.message : String(e)}`);
   } finally {
@@ -180,6 +192,7 @@ function poll() {
 }
 
 /**
+ * Reads once from the native module, skipping entries with broken metadata, and renews along the way the ones marked for renewal and the running ones close to expiry.
  * (The native list is synchronous while the stand-ins of the headless tests return Promises, and both are accepted.)
  */
 export function refresh(): Promise<void> {
@@ -191,7 +204,11 @@ export function refresh(): Promise<void> {
       else if (d.state !== "removing") removeUnreadable(d.id);
     }
     items.set(parsed);
-    for (const d of parsed) if (d.renew) void renew(d);
+    for (const d of parsed) {
+      const active = d.state === "downloading" || d.state === "queued";
+      if (d.renew) void renew(d, true);
+      else if (active && renewDue(d.media)) void renew(d, false);
+    }
   });
 }
 

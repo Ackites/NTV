@@ -20,13 +20,16 @@ final class Media {
     final String key;
     final int connections;
     final boolean renewable;
+    /** When the URL expires (a millisecond timestamp); 0 when unknown. It is only stored to be handed back to TSX (early renewal of downloads is done by TSX's polling). */
+    final long expiresAt;
 
-    Media(String url, Map<String, String> headers, String key, int connections, boolean renewable) {
+    Media(String url, Map<String, String> headers, String key, int connections, boolean renewable, long expiresAt) {
         this.url = url;
         this.headers = headers;
         this.key = key == null || key.isEmpty() ? url : key;
         this.connections = Math.max(1, connections);
         this.renewable = renewable;
+        this.expiresAt = Math.max(0, expiresAt);
     }
 
     static Media parse(String json) {
@@ -42,7 +45,7 @@ final class Media {
         String url = o.optString("url", "").trim();
         if (url.isEmpty()) return null;
         return new Media(url, Http.headers(o.optJSONObject("headers")), o.optString("key", ""),
-                o.optInt("connections", 1), o.optBoolean("renewable", false));
+                o.optInt("connections", 1), o.optBoolean("renewable", false), o.optLong("expiresAt", 0));
     }
 
     JSONObject toJson() {
@@ -53,6 +56,7 @@ final class Media {
             o.put("key", key);
             o.put("connections", connections);
             o.put("renewable", renewable);
+            if (expiresAt > 0) o.put("expiresAt", expiresAt);
         } catch (JSONException ignored) {
             // the keys are all non-null
         }

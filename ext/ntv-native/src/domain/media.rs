@@ -372,6 +372,16 @@ pub(crate) mod lenient {
         }))
     }
 
+    /// A timestamp (milliseconds): a positive finite number (or numeric string); `None` when absent or     /// badly written.
+    pub fn timestamp<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+        let n = match Value::deserialize(d)? {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) => s.trim().parse::<f64>().ok(),
+            _ => None,
+        };
+        Ok(n.filter(|n| n.is_finite() && *n > 0.0))
+    }
+
     /// A key to string map: values are strings or numbers, other items skipped; empty when it is not an     /// object.
     pub fn string_map<'de, D: Deserializer<'de>>(
         d: D,

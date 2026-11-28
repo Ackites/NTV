@@ -25,12 +25,14 @@ use nsh_core::prelude::*;
 pub use application::{builtins::BuiltinPlugin, runtime::PluginRef};
 pub use domain::{
     Appearance, BuiltinSection, Capability, ConfigField, ConfigOption, Episode, Fact, FieldKind,
-    GlassSpec, Media, MediaDetail, MediaKind, MediaPage, Person, PlayLine, PluginManifest,
-    Resolved, Season, Section, SectionLayout, ShapeSpec, SourceDetail, SourceItem, SourceKind,
-    SourcePage, ThemeSpec, Tile,
+    GlassSpec, LoginKind, LoginPoll, LoginStatus, Media, MediaDetail, MediaKind, MediaPage, Person,
+    PlayLine, PluginManifest, QrLogin, QrMatrix, Resolved, Season, Section, SectionLayout,
+    ShapeSpec, SourceDetail, SourceItem, SourceKind, SourcePage, ThemeSpec, Tile,
 };
 
-use application::{builtins, catalog, resolver, runtime, runtime::PluginError, source, theme};
+use application::{
+    builtins, catalog, login, resolver, runtime, runtime::PluginError, source, theme,
+};
 use infrastructure::{
     net,
     script::{Services, allowed_url, cancel},
@@ -90,6 +92,26 @@ impl Plugins {
             runtime::validate(&p, runtime::Scope::Plugin, s).await
         })
         .await
+    }
+
+    /// Starts a QR code sign-in (for a plugin whose manifest declares `@login qrcode`), giving the QR code's content and the session.
+    pub async fn login_start(plugin: PluginRef) -> Result<QrLogin, String> {
+        invoke(plugin, "login.start", |p, s| async move {
+            login::start(&p, s).await
+        })
+        .await
+    }
+
+    pub async fn login_poll(plugin: PluginRef, session: String) -> Result<LoginPoll, String> {
+        invoke(plugin, "login.poll", move |p, s| async move {
+            login::poll(&p, s, &session).await
+        })
+        .await
+    }
+
+    /// Encodes text into a QR code (the UI draws it for a sign-in), throwing when it is too long.
+    pub fn qrcode(text: String) -> Result<QrMatrix, String> {
+        QrMatrix::encode(&text).ok_or_else(|| "内容太长，编不成二维码".to_owned())
     }
 
     /// Cancels the call holding `ticket` (whose result the UI no longer needs), dropping the network it waits on at once and stopping the running script right after.
