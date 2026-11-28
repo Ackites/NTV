@@ -6,6 +6,7 @@ import { effect, signal, untracked } from "nsh";
 import { applyTheme } from "../lib/theme";
 import { catalogReady, primaryKey } from "../store/catalog";
 import { activeTheme, themeKey, themeLoaded } from "../store/theme";
+import { startDownloadPolling } from "../store/downloads";
 import { autoCheckUpdates } from "../store/subscriptions";
 import { hideLaunchCover, Page, TABLET, type TabItem, TabLayout, TabPane } from "../ui";
 import { Home } from "./Home";
@@ -36,7 +37,11 @@ export function Main() {
     if (started || !catalogReady()) return;
     started = true;
     setTimeout(hideLaunchCover, 1500);
-    untracked(() => void autoCheckUpdates());
+    untracked(() => {
+      void autoCheckUpdates();
+      // Downloads left unfinished last time carry on natively, so polling starts, which the renewal of expired links needs
+      startDownloadPolling();
+    });
   });
   if (TABLET) {
     return (

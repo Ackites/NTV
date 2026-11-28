@@ -1,7 +1,7 @@
 // The "下载" panel (shared by the playback and detail pages): the current line's episodes with the download state on each chip, a tap on an undownloaded episode adding it and a tap on a failed one downloading it again;
 // "全部下载" at the right of the section title adds every playable one. Downloads in progress and finished are managed on the downloads page (pause, delete).
 import { cleanup, signal, Text, View } from "nsh";
-import type { PlayLine } from "ntv-native";
+import type { Episode, PlayLine } from "ntv-native";
 import { stateLabel } from "../../lib/download-label";
 import { errorMessage } from "../../lib/error";
 import { canPlay } from "../../lib/playability";
@@ -14,13 +14,14 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
   const error = signal<string | null>(null);
   const busy = signal(false);
 
-  const metaOf = (index: number): DownloadMeta => ({
+  const metaOf = (index: number, episode: Episode): DownloadMeta => ({
     media: props.media,
     instance: props.instance,
     itemId: props.itemId,
     lineName: props.line.name,
     episodeIndex: index,
-    episodeName: props.line.episodes[index]?.name ?? "",
+    episodeName: episode.name,
+    episode,
   });
 
   const download = async (index: number) => {
@@ -32,7 +33,7 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
     try {
       // A failed one is deleted first and added again (with a new URL resolved)
       if (existing) removeDownload(existing.id);
-      await startDownload(metaOf(index), episode);
+      await startDownload(metaOf(index, episode));
     } catch (e) {
       error.set(`下载失败：${errorMessage(e)}`);
     }

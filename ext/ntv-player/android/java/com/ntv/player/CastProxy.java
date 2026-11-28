@@ -38,6 +38,8 @@ import org.json.JSONObject;
  *       every other URL gets a 403. A device that learns the session URL (including one posing as the TV) cannot use the phone, with this episode's headers (cloud drive credentials and so on), to reach anywhere else.
  * </ul>
  *
+ * The upstream is the same data source as the player's ({@link Http#cachedReadOnly}): a downloaded episode is read straight from the local cache and relaying this episode itself (a single file) follows its
+ * {@link Media}, so the cache identity, the concurrent ranges and the renewal all match local playback (when the TV changes connections often, the blocks already fetched in the transfer engine are reused). Rust calls
  * {@link #open}, {@link #close} and {@link #multicast} over JNI (from any thread).
  */
 public final class CastProxy {
@@ -52,18 +54,19 @@ public final class CastProxy {
     private static ServerSocket server;
     private static ExecutorService pool;
     private static WifiManager.MulticastLock multicastLock;
+    /** The current session: the id, this episode, whether segments are relayed and the allowed URLs. */
     private static volatile Session session;
 
     private static final class Session {
         final String id;
-        final Map<String, String> headers;
+        final Media media;
         final boolean relay;
         /** The allowed URLs written as "path original URL" ({@code m https://...}), which is what the TV fetches from the playlist. Worker threads read and write it concurrently. */
         private final Set<String> allowed = ConcurrentHashMap.newKeySet();
 
-        Session(String id, Map<String, String> headers, boolean relay, String first) {
+        Session(String id, Media media, boolean relay, String first) {
             this.id = id;
-            this.headers = headers;
+            this.media = media;
             this.relay = relay;
             allowed.add(first);
         }
@@ -75,6 +78,11 @@ public final class CastProxy {
         /** Allows the proxy URLs written into a rewritten playlist (the "path original URL" pairs {@link #nativeRewrite} hands back). */
         void allow(String entry) {
             if (allowed.size() < MAX_ALLOWED) allowed.add(entry);
+        }
+
+        /** What is used to fetch `url`: this episode itself follows its transfer settings while a playlist's segments and keys only carry the headers. */
+        Media mediaFor(String url) {
+            return url.equals(media.url) ? media : new Media(url, media.headers, null, 1, false);
         }
     }
 
@@ -98,18 +106,21 @@ public final class CastProxy {
     }
 
     /**
+     * Opens a session: {@code {"ip","media":{...},"relay","route"}}, media being this episode ({@link Media}) and route with its URL the first URL handed to the TV;
      * it returns the session prefix {@code http://ip:port/session}, starting the service first when needed.
      */
     public static String open(String json) throws Exception {
         JSONObject args = new JSONObject(json);
-        String first = args.getString("route") + " " + args.getString("url");
+        Media media = Media.of(args.getJSONObject("media"));
+        if (media == null) throw new IllegalArgumentException("投屏缺少地址");
+        String first = args.getString("route") + " " + media.url;
         synchronized (LOCK) {
             if (server == null || server.isClosed()) start();
             byte[] random = new byte[12];
             new SecureRandom().nextBytes(random);
             StringBuilder id = new StringBuilder();
             for (byte b : random) id.append(String.format(Locale.ROOT, "%02x", b));
-            session = new Session(id.toString(), Http.headers(args.optJSONObject("headers")), args.optBoolean("relay"), first);
+            session = new Session(id.toString(), media, args.optBoolean("relay"), first);
             return "http://" + args.getString("ip") + ":" + server.getLocalPort() + "/" + id;
         }
     }
@@ -247,11 +258,15 @@ public final class CastProxy {
                 start = 0;
             }
         }
-        DataSource source = Http.cachedReadOnly(NtvInit.context(), s.headers).createDataSource();
+        Media media = s.mediaFor(url);
+        DataSource source = Http.cachedReadOnly(NtvInit.context(), media).createDataSource();
         try {
             long size;
             try {
-                size = source.open(new DataSpec.Builder().setUri(Uri.parse(url)).setPosition(start).setLength(length).build());
+                DataSpec.Builder spec = new DataSpec.Builder().setUri(Uri.parse(url)).setPosition(start).setLength(length);
+                // A single file is fetched by its stable identity (both the download cache and the transfer engine go by it)
+                if (!media.isHls() && media.key != null) spec.setKey(media.key);
+                size = source.open(spec.build());
             } catch (IOException e) {
                 Log.w(TAG, "取分片失败：" + url, e);
                 status(out, 502, "Bad Gateway");
@@ -278,7 +293,7 @@ public final class CastProxy {
     }
 
     private static byte[] readAll(Session s, String url) throws IOException {
-        DataSource source = Http.cachedReadOnly(NtvInit.context(), s.headers).createDataSource();
+        DataSource source = Http.cachedReadOnly(NtvInit.context(), s.mediaFor(url)).createDataSource();
         try {
             source.open(new DataSpec(Uri.parse(url)));
             ByteArrayOutputStream body = new ByteArrayOutputStream();

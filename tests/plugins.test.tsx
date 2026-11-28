@@ -7,6 +7,7 @@ import {
   DOUBAN_NETWORK,
   DRIVE_PLUGIN,
   DRIVE_URL,
+  fakeDownloads,
   PLUGIN_URL,
   RESOLVER_PLUGIN,
   RESOLVER_URL,
@@ -256,6 +257,40 @@ test("地址解析：没有解析插件时网页播放页线路不能播，订�
   // An unresolvable episode: the error layer states the reason
   await app.press("第02集");
   await app.waitFor("播放失败：无法解析播放地址：「示例解析」没能解析这个地址");
+});
+
+test("地址解析：解析出的地址能续期，下载的链接过期后用原选集再解析一次，新地址交回原生下载", async () => {
+  let parsed = 0;
+  const fake = fakeDownloads();
+  const app = await open(APP, {
+    storage: subscribed(RESOLVER_PLUGIN, cmsInstances(["a", "甲站", SITE_A]), RESOLVER_URL),
+    modules: { "ntv-player": fake.module },
+    network: {
+      ...DOUBAN_NETWORK,
+      [`${SITE_A}*`]: sharedOnly(),
+      "POST https://api.share.example/parse": () => {
+        parsed += 1;
+        return { body: { m3u8: `https://cdn.share.example/1/v${parsed}.mkv` } };
+      },
+    },
+  });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("甲站 · 第01集");
+  await app.press("role:button[下载]");
+  await app.waitFor("label:下载第01集");
+  await app.press("label:下载第01集");
+  await app.waitUntil(() => fake.tasks.length === 1);
+  const task = fake.tasks[0];
+  // The file identity is the original episode URL (a signed direct link differing every time) and the resolved one is renewable
+  expect(task.media).toMatchObject({ key: "https://v.share.example/share/1", renewable: true, connections: 1 });
+  expect(task.media.headers).toEqual({ Referer: "https://v.share.example/" });
+  const before = parsed;
+  fake.expire(task.id);
+  await app.waitUntil(() => fake.renewed.length === 1, { timeout: 8000 });
+  expect(parsed).toBe(before + 1);
+  expect(fake.renewed[0]).toEqual({ id: task.id, url: `https://cdn.share.example/1/v${parsed}.mkv`, headers: { Referer: "https://v.share.example/" } });
 });
 
 test("地址解析：在我的 → 地址解析停用后，网页播放页线路又不能播", async () => {

@@ -10,7 +10,6 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.DataSource;
-import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.Cache;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.datasource.cache.NoOpCacheEvictor;
@@ -27,10 +26,12 @@ import androidx.media3.exoplayer.offline.DownloaderFactory;
 import androidx.media3.exoplayer.offline.ProgressiveDownloader;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -43,6 +44,10 @@ import org.json.JSONObject;
  * <ul>
  *   <li>The cache lives in {@code getExternalFilesDir()/downloads} (no storage permission needed, removed with the app) and is never cleaned automatically;
  *   <li>Downloads go through {@link AdFreeDataSource}, so the cached playlists are stripped of ads;
+ *   <li>Each download's episode ({@link Media}: URL, headers, transfer settings) is stored in {@link DownloadRequest#data} (JSON) together with the metadata TSX gives;
+ *       a single file is cached by {@link Media#key} ({@code customCacheKey}), so a changed signed direct link still uses what was downloaded and online playback reads the local data too;
+ *   <li>A single file needing several connections or renewal goes through the concurrent range transfer ({@link Http#network}); when a link expires the entry is marked {@code renew} in the snapshot
+ *       and TSX resolves a new URL and calls {@link #renew}: one in progress carries on where it stopped and a failed one restarts with the new URL;
  *   <li>The manager does the downloads inside the process and {@link #keepAlive} keeps the process alive while there is work (so it continues in the background):
  *       a user-initiated data transfer job {@link NtvDownloadJob} from Android 14 on (with no time limit) and a foreground service before that
  *       {@link NtvDownloadService};
@@ -70,6 +75,10 @@ public final class Downloads {
     /** id → the entry handed to TSX (in the order added); written on the main thread and read whole from any thread. */
     private static final Map<String, JSONObject> snapshot = new LinkedHashMap<>();
     private static final Runnable tick = Downloads::refresh;
+    /** The identities ({@link Media#key}) of the files whose link expired and which wait for TSX to renew them. */
+    private static final Set<String> expired = ConcurrentHashMap.newKeySet();
+    /** The expiry notice has been registered with the transfer engine (read and written on the main thread). */
+    private static boolean listening;
 
     private Downloads() {}
 
@@ -98,6 +107,7 @@ public final class Downloads {
     static DownloadManager manager(Context context) {
         synchronized (LOCK) {
             if (manager == null) {
+                listen();
                 // The listener lives as long as the process, so it uses the app's Context and does not hold on to the service or job that created it
                 Context app = context.getApplicationContext();
                 DownloadManager m = new DownloadManager(
@@ -135,27 +145,83 @@ public final class Downloads {
 
     // ---------------------------------------------------------------- The interface for TSX (called from Rust over JNI, from any thread)
 
+    /** Adds a download: {"id","media":{url,headers,key,connections,renewable},"title","meta"}; one with the same id is not downloaded twice. */
     public static void add(String json) throws JSONException {
         Context context = NtvInit.context();
         JSONObject task = new JSONObject(json);
         String id = task.getString("id");
-        String url = task.getString("url");
+        Media media = Media.of(task.getJSONObject("media"));
+        if (media == null) throw new JSONException("下载缺少地址");
         JSONObject data = new JSONObject();
-        data.put("headers", task.optJSONObject("headers") == null ? new JSONObject() : task.getJSONObject("headers"));
+        data.put("media", media.toJson());
         data.put("title", task.optString("title", ""));
         data.put("meta", task.optString("meta", ""));
-        DownloadRequest.Builder request = new DownloadRequest.Builder(id, Uri.parse(url))
-                .setData(data.toString().getBytes(StandardCharsets.UTF_8));
-        if (isHls(url)) request.setMimeType(MimeTypes.APPLICATION_M3U8);
-        DownloadRequest built = request.build();
+        DownloadRequest built = request(id, media, data);
         MAIN.post(() -> {
             manager(context).addDownload(built);
             // A "queued" entry goes into the snapshot first so TSX sees it at once
             synchronized (snapshot) {
                 if (!snapshot.containsKey(id)) {
-                    snapshot.put(id, describe(id, url, data, "queued", 0, 0, System.currentTimeMillis()));
+                    snapshot.put(id, describe(id, data, "queued", 0, 0, System.currentTimeMillis()));
                 }
             }
+        });
+    }
+
+    /**
+     * one not running (failed, paused, queued) takes the new URL and a failed one restarts with it (what was downloaded stays in the cache by key and the download carries on).
+     */
+    public static void renew(String id, String json) throws JSONException {
+        Context context = NtvInit.context();
+        JSONObject fresh = new JSONObject(json);
+        MAIN.post(() -> {
+            DownloadManager m = manager(context);
+            Download d = find(m, id);
+            if (d == null) return;
+            JSONObject data = parseData(d.request.data);
+            JSONObject stored = data.optJSONObject("media");
+            Media old = stored == null ? null : Media.of(stored);
+            if (old == null) return;
+            Media media = new Media(fresh.optString("url", old.url), Http.headers(fresh.optJSONObject("headers")),
+                    old.key, old.connections, old.renewable);
+            expired.remove(media.key);
+            Http.hub().renew(media.key, media.url, media.headers);
+            try {
+                data.put("media", media.toJson());
+            } catch (JSONException ignored) {
+                // key is not null
+            }
+            if (d.state == Download.STATE_FAILED || d.state == Download.STATE_STOPPED || d.state == Download.STATE_QUEUED) {
+                m.addDownload(request(id, media, data));
+            }
+            refresh();
+        });
+    }
+
+    private static DownloadRequest request(String id, Media media, JSONObject data) {
+        DownloadRequest.Builder request = new DownloadRequest.Builder(id, Uri.parse(media.url))
+                .setData(data.toString().getBytes(StandardCharsets.UTF_8));
+        if (media.isHls()) request.setMimeType(MimeTypes.APPLICATION_M3U8);
+        else request.setCustomCacheKey(media.key);
+        return request.build();
+    }
+
+    private static Download find(DownloadManager m, String id) {
+        for (Download d : m.getCurrentDownloads()) if (d.request.id.equals(id)) return d;
+        try {
+            return m.getDownloadIndex().getDownload(id);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Receives the expiry notice (on the main thread, registered once): it is recorded and the downloads waiting for TSX to renew them are marked in the snapshot. */
+    private static void listen() {
+        if (listening) return;
+        listening = true;
+        Http.hub().addRenewListener(key -> {
+            expired.add(key);
+            MAIN.post(Downloads::refresh);
         });
     }
 
@@ -279,17 +345,17 @@ public final class Downloads {
     private static JSONObject describe(Download d) {
         JSONObject data = parseData(d.request.data);
         float percent = d.getPercentDownloaded();
-        return describe(d.request.id, d.request.uri.toString(), data, stateName(d),
-                percent < 0 ? 0 : percent, d.getBytesDownloaded(), d.startTimeMs);
+        return describe(d.request.id, data, stateName(d), percent < 0 ? 0 : percent, d.getBytesDownloaded(), d.startTimeMs);
     }
 
-    private static JSONObject describe(
-            String id, String url, JSONObject data, String state, float percent, long bytes, long addedAt) {
+    private static JSONObject describe(String id, JSONObject data, String state, float percent, long bytes, long addedAt) {
         JSONObject o = new JSONObject();
         try {
+            JSONObject media = data.optJSONObject("media") == null ? new JSONObject() : data.getJSONObject("media");
             o.put("id", id);
-            o.put("url", url);
-            o.put("headers", data.optJSONObject("headers") == null ? new JSONObject() : data.getJSONObject("headers"));
+            o.put("media", media);
+            // The link expired and renewal is awaited (TSX resolves a new URL and calls renew)
+            o.put("renew", expired.contains(media.optString("key", "")));
             o.put("meta", data.optString("meta", ""));
             o.put("state", state);
             o.put("percent", "done".equals(state) ? 100 : percent);
@@ -327,12 +393,9 @@ public final class Downloads {
         }
     }
 
-    static boolean isHls(String url) {
-        return url.toLowerCase(Locale.ROOT).contains(".m3u8");
-    }
-
     // ---------------------------------------------------------------- The downloader
 
+    /** Builds the downloader for a request: the episode's headers and transfer settings come from the request's data and playlists go through {@link AdFreeDataSource} for ad stripping. */
     private static final class Factory implements DownloaderFactory {
         private final Cache cache;
         private final ExecutorService executor = Executors.newFixedThreadPool(SEGMENT_THREADS);
@@ -343,8 +406,14 @@ public final class Downloads {
 
         @Override
         public Downloader createDownloader(DownloadRequest request) {
-            HttpDataSource.Factory http = Http.http(Http.headers(parseData(request.data).optJSONObject("headers")));
-            DataSource.Factory upstream = () -> new AdFreeDataSource(http.createDataSource());
+            JSONObject stored = parseData(request.data).optJSONObject("media");
+            Media saved = stored == null ? null : Media.of(stored);
+            // The URL comes from the request (renewed already) while the headers and transfer settings come from the stored episode
+            Media media = saved == null
+                    ? new Media(request.uri.toString(), new HashMap<>(), request.customCacheKey, 1, false)
+                    : new Media(request.uri.toString(), saved.headers, saved.key, saved.connections, saved.renewable);
+            DataSource.Factory network = Http.network(media);
+            DataSource.Factory upstream = () -> new AdFreeDataSource(network.createDataSource());
             CacheDataSource.Factory cached = new CacheDataSource.Factory()
                     .setCache(cache)
                     .setUpstreamDataSourceFactory(upstream);

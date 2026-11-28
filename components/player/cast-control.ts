@@ -1,14 +1,15 @@
 // The playback page's casting control: starting and ending a cast, casting the new episode on an episode change, handing the TV's progress back to the playback page and telling it to move on when the TV finishes an episode.
+// Casting happens in one place only: the current episode (by its file identity, the key) is cast when it differs from the one last cast (starting a cast, changing episodes by hand and the automatic next episode all come through here).
+// It compares keys rather than URLs: a signed direct link renewed has a new URL but is the same episode, so it is not cast again (the proxy uses the transfer engine, which picks up the renewed URL by itself).
 import { cleanup, effect, signal, untracked } from "nsh";
-import type { CastState } from "ntv-player";
+import type { CastState, PlayMedia } from "ntv-player";
 import { castStatus, startCast, stopCast, watchCast } from "../../store/cast";
 
 /** The TV stopping this close to the end counts as finishing the episode. */
 const END_MARGIN = 20;
 
 export interface CastMedia {
-  url: string;
-  headers: Record<string, string>;
+  media: PlayMedia;
   title: string;
   /** This episode is downloaded locally. */
   local: boolean;
@@ -26,7 +27,8 @@ export function castControl(deps: {
   onEnd: (position: number) => void;
 }) {
   const castingTo = signal<string | null>(null);
-  let castUrl: string | null = null;
+  /** The episode last cast (its file identity). */
+  let castKey: string | null = null;
   /** Where the next cast starts: the local position when starting a cast and 0 after an episode change. */
   let nextStart = 0;
   /** The TV's last reported state and position (to tell whether the episode finished). */
@@ -34,9 +36,9 @@ export function castControl(deps: {
   let last = fresh();
 
   const cast = (device: string, media: CastMedia, start: number) => {
-    castUrl = media.url;
+    castKey = media.media.key;
     last = fresh();
-    void startCast({ device, url: media.url, headers: media.headers, title: media.title, start, local: media.local });
+    void startCast({ device, media: media.media, title: media.title, start, local: media.local });
   };
 
   cleanup(watchCast());
@@ -49,7 +51,7 @@ export function castControl(deps: {
   effect(() => {
     const device = castingTo();
     const media = deps.current();
-    if (!device || !media || media.url === castUrl) return;
+    if (!device || !media || media.media.key === castKey) return;
     untracked(() => cast(device, media, nextStart));
     nextStart = 0;
   });
@@ -77,7 +79,7 @@ export function castControl(deps: {
       const position = untracked(castStatus).position || untracked(deps.time);
       stopCast();
       castingTo.set(null);
-      castUrl = null;
+      castKey = null;
       deps.onEnd(position);
     },
   };

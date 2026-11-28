@@ -101,15 +101,12 @@ impl NativeComponent for Player {
         }
         let view = self.view.as_obj();
         match name {
-            "src" => {
-                let src = value.and_then(JsonValue::as_str).unwrap_or_default();
-                call_with_string(env, view, "setSource", src);
-            }
-            "headers" => {
+            // This episode (PlayMedia: URL, headers, transfer settings): the object becomes JSON text and null an empty string (parsed by Java's Media)
+            "media" => {
                 let json = value
                     .filter(|v| v.is_object())
-                    .map_or_else(|| "{}".to_owned(), JsonValue::to_string);
-                call_with_string(env, view, "setHeaders", &json);
+                    .map_or_else(String::new, JsonValue::to_string);
+                call_with_string(env, view, "setMedia", &json);
             }
             "rate" => {
                 let rate = value

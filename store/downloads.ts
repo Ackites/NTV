@@ -1,8 +1,11 @@
 // Offline downloads: a layer over the native Downloads module (ext/ntv-player, on Android Media3 downloads plus the foreground service).
 // Every download is one episode whose id is built from the media, the line name and the episode index, with the metadata (the media snapshot, the playback source instance and film, the line, the episode) stored in the download,
+// so the download list itself is the only source of truth (nothing is stored on the app side). Progress comes from polling: every second while a download runs with a page watching and every 5 seconds otherwise;
+// with no page watching but downloads still running (in the background too) it polls every 5 seconds, for the renewal:
+// when a cloud drive's signed direct link expires the native side marks the item renew, this resolves the stored episode once more and hands the new URL back (Downloads.renew),
 import { signal } from "nsh";
 import type { Episode, PlayLine } from "ntv-native";
-import { type DownloadItem, Downloads, type DownloadState } from "ntv-player";
+import { type DownloadItem, Downloads, type DownloadState, type PlayMedia } from "ntv-player";
 import { playUrlOf } from "../lib/playability";
 import { isSnapshot, type MediaKey, type MediaSnapshot, mediaKeyOf, sameMedia } from "./snapshot";
 
@@ -14,12 +17,16 @@ export interface DownloadMeta {
   lineName: string;
   episodeIndex: number;
   episodeName: string;
+  /** The episode as the source gave it, resolved once more on a renewal. */
+  episode: Episode;
 }
 
 export interface Download {
   id: string;
-  url: string;
-  headers: Record<string, string>;
+  /** The episode downloaded (URL, headers, transfer settings). */
+  media: PlayMedia;
+  /** The link expired and a renewal is awaited. */
+  renew: boolean;
   state: DownloadState;
   /** 0 to 100. */
   percent: number;
@@ -40,6 +47,8 @@ const POLL_IDLE = 5000;
 const items = signal<Download[]>([]);
 let watchers = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** The downloads being renewed (by id), renewed once at a time. */
+const renewing = new Set<string>();
 
 /** A download's id: media + line name + episode index. */
 export const downloadId = (media: MediaKey, lineName: string, episodeIndex: number) =>
@@ -68,6 +77,10 @@ export function downloadGroups(): DownloadGroup[] {
   return groups;
 }
 
+/**
+ * One media's finished episodes by line, for offline playback. The URL, headers and file identity are the ones from the download (the cache of a single file goes by its identity,
+ * so an expired signed direct link still reads locally) and the player reads the local cache directly.
+ */
 export function offlineLines(media: MediaKey): PlayLine[] {
   const lines: PlayLine[] = [];
   for (const d of downloadGroups().find((g) => sameMedia(g.media, media))?.items ?? []) {
@@ -77,31 +90,49 @@ export function offlineLines(media: MediaKey): PlayLine[] {
       line = { name: d.meta.lineName, playable: true, episodes: [] };
       lines.push(line);
     }
-    line.episodes.push({ name: d.meta.episodeName, url: d.url, playable: true, headers: d.headers });
+    const { url, headers, key, connections } = d.media;
+    line.episodes.push({ name: d.meta.episodeName, url, playable: true, headers, key, connections });
   }
   return lines;
 }
 
-export async function startDownload(meta: DownloadMeta, episode: Episode) {
-  const { url, headers } = await playUrlOf(episode);
+export async function startDownload(meta: DownloadMeta) {
+  const media = await playUrlOf(meta.episode);
   await Downloads.add({
     id: downloadId(meta.media, meta.lineName, meta.episodeIndex),
-    url,
-    headers,
+    media,
     title: `${meta.media.title} ${meta.episodeName}`,
     meta: JSON.stringify(meta),
   });
-  refresh();
+  poll();
+}
+
+async function renew(d: Download) {
+  if (renewing.has(d.id)) return;
+  renewing.add(d.id);
+  try {
+    const fresh = await playUrlOf(d.meta.episode);
+    await Downloads.renew(d.id, fresh.url, fresh.headers);
+  } catch (e) {
+    console.warn(`ntv.downloads 续期失败 ${d.id}：${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    renewing.delete(d.id);
+  }
 }
 
 export function pauseDownload(id: string) {
   Downloads.pause(id);
-  refresh();
+  void refresh();
 }
 
 export function resumeDownload(id: string) {
   Downloads.resume(id);
-  refresh();
+  poll();
+}
+
+/** On app start-up: the download list is read once and, with something still running (left over from last time and carrying on), polling starts (which the renewal needs). */
+export function startDownloadPolling() {
+  poll();
 }
 
 export function removeDownload(id: string) {
@@ -122,25 +153,36 @@ export function activeProgress(): number | null {
   return active.reduce((sum, d) => sum + d.percent, 0) / active.length / 100;
 }
 
+/**
+ * Starts polling when a page mounts, returning the stop function (one timer however many pages watch). The timer is not stopped when no page watches any more:
+ * the next poll decides between falling back to every 5 seconds (with something running) and stopping.
+ */
 export function watchDownloads(): () => void {
   watchers += 1;
   if (watchers === 1) poll();
   return () => {
     watchers -= 1;
-    if (watchers === 0) clearTimeout(timer);
   };
 }
 
+/** Reads once and schedules the next accordingly: always polling while a page watches and otherwise every 5 seconds only while downloads run (for the renewal). */
 function poll() {
   clearTimeout(timer);
-  refresh();
-  if (watchers === 0) return;
-  const active = items().some((d) => d.state === "downloading" || d.state === "queued");
-  timer = setTimeout(poll, active ? POLL_ACTIVE : POLL_IDLE);
+  void refresh().then(() => {
+    const active = items().some((d) => d.state === "downloading" || d.state === "queued");
+    if (watchers > 0) timer = setTimeout(poll, active ? POLL_ACTIVE : POLL_IDLE);
+    else if (active) timer = setTimeout(poll, POLL_IDLE);
+  });
 }
 
-export function refresh() {
-  void Promise.resolve(Downloads.list()).then((list) => items.set(list.flatMap((d) => parseItem(d) ?? [])));
+/**
+ * (The native list is synchronous while the stand-ins of the headless tests return Promises, and both are accepted.)
+ */
+export function refresh(): Promise<void> {
+  return Promise.resolve(Downloads.list()).then((list) => {
+    items.set(list.flatMap((d) => parseItem(d) ?? []));
+    for (const d of items()) if (d.renew) void renew(d);
+  });
 }
 
 function parseItem(d: DownloadItem): Download | null {
@@ -151,7 +193,8 @@ function parseItem(d: DownloadItem): Download | null {
     return null;
   }
   if (!isMeta(meta)) return null;
-  return { id: d.id, url: d.url, headers: d.headers, state: d.state, percent: d.percent, bytes: d.bytes, addedAt: d.addedAt, meta };
+  if (typeof d.media?.url !== "string" || !d.media.url) return null;
+  return { id: d.id, media: d.media, renew: d.renew, state: d.state, percent: d.percent, bytes: d.bytes, addedAt: d.addedAt, meta };
 }
 
 function isMeta(v: unknown): v is DownloadMeta {
@@ -163,6 +206,9 @@ function isMeta(v: unknown): v is DownloadMeta {
     typeof m.itemId === "string" &&
     typeof m.lineName === "string" &&
     typeof m.episodeIndex === "number" &&
-    typeof m.episodeName === "string"
+    typeof m.episodeName === "string" &&
+    typeof m.episode === "object" &&
+    m.episode !== null &&
+    typeof (m.episode as Record<string, unknown>).url === "string"
   );
 }

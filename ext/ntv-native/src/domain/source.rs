@@ -2,6 +2,9 @@
 //!
 //! These types are both exported to TSX (`JsObject`, fields in camelCase) and the format of plugin return values (`Deserialize`).
 //! What a plugin returns is normalized by [`SourceItem::normalize`] and the like: trimming and treating an empty string as absent;
+//!
+//! The transfer settings (an episode's and a resolved result's `connections`, an episode's `key`) are described in docs_zh/transfer.md: when a cloud drive throttles per connection
+//! the player fetches the same file over several connections at once; `key` is the file's stable identity (a signed direct link differs every time) and both the download cache and renewal go by it.
 
 use std::collections::BTreeMap;
 
@@ -12,6 +15,9 @@ use super::media::{MAX_ALIASES, clean, clean_ids, clean_texts, lenient};
 
 /// At most this many cast and crew names are kept.
 const MAX_PEOPLE: usize = 40;
+
+/// At most this many connections at once for one file (a plugin asking for more gets this): measured on Quark, 4 is where it turns, 8 gets throttled instead; the rest is headroom for other cloud drives.
+pub const MAX_CONNECTIONS: u32 = 8;
 
 const MEDIA_EXTENSIONS: &[&str] = &[".m3u8", ".mp4", ".flv", ".mkv", ".webm", ".mov", ".m4v"];
 
@@ -166,6 +172,11 @@ pub struct Episode {
     pub playable: bool,
     /// The request headers to play with (such as a cloud drive's Authorization, Cookie and Referer), applied to the playlist and every segment.
     pub headers: BTreeMap<String, String>,
+    /// The file's stable identity (such as a cloud drive's file id): written when the URL is a signed direct link that changes, since the download cache and renewal go by it; the URL itself when omitted.
+    pub key: Option<String>,
+    /// How many connections to fetch ranges over at once (1 to [`MAX_CONNECTIONS`]): only for a single file (mp4, mkv and so on), since HLS is a series of short requests anyway.
+    /// Write 4 for a cloud drive that throttles per connection; 1 when omitted.
+    pub connections: u32,
 }
 
 impl Episode {
@@ -187,6 +198,10 @@ struct RawEpisode {
     playable: Option<bool>,
     #[serde(default)]
     headers: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "super::media::lenient::opt_string")]
+    key: Option<String>,
+    #[serde(default, deserialize_with = "super::media::lenient::connections")]
+    connections: Option<u32>,
 }
 
 impl From<RawEpisode> for Episode {
@@ -197,6 +212,8 @@ impl From<RawEpisode> for Episode {
             playable: raw.playable.unwrap_or_else(|| is_media_url(&url)),
             url,
             headers: clean_headers(raw.headers),
+            key: super::media::clean(raw.key),
+            connections: raw.connections.unwrap_or(1),
         }
     }
 }
@@ -305,6 +322,36 @@ mod tests {
             BTreeMap::from([("Referer".to_owned(), "https://a.com/".to_owned())])
         );
         assert!(!d.lines[1].episodes[0].playable);
+        // No transfer settings: an empty identity (the URL itself) and one connection
+        assert_eq!(
+            (
+                d.lines[0].episodes[0].key.as_deref(),
+                d.lines[0].episodes[0].connections
+            ),
+            (None, 1)
+        );
+    }
+
+    #[test]
+    fn 整理传输方式_连接数限制在范围内() {
+        let ep = |v| serde_json::from_value::<Episode>(v).unwrap();
+        let e = ep(json!({ "url": "https://a.com/x", "key": " fid-1 ", "connections": 4 }));
+        assert_eq!((e.key.as_deref(), e.connections), (Some("fid-1"), 4));
+        assert_eq!(
+            ep(json!({ "url": "u", "connections": 64 })).connections,
+            MAX_CONNECTIONS
+        );
+        assert_eq!(ep(json!({ "url": "u", "connections": 0 })).connections, 1);
+        assert_eq!(ep(json!({ "url": "u", "connections": "3" })).connections, 3);
+        // A badly written one counts as not written, so the episode is not invalidated
+        assert_eq!(
+            ep(json!({ "url": "u", "connections": "多", "key": "" })).connections,
+            1
+        );
+        assert_eq!(
+            ep(json!({ "url": "u", "key": 12345 })).key.as_deref(),
+            Some("12345")
+        );
     }
 
     #[test]

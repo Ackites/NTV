@@ -25,9 +25,7 @@ import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
+import com.ntv.player.transfer.TransferHub;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -37,6 +35,9 @@ import org.json.JSONObject;
  * <p>Background playback: {@link PlaybackSession} hooks up the system media session and the foreground service so playback continues in the background and with the screen off; the player handles audio focus
  * (pausing when another app makes a sound) and pauses when headphones are unplugged, and it holds a network wake lock. Those cases of the system stopping it, like the actions on the notification,
  * are handed to TSX as {@code media} events, and the playback state is decided only by TSX's {@code paused}.
+ *
+ * <p>Renewal: when the link of a range transfer expires ({@link TransferHub} tells), an {@code expired} event is sent if it is this episode; TSX resolves a new URL
+ * and hands back {@code media} with the same key, so only the new URL goes to the transfer engine ({@link Media#renews}) without reloading and playback is not interrupted.
  *
  * <p>Threading contract: every public method, player callback and event send runs on the UI thread. Events go back to Rust through {@link #nativeEvent};
  * {@link #release()} zeroes {@code handle} before releasing the player, so no event is sent afterwards.
@@ -52,11 +53,15 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     private final Runnable applySource = this::applySource;
     private final Levels levels;
     private final PlaybackSession session;
+    /** The expired-link notice (arriving on the transfer engine's thread): passed to TSX when it is this episode. */
+    private final TransferHub.RenewListener renewListener = key -> ui.post(() -> onExpired(key));
 
     /** The Rust event outlet (a ComponentContext pointer); 0 once it is released. */
     private long handle;
-    private String src = "";
-    private Map<String, String> headers = new HashMap<>();
+    /** The episode playing now; null for none (stopped). */
+    private Media media;
+    /** The media not yet in effect (the prop arrived and it takes effect with the next frame). */
+    private Media pendingMedia;
     private boolean sourcePending;
     private boolean loadReported;
     private boolean released;
@@ -89,24 +94,15 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         levels = new Levels(context);
         // The gestures start from the current brightness and volume, so they are reported once right after creation
         ui.post(this::reportLevels);
+        Http.hub().addRenewListener(renewListener);
     }
 
     // ---------------------------------------------------------------- Props (called from Rust)
 
-    public void setSource(String value) {
-        String next = value == null ? "" : value.trim();
-        if (!next.equals(src)) {
-            src = next;
-            scheduleSource();
-        }
-    }
-
-    public void setHeaders(String json) {
-        Map<String, String> next = parseHeaders(json);
-        if (!next.equals(headers)) {
-            headers = next;
-            scheduleSource();
-        }
+    /** This episode (the JSON of {@link Media}); an empty string means stop and clear. */
+    public void setMedia(String json) {
+        pendingMedia = Media.parse(json);
+        scheduleSource();
     }
 
     public void setPaused(boolean paused) {
@@ -174,6 +170,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         ui.removeCallbacks(applySource);
         player.removeListener(this);
         session.release();
+        Http.hub().removeRenewListener(renewListener);
         player.release();
         setKeepScreenOn(false);
         // The brightness only applies on the playback page: leaving it follows the system again
@@ -182,6 +179,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
 
     // ---------------------------------------------------------------- The media source
 
+    /** Props take effect together with the next frame (ones arriving in the same batch do not open twice). */
     private void scheduleSource() {
         if (!sourcePending && !released) {
             sourcePending = true;
@@ -192,18 +190,29 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     private void applySource() {
         sourcePending = false;
         if (released) return;
+        Media next = pendingMedia;
+        if (next == null ? media == null : next.equals(media)) return;
+        // The same file with only a new URL (renewal): handed to the transfer engine, the player does not reload
+        if (next != null && next.renews(media)) {
+            media = next;
+            Http.hub().renew(next.key, next.url, next.headers);
+            return;
+        }
+        media = next;
         loadReported = false;
         ui.removeCallbacks(progressTick);
-        if (src.isEmpty()) {
+        if (next == null) {
             player.stop();
             player.clearMediaItems();
             return;
         }
-        MediaItem.Builder item = new MediaItem.Builder().setUri(src);
-        boolean hls = src.toLowerCase(Locale.ROOT).contains(".m3u8");
+        MediaItem.Builder item = new MediaItem.Builder().setUri(next.url);
+        boolean hls = next.isHls();
         if (hls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        // A single file is cached by its stable identity: a signed direct link differs every time, yet a downloaded episode is still read locally
+        else item.setCustomCacheKey(next.key);
         // The download cache is checked first (a downloaded episode is read locally) and only otherwise does it go online
-        CacheDataSource.Factory source = Http.cachedReadOnly(getContext(), headers);
+        CacheDataSource.Factory source = Http.cachedReadOnly(getContext(), next);
         MediaSource.Factory factory = hls
                 ? new HlsMediaSource.Factory(source)
                         .setPlaylistParserFactory(new AdFilter())
@@ -213,6 +222,11 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         player.setPlaybackParameters(new PlaybackParameters(rate));
         player.prepare();
         emit("loadStart", new JSONObject());
+    }
+
+    /** The transfer engine says this file's link expired: if it is this episode, TSX is asked for a new URL (it resolves one and hands back media with the same key). */
+    private void onExpired(String key) {
+        if (!released && media != null && media.key.equals(key)) emit("expired", new JSONObject());
     }
 
     // ---------------------------------------------------------------- Player callbacks
@@ -364,15 +378,6 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
             // Only thrown for a null key or an invalid number, which cannot happen here
         }
         return object;
-    }
-
-    private static Map<String, String> parseHeaders(String json) {
-        if (json == null || json.isEmpty()) return new HashMap<>();
-        try {
-            return Http.headers(new JSONObject(json));
-        } catch (JSONException ignored) {
-            return new HashMap<>();
-        }
     }
 
     /** Implemented in Rust (ntv-player's android.rs): hands an event to the NSH app the component lives in. */

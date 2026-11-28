@@ -3,11 +3,16 @@
 //! On Android it calls Java's `com.ntv.player.Downloads` over JNI (the Media3 download framework, downloading in a foreground service
 //! and sharing the cache with playback, with playlists stripped of ads); other platforms have no downloads: `list` is empty and everything else errors.
 //! Java keeps the progress snapshot on the main thread and TSX polls it with `list`.
+//!
+//! A single file is cached by [`PlayMedia::key`] and one needing several connections or renewal goes through the concurrent range transfer; when a link expires the entry's `renew` becomes true
+//! and after TSX resolves a new URL it calls [`Downloads::renew`] so the download carries on from where it stopped.
 
 use std::collections::BTreeMap;
 
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
+
+use crate::PlayMedia;
 
 /// One episode to download.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
@@ -15,9 +20,7 @@ use serde::{Deserialize, Serialize};
 pub struct DownloadTask {
     /// The unique identity (TSX builds it from the media, the line and the episode) and the same one is never downloaded twice.
     pub id: String,
-    pub url: String,
-    #[serde(default)]
-    pub headers: BTreeMap<String, String>,
+    pub media: PlayMedia,
     /// The name shown in the notification.
     pub title: String,
     /// TSX's own metadata (JSON text: the media snapshot, the line, the episode and so on), stored and read back unchanged.
@@ -58,8 +61,9 @@ impl From<String> for DownloadState {
 #[serde(rename_all = "camelCase", default)]
 pub struct DownloadItem {
     pub id: String,
-    pub url: String,
-    pub headers: BTreeMap<String, String>,
+    pub media: PlayMedia,
+    /// The link expired and renewal is awaited: TSX resolves a new URL and calls [`Downloads::renew`].
+    pub renew: bool,
     pub meta: String,
     pub state: DownloadState,
     /// 0 to 100.
@@ -100,6 +104,28 @@ impl Downloads {
     pub fn remove(id: String) -> Result<(), String> {
         platform::remove(&id)
     }
+
+    pub fn renew(id: String, url: String, headers: BTreeMap<String, String>) -> Result<(), String> {
+        let json = serde_json::json!({ "url": url, "headers": headers }).to_string();
+        platform::renew(&id, &json)
+    }
+}
+
+/// The download list Java wrote: an unreadable entry (broken data) is skipped on its own with a log line so the whole list is not lost.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn parse_list(json: &str) -> Vec<DownloadItem> {
+    let items: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_else(|e| {
+        log::warn!("ntv.downloads: 下载列表格式不对：{e}");
+        Vec::new()
+    });
+    items
+        .into_iter()
+        .filter_map(|item| {
+            serde_json::from_value(item)
+                .map_err(|e| log::warn!("ntv.downloads: 跳过读不了的一项下载：{e}"))
+                .ok()
+        })
+        .collect()
 }
 
 #[cfg(target_os = "android")]
@@ -118,10 +144,7 @@ mod platform {
 
     pub(super) fn list() -> Vec<DownloadItem> {
         match call_static(CLASS, "list", "()Ljava/lang/String;", &[]) {
-            Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_else(|e| {
-                log::warn!("ntv.downloads: 下载列表格式不对：{e}");
-                Vec::new()
-            }),
+            Ok(Some(json)) => super::parse_list(&json),
             Ok(None) => Vec::new(),
             Err(e) => {
                 log::warn!("ntv.downloads: 读取下载列表失败：{e}");
@@ -142,6 +165,16 @@ mod platform {
 
     pub(super) fn remove(id: &str) -> Result<(), String> {
         call_static(CLASS, "remove", "(Ljava/lang/String;)V", &[Arg::Str(id)]).map(drop)
+    }
+
+    pub(super) fn renew(id: &str, json: &str) -> Result<(), String> {
+        call_static(
+            CLASS,
+            "renew",
+            "(Ljava/lang/String;Ljava/lang/String;)V",
+            &[Arg::Str(id), Arg::Str(json)],
+        )
+        .map(drop)
     }
 }
 
@@ -164,6 +197,10 @@ mod platform {
     }
 
     pub(super) fn remove(_: &str) -> Result<(), String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+
+    pub(super) fn renew(_: &str, _: &str) -> Result<(), String> {
         Err(UNSUPPORTED.to_owned())
     }
 }
@@ -190,6 +227,20 @@ mod tests {
         assert_eq!(
             serde_json::to_value(DownloadState::Removing).unwrap(),
             "removing"
+        );
+        // One entry written by Java: this episode and whether renewal is awaited
+        let item: DownloadItem = serde_json::from_str(
+            r#"{"id":"a","media":{"url":"https://a.com/x","headers":{},"key":"fid","connections":4,"renewable":true},"renew":true}"#,
+        )
+        .unwrap();
+        assert!(item.renew && item.media.transfers() && item.media.key == "fid");
+        // An unreadable entry is skipped on its own
+        let items = parse_list(
+            r#"[{"id":"old","media":{}},{"id":"b","media":{"url":"https://a.com/1.m3u8"}}]"#,
+        );
+        assert_eq!(
+            items.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(),
+            ["b"]
         );
     }
 }

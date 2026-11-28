@@ -47,7 +47,7 @@ export function DownloadDetail(props: { catalog: string; id: string; season: num
     const offline = offlineLines(key);
     const line = offline.findIndex((l) => l.name === d.meta.lineName);
     if (line < 0) return;
-    const episode = offline[line].episodes.findIndex((e) => e.url === d.url);
+    const episode = offline[line].episodes.findIndex((e) => e.url === d.media.url);
     const entry = historyOf(key);
     const start = entry && entry.lineName === d.meta.lineName && entry.episodeName === d.meta.episodeName ? entry.position : 0;
     nav.push({

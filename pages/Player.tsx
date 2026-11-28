@@ -171,7 +171,7 @@ export function Player(props: {
       const e = session.episode();
       if (!url || !l || !e) return null;
       const local = downloadOf(props.media, l.name, session.episodeIndex())?.state === "done";
-      return { url: url.url, headers: url.headers, title: `${props.media.title} ${e.name}`, local };
+      return { media: url, title: `${props.media.title} ${e.name}`, local };
     },
     time: () => session.time(),
     onProgress: session.castProgress,
@@ -288,8 +288,7 @@ export function Player(props: {
             >
               <VideoPlayer
                 ref={player}
-                src={session.src()}
-                headers={session.headers()}
+                media={session.media()}
                 paused={session.paused() || casting.castingTo() !== null}
                 rate={session.rate()}
                 resizeMode={resizeMode()}
@@ -303,6 +302,7 @@ export function Player(props: {
                 onEnd={session.onEnd}
                 onTracks={session.onTracks}
                 onCues={session.onCues}
+                onExpired={session.onExpired}
                 onLevels={(e) => levels.set(e)}
                 onMedia={(e) => applyMediaAction(e, mediaTarget())}
               />

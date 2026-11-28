@@ -15,6 +15,9 @@ pub struct Resolved {
     /// The request headers to play with (Referer, User-Agent, Cookie and so on).
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    /// How many connections to fetch ranges over at once (1 to 8, see an episode's `connections`); the episode's own when omitted.
+    #[serde(default, deserialize_with = "super::media::lenient::connections")]
+    pub connections: Option<u32>,
 }
 
 impl Resolved {
@@ -49,6 +52,13 @@ mod tests {
         .unwrap();
         assert_eq!(ok.url, "https://a.com/1.m3u8");
         assert_eq!(ok.headers["Referer"], "https://a.com/");
+        assert_eq!(ok.connections, None);
+        assert_eq!(
+            r(json!({ "url": "https://a.com/1.mkv", "connections": 4 }))
+                .unwrap()
+                .connections,
+            Some(4)
+        );
         assert!(r(json!({ "url": "javascript:alert(1)" })).is_none());
         assert!(r(json!({ "headers": {} })).is_none());
     }

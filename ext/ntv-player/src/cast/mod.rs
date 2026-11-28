@@ -4,6 +4,8 @@
 //! - **Control** ([`soap`]): set the URL (with DIDL-Lite metadata), play, pause, seek, volume and stop, polling the progress and state every second ([`session`]);
 //! - **High performance**: what HLS hands the TV is the URL of the casting proxy on the phone (Java `CastProxy`). The proxy only rewrites the playlist (stripping ads and turning URLs into absolute ones,
 //!   [`rewrite`]) and by default the TV fetches segments straight from the CDN so the phone uses almost no traffic; only when headers are needed or the episode is downloaded locally do segments go through the proxy.
+//!   A single file goes through the proxy when it needs headers, is local, or needs concurrent ranges or renewal (a cloud drive), and the proxy pulls it with the same transfer engine as local playback;
+//!   other MP4s and the like are handed to the TV by their original URL.
 //!
 //! Every network call happens on a background thread; the module functions only send commands and read snapshots while TSX polls `status` every second.
 
@@ -16,7 +18,6 @@ mod soap;
 mod ssdp;
 
 use std::{
-    collections::BTreeMap,
     net::UdpSocket,
     sync::{
         Arc, Mutex,
@@ -31,6 +32,8 @@ use serde::{Deserialize, Serialize};
 
 use device::Renderer;
 use session::{Command, Media, Status};
+
+use crate::PlayMedia;
 
 /// How long one search lasts.
 const SEARCH_TIME: Duration = Duration::from_secs(4);
@@ -59,9 +62,7 @@ pub struct CastDevices {
 pub struct CastRequest {
     /// The device id (one from `devices`).
     pub device: String,
-    pub url: String,
-    #[serde(default)]
-    pub headers: BTreeMap<String, String>,
+    pub media: PlayMedia,
     pub title: String,
     /// Where playback starts (seconds).
     pub start: f64,
@@ -303,10 +304,12 @@ fn discover() {
     }
 }
 
+/// ([`PlayMedia::transfers`]: the TV pulls with a single connection and cannot renew an expired signed direct link), otherwise the original URL is used.
 /// Through the proxy this episode's URL is the first one the session allows and the rest are added as the proxy rewrites playlists ([`rewrite::Rewritten::targets`]).
 fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> {
-    let hls = request.url.to_ascii_lowercase().contains(".m3u8");
-    let relay = !request.headers.is_empty() || request.local;
+    let media = &request.media;
+    let hls = media.is_hls();
+    let relay = !media.headers.is_empty() || request.local || media.transfers();
     let url = if hls || relay {
         let ip = local_ip_towards(&renderer.av_transport).ok_or("找不到手机在局域网里的地址")?;
         let route = if hls {
@@ -314,10 +317,10 @@ fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> 
         } else {
             rewrite::Route::Relay
         };
-        let base = platform::open_proxy(&ip, &request.headers, relay, route, &request.url)?;
-        rewrite::proxied(&base, route, &request.url)
+        let base = platform::open_proxy(&ip, media, relay, route)?;
+        rewrite::proxied(&base, route, &media.url)
     } else {
-        request.url.clone()
+        media.url.clone()
     };
     Ok(Media {
         url,
@@ -341,10 +344,11 @@ fn local_ip_towards(control_url: &str) -> Option<String> {
 
 #[cfg(target_os = "android")]
 mod platform {
-    use std::collections::BTreeMap;
-
     use super::rewrite::Route;
-    use crate::jvm::{Arg, call_static};
+    use crate::{
+        PlayMedia,
+        jvm::{Arg, call_static},
+    };
 
     const PROXY: &str = "com.ntv.player.CastProxy";
 
@@ -355,15 +359,16 @@ mod platform {
         }
     }
 
+    /// Opens (or reuses) the proxy and registers this episode (its URL being the first handed to the TV, which the session's allow list starts from, plus the headers and transfer settings)
+    /// and whether segments are relayed; it returns the session prefix `http://ip:port/session`.
     pub(super) fn open_proxy(
         ip: &str,
-        headers: &BTreeMap<String, String>,
+        media: &PlayMedia,
         relay: bool,
         route: Route,
-        url: &str,
     ) -> Result<String, String> {
         let json = serde_json::json!({
-            "ip": ip, "headers": headers, "relay": relay, "route": route.path(), "url": url,
+            "ip": ip, "media": media, "relay": relay, "route": route.path(),
         })
         .to_string();
         call_static(
@@ -382,19 +387,12 @@ mod platform {
 
 #[cfg(not(target_os = "android"))]
 mod platform {
-    use std::collections::BTreeMap;
-
     use super::rewrite::Route;
+    use crate::PlayMedia;
 
     pub(super) fn multicast(_: bool) {}
 
-    pub(super) fn open_proxy(
-        _: &str,
-        _: &BTreeMap<String, String>,
-        _: bool,
-        _: Route,
-        _: &str,
-    ) -> Result<String, String> {
+    pub(super) fn open_proxy(_: &str, _: &PlayMedia, _: bool, _: Route) -> Result<String, String> {
         Err("投屏只在 Android 上可用".to_owned())
     }
 

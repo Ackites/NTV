@@ -130,7 +130,7 @@ test("下载：播放页加入下载，下载页按影视分组，下载完离�
   await app.waitFor("label:下载第02集");
   await app.press("label:下载第02集");
   await app.waitFor("label:第02集，45%");
-  expect(fake.tasks[0].url).toBe("https://a.example/2.m3u8");
+  expect(fake.tasks[0].media.url).toBe("https://a.example/2.m3u8");
   expect(JSON.parse(fake.tasks[0].meta)).toMatchObject({ lineName: "线路A", episodeIndex: 1, episodeName: "第02集", instance: "a" });
   // Back to "我的" → downloads
   await app.back();
@@ -161,19 +161,19 @@ test("下载：详情页点下载先查找播放源，找到后弹出下载面�
   await app.waitFor("label:下载第01集");
   await app.press("role:button[全部下载]");
   await app.waitUntil(() => fake.tasks.length === 2);
-  expect(fake.tasks.map((t) => t.url)).toEqual(["https://a.example/1.m3u8", "https://a.example/2.m3u8"]);
+  expect(fake.tasks.map((t) => t.media.url)).toEqual(["https://a.example/1.m3u8", "https://a.example/2.m3u8"]);
   // The source found is remembered
   await app.back();
   await app.waitFor("label:更换播放源，当前：甲站 · 线路A");
 });
 
 test("投屏：搜到电视后投放当前这一集，电视的进度记进历史，结束后回到手机", async () => {
-  const started: { device: string; url: string; start: number; local: boolean }[] = [];
+  const started: { device: string; media: { url: string; key: string }; start: number; local: boolean }[] = [];
   let stopped = 0;
   const cast = {
     "Cast.discover": () => {},
     "Cast.devices": () => ({ searching: false, devices: [{ id: "uuid:tv", name: "客厅的电视" }], error: null }),
-    "Cast.start": (r: { device: string; url: string; start: number; local: boolean }) => {
+    "Cast.start": (r: (typeof started)[number]) => {
       started.push(r);
     },
     "Cast.status": () =>
@@ -196,13 +196,13 @@ test("投屏：搜到电视后投放当前这一集，电视的进度记进历�
   await app.press("role:button[投屏]");
   await app.press("客厅的电视");
   await app.waitFor("客厅的电视 · 播放中");
-  expect(started[0]).toMatchObject({ device: "uuid:tv", url: "https://a.example/1.m3u8", local: false });
+  expect(started[0]).toMatchObject({ device: "uuid:tv", media: { url: "https://a.example/1.m3u8", key: "https://a.example/1.m3u8" }, local: false });
   // The TV's progress goes into the history
   await app.waitUntil(() => JSON.parse(app.storage()["ntv.history.v3"] ?? "[]")[0]?.position === 600);
   // A new episode is cast when the episode changes
   await app.press("第02集");
   await app.waitUntil(() => started.length === 2);
-  expect(started[1]).toMatchObject({ url: "https://a.example/2.m3u8", start: 0 });
+  expect(started[1]).toMatchObject({ media: { url: "https://a.example/2.m3u8" }, start: 0 });
   await app.press("role:button[结束投屏]");
   await app.waitUntil(() => app.count("role:button[结束投屏]") === 0);
   expect(stopped).toBe(1);

@@ -3,7 +3,11 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use url::Url;
 
-use super::{catalog, resolver, runtime::PluginRef, source, theme};
+use super::{
+    catalog, resolver,
+    runtime::{self, PluginRef},
+    source, theme,
+};
 use crate::{
     domain::{Appearance, Capability, MediaKind, PluginManifest, SectionLayout},
     infrastructure::{
@@ -18,6 +22,7 @@ const RESOLVER: &str = include_str!("../../../../docs/plugins/examples/page-reso
 const THEME: &str = include_str!("../../../../docs/plugins/examples/orange-theme.js");
 const LIGHT: &str = include_str!("../../../../docs/plugins/examples/light-theme.js");
 const ALL_IN_ONE: &str = include_str!("../../../../docs/plugins/examples/all-in-one.js");
+const QUARK: &str = include_str!("../../../../docs/plugins/examples/quark.js");
 
 fn plugin(source: &str, config: &[(&str, &str)]) -> PluginRef {
     PluginRef {
@@ -39,6 +44,8 @@ fn 示例清单都有效() {
         (THEME, Capability::Theme),
         (LIGHT, Capability::Theme),
         (ALL_IN_ONE, Capability::Catalog),
+        (QUARK, Capability::Source),
+        (QUARK, Capability::Resolver),
     ];
     for (source, capability) in cases {
         let m = PluginManifest::parse(source).unwrap_or_else(|e| panic!("{e}"));
@@ -298,4 +305,185 @@ fn 一体插件_同名函数各归各的扩展点() {
     assert_eq!(detail.sections[1].facts[0].value, "2024");
     let t = block_on(theme::theme(&p, services())).unwrap();
     assert_eq!(t.colors["highlight"], "#ff375f");
+}
+
+#[derive(Default)]
+struct Quark {
+    /// The requests received: method and URL.
+    calls: RefCell<Vec<(String, String)>>,
+}
+
+impl Quark {
+    fn sort(files: serde_json::Value) -> String {
+        let total = files.as_array().map_or(0, Vec::len);
+        serde_json::json!({ "status": 200, "code": 0, "message": "ok", "data": { "list": files }, "metadata": { "_total": total } })
+            .to_string()
+    }
+}
+
+impl Fetcher for Quark {
+    fn send(&self, request: Request) -> FetchFuture {
+        use serde_json::json;
+        self.calls
+            .borrow_mut()
+            .push((request.method.clone(), request.url.clone()));
+        let header = |name: &str| {
+            request
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default()
+        };
+        let cookie = header("Cookie");
+        assert!(
+            header("User-Agent").contains("quark-cloud-drive"),
+            "要用夸克 PC 客户端的 UA"
+        );
+        let url = Url::parse(&request.url).unwrap();
+        let query: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            (query["pr"].as_str(), query["fr"].as_str()),
+            ("ucpro", "pc")
+        );
+        let (status, headers, body) = if !cookie.contains("__pus=ok") {
+            (
+                401,
+                vec![],
+                json!({ "status": 401, "code": 31001, "message": "require login" }).to_string(),
+            )
+        } else if url.path() == "/1/clouddrive/file/sort" {
+            let files = match query["pdir_fid"].as_str() {
+                "0" => {
+                    json!([{ "fid": "d1", "file_name": "影视", "file": false, "dir": true, "category": 0 }])
+                }
+                "d1" => json!([
+                    { "fid": "d2", "file_name": "请回答1988 (2015)", "file": false, "dir": true, "category": 0 },
+                    { "fid": "f1", "file_name": "肖申克的救赎.1994.2160p.REMUX.mkv", "file": true, "dir": false, "category": 1 },
+                    { "fid": "t1", "file_name": "说明 &amp; 目录.txt", "file": true, "dir": false, "category": 4 },
+                ]),
+                "d2" => json!([
+                    { "fid": "e2", "file_name": "第02集.mkv", "file": true, "dir": false, "category": 1 },
+                    { "fid": "e1", "file_name": "第01集.mkv", "file": true, "dir": false, "category": 1 },
+                ]),
+                _ => json!([]),
+            };
+            (200, vec![], Self::sort(files))
+        } else if url.path() == "/1/clouddrive/file/download" && request.method == "POST" {
+            let body: serde_json::Value =
+                serde_json::from_slice(request.body.as_deref().unwrap_or_default()).unwrap();
+            let fid = body["fids"][0].as_str().unwrap().to_owned();
+            (
+                200,
+                vec![("set-cookie".to_owned(), "__puus=renewed; Path=/; HttpOnly".to_owned())],
+                json!({ "status": 200, "code": 0, "data": [{ "fid": fid, "download_url": format!("https://dl.pds.quark.cn/{fid}?sign=1") }] })
+                    .to_string(),
+            )
+        } else {
+            (
+                404,
+                vec![],
+                json!({ "status": 404, "code": 1, "message": "not found" }).to_string(),
+            )
+        };
+        Box::pin(async move {
+            Ok(Reply {
+                status,
+                headers,
+                body: body.into_bytes(),
+            })
+        })
+    }
+}
+
+#[test]
+fn 夸克网盘_播放源与地址解析() {
+    let quark = Rc::new(Quark::default());
+    let services = Services::with_fetcher(quark.clone());
+    let cookie = "__pus=ok; __puus=old";
+    let p = plugin(QUARK, &[("COOKIE", cookie), ("folder", " 影视/ ")]);
+
+    block_on(runtime::validate(
+        &p,
+        runtime::Scope::Plugin,
+        services.clone(),
+    ))
+    .unwrap();
+    let config = block_on(source::validate(&p, services.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(config["folder"], "/影视");
+    let missing = plugin(QUARK, &[("COOKIE", cookie), ("folder", "/没有")]);
+    let e = block_on(source::validate(&missing, services.clone())).unwrap_err();
+    assert!(e.to_string().contains("没有目录"), "{e}");
+    let bad = plugin(QUARK, &[("COOKIE", "__pus=expired")]);
+    let e = block_on(runtime::validate(
+        &bad,
+        runtime::Scope::Plugin,
+        Services::with_fetcher(quark.clone()),
+    ))
+    .unwrap_err();
+    assert!(e.to_string().contains("Cookie 已失效"), "{e}");
+
+    let movie = block_on(source::search(&p, services.clone(), "肖申克的救赎", 1)).unwrap();
+    assert_eq!(movie.items.len(), 1);
+    assert_eq!(
+        (
+            movie.items[0].title.as_str(),
+            movie.items[0].year.as_deref()
+        ),
+        ("肖申克的救赎", Some("1994"))
+    );
+    assert!(
+        block_on(source::search(&p, services.clone(), "说明", 1))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    let before = quark.calls.borrow().len();
+    let show = block_on(source::search(&p, services.clone(), "请回答", 1)).unwrap();
+    assert_eq!(quark.calls.borrow().len(), before, "目录列表应来自缓存");
+    assert_eq!(show.items[0].title, "请回答1988");
+
+    let detail = block_on(source::detail(&p, services.clone(), &show.items[0].id))
+        .unwrap()
+        .unwrap();
+    let episodes: Vec<_> = detail.lines[0]
+        .episodes
+        .iter()
+        .map(|e| (e.name.as_str(), e.url.as_str()))
+        .collect();
+    assert_eq!(
+        episodes,
+        [
+            ("第01集", "https://drive.quark.cn/ntv/play?fid=e1"),
+            ("第02集", "https://drive.quark.cn/ntv/play?fid=e2")
+        ]
+    );
+    let first = &detail.lines[0].episodes[0];
+    assert_eq!(
+        (first.playable, first.connections, first.key.as_deref()),
+        (false, 4, None)
+    );
+    let m = PluginManifest::parse(QUARK).unwrap();
+    assert!(crate::infrastructure::script::allowed_url(&first.url, &m.matches).is_some());
+
+    let r = block_on(resolver::resolve(&p, services.clone(), &first.url))
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.url, "https://dl.pds.quark.cn/e1?sign=1");
+    assert_eq!(r.connections, Some(4));
+    assert_eq!(r.headers["Referer"], "https://pan.quark.cn/");
+    assert!(r.headers["User-Agent"].contains("quark-cloud-drive"));
+    assert_eq!(r.headers["Cookie"], "__pus=ok; __puus=renewed");
+    block_on(resolver::resolve(&p, services.clone(), &first.url)).unwrap();
+    assert!(
+        block_on(resolver::resolve(
+            &p,
+            services.clone(),
+            "https://drive.quark.cn/other"
+        ))
+        .unwrap()
+        .is_none()
+    );
 }

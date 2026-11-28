@@ -1,16 +1,18 @@
 // The TSX declaration of the `ntv.player` native player component (ext/ntv-player, Media3 ExoPlayer on Android).
 // The props match set_prop in ext/ntv-player/src/android.rs and the events match emit in NtvPlayerView.java.
+// media is this episode (URL, headers, transfer settings): the same key with only a new URL or headers is a renewal, where the player does not reload but carries on;
+// an expired range transfer link sends expired and the playback page resolves a new URL and hands back media with the same key.
 // Commands: ref.command("seek", seconds), ref.command("selectTrack", { type, id }) (an empty subtitle id turns them off)
 // and ref.command("brightness", 0 to 1, a negative value following the system again) plus ref.command("volume", 0 to 1).
 // Background playback: a session hooks up the system media session and foreground service (the media notification, lock screen control and playback in the background with the screen off);
 // actions on the notification and the headphone buttons, and the system stopping it (another app making a sound, headphones unplugged) all come back as media events for the playback page to carry out.
 import { nativeComponent } from "nsh";
-import type { CastState } from "ntv-player";
+import type { CastState, PlayMedia } from "ntv-player";
 import type { ResizeMode } from "../store/player-prefs";
 
 export interface VideoPlayerProps {
-  src: string;
-  headers?: Record<string, string>;
+  /** This episode; null stops it. */
+  media: PlayMedia | null;
   /** false by default: autoplay once loaded. */
   paused?: boolean;
   /** The playback speed, 1 by default, kept across episodes. */
@@ -64,9 +66,11 @@ export interface VideoPlayerEvents {
   /** The current brightness and volume (0 to 1), reported on creation and after every adjustment. */
   levels: { brightness: number; volume: number };
   media: MediaAction;
+  /** An expired link (of a renewable range transfer): resolve a new URL and hand back media with the same key. */
+  expired: Record<string, never>;
 }
 
 export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>("ntv.player", {
-  props: ["src", "headers", "paused", "rate", "resizeMode", "session", "cast"],
-  events: ["loadStart", "load", "progress", "buffer", "error", "end", "tracks", "cues", "levels", "media"],
+  props: ["media", "paused", "rate", "resizeMode", "session", "cast"],
+  events: ["loadStart", "load", "progress", "buffer", "error", "end", "tracks", "cues", "levels", "media", "expired"],
 });

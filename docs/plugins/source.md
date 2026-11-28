@@ -93,6 +93,8 @@ async function validate() {
 | `url` | 播放地址：媒体地址，或要经[地址解析](resolver.md)的网页播放页等 |
 | `playable` | 能不能直接交给播放器。**不写时按地址判断**：http(s) 且路径以 `.m3u8`、`.mp4`、`.flv`、`.mkv`、`.webm`、`.mov`、`.m4v` 结尾。地址没有扩展名但确实是视频（网盘直链常这样）时写 `true` |
 | `headers` | 播放时带的请求头（`Referer`、`User-Agent`、`Authorization`、`Cookie`），作用于播放列表与全部分片。名称含空白或冒号、值含换行的会被丢掉。重定向跳到别的站（协议、主机或端口不同）时不再带 `Authorization`、`Cookie`、`Proxy-Authorization` |
+| `connections` | 同时用几条连接分段拉取（1～8，不写为 1）。只对单个文件（mp4、mkv 等）有效。网盘按单条连接限速时写 4（夸克实测：单连接约 10 Mbps，4 条约 300 Mbps，8 条反而被限流）。见 [分段并发传输](../transfer.md) |
+| `key` | 文件的稳定标识（如网盘文件 id）。选集直接给每次不同的签名直链时写上：下载缓存、断点续传与续期按它认同一个文件。不写为选集地址，经 `resolver` 解析的选集地址本身就是稳定的，一般不用写 |
 
 宿主整理：
 
@@ -126,7 +128,11 @@ async function validate() {
 - 列目录：`http.request({ method: "PROPFIND", headers: { Depth: "1" } })`，状态 207，用 `util.parseXml` 读 `response` / `href` / `collection`。
 - 选集要带同样的 `headers`：播放器取视频时也要认证。
 - 目录列表放 `storage` 缓存几分钟：匹配时会并发查很多部片。
-- 夸克、阿里等网盘本身不提供 WebDAV，可以用 AList / OpenList 挂载后得到 WebDAV 地址；也可以直接对接网盘自己的接口（`http.request` 发 POST、读 `setCookie`、`util.hmac` 签名），登录状态放 `storage`。
+- 夸克、阿里等网盘本身不提供 WebDAV，可以用 AList / OpenList 挂载后得到 WebDAV 地址；更好的是直接对接网盘自己的接口（`http.request` 发 POST、读 `setCookie`、`util.hmac` 签名），登录状态放 `storage`。完整的例子是 [examples/quark.js](examples/quark.js)（夸克网盘）：
+  - 一个插件同时 `@provides source resolver`。选集地址是插件自己的稳定地址（`https://drive.quark.cn/ntv/play?fid=…`，`playable: false`），`@match drive.quark.cn` 让它交给同一个插件的 `resolver`，播放前才换签名直链；
+  - 直链会过期：经 `resolver` 解析的地址在播放、下载、投屏中过期（401 / 403 / 410）时，宿主再调一次 `resolve`，从断开处接着拉，播放不中断；
+  - `connections: 4`：按单条连接限速的网盘必写，4K 原盘才流畅；
+  - 用户填的 Cookie 在 `@setting`，接口换发 `__puus` 时更新进 `storage`（用户改了 Cookie 就从新的开始）。
 
 ## 建议
 

@@ -229,17 +229,37 @@ export function sharedOnly(episodes = "第01集$https://v.share.example/share/1#
 
 /** The stand-in for the native downloads module: an added download starts downloading at 45% and becomes downloaded after `finish()`. */
 export function fakeDownloads() {
-  const tasks: { id: string; url: string; headers: Record<string, string>; meta: string }[] = [];
+  type Task = { id: string; media: { url: string; headers: Record<string, string>; key: string; connections: number; renewable: boolean }; meta: string };
+  const tasks: Task[] = [];
+  const renewed: { id: string; url: string; headers: Record<string, string> }[] = [];
+  /** The ids of the downloads marked for renewal. */
+  const expired = new Set<string>();
   let done = false;
   return {
     tasks,
+    renewed,
     finish: () => (done = true),
+    /** Expires this download's link (renew true in list) until it is renewed. */
+    expire: (id: string) => expired.add(id),
     module: {
-      "Downloads.add": (task: { id: string; url: string; headers: Record<string, string>; meta: string }) => {
+      "Downloads.add": (task: Task) => {
         tasks.push(task);
       },
       "Downloads.list": () =>
-        tasks.map((t, i) => ({ ...t, state: done ? "done" : "downloading", percent: done ? 100 : 45, bytes: 300 * 1024 * 1024, addedAt: i })),
+        tasks.map((t, i) => ({
+          ...t,
+          renew: expired.has(t.id),
+          state: done ? "done" : "downloading",
+          percent: done ? 100 : 45,
+          bytes: 300 * 1024 * 1024,
+          addedAt: i,
+        })),
+      "Downloads.renew": (id: string, url: string, headers: Record<string, string>) => {
+        expired.delete(id);
+        renewed.push({ id, url, headers });
+        const task = tasks.find((t) => t.id === id);
+        if (task) task.media = { ...task.media, url, headers };
+      },
       "Downloads.pause": () => {},
       "Downloads.resume": () => {},
       "Downloads.remove": (id: string) => {

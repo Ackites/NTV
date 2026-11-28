@@ -1,19 +1,26 @@
 package com.ntv.player;
 
+import android.app.ActivityManager;
 import android.content.Context;
+import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import com.ntv.player.transfer.TransferConfig;
+import com.ntv.player.transfer.TransferHub;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import okhttp3.ConnectionPool;
 import okhttp3.ConnectionSpec;
 import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
 import org.json.JSONObject;
@@ -24,6 +31,8 @@ import org.json.JSONObject;
  * <p>When a redirect hops to another origin (a different scheme, host or port than the URL this request started from) the credential headers ({@link #CREDENTIALS}) are dropped:
  * a cloud drive's token never follows a redirect to a CDN or another site (Media3's own DefaultHttpDataSource carries every header on every hop,
  * hence OkHttp with a network interceptor handling it per hop). Same-origin redirects keep them and redirects between http and https are followed as usual.
+ *
+ * <p>When a single file needs several connections or renewal ({@link Media#transfers}) the network layer becomes the concurrent range transfer ({@link TransferDataSource}).
  */
 final class Http {
     /** The connection and read timeouts (ms). */
@@ -46,7 +55,47 @@ final class Http {
             .addNetworkInterceptor(Http::dropCredentialsAcrossOrigins)
             .build();
 
+    private static final long MIN_BUDGET = 32L << 20;
+    private static final long MAX_BUDGET = 128L << 20;
+
+    /** The connection limit per site for range transfers and reconnects: each of the concurrent connections has to be kept. */
+    private static final int TRANSFER_IDLE_CONNECTIONS = 16;
+
+    private static TransferHub hub;
+
     private Http() {}
+
+    /**
+     * The concurrent range transfer (one per process). Its client uses HTTP/1.1 only: HTTP/2 would merge several requests into one TCP connection,
+     * which would waste the concurrency when a cloud drive throttles per connection; the rest (timeouts, TLS fallback, dropping credentials across origins) is the same as {@link #CLIENT}.
+     */
+    static synchronized TransferHub hub() {
+        if (hub == null) {
+            OkHttpClient client = CLIENT.newBuilder()
+                    .protocols(Collections.singletonList(Protocol.HTTP_1_1))
+                    .connectionPool(new ConnectionPool(TRANSFER_IDLE_CONNECTIONS, 1, TimeUnit.MINUTES))
+                    .build();
+            hub = new TransferHub(client, TransferConfig.forBudget(budget(NtvInit.context())));
+        }
+        return hub;
+    }
+
+    private static long budget(Context context) {
+        ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null) return MIN_BUDGET;
+        ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+        am.getMemoryInfo(info);
+        return Math.max(MIN_BUDGET, Math.min(MAX_BUDGET, info.totalMem / 64));
+    }
+
+    static DataSource.Factory network(Media media) {
+        HttpDataSource.Factory plain = http(media.headers);
+        if (!media.transfers()) return plain;
+        // As with plain HTTP: the system User-Agent when none is given
+        Map<String, String> headers = new HashMap<>(media.headers);
+        if (!containsIgnoreCase(headers, "User-Agent") && SYSTEM_AGENT != null) headers.put("User-Agent", SYSTEM_AGENT);
+        return () -> new TransferDataSource(hub(), headers, media.connections, media.renewable, plain);
+    }
 
     /** An HTTP data source with headers (the User-Agent set separately and the rest as defaults for every request). */
     static HttpDataSource.Factory http(Map<String, String> headers) {
@@ -58,10 +107,10 @@ final class Http {
     }
 
     /** Checks the download cache first (a downloaded one is read locally) and goes online only otherwise; it only reads and never writes, so online playback takes no space. */
-    static CacheDataSource.Factory cachedReadOnly(Context context, Map<String, String> headers) {
+    static CacheDataSource.Factory cachedReadOnly(Context context, Media media) {
         return new CacheDataSource.Factory()
                 .setCache(Downloads.cache(context))
-                .setUpstreamDataSourceFactory(http(headers))
+                .setUpstreamDataSourceFactory(network(media))
                 .setCacheWriteDataSinkFactory(null);
     }
 
@@ -92,6 +141,11 @@ final class Http {
             if (!key.isEmpty() && !value.isEmpty()) result.put(key, value);
         }
         return result;
+    }
+
+    private static boolean containsIgnoreCase(Map<String, String> map, String key) {
+        for (String k : map.keySet()) if (k.equalsIgnoreCase(key)) return true;
+        return false;
     }
 
     static String removeIgnoreCase(Map<String, String> map, String key) {

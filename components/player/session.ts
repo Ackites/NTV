@@ -2,6 +2,7 @@
 // It only holds the state and the rules without drawing any UI (the same split as components/playback/controller on the detail page):
 // and drives the player with the URL, headers, paused flag and speed it gives while drawing the controls from its progress and state; the TV's progress comes back here too while casting (castProgress).
 //
+//   failing to resolve a URL enters the error state like a playback error and can be retried. When a resolved signed direct link expires (the player's expired) it is resolved once more
 // - Resuming, retrying and skipping the intro all use "seek once after this episode loads" (pendingSeek), and no history is recorded before that (which would overwrite the resume position with 0).
 // - With an intro set playback starts after it (resuming as usual when the resume position is past it), and reaching "remaining ≤ the end credits" moves straight to the next episode (once only, and not on the last one).
 // - The history is recorded on starting, pausing, seeking, changing episodes, finishing and leaving, at most every 5 seconds during playback, and an episode is marked watched before moving on (so resuming starts at the next one).
@@ -293,8 +294,7 @@ export function playerSession(deps: {
     hasNext,
     /** This episode's resolved URL and headers (casting uses them too); undefined while resolving. */
     playUrl: () => playUrl(),
-    src: () => (reloading() ? "" : (playUrl()?.url ?? "")),
-    headers: () => playUrl()?.headers ?? {},
+    media: () => (reloading() ? null : (playUrl() ?? null)),
     paused: () => paused(),
     /** The speed handed to the player, raised temporarily by a long press speed up. */
     rate: () => (boosting() ? boostOf(playbackRate()) : playbackRate()),
@@ -330,6 +330,10 @@ export function playerSession(deps: {
     onEnd,
     onTracks: (e: Tracks) => tracks.set(e),
     onCues: (e: { text: string }) => cue.set(e.text),
+    /** An expired link: a renewable one is resolved again (and until the new URL arrives the player carries on with the data already fetched). */
+    onExpired: () => {
+      if (untracked(playUrl)?.renewable && !untracked(playUrl.loading)) playUrl.refetch();
+    },
 
     castProgress,
     resumeAt,

@@ -110,7 +110,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `bindings.ts` | `ntv.bindings.v2` | 影视（媒体库插件 + 条目 id，多季的剧加季号）→ 播放源影片（实例 + 影片 id） |
 | `history.ts`、`favorites.ts` | `ntv.history.v3`、`ntv.favorites.v3` | 按影视记录（条目是 `snapshot.ts` 的影视快照，`catalog` + `id`）；多季的剧整部一条：历史的快照带最后看的季号，收藏不带 |
 | `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例（全局）；跳过片头片尾（按影视，多季的剧各季共用，最多 300 部） |
-| `downloads.ts` | —（下载列表在原生的下载数据库里） | 离线下载：一集一个，id 为“影视 + 线路名 + 选集下标”，元数据（影视快照、播放源实例与影片、线路、选集）存在下载里；按影视分组、离线播放的线路 |
+| `downloads.ts` | —（下载列表在原生的下载数据库里） | 离线下载：一集一个，id 为“影视 + 线路名 + 选集下标”，下载的这一集（`PlayMedia`）与元数据（影视快照、播放源实例与影片、线路、选集、原选集）存在下载里；按影视分组、离线播放的线路（按文件标识读本地缓存）；链接过期的（`renew`）用原选集再解析、`Downloads.renew` 交回新地址。有进行中的下载时，没有页面在看也每 5 秒轮询一次（续期要用） |
 
 存储键带版本号；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
 
@@ -179,7 +179,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 ### 播放页要点（`pages/Player.tsx`）
 
-- 选集交给播放器前经 `playUrlOf`：可直接播放的原样用（带选集的 `headers`）；否则交给第一个匹配的 `resolver`，请求头合并（解析结果优先）；解析失败与播放出错一样显示在错误层，可重试（重新解析）。
+- 选集交给播放器前经 `playUrlOf`，得到这一集的 `PlayMedia`（地址、请求头、文件标识 `key`、连接数、能否续期）：可直接播放的原样用（带选集的 `headers`）；否则交给第一个匹配的 `resolver`，请求头合并（解析结果优先），解析出的能续期；解析失败与播放出错一样显示在错误层，可重试（重新解析）。播放器报 `expired`（分段传输的直链过期）时再解析一次（`resource.refetch`），新地址交回同一个 `key`，播放器原处接着拉、不重新加载（见 [transfer.md](transfer.md)）。
 - 播放页的组件在 `components/player/`：
   - `session.ts` “正在播放”的状态与规则（不画界面，与详情页的 `components/playback/controller.ts` 同一种分工）：当前线路与选集、解析出的地址与请求头、进度与时长、缓冲与加载圈、错误与重试、续播与跳过片头片尾、记历史、播完换下一集、换线路停在同一集；原生播放器的事件（`onLoad`、`onProgress`、`onBuffer`、`onError`、`onEnd`、`onTracks`、`onCues`）与投屏时电视的进度（`castProgress`、结束投屏后的 `resumeAt`）都交给它。`Player.tsx` 只管版式、控制层的显示与各部分的接线。
   - `PlayerControls.tsx` 控制层：上下渐变遮罩；返回、片名与“播放源名 · 集名”（资源站的线路名多是 lzm3u8 这类代号，只在几条能播的线路时才加上）、下一集、选集（全屏时）、播放设置；左侧居中锁屏（全屏时）；后退 10 秒、播放/暂停（缓冲时为加载圈）、前进 10 秒；进度条与剩余时间，最右是全屏 / 退出全屏。3 秒无操作自动隐藏；拖动、暂停、出错、面板打开时保持显示。锁屏后只剩解锁钮。
@@ -205,19 +205,20 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 | 属性 | 类型 | 说明 |
 |---|---|---|
-| `src` | string | 播放地址（m3u8 / mp4 等），空串停止 |
-| `headers` | object | 请求头（Referer、User-Agent、Authorization、Cookie），作用于播放列表与全部分片；来自选集或解析结果 |
+| `media` | object \| null | 这一集（`PlayMedia`，`src/media.rs`）：`{ url, headers, key, connections, renewable }`，null 停止。请求头作用于播放列表与全部分片；单个文件按 `key` 缓存（`customCacheKey`），要多条连接或能续期的走分段并发传输。同一个 `key` 只换了地址或请求头时是续期：交给传输引擎，不重新加载 |
 | `paused` | boolean | 默认 `false` |
 | `rate` | number | 播放速度，默认 1；换集后保持 |
 | `resizeMode` | string | `fit`（完整显示）、`fill`（铺满裁切）、`16:9`、`4:3`（按该比例完整显示） |
 | `session` | object \| null | 正在播放的信息 `{ title, subtitle, hasNext }`：给了就接系统的媒体会话与后台播放服务（见下面“后台播放”），null 收起 |
 | `cast` | object \| null | 投屏中电视的状态 `{ state, position, duration, deviceName }`：媒体会话改为显示、控制电视；null 为本地播放 |
 
-命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效）、`cues`（`{ text }`）、`levels`（`{ brightness, volume }`，创建时与每次调节后）、`media`（通知栏、锁屏、耳机按键上的操作与系统让播放器停下：`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）。播放中保持亮屏。
+命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效）、`cues`（`{ text }`）、`levels`（`{ brightness, volume }`，创建时与每次调节后）、`media`（通知栏、锁屏、耳机按键上的操作与系统让播放器停下：`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）、`expired`（这一集分段传输的链接过期，等 TSX 交回新地址）。播放中保持亮屏。
 
 Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
 
 HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代理共用一个客户端和连接池）：重定向跳到别的源（协议、主机或端口与最初的地址不同）时，网络拦截器去掉 `Authorization`、`Cookie`、`Proxy-Authorization`，网盘的凭据不会随重定向带到 CDN 或别的站；同源的照常带，http 与 https 之间的重定向照常跟随。不用 Media3 自带的 `DefaultHttpDataSource`：它每一跳都原样带上全部请求头，又没有按跳改请求头的地方。没给 User-Agent 时用系统的（`http.agent`，与原来的 HttpURLConnection 一样）；TLS 先用现代套件，握不上时退到兼容套件（老资源站）。
+
+**分段并发传输**（[transfer.md](transfer.md)，`com.ntv.player.transfer`）：网盘按单条连接限速，单个文件要多条连接（`connections > 1`）或能续期时，`Http.network` 把网络这一层换成 `TransferDataSource` → `TransferHub`：文件切成 2 MiB 的块，几条连接（只用 HTTP/1.1）同时拉相邻区间、按顺序交出，慢启动、跳转后让出连接、读者走开后暂留 10 秒、断线续传、限流时少用一条连接，内存按设备内存定预算（32～128 MiB，堆外）；同一个文件的播放、下载与投屏中转共用拉回的块。不支持分段的站退回普通读取。直链过期时停下等续期（最多 30 秒）。不依赖 Android，桌面 JVM 上有测试（`android/test-transfer.ps1`）。
 
 ### Android 库清单（`ext/ntv-player/android/AndroidManifest.xml`）
 
@@ -245,7 +246,8 @@ nsh.json 只能配权限，声明不了服务；但 nsh 打包时会把 AAR 里�
 - **重启后接着下**：`NtvInit` 在应用每次回到可见时建好管理器（读出上次的下载，没下完的接着下）并保活。
 - **缓存**：`getExternalFilesDir()/downloads` 的 `SimpleCache`（不需要存储权限，卸载随应用删除），`NoOpCacheEvictor` 不自动清理；下载与播放共用这一个实例。
 - **去广告**：Media3 下载器只认它自己那个 final 的列表解析器，所以在数据源这一层做：`AdFreeDataSource` 识别播放列表（Content-Type 含 mpegurl、`.m3u8`、或开头是 `#EXTM3U`），整份读出经 `ads::strip` 过滤再交出。缓存里存的是去过广告的列表，下载器不取广告分片，离线播放也干净（实测量子一集 706 片 → 692 片）。
-- **请求头**：TSX 先经 `playUrlOf` 解析出地址与请求头（网页播放页线路也能下），连同元数据（JSON）存在 `DownloadRequest.data`；下载器按它建 HTTP 数据源。
+- **这一集**：TSX 先经 `playUrlOf` 解析出 `PlayMedia`（网页播放页线路也能下），连同元数据（JSON）存在 `DownloadRequest.data`；下载器按它建数据源（要多条连接或能续期的经分段并发传输）。单个文件的 `customCacheKey` 是 `key`：直链换了，下了一半的接着下、在线播放也读本地。
+- **续期**：链接过期时传输引擎通知 `Downloads`，快照里这一项 `renew` 为真；TSX 用原选集再解析，`Downloads.renew` 交回新地址：正在下的从断开处接着下，没在下的换上新地址重新排队。
 - **TSX ↔ Java**：Rust 模块经 `src/jvm.rs` 调 Java 静态方法（引擎线程上 `FindClass` 找不到应用的类，用主线程的上下文 ClassLoader 加载并缓存）。`add` 先请求通知权限（拒绝也照常下载）。进度由 Java 在主线程维护快照，有下载进行时每秒刷新；TSX 轮询 `list`（`store/downloads.ts`：有页面在看时，进行中每秒、否则每 5 秒）。
 - 其他平台没有下载：`list` 为空，其余报错。
 
@@ -256,7 +258,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 - **发现**（`ssdp.rs`、`device.rs`）：向 `239.255.255.250:1900` 发 M-SEARCH（媒体渲染器与 AVTransport 各两次），4 秒内收应答，并发取描述文档，留下有 AVTransport 的设备（内嵌设备里的服务也找）；搜索期间持有 Wi-Fi 组播锁（`CHANGE_WIFI_MULTICAST_STATE`）。
 - **控制**（`soap.rs`、`http.rs`）：局域网里只有 http，用一个最小的 HTTP/1.1 客户端（Content-Length / chunked）。`SetAVTransportURI` 带 DIDL-Lite 元数据（有的电视没有元数据不播），之后 `Play`；开播后才 `Seek` 到起播位置（很多电视加载中不接受跳转）。应答 XML 不规范（前缀没声明）时按文本取字段。
 - **会话**（`session.rs`）：一个线程，每秒取 `GetTransportInfo` + `GetPositionInfo`，命令（播放、暂停、跳转、音量、结束）经通道发来；连续 5 次取不到状态视为电视失联。模块函数只发命令、读快照，不阻塞引擎线程。换集时新的一集与上一集共用同一个代理服务（只换代理会话）：代理只在投屏真正结束时关，上一集的会话线程退出时若已被新的一集接替就不关；打开代理、接替与关代理都在同一把锁里。
-- **高性能代理**：HLS 交给电视的是手机上 `CastProxy`（Java，`ServerSocket` + 线程池）的地址，会话 id 随机。代理取原列表（与播放器同一套数据源：带请求头、先查下载缓存），经 JNI 调 `cast::rewrite`：主列表的子列表换成代理地址；媒体列表先去广告，再把分片、密钥、初始化分段换成**绝对地址（电视直连 CDN）**——手机只交一份几十 KB 的列表。要带请求头（Referer 等）或这一集已下载在本地时，分片才经代理中转（`/s`，支持 Range）。不需要请求头的 MP4 直接把原地址交给电视。**只放行自己交出去的地址**：会话有一份放行清单，开头是这一集的地址，之后是改写列表时写进去的代理地址（`cast::rewrite` 交回的 `targets`：子列表，以及中转时的分片、密钥）；别的地址一律 403。所以拿到会话地址的设备（包括冒充电视的）也不能借手机带着这一集的请求头去访问别处。
+- **高性能代理**：HLS 交给电视的是手机上 `CastProxy`（Java，`ServerSocket` + 线程池）的地址，会话 id 随机。代理取原列表（与播放器同一套数据源：带请求头、先查下载缓存），经 JNI 调 `cast::rewrite`：主列表的子列表换成代理地址；媒体列表先去广告，再把分片、密钥、初始化分段换成**绝对地址（电视直连 CDN）**——手机只交一份几十 KB 的列表。单个文件要带请求头、在本地、或要分段并发 / 能续期（网盘）时经代理中转，代理与本地播放用同一个传输引擎（电视只开一条连接也能满速，续期后旧地址自动换成新的）。HLS 要带请求头（Referer 等）或这一集已下载在本地时，分片才经代理中转（`/s`，支持 Range）。不需要请求头的 MP4 直接把原地址交给电视。**只放行自己交出去的地址**：会话有一份放行清单，开头是这一集的地址，之后是改写列表时写进去的代理地址（`cast::rewrite` 交回的 `targets`：子列表，以及中转时的分片、密钥）；别的地址一律 403。所以拿到会话地址的设备（包括冒充电视的）也不能借手机带着这一集的请求头去访问别处。
 - **播放页**（`components/player/cast-control.ts`、`CastPanel.tsx`、`CastOverlay.tsx`）：投屏时本地播放器暂停（保留地址），画面换成投屏控制；投放只在一处发生——当前这一集解析出的地址与上次投出去的不同就投（开始投屏、手动换集、自动下一集都走这里）；电视的进度照常记历史；电视停下时位置离结尾不到 20 秒算播完，投下一集；结束投屏后在手机上从电视的位置接着播；离开播放页即结束投屏（没有别处能控制它）。退到后台、息屏时由后台播放服务保住进程（见“后台播放”），通知栏与锁屏控制的是电视。
 
 **错误文案在 TSX**：`lib/playback-error.ts` 把 `code` / `status` 转成中文；原始信息只写日志。
@@ -307,6 +309,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 | 插件引擎用 nsh 自带的 QuickJS（`quickjs-jit` 同版本） | 同一个 crate 在构建图里只有一份，不重复链接 C 库；比 Boa 快 3～5 倍，APK 小 17.8 MB |
 | 每次调用一个新运行时，状态放 `storage` | 插件之间、调用之间完全隔离，限制按调用计；创建一次约 0.1 ms |
 | 只有脚本插件，没有原生插件 | 第三方插件不可能是原生代码（运行时不能加载别人的原生代码），内置插件也用脚本，才能证明插件机制本身够用、并让内置插件随订阅单独更新。重活（编码、JSON、XML、哈希）由宿主做成原生能力交给脚本调用 |
+| 分段并发在播放器里做，插件只声明 `connections` | 插件沙箱没有流式通道（单个请求 15 秒、正文是文本或 Base64、一次调用 64 MB），视频数据不该从插件里过；放在数据源这一层，播放、下载、投屏都受益，插件写一个数字就够 |
 | 插件可以直接粘贴脚本添加 | 一个插件就是一个文件；不放到网上也能装，写插件时改完粘贴新版本即可。没有地址的不自动更新，按 id 认同一个插件 |
 | 播放源是“插件 + 实例” | 资源站只差接口地址；一个插件多个实例，表单由 `@field` 生成，不用为每种播放源写页面 |
 | 解析插件用 `@match` 声明范围，与 `@hosts` 分开 | “哪些地址交给我”与“我能访问哪里”是两回事；按域名匹配，结果可缓存 |

@@ -358,6 +358,20 @@ pub(crate) mod lenient {
         })
     }
 
+    /// The connection count: a number (or a numeric string), rounded and clamped to     /// 1 to [`MAX_CONNECTIONS`](crate::domain::MAX_CONNECTIONS);
+    /// `None` when absent or badly written (the host decides, 1 for an episode).
+    pub fn connections<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+        let n = match Value::deserialize(d)? {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) => s.trim().parse::<f64>().ok(),
+            _ => None,
+        };
+        Ok(n.filter(|n| n.is_finite()).map(|n| {
+            n.round()
+                .clamp(1.0, f64::from(crate::domain::MAX_CONNECTIONS)) as u32
+        }))
+    }
+
     /// A key to string map: values are strings or numbers, other items skipped; empty when it is not an     /// object.
     pub fn string_map<'de, D: Deserializer<'de>>(
         d: D,

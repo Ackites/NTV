@@ -1,4 +1,6 @@
+// Before playback an episode becomes what really reaches the player (playUrlOf): the URL, the headers and the transfer settings (see docs_zh/transfer.md).
 import { type Episode, type PlayLine, Plugins, Resolvers } from "ntv-native";
+import type { PlayMedia } from "ntv-player";
 import type { Plugin } from "../store/plugins";
 import { activeResolvers } from "../store/resolvers";
 import { refOf } from "../store/settings";
@@ -38,16 +40,23 @@ export const lineCanPlay = (line: PlayLine): boolean => line.episodes.some(canPl
 /** The index of the first playable line; -1 without one. */
 export const firstPlayableLine = (lines: readonly PlayLine[]): number => lines.findIndex(lineCanPlay);
 
-export interface PlayUrl {
-  url: string;
-  headers: Record<string, string>;
-}
+/** The episode handed to the player, downloads and casting. */
+export type PlayUrl = PlayMedia;
 
 export async function playUrlOf(episode: Episode, signal?: AbortSignal): Promise<PlayUrl> {
-  if (episode.playable) return { url: episode.url, headers: episode.headers };
+  const key = episode.key || episode.url;
+  if (episode.playable) {
+    return { url: episode.url, headers: episode.headers, key, connections: episode.connections, renewable: false };
+  }
   const resolver = resolverFor(episode.url);
   if (!resolver) throw new Error("没有能解析这个地址的插件");
   const resolved = await Resolvers.resolve(cancellable(refOf(resolver), signal), episode.url);
   if (!resolved) throw new Error(`「${resolver.manifest.name}」没能解析这个地址`);
-  return { url: resolved.url, headers: { ...episode.headers, ...resolved.headers } };
+  return {
+    url: resolved.url,
+    headers: { ...episode.headers, ...resolved.headers },
+    key,
+    connections: resolved.connections ?? episode.connections,
+    renewable: true,
+  };
 }

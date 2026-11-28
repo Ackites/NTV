@@ -203,6 +203,10 @@ declare namespace NTV {
     playable?: boolean | null;
     /** The headers to play with (Referer, User-Agent, Authorization, Cookie); Authorization and Cookie are dropped when a redirect goes to another site. */
     headers?: Record<string, string> | null;
+    /** The file's stable identity (a cloud drive's file id, say): set it when the URL is a different signed direct link every time, since the download cache and the renewal go by it; the URL itself otherwise. */
+    key?: string | null;
+    /** How many connections to pull segments over (1 to 8, for a single file only): 4 for a drive that throttles each connection. 1 by default. */
+    connections?: number | null;
   }
 
 
@@ -212,8 +216,11 @@ declare namespace NTV {
   }
 
   interface Resolved {
+    /** Has to be http / https. A signed direct link that expires needs no care: the host resolves again (a renewal) when it expires during playback or a download. */
     url: string;
     headers?: Record<string, string> | null;
+    /** How many connections to pull segments over (1 to 8); the episode's `connections` otherwise. */
+    connections?: number | null;
   }
 
   // ---------- The theme: theme ----------
