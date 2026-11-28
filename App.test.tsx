@@ -119,7 +119,7 @@ test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进�
   await app.waitFor("1994 · 美国 · 142分钟");
   await app.waitFor("剧情 / 犯罪");
   await app.waitFor("豆瓣 9.7");
-  await app.waitFor("播放需要先添加播放源（如苹果 CMS 资源站）");
+  await app.waitFor("role:button[添加播放源]");
   await app.press("role:button[添加播放源]");
   await app.waitFor("label:接口地址");
 });
@@ -815,7 +815,7 @@ test("播放源：插件配置项没填全的播放源不可用，查找时跳�
   await app.press("role:tab[首页]");
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
-  await app.waitFor("播放需要先添加播放源（如苹果 CMS 资源站）");
+  await app.waitFor("role:button[添加播放源]");
 });
 
 test("媒体库：分类方块进入榜单页", async () => {

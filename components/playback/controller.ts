@@ -2,6 +2,8 @@
 // while the detail page places them by layout (centered under the still on a phone; the buttons in the side column and the episodes full width below on a sideways tablet).
 //
 // Opening a detail does not search the playback sources by title: only a tap on "播放" searches them (lib/playback-source), and a hit is remembered and played at once;
+// a tap on "下载" without a source searched yet searches first too and opens the download panel on a hit. With no match or on failure the button states the next step (choose or add a source, search again)
+// and a small line below gives the reason for no match and for a failure.
 // A media with a remembered source (watched or picked before) loads that source as it opens, so the episodes list and "继续播放" shows; with no source at all "添加播放源" is offered at once.
 // Changing the season starts over with the new one: the earlier search is cancelled and a season without a remembered source waits for another tap on play (the source binding and the resume position are per season).
 import { effect, resource, signal, untracked } from "nsh";
@@ -212,6 +214,7 @@ export function createPlaybackController(source: {
     else playback.refetch();
   };
 
+  /** The small line under the play button, giving the reason only for no match or a failure; without any source the button itself is "添加播放源" and nothing extra is written. */
   const note = () => {
     const p = playback();
     if (searching()) return "";
@@ -219,11 +222,10 @@ export function createPlaybackController(source: {
     if (!p) return "";
     switch (p.state) {
       case "ready":
+      case "no-sources":
         return "";
       case "choose":
         return "没有找到匹配的播放源";
-      case "no-sources":
-        return "播放需要先添加播放源（如苹果 CMS 资源站）";
       case "error":
         return `查找失败：${p.message}`;
     }

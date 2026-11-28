@@ -1,5 +1,6 @@
 // The play button and action buttons of the detail page: the play button (with a history it reads "继续播放 第02集 12:34" and carries the progress)
 // with a row of round action buttons below: the playback source (its current site written underneath and tapping it switches), downloads (opening the same bottom download panel as the playback page) and whatever the caller puts in (the favorite);
+// only when nothing was found or something failed does a small line below give the reason.
 // align: center centers them (on a phone and an upright tablet, under the still) and start puts them left (in the side column of a sideways tablet).
 import { type JSX, Text, View } from "nsh";
 import { ActionButton, Button, Panel } from "../../ui";
