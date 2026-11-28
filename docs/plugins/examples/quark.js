@@ -4,9 +4,10 @@
 // @version     1
 // @api         2
 // @provides    source
-// @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链过期自动续期。Cookie 在电脑浏览器登录 pan.quark.cn 后，从开发者工具复制请求头里的 Cookie
-// @hosts       drive.quark.cn
+// @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链到期前自动换新。用夹克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
+// @hosts       drive.quark.cn uop.quark.cn pan.quark.cn
 // @setting     COOKIE secret Cookie
+// @login       qrcode
 // ==/NTVPlugin==
 
 // @ts-check
@@ -19,12 +20,22 @@
 // - connections: 4: Quark throttles the sustained throughput of each connection (about 10 Mbps each, while 4 pulling neighbouring ranges reach about 300 Mbps
 //   and 8 get throttled), so the host pulls one file over 4 connections in parallel ranges and even a 4K Blu-ray plays smoothly;
 // - the episode URL is stable (by file id) and the host uses it as the file's identity: the download cache, resuming and the renewal all go by it, whatever the different direct link;
+//   __puus in a response it is updated and stored (a changed Cookie starting over);
+// - API requests retry with a backoff on network errors, 429 and 5xx; a direct link stating an expiry (Expires) has the host renew it beforehand;
 
 const API = "https://drive.quark.cn/1/clouddrive";
 /** The Quark PC client's UA, which alone the direct links accept (the same as OpenList and quarkdrive-webdav). */
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
 const REFERER = "https://pan.quark.cn/";
+/** The Origin sent with web player API calls (the same as quarkdrive-webdav). */
+const ORIGIN = "https://pan.quark.cn";
+const LOGIN_API = "https://uop.quark.cn/cas/ajax";
+const LOGIN_CLIENT = "532";
+const LOGIN_PAGE = "https://su.quark.cn/4_eMHBJ";
+/** How many times an API request is tried (a backoff on network errors, 429 and 5xx); once this long (ms) has gone it stops trying, a call taking 30 seconds at most. */
+const ATTEMPTS = 3;
+const RETRY_BUDGET = 12_000;
 const PLAY = "fid:";
 /** How many connections to use: 4 measured as the turning point on Quark. */
 const CONNECTIONS = 4;
@@ -62,12 +73,13 @@ function keepCookie(setCookie) {
 }
 
 async function call(path, { method = "GET", query = "", body } = {}) {
-  const r = await http.request({
+  const r = await requestWithRetry({
     method,
     url: `${API}${path}?pr=ucpro&fr=pc${query}`,
     headers: {
       Cookie: cookie(),
       Referer: REFERER,
+      Origin: ORIGIN,
       "User-Agent": UA,
       Accept: "application/json, text/plain, */*",
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -87,6 +99,29 @@ async function call(path, { method = "GET", query = "", body } = {}) {
     throw new Error(data.message || `夸克返回 HTTP ${r.status}`);
   }
   return data;
+}
+
+/**
+ * Sends a request, retrying with a backoff on network errors, 429 and 5xx (500 ms and 1 s), up to ATTEMPTS times and no more once RETRY_BUDGET has gone.
+ * A cancellation ("已取消") is not retried.
+ * @param {Parameters<typeof http.request>[0]} options
+ */
+async function requestWithRetry(options) {
+  const began = Date.now();
+  for (let attempt = 1; ; attempt++) {
+    const last = attempt >= ATTEMPTS || Date.now() - began > RETRY_BUDGET;
+    try {
+      const r = await http.request(options);
+      if ((r.status === 429 || r.status >= 500) && !last) {
+        await util.sleep(500 * attempt);
+        continue;
+      }
+      return r;
+    } catch (e) {
+      if (last || String(e?.message).includes("已取消")) throw e;
+      await util.sleep(500 * attempt);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- Directories
@@ -247,10 +282,77 @@ async function resolve(url) {
     url: link,
     headers: { Cookie: cookie(), Referer: REFERER, "User-Agent": UA },
     connections: CONNECTIONS,
+    expiresAt: expiresOf(link),
   };
 }
 
+/** The direct link's expiry: the Expires (seconds) of an OSS signed URL turned into milliseconds, left out without one (the host waiting for the real expiry). */
+function expiresOf(link) {
+  const m = /[?&]Expires=(\d+)/.exec(link);
+  return m ? Number(m[1]) * 1000 : undefined;
+}
+
+// ---------------------------------------------------------------- The QR code sign-in
+
+/** A random request_id (the web player uses a UUID). */
+function requestId() {
+  const h = crypto.randomBytes(16);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+async function loginStart() {
+  const rid = requestId();
+  const data = JSON.parse(await http.get(`${LOGIN_API}/getTokenForQrcodeLogin?client_id=${LOGIN_CLIENT}&v=1.2&request_id=${rid}`));
+  const token = data.data?.members?.token;
+  if (data.status !== 2000000 || !token) throw new Error(data.message || "取不到登录二维码");
+  const query = `token=${encodeURIComponent(token)}&client_id=${LOGIN_CLIENT}&ssb=weblogin&uc_param_str=&uc_biz_str=${encodeURIComponent("S:custom|OPT:SAREA@0|OPT:IMMERSIVE@1|OPT:BACK_BTN_STYLE@0")}`;
+  return { qrcode: `${LOGIN_PAGE}?${query}`, session: `${rid} ${token}` };
+}
+
+/**
+ * Polls the scan result: 50004001 still waits and 50004002 to 50004004 mean the QR code expired; a confirmation yields a service_ticket
+ * which is used to reach pan.quark.cn/account/info, the response (and its redirects) setting the login Cookie.
+ * @param {string} session
+ * @returns {Promise<{ status: "waiting" | "scanned" | "expired" | "done", settings?: { COOKIE: string } }>}
+ */
+async function loginPoll(session) {
+  const [rid, token] = String(session).split(" ");
+  const data = JSON.parse(
+    await http.get(`${LOGIN_API}/getServiceTicketByQrcodeToken?client_id=${LOGIN_CLIENT}&v=1.2&request_id=${rid}&token=${encodeURIComponent(token)}`),
+  );
+  const ticket = data.data?.members?.service_ticket;
+  if (data.status === 2000000 && ticket) return { status: "done", settings: { COOKIE: await cookieOfTicket(ticket) } };
+  if ([50004002, 50004003, 50004004].includes(data.status)) return { status: "expired" };
+  return { status: "waiting" };
+}
+
+/** Exchanges the service_ticket for the login Cookie, collecting Set-Cookie hop by hop (the host not following redirects automatically, since the intermediate hops set some too). */
+async function cookieOfTicket(ticket) {
+  /** @type {Map<string, string>} */
+  const jar = new Map();
+  let url = `https://pan.quark.cn/account/info?st=${encodeURIComponent(ticket)}&lw=scan`;
+  for (let hop = 0; hop < 5 && url; hop++) {
+    const header = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+    const r = await http.request({
+      url,
+      redirect: "manual",
+      headers: { Referer: REFERER, Origin: ORIGIN, "User-Agent": UA, ...(header ? { Cookie: header } : {}) },
+    });
+    for (const c of r.setCookie) {
+      const pair = c.split(";")[0].trim();
+      const eq = pair.indexOf("=");
+      if (eq > 0) jar.set(pair.slice(0, eq), pair.slice(eq + 1));
+    }
+    url = r.status >= 300 && r.status < 400 && r.headers.location ? util.resolveUrl(url, r.headers.location) : "";
+  }
+  if (!jar.has("__pus")) throw new Error("扫码成功了，但没拿到登录 Cookie");
+  return [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+}
+
 export { validate };
+
+/** @type {NTV.Login} */
+export const login = { start: loginStart, poll: loginPoll };
 
 /** @type {NTV.Source} */
 export const source = { search, detail, resolve };

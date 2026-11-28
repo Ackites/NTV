@@ -342,6 +342,10 @@ const QUARK_FILES: &[(&str, &str, bool, u8, &str)] = &[
 struct Quark {
     /// The requests received: method and URL.
     calls: RefCell<Vec<(String, String)>>,
+    /// The next this many cloud drive API requests return 502 (to test retries).
+    flaky: std::cell::Cell<u32>,
+    /// How many times the scan login was polled: still waiting the first time, confirmed afterwards.
+    polls: std::cell::Cell<u32>,
 }
 
 impl Quark {
@@ -374,16 +378,77 @@ impl Fetcher for Quark {
                 .unwrap_or_default()
         };
         let cookie = header("Cookie");
+        let url = Url::parse(&request.url).unwrap();
+        let query: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        let reply = |status: u16, headers: Vec<(String, String)>, body: String| -> FetchFuture {
+            Box::pin(async move {
+                Ok(Reply {
+                    status,
+                    headers,
+                    body: body.into_bytes(),
+                })
+            })
+        };
+        // Scan login: fetch the token, poll the result, exchange the service_ticket for a cookie (302 then 200, each hop setting one cookie)
+        match (url.host_str().unwrap(), url.path()) {
+            ("uop.quark.cn", "/cas/ajax/getTokenForQrcodeLogin") => {
+                assert_eq!(query["client_id"], "532");
+                return reply(200, vec![], json!({ "status": 2000000, "message": "ok", "data": { "members": { "token": "tk" } } }).to_string());
+            }
+            ("uop.quark.cn", "/cas/ajax/getServiceTicketByQrcodeToken") => {
+                let body = if query["token"] != "tk" {
+                    json!({ "status": 50004002, "message": "token expired" })
+                } else if self.polls.replace(self.polls.get() + 1) == 0 {
+                    json!({ "status": 50004001, "message": "Query result is empty" })
+                } else {
+                    json!({ "status": 2000000, "message": "ok", "data": { "members": { "service_ticket": "st1" } } })
+                };
+                return reply(200, vec![], body.to_string());
+            }
+            ("pan.quark.cn", "/account/info") => {
+                assert_eq!(
+                    (query["st"].as_str(), query["lw"].as_str()),
+                    ("st1", "scan")
+                );
+                let headers = vec![
+                    (
+                        "set-cookie".to_owned(),
+                        "__pus=ok; Path=/; HttpOnly".to_owned(),
+                    ),
+                    ("location".to_owned(), "/account/done".to_owned()),
+                ];
+                return reply(302, headers, String::new());
+            }
+            ("pan.quark.cn", "/account/done") => {
+                assert!(
+                    cookie.contains("__pus=ok"),
+                    "第二跳要带上第一跳设下的 Cookie"
+                );
+                return reply(
+                    200,
+                    vec![("set-cookie".to_owned(), "__puus=fresh; Path=/".to_owned())],
+                    "{}".to_owned(),
+                );
+            }
+            _ => {}
+        }
         assert!(
             header("User-Agent").contains("quark-cloud-drive"),
             "要用夸克 PC 客户端的 UA"
         );
-        let url = Url::parse(&request.url).unwrap();
-        let query: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(
+            header("Origin"),
+            "https://pan.quark.cn",
+            "网盘接口要带 Origin"
+        );
         assert_eq!(
             (query["pr"].as_str(), query["fr"].as_str()),
             ("ucpro", "pc")
         );
+        if self.flaky.get() > 0 {
+            self.flaky.set(self.flaky.get() - 1);
+            return reply(502, vec![], "bad gateway".to_owned());
+        }
         let (status, headers, body) = if !cookie.contains("__pus=ok") {
             (
                 401,
@@ -406,7 +471,7 @@ impl Fetcher for Quark {
                     "set-cookie".to_owned(),
                     "__puus=renewed; Path=/; HttpOnly".to_owned(),
                 )],
-                json!({ "status": 200, "code": 0, "data": [{ "fid": fid, "download_url": format!("https://dl.pds.quark.cn/{fid}?sign=1") }] })
+                json!({ "status": 200, "code": 0, "data": [{ "fid": fid, "download_url": format!("https://dl.pds.quark.cn/{fid}?Expires=1800000000&sign=1") }] })
                     .to_string(),
             )
         } else {
@@ -530,8 +595,15 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
     let r = block_on(source::resolve(&p, services.clone(), &first.url))
         .unwrap()
         .unwrap();
-    assert_eq!(r.url, "https://dl.pds.quark.cn/e1?sign=1");
-    assert_eq!(r.connections, Some(4));
+    assert_eq!(
+        r.url,
+        "https://dl.pds.quark.cn/e1?Expires=1800000000&sign=1"
+    );
+    // The direct link's Expires (seconds) is handed to the host and becomes milliseconds
+    assert_eq!(
+        (r.connections, r.expires_at),
+        (Some(4), Some(1_800_000_000_000.0))
+    );
     assert_eq!(r.headers["Referer"], "https://pan.quark.cn/");
     assert!(r.headers["User-Agent"].contains("quark-cloud-drive"));
     assert_eq!(r.headers["Cookie"], "__pus=ok; __puus=renewed");
@@ -545,4 +617,68 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
         .unwrap()
         .is_none()
     );
+}
+
+#[test]
+fn 夸克网盘_接口出错重试() {
+    let quark = Rc::new(Quark::default());
+    quark.flaky.set(2);
+    let p = plugin(QUARK, &[("COOKIE", "__pus=ok")]);
+    // 502 twice, then it succeeds
+    block_on(runtime::validate(
+        &p,
+        runtime::Scope::Plugin,
+        Services::with_fetcher(quark.clone()),
+    ))
+    .unwrap();
+    assert_eq!(quark.calls.borrow().len(), 3);
+    // 502 all the way: an error after 3 attempts
+    quark.flaky.set(10);
+    let e = block_on(runtime::validate(
+        &p,
+        runtime::Scope::Plugin,
+        Services::with_fetcher(quark.clone()),
+    ))
+    .unwrap_err();
+    assert!(e.to_string().contains("502"), "{e}");
+}
+
+#[test]
+fn 夸克网盘_扫码登录() {
+    use crate::{application::login, domain::LoginStatus};
+    let quark = Rc::new(Quark::default());
+    let services = || Services::with_fetcher(quark.clone());
+    // Scanning works without a filled-in cookie
+    let p = plugin(QUARK, &[]);
+    assert_eq!(
+        PluginManifest::parse(QUARK).unwrap().login,
+        Some(crate::domain::LoginKind::Qrcode)
+    );
+    let start = block_on(login::start(&p, services())).unwrap();
+    assert!(
+        start
+            .qrcode
+            .starts_with("https://su.quark.cn/4_eMHBJ?token=tk&client_id=532&ssb=weblogin"),
+        "{}",
+        start.qrcode
+    );
+    // Still waiting the first time, confirmed the second: the cookies of both hops are merged into COOKIE
+    let waiting = block_on(login::poll(&p, services(), &start.session)).unwrap();
+    assert_eq!(waiting.status, LoginStatus::Waiting);
+    let done = block_on(login::poll(&p, services(), &start.session)).unwrap();
+    assert_eq!(done.status, LoginStatus::Done);
+    assert_eq!(done.settings["COOKIE"], "__pus=ok; __puus=fresh");
+    // The QR code expired
+    let expired = block_on(login::poll(&p, services(), "rid other")).unwrap();
+    assert_eq!(expired.status, LoginStatus::Expired);
+    // Polling reuses the request_id from the start
+    let calls = quark.calls.borrow();
+    let rid = |u: &str| {
+        Url::parse(u)
+            .unwrap()
+            .query_pairs()
+            .find(|(k, _)| k == "request_id")
+            .map(|(_, v)| v.into_owned())
+    };
+    assert_eq!(rid(&calls[0].1), rid(&calls[1].1));
 }
