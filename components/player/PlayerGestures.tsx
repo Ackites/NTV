@@ -1,5 +1,6 @@
 // The player gesture layer: over the video and below the controls (touches on the controls' empty spots land here).
 // A tap shows or hides the controls, a double tap plays or pauses and a long press speeds up for as long as it is held;
+// a horizontal swipe seeks (the video's width standing for the shorter of this episode's duration and 3 minutes), a vertical swipe on the left half sets the brightness and on the right half the volume (the video's height being 0 to 1).
 // Locked, only a tap counts (showing the unlock button) and the other gestures do nothing. It only reports gestures while the playback page holds the state.
 import { PanResponder, signal, View } from "nsh";
 
@@ -33,6 +34,8 @@ export function PlayerGestures(props: {
   let mode: Mode = "none";
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
   let lastTap = 0;
+  /** The horizontal coordinate of the press within the video, splitting it into left and right halves. */
+  let startX = 0;
 
   /** The seconds of a horizontal swipe: a full width standing for the smaller of this episode's duration and the limit. */
   const seekDelta = (dx: number) => (dx / size().width) * Math.min(props.duration, SEEK_SPAN_MAX);
@@ -60,8 +63,9 @@ export function PlayerGestures(props: {
   const pan = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: () => {
+    onPanResponderGrant: (e) => {
       mode = "none";
+      startX = e.nativeEvent.locationX;
       clearTimeout(pressTimer);
       if (props.locked) return;
       pressTimer = setTimeout(() => {
@@ -76,7 +80,7 @@ export function PlayerGestures(props: {
         if (Math.abs(g.dx) < SLOP && Math.abs(g.dy) < SLOP) return;
         clearTimeout(pressTimer);
         if (Math.abs(g.dx) > Math.abs(g.dy)) mode = props.duration > 0 ? "seek" : "none";
-        else mode = g.x0 < size().width / 2 ? "brightness" : "volume";
+        else mode = startX < size().width / 2 ? "brightness" : "volume";
         if (mode === "none") return;
       }
       if (mode === "seek") props.onSeek(seekDelta(g.dx), false);
@@ -84,6 +88,7 @@ export function PlayerGestures(props: {
     },
     onPanResponderRelease: (_, g) => finish(g.dx, g.dy, false),
     onPanResponderTerminate: (_, g) => finish(g.dx, g.dy, true),
+    onPanResponderTerminationRequest: () => false,
   });
 
   return (

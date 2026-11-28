@@ -92,7 +92,7 @@ test("平板：首页的下载钮打开我的并选中下载", async () => {
   const app = await open("./App.tsx", TABLET);
   await app.press("role:button[下载]");
   await app.waitFor("还没有下载");
-  await app.waitFor("我的");
+  await app.waitFor("首页来源");
 });
 
 test("平板我的：右栏里点海报，详情页铺满整屏压在分栏页上，返回回到分栏页", async () => {

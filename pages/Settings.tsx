@@ -1,11 +1,12 @@
 // "我的" (a tablet): two columns styled after an iPad's settings, opened from the gear in the home page's top bar (openSettings in nav.ts).
 //
+// - the left column (300 to 340 wide with the screen and a slightly lighter background) holds the back button over the grouped lists "内容", "功能" and "其他",
 //   each row giving a count or the plugin in use at its right. The entry list is shared with the phone's "我的" tab (pages/mine/entries).
 // - the right column is a navigation stack (paneStack in nav.ts) whose first page is the item picked on the left and where pages opened from it push inside the column;
 //   the column's first page shows no back button (ui/pane) and the back key pops the column first, leaving "我的" only once the first page alone remains.
 // - detail, playback and other pages still cover the whole split page across the screen (nav.push routing them apart).
 // The pages inside the column are the phone's own pages rather than a second set.
-import { cleanup, type JSX, Scroll, Text, View } from "nsh";
+import { cleanup, type JSX, Scroll, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { closeSettings, paneStack, type Route, selectPane } from "../nav";
 import { watchDownloads } from "../store/downloads";
@@ -41,10 +42,7 @@ function Sidebar() {
     <View class="bg-card pt-[env(safe-area-inset-top)]" style={{ width: sidebarWidth() }}>
       <Scroll class="flex-1" scrollbar={false}>
         <View class="gap-7 px-4 pt-2 pb-[env(safe-area-inset-bottom)]">
-          <View class="gap-3">
-            <IconButton icon="back" label="返回" variant="secondary" onPress={closeSettings} />
-            <Text class="px-1 text-[34px] font-bold text-foreground">我的</Text>
-          </View>
+          <IconButton icon="back" label="返回" variant="secondary" onPress={closeSettings} />
           <Each of={[CONTENT, FEATURES, ...otherGroups()]} key={(g) => g.title}>
             {(group) => (
               <SidebarSection title={group().title}>

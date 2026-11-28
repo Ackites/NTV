@@ -30,6 +30,7 @@ export interface PageProps {
 export function Page(props: PageProps) {
   const bar = () => props.bar ?? "standard";
   const pane = PaneLevel();
+  /** The column's first page (the item picked on the left): there is no page to go back to and switching items replaces it without a transition (which would flash the column). It is the only page when created. */
   const paneRoot = pane !== null && untracked(pane.depth) === 1;
   /** The back button, which the column's first page does not have. */
   const onBack = () => (paneRoot ? undefined : props.onBack);
@@ -37,6 +38,7 @@ export function Page(props: PageProps) {
     <NavPage
       title={props.title}
       headerVisible={false}
+      animation={paneRoot ? "none" : undefined}
       popOnBack={props.popOnBack}
       onBackPress={props.onBackPress}
     >

@@ -45,7 +45,7 @@ AppCrash                     # 应用的崩溃记录
 - 两次 `input tap` 间隔不到 0.3 秒会被当成双击（播放 / 暂停）。
 - 设备上装的是正式签名的包时，调试签名的包装不上（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。不想卸载（会清数据）就用发布密钥打到别处：`nsh package --target android --abi x86_64 --out .nsh/devpkg --keystore keys/ntv-release.p12 --key-alias ntv`（密码经 `NSH_KEYSTORE_PASSWORD` 传入，见 `tools/release-android.ps1`），再 `adb install -r`。
 - 平板布局：`A shell wm size 1920x1200; A shell wm density 240`，测完 `wm size reset; wm density reset`（MuMu 默认的 1080×1920 @280 已是平板，约 617×1097dp）。转屏：`A shell settings put system accelerometer_rotation 0` 后 `A shell settings put system user_rotation 1`（横）/ `0`（竖），测完把 `accelerometer_rotation` 改回 1。
-- 无头测试默认是手机形态；`Tablet.test.tsx` 用 `modules: { nsh: { "platform.idiom": "pad" } }` 换成平板，测导航、搜索的展开收回与“我的”分栏的推进和返回（`TABLET` 在启动时定下，所以每次 `open` 都要给）。版式与动效只能真机看，每次改界面横竖各过一遍：首页（顶栏的搜索框与下载、我的两枚圆钮、大横版卡露出下一张的边）、搜索（点搜索框弹簧展开、首页淡出，取消收回；`screenrecord` 录下来用 ffmpeg 抽帧看过程）、详情页（横放：背景图铺满、左栏靠左、选集在第一屏底部露出；竖放：居中；旋转后“继续播放”等状态还在）、搜索与历史的网格（左右边缘与分区标题对齐）、“我的”（左右分栏：左栏分组列表、选中项衬底，右栏推进与返回；竖放时右栏的海报网格按手机的边距）、插件 / 播放源等列表页（居中一栏）、播放页（非全屏时上下排：视频、封面与片名、选集，左缘都对齐页边距，后面是氛围背景；旋转、进出全屏后接着播；播放设置从右侧出来）、详情页下载面板（底部居中、最宽 600）。
+- 无头测试默认是手机形态；`Tablet.test.tsx` 用 `modules: { nsh: { "platform.idiom": "pad" } }` 换成平板，测导航、搜索的展开收回与“我的”分栏的推进和返回（`TABLET` 在启动时定下，所以每次 `open` 都要给）。版式与动效只能真机看，每次改界面横竖各过一遍：首页（顶栏的搜索框与下载、我的两枚圆钮、大横版卡露出下一张的边）、搜索（点搜索框弹簧展开、首页淡出，取消收回；`screenrecord` 录下来用 ffmpeg 抽帧看过程）、详情页（横放：背景图铺满、左栏靠左、选集在第一屏底部露出；竖放：居中；旋转后“继续播放”等状态还在）、搜索与历史的网格（左右边缘与分区标题对齐）、“我的”（左右分栏：左栏分组列表、选中项衬底，右栏推进与返回；竖放时右栏的海报网格按手机的边距）、插件 / 播放源等列表页（居中一栏）、播放页（非全屏时上下排：视频、封面与片名、简介、选集、演职员，竖排视频钉在顶上、横放整页滚动，返回钮一直显示；在视频上竖滑调亮度音量、不带动页面；旋转、进出全屏后接着播；播放设置从右侧出来）、详情页下载面板（底部居中、最宽 600）。
 
 ## 后台播放
 

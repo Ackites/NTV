@@ -26,6 +26,8 @@ export function PlayerControls(props: {
   /** Extra actions at the top right (downloads, casting), placed before the settings button. */
   actions?: JSX.Element;
   onBack: () => void;
+  /** The back button: button puts it here (the default), slot leaves an equally sized gap (where the playback page's back button is pinned) and none leaves it out. */
+  back?: "button" | "slot" | "none";
   onTogglePaused: () => void;
   /** A relative seek (seconds, negative meaning back). */
   onSkip: (seconds: number) => void;
@@ -47,7 +49,12 @@ export function PlayerControls(props: {
         class="absolute inset-x-0 top-0 flex-row items-center gap-3 bg-linear-to-b from-player/80 to-transparent px-3 pt-2 pb-8"
         style={{ pointerEvents: "box-none" }}
       >
-        <IconButton icon="back" label="返回" variant="glass" size="sm" onPress={props.onBack} />
+        <If when={(props.back ?? "button") === "button"}>
+          <IconButton icon="back" label="返回" variant="glass" size="sm" onPress={props.onBack} />
+        </If>
+        <If when={props.back === "slot"}>
+          <View class="size-9" />
+        </If>
         <View class="flex-1 gap-0.5" style={{ pointerEvents: "none" }}>
           <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
           <Text class="text-[13px] text-scrim-foreground/70 line-clamp-1">{props.subtitle}</Text>

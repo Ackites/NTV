@@ -1,10 +1,15 @@
+// The playback page: the video area (the gesture layer and the controls of components/player, hidden after 3 seconds without input) and below it "now playing" (the cover, the title, the source and the episode name,
+// the year, region, genres and rating from components/player/NowPlaying), the synopsis, the lines and episodes and the credits (the synopsis and credits coming from the media library plugin's detail);
+// when not full screen a blurred, darkened still fills the page behind (AmbientBackdrop). Everything is stacked vertically without columns, the whole page being one scroll view with the video as its first block:
+// - full screen: the video block fills the screen with the page back at the top and not scrolling, and the back button sits in the controls.
+// The layouts only change sizes, class names and styles while the video stays the same node, so rotating and entering or leaving full screen never reloads it.
 // Full screen locks landscape, hides the status bar and makes the back key leave it first; the episodes and the playback settings are a right side panel in full screen and on a tablet, while on an upright phone the settings are a bottom panel.
 // Casting (DLNA): the local player pauses and the picture becomes the casting controls (CastOverlay), a new episode is cast when one is picked, the next is cast when the TV finishes an episode,
 // the progress is recorded as usual, ending the cast carries on from the TV's position on the phone and leaving the page ends the cast.
 // In the background the player hooks up the system media session (controllable from the notification bar and the lock screen), local playback and casting both continue in the background and with the screen off, an episode ending moves on as usual
 // and the actions on the notification (media events) land on the local or the casting side as it stands (components/player/media-actions).
 // The hardware keyboard: space / K play and pause, ← / → back and forward 10 seconds, ↑ / ↓ the volume and F full screen (components/player/player-keys).
-import { batch, cleanup, effect, type NativeComponentRef, resource, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { batch, cleanup, effect, type NativeComponentRef, resource, Scroll, type ScrollRef, signal, Text, untracked, View, windowSize } from "nsh";
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import { errorMessage } from "../lib/error";
@@ -12,6 +17,8 @@ import { lineCanPlay, playUrlOf } from "../lib/playability";
 import { type Track, VideoPlayer } from "../components/VideoPlayer";
 import { EpisodePanel } from "../components/player/EpisodePanel";
 import { AmbientBackdrop, NowPlaying } from "../components/player/NowPlaying";
+import { PeopleRow } from "../components/sections/rows";
+import { TextBlock } from "../components/sections/text";
 import { GestureHud } from "../components/player/GestureHud";
 import { gestureState } from "../components/player/gesture-state";
 import { PlayerControls } from "../components/player/PlayerControls";
@@ -27,12 +34,14 @@ import { describePlaybackError } from "../lib/playback-error";
 import { darkWhile } from "../lib/theme";
 import { nav } from "../nav";
 import { castPause, castPlay, castSeek, castStatus, castVolume } from "../store/cast";
+import { fetchDetail } from "../store/catalog";
 import { downloadOf } from "../store/downloads";
+import { imageReferer, pluginById } from "../store/plugins";
 import { instanceById } from "../store/instances";
 import { recordHistory } from "../store/history";
 import { playbackRate, resizeMode, setPlaybackRate, setResizeMode, setSkip, skipOf } from "../store/player-prefs";
 import type { MediaSnapshot } from "../store/snapshot";
-import { Button, GUTTER_X, IconButton, Panel, Spinner, TABLET, wideLayout } from "../ui";
+import { Button, GUTTER, GUTTER_X, IconButton, Panel, Spinner, TABLET, wideLayout } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
@@ -51,7 +60,7 @@ const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = TABLET ?
 
 function windowedVideo(): { width: number; height: number } {
   const { width, height } = windowSize();
-  const w = Math.min(Math.round((height * 0.56 * 16) / 9), Math.round(width * 0.6));
+  const w = Math.min(width - 2 * GUTTER, Math.round(((height - 112) * 16) / 9));
   return { width: w, height: Math.round((w * 9) / 16) };
 }
 
@@ -76,7 +85,9 @@ export function Player(props: {
   const episodeIndex = signal(props.episode);
   const paused = signal(false);
   const fullscreen = signal(false);
+  /** A landscape window: a sideways tablet not full screen (the page scrolls and the video with it). */
   const landscape = () => !fullscreen() && wideLayout();
+  const portrait = () => !fullscreen() && !wideLayout();
   /** Which side the panel comes from: the right in full screen and on a tablet (covering no video) and the bottom on an upright phone. */
   const panelSide = () => (fullscreen() || TABLET ? "right" : "bottom");
   const time = signal(0);
@@ -94,6 +105,25 @@ export function Player(props: {
   const cue = signal("");
   const levels = signal({ brightness: 0.5, volume: 0.5 });
   let player: NativeComponentRef | undefined;
+  let scroll: ScrollRef | undefined;
+  // Entering full screen puts the page back at the top (the video being its first block filling the screen, with no scrolling)
+  effect(() => {
+    if (fullscreen()) untracked(() => scroll?.scrollTo({ y: 0, animated: false }));
+  });
+
+  /** The media detail (from the media library plugin) for the facts line, the synopsis and the credits below the video, none of which show when the plugin is gone or loading failed. */
+  const catalog = pluginById(props.media.catalog);
+  const catalogReferer = catalog ? imageReferer(catalog) : null;
+  const detailRes = resource(
+    () => (catalog ? props.media.id : null),
+    (id, { signal }) => fetchDetail(catalog!, id, signal),
+  );
+  const detail = () => (detailRes.error() ? null : (detailRes() ?? null));
+  const people = () => {
+    const d = detail();
+    if (!d) return [];
+    return [...d.directors.map((p) => ({ ...p, role: p.role ?? "导演" })), ...d.cast];
+  };
 
   const line = () => props.lines[lineIndex()];
   const episode = () => line()?.episodes[episodeIndex()];
@@ -357,6 +387,11 @@ export function Player(props: {
     const { width, height } = windowedVideo();
     return { width, height };
   };
+  const videoBlockStyle = () => {
+    if (fullscreen()) return { height: windowSize().height };
+    if (portrait()) return { position: "sticky" as const, top: 0, zIndex: 1 };
+    return undefined;
+  };
 
   /** The lines and episodes in the "选集" panel on the right in full screen. */
   const episodes = () => (
@@ -381,211 +416,234 @@ export function Player(props: {
       statusBar={{ hidden: fullscreen(), foreground: "light" }}
       android={{ supportedOrientations: fullscreen() ? ["landscape"] : WINDOWED_ORIENTATIONS }}
     >
-      <View
-        class="flex-1"
-        classList={{ "pt-[env(safe-area-inset-top)]": !fullscreen(), "bg-player": !landscape(), "bg-background": landscape() }}
-      >
-        {/* 横放窗口时氛围背景铺满整页（视频也压在上面） */}
-        <If when={landscape()}>
+      <View class="flex-1" classList={{ "bg-background": !fullscreen(), "bg-player": fullscreen() }}>
+        {/* 非全屏时氛围背景铺满整页 */}
+        <If when={!fullscreen()}>
           <AmbientBackdrop media={props.media} />
         </If>
-        {/* 视频：全屏时铺满；横放窗口时是靠页边距的圆角块；竖排时贴顶、整宽 */}
-        <View classList={{ "flex-1": fullscreen(), "pt-4": landscape(), [GUTTER_X]: landscape() }}>
+        <Scroll ref={(node) => (scroll = node)} class="flex-1" scrollable={!fullscreen()} scrollbar={false}>
+          {/* 视频：全屏时铺满整屏；竖排时贴顶、整宽，钉在顶上不随页面滚走；平板横放时是页边距内的大圆角块，随页面滚动 */}
           <View
-            class="relative overflow-hidden bg-player"
-            classList={{ "flex-1": fullscreen(), "rounded-(--radius)": landscape() }}
-            style={videoStyle()}
+            classList={{ "pt-[env(safe-area-inset-top)]": !fullscreen(), "bg-player": portrait(), [GUTTER_X]: landscape() }}
+            style={videoBlockStyle()}
           >
-            <VideoPlayer
-              ref={player}
-              src={src()}
-              headers={headers()}
-              paused={paused() || casting.castingTo() !== null}
-              rate={rate()}
-              resizeMode={resizeMode()}
-              session={{ title: props.media.title, subtitle: subtitle(), hasNext: hasNext() }}
-              cast={castInfo()}
-              style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-              onLoad={(e) => {
-                loaded = true;
-                outroDone = false;
-                batch(() => {
-                  duration.set(e.duration);
-                  buffering.set(false);
-                });
-                // An intro is set and playback starts from the beginning: it starts after the intro
-                const intro = untracked(skip).intro;
-                if (intro > 0 && pendingSeek < intro && (e.duration <= 0 || intro < e.duration - RESUME_MARGIN)) pendingSeek = intro;
-                if (pendingSeek > RESUME_MARGIN && (e.duration <= 0 || pendingSeek < e.duration - RESUME_MARGIN)) {
-                  player?.command("seek", pendingSeek);
-                  time.set(pendingSeek);
-                }
-                pendingSeek = 0;
-                save();
-              }}
-              onProgress={(e) => {
-                batch(() => {
-                  if (scrub() === null) time.set(e.currentTime);
-                  if (e.duration > 0) duration.set(e.duration);
-                });
-                // The set end credits are reached: straight to the next episode
-                const outro = untracked(skip).outro;
-                if (!outroDone && outro > 0 && e.duration > 0 && e.duration - e.currentTime <= outro && untracked(hasNext)) {
-                  outroDone = true;
-                  advance();
-                  return;
-                }
-                if (Date.now() - lastSave > SAVE_INTERVAL) save();
-              }}
-              onBuffer={(e) => buffering.set(e.isBuffering)}
-              onError={(e) => {
-                // The raw error code and message only go to the log while the UI shows a Chinese explanation
-                console.warn(`ntv.player 播放错误 code=${e.code ?? ""} status=${e.status ?? ""} message=${e.message}`);
-                batch(() => {
-                  error.set(describePlaybackError(e));
-                  buffering.set(false);
-                  controls.set(true);
-                });
-              }}
-              onEnd={() => {
-                if (hasNext()) advance();
-                else {
-                  time.set(duration());
+            {/* 平板横放：给钉在页面左上角的返回钮让出一行 */}
+            <If when={landscape()}>
+              <View class="h-16" />
+            </If>
+            <View
+              class="relative overflow-hidden bg-player"
+              classList={{ "flex-1": fullscreen(), "rounded-(--radius)": landscape() }}
+              style={videoStyle()}
+            >
+              <VideoPlayer
+                ref={player}
+                src={src()}
+                headers={headers()}
+                paused={paused() || casting.castingTo() !== null}
+                rate={rate()}
+                resizeMode={resizeMode()}
+                session={{ title: props.media.title, subtitle: subtitle(), hasNext: hasNext() }}
+                cast={castInfo()}
+                style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+                onLoad={(e) => {
+                  loaded = true;
+                  outroDone = false;
+                  batch(() => {
+                    duration.set(e.duration);
+                    buffering.set(false);
+                  });
+                  // An intro is set and playback starts from the beginning: it starts after the intro
+                  const intro = untracked(skip).intro;
+                  if (intro > 0 && pendingSeek < intro && (e.duration <= 0 || intro < e.duration - RESUME_MARGIN)) pendingSeek = intro;
+                  if (pendingSeek > RESUME_MARGIN && (e.duration <= 0 || pendingSeek < e.duration - RESUME_MARGIN)) {
+                    player?.command("seek", pendingSeek);
+                    time.set(pendingSeek);
+                  }
+                  pendingSeek = 0;
                   save();
-                  paused.set(true);
-                  controls.set(true);
-                }
-              }}
-              onTracks={(e) => tracks.set(e)}
-              onCues={(e) => cue.set(e.text)}
-              onLevels={(e) => levels.set(e)}
-              onMedia={(e) => applyMediaAction(e, mediaTarget())}
-            />
-            <PlayerGestures
-              locked={locked()}
-              duration={error() ? 0 : duration()}
-              onTap={() => {
-                if (controls()) controls.set(false);
-                else poke();
-              }}
-              onDoubleTap={togglePaused}
-              onBoost={(on) => {
-                boosting.set(on);
-                if (on) controls.set(false);
-                gestures.boost(on ? boostOf(playbackRate()) : null);
-              }}
-              onSeek={(delta, done) => {
-                // During a gesture only the hint stays (the target time and the duration) and the controls fold away rather than overlapping it
-                controls.set(false);
-                gestures.seek(delta, done);
-              }}
-              onLevel={(kind, delta, done) => {
-                controls.set(false);
-                gestures.level(kind, delta, done);
-              }}
-            />
-            {/* 字幕：控制层显示时抬高，不压在进度条上 */}
-            <If when={cue()}>
-              {(text) => (
-                <View
-                  class="absolute inset-x-6 items-center"
-                  classList={{ "bottom-14": controls(), "bottom-4": !controls() }}
-                  style={{ pointerEvents: "none" }}
-                >
-                  <Text class="rounded-[6px] bg-scrim/70 px-2 py-0.5 text-center text-[17px] leading-6 text-scrim-foreground">{text()}</Text>
-                </View>
-              )}
-            </If>
-            {/* 控制层隐藏时仍显示缓冲圈 */}
-            <If when={stalled() && !error() && !controls()}>
-              <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
-                <Spinner size="lg" />
-              </View>
-            </If>
-            <If when={error()}>
-              {(message) => (
-                <View class="absolute inset-0 items-center justify-center gap-3 bg-scrim p-6">
-                  <Text class="text-sm text-scrim-foreground text-center line-clamp-3">{`播放失败：${message()}`}</Text>
-                  <Button label="重试" icon="refresh" size="sm" onPress={retry} />
-                </View>
-              )}
-            </If>
-            <If when={gestures.hud()}>{(hud) => <GestureHud hud={hud()} />}</If>
-            <If when={controls()}>
-              <PlayerControls
-                title={props.media.title}
-                subtitle={subtitle()}
-                paused={paused()}
-                buffering={stalled()}
-                error={!!error()}
-                time={scrub() ?? time()}
-                duration={duration()}
-                hasNext={hasNext()}
-                fullscreen={fullscreen()}
+                }}
+                onProgress={(e) => {
+                  batch(() => {
+                    if (scrub() === null) time.set(e.currentTime);
+                    if (e.duration > 0) duration.set(e.duration);
+                  });
+                  // The set end credits are reached: straight to the next episode
+                  const outro = untracked(skip).outro;
+                  if (!outroDone && outro > 0 && e.duration > 0 && e.duration - e.currentTime <= outro && untracked(hasNext)) {
+                    outroDone = true;
+                    advance();
+                    return;
+                  }
+                  if (Date.now() - lastSave > SAVE_INTERVAL) save();
+                }}
+                onBuffer={(e) => buffering.set(e.isBuffering)}
+                onError={(e) => {
+                  // The raw error code and message only go to the log while the UI shows a Chinese explanation
+                  console.warn(`ntv.player 播放错误 code=${e.code ?? ""} status=${e.status ?? ""} message=${e.message}`);
+                  batch(() => {
+                    error.set(describePlaybackError(e));
+                    buffering.set(false);
+                    controls.set(true);
+                  });
+                }}
+                onEnd={() => {
+                  if (hasNext()) advance();
+                  else {
+                    time.set(duration());
+                    save();
+                    paused.set(true);
+                    controls.set(true);
+                  }
+                }}
+                onTracks={(e) => tracks.set(e)}
+                onCues={(e) => cue.set(e.text)}
+                onLevels={(e) => levels.set(e)}
+                onMedia={(e) => applyMediaAction(e, mediaTarget())}
+              />
+              <PlayerGestures
                 locked={locked()}
-                onToggleLock={() => {
-                  locked.update((l) => !l);
-                  poke();
+                duration={error() ? 0 : duration()}
+                onTap={() => {
+                  if (controls()) controls.set(false);
+                  else poke();
                 }}
-                onSettings={() => openPanel("settings")}
-                onEpisodes={fullscreen() ? () => openPanel("episodes") : undefined}
-                actions={
-                  <>
-                    <IconButton icon="cast" label="投屏" variant="glass" size="sm" onPress={() => openPanel("cast")} />
-                    <IconButton icon="download" label="下载" variant="glass" size="sm" onPress={() => openPanel("download")} />
-                  </>
-                }
-                onBack={back}
-                onTogglePaused={togglePaused}
-                onSkip={skipBy}
-                onNext={advance}
-                onToggleFullscreen={() => {
-                  fullscreen.update((f) => !f);
-                  poke();
+                onDoubleTap={togglePaused}
+                onBoost={(on) => {
+                  boosting.set(on);
+                  if (on) controls.set(false);
+                  gestures.boost(on ? boostOf(playbackRate()) : null);
                 }}
-                onSeeking={(seconds) => {
-                  scrub.set(seconds);
-                  controls.set(true);
-                  clearTimeout(hideTimer);
+                onSeek={(delta, done) => {
+                  // During a gesture only the hint stays (the target time and the duration) and the controls fold away rather than overlapping it
+                  controls.set(false);
+                  gestures.seek(delta, done);
                 }}
-                onSeek={seekTo}
+                onLevel={(kind, delta, done) => {
+                  controls.set(false);
+                  gestures.level(kind, delta, done);
+                }}
               />
-            </If>
-            <If when={casting.castingTo()}>
-              <CastOverlay
-                status={castStatus()}
-                title={props.media.title}
-                onBack={back}
-                onPlay={castPlay}
-                onPause={castPause}
-                onSeek={castSeek}
-                onVolume={castVolume}
-                onStop={casting.end}
-              />
-            </If>
-          </View>
-        </View>
-
-        {/* 视频下方：封面与片名、线路与选集，占满整宽 */}
-        <If when={!fullscreen()}>
-          <View class="flex-1" classList={{ "bg-background": !landscape() }}>
-            <If when={!landscape()}>
-              <AmbientBackdrop media={props.media} />
-            </If>
-            <Scroll class="flex-1" scrollbar={false}>
-              <View class="gap-7 pt-6 pb-[env(safe-area-inset-bottom)]">
-                <NowPlaying media={props.media} subtitle={subtitle()} />
-                <EpisodePanel
-                  variant="page"
-                  lines={props.lines}
-                  line={lineIndex()}
-                  episode={episodeIndex()}
-                  onLine={switchLine}
-                  onEpisode={(index) => playEpisode(lineIndex(), index)}
+              {/* 字幕：控制层显示时抬高，不压在进度条上 */}
+              <If when={cue()}>
+                {(text) => (
+                  <View
+                    class="absolute inset-x-6 items-center"
+                    classList={{ "bottom-14": controls(), "bottom-4": !controls() }}
+                    style={{ pointerEvents: "none" }}
+                  >
+                    <Text class="rounded-[6px] bg-scrim/70 px-2 py-0.5 text-center text-[17px] leading-6 text-scrim-foreground">{text()}</Text>
+                  </View>
+                )}
+              </If>
+              {/* 控制层隐藏时仍显示缓冲圈 */}
+              <If when={stalled() && !error() && !controls()}>
+                <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
+                  <Spinner size="lg" />
+                </View>
+              </If>
+              <If when={error()}>
+                {(message) => (
+                  <View class="absolute inset-0 items-center justify-center gap-3 bg-scrim p-6">
+                    <Text class="text-sm text-scrim-foreground text-center line-clamp-3">{`播放失败：${message()}`}</Text>
+                    <Button label="重试" icon="refresh" size="sm" onPress={retry} />
+                  </View>
+                )}
+              </If>
+              <If when={gestures.hud()}>{(hud) => <GestureHud hud={hud()} />}</If>
+              <If when={controls()}>
+                <PlayerControls
+                  title={props.media.title}
+                  subtitle={subtitle()}
+                  paused={paused()}
+                  buffering={stalled()}
+                  error={!!error()}
+                  time={scrub() ?? time()}
+                  duration={duration()}
+                  hasNext={hasNext()}
+                  fullscreen={fullscreen()}
+                  locked={locked()}
+                  onToggleLock={() => {
+                    locked.update((l) => !l);
+                    poke();
+                  }}
+                  onSettings={() => openPanel("settings")}
+                  onEpisodes={fullscreen() ? () => openPanel("episodes") : undefined}
+                  actions={
+                    <>
+                      <IconButton icon="cast" label="投屏" variant="glass" size="sm" onPress={() => openPanel("cast")} />
+                      <IconButton icon="download" label="下载" variant="glass" size="sm" onPress={() => openPanel("download")} />
+                    </>
+                  }
+                  onBack={back}
+                  back={fullscreen() ? "button" : portrait() ? "slot" : "none"}
+                  onTogglePaused={togglePaused}
+                  onSkip={skipBy}
+                  onNext={advance}
+                  onToggleFullscreen={() => {
+                    fullscreen.update((f) => !f);
+                    poke();
+                  }}
+                  onSeeking={(seconds) => {
+                    scrub.set(seconds);
+                    controls.set(true);
+                    clearTimeout(hideTimer);
+                  }}
+                  onSeek={seekTo}
                 />
-                <View class="h-4" />
-              </View>
-            </Scroll>
+              </If>
+              <If when={casting.castingTo()}>
+                <CastOverlay
+                  status={castStatus()}
+                  title={props.media.title}
+                  onBack={back}
+                  onPlay={castPlay}
+                  onPause={castPause}
+                  onSeek={castSeek}
+                  onVolume={castVolume}
+                  onStop={casting.end}
+                />
+              </If>
+              {/* 竖排：一直显示的返回钮，钉在视频左上角（控制层在这里留了空位） */}
+              <If when={portrait()}>
+                <View class="absolute left-3 top-2">
+                  <IconButton icon="back" label="返回" variant="glass" size="sm" onPress={back} />
+                </View>
+              </If>
+            </View>
+          </View>
+
+          {/* 视频下方：封面与片名、简介、线路与选集、演职员，占满整宽 */}
+          <If when={!fullscreen()}>
+            <View class="gap-7 pt-6 pb-[env(safe-area-inset-bottom)]">
+              <NowPlaying media={props.media} subtitle={subtitle()} detail={detail()} />
+              <If when={detail()?.media.overview}>{(text) => <TextBlock text={text()} lines={3} />}</If>
+              <EpisodePanel
+                variant="page"
+                lines={props.lines}
+                line={lineIndex()}
+                episode={episodeIndex()}
+                onLine={switchLine}
+                onEpisode={(index) => playEpisode(lineIndex(), index)}
+              />
+              <If when={people().length > 0}>
+                <PeopleRow title="演职员" people={people()} referer={catalogReferer} />
+              </If>
+              <View class="h-4" />
+            </View>
+          </If>
+        </Scroll>
+
+        {/* 平板横放：一直显示的返回钮，钉在页面左上角；内容从它下面滚过时垫一道渐变 */}
+        <If when={landscape()}>
+          <View class="absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)]" style={{ pointerEvents: "box-none" }}>
+            <View
+              class="absolute inset-0 bg-linear-to-b from-background/90 via-background/70 to-transparent"
+              style={{ pointerEvents: "none" }}
+            />
+            <View class={`h-16 flex-row items-center ${GUTTER_X}`} style={{ pointerEvents: "box-none" }}>
+              <IconButton icon="back" label="返回" variant="glass" onPress={back} />
+            </View>
           </View>
         </If>
       </View>
