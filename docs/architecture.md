@@ -206,7 +206,7 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 | 属性 | 类型 | 说明 |
 |---|---|---|
-| `media` | object \| null | 这一集（`PlayMedia`，`src/media.rs`）：`{ url, headers, key, connections, renewable, expiresAt, subtitles }`，null 停止。请求头作用于播放列表与全部分片；单个文件按 `key` 缓存（`customCacheKey`），要多条连接或能续期的走分段并发传输。同一个 `key` 只换了地址或请求头时是续期：交给传输引擎，不重新加载 |
+| `media` | object \| null | 这一集（`PlayMedia`，`src/media.rs`）：`{ url, headers, key, connections, renewable, expiresAt, subtitles }`，null 停止。请求头作用于播放列表与全部分片；HLS（地址含 `.m3u8`）与 DASH（含 `.mpd`，`media3-exoplayer-dash`，由 `DefaultMediaSourceFactory` 交给它）显式标注类型，分片按各自的地址缓存；单个文件按 `key` 缓存（`customCacheKey`），要多条连接或能续期的走分段并发传输（只对单个文件，HLS、DASH 本来就是一段段短请求）。同一个 `key` 只换了地址或请求头时是续期：交给传输引擎，不重新加载 |
 | `paused` | boolean | 默认 `false` |
 | `rate` | number | 播放速度，默认 1；换集后保持 |
 | `subtitleInset` | number | 字幕距组件底边要让出的高度（点），默认 0；画面下方的黑边已让出的部分不再重复让 |
@@ -247,7 +247,7 @@ nsh.json 只能配权限，声明不了服务；但 nsh 打包时会把 AAR 里�
 
 ### 下载（`Downloads` 模块，`src/downloads.rs` + Java `Downloads`）
 
-- **框架**：Media3 的 `DownloadManager` + `HlsDownloader` / `ProgressiveDownloader`（断点续传、分片并发 4、同时 2 个下载）。管理器由 `Downloads` 自己持有（进程内唯一，建好即恢复下载），加入、暂停、删除都在主线程直接操作它。
+- **框架**：Media3 的 `DownloadManager` + `HlsDownloader` / `DashDownloader` / `ProgressiveDownloader`（断点续传、分片并发 4、同时 2 个下载）。管理器由 `Downloads` 自己持有（进程内唯一，建好即恢复下载），加入、暂停、删除都在主线程直接操作它。
 - **保活**（`Downloads.keepAlive`）：有排队或下载中的下载、且应用可见时启动：Android 14 起安排**用户发起的数据传输作业**（`NtvDownloadJob`，`setUserInitiated`，要求有网络），之前用 dataSync 前台服务（`NtvDownloadService`）。不用 dataSync 前台服务的原因：Android 15 起它在后台 24 小时内最多跑 6 小时，大批量下载会被叫停；作业没有这个限制。作业只管保活与通知（`DownloadNotice`，进度每秒刷新），连续 3 秒没有要下的就结束；断网时系统停掉作业并在网络恢复后重排；进程被系统回收后作业还在，系统重新拉起进程，管理器建好后接着下。删除不保活（很快；没删完进程就没了时管理器下次启动接着删）。
 - **重启后接着下**：`NtvInit` 在应用每次回到可见时建好管理器（读出上次的下载，没下完的接着下）并保活。
 - **缓存**：`getExternalFilesDir()/downloads` 的 `SimpleCache`（不需要存储权限，卸载随应用删除），`NoOpCacheEvictor` 不自动清理；下载与播放共用这一个实例。
@@ -264,7 +264,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 - **发现**（`ssdp.rs`、`device.rs`）：向 `239.255.255.250:1900` 发 M-SEARCH（媒体渲染器与 AVTransport 各两次），4 秒内收应答，并发取描述文档，留下有 AVTransport 的设备（内嵌设备里的服务也找）；搜索期间持有 Wi-Fi 组播锁（`CHANGE_WIFI_MULTICAST_STATE`）。
 - **控制**（`soap.rs`、`http.rs`）：局域网里只有 http，用一个最小的 HTTP/1.1 客户端（Content-Length / chunked）。`SetAVTransportURI` 带 DIDL-Lite 元数据（有的电视没有元数据不播），之后 `Play`；开播后才 `Seek` 到起播位置（很多电视加载中不接受跳转）。应答 XML 不规范（前缀没声明）时按文本取字段。
 - **会话**（`session.rs`）：一个线程，每秒取 `GetTransportInfo` + `GetPositionInfo`，命令（播放、暂停、跳转、音量、结束）经通道发来；连续 5 次取不到状态视为电视失联。模块函数只发命令、读快照，不阻塞引擎线程。换集时新的一集与上一集共用同一个代理服务（只换代理会话）：代理只在投屏真正结束时关，上一集的会话线程退出时若已被新的一集接替就不关；打开代理、接替与关代理都在同一把锁里。
-- **高性能代理**：HLS 交给电视的是手机上 `CastProxy`（Java，`ServerSocket` + 线程池）的地址，会话 id 随机。代理取原列表（与播放器同一套数据源：带请求头、先查下载缓存），经 JNI 调 `cast::rewrite`：主列表的子列表换成代理地址；媒体列表先去广告，再把分片、密钥、初始化分段换成**绝对地址（电视直连 CDN）**——手机只交一份几十 KB 的列表。单个文件要带请求头、在本地、或要分段并发 / 能续期（网盘）时经代理中转，代理与本地播放用同一个传输引擎（电视只开一条连接也能满速，续期后旧地址自动换成新的）。HLS 要带请求头（Referer 等）或这一集已下载在本地时，分片才经代理中转（`/s`，支持 Range）。不需要请求头的 MP4 直接把原地址交给电视。**只放行自己交出去的地址**：会话有一份放行清单，开头是这一集的地址，之后是改写列表时写进去的代理地址（`cast::rewrite` 交回的 `targets`：子列表，以及中转时的分片、密钥）；别的地址一律 403。所以拿到会话地址的设备（包括冒充电视的）也不能借手机带着这一集的请求头去访问别处。
+- **高性能代理**：HLS 交给电视的是手机上 `CastProxy`（Java，`ServerSocket` + 线程池）的地址，会话 id 随机。代理取原列表（与播放器同一套数据源：带请求头、先查下载缓存），经 JNI 调 `cast::rewrite`：主列表的子列表换成代理地址；媒体列表先去广告，再把分片、密钥、初始化分段换成**绝对地址（电视直连 CDN）**——手机只交一份几十 KB 的列表。单个文件要带请求头、在本地、或要分段并发 / 能续期（网盘）时经代理中转，代理与本地播放用同一个传输引擎（电视只开一条连接也能满速，续期后旧地址自动换成新的）。HLS 要带请求头（Referer 等）或这一集已下载在本地时，分片才经代理中转（`/s`，支持 Range）。不需要请求头的 MP4 直接把原地址交给电视。DASH 只能让电视直接拉（`application/dash+xml`）：代理只改写 HLS 播放列表，中转一个 DASH 清单后电视取不到里面的分片，所以要带请求头或已下载的 DASH 报“不能投屏”。**只放行自己交出去的地址**：会话有一份放行清单，开头是这一集的地址，之后是改写列表时写进去的代理地址（`cast::rewrite` 交回的 `targets`：子列表，以及中转时的分片、密钥）；别的地址一律 403。所以拿到会话地址的设备（包括冒充电视的）也不能借手机带着这一集的请求头去访问别处。
 - **播放页**（`components/player/cast-control.ts`、`CastPanel.tsx`、`CastOverlay.tsx`）：投屏时本地播放器暂停（保留地址），画面换成投屏控制；投放只在一处发生——当前这一集解析出的地址与上次投出去的不同就投（开始投屏、手动换集、自动下一集都走这里）；电视的进度照常记历史；电视停下时位置离结尾不到 20 秒算播完，投下一集；结束投屏后在手机上从电视的位置接着播；离开播放页即结束投屏（没有别处能控制它）。退到后台、息屏时由后台播放服务保住进程（见“后台播放”），通知栏与锁屏控制的是电视。
 
 **错误文案在 TSX**：`lib/playback-error.ts` 把 `code` / `status` 转成中文；原始信息只写日志。

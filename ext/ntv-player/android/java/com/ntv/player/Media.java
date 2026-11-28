@@ -99,8 +99,14 @@ final class Media {
         return url.toLowerCase(Locale.ROOT).contains(".m3u8");
     }
 
+    /** A DASH manifest (decided by the URL, the same as Rust's PlayMedia::is_dash). */
+    boolean isDash() {
+        return url.toLowerCase(Locale.ROOT).contains(".mpd");
+    }
+
+    /** It uses the concurrent range transfer: a single file (not an HLS or DASH playlist of short requests) needing several connections or renewal. */
     boolean transfers() {
-        return !isHls() && (connections > 1 || renewable);
+        return !isHls() && !isDash() && (connections > 1 || renewable);
     }
 
     /** The same file with only a new URL or new headers (a renewal). */

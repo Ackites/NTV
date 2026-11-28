@@ -51,8 +51,10 @@ final class MediaSources {
 
     MediaSource create(Media media) {
         MediaItem.Builder item = new MediaItem.Builder().setUri(media.url);
+        // A resource site's m3u8 URL often carries query parameters or has no extension, so marking HLS and DASH explicitly is safer (DASH goes to the dash module through DefaultMediaSourceFactory)
         boolean hls = media.isHls();
         if (hls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        else if (media.isDash()) item.setMimeType(MimeTypes.APPLICATION_MPD);
         // A single file is cached by its stable identity: a signed direct link differs every time, yet a downloaded episode is still read locally
         else item.setCustomCacheKey(media.key);
         // The download cache is checked first (a downloaded episode is read locally) and only otherwise does it go online

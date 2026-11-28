@@ -14,6 +14,7 @@ import androidx.media3.datasource.cache.Cache;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.datasource.cache.NoOpCacheEvictor;
 import androidx.media3.datasource.cache.SimpleCache;
+import androidx.media3.exoplayer.dash.offline.DashDownloader;
 import androidx.media3.exoplayer.hls.offline.HlsDownloader;
 import androidx.media3.exoplayer.offline.DefaultDownloadIndex;
 import androidx.media3.exoplayer.offline.Download;
@@ -207,10 +208,12 @@ public final class Downloads {
         });
     }
 
+    /** The download request: a single file is cached by its stable identity while HLS and DASH segments go by their own URLs. */
     private static DownloadRequest request(String id, Media media, JSONObject data) {
         DownloadRequest.Builder request = new DownloadRequest.Builder(id, Uri.parse(media.url))
                 .setData(data.toString().getBytes(StandardCharsets.UTF_8));
         if (media.isHls()) request.setMimeType(MimeTypes.APPLICATION_M3U8);
+        else if (media.isDash()) request.setMimeType(MimeTypes.APPLICATION_MPD);
         else request.setCustomCacheKey(media.key);
         return request.build();
     }
@@ -451,6 +454,9 @@ public final class Downloads {
                     .build();
             if (MimeTypes.APPLICATION_M3U8.equals(request.mimeType)) {
                 return new HlsDownloader.Factory(cached).setExecutor(executor).create(item);
+            }
+            if (MimeTypes.APPLICATION_MPD.equals(request.mimeType)) {
+                return new DashDownloader.Factory(cached).setExecutor(executor).create(item);
             }
             return new ProgressiveDownloader(item, cached, executor);
         }

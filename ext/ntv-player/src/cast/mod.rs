@@ -307,10 +307,22 @@ fn discover() {
 
 /// ([`PlayMedia::transfers`]: the TV pulls with a single connection and cannot renew an expired signed direct link), otherwise the original URL is used.
 /// Through the proxy this episode's URL is the first one the session allows and the rest are added as the proxy rewrites playlists ([`rewrite::Rewritten::targets`]).
+/// DASH can only be pulled by the TV directly: the proxy only rewrites HLS playlists, so after relaying a DASH manifest the TV could not fetch its segments, and a DASH needing the proxy is reported unsupported.
 fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> {
     let media = &request.media;
     let hls = media.is_hls();
     let relay = !media.headers.is_empty() || request.local || media.transfers();
+    if media.is_dash() {
+        if relay {
+            return Err("这一集是 DASH 片源，需要请求头或已下载时不能投屏".to_owned());
+        }
+        return Ok(Media {
+            url: media.url.clone(),
+            mime: "application/dash+xml",
+            title: request.title.clone(),
+            start: request.start,
+        });
+    }
     let url = if hls || relay {
         let ip = local_ip_towards(&renderer.av_transport).ok_or("找不到手机在局域网里的地址")?;
         let route = if hls {

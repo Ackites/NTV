@@ -70,8 +70,14 @@ impl PlayMedia {
         self.url.to_ascii_lowercase().contains(".m3u8")
     }
 
+    /// A DASH manifest (decided by the URL, the same as Java's `Media.isDash`).
+    pub fn is_dash(&self) -> bool {
+        self.url.to_ascii_lowercase().contains(".mpd")
+    }
+
+    /// It uses the concurrent range transfer: a single file (not an HLS or DASH playlist) needing several connections or renewal (the same as Java's `Media.transfers`).
     pub fn transfers(&self) -> bool {
-        !self.is_hls() && (self.connections > 1 || self.renewable)
+        !self.is_hls() && !self.is_dash() && (self.connections > 1 || self.renewable)
     }
 }
 
@@ -92,5 +98,9 @@ mod tests {
         let m: PlayMedia =
             serde_json::from_str(r#"{"url":"https://a.com/x.m3u8?t=1","connections":4}"#).unwrap();
         assert!(m.is_hls() && !m.transfers());
+        let m: PlayMedia =
+            serde_json::from_str(r#"{"url":"https://a.com/v/manifest.mpd","renewable":true}"#)
+                .unwrap();
+        assert!(m.is_dash() && !m.transfers());
     }
 }

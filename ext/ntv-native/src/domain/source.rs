@@ -23,7 +23,9 @@ const MAX_PEOPLE: usize = 40;
 /// At most this many connections at once for one file (a plugin asking for more gets this): measured on Quark, 4 is where it turns, 8 gets throttled instead; the rest is headroom for other cloud drives.
 pub const MAX_CONNECTIONS: u32 = 8;
 
-const MEDIA_EXTENSIONS: &[&str] = &[".m3u8", ".mp4", ".flv", ".mkv", ".webm", ".mov", ".m4v"];
+const MEDIA_EXTENSIONS: &[&str] = &[
+    ".m3u8", ".mpd", ".mp4", ".flv", ".mkv", ".webm", ".mov", ".m4v", ".ts", ".avi",
+];
 
 /// The kind of a playback source video. The plugin's spelling is case insensitive and may carry spaces; absent or unrecognized counts as uncertain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Serialize)]
@@ -282,6 +284,13 @@ mod tests {
             "https://v.lzcdn31.com/20261006/12413_83b015d8/index.m3u8"
         ));
         assert!(is_media_url("HTTP://a.com/x.MP4?sign=1&t=2"));
+        for url in [
+            "https://a.com/v/manifest.mpd",
+            "https://a.com/1.ts",
+            "https://a.com/1.AVI?x=1",
+        ] {
+            assert!(is_media_url(url), "{url}");
+        }
         assert!(!is_media_url(
             "https://v.lzcdn31.com/share/9d0c28b6d738ff820e4fa6cb7e659344"
         ));
@@ -408,8 +417,16 @@ mod tests {
         assert_eq!(e.subtitles.len(), 1);
         assert_eq!(e.subtitles[0].language.as_deref(), Some("zh-Hans"));
         // Not an array or not written both mean no subtitles
-        assert!(ep(json!({ "url": "https://a.com/1.mkv", "subtitles": "x" })).subtitles.is_empty());
-        assert!(ep(json!({ "url": "https://a.com/1.mkv" })).subtitles.is_empty());
+        assert!(
+            ep(json!({ "url": "https://a.com/1.mkv", "subtitles": "x" }))
+                .subtitles
+                .is_empty()
+        );
+        assert!(
+            ep(json!({ "url": "https://a.com/1.mkv" }))
+                .subtitles
+                .is_empty()
+        );
     }
 
     #[test]

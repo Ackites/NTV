@@ -4,7 +4,8 @@
     "androidx.media3:media3-exoplayer-hls:1.11.1",
     "androidx.media3:media3-datasource-okhttp:1.11.1",
     "androidx.media3:media3-ui:1.11.1",
-    "io.github.peerless2012:ass-media:0.6.0-beta01"
+    "io.github.peerless2012:ass-media:0.6.0-beta01",
+    "androidx.media3:media3-exoplayer-dash:1.11.1"
   ],
   "resolved": [
     {
@@ -31,6 +32,11 @@
       "path": "android/maven/io.github.peerless2012/ass-media-0.6.0-beta01.aar",
       "library": "io.github.peerless2012:ass-media:0.6.0-beta01",
       "sha256": "39d53c72bfddefb9a69d4e0af06a47f8fe4d4dad9f44dfcb96fca0b6712f98f2"
+    },
+    {
+      "path": "android/maven/androidx.media3/media3-exoplayer-dash-1.11.1.aar",
+      "library": "androidx.media3:media3-exoplayer-dash:1.11.1",
+      "sha256": "eda5ca5879d1016b2f6cb7a79fd8bef864017a3e62e8ece8c25b3a595373920c"
     },
     {
       "path": "android/maven/androidx.exifinterface/exifinterface-1.3.6.aar",

@@ -27,7 +27,12 @@ pub enum SubtitleFormat {
 impl SubtitleFormat {
     /// The format name a plugin wrote: case insensitive, possibly with spaces and a leading dot.
     fn parse(text: &str) -> Option<Self> {
-        match text.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+        match text
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
+            .as_str()
+        {
             "srt" | "subrip" => Some(Self::Srt),
             "ass" | "ssa" => Some(Self::Ass),
             "vtt" | "webvtt" => Some(Self::Vtt),

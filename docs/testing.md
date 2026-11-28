@@ -160,7 +160,9 @@ node tools/fake-cms.mjs http://127.0.0.1:8090/hls/subs.mkv
 - 选“不存在的字幕”：日志里 `missing.srt` 404 几次，**播放照常**、不出错误层；
 - 切到 HLS 线路再选“外挂 SRT”，同样显示。
 
-测完在插件页删除这个插件（连同它的播放源），把那部影视的播放源换回去。
+格式：同一个测试插件再加三条线路——DASH（`ffmpeg … -f dash -seg_duration 4 dash/manifest.mpd`）、TS（`-pix_fmt yuv420p -f mpegts sample.ts`）、AVI（`-c:v mpeg4 -c:a mp3 sample.avi`），逐条播放应都能出画面；DASH 线路“下载”这一集应显示“已下载”（假资源站日志里音视频两路 `chunk-stream*-*.m4s` 都取到最后一段）。生成测试片时视频要 `yuv420p`：`testsrc` 是 RGB，libx264 默认编成 High 4:4:4，手机的硬件解码器解不了（报“视频解码失败”，是片子的问题）。
+
+测完在插件页删除这个插件（连同它的播放源），删掉测试下载，把那部影视的播放源换回去。
 
 ## 请求头（Referer）
 
