@@ -1,5 +1,8 @@
 // Plugins: the built-in and subscribed ones with one row per plugin (a plugin offering several capabilities still appears once, its subtitle listing them);
+// a capability filter at the top (all, media library, playback source, web resolving, theme) shows a multi-capability plugin under each of its capabilities.
 // The icon tile takes the icon of a single capability and the generic one for several, colored while in use and grey otherwise.
+// Badges at the right mark what is in use, what needs configuring and what has an update waiting. The added plugin repositories follow below (a tap browses and installs) and the "＋" at the right of the title adds a plugin (a URL, a repository or a pasted script).
+// Which home source and theme are chosen and the enablement and order of the playback sources and web resolvers live on their own pages in "我的".
 import type { Capability } from "ntv-native";
 import { signal, View } from "nsh";
 import { CapabilityFilter, CapabilityTile, capabilityNames } from "../components/capabilities";
@@ -12,7 +15,7 @@ import { isResolverEnabled } from "../store/resolvers";
 import { isConfigured } from "../store/settings";
 import { subscriptionById } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
-import { Badge, Button, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
+import { Badge, IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
 
 export function Plugins() {
   /** The capability filtered by; null for all. */
@@ -22,7 +25,11 @@ export function Plugins() {
     return f ? allPlugins().filter((p) => provides(p, f)) : allPlugins();
   };
   return (
-    <Page title="插件" onBack={() => nav.pop()}>
+    <Page
+      title="插件"
+      onBack={() => nav.pop()}
+      actions={<IconButton icon="plus" variant="glass" label="添加插件" onPress={() => nav.push({ name: "plugin-add" })} />}
+    >
       <PageBody>
         <CapabilityFilter
           present={allPlugins().flatMap((p) => p.manifest.provides)}
@@ -66,14 +73,6 @@ export function Plugins() {
             </Each>
           </ListSection>
         </If>
-        <Button
-          label="添加插件"
-          icon="plus"
-          variant="secondary"
-          size="lg"
-          class="self-stretch"
-          onPress={() => nav.push({ name: "plugin-add" })}
-        />
       </PageBody>
     </Page>
   );
@@ -90,6 +89,7 @@ function describe(plugin: Plugin): string {
   return parts.join(" · ");
 }
 
+/** In use: the home source, the current theme, a plugin with enabled playback sources or an enabled web resolver. */
 const inUse = (plugin: Plugin) =>
   (provides(plugin, "catalog") && isPrimary(plugin)) ||
   isActiveTheme(plugin) ||
