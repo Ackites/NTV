@@ -151,6 +151,36 @@ test("下载：播放页加入下载，下载页按影视分组，下载完离�
   expect(app.count("第01集")).toBe(0);
 });
 
+test("下载：读不了的旧下载连同数据删掉；播放源删了以后，分组标题与离线播放仍写下载时的播放源名", async () => {
+  const fake = fakeDownloads();
+  // One in an old format: its metadata holds no source name and no original episode
+  const media = { url: "https://a.example/old.m3u8", headers: {}, key: "https://a.example/old.m3u8", connections: 1, renewable: false };
+  fake.tasks.push({ id: "old", media, meta: JSON.stringify({ instance: "a", itemId: "1", lineName: "线路A", episodeIndex: 0, episodeName: "第01集" }) });
+  const app = await open(APP, { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": fake.module } });
+  await app.waitUntil(() => !fake.tasks.some((t) => t.id === "old"));
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("甲站 · 第01集");
+  await app.press("role:button[下载]");
+  await app.press("label:下载第02集");
+  await app.waitUntil(() => fake.tasks.length === 1);
+  expect(JSON.parse(fake.tasks[0].meta)).toMatchObject({ instance: "a", sourceName: "甲站", episode: { name: "第02集" } });
+  fake.finish();
+
+  // The app is reopened after deleting the source
+  const storage = { ...app.storage() };
+  delete storage["ntv.instances.v1"];
+  const again = await open(APP, { storage, network: cmsWith("肖申克的救赎", "1994").network, modules: { "ntv-player": fake.module } });
+  await again.press("role:tab[我的]");
+  await again.press("下载");
+  await again.waitFor("label:肖申克的救赎");
+  await again.press("label:肖申克的救赎");
+  await again.waitFor("甲站");
+  await again.press("第02集");
+  await again.waitFor("甲站 · 第02集");
+});
+
 test("下载：详情页点下载先查找播放源，找到后弹出下载面板", async () => {
   const fake = fakeDownloads();
   const app = await open(APP, { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": fake.module } });

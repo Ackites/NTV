@@ -7,12 +7,15 @@ import { signal } from "nsh";
 import type { Episode, PlayLine } from "ntv-native";
 import { type DownloadItem, Downloads, type DownloadState, type PlayMedia } from "ntv-player";
 import { playUrlOf } from "../lib/playability";
+import { instanceById } from "./instances";
 import { isSnapshot, type MediaKey, type MediaSnapshot, mediaKeyOf, sameMedia } from "./snapshot";
 
 /** The metadata stored in a download, needed for offline playback and the history. */
 export interface DownloadMeta {
   media: MediaSnapshot;
   instance: string;
+  /** The source's name at download time, still shown after the source is deleted (its current name is used while it exists, see sourceNameOf). */
+  sourceName: string;
   itemId: string;
   lineName: string;
   episodeIndex: number;
@@ -180,10 +183,37 @@ function poll() {
  */
 export function refresh(): Promise<void> {
   return Promise.resolve(Downloads.list()).then((list) => {
-    items.set(list.flatMap((d) => parseItem(d) ?? []));
-    for (const d of items()) if (d.renew) void renew(d);
+    const parsed: Download[] = [];
+    for (const d of list) {
+      const item = parseItem(d);
+      if (item) parsed.push(item);
+      else if (d.state !== "removing") removeUnreadable(d.id);
+    }
+    items.set(parsed);
+    for (const d of parsed) if (d.renew) void renew(d);
   });
 }
+
+/** The unreadable downloads already asked to be deleted, deleted once each. */
+const discarded = new Set<string>();
+
+/**
+ * A download whose metadata cannot be read (an old format, damaged data) cannot be seen or deleted in the UI, so it goes along with the data already downloaded and gives the space back to the user.
+ * (One whose episode itself cannot be read is deleted by the native side at start-up.)
+ */
+function removeUnreadable(id: string) {
+  if (discarded.has(id)) return;
+  discarded.add(id);
+  console.warn(`ntv.downloads 删除读不了的下载 ${id}`);
+  Downloads.remove(id);
+}
+
+/** The source name in a group title and in offline playback: the current name while the source exists (following a rename) and the one recorded at download time once it is deleted. */
+export const sourceNameOf = (meta: DownloadMeta) => instanceById(meta.instance)?.name ?? meta.sourceName;
+
+/** The source name recorded when this media was downloaded on the source `instance` (used by offline playback after the source is deleted); undefined without a download. */
+export const downloadedSourceName = (media: MediaKey, instance: string) =>
+  items().find((d) => d.meta.instance === instance && sameMedia(d.meta.media, media))?.meta.sourceName;
 
 function parseItem(d: DownloadItem): Download | null {
   let meta: unknown;
@@ -203,6 +233,7 @@ function isMeta(v: unknown): v is DownloadMeta {
   return (
     isSnapshot(m.media) &&
     typeof m.instance === "string" &&
+    typeof m.sourceName === "string" &&
     typeof m.itemId === "string" &&
     typeof m.lineName === "string" &&
     typeof m.episodeIndex === "number" &&

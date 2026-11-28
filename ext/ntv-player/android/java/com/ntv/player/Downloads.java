@@ -26,9 +26,11 @@ import androidx.media3.exoplayer.offline.DownloaderFactory;
 import androidx.media3.exoplayer.offline.ProgressiveDownloader;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -293,18 +295,31 @@ public final class Downloads {
 
     /** Reads every download out of the database at start-up. */
     private static void loadAll(DownloadManager m) {
+        List<String> unreadable = new ArrayList<>();
         try (DownloadCursor cursor = m.getDownloadIndex().getDownloads()) {
             synchronized (snapshot) {
                 snapshot.clear();
                 while (cursor.moveToNext()) {
                     Download d = cursor.getDownload();
-                    snapshot.put(d.request.id, describe(d));
+                    if (readable(d)) snapshot.put(d.request.id, describe(d));
+                    else unreadable.add(d.request.id);
                 }
             }
         } catch (Exception e) {
             Log.w(TAG, "读取下载列表失败", e);
         }
+        // An unreadable download (an old format, broken data) cannot be seen or deleted in the UI, so it goes along with its data and the space returns to the user
+        for (String id : unreadable) {
+            Log.w(TAG, "删除读不了的下载：" + id);
+            m.removeDownload(id);
+        }
         refresh();
+    }
+
+    /** Whether this episode ({@link Media}) is among the downloaded data. */
+    private static boolean readable(Download d) {
+        JSONObject stored = parseData(d.request.data).optJSONObject("media");
+        return stored != null && Media.of(stored) != null;
     }
 
     /** Main thread: refreshes the snapshot from the manager's current downloads and comes back in a second while any are still running. */

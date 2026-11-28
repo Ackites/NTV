@@ -38,7 +38,7 @@ import { darkWhile } from "../lib/theme";
 import { nav } from "../nav";
 import { castPause, castPlay, castSeek, castStatus, castVolume } from "../store/cast";
 import { fetchDetail } from "../store/catalog";
-import { downloadOf } from "../store/downloads";
+import { downloadedSourceName, downloadOf } from "../store/downloads";
 import { imageReferer, pluginById } from "../store/plugins";
 import { instanceById } from "../store/instances";
 import { playbackRate, resizeMode, setPlaybackRate, setResizeMode, setSkip } from "../store/player-prefs";
@@ -187,7 +187,8 @@ export function Player(props: {
    */
   const subtitle = () => {
     const multiLine = props.lines.filter(lineCanPlay).length > 1;
-    return [instanceById(props.instance)?.name, multiLine ? session.line()?.name : null, session.episode()?.name]
+    // The source is deleted (playing a downloaded episode offline): the name recorded at download time is used
+    return [instanceById(props.instance)?.name ?? downloadedSourceName(props.media, props.instance), multiLine ? session.line()?.name : null, session.episode()?.name]
       .filter(Boolean)
       .join(" · ");
   };

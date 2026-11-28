@@ -6,6 +6,7 @@ import { stateLabel } from "../../lib/download-label";
 import { errorMessage } from "../../lib/error";
 import { canPlay } from "../../lib/playability";
 import { type DownloadMeta, downloadOf, removeDownload, startDownload, watchDownloads } from "../../store/downloads";
+import { instanceById } from "../../store/instances";
 import type { MediaSnapshot } from "../../store/snapshot";
 import { Button, Chip, PanelSection } from "../../ui";
 
@@ -17,6 +18,7 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
   const metaOf = (index: number, episode: Episode): DownloadMeta => ({
     media: props.media,
     instance: props.instance,
+    sourceName: instanceById(props.instance)?.name ?? "",
     itemId: props.itemId,
     lineName: props.line.name,
     episodeIndex: index,
