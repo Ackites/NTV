@@ -1,3 +1,4 @@
+// the search box expanding in place and "我的" a separate two column page). No page carries a title and the content starts at the top. An unselected tab is hidden rather than unmounted, keeping its scroll position and the rest when switched back to.
 // The home page and search load only after the media library's settings are read, subscribed plugins are checked for updates once in the background and a chosen theme plugin's theme is applied.
 // At start-up a logo cover matching the system splash screen sits on top (ui/launch-cover) and fades out to the home page once its rankings are ready,
 // or 1.5 seconds after the settings are read when a plugin is too slow (the home page showing a spinner), so it never stays on the splash screen.
@@ -6,8 +7,9 @@ import { applyTheme } from "../lib/theme";
 import { catalogReady, primaryKey } from "../store/catalog";
 import { activeTheme, themeKey, themeLoaded } from "../store/theme";
 import { autoCheckUpdates } from "../store/subscriptions";
-import { hideLaunchCover, Page, type TabItem, TabLayout, TabPane } from "../ui";
+import { hideLaunchCover, Page, TABLET, type TabItem, TabLayout, TabPane } from "../ui";
 import { Home } from "./Home";
+import { TabletHome } from "./main/TabletHome";
 import { Mine } from "./Mine";
 import { Search } from "./Search";
 
@@ -20,8 +22,6 @@ const TABS: readonly TabItem<TabId>[] = [
 ];
 
 export function Main() {
-  const tab = signal<TabId>("home");
-  const title = () => TABS.find((t) => t.id === tab())?.label ?? "";
   /** The key rebuilding the home page and search by source; empty until the settings are read (nothing loads). */
   const keys = () => (catalogReady() ? [primaryKey()] : []);
   // The theme is reapplied only when the plugin, the version or the settings change, falling back to the default on an error
@@ -38,17 +38,33 @@ export function Main() {
     setTimeout(hideLaunchCover, 1500);
     untracked(() => void autoCheckUpdates());
   });
+  if (TABLET) {
+    return (
+      <Page title="首页" bar="none">
+        {/* 换了首页来源（或改了它的配置项）时整页重建，重新加载 */}
+        <Each of={keys()} key={(k) => k}>
+          {() => <TabletHome onReady={hideLaunchCover} />}
+        </Each>
+      </Page>
+    );
+  }
+  return <PhoneTabs keys={keys()} />;
+}
+
+function PhoneTabs(props: { keys: string[] }) {
+  const tab = signal<TabId>("home");
+  const title = () => TABS.find((t) => t.id === tab())?.label ?? "";
   return (
     <Page title={title()} bar="none">
       <TabLayout items={TABS} selected={tab()} onSelect={(id) => tab.set(id)}>
         <TabPane active={tab() === "home"}>
           {/* 换了首页来源（或改了它的配置项）时整页重建，重新加载 */}
-          <Each of={keys()} key={(k) => k}>
+          <Each of={props.keys} key={(k) => k}>
             {() => <Home onReady={hideLaunchCover} />}
           </Each>
         </TabPane>
         <TabPane active={tab() === "search"}>
-          <Each of={keys()} key={(k) => k}>
+          <Each of={props.keys} key={(k) => k}>
             {() => <Search />}
           </Each>
         </TabPane>

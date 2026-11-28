@@ -1,25 +1,26 @@
 // The layout scale: the page margins, readable width, wide screen test and poster grid columns of a phone and a tablet. Pages and components take the tablet adaptation from here instead of judging the device themselves.
 //
 // - A tablet is judged by `platform.idiom` (on Android the shortest side being 600dp or more, whatever the orientation) rather than by width, since a phone sideways also has 640dp or more.
+// - A wide screen is a sideways tablet: the detail page moves to a side column over a full screen still and the playback page lists the episodes beside the video. It follows rotation (subscribed where read).
+// - The page margins are 16 on a phone and 48 on a tablet (which gets more breathing room); the horizontal rows, section titles and body text share one margin so the content's left edges line up.
 // - The readable width: list, form and explanatory pages center into one column on a tablet (720 at most) instead of filling the screen.
+// - A tablet has no navigation bar: the home page carries a search box and buttons at the top (pages/main/TabletHome) and "我的" is a two column settings page (pages/Settings).
 import { platform, windowSize } from "nsh";
 
 /** A tablet, which does not change while running. */
 export const TABLET = platform.idiom === "pad";
 
-export const RAIL_WIDTH = 96;
-
 /** The page's horizontal margins (points). */
-export const GUTTER = TABLET ? 32 : 16;
+export const GUTTER = TABLET ? 48 : 16;
 
 /** The class of the page's horizontal margins, for content leaving its own margins (section titles, a horizontal row's contentClass, body text). */
-export const GUTTER_X = TABLET ? "px-8" : "px-4";
+export const GUTTER_X = TABLET ? "px-12" : "px-4";
 
 /** The class of the page's horizontal outer margins, for blocks without padding of their own (cards). */
-export const GUTTER_MX = TABLET ? "mx-8" : "mx-4";
+export const GUTTER_MX = TABLET ? "mx-12" : "mx-4";
 
 /** Cancels the outer page margins and fills the page width (where the outer layer has margins and this block has to scroll sideways to the edges). */
-export const BLEED_X = TABLET ? "-mx-8" : "-mx-4";
+export const BLEED_X = TABLET ? "-mx-12" : "-mx-4";
 
 /** A readable width column, centered and at most 720 points on a tablet and the full width on a phone. */
 export const READABLE = "w-full max-w-[720px] self-center";
@@ -30,14 +31,20 @@ export function wideLayout(): boolean {
   return TABLET && width > height;
 }
 
-export function tabContentWidth(): number {
-  return windowSize().width - (TABLET ? RAIL_WIDTH : 0);
-}
-
 /** The minimum width (points) of a poster column on a tablet, giving about 4 columns upright and 7 to 8 sideways. */
 const MIN_POSTER_WIDTH = 128;
 
+/** A grid narrower than this (points) is laid out like a phone's: the "我的" side column upright is only 300 to 500 points wide, where a margin of 48 takes too much. */
+const COMPACT_GRID = 600;
+
+/** Whether a poster grid of `width` is laid out like a phone's (margin 16): a phone, or a narrow grid on a tablet. */
+export function compactGrid(width: number): boolean {
+  return !TABLET || width < COMPACT_GRID;
+}
+
+/** The poster grid's column count: always 3 on a phone and, on a tablet, the grid's real width less the margins, at least 3. */
 export function posterColumns(width: number): number {
   if (!TABLET) return 3;
-  return Math.max(4, Math.floor((width - 2 * GUTTER) / MIN_POSTER_WIDTH));
+  const gutter = compactGrid(width) ? 16 : GUTTER;
+  return Math.max(3, Math.floor((width - 2 * gutter) / MIN_POSTER_WIDTH));
 }

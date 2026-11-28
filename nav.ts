@@ -1,10 +1,22 @@
-import { createNavStack } from "nsh/base";
+// The app's navigation: one root navigation stack plus, on a tablet, the stack of the "我的" column; pages move forward and back through `nav` only and never touch the stacks themselves.
+//
+// - the root stack (`rootStack`, App.tsx's NavStack) has the home page at its root (three tabs on a phone) with detail, playback and other pages over it.
+// - the column stack (`paneStack`, the right column of a tablet's "我的", pages/Settings): as in an iPad's settings, the page picked on the left is the column's first page
+//   and the pages opened from it (a plugin detail, editing a playback source...) push inside the column, where going back only pops the column.
+// - `nav.push` routes by kind: with "我的" on top of the root stack the pages belonging to it (`PANE_ROUTES`) go into the column while the rest (detail, playback) cover the whole screen on the root stack;
+//   opening one of the left column's items from elsewhere on a tablet (the home page's download button, "继续观看 → 全部") opens "我的" with that item picked rather than covering the screen with a page of its own;
+//   `nav.pop` and `nav.replace` act on the stack holding the page the user is looking at, and only a visible page calls them, so the choice is never wrong.
+// - The Android back key goes through nsh to the innermost stack that can still pop (the root one once the column holds a single page), which matches these rules.
+import { createNavStack, type NavStackState } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import type { MatchTarget } from "./lib/match/target";
 import type { MediaRef, MediaSnapshot } from "./store/snapshot";
+import { TABLET } from "./ui/layout";
 
 export type Route =
   | { name: "main" }
+  /** A tablet's "我的": the left column of grouped lists with the picked page in the right one (paneStack). On a phone "我的" is a tab and this route is not used. */
+  | { name: "settings" }
   /** The playback source instances, adding one (`plugin` being the plugin providing source, with the plugin picked first when absent) and editing one (rename, delete). */
   | { name: "sources" }
   | { name: "source-add"; plugin?: string }
@@ -43,7 +55,101 @@ export type Route =
       start: number;
     };
 
-export const nav = createNavStack<Route>([{ name: "main" }]);
+/** The routes the column may hold: the pages of "我的". */
+export type PaneRoute = Extract<Route, { name: (typeof PANE_ROUTE_NAMES)[number] }>;
+
+const PANE_ROUTE_NAMES = [
+  "history",
+  "favorites",
+  "downloads",
+  "download-detail",
+  "catalogs",
+  "sources",
+  "source-add",
+  "source-edit",
+  "resolvers",
+  "themes",
+  "plugins",
+  "plugin",
+  "plugin-add",
+  "plugin-index",
+  "about",
+  "gallery",
+] as const;
+
+const PANE_ROUTES: ReadonlySet<string> = new Set(PANE_ROUTE_NAMES);
+
+const isPaneRoute = (route: Route): route is PaneRoute => PANE_ROUTES.has(route.name);
+
+/** The items of a tablet's "我的" left column, which are the only ones the column's first page can be. */
+const SIDEBAR_ROUTES: ReadonlySet<string> = new Set([
+  "history",
+  "favorites",
+  "downloads",
+  "catalogs",
+  "sources",
+  "resolvers",
+  "themes",
+  "plugins",
+  "about",
+  "gallery",
+] satisfies PaneRoute["name"][]);
+
+/** The root navigation stack (rendered by App.tsx). */
+export const rootStack = createNavStack<Route>([{ name: "main" }]);
+
+/** The navigation stack of the "我的" column (a tablet, rendered by pages/Settings), whose first page is the item picked on the left, the playback history by default. */
+export const paneStack = createNavStack<PaneRoute>([{ name: "history" }]);
+
+/** Whether "我的" (on a tablet) is on top of the root stack, in which case the pages belonging to it go into the column. */
+function paneShown(): boolean {
+  const routes = rootStack.routes();
+  return routes[routes.length - 1]?.name === "settings";
+}
+
+/** The stack holding the page the user is looking at: the column once it has pushed a page and the root stack otherwise. */
+function currentStack(): NavStackState<Route> | NavStackState<PaneRoute> {
+  return paneShown() && paneStack.routes().length > 1 ? paneStack : rootStack;
+}
+
+export const nav = {
+  /** Opens a page: one of "我的" goes into the column while "我的" shows, opening one of the left column's items from elsewhere on a tablet opens "我的" with it picked, and everything else covers the root stack. */
+  push(route: Route) {
+    if (paneShown() && isPaneRoute(route)) paneStack.push(route);
+    else if (TABLET && isPaneRoute(route) && SIDEBAR_ROUTES.has(route.name)) openSettings(route);
+    else rootStack.push(route);
+  },
+  /** Leaves the current page. */
+  pop() {
+    currentStack().pop();
+  },
+  /** Replaces the current page with another (the plugin page after adding one), doing so in the stack holding it. */
+  replace(route: Route) {
+    if (paneShown() && isPaneRoute(route)) {
+      // A page above the column's first is replaced, and with only the first one left (which cannot happen since the add page is always pushed) it pushes instead
+      if (paneStack.routes().length > 1) paneStack.replace(route);
+      else paneStack.push(route);
+    } else rootStack.replace(route);
+  },
+};
+
+/** Opens "我的" (a tablet) with the column on `select` (one of the left column's items), or back at the first page of the item picked last without one. */
+export function openSettings(select?: PaneRoute) {
+  const first = select ?? paneStack.routes()[0];
+  if (first) paneStack.setRoutes([first]);
+  rootStack.push({ name: "settings" });
+}
+
+/** Leaves "我的" (the back button of a tablet's left column), leaving the whole split page however many pages the column pushed. */
+export function closeSettings() {
+  const routes = rootStack.routes();
+  if (routes[routes.length - 1]?.name === "settings") rootStack.pop();
+}
+
+/** Picks an item on the left, replacing the column with it (tapping the same item again returning to its first page). */
+export function selectPane(route: PaneRoute) {
+  paneStack.setRoutes([route]);
+}
 
 /** Opens a media detail, showing the card's title, poster and backdrop first and replacing them once the detail loads. A season number (continue watching, the history) opens that season. */
 export function openMedia(catalog: string, m: Omit<MediaRef, "catalog">) {

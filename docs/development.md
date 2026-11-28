@@ -60,6 +60,7 @@ CLI、宿主与 crate 必须是同一版本：
 - `"rust"` 里的每个 crate 都要有 `#[native_module]`；`ntv-player` 只注册原生组件，导出一个空的 UI 集。
 - 页面只从 `ui/` 引入控件；新控件先在 `ui/` 实现，并加到 `pages/UiGallery.tsx`（「我的 → 组件展示」，只在 `nsh run` / `nsh dev` 等开发构建里有入口，正式包没有）。浮在画面上的控件用 `GlassBackdrop` 做背后的玻璃，不要自己写模糊与底色（主题插件要能换）。
 - **平板适配**：边距、可读宽度、宽屏判断与网格列数只从 `ui/layout.ts` 取（`GUTTER_X`、`READABLE`、`wideLayout()`、`posterColumns` 等，见 [architecture.md](architecture.md#界面)），不在页面里判断设备或写死 `px-4`；列表、表单类页面的正文用 `PageBody`。
+- **导航**：页面只用 `nav.push / pop / replace`（`nav.ts`），不直接碰 `rootStack` / `paneStack`；新增“我的”里的页面时把路由名加进 `nav.ts` 的 `PANE_ROUTE_NAMES`（左栏的项还要加进 `SIDEBAR_ROUTES` 与 `pages/mine/entries.ts`），并在 `pages/routes.tsx` 里接上页面。页面的最外层必须是 `Page`（`NavStack` 要求每个路由渲染出来的最外层就是 `NavPage`）。
 - **页面不加说明文字**：不写分组下的解释、输入框下的提示、空状态里的操作指引、功能介绍段落。界面靠标题、图标、徽章和控件状态（禁用等）自己说明白；只显示信息与状态（版本、数量、出错原因、“正在使用”）。所以 `ListSection` 没有 footer、`Field` 没有 hint。
 - 存储键带版本号（如 `ntv.history.v3`，全部键见 [architecture.md](architecture.md#插件的状态store)）；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
 - 提交信息中文，前缀 `feat:` / `fix:` / `refactor:` / `perf:` / `chore:` / `docs:`。

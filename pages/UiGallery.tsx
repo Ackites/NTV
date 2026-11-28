@@ -19,9 +19,13 @@ import {
   PageBody,
   Panel,
   ProgressRing,
+  SearchField,
   SectionHeader,
   SelectRow,
   Separator,
+  SidebarCard,
+  SidebarItem,
+  SidebarSection,
   Skeleton,
   Spinner,
   TextField,
@@ -63,6 +67,9 @@ export function UiGallery() {
   const enabled = signal(true);
   const region = signal("cn");
   const panel = signal<"right" | "bottom" | null>(null);
+  const draft = signal("");
+  const expanded = signal(false);
+  const side = signal("history");
 
   const startBusy = () => {
     busy.set(true);
@@ -183,6 +190,35 @@ export function UiGallery() {
           </Field>
         </Section>
 
+        <Section title="展开的搜索框">
+          <View class="flex-row items-center gap-3">
+            <SearchField
+              value={draft()}
+              onChange={(v) => {
+                expanded.set(true);
+                draft.set(v);
+              }}
+              onSubmit={() => {}}
+              expanded={expanded()}
+              onExpand={() => expanded.set(true)}
+              label="搜索"
+              placeholder="电影、剧集、综艺"
+              accessibilityLabel="展开的搜索框"
+            />
+            <If when={expanded()} else={<View class="flex-1" />}>
+              <Button
+                label="取消"
+                variant="ghost"
+                size="sm"
+                onPress={() => {
+                  draft.set("");
+                  expanded.set(false);
+                }}
+              />
+            </If>
+          </View>
+        </Section>
+
         <Section title="徽章">
           <View class="flex-row flex-wrap items-center gap-2">
             <Badge label="更新至第8集" />
@@ -224,6 +260,19 @@ export function UiGallery() {
               onChange={(v) => region.set(v)}
             />
           </ListSection>
+        </Section>
+
+        <Section title="分栏左栏">
+          <View class="gap-6 rounded-(--radius) bg-card p-4">
+            <View class="flex-row gap-2">
+              <SidebarCard icon="history" color="blue" title="播放历史" caption="12 部" selected={side() === "history"} onPress={() => side.set("history")} />
+              <SidebarCard icon="star" color="orange" title="收藏" caption="暂无" selected={side() === "favorites"} onPress={() => side.set("favorites")} />
+            </View>
+            <SidebarSection title="功能">
+              <SidebarItem icon="film" color="indigo" title="首页来源" value="豆瓣" selected={side() === "catalogs"} onPress={() => side.set("catalogs")} />
+              <SidebarItem icon="server" color="green" title="播放源" value="3 个" selected={side() === "sources"} onPress={() => side.set("sources")} />
+            </SidebarSection>
+          </View>
         </Section>
 
         <Section title="加载">

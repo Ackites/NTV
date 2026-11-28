@@ -1,13 +1,13 @@
+// The tab layout of a root page (a phone): the navigation is a frosted glass capsule floating at the bottom of the content. A tablet has no tabs, its home page being pages/main/TabletHome.
 // nsh/base's Tabs/Tab provide the selected state, the screen reader and the indicator: the slightly lighter block behind the selected item springs to its new place natively, without JS,
 // while the newly shown tab's content fades in (`TabPane`). Both land at once where the system asks for reduced animation.
 // The system TabBar is not used, since its icons on Android need drawable resources while ours are drawn on a Canvas.
-import { createMotion, effect, type JSX, Text, View } from "nsh";
+// The bottom bar sits over the content, so a scrollable page puts a `TabBarSpacer` at the end of its content to let the last row scroll above it.
+import { createMotion, effect, type JSX, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { GlassBackdrop } from "./glass";
 import { Icon, type IconName } from "./icon";
-import { RAIL_WIDTH, TABLET } from "./layout";
-
-const SIDEBAR = TABLET;
+import { TABLET } from "./layout";
 
 export interface TabItem<T extends string> {
   id: T;
@@ -21,15 +21,8 @@ interface NavProps<T extends string> {
   onSelect: (id: T) => void;
 }
 
+/** The skeleton of a tab root page: the content area holds the `TabPane`s with the bottom navigation over it, and the caller holds the selection. */
 export function TabLayout<T extends string>(props: NavProps<T> & { children: JSX.Element }) {
-  if (SIDEBAR) {
-    return (
-      <View class="flex-1 flex-row">
-        <SideBar items={props.items} selected={props.selected} onSelect={props.onSelect} />
-        <View class="flex-1">{props.children}</View>
-      </View>
-    );
-  }
   return (
     <View class="flex-1">
       {props.children}
@@ -102,41 +95,7 @@ function BottomBar<T extends string>(props: NavProps<T>) {
   );
 }
 
-function SideBar<T extends string>(props: NavProps<T>) {
-  return (
-    <View class="items-center border-r border-border pt-4 pb-[env(safe-area-inset-bottom)]" style={{ width: RAIL_WIDTH }}>
-      <Tabs
-        orientation="vertical"
-        accessibilityLabel="主导航"
-        class="gap-2"
-        indicatorClass="inset-x-0 rounded-2xl bg-accent"
-      >
-        <Each of={[...props.items]} key={(item) => item.id}>
-          {(item) => (
-            <Tab
-              selected={props.selected === item().id}
-              accessibilityLabel={item().label}
-              onPress={() => props.onSelect(item().id)}
-              class="h-16 w-20 items-center justify-center gap-1 rounded-2xl"
-            >
-              <Icon name={item().icon} size="lg" tone={props.selected === item().id ? "highlight" : "muted"} />
-              <Text
-                class="text-[12px] line-clamp-1"
-                classList={{
-                  "font-semibold text-highlight": props.selected === item().id,
-                  "text-muted-foreground": props.selected !== item().id,
-                }}
-              >
-                {item().label}
-              </Text>
-            </Tab>
-          )}
-        </Each>
-      </Tabs>
-    </View>
-  );
-}
-
+/** Placed at the end of a root page's scrollable content (the home page, "我的"): on a phone it is as tall as the area the bottom navigation covers and on a tablet (without one) it only leaves a little bottom margin. */
 export function TabBarSpacer() {
-  return <View class={`${SIDEBAR ? "h-6" : "h-20"} mb-[env(safe-area-inset-bottom)]`} />;
+  return <View class={`${TABLET ? "h-6" : "h-20"} mb-[env(safe-area-inset-bottom)]`} />;
 }

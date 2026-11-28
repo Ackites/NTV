@@ -865,15 +865,10 @@ test("播放源管理：点按播放源改名，也可在编辑页删除", async
   await app.waitFor("还没有播放源");
 });
 
-test("导航：手机上是只有图标的底栏，平板上是写名称的侧边栏", async () => {
+test("导航（手机）：只有图标的底栏，三个 Tab", async () => {
   const phone = await open("./App.tsx");
-  expect(phone.count("role:tab[我的]")).toBe(1);
+  expect(phone.count("role:tab")).toBe(3);
   expect(phone.count("text:我的")).toBe(0);
-  const tablet = await open("./App.tsx", { width: 1280, height: 800, modules: { nsh: { "platform.idiom": "pad" } } });
-  await tablet.waitFor("text:我的");
-  await tablet.press("role:tab[我的]");
-  await tablet.waitFor("首页来源");
-  await tablet.waitFor("豆瓣");
 });
 
 test("切到我的 Tab 进入播放源并返回", async () => {

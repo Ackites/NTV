@@ -4,15 +4,16 @@ import { type JSX, Scroll, Text, View, windowSize } from "nsh";
 import type { Media } from "ntv-native";
 import { openMedia } from "../../nav";
 import { imageReferer, type Plugin } from "../../store/plugins";
-import { Button, GUTTER, GUTTER_X, SectionHeader, Skeleton, TABLET, tabContentWidth, wideLayout } from "../../ui";
+import { Button, GUTTER, GUTTER_X, SectionHeader, Skeleton, TABLET, wideLayout } from "../../ui";
 import { BackdropTile } from "../MediaTiles";
 
 /**
  * The width of a large landscape card (used only on the home tab), so the next card's edge always shows.
+ * About 82% of a phone's screen width; on a tablet the screen width less the page margins fits 2.2 cards sideways and 1.25 upright.
  */
 export function wideWidth(): number {
   if (!TABLET) return Math.round(windowSize().width * 0.82);
-  const available = tabContentWidth() - 2 * GUTTER;
+  const available = windowSize().width - 2 * GUTTER;
   return Math.round(available / (wideLayout() ? 2.2 : 1.25));
 }
 

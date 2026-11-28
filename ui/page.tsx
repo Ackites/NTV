@@ -1,9 +1,11 @@
 // The page skeleton: the system title bar is hidden and replaced by a transparent top bar (a frosted glass back button on the left, the title in the middle and frosted glass actions on the right).
 // Every navigation stack page uses it rather than NavPage directly. List and form pages put their body in PageBody (centered into a readable width column on a tablet).
-import { type JSX, Scroll, Text, View } from "nsh";
+// The pages of a tablet's "我的" side column use it too (ui/pane): the column's first page has nothing to go back to and shows no back button.
+import { type JSX, Scroll, Text, untracked, View } from "nsh";
 import { NavPage } from "nsh/base";
 import { IconButton } from "./button";
 import { READABLE } from "./layout";
+import { PaneLevel } from "./pane";
 
 export interface PageProps {
   /** The page title, shown in the middle of the top bar and used as the name in the screen reader and the system's task switcher. */
@@ -15,8 +17,10 @@ export interface PageProps {
   /**
    * standard: the top bar takes its space and the content starts below it;
    * overlay: the content fills the page (reaching under the status bar) with the top bar floating over it and showing no title (the detail page's large backdrop);
+   * none: no top bar and the content starts below the status bar (a tab root page without a title);
+   * bare: no top bar with the content filling the page and keeping clear of the status bar itself (the tablet's "我的" split page, whose column pages are navigation stack pages keeping clear of it on their own).
    */
-  bar?: "standard" | "overlay" | "none";
+  bar?: "standard" | "overlay" | "none" | "bare";
   /** What the Android back key does (see NavPage's popOnBack / onBackPress). */
   popOnBack?: boolean;
   onBackPress?: () => void;
@@ -25,6 +29,10 @@ export interface PageProps {
 
 export function Page(props: PageProps) {
   const bar = () => props.bar ?? "standard";
+  const pane = PaneLevel();
+  const paneRoot = pane !== null && untracked(pane.depth) === 1;
+  /** The back button, which the column's first page does not have. */
+  const onBack = () => (paneRoot ? undefined : props.onBack);
   return (
     <NavPage
       title={props.title}
@@ -33,26 +41,28 @@ export function Page(props: PageProps) {
       onBackPress={props.onBackPress}
     >
       <View class="flex-1 bg-background">
-        <If
-          when={bar() === "overlay"}
-          else={
-            <View class="flex-1 pt-[env(safe-area-inset-top)]">
-              <If when={bar() === "standard"}>
-                <TopBar title={props.title} onBack={props.onBack} actions={props.actions} />
-              </If>
-              <View class="flex-1">{props.children}</View>
+        <If when={bar() !== "bare"} else={props.children}>
+          <If
+            when={bar() === "overlay"}
+            else={
+              <View class="flex-1 pt-[env(safe-area-inset-top)]">
+                <If when={bar() === "standard"}>
+                  <TopBar title={props.title} onBack={onBack()} actions={props.actions} />
+                </If>
+                <View class="flex-1">{props.children}</View>
+              </View>
+            }
+          >
+            {props.children}
+            {/* 状态栏下的渐变遮罩：内容滚到状态栏下面时，状态栏的文字仍然看得清 */}
+            <View
+              class="absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)] pb-3 bg-linear-to-b from-background/80 to-transparent"
+              style={{ pointerEvents: "none" }}
+            />
+            <View class="absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)]" style={{ pointerEvents: "box-none" }}>
+              <TopBar onBack={onBack()} actions={props.actions} />
             </View>
-          }
-        >
-          {props.children}
-          {/* 状态栏下的渐变遮罩：内容滚到状态栏下面时，状态栏的文字仍然看得清 */}
-          <View
-            class="absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)] pb-3 bg-linear-to-b from-background/80 to-transparent"
-            style={{ pointerEvents: "none" }}
-          />
-          <View class="absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)]" style={{ pointerEvents: "box-none" }}>
-            <TopBar onBack={props.onBack} actions={props.actions} />
-          </View>
+          </If>
         </If>
       </View>
     </NavPage>

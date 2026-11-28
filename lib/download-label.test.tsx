@@ -1,6 +1,6 @@
 // Unit tests for the download state texts.
 import { expect, test } from "nsh/test";
-import { formatBytes, groupCaption, stateLabel } from "./download-label";
+import { downloadCaption, formatBytes, groupCaption, stateLabel } from "./download-label";
 
 test("下载状态：进度取整，其余按状态", () => {
   expect(stateLabel({ state: "downloading", percent: 45.8 })).toBe("45%");
@@ -14,6 +14,12 @@ test("下载页说明：已下载、下载中、暂停、失败分别计数", ()
   expect(groupCaption([{ state: "done" }, { state: "done" }, { state: "downloading" }, { state: "queued" }])).toBe("已下载 2 集 · 下载中 2");
   expect(groupCaption([{ state: "failed" }, { state: "paused" }])).toBe("暂停 1 · 失败 1");
   expect(groupCaption([])).toBe("无");
+});
+
+test("“我的”里的下载：下完的集数，有进行中的另写，没有时为暂无", () => {
+  expect(downloadCaption([])).toBe("暂无");
+  expect(downloadCaption([{ state: "done" }, { state: "paused" }])).toBe("1 集");
+  expect(downloadCaption([{ state: "done" }, { state: "downloading" }, { state: "queued" }])).toBe("1 集 · 下载中 2");
 });
 
 test("字节数：不到 1 GB 写 MB，以上写 GB", () => {

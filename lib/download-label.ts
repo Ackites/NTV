@@ -30,6 +30,14 @@ export function groupCaption(items: Pick<Download, "state">[]): string {
   return parts.filter(Boolean).join(" · ") || "无";
 }
 
+/** The caption of the downloads item in "我的": the finished episodes with the running ones added ("3 集 · 下载中 2") and "暂无" without a single one. */
+export function downloadCaption(items: Pick<Download, "state">[]): string {
+  if (items.length === 0) return "暂无";
+  const active = items.filter((d) => d.state === "downloading" || d.state === "queued").length;
+  const done = items.filter((d) => d.state === "done").length;
+  return active > 0 ? `${done} 集 · 下载中 ${active}` : `${done} 集`;
+}
+
 /** Bytes written as MB / GB. */
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;

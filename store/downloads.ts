@@ -119,6 +119,13 @@ export function removeDownloads(media: MediaKey) {
   items.set(items().filter((d) => !sameMedia(d.meta.media, media)));
 }
 
+/** The average progress (0 to 1) of the running downloads (downloading, waiting); null without any. It fills the ring of the download button at the top of a tablet's home page. */
+export function activeProgress(): number | null {
+  const active = items().filter((d) => d.state === "downloading" || d.state === "queued");
+  if (active.length === 0) return null;
+  return active.reduce((sum, d) => sum + d.percent, 0) / active.length / 100;
+}
+
 export function watchDownloads(): () => void {
   watchers += 1;
   if (watchers === 1) poll();

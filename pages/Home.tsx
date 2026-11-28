@@ -17,7 +17,11 @@ import { type Plugin, refererFor } from "../store/plugins";
 import { mediaKeyOf } from "../store/snapshot";
 import { Button, Empty, GUTTER_X, SectionHeader, Spinner, TabBarSpacer } from "../ui";
 
-export function Home(props: { onReady?: () => void }) {
+/**
+ * `onReady`: called once the home sections have loaded or failed and the first screen can be drawn (the launch fade in waits for it); a later reload calls it again and the caller takes only the first.
+ * `topInset`: the height (points) left free above the content, since a tablet's top bar floats over it with the first row starting below and scrolling up underneath.
+ */
+export function Home(props: { onReady?: () => void; topInset?: number }) {
   const plugin = primaryCatalog();
   const sections = resource(() => plugin, (p, { signal }) => fetchHome(p, signal));
   effect(() => {
@@ -30,7 +34,7 @@ export function Home(props: { onReady?: () => void }) {
 
   return (
     <Scroll class="flex-1" scrollbar={false}>
-      <View class="gap-7 pt-3">
+      <View class="gap-7" style={{ paddingTop: props.topInset ?? 12 }}>
         <If when={continuing()}>
           <ContinueRow />
         </If>
