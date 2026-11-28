@@ -49,7 +49,7 @@ NTV/
 ├── nsh.json / nsh.lock      # 应用配置（包名 com.ntv.app、图标、rust crate、Android 选项）
 ├── theme.json               # 主题 token（深浅两套色板与圆角；shadcn cssVars 格式），主题插件在它之上覆盖
 ├── App.tsx                  # 入口：根导航栈与启动遮罩
-├── App.test.tsx / Tablet.test.tsx   # 无头流程测试（手机形态 / 平板形态）
+├── tests/                   # 无头流程测试：按功能分文件（手机形态）与 tablet.test.tsx（平板形态），共用的假数据在 fixtures.ts
 ├── nav.ts                   # 导航：根导航栈、平板“我的”右栏的导航栈、按路由分流的 nav 与路由类型
 ├── pages/                   # 页面：routes（路由到页面）、Main（手机三个 Tab / 平板 main/TabletHome）、Home、Search、Mine、Settings（平板“我的”分栏）、
 │                            #       mine/entries（“我的”的入口清单）、MediaList、MediaDetail、Match、Player、History、Favorites、Downloads、DownloadDetail、

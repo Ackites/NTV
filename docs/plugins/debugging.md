@@ -105,7 +105,7 @@ cargo test doc_examples          # 只跑文档示例
 
 **类型检查**：`pwsh tools/check-plugins.ps1` 用 `docs/plugins/tsconfig.json` 把示例与内置插件按 [ntv-plugin.d.ts](ntv-plugin.d.ts) 检查一遍（用 `nsh check` 下载的 TypeScript 原生编译器）。改了宿主能力或返回值格式时同时改 `ntv-plugin.d.ts`，这一步会告诉你哪些插件跟着要改。
 
-**无头界面测试**：`App.test.tsx` 用 `open("./App.tsx", { storage, network })` 预置订阅（`ntv.plugins.v1`）、配置项（`ntv.plugin-settings.v1`）、播放源实例（`ntv.instances.v1`），伪造网络（键为 `"POST https://…"`，裸地址是 GET），从添加插件到播放走完整流程。`nsh test` 一起跑。
+**无头界面测试**：`tests/*.test.tsx` 用 `open("../App.tsx", { storage, network })`（入口相对测试文件） 预置订阅（`ntv.plugins.v1`）、配置项（`ntv.plugin-settings.v1`）、播放源实例（`ntv.instances.v1`），伪造网络（键为 `"POST https://…"`，裸地址是 GET），从添加插件到播放走完整流程。`nsh test` 一起跑。
 
 **着色器**：`nsh_core::shader::Shader::compile(源码)` 返回编译错误（行列与原因），与设备上一致；`ext/ntv-native` 的测试已打开 nsh-core 的 `shader` 特性。
 

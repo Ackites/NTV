@@ -1,0 +1,119 @@
+// Flow tests (phone form): the media library's home page, the detail page and its sections, search, the related items and the recommendations.
+// The shared fake data and stand-ins are in fixtures.ts.
+import { expect, open, test } from "nsh/test";
+import { APP, DOUBAN, DOUBAN_NETWORK, PLUGIN_URL, sectionsPlugin, snap, subscribed } from "./fixtures";
+
+test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进入选择播放源", async () => {
+  const app = await open(APP, { network: DOUBAN_NETWORK });
+  await app.waitFor("豆瓣电影 Top250");
+  await app.waitFor("分类");
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
+  await app.waitFor("1994 · 美国 · 142分钟");
+  await app.waitFor("剧情 / 犯罪");
+  await app.waitFor("豆瓣 9.7");
+  await app.waitFor("role:button[添加播放源]");
+  await app.press("role:button[添加播放源]");
+  await app.waitFor("label:接口地址");
+});
+
+test("搜索：在豆瓣中搜索，点结果进详情", async () => {
+  const app = await open(APP, {
+    network: {
+      ...DOUBAN_NETWORK,
+      [`${DOUBAN}/search/*`]: {
+        body: {
+          total: 1,
+          items: [
+            {
+              layout: "subject",
+              target_type: "movie",
+              target: { id: "1292052", title: "搜索到的片", year: "1994", card_subtitle: "1994 / 美国 / 剧情", rating: { value: 9.7 } },
+            },
+          ],
+        },
+      },
+    },
+  });
+  await app.press("role:tab[搜索]");
+  // The search starts by itself once typing stops, without the search key
+  await app.type("label:搜索片名", "肖申克");
+  await app.waitFor("label:搜索到的片");
+  // Clearing goes back to the initial hint
+  await app.press("role:button[清除]");
+  await app.waitFor("搜索影视");
+  await app.type("label:搜索片名", "肖申克");
+  await app.submit("label:搜索片名");
+  await app.waitFor("label:搜索到的片");
+  await app.press("label:搜索到的片");
+  await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
+});
+
+test("详情页区块：插件给出资料与文字、按需加载的海报行可进榜单页，加载失败的区块不显示", async () => {
+  const app = await open(APP, {
+    storage: subscribed(sectionsPlugin(), { "ntv.catalog.v1": JSON.stringify({ primary: "demo" }) }),
+    network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: sectionsPlugin() } },
+  });
+  await app.waitFor("label:示例的片hot");
+  await app.press("label:示例的片hot");
+  await app.waitFor("资料");
+  await app.waitFor("1994");
+  await app.waitFor("示例简介");
+  await app.waitFor("幕后的一段话");
+  await app.waitFor("label:示例的片cat");
+  // A section that fails to load shows a placeholder first and folds away after the failure
+  await app.waitUntil(() => app.count("坏的区块") === 0);
+  // The built-in sections not given (credits, stills, related) do not show
+  expect(app.count("相关推荐")).toBe(0);
+  // Opening the ranking page: the title is the section's name and the detail page's body is gone
+  await app.press("查看全部");
+  await app.waitUntil(() => app.count("幕后的一段话") === 0);
+  await app.waitFor("同系列");
+  await app.waitFor("label:示例的片cat");
+});
+
+test("媒体库：分类方块进入榜单页", async () => {
+  const app = await open(APP, { network: DOUBAN_NETWORK });
+  await app.waitFor("label:国产剧");
+  await app.press("label:国产剧");
+  await app.waitFor("片-tv_domestic");
+});
+
+test("相关推荐：详情页列出插件给的推荐，去掉自己；点开进那部的详情", async () => {
+  const truman = { body: { id: "1292064", title: "楚门的世界", year: "1998", intro: "楚门的一生都在镜头前。" } };
+  const app = await open(APP, { network: { ...DOUBAN_NETWORK, [`${DOUBAN}/movie/1292064`]: truman } });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("相关推荐");
+  await app.waitFor("label:楚门的世界");
+  await app.press("label:楚门的世界");
+  await app.waitFor("楚门的一生都在镜头前。");
+});
+
+test("猜你喜欢：按看过的影视的相关推荐合成一排，不列看过的", async () => {
+  const seen = {
+    "ntv.history.v3": JSON.stringify([
+      {
+        media: snap("movie/1292052", "肖申克的救赎"),
+        instance: "a",
+        itemId: "1",
+        lineName: "m3u8",
+        episodeIndex: 0,
+        episodeName: "正片",
+        position: 60,
+        duration: 8000,
+        updatedAt: 1,
+      },
+    ]),
+  };
+  const app = await open(APP, { storage: seen, network: DOUBAN_NETWORK });
+  await app.waitFor("猜你喜欢");
+  await app.waitFor("label:楚门的世界");
+});
+
+test("猜你喜欢：没有看过也没有收藏时不显示", async () => {
+  const app = await open(APP, { network: DOUBAN_NETWORK });
+  await app.waitFor("豆瓣电影 Top250");
+  expect(app.count("猜你喜欢")).toBe(0);
+});
