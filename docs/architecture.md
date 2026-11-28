@@ -101,7 +101,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `plugins.ts` | — | 注册表：内置插件（`Plugins.builtins()`）+ 订阅的插件；`pluginById`、`pluginsProviding(扩展点)` |
 | `subscriptions.ts` | `ntv.plugins.v1` | 第三方插件（按插件 id 认）：地址（粘贴脚本添加的为 null）、源码、检查时间、待确认的版本；按地址订阅的每天自动检查更新，粘贴的不检查 |
 | `settings.ts` | `ntv.plugin-settings.v1` | 插件级配置项；`refOf(插件, 实例配置项)` 拼出调用用的 `PluginRef` |
-| `instances.ts` | `ntv.instances.v1` | 播放源实例（id、插件、名称、实例配置项、是否启用），按列表顺序（用户可调整）；`activeInstances()` 只含启用且可用的；没有 `@field` 的播放源插件只有一个实例，装上时自动建好（`addDefaultInstance`，删了之后插件页才显示“添加播放源”） |
+| `instances.ts` | `ntv.instances.v1` | 播放源实例（id、插件、名称、实例配置项、是否启用），按列表顺序（用户可调整）；`activeInstances()` 只含启用且可用的；没有 `@field` 的播放源插件只有一个实例，装上时自动建好（`addDefaultInstance`，删了之后在插件页的“播放源”一行再建回来） |
 | `resolvers.ts` | `ntv.resolvers.v1` | 网页解析插件的优先级与停用的插件（只记调整过的，新装的按安装顺序在后、默认启用）；`activeResolvers()` 为启用且配置项填全的，按优先级 |
 | `catalog.ts` | `ntv.catalog.v1` | 首页来源；取首页区块、榜单、详情、搜索、相关推荐 |
 | `theme.ts` | `ntv.theme.v1` | 当前主题插件 |
@@ -146,7 +146,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `History.tsx`、`Favorites.tsx` | 海报网格，可编辑删除 |
 | `Downloads.tsx`、`DownloadDetail.tsx` | 下载：按影视分组的海报网格（“已下载 3 集 · 下载中 2”），可编辑删除；一部影视的下载按线路列出选集，已下载的点按离线播放（线路只含下载完的集，从历史续播），下载中可暂停、暂停或失败的可继续，每集可删除，删光后返回 |
 | `Plugins.tsx` | 插件列表：一个插件一行（副标题写提供的功能、来源与播放源数量，徽章：使用中 / 需要配置 / 有更新），按功能筛选（一体插件在每个对应的筛选里都出现）；插件仓库、添加插件 |
-| `PluginDetail.tsx` | 说明与可访问域名；插件级配置项（`components/ConfigForm.tsx` 按清单生成：文本类输入框，开关与选项行；保存时调顶层 `validate` 测试）；“功能”一组列出每种功能和用到了没有，点按进对应的选用页；播放源插件可添加播放源；订阅的：地址、检查更新（新增域名要确认）、删除；粘贴的（标“本地”）：粘贴新版本（同一个 id 才更新）、删除 |
+| `PluginDetail.tsx` | 说明与可访问域名；插件级配置项（`components/ConfigForm.tsx` 按清单生成：文本类输入框，开关与选项行；保存时调顶层 `validate` 测试）；“功能”一组列出每种功能和用到了没有，点按进对应的选用页；“播放源”一行：还没有播放源时点按直接添加这个插件的播放源（配置项没填全时标“需要配置”、点不了），有了进播放源页；订阅的：地址、检查更新（新增域名要确认）、删除；粘贴的（标“本地”）：粘贴新版本（同一个 id 才更新）、删除 |
 | `Catalogs.tsx`、`Themes.tsx` | 首页来源、主题的选择：当前的打勾，点按即换（主题先套用，成功才记下，失败写出原因）；必填配置项没填全的标“需要配置”，点按进插件页（`components/ChoiceMark.tsx`） |
 | `Resolvers.tsx` | 网页解析插件：按优先级列出，开关启用，长按调整顺序（`ui/menu.tsx` 的 `HoldMenu`，`lib/order.ts`） |
 | `PluginAdd.tsx` | 一个输入框：插件地址、插件仓库地址或直接粘贴的脚本（自动识别），“粘贴”钮从剪贴板取 |

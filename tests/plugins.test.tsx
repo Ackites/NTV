@@ -146,7 +146,7 @@ const SOLO_PLUGIN = [
   "export const source = { search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
 ].join("\n");
 
-test("播放源插件：添加时什么都不用填的，装上就建好它的播放源（令牌没填时不可用）；删了才显示“添加播放源”", async () => {
+test("播放源插件：添加时什么都不用填的，装上就建好它的播放源（令牌没填时不可用）；删了以后在插件页的“播放源”一行再建回来", async () => {
   const app = await open(APP, { network: DOUBAN_NETWORK });
   app.onDialog((d) => (d.title === "添加「单源网盘」？" ? "添加" : d.title === "删除“单源网盘”？" ? "删除" : null));
   await app.press("role:tab[我的]");
@@ -157,11 +157,14 @@ test("播放源插件：添加时什么都不用填的，装上就建好它的�
   await app.waitFor("版本 1 · 本地");
   const instances = () => JSON.parse(app.storage()["ntv.instances.v1"] ?? "[]");
   expect(instances()).toMatchObject([{ plugin: "solo", name: "单源网盘", config: {}, enabled: true }]);
-  expect(app.count("role:button[添加播放源]")).toBe(0);
+  await app.waitFor("1 / 1 个播放源启用", { state: "gone" });
+  await app.waitFor("0 / 1 个播放源启用");
   // The source becomes usable once the token is filled in and saved
   await app.type("label:访问令牌", "t");
   await app.press("role:button[保存]");
   await app.waitFor("已保存");
+  await app.waitFor("1 / 1 个播放源启用");
+  // Deleting it in "我的" → playback sources leaves the plugin page's "播放源" row reading "未添加播放源", where a tap adds this plugin's source directly
   await app.back();
   await app.back();
   await app.press("播放源");
@@ -171,8 +174,13 @@ test("播放源插件：添加时什么都不用填的，装上就建好它的�
   await app.back();
   await app.press("插件");
   await app.press("单源网盘");
-  await app.waitFor("role:button[添加播放源]");
+  await app.waitFor("未添加播放源");
   expect(instances()).toEqual([]);
+  await app.press("播放源");
+  await app.type("label:名称", "我的网盘");
+  await app.press("role:button[测试并保存]");
+  await app.waitUntil(() => instances().length === 1);
+  expect(instances()[0]).toMatchObject({ plugin: "solo", name: "我的网盘" });
 });
 
 test("粘贴脚本：与按地址订阅的插件 id 相同时不顶替它", async () => {

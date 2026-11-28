@@ -56,10 +56,14 @@ export const activeInstances = (): ActiveInstance[] =>
 export const hasInstance = (plugin: string, config: Record<string, string>) =>
   state.get().some((i) => i.plugin === plugin && sameConfig(i.config, config));
 
-export const singleInstance = (plugin: Plugin) => provides(plugin, "source") && plugin.manifest.fields.length === 0;
+/**
+ * A playback source plugin needing nothing filled in (no @field, such as Quark) has exactly one source, created along with the install,
+ * and after the user deletes it the "播放源" row of the plugin page can create it again.
+ */
+const singleInstance = (plugin: Plugin) => provides(plugin, "source") && plugin.manifest.fields.length === 0;
 
 /** How many instances plugin `plugin` has. */
-export const instanceCountOf = (plugin: string) => state.get().filter((i) => i.plugin === plugin).length;
+const instanceCountOf = (plugin: string) => state.get().filter((i) => i.plugin === plugin).length;
 
 /** A freshly installed plugin: a single instance one gets its source created (named after the plugin, last in the list and enabled), which is unusable until the plugin's settings are complete. */
 export function addDefaultInstance(plugin: Plugin) {

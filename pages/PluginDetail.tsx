@@ -1,17 +1,19 @@
 // A plugin page: the description and the reachable hosts, the plugin level settings to fill in (a TMDB token, say, kept on this device only) and save (testing the connection along the way when the plugin has a validate);
 // a "功能" group listing each capability it provides and whether it is in use, where a tap opens the matching page in "我的" (home source, playback source, web resolving, theme);
+// The playback source row: without a source a tap adds this plugin's source (reading "需要配置" and untappable while the settings are incomplete) and with one a tap opens the source page to manage it;
+// a plugin needing nothing filled in has its source created on install. A subscribed plugin also has its subscription URL, an update check (an update reaching new hosts needing confirmation) and deletion,
 // while one added by pasting a script has no URL and offers "粘贴新版本" (reading the clipboard and updating only the same id) and deletion.
-import { Plugins as PluginApi } from "ntv-native";
+import { type Capability, Plugins as PluginApi } from "ntv-native";
 import { Clipboard, cleanup, signal, Text, View } from "nsh";
 import { CAPABILITY_LOOKS } from "../components/capabilities";
 import { ConfigForm } from "../components/ConfigForm";
 import { errorMessage } from "../lib/error";
 import { installScript } from "../lib/plugin-install";
 import { addedHosts, CAPABILITY_LABELS, describeAccess, describeHosts, checkScript, type Downloaded, isScript } from "../lib/plugin-source";
-import { nav } from "../nav";
+import { nav, type Route } from "../nav";
 import { isPrimary } from "../store/catalog";
-import { activeInstances, allInstances, instanceCountOf, singleInstance } from "../store/instances";
-import { ORIGIN_LABELS, type Plugin, pluginById, provides } from "../store/plugins";
+import { activeInstances, allInstances } from "../store/instances";
+import { ORIGIN_LABELS, type Plugin, pluginById } from "../store/plugins";
 import { isResolverEnabled } from "../store/resolvers";
 import { isConfigured, refOf, setSetting, settingsOf } from "../store/settings";
 import { completeValues } from "../lib/config-fields";
@@ -56,17 +58,6 @@ function PluginBody(props: { plugin: Plugin }) {
         <SettingsSection plugin={plugin()} />
       </If>
       <FeatureSection plugin={plugin()} />
-      <If when={provides(plugin(), "source") && (!singleInstance(plugin()) || instanceCountOf(manifest().id) === 0)}>
-        <Button
-          label="添加播放源"
-          icon="plus"
-          size="lg"
-          variant="secondary"
-          class="self-stretch"
-          disabled={!isConfigured(plugin())}
-          onPress={() => nav.push({ name: "source-add", plugin: manifest().id })}
-        />
-      </If>
       <If when={plugin().origin !== "builtin"}>
         <InstalledSection plugin={plugin()} />
       </If>
@@ -162,25 +153,27 @@ function FeatureSection(props: { plugin: Plugin }) {
   const id = () => props.plugin.manifest.id;
   const instances = () => allInstances().filter((i) => i.plugin === id()).length;
   const enabledInstances = () => activeInstances().filter((i) => i.plugin.manifest.id === id()).length;
-  const rows = () =>
+  /** One row per capability: its state and where a tap goes (null for untappable). */
+  const rows = (): { capability: Capability; state: string; to: Route | null }[] =>
     props.plugin.manifest.provides.map((capability) => {
       switch (capability) {
         case "catalog":
-          return { capability, state: isPrimary(props.plugin) ? "首页来源" : "未选用", route: "catalogs" } as const;
+          return { capability, state: isPrimary(props.plugin) ? "首页来源" : "未选用", to: { name: "catalogs" } };
         case "source":
-          return {
-            capability,
-            state: instances() === 0 ? "未添加播放源" : `${enabledInstances()} / ${instances()} 个播放源启用`,
-            route: "sources",
-          } as const;
+          if (instances() > 0) {
+            return { capability, state: `${enabledInstances()} / ${instances()} 个播放源启用`, to: { name: "sources" } };
+          }
+          return isConfigured(props.plugin)
+            ? { capability, state: "未添加播放源", to: { name: "source-add", plugin: id() } }
+            : { capability, state: "需要配置", to: null };
         case "resolver":
           return {
             capability,
             state: `${isResolverEnabled(props.plugin) ? "已启用" : "已停用"} · ${describeHosts(props.plugin.manifest.matches)}`,
-            route: "resolvers",
-          } as const;
+            to: { name: "resolvers" },
+          };
         case "theme":
-          return { capability, state: isActiveTheme(props.plugin) ? "使用中" : "未选用", route: "themes" } as const;
+          return { capability, state: isActiveTheme(props.plugin) ? "使用中" : "未选用", to: { name: "themes" } };
       }
     });
   return (
@@ -195,7 +188,8 @@ function FeatureSection(props: { plugin: Plugin }) {
               title={CAPABILITY_LABELS[row().capability]}
               subtitle={row().state}
               leading={<IconTile icon={CAPABILITY_LOOKS[row().capability].icon} color={CAPABILITY_LOOKS[row().capability].color} />}
-              onPress={() => nav.push({ name: row().route })}
+              chevron={row().to !== null}
+              onPress={row().to ? () => nav.push(row().to as Route) : undefined}
             />
           </View>
         )}
