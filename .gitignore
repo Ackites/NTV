@@ -1,3 +1,5 @@
 .nsh/
 target/
 build/
+# The release signature and tokens: this machine only, not in Git (see docs/release.md)
+keys/

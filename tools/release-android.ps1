@@ -7,6 +7,7 @@
 # Each ABI's nsh package output goes to .nsh/release/<abi> and the whole .nsh/release is deleted once the APKs are taken out (on a failure too).
 # The Rust and cargo build caches (.nsh/rust, target) stay for an incremental build next time.
 #
+# It uses this machine's keys/ntv-release.p12 and the keystore password file beside it by default (not in Git, put back from a backup after cloning, see docs_zh/release.md).
 # The password is read from that file, handed to this run's nsh package through an environment variable only, cleared right after and never printed or put on a command line.
 # Changing the key makes an installed app impossible to update in place, so keys/ must not be deleted or edited.
 #
@@ -23,7 +24,7 @@ param(
     [string]$Serial = $(if ($env:NTV_ADB_SERIAL) { $env:NTV_ADB_SERIAL } else { $env:ANDROID_SERIAL })
 )
 $ErrorActionPreference = 'Stop'
-foreach ($f in $Keystore, $PasswordFile) { if (-not (Test-Path $f)) { throw "找不到 $f" } }
+foreach ($f in $Keystore, $PasswordFile) { if (-not (Test-Path $f)) { throw "找不到 $f（keys/ 不在 Git 里，从备份放回，见 docs/release.md）" } }
 $Keystore = (Resolve-Path $Keystore).Path
 $PasswordFile = (Resolve-Path $PasswordFile).Path
 Set-Location (Join-Path $PSScriptRoot '..')

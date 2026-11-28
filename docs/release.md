@@ -7,7 +7,9 @@
 | `keys/ntv-release.p12` | 发布 keystore（PKCS12，RSA 4096，有效期 100 年，`CN=NTV`，别名 `ntv`） |
 | `keys/ntv-release.password` | keystore 与密钥共用的密码（随机生成） |
 
-仓库不公开，密钥随仓库保存。**不要删改 `keys/`**：换了密钥，已安装的应用无法覆盖升级，只能卸载重装（数据丢失）。
+`keys/` 只在本机，已写进 `.gitignore`，不进 Git：克隆仓库或换电脑后要从备份放回同名文件，`tools/release-android.ps1` 找不到时会报错。
+**keystore 丢了就再也发不了能覆盖升级的版本**，所以 Git 之外要另有备份（加密的网盘、密码管理器的附件等）。
+**不要删改 `keys/`**：换了密钥，已安装的应用无法覆盖升级，只能卸载重装（数据丢失）。
 
 包名 `com.ntv.app` 一经发布不再修改：改包名等于另一个应用。
 
