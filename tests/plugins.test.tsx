@@ -176,11 +176,20 @@ test("播放源插件：添加时什么都不用填的，装上就建好它的�
   await app.press("单源网盘");
   await app.waitFor("未添加播放源");
   expect(instances()).toEqual([]);
+  // Nothing to fill in: the name defaults to the plugin's and it is tested and saved directly
   await app.press("播放源");
-  await app.type("label:名称", "我的网盘");
+  await app.waitFor("label:名称");
   await app.press("role:button[测试并保存]");
   await app.waitUntil(() => instances().length === 1);
-  expect(instances()[0]).toMatchObject({ plugin: "solo", name: "我的网盘" });
+  expect(instances()[0]).toMatchObject({ plugin: "solo", name: "单源网盘" });
+  // With one already: in "我的" → playback sources → add it reads "已添加" in the plugin list and cannot be tapped
+  await app.back();
+  await app.back();
+  await app.press("播放源");
+  await app.press("role:button[添加播放源] >> nth=0");
+  await app.waitFor("已添加");
+  expect(app.enabled("单源网盘")).toBe(false);
+  expect(app.enabled("苹果 CMS")).toBe(true);
 });
 
 /** A playback source plugin supporting a QR code sign-in: the first poll still waits, the second is scanned and the third confirms and hands the token back; validate accepts only that token. */

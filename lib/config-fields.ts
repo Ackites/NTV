@@ -34,7 +34,14 @@ export function completeValues(fields: readonly ConfigField[], values: Record<st
   return result;
 }
 
-export function defaultInstanceName(fields: readonly ConfigField[], values: Record<string, string>): string {
+/**
+ * A playback source's default name:
+ * - a plugin without instance settings (one plugin, one source, such as Quark) uses the plugin name `pluginName`, the same as the one created on install;
+ * - when the first instance setting is an option its chosen item's display name is used (a plugin serving several cloud drives called "阿里云盘" when that one is chosen);
+ * - otherwise it is empty (the user names it).
+ */
+export function defaultInstanceName(fields: readonly ConfigField[], values: Record<string, string>, pluginName: string): string {
+  if (fields.length === 0) return pluginName;
   const first = fields[0];
   if (first?.kind !== "select") return "";
   const value = valueOf(first, values);

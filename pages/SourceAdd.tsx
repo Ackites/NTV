@@ -1,4 +1,6 @@
+// Adding a playback source: pick a plugin providing source (the only addable one is used directly and a single source plugin already holding one reads "已添加" and is untappable) → fill in the instance settings the plugin declares plus a name (shown as the source on the detail page)
 // → call the plugin's source.validate to test the connection and tidy the settings (normalizing an API address, say) → save it as an instance.
+// An empty name falls back to the default (shown as the input's placeholder): the plugin's name for a plugin without instance settings and the chosen item's display name when the first setting is an option.
 // A QR code sign-in for credentials in the instance settings (a @login qrcode setting) offers "扫码登录", signing in with the settings filled in so far (which cloud drive is chosen, say),
 // and the credentials it yields fill the form, which is then tested and saved.
 import { Sources as SourceApi } from "ntv-native";
@@ -8,18 +10,19 @@ import { QrLoginPanel } from "../components/QrLogin";
 import { completeValues, defaultInstanceName, missingFields } from "../lib/config-fields";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
-import { addInstance, hasInstance } from "../store/instances";
+import { addInstance, canAddInstance, hasInstance } from "../store/instances";
 import { type Plugin, pluginById, pluginsProviding } from "../store/plugins";
 import { isConfigured, loginAt, refOf } from "../store/settings";
-import { Button, Empty, Field, IconTile, ListItem, ListSection, Page, PageBody, Separator, TextField } from "../ui";
+import { Badge, Button, Empty, Field, IconTile, ListItem, ListSection, Page, PageBody, Separator, TextField } from "../ui";
 
 export function SourceAdd(props: { plugin?: string }) {
+  /** The plugin picked: the given one is used and a lone playback source plugin that can still take one is used directly. */
   const chosen = signal<string | null>(props.plugin ?? null);
   const plugin = (): Plugin | undefined => {
     const id = chosen();
     if (id) return pluginById(id);
     const all = pluginsProviding("source");
-    return all.length === 1 ? all[0] : undefined;
+    return all.length === 1 && canAddInstance(all[0]) ? all[0] : undefined;
   };
   return (
     <Page title="添加播放源" onBack={() => nav.pop()}>
@@ -47,6 +50,8 @@ function PluginPicker(props: { onPick: (id: string) => void }) {
                   title={p().manifest.name}
                   subtitle={p().manifest.description ?? undefined}
                   leading={<IconTile icon="server" color="green" />}
+                  trailing={canAddInstance(p()) ? undefined : <Badge label="已添加" />}
+                  disabled={!canAddInstance(p())}
                   onPress={() => props.onPick(p().manifest.id)}
                 />
               </View>
@@ -72,7 +77,7 @@ function InstanceForm(props: { plugin: Plugin }) {
   });
   const fields = () => props.plugin.manifest.fields;
   /** The name used when none is filled in. */
-  const fallbackName = () => defaultInstanceName(fields(), values());
+  const fallbackName = () => defaultInstanceName(fields(), values(), props.plugin.manifest.name);
   const finalName = () => name().trim() || fallbackName();
   const complete = () => !!finalName() && missingFields(fields(), values()).length === 0;
   const login = () => loginAt(props.plugin, "instance");

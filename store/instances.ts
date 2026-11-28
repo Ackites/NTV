@@ -65,6 +65,9 @@ const singleInstance = (plugin: Plugin) => provides(plugin, "source") && plugin.
 /** How many instances plugin `plugin` has. */
 const instanceCountOf = (plugin: string) => state.get().filter((i) => i.plugin === plugin).length;
 
+/** Whether another source can be added to a plugin, which a single instance plugin cannot do once it has one. */
+export const canAddInstance = (plugin: Plugin) => !singleInstance(plugin) || instanceCountOf(plugin.manifest.id) === 0;
+
 /** A freshly installed plugin: a single instance one gets its source created (named after the plugin, last in the list and enabled), which is unusable until the plugin's settings are complete. */
 export function addDefaultInstance(plugin: Plugin) {
   if (singleInstance(plugin) && instanceCountOf(plugin.manifest.id) === 0) addInstance(plugin.manifest.id, plugin.manifest.name, {});
