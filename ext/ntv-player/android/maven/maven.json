@@ -3,7 +3,8 @@
     "androidx.media3:media3-exoplayer:1.11.1",
     "androidx.media3:media3-exoplayer-hls:1.11.1",
     "androidx.media3:media3-datasource-okhttp:1.11.1",
-    "androidx.media3:media3-ui:1.11.1"
+    "androidx.media3:media3-ui:1.11.1",
+    "io.github.peerless2012:ass-media:0.6.0-beta01"
   ],
   "resolved": [
     {
@@ -25,6 +26,11 @@
       "path": "android/maven/androidx.media3/media3-ui-1.11.1.aar",
       "library": "androidx.media3:media3-ui:1.11.1",
       "sha256": "bbd94f6d0e504931235d87275c3c5bf4f0a48e0008d8d12efc79f96fc8a3011f"
+    },
+    {
+      "path": "android/maven/io.github.peerless2012/ass-media-0.6.0-beta01.aar",
+      "library": "io.github.peerless2012:ass-media:0.6.0-beta01",
+      "sha256": "39d53c72bfddefb9a69d4e0af06a47f8fe4d4dad9f44dfcb96fca0b6712f98f2"
     },
     {
       "path": "android/maven/androidx.exifinterface/exifinterface-1.3.6.aar",
@@ -82,19 +88,29 @@
       "sha256": "d65928a00f63589a49e21925412e0f48852f89254b07b03c030d560f91effc88"
     },
     {
-      "path": "android/maven/androidx.annotation/annotation-jvm-1.6.0.jar",
-      "library": "androidx.annotation:annotation-jvm:1.6.0",
-      "sha256": "60b10b5ef5769b79570172e015b8159405c92f034ba88b9391a977589c9deb4e"
+      "path": "android/maven/androidx.annotation/annotation-experimental-1.5.1.aar",
+      "library": "androidx.annotation:annotation-experimental:1.5.1",
+      "sha256": "323a119b32e91d44e932fb97ed28eb568ca2a9d3ba57ec09392074b5c5e24ad4"
+    },
+    {
+      "path": "android/maven/androidx.media3/media3-effect-1.11.1.aar",
+      "library": "androidx.media3:media3-effect:1.11.1",
+      "sha256": "aacaf7d4cc410ee0e4fe731a1d1b156d22ce263a45bc6bf17a6dbd6f2182f0ab"
+    },
+    {
+      "path": "android/maven/io.github.peerless2012/ass-kt-0.6.0-beta01.aar",
+      "library": "io.github.peerless2012:ass-kt:0.6.0-beta01",
+      "sha256": "c8360de405dad0c7359b69abcd862f18add418232c6714ce3156d3fe0df35712"
+    },
+    {
+      "path": "android/maven/androidx.annotation/annotation-jvm-1.9.1.jar",
+      "library": "androidx.annotation:annotation-jvm:1.9.1",
+      "sha256": "1e343917ebf27ba96fe4dc52b1cad7fd32b738fbc6355bb6cd5b3b305d7212d0"
     },
     {
       "path": "android/maven/com.google.guava/guava-33.3.1-android.jar",
       "library": "com.google.guava:guava:33.3.1-android",
       "sha256": "2c3e41d1b380f2044d257947a3aa82dabf3ae4b978622745254aa18b6cf89ab0"
-    },
-    {
-      "path": "android/maven/androidx.annotation/annotation-experimental-1.3.1.aar",
-      "library": "androidx.annotation:annotation-experimental:1.3.1",
-      "sha256": "e4d49dc3880b7b7437ea54ce71461e02897faa4e1ecc53e63ecadb1a14c20c9c"
     },
     {
       "path": "android/maven/com.google.guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
@@ -107,9 +123,9 @@
       "sha256": "a4c74d94d64ce1abe53760fe0389dd941f6fc558d0dab35e47c085a11ec80f28"
     },
     {
-      "path": "android/maven/org.jetbrains/annotations-13.0.jar",
-      "library": "org.jetbrains:annotations:13.0",
-      "sha256": "ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478"
+      "path": "android/maven/org.jetbrains/annotations-23.0.0.jar",
+      "library": "org.jetbrains:annotations:23.0.0",
+      "sha256": "7b0f19724082cbfcbc66e5abea2b9bc92cf08a1ea11e191933ed43801eb3cd05"
     },
     {
       "path": "android/maven/androidx.collection/collection-1.0.0.jar",
@@ -130,6 +146,11 @@
       "path": "android/maven/androidx.customview/customview-poolingcontainer-1.0.0.aar",
       "library": "androidx.customview:customview-poolingcontainer:1.0.0",
       "sha256": "3584102fc49bf399c56e3b7be4bfe12000c46112320cd8cf85cc0a8f93f3e752"
+    },
+    {
+      "path": "android/maven/org.jetbrains.kotlinx/kotlinx-coroutines-guava-1.9.0.jar",
+      "library": "org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.9.0",
+      "sha256": "ca68323328a85a2df3c03429d5e7b124bc784f07fbace958399a5bba4118d7a0"
     },
     {
       "path": "android/maven/com.google.guava/failureaccess-1.0.2.jar",
@@ -175,6 +196,31 @@
       "path": "android/maven/androidx.arch.core/core-common-2.1.0.jar",
       "library": "androidx.arch.core:core-common:2.1.0",
       "sha256": "fe1237bf029d063e7f29fe39aeaf73ef74c8b0a3658486fc29d3c54326653889"
+    },
+    {
+      "path": "android/maven/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm-1.9.0.jar",
+      "library": "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0",
+      "sha256": "ad89c2892235e670f222d819cb3d81188143cb19a05b59df9889ae4269f5c70a"
+    },
+    {
+      "path": "android/maven/com.google.code.findbugs/jsr305-3.0.2.jar",
+      "library": "com.google.code.findbugs:jsr305:3.0.2",
+      "sha256": "766ad2a0783f2687962c8ad74ceecc38a28b9f72a2d085ee438b7813e928d0c7"
+    },
+    {
+      "path": "android/maven/org.checkerframework/checker-qual-3.43.0.jar",
+      "library": "org.checkerframework:checker-qual:3.43.0",
+      "sha256": "3fbc2e98f05854c3df16df9abaa955b91b15b3ecac33623208ed6424640ef0f6"
+    },
+    {
+      "path": "android/maven/com.google.errorprone/error_prone_annotations-2.28.0.jar",
+      "library": "com.google.errorprone:error_prone_annotations:2.28.0",
+      "sha256": "f3fc8a3a0a4020706a373b00e7f57c2512dd26d1f83d28c7d38768f8682b231e"
+    },
+    {
+      "path": "android/maven/com.google.j2objc/j2objc-annotations-3.0.0.jar",
+      "library": "com.google.j2objc:j2objc-annotations:3.0.0",
+      "sha256": "88241573467ddca44ffd4d74aa04c2bbfd11bf7c17e0c342c94c9de7a70a7c64"
     }
   ]
 }

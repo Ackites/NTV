@@ -9,8 +9,6 @@ import android.view.SurfaceView;
 import android.widget.FrameLayout;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
-import androidx.media3.common.MediaItem;
-import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
@@ -18,14 +16,13 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.HttpDataSource;
-import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory;
-import androidx.media3.exoplayer.hls.HlsMediaSource;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
-import androidx.media3.exoplayer.source.MediaSource;
 import com.ntv.player.transfer.TransferHub;
+import io.github.peerless2012.ass.media.AssHandler;
+import io.github.peerless2012.ass.media.AssHandlerConfig;
+import io.github.peerless2012.ass.media.kt.AssPlayerKt;
+import io.github.peerless2012.ass.media.type.AssRenderType;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -45,6 +42,8 @@ import org.json.JSONObject;
  * but has the decoder crop and scale within the view ({@link #fitVideo}).
  *
  * <p>The picture container ({@code frame}) stacks the picture and the subtitles ({@link Subtitles}) and is laid out to the picture's aspect ratio, so subtitles and picture share one rectangle.
+ * ASS and SSA subtitles are drawn by libass (ass-media's {@link AssHandler} with {@code OVERLAY_OPEN_GL}: an OpenGL canvas stacked inside the subtitle layer, so
+ * effects, animation, fonts and positioning all follow the script, HDR pictures work and the UI thread is free); other subtitles are still drawn by the SubtitleView.
  *
  * <p>Threading contract: every public method, player callback and event send runs on the UI thread. Events go back to Rust through {@link #nativeEvent};
  * {@link #release()} zeroes {@code handle} before releasing the player, so no event is sent afterwards.
@@ -58,6 +57,9 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     private final FrameLayout frame;
     private final SurfaceView surface;
     private final Subtitles subtitles;
+    /** libass: parsing and rendering ASS / SSA subtitles. */
+    private final AssHandler ass;
+    private final MediaSources sources;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable progressTick = this::reportProgress;
     private final Runnable applySource = this::applySource;
@@ -97,7 +99,10 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(context)
                 .setEnableDecoderFallback(true)
                 .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
-        player = new ExoPlayer.Builder(context, renderers)
+        // The glyph and bitmap caches use ass-media's defaults; the render resolution is capped at 1080p (so complex effects do not drop frames on a tablet's 2K or 4K screen, with the GPU doing the upscaling)
+        ass = new AssHandler(AssRenderType.OVERLAY_OPEN_GL,
+                new AssHandlerConfig(/* glyphSize= */ 10000, /* cacheSize= */ 128, /* maxRenderPixels= */ 1920 * 1080));
+        player = new ExoPlayer.Builder(context, AssPlayerKt.withAssSupport(renderers, ass))
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
                         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -108,6 +113,9 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
                 .build();
         player.setVideoSurfaceView(surface);
         player.addListener(this);
+        AssPlayerKt.withAssSupport(subtitles.view(), ass);
+        ass.init(player);
+        sources = new MediaSources(context, ass);
         session = new PlaybackSession(context, player, action -> emit("media", action));
         // The same as NSH's <Video>: paused defaults to false (ExoPlayer itself does not autoplay)
         player.setPlayWhenReady(true);
@@ -195,6 +203,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         ui.removeCallbacks(applySource);
         player.removeListener(this);
         session.release();
+        ass.release();
         Http.hub().removeRenewListener(renewListener);
         player.release();
         setKeepScreenOn(false);
@@ -231,19 +240,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
             player.clearMediaItems();
             return;
         }
-        MediaItem.Builder item = new MediaItem.Builder().setUri(next.url);
-        boolean hls = next.isHls();
-        if (hls) item.setMimeType(MimeTypes.APPLICATION_M3U8);
-        // A single file is cached by its stable identity: a signed direct link differs every time, yet a downloaded episode is still read locally
-        else item.setCustomCacheKey(next.key);
-        // The download cache is checked first (a downloaded episode is read locally) and only otherwise does it go online
-        CacheDataSource.Factory source = Http.cachedReadOnly(getContext(), next);
-        MediaSource.Factory factory = hls
-                ? new HlsMediaSource.Factory(source)
-                        .setPlaylistParserFactory(new AdFilter())
-                        .setExtractorFactory(new DefaultHlsExtractorFactory(/* payloadReaderFactoryFlags= */ 0, /* exposeCea608WhenMissingDeclarations= */ false))
-                : new DefaultMediaSourceFactory(source);
-        player.setMediaSource(factory.createMediaSource(item.build()));
+        player.setMediaSource(sources.create(next));
         player.setPlaybackParameters(new PlaybackParameters(rate));
         player.prepare();
         emit("loadStart", new JSONObject());

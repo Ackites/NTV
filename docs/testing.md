@@ -149,7 +149,7 @@ ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25:duration=118 -f lavfi -i si
 node tools/fake-cms.mjs http://127.0.0.1:8090/hls/subs.mkv
 ```
 
-按「音频解码」一节的办法播放，“字幕”里有 PGS、VobSub、SRT、ASS 四条：PGS 与 VobSub 显示样片里的 “This is the first subtitle.”（位图）；SRT 的斜体与金色保留；控制层出现时，默认位置的字幕抬到进度条上方（竖屏与全屏各看一次）。
+按「音频解码」一节的办法播放，“字幕”里有 PGS、VobSub、SRT、ASS 四条：PGS 与 VobSub 显示样片里的 “This is the first subtitle.”（位图）；SRT 的斜体与金色保留；ASS 由 libass 画：底部一句的“绿色”“粗体”生效，顶部是带蓝边的黄字，“移动动画 →”从左往右移动（日志 `AssHandler: subtitle track changed to … text/x-ssa`）；切回别的字幕时 ASS 的画面清掉；控制层出现时，默认位置的字幕抬到进度条上方（竖屏与全屏各看一次）。
 
 ## 请求头（Referer）
 
