@@ -4,7 +4,7 @@
 // @version     1
 // @api         2
 // @provides    source
-// @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链到期前自动换新。用夹克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
+// @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
 // @hosts       drive.quark.cn uop.quark.cn pan.quark.cn
 // @setting     COOKIE secret Cookie
 // @login       qrcode
@@ -30,6 +30,7 @@ const UA =
 const REFERER = "https://pan.quark.cn/";
 /** The Origin sent with web player API calls (the same as quarkdrive-webdav). */
 const ORIGIN = "https://pan.quark.cn";
+/** The QR code sign-in: Quark's web client_id and the login page inside the QR code (captured from the web player and identical to it). */
 const LOGIN_API = "https://uop.quark.cn/cas/ajax";
 const LOGIN_CLIENT = "532";
 const LOGIN_PAGE = "https://su.quark.cn/4_eMHBJ";
@@ -300,6 +301,7 @@ function requestId() {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
+/** Fetches the QR code sign-in's token, the QR code being the login page address the Quark app accepts; polling reuses the same request_id (as the web player does). */
 async function loginStart() {
   const rid = requestId();
   const data = JSON.parse(await http.get(`${LOGIN_API}/getTokenForQrcodeLogin?client_id=${LOGIN_CLIENT}&v=1.2&request_id=${rid}`));

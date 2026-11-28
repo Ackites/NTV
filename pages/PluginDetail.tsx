@@ -144,7 +144,8 @@ function SettingsSection(props: { plugin: Plugin }) {
       />
       <View class="flex-row gap-3">
         <If when={props.plugin.manifest.login === "qrcode"}>
-          <Button label="扫码登录" icon="scan" size="lg" variant="secondary" disabled={busy()} class="flex-1" onPress={() => scanning.set(true)} />
+          {/* 保存中不变暗（变暗再变回来像闪了一下），点了不理：扫码成功后要接着保存，不能和进行中的保存撞上 */}
+          <Button label="扫码登录" icon="scan" size="lg" variant="secondary" class="flex-1" onPress={() => !busy() && scanning.set(true)} />
         </If>
         <Button
           label={saved() ? "已保存" : "保存"}
