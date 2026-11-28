@@ -7,7 +7,7 @@
 // @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
 // @hosts       drive.quark.cn uop.quark.cn pan.quark.cn
 // @setting     COOKIE secret Cookie
-// @login       qrcode
+// @login       qrcode COOKIE
 // ==/NTVPlugin==
 
 // @ts-check
@@ -20,6 +20,7 @@
 // - connections: 4: Quark throttles the sustained throughput of each connection (about 10 Mbps each, while 4 pulling neighbouring ranges reach about 300 Mbps
 //   and 8 get throttled), so the host pulls one file over 4 connections in parallel ranges and even a 4K Blu-ray plays smoothly;
 // - the episode URL is stable (by file id) and the host uses it as the file's identity: the download cache, resuming and the renewal all go by it, whatever the different direct link;
+// - the login state: the Cookie in @setting, signed in by QR code (@login qrcode COOKIE, login.start / login.poll) or pasted by hand; one account per plugin; when the API reissues
 //   __puus in a response it is updated and stored (a changed Cookie starting over);
 // - API requests retry with a backoff on network errors, 429 and 5xx; a direct link stating an expiry (Expires) has the host renew it beforehand;
 
@@ -315,7 +316,7 @@ async function loginStart() {
  * Polls the scan result: 50004001 still waits and 50004002 to 50004004 mean the QR code expired; a confirmation yields a service_ticket
  * which is used to reach pan.quark.cn/account/info, the response (and its redirects) setting the login Cookie.
  * @param {string} session
- * @returns {Promise<{ status: "waiting" | "scanned" | "expired" | "done", settings?: { COOKIE: string } }>}
+ * @returns {Promise<{ status: "waiting" | "scanned" | "expired" | "done", values?: { COOKIE: string } }>}
  */
 async function loginPoll(session) {
   const [rid, token] = String(session).split(" ");
@@ -323,7 +324,7 @@ async function loginPoll(session) {
     await http.get(`${LOGIN_API}/getServiceTicketByQrcodeToken?client_id=${LOGIN_CLIENT}&v=1.2&request_id=${rid}&token=${encodeURIComponent(token)}`),
   );
   const ticket = data.data?.members?.service_ticket;
-  if (data.status === 2000000 && ticket) return { status: "done", settings: { COOKIE: await cookieOfTicket(ticket) } };
+  if (data.status === 2000000 && ticket) return { status: "done", values: { COOKIE: await cookieOfTicket(ticket) } };
   if ([50004002, 50004003, 50004004].includes(data.status)) return { status: "expired" };
   return { status: "waiting" };
 }

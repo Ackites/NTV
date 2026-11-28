@@ -650,9 +650,11 @@ fn 夸克网盘_扫码登录() {
     let services = || Services::with_fetcher(quark.clone());
     // Scanning works without a filled-in cookie
     let p = plugin(QUARK, &[]);
+    let spec = PluginManifest::parse(QUARK).unwrap().login.unwrap();
+    // One account per plugin: the credential is a plugin-level config item, scanned in on the plugin page
     assert_eq!(
-        PluginManifest::parse(QUARK).unwrap().login,
-        Some(crate::domain::LoginKind::Qrcode)
+        (spec.field.as_str(), spec.level),
+        ("COOKIE", crate::domain::ConfigLevel::Plugin)
     );
     let start = block_on(login::start(&p, services())).unwrap();
     assert!(
@@ -667,7 +669,7 @@ fn 夸克网盘_扫码登录() {
     assert_eq!(waiting.status, LoginStatus::Waiting);
     let done = block_on(login::poll(&p, services(), &start.session)).unwrap();
     assert_eq!(done.status, LoginStatus::Done);
-    assert_eq!(done.settings["COOKIE"], "__pus=ok; __puus=fresh");
+    assert_eq!(done.values["COOKIE"], "__pus=ok; __puus=fresh");
     // The QR code expired
     let expired = block_on(login::poll(&p, services(), "rid other")).unwrap();
     assert_eq!(expired.status, LoginStatus::Expired);

@@ -5,6 +5,7 @@ import { View } from "nsh";
 import { MOVE_LABELS, type Move, movesAt } from "../lib/order";
 import { nav } from "../nav";
 import { activate, allInstances, type Instance, moveInstance, setInstanceEnabled } from "../store/instances";
+import { needsLogin } from "../store/settings";
 import { pluginById } from "../store/plugins";
 import { Badge, Button, Empty, HoldMenu, IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator, Toggle } from "../ui";
 
@@ -57,7 +58,7 @@ function InstanceRow(props: { instance: Instance }) {
       trailing={
         <View class="flex-row items-center gap-3">
           <If when={!usable()}>
-            <Badge label="不可用" variant="warning" />
+            <Badge label={needsLoginOf(props.instance) ? "需要登录" : "不可用"} variant="warning" />
           </If>
           <Toggle
             checked={props.instance.enabled}
@@ -70,6 +71,12 @@ function InstanceRow(props: { instance: Instance }) {
       chevron={false}
     />
   );
+}
+
+/** It is unusable because the plugin level credentials are missing (before a QR code sign-in). */
+function needsLoginOf(instance: Instance): boolean {
+  const plugin = pluginById(instance.plugin);
+  return !!plugin && needsLogin(plugin);
 }
 
 /** The caption: the plugin name and the first text or URL setting (an API address, say), stating it when the plugin is gone. */

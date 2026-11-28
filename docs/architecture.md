@@ -33,7 +33,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 |---|---|---|---|
 | `catalog` | `catalog.{home, list, detail, search, related?}` | 首页的区块（用户选的首页来源）、榜单页、搜索、影视详情与详情页正文的区块、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
 | `source` | `source.{search, detail, validate?, resolve?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配；写了 `resolve: true` 的选集播放前由它自己的 `source.resolve` 换地址（网盘的签名直链） | 苹果 CMS |
-| （登录，不是扩展点） | `login.{start, poll}` | 清单声明 `@login qrcode` 的插件：插件页“扫码登录”（`components/QrLogin.tsx`），二维码由 Rust 编码（`Plugins.qrcode`，`qrcode` crate）、界面 Canvas 画（`ui/qr-code.tsx`）；每 2 秒查一次，确认后交回的插件级配置项按 `validate` 的规则采用、写入并测试连接 | — |
+| （登录，不是扩展点） | `login.{start, poll}` | 清单声明 `@login qrcode 配置项` 的插件：凭据是 `@setting` 时插件页“扫码登录”，是 `@field` 时添加、编辑播放源页“扫码登录”（每个播放源各登各的，调用带着这个播放源已填的配置项）；面板是 `components/QrLogin.tsx`，二维码由 Rust 编码（`Plugins.qrcode`，`qrcode` crate）、界面 Canvas 画（`ui/qr-code.tsx`）；每 2 秒查一次，确认后交回的插件级配置项按 `validate` 的规则采用、写入并测试连接 | — |
 | `resolver`（网页解析） | `resolver.resolve` | 跨播放源通用：选集是网页播放页（分享页、官方平台的播放页）且域名在 `@match` 内时，播放前换成媒体地址与请求头；用户选装、排优先级，没装时「我的」里没有这个入口 | — |
 | `theme` | `theme.get` | 深浅交给 nsh `setColorScheme`（播放页强制深色）；颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 `radius` / `radius-artwork`，交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
 
@@ -152,7 +152,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `Resolvers.tsx` | 网页解析插件：按优先级列出，开关启用，长按调整顺序（`ui/menu.tsx` 的 `HoldMenu`，`lib/order.ts`） |
 | `PluginAdd.tsx` | 一个输入框：插件地址、插件仓库地址或直接粘贴的脚本（自动识别），“粘贴”钮从剪贴板取 |
 | `PluginIndex.tsx` | 插件仓库：列出插件，已装的标出，其余逐个添加；删除仓库 |
-| `Sources.tsx`、`SourceAdd.tsx`、`SourceEdit.tsx` | 播放源实例：列表（不可用的标出，开关启用，长按调整顺序）；添加（先选插件，只有一个时直接用它；表单按 `@field` 生成，加名称，`source.validate` 测试并整理配置项，重复的不加）；改名、改开关与选项、删除 |
+| `Sources.tsx`、`SourceAdd.tsx`、`SourceEdit.tsx` | 播放源实例：列表（不可用的标出，缺插件级登录凭据的标“需要登录”，开关启用，长按调整顺序）；添加（先选插件，只有一个时直接用它；表单按 `@field` 生成，加名称（第一个配置项是选项时默认用选中项的显示名，`lib/config-fields.ts` 的 `defaultInstanceName`），`source.validate` 测试并整理配置项，重复的不加；凭据是实例级的可扫码登录，登录后接着测试并保存）；改名、改开关与选项、重新扫码换凭据（测试通过才换）、删除 |
 | `Mine.tsx`、`Settings.tsx` | “我的”：播放历史、收藏、下载；“功能”：首页来源（写名称）、播放源与网页解析（写启用数；网页解析只在装了这类插件时列出）、主题（写名称）、插件（写数量）；关于（写版本）；组件展示只在开发构建（`appInfo().development`）里有入口。入口清单在 `mine/entries.ts`：手机的 `Mine.tsx` 画成分组列表；平板的 `Settings.tsx` 是左右分栏（左栏 `ui/sidebar.tsx`：粗标题的分组列表，选中项衬底；右栏是 `paneStack`，第一页是左栏选中的项、不显示返回钮——`ui/pane.ts` 提供在右栏导航栈外，`Page` 按创建时右栏的页数判断） |
 | `About.tsx` | 关于：logo、名称、版本（取自构建时的 `nsh.json`） |
 

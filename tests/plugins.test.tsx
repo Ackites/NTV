@@ -193,7 +193,7 @@ const LOGIN_PLUGIN = [
   "// @provides source",
   "// @hosts api.scan.example",
   "// @setting TOKEN secret 令牌",
-  "// @login qrcode",
+  "// @login qrcode TOKEN",
   "// ==/NTVPlugin==",
   'export function validate() { if (config.TOKEN !== "from-scan") throw new Error("令牌不对"); }',
   "export const source = { search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
@@ -201,12 +201,12 @@ const LOGIN_PLUGIN = [
   '  start() { return { qrcode: "https://login.scan.example/q?t=1", session: "s1" }; },',
   "  async poll(session) {",
   '    const n = Number(await http.get("https://api.scan.example/poll"));',
-  '    return n === 1 ? { status: "waiting" } : n === 2 ? { status: "scanned" } : { status: "done", settings: { TOKEN: "from-scan" } };',
+  '    return n === 1 ? { status: "waiting" } : n === 2 ? { status: "scanned" } : { status: "done", values: { TOKEN: "from-scan" } };',
   "  },",
   "};",
 ].join("\n");
 
-test("扫码登录：插件页显示二维码，扫码确认后令牌写进配置项并测试连接", async () => {
+test("扫码登录：凭据在插件级配置项时插件页显示二维码，登录前标“需要登录”，确认后令牌写进配置项并测试连接", async () => {
   let polls = 0;
   const app = await open(APP, {
     storage: subscribed(LOGIN_PLUGIN, {}, "https://ext.example/scan.js"),
@@ -215,6 +215,8 @@ test("扫码登录：插件页显示二维码，扫码确认后令牌写进配�
   await app.press("role:tab[我的]");
   await app.press("插件");
   await app.press("扫码网盘");
+  // Capabilities → the playback source row: the credentials are what is missing
+  await app.waitFor("需要登录");
   await app.press("role:button[扫码登录]");
   await app.waitFor("label:登录二维码");
   await app.waitFor("等待扫码");
@@ -222,6 +224,71 @@ test("扫码登录：插件页显示二维码，扫码确认后令牌写进配�
   await app.waitFor("已保存", { timeout: 8000 });
   expect(app.count("label:登录二维码")).toBe(0);
   expect(JSON.parse(app.storage()["ntv.plugin-settings.v1"]).scan).toEqual({ TOKEN: "from-scan" });
+});
+
+/**
+ * One plugin serving several cloud drives: which one is an instance option and the credentials are instance level too (each source signing in on its own).
+ * The QR code comes from the chosen drive, the nth poll confirms and hands back "网盘-n" and validate accepts only its own credentials.
+ */
+const DRIVES_PLUGIN = [
+  "// ==NTVPlugin==",
+  "// @id drives",
+  "// @name 网盘合集",
+  "// @version 1",
+  "// @api 2",
+  "// @provides source",
+  "// @hosts api.drives.example",
+  "// @field DRIVE select 网盘",
+  "// @option DRIVE quark 夸克网盘",
+  "// @option DRIVE ali 阿里云盘",
+  "// @field COOKIE secret Cookie",
+  "// @login qrcode COOKIE",
+  "// ==/NTVPlugin==",
+  "export const source = {",
+  "  search() { return { items: [], hasMore: false }; },",
+  "  detail() { return null; },",
+  '  validate() { if (!config.COOKIE.startsWith(config.DRIVE + "-")) throw new Error("不是这家的 Cookie"); },',
+  "};",
+  "export const login = {",
+  "  start() { return { qrcode: `https://login.${config.DRIVE}.example/q`, session: config.DRIVE }; },",
+  '  async poll(drive) { const n = await http.get("https://api.drives.example/poll"); return { status: "done", values: { COOKIE: `${drive}-${n}` } }; },',
+  "};",
+].join("\n");
+
+test("扫码登录：凭据在实例级配置项时，添加播放源时按选的网盘扫码、名称默认用选中项；编辑时重新扫码换凭据", async () => {
+  let polls = 0;
+  const app = await open(APP, {
+    storage: subscribed(DRIVES_PLUGIN, {}, "https://ext.example/drives.js"),
+    network: { ...DOUBAN_NETWORK, "https://api.drives.example/poll": () => ({ body: String(++polls) }) },
+  });
+  const instances = () => JSON.parse(app.storage()["ntv.instances.v1"] ?? "[]") as { name: string; plugin: string; config: Record<string, string> }[];
+  // No QR code sign-in on the plugin page, since the credentials are not plugin level
+  await app.press("role:tab[我的]");
+  await app.press("插件");
+  await app.press("网盘合集");
+  await app.waitFor("未添加播放源");
+  expect(app.count("role:button[扫码登录]")).toBe(0);
+  // Choosing Aliyun Drive changes the name placeholder to "阿里云盘" and scanning tests and saves by itself
+  await app.press("播放源");
+  await app.press("label:网盘");
+  await app.press("阿里云盘");
+  await app.press("role:button[扫码登录]");
+  await app.waitFor("label:登录二维码");
+  await app.waitUntil(() => instances().length === 1, { timeout: 8000 });
+  expect(instances()[0]).toMatchObject({ plugin: "drives", name: "阿里云盘", config: { DRIVE: "ali", COOKIE: "ali-1" } });
+  // Adding a Quark drive (the default option) gives two sources with their own credentials
+  await app.press("播放源");
+  await app.press("role:button[添加播放源] >> nth=0");
+  await app.press("网盘合集");
+  await app.press("role:button[扫码登录]");
+  await app.waitUntil(() => instances().length === 2, { timeout: 8000 });
+  expect(instances()[1]).toMatchObject({ name: "夸克网盘", config: { DRIVE: "quark", COOKIE: "quark-2" } });
+  // Editing the Aliyun one scans again and saves the new credentials once they test fine, leaving Quark's alone
+  await app.waitFor("夸克网盘");
+  await app.press("阿里云盘");
+  await app.press("role:button[扫码登录]");
+  await app.waitUntil(() => instances()[0].config.COOKIE === "ali-3", { timeout: 8000 });
+  expect(instances()[1].config.COOKIE).toBe("quark-2");
 });
 
 test("粘贴脚本：与按地址订阅的插件 id 相同时不顶替它", async () => {

@@ -1,6 +1,14 @@
+//! Login (the manifest's `@login qrcode config item`): "scan to sign in", writing the credential the //! login yields into the config item declared.
 //!
+//! Login happens at whichever level the config item lives on ([`LoginSpec::level`]):
+//! - Plugin level (`@setting`): scan on the plugin page, one credential per plugin (such as a Quark //!   cloud drive that only takes one account);
+//! - Instance level (`@field`): scan while adding or editing a playback source, one credential per //!   playback source (one plugin reaching several cloud drives, or several accounts of one).
+//!   The `config` that `login.start` / `login.poll` then receive holds the config items already //!   filled in for this playback source (such as which cloud drive was chosen).
+//!
+//! Scanning is the only method so far. The flow:
 //! 1. The host calls `login.start()`, the plugin returns the text to encode as a QR code and this //!    login's session ([`QrLogin`]);
 //! 2. The host draws the text as a QR code ([`QrMatrix`]) and calls `login.poll(session)` //!    ([`LoginPoll`]) every 2 seconds until it is scanned and confirmed, expires or the user closes it;
+//! 3. Once confirmed the plugin hands back that level's config items in `values` (such as //!    `{ COOKIE: "..." }`) and the host adopts them by the same rules as `validate`, saves them and //!    tests the connection.
 
 use std::collections::BTreeMap;
 
@@ -15,6 +23,26 @@ use super::media::lenient;
 pub enum LoginKind {
     /// Scan: confirm the login with the app on the phone scanning the QR code the plugin gives.
     Qrcode,
+}
+
+/// Which level a config item belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConfigLevel {
+    /// Plugin level (`@setting`): filled in once by the user.
+    Plugin,
+    /// Instance level (`@field`): one filled in per playback source.
+    Instance,
+}
+
+/// The login a manifest declares: `@login qrcode COOKIE`.
+#[derive(Debug, Clone, PartialEq, JsObject, Serialize)]
+pub struct LoginSpec {
+    pub kind: LoginKind,
+    /// The config item (text-like) the credential the login yields is stored in.
+    pub field: String,
+    /// Which level this config item is on: it decides whether "scan to sign in" appears on the plugin     /// page or on the add / edit playback source page.
+    pub level: ConfigLevel,
 }
 
 impl LoginKind {
@@ -76,11 +104,13 @@ impl LoginStatus {
     }
 }
 
+/// The result of `login.poll(session)` (normalized: `values` only holds the config items declared on /// that level whose types match, stored as strings).
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginPoll {
     pub status: LoginStatus,
-    pub settings: BTreeMap<String, String>,
+    /// The config items to write once logged in (on the same level as the declared one); empty in the     /// other states.
+    pub values: BTreeMap<String, String>,
 }
 
 /// An encoded QR code: `size` × `size` modules, `modules` holding one character per module row by row /// (`1` dark, `0` light), without the quiet zone around it.

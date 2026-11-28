@@ -24,10 +24,11 @@ use nsh_core::prelude::*;
 
 pub use application::{builtins::BuiltinPlugin, runtime::PluginRef};
 pub use domain::{
-    Appearance, BuiltinSection, Capability, ConfigField, ConfigOption, Episode, Fact, FieldKind,
-    GlassSpec, LoginKind, LoginPoll, LoginStatus, Media, MediaDetail, MediaKind, MediaPage, Person,
-    PlayLine, PluginManifest, QrLogin, QrMatrix, Resolved, Season, Section, SectionLayout,
-    ShapeSpec, SourceDetail, SourceItem, SourceKind, SourcePage, ThemeSpec, Tile,
+    Appearance, BuiltinSection, Capability, ConfigField, ConfigLevel, ConfigOption, Episode, Fact,
+    FieldKind, GlassSpec, LoginKind, LoginPoll, LoginSpec, LoginStatus, Media, MediaDetail,
+    MediaKind, MediaPage, Person, PlayLine, PluginManifest, QrLogin, QrMatrix, Resolved, Season,
+    Section, SectionLayout, ShapeSpec, SourceDetail, SourceItem, SourceKind, SourcePage, ThemeSpec,
+    Tile,
 };
 
 use application::{
@@ -102,6 +103,8 @@ impl Plugins {
         .await
     }
 
+    /// Polls the scan result, carrying the settings to write on success (at the same level as the login's declaration and tidied by it).
+    /// With the credentials in instance settings `plugin.config` has to carry this playback source's settings.
     pub async fn login_poll(plugin: PluginRef, session: String) -> Result<LoginPoll, String> {
         invoke(plugin, "login.poll", move |p, s| async move {
             login::poll(&p, s, &session).await

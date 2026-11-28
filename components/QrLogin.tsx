@@ -1,3 +1,7 @@
+// QR code sign-in (for plugins whose manifest declares a @login qrcode setting): a bottom panel shows the QR code the plugin gives and asks it for the scan result every 2 seconds.
+// Credentials in plugin-level settings are used on the plugin page and instance-level ones on the add and edit playback source pages, where config holds the settings this source already has
+// (as of the moment the panel opens, such as which cloud drive is chosen), passed to the plugin with each call.
+// Once confirmed the settings the plugin hands back go to onDone (which stores them and tests the connection) and the panel closes.
 // An expired QR code (the plugin says expired, or its expiresIn has passed) stops it and "刷新" starts over; closing the panel cancels the calls in progress.
 // An occasional failed poll (a network hiccup) does not interrupt it and the reason only shows after MAX_ERRORS failures in a row.
 import { effect, signal, Text, untracked, View } from "nsh";
@@ -28,18 +32,21 @@ export function QrLoginPanel(props: {
   plugin: Plugin;
   open: boolean;
   onClose: () => void;
-  onDone: (settings: Record<string, string>) => void;
+  /** The settings this playback source already has, for an instance-level sign-in. */
+  config?: Record<string, string>;
+  /** A successful sign-in: the settings to write (at the same level as the ones the login declares). */
+  onDone: (values: Record<string, string>) => void;
 }) {
   return (
     <Panel open={props.open} onClose={props.onClose} side="bottom" title="扫码登录">
       <If when={props.open}>
-        <QrLoginBody plugin={props.plugin} onDone={props.onDone} />
+        <QrLoginBody plugin={props.plugin} config={untracked(() => props.config ?? {})} onDone={props.onDone} />
       </If>
     </Panel>
   );
 }
 
-function QrLoginBody(props: { plugin: Plugin; onDone: (settings: Record<string, string>) => void }) {
+function QrLoginBody(props: { plugin: Plugin; config: Record<string, string>; onDone: (values: Record<string, string>) => void }) {
   const state = signal<State>({ kind: "loading" });
   /** The state while the QR code shows; null otherwise. */
   const ready = () => {
@@ -64,7 +71,7 @@ function QrLoginBody(props: { plugin: Plugin; onDone: (settings: Record<string, 
   const run = async (signal: AbortSignal) => {
     state.set({ kind: "loading" });
     try {
-      const ref = () => cancellable(refOf(props.plugin), signal);
+      const ref = () => cancellable(refOf(props.plugin, props.config), signal);
       const start = await Plugins.loginStart(ref());
       if (signal.aborted) return;
       const matrix = await Promise.resolve(Plugins.qrcode(start.qrcode));
@@ -86,7 +93,7 @@ function QrLoginBody(props: { plugin: Plugin; onDone: (settings: Record<string, 
           continue;
         }
         if (signal.aborted) return;
-        if (result.status === "done") return props.onDone(result.settings);
+        if (result.status === "done") return props.onDone(result.values);
         if (result.status === "expired") return state.set({ kind: "expired" });
         state.set({ kind: "ready", matrix, status: result.status === "scanned" ? "scanned" : "waiting" });
       }

@@ -34,6 +34,13 @@ export function completeValues(fields: readonly ConfigField[], values: Record<st
   return result;
 }
 
+export function defaultInstanceName(fields: readonly ConfigField[], values: Record<string, string>): string {
+  const first = fields[0];
+  if (first?.kind !== "select") return "";
+  const value = valueOf(first, values);
+  return first.options.find((o) => o.value === value)?.label ?? "";
+}
+
 /** The required settings not filled in yet. */
 export const missingFields = (fields: readonly ConfigField[], values: Record<string, string>): ConfigField[] =>
   fields.filter((f) => isRequired(f) && !valueOf(f, values));

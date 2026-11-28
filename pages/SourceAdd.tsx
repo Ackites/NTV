@@ -1,13 +1,16 @@
 // → call the plugin's source.validate to test the connection and tidy the settings (normalizing an API address, say) → save it as an instance.
+// A QR code sign-in for credentials in the instance settings (a @login qrcode setting) offers "扫码登录", signing in with the settings filled in so far (which cloud drive is chosen, say),
+// and the credentials it yields fill the form, which is then tested and saved.
 import { Sources as SourceApi } from "ntv-native";
 import { cleanup, signal, Text, View } from "nsh";
 import { ConfigForm } from "../components/ConfigForm";
-import { completeValues, missingFields } from "../lib/config-fields";
+import { QrLoginPanel } from "../components/QrLogin";
+import { completeValues, defaultInstanceName, missingFields } from "../lib/config-fields";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
 import { addInstance, hasInstance } from "../store/instances";
 import { type Plugin, pluginById, pluginsProviding } from "../store/plugins";
-import { isConfigured, refOf } from "../store/settings";
+import { isConfigured, loginAt, refOf } from "../store/settings";
 import { Button, Empty, Field, IconTile, ListItem, ListSection, Page, PageBody, Separator, TextField } from "../ui";
 
 export function SourceAdd(props: { plugin?: string }) {
@@ -60,13 +63,27 @@ function InstanceForm(props: { plugin: Plugin }) {
   const name = signal("");
   const error = signal<string | null>(null);
   const busy = signal(false);
+  /** The QR code sign-in panel is open. */
+  const scanning = signal(false);
   // After leaving the page a test in progress no longer counts
   let alive = true;
   cleanup(() => {
     alive = false;
   });
   const fields = () => props.plugin.manifest.fields;
-  const complete = () => !!name().trim() && missingFields(fields(), values()).length === 0;
+  /** The name used when none is filled in. */
+  const fallbackName = () => defaultInstanceName(fields(), values());
+  const finalName = () => name().trim() || fallbackName();
+  const complete = () => !!finalName() && missingFields(fields(), values()).length === 0;
+  const login = () => loginAt(props.plugin, "instance");
+
+  /** A successful QR code sign-in: the credentials fill the form, which is then tested and saved when there is time (and stays on the page for the user to name when the name is still missing). */
+  const loggedIn = (fresh: Record<string, string>) => {
+    scanning.set(false);
+    values.update((v) => ({ ...v, ...fresh }));
+    error.set(null);
+    void save();
+  };
 
   const save = async () => {
     if (busy() || !complete()) return;
@@ -82,7 +99,7 @@ function InstanceForm(props: { plugin: Plugin }) {
         error.set("这个播放源已经添加过了");
         return;
       }
-      addInstance(plugin.manifest.id, name().trim(), config);
+      addInstance(plugin.manifest.id, finalName(), config);
       nav.pop();
     } catch (e) {
       if (alive) error.set(`连接失败：${errorMessage(e)}`);
@@ -118,7 +135,7 @@ function InstanceForm(props: { plugin: Plugin }) {
               name.set(v);
               error.set(null);
             }}
-            placeholder="如：量子资源"
+            placeholder={fallbackName() || "如：量子资源"}
             accessibilityLabel="名称"
             returnKeyType="done"
             onSubmit={save}
@@ -126,17 +143,26 @@ function InstanceForm(props: { plugin: Plugin }) {
             readonly={busy()}
           />
         </Field>
-        <Button
-          label="测试并保存"
-          busyLabel="正在测试连接"
-          accessibilityLabel="测试并保存"
-          icon="check"
-          size="lg"
-          busy={busy()}
-          disabled={!complete()}
-          class="self-stretch"
-          onPress={save}
-        />
+        <View class="flex-row gap-3">
+          <If when={login()}>
+            {/* 与插件页一样：测试中不变暗、点了不理 */}
+            <Button label="扫码登录" icon="scan" size="lg" variant="secondary" class="flex-1" onPress={() => !busy() && scanning.set(true)} />
+          </If>
+          <Button
+            label="测试并保存"
+            busyLabel="正在测试连接"
+            accessibilityLabel="测试并保存"
+            icon="check"
+            size="lg"
+            busy={busy()}
+            disabled={!complete()}
+            class="flex-1"
+            onPress={save}
+          />
+        </View>
+        <If when={login()}>
+          <QrLoginPanel plugin={props.plugin} config={completeValues(fields(), values())} open={scanning()} onClose={() => scanning.set(false)} onDone={loggedIn} />
+        </If>
       </PageBody>
     </If>
   );

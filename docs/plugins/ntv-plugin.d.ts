@@ -234,12 +234,17 @@ declare namespace NTV {
     expiresAt?: number | null;
   }
 
+  // ---------- Sign-in: login (a manifest @login qrcode setting) ----------
 
   /** The QR code sign-in's exported object: `export const login = { start, poll }`. */
   interface Login {
     /** Starts a QR code sign-in, giving the text to encode and the session (handed back to poll as it is). */
     start(): MaybePromise<{ qrcode: string; session: string; expiresIn?: number | null }>;
-    poll(session: string): MaybePromise<{ status: "waiting" | "scanned" | "expired" | "done"; settings?: ConfigValues | null }>;
+    /**
+     * Polls the scan result (the host calls it every 2 seconds), handing the settings to write back in values on success (at the same level as the @login
+     * declaration's settings, and including at least it). With the credentials in instance settings, `config` carries this source's settings (which cloud drive is chosen, say), and so does start.
+     */
+    poll(session: string): MaybePromise<{ status: "waiting" | "scanned" | "expired" | "done"; values?: ConfigValues | null }>;
   }
 
   // ---------- The theme: theme ----------

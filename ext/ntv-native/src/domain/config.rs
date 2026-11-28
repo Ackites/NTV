@@ -37,6 +37,13 @@ pub enum FieldKind {
 }
 
 impl FieldKind {
+    /// Whether it is text-like (an input field): text, secret, url.
+    pub fn is_textual(self) -> bool {
+        matches!(self, Self::Text | Self::Secret | Self::Url)
+    }
+}
+
+impl FieldKind {
     /// Whether it is text-like (an input field): it may be empty, hence required and optional ones.
     fn textual(self) -> bool {
         matches!(self, Self::Text | Self::Secret | Self::Url)
@@ -129,6 +136,7 @@ impl ConfigField {
         }
     }
 
+    /// Turns a value the plugin (`validate`, login) hands back into the string stored on the device;
     pub fn stored(&self, value: &Value) -> Option<String> {
         match (self.kind, value) {
             (FieldKind::Bool, Value::Bool(b)) => Some(b.to_string()),

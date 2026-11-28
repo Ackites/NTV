@@ -1,5 +1,7 @@
 // A plugin page: the description and the reachable hosts, the plugin level settings to fill in (a TMDB token, say, kept on this device only) and save (testing the connection along the way when the plugin has a validate);
 // a "功能" group listing each capability it provides and whether it is in use, where a tap opens the matching page in "我的" (home source, playback source, web resolving, theme);
+// a QR code sign-in for credentials in the plugin settings (a @login qrcode setting) sits beside the settings (components/QrLogin) and the credentials it yields
+// fill the form, which is then saved with the connection tested; credentials in instance settings are signed in on the add and edit playback source pages.
 // The playback source row: without a source a tap adds this plugin's source (reading "需要配置" and untappable while the settings are incomplete) and with one a tap opens the source page to manage it;
 // a plugin needing nothing filled in has its source created on install. A subscribed plugin also has its subscription URL, an update check (an update reaching new hosts needing confirmation) and deletion,
 // while one added by pasting a script has no URL and offers "粘贴新版本" (reading the clipboard and updating only the same id) and deletion.
@@ -16,7 +18,7 @@ import { isPrimary } from "../store/catalog";
 import { activeInstances, allInstances } from "../store/instances";
 import { ORIGIN_LABELS, type Plugin, pluginById } from "../store/plugins";
 import { isResolverEnabled } from "../store/resolvers";
-import { isConfigured, refOf, setSetting, settingsOf } from "../store/settings";
+import { isConfigured, loginAt, needsLogin, refOf, setSetting, settingsOf } from "../store/settings";
 import { completeValues } from "../lib/config-fields";
 import { checkUpdate, replaceSource, subscriptionById } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
@@ -143,7 +145,7 @@ function SettingsSection(props: { plugin: Plugin }) {
         }}
       />
       <View class="flex-row gap-3">
-        <If when={props.plugin.manifest.login === "qrcode"}>
+        <If when={loginAt(props.plugin, "plugin")}>
           {/* 保存中不变暗（变暗再变回来像闪了一下），点了不理：扫码成功后要接着保存，不能和进行中的保存撞上 */}
           <Button label="扫码登录" icon="scan" size="lg" variant="secondary" class="flex-1" onPress={() => !busy() && scanning.set(true)} />
         </If>
@@ -160,7 +162,7 @@ function SettingsSection(props: { plugin: Plugin }) {
         />
       </View>
       <If when={status()}>{(s) => <StatusText status={s()} />}</If>
-      <If when={props.plugin.manifest.login === "qrcode"}>
+      <If when={loginAt(props.plugin, "plugin")}>
         <QrLoginPanel plugin={props.plugin} open={scanning()} onClose={() => scanning.set(false)} onDone={loggedIn} />
       </If>
     </View>
@@ -184,7 +186,7 @@ function FeatureSection(props: { plugin: Plugin }) {
           }
           return isConfigured(props.plugin)
             ? { capability, state: "未添加播放源", to: { name: "source-add", plugin: id() } }
-            : { capability, state: "需要配置", to: null };
+            : { capability, state: needsLogin(props.plugin) ? "需要登录" : "需要配置", to: null };
         case "resolver":
           return {
             capability,

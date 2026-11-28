@@ -10,7 +10,7 @@ mod source;
 mod theme;
 
 pub use config::{ConfigField, ConfigOption, FieldKind};
-pub use login::{LoginKind, LoginPoll, LoginStatus, QrLogin, QrMatrix};
+pub use login::{ConfigLevel, LoginKind, LoginPoll, LoginSpec, LoginStatus, QrLogin, QrMatrix};
 pub use media::{Media, MediaDetail, MediaKind, MediaPage, Person, Season};
 pub use plugin::{Capability, ManifestError, PluginManifest};
 pub use resolve::Resolved;

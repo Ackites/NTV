@@ -1,6 +1,6 @@
 // The plugin level settings (the manifest's @setting, such as API tokens and switches): plugin id → { name: value }, kept on the device only (the value rules are in lib/config-fields).
 // It also builds the PluginRef used to call a plugin: the plugin settings plus the instance settings (a playback source instance's @field).
-import type { ConfigField, PluginRef } from "ntv-native";
+import type { ConfigField, PluginRef, ConfigLevel, LoginSpec } from "ntv-native";
 import { missingFields } from "../lib/config-fields";
 import { persisted } from "./persist";
 import type { Plugin } from "./plugins";
@@ -34,6 +34,16 @@ export function removeSettings(pluginId: string) {
 
 /** The required plugin settings not filled in yet. */
 export const missingSettings = (plugin: Plugin): ConfigField[] => missingFields(plugin.manifest.settings, settingsOf(plugin));
+
+/** The plugin's QR code sign-in declaration when the credentials belong at the `level` layer; null for another layer or without a login. */
+export const loginAt = (plugin: Plugin, level: ConfigLevel): LoginSpec | null =>
+  plugin.manifest.login?.level === level ? plugin.manifest.login : null;
+
+/** The plugin level credentials are still missing (before a QR code sign-in or filling them in by hand), so the UI says "需要登录" rather than a vague "需要配置". */
+export const needsLogin = (plugin: Plugin): boolean => {
+  const login = loginAt(plugin, "plugin");
+  return !!login && missingSettings(plugin).some((f) => f.name === login.field);
+};
 
 /** The plugin is usable: every required plugin setting is filled in. */
 export const isConfigured = (plugin: Plugin) => missingSettings(plugin).length === 0;

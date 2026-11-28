@@ -19,6 +19,7 @@
 //! - `@field name type description`: instance-level config items (`source` only): one filled in per instance (such as a resource site's API URL);
 //! - `@option name value display name`: the choices of a `select` config item;
 //! - `@match`: the hosts of the URLs a `resolver` can resolve (same notation as `@hosts`);
+//! - `@login qrcode config item`: scan login is supported and the credential it yields is written into this config item (plugin level or instance level, see [`super::login`]).
 //!
 //! The types and values of config items are in [`super::config`]; the values are only stored on the user's device and the script reads them from the global `config`.
 //!
@@ -31,7 +32,7 @@ use nsh_core::prelude::*;
 
 use super::{
     config::{self, ConfigField, ConfigOption},
-    login::LoginKind,
+    login::{ConfigLevel, LoginKind, LoginSpec},
 };
 
 const BEGIN: &str = "==NTVPlugin==";
@@ -111,7 +112,8 @@ pub struct PluginManifest {
     pub fields: Vec<ConfigField>,
     /// The hosts of the URLs a `resolver` can resolve.
     pub matches: Vec<String>,
-    pub login: Option<LoginKind>,
+    /// Scan login: the method and the config item the credential goes into; `None` without one.
+    pub login: Option<LoginSpec>,
 }
 
 /// Why a manifest is invalid.
@@ -183,7 +185,8 @@ struct Draft {
     fields: Vec<ConfigField>,
     options: Vec<(String, ConfigOption)>,
     matches: Vec<String>,
-    login: Option<LoginKind>,
+    /// The `@login` method and config item name (the config item is only found in `finish`).
+    login: Option<(LoginKind, String)>,
 }
 
 impl Draft {
@@ -219,10 +222,14 @@ impl Draft {
             "option" => self.options.push(config::parse_option(value)?),
             "match" => self.matches.extend(domains(value)),
             "login" => {
-                self.login = Some(
-                    LoginKind::parse(value)
-                        .ok_or_else(|| err(format!("@login 不认识「{value}」（只有 qrcode）")))?,
-                )
+                let mut words = value.split_whitespace();
+                let kind = words.next().unwrap_or_default();
+                let kind = LoginKind::parse(kind)
+                    .ok_or_else(|| err(format!("@login 不认识「{kind}」（只有 qrcode）")))?;
+                let field = words.next().ok_or_else(|| {
+                    err("@login 要写明凭据存进哪个配置项：@login qrcode 名称".to_owned())
+                })?;
+                self.login = Some((kind, field.to_owned()));
             }
             // Unknown fields are left for a later API version
             _ => {}
@@ -273,9 +280,26 @@ impl Draft {
         if self.provides.contains(&Capability::Resolver) && self.matches.is_empty() {
             return err("提供 resolver 的插件要用 @match 声明能解析的地址");
         }
-        if self.login.is_some() && self.settings.is_empty() {
-            return err("@login 要有 @setting 存放登录得到的凭据");
-        }
+        let login = match self.login.take() {
+            None => None,
+            Some((kind, field)) => {
+                let found =
+                    |list: &[ConfigField]| list.iter().find(|f| f.name == field).map(|f| f.kind);
+                let (level, field_kind) = match (found(&self.settings), found(&self.fields)) {
+                    (Some(k), _) => (ConfigLevel::Plugin, k),
+                    (None, Some(k)) => (ConfigLevel::Instance, k),
+                    (None, None) => {
+                        return Err(ManifestError(format!("@login：没有配置项「{field}」")));
+                    }
+                };
+                if !field_kind.is_textual() {
+                    return Err(ManifestError(format!(
+                        "@login：配置项「{field}」应为文本类（text、secret、url）"
+                    )));
+                }
+                Some(LoginSpec { kind, field, level })
+            }
+        };
         let mut names: Vec<&str> = self
             .settings
             .iter()
@@ -305,7 +329,7 @@ impl Draft {
             settings: self.settings,
             fields: self.fields,
             matches: self.matches,
-            login: self.login,
+            login,
         })
     }
 }
@@ -454,10 +478,18 @@ mod tests {
             ("// @provides resolver\n", "@match"),
             (
                 "// @provides source\n// @login qrcode\n",
-                "@login 要有 @setting",
+                "要写明凭据存进哪个配置项",
             ),
             (
-                "// @provides source\n// @setting C secret C\n// @login sms\n",
+                "// @provides source\n// @login qrcode COOKIE\n",
+                "没有配置项「COOKIE」",
+            ),
+            (
+                "// @provides source\n// @field D select D\n// @option D a\n// @login qrcode D\n",
+                "应为文本类",
+            ),
+            (
+                "// @provides source\n// @setting C secret C\n// @login sms C\n",
                 "@login 不认识「sms」",
             ),
             (
@@ -473,9 +505,19 @@ mod tests {
 
     #[test]
     fn 扫码登录的声明() {
-        let m = parse("// @provides source\n// @setting COOKIE secret Cookie\n// @login qrcode\n")
-            .unwrap();
-        assert_eq!(m.login, Some(LoginKind::Qrcode));
+        // The credential is a plugin-level config item: sign in on the plugin page
+        let m = parse(
+            "// @provides source\n// @setting COOKIE secret Cookie\n// @login qrcode COOKIE\n",
+        )
+        .unwrap();
+        let login = m.login.unwrap();
+        assert_eq!(
+            (login.kind, login.field.as_str(), login.level),
+            (LoginKind::Qrcode, "COOKIE", ConfigLevel::Plugin)
+        );
+        // The credential is an instance-level config item: every playback source signs in on its own
+        let m = parse("// @provides source\n// @field DRIVE select 网盘\n// @option DRIVE quark 夸克\n// @field COOKIE secret Cookie\n// @login qrcode COOKIE\n").unwrap();
+        assert_eq!(m.login.unwrap().level, ConfigLevel::Instance);
         assert_eq!(parse("// @provides source\n").unwrap().login, None);
     }
 
