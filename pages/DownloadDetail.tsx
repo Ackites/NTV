@@ -1,3 +1,4 @@
+// One media's downloads: the episodes and their states grouped by line with the group title holding the source name (the name the user gave, such as "量子资源"; a resource site's line names are mostly
 // a downloading one can be paused and a paused or failed one resumed, and every episode can be deleted. Deleting everything goes back.
 import { cleanup, effect, View } from "nsh";
 import { formatBytes, stateLabel } from "../lib/download-label";
@@ -12,6 +13,7 @@ import {
   watchDownloads,
 } from "../store/downloads";
 import { historyOf } from "../store/history";
+import { instanceById } from "../store/instances";
 import { sameMedia } from "../store/snapshot";
 import { IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
 
@@ -19,12 +21,17 @@ export function DownloadDetail(props: { catalog: string; id: string; season: num
   cleanup(watchDownloads());
   const key = { catalog: props.catalog, id: props.id, season: props.season };
   const group = () => downloadGroups().find((g) => sameMedia(g.media, key));
+  /** Grouped by line: name is the line name (the group's key) and title the group's title. */
   const lines = () => {
-    const out: { name: string; items: Download[] }[] = [];
+    const out: { name: string; title: string; items: Download[] }[] = [];
     for (const d of group()?.items ?? []) {
       const line = out.find((l) => l.name === d.meta.lineName);
       if (line) line.items.push(d);
-      else out.push({ name: d.meta.lineName, items: [d] });
+      else out.push({ name: d.meta.lineName, title: "", items: [d] });
+    }
+    for (const line of out) {
+      const source = instanceById(line.items[0].meta.instance)?.name;
+      line.title = !source ? line.name : out.length > 1 ? `${source} · ${line.name}` : source;
     }
     return out;
   };
@@ -60,7 +67,7 @@ export function DownloadDetail(props: { catalog: string; id: string; season: num
       <PageBody>
         <Each of={lines()} key={(l) => l.name}>
           {(line) => (
-            <ListSection title={line().name}>
+            <ListSection title={line().title}>
               <Each of={line().items} key={(d) => d.id}>
                 {(d, index) => (
                   <View>

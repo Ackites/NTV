@@ -2,6 +2,7 @@
 // the year, region, genres and rating from components/player/NowPlaying), the synopsis, the lines and episodes and the credits (the synopsis and credits coming from the media library plugin's detail);
 // when not full screen a blurred, darkened still fills the page behind (AmbientBackdrop). Everything is stacked vertically without columns, the whole page being one scroll view with the video as its first block:
 // - a sideways tablet, not full screen: the video is a large rounded block between the page margins taking most of the first screen and scrolling with the page, where a vertical swipe over it scrolls too (changing no brightness or volume).
+// - the back button: on a phone it sits in the controls (appearing when a tap shows them, covering no picture) and on a tablet not full screen it is always at the video's top left (upright or sideways).
 // - full screen: the video block fills the screen with the page back at the top and not scrolling, and the back button sits in the controls.
 // The layouts only change sizes, class names and styles while the video stays the same node, so rotating and entering or leaving full screen never reloads it.
 // The state and rules of "now playing" (the episodes, resolving URLs, resuming, skipping the intro and end credits, recording the history, moving on when an episode ends, retrying after an error) are in components/player/session
@@ -381,7 +382,7 @@ export function Player(props: {
                     </>
                   }
                   onBack={back}
-                  back={fullscreen() ? "button" : "slot"}
+                  back={fullscreen() || !TABLET ? "button" : "slot"}
                   onTogglePaused={session.togglePaused}
                   onSkip={session.skipBy}
                   onNext={session.advance}
@@ -406,8 +407,8 @@ export function Player(props: {
                   onStop={casting.end}
                 />
               </If>
-              {/* 非全屏：一直显示的返回钮，钉在视频左上角（控制层在这里留了空位） */}
-              <If when={!fullscreen()}>
+              {/* 平板非全屏：一直显示的返回钮，钉在视频左上角（控制层在这里留了空位）；手机上只在控制层里 */}
+              <If when={TABLET && !fullscreen()}>
                 <View class="absolute left-3 top-2">
                   <IconButton icon="back" label="返回" variant="glass" size="sm" onPress={back} />
                 </View>
