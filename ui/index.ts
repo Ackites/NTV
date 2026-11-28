@@ -23,7 +23,7 @@ export { BLEED_X, compactGrid, GUTTER, GUTTER_MX, GUTTER_X, posterColumns, READA
 export { Page, PageBody } from "./page";
 export { PaneLevel } from "./pane";
 export { SearchField } from "./search-field";
-export { sidebarWidth, SidebarCard, SidebarItem, SidebarSection } from "./sidebar";
+export { sidebarWidth, SidebarItem, SidebarSection } from "./sidebar";
 export type { PageProps } from "./page";
 export { confirm } from "./dialog";
 export { Pressable } from "./pressable";

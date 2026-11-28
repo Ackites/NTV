@@ -138,7 +138,7 @@ function TopBar(props: {
             <>
               <View class="flex-1" />
               <DownloadsButton />
-              <IconButton icon="gear" label="我的" variant="glass" onPress={() => openSettings()} />
+              <IconButton icon="user" label="我的" variant="glass" onPress={() => openSettings()} />
             </>
           }
         >

@@ -1,42 +1,17 @@
+// The left column of a split page (a tablet's "我的", styled after an iPad's settings): grouped lists with bold headers on a slightly lighter background,
 // with the selected item on a slightly lighter background. The caller holds the selection (usually the route of the column's first page).
 import { type JSX, Text, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { PRESS_TRANSITION, pressSink } from "./press";
+import { PRESS_TRANSITION } from "./press";
 import { IconTile, type TileColor } from "./surface";
 import type { IconName } from "./icon";
 
 /**
  * The column's width (points, subscribed where read and changing on rotation): 36% of the screen, between 300 and 340 (340 being an iPad split view's default).
+ * It is 340 sideways while an upright tablet gets a narrower one, leaving the right column more room.
  */
 export function sidebarWidth(): number {
   return Math.round(Math.min(340, Math.max(300, windowSize().width * 0.36)));
-}
-
-export function SidebarCard(props: {
-  icon: IconName;
-  color: TileColor;
-  title: string;
-  caption: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <BaseButton
-      selected={props.selected}
-      accessibilityLabel={`${props.title}，${props.caption}`}
-      onPress={() => props.onPress()}
-      class="flex-1 gap-2 rounded-(--radius) border border-border p-2.5"
-      classList={{ "bg-accent": props.selected, "bg-secondary active:bg-accent": !props.selected }}
-      style={PRESS_TRANSITION}
-      activeStyle={pressSink()}
-    >
-      <IconTile icon={props.icon} color={props.color} />
-      <View class="gap-0.5">
-        <Text class="text-[15px] font-semibold text-foreground line-clamp-1">{props.title}</Text>
-        <Text class="text-[13px] text-muted-foreground line-clamp-1">{props.caption}</Text>
-      </View>
-    </BaseButton>
-  );
 }
 
 /** A group: a bold header over a column of rows (with `SidebarItem` drawing the dividers itself). */

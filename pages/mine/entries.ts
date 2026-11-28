@@ -35,6 +35,7 @@ const countCaption = (n: number) => (n > 0 ? `${n} 部` : "暂无");
 const enabledCaption = (enabled: number, total: number) =>
   total === 0 ? "暂无" : enabled === total ? `${total} 个` : `已启用 ${enabled} 个 · 共 ${total} 个`;
 
+/** Content: the playback history, the favorites and the downloads. */
 export const CONTENT: MineGroup = {
   title: "内容",
   entries: [

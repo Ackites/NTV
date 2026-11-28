@@ -1,5 +1,6 @@
 // "我的" (a tablet): two columns styled after an iPad's settings, opened from the gear in the home page's top bar (openSettings in nav.ts).
 //
+//   each row giving a count or the plugin in use at its right. The entry list is shared with the phone's "我的" tab (pages/mine/entries).
 // - the right column is a navigation stack (paneStack in nav.ts) whose first page is the item picked on the left and where pages opened from it push inside the column;
 //   the column's first page shows no back button (ui/pane) and the back key pops the column first, leaving "我的" only once the first page alone remains.
 // - detail, playback and other pages still cover the whole split page across the screen (nav.push routing them apart).
@@ -8,7 +9,7 @@ import { cleanup, type JSX, Scroll, Text, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { closeSettings, paneStack, type Route, selectPane } from "../nav";
 import { watchDownloads } from "../store/downloads";
-import { IconButton, Page, PaneLevel, SidebarCard, SidebarItem, SidebarSection, sidebarWidth } from "../ui";
+import { IconButton, Page, PaneLevel, SidebarItem, SidebarSection, sidebarWidth } from "../ui";
 import { CONTENT, FEATURES, type MineEntry, otherGroups } from "./mine/entries";
 
 export function Settings(props: {
@@ -44,21 +45,7 @@ function Sidebar() {
             <IconButton icon="back" label="返回" variant="secondary" onPress={closeSettings} />
             <Text class="px-1 text-[34px] font-bold text-foreground">我的</Text>
           </View>
-          <View class="flex-row gap-2">
-            <Each of={CONTENT.entries} key={(e) => e.route.name}>
-              {(entry) => (
-                <SidebarCard
-                  icon={entry().icon}
-                  color={entry().color}
-                  title={entry().title}
-                  caption={entry().caption() ?? ""}
-                  selected={selected(entry())}
-                  onPress={() => selectPane(entry().route)}
-                />
-              )}
-            </Each>
-          </View>
-          <Each of={[FEATURES, ...otherGroups()]} key={(g) => g.title}>
+          <Each of={[CONTENT, FEATURES, ...otherGroups()]} key={(g) => g.title}>
             {(group) => (
               <SidebarSection title={group().title}>
                 <Each of={group().entries} key={(e) => e.route.name}>

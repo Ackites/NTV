@@ -23,7 +23,6 @@ import {
   SectionHeader,
   SelectRow,
   Separator,
-  SidebarCard,
   SidebarItem,
   SidebarSection,
   Skeleton,
@@ -264,10 +263,10 @@ export function UiGallery() {
 
         <Section title="分栏左栏">
           <View class="gap-6 rounded-(--radius) bg-card p-4">
-            <View class="flex-row gap-2">
-              <SidebarCard icon="history" color="blue" title="播放历史" caption="12 部" selected={side() === "history"} onPress={() => side.set("history")} />
-              <SidebarCard icon="star" color="orange" title="收藏" caption="暂无" selected={side() === "favorites"} onPress={() => side.set("favorites")} />
-            </View>
+            <SidebarSection title="内容">
+              <SidebarItem icon="history" color="blue" title="播放历史" value="12 部" selected={side() === "history"} onPress={() => side.set("history")} />
+              <SidebarItem icon="star" color="orange" title="收藏" value="暂无" selected={side() === "favorites"} onPress={() => side.set("favorites")} />
+            </SidebarSection>
             <SidebarSection title="功能">
               <SidebarItem icon="film" color="indigo" title="首页来源" value="豆瓣" selected={side() === "catalogs"} onPress={() => side.set("catalogs")} />
               <SidebarItem icon="server" color="green" title="播放源" value="3 个" selected={side() === "sources"} onPress={() => side.set("sources")} />
