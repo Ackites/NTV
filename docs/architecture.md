@@ -209,11 +209,13 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 | `media` | object \| null | 这一集（`PlayMedia`，`src/media.rs`）：`{ url, headers, key, connections, renewable }`，null 停止。请求头作用于播放列表与全部分片；单个文件按 `key` 缓存（`customCacheKey`），要多条连接或能续期的走分段并发传输。同一个 `key` 只换了地址或请求头时是续期：交给传输引擎，不重新加载 |
 | `paused` | boolean | 默认 `false` |
 | `rate` | number | 播放速度，默认 1；换集后保持 |
-| `resizeMode` | string | `fit`（完整显示）、`fill`（铺满裁切）、`16:9`、`4:3`（按该比例完整显示） |
+| `resizeMode` | string | `fit`（完整显示）、`fill`（铺满裁切）、`16:9`、`4:3`（按该比例完整显示）：完整显示的几种把画面层缩成该比例、居中；`fill` 让画面层铺满组件，由解码器保持比例放大、裁掉超出的部分（`VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING`；只认解码出的像素，非方形像素的片源在 `fill` 下略有变形） |
 | `session` | object \| null | 正在播放的信息 `{ title, subtitle, hasNext }`：给了就接系统的媒体会话与后台播放服务（见下面“后台播放”），null 收起 |
 | `cast` | object \| null | 投屏中电视的状态 `{ state, position, duration, deviceName }`：媒体会话改为显示、控制电视；null 为本地播放 |
 
 命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效）、`cues`（`{ text }`）、`levels`（`{ brightness, volume }`，创建时与每次调节后）、`media`（通知栏、锁屏、耳机按键上的操作与系统让播放器停下：`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）、`expired`（这一集分段传输的链接过期，等 TSX 交回新地址）。播放中保持亮屏。
+
+画面输出到 `SurfaceView`（Media3 推荐）：HDR10 / HLG / 杜比视界要经 SurfaceView 才按 HDR 显示（`TextureView` 只有 Android 13 起的有限支持），也更省电，并按片源帧率切换屏幕刷新率（Media3 默认只在能无缝切换时切）。代价：画面不在应用的绘制树里，压在视频上的玻璃控件取不到背后的画面，只剩半透明底；SurfaceView 也不受父布局裁切，所以“填充”不能靠把画面层放大后裁掉，改由解码器在画面层范围内裁切。解码器打开回退（`setEnableDecoderFallback`）：首选的硬件解码器初始化失败时换下一个能解的。
 
 Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
 

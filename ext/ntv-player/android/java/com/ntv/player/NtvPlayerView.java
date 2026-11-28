@@ -5,7 +5,7 @@ import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
-import android.view.TextureView;
+import android.view.SurfaceView;
 import android.widget.FrameLayout;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
@@ -20,6 +20,7 @@ import androidx.media3.common.text.Cue;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.CacheDataSource;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
@@ -39,6 +40,11 @@ import org.json.JSONObject;
  * <p>Renewal: when the link of a range transfer expires ({@link TransferHub} tells), an {@code expired} event is sent if it is this episode; TSX resolves a new URL
  * and hands back {@code media} with the same key, so only the new URL goes to the transfer engine ({@link Media#renews}) without reloading and playback is not interrupted.
  *
+ * <p>The picture goes to a {@link SurfaceView} (Media3's recommendation): only through a SurfaceView can HDR10, HLG and Dolby Vision be shown as HDR,
+ * and it uses less power and allows switching the display refresh rate to the source's frame rate (Media3 only switches on seamless changes by default). The cost is that the picture is not in the app's drawing tree:
+ * glass controls over the video cannot sample what is behind them and only show their translucent base, and a SurfaceView is not clipped by its parent layout either, so "fill" does not enlarge the view and clip it
+ * but has the decoder crop and scale within the view ({@link #fitVideo}).
+ *
  * <p>Threading contract: every public method, player callback and event send runs on the UI thread. Events go back to Rust through {@link #nativeEvent};
  * {@link #release()} zeroes {@code handle} before releasing the player, so no event is sent afterwards.
  */
@@ -47,7 +53,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     private static final long PROGRESS_INTERVAL_MS = 500;
 
     private final ExoPlayer player;
-    private final TextureView texture;
+    private final SurfaceView surface;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable progressTick = this::reportProgress;
     private final Runnable applySource = this::applySource;
@@ -75,9 +81,10 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         super(context);
         this.handle = handle;
         setBackgroundColor(Color.BLACK);
-        texture = new TextureView(context);
-        addView(texture, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
-        player = new ExoPlayer.Builder(context)
+        surface = new SurfaceView(context);
+        addView(surface, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(context).setEnableDecoderFallback(true);
+        player = new ExoPlayer.Builder(context, renderers)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
                         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -86,7 +93,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
                 // Keeps the CPU and Wi-Fi awake for background playback with the screen off (held only while playing)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
-        player.setVideoTextureView(texture);
+        player.setVideoSurfaceView(surface);
         player.addListener(this);
         session = new PlaybackSession(context, player, action -> emit("media", action));
         // The same as NSH's <Video>: paused defaults to false (ExoPlayer itself does not autoplay)
@@ -129,7 +136,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         String next = value == null || value.isEmpty() ? "fit" : value;
         if (!next.equals(resizeMode)) {
             resizeMode = next;
-            fitTexture();
+            fitVideo();
         }
     }
 
@@ -318,21 +325,33 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     public void onVideoSizeChanged(VideoSize size) {
         videoWidth = Math.round(size.width * size.pixelWidthHeightRatio);
         videoHeight = size.height;
-        fitTexture();
+        fitVideo();
     }
 
+    // ---------------------------------------------------------------- Fitting the picture
 
     @Override
     protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w, h, oldW, oldH);
         // Layout cannot be requested during layout, so it is deferred to the next pass
-        post(this::fitTexture);
+        post(this::fitVideo);
     }
 
-    private void fitTexture() {
+    /**
+     * fill makes the view cover the whole component and the decoder scales proportionally and crops what exceeds the view (a SurfaceView is not clipped by its parent layout, so the view cannot be enlarged).
+     * Cropping and scaling only go by the decoded pixels, not by a non-square pixel ratio (anamorphic widescreen), so such a source is slightly distorted under fill, which is very rare.
+     */
+    private void fitVideo() {
+        boolean fill = "fill".equals(resizeMode);
+        player.setVideoScalingMode(fill ? C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING : C.VIDEO_SCALING_MODE_SCALE_TO_FIT);
+        if (fill) {
+            sizeSurface(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
+            return;
+        }
         int w = getWidth();
         int h = getHeight();
         if (w == 0 || h == 0 || videoWidth == 0 || videoHeight == 0) return;
+        // With a ratio given, that ratio is taken as the picture size and the smaller scale is used so the whole picture fits in the view
         float vw = videoWidth;
         float vh = videoHeight;
         if ("16:9".equals(resizeMode)) {
@@ -344,8 +363,15 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         }
         float sx = w / vw;
         float sy = h / vh;
-        float scale = "fill".equals(resizeMode) ? Math.max(sx, sy) : Math.min(sx, sy);
-        texture.setLayoutParams(new LayoutParams(Math.round(vw * scale), Math.round(vh * scale), Gravity.CENTER));
+        float scale = Math.min(sx, sy);
+        sizeSurface(Math.round(vw * scale), Math.round(vh * scale));
+    }
+
+    /** Layout params are not set again when the size has not changed (every set triggers a layout pass). */
+    private void sizeSurface(int width, int height) {
+        LayoutParams params = (LayoutParams) surface.getLayoutParams();
+        if (params.width == width && params.height == height) return;
+        surface.setLayoutParams(new LayoutParams(width, height, Gravity.CENTER));
     }
 
     // ---------------------------------------------------------------- Utilities
