@@ -4,11 +4,10 @@
 // @version     1
 // @api         2
 // @provides    source resolver
-// @description 把夸克网盘里的影视目录当作播放源：子文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链过期自动续期
+// @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链过期自动续期
 // @hosts       drive.quark.cn
 // @match       drive.quark.cn
 // @setting     COOKIE secret Cookie（在电脑浏览器登录 pan.quark.cn 后，从开发者工具复制请求头里的 Cookie）
-// @field       folder text? 影视目录（如 /影视，不填为网盘根目录）
 // ==/NTVPlugin==
 
 // @ts-check
@@ -27,8 +26,12 @@ const PLAY = "https://drive.quark.cn/ntv/play?fid=";
 /** How many connections to use: 4 measured as the turning point on Quark. */
 const CONNECTIONS = 4;
 const VIDEO = /\.(mp4|mkv|m2ts|ts|mov|m4v|webm|flv|avi|wmv|rmvb|iso)$/i;
+/** How many seconds a directory listing and a search result stay cached. */
 const LIST_TTL = 300;
 const PAGE_SIZE = 100;
+const SEARCH_SIZE = 100;
+const EPISODE =
+  /(第\s*[0-9一二三四五六七八九十百]+\s*[集话話]|(?<=^|[\s._\-[\]()（）])(?:[Ss]\d{1,2}[Ee]\d{1,4}|[Ee][Pp]?\d{1,4})(?=[\s._\-[\]()（）]|$))/;
 
 // ---------------------------------------------------------------- The login state and requests
 
@@ -85,6 +88,10 @@ async function call(path, { method = "GET", query = "", body } = {}) {
 
 // ---------------------------------------------------------------- Directories
 
+/**
+ * Lists every entry of directory `fid` (turning all the pages): [{ fid, name, dir, video, parent }], cached for a few minutes.
+ * @returns {Promise<{ fid: string, name: string, dir: boolean, video: boolean, parent: string }[]>}
+ */
 async function list(fid) {
   const key = `list ${fid}`;
   const hit = cache.get(key);
@@ -94,11 +101,7 @@ async function list(fid) {
     const r = await call("/file/sort", {
       query: `&pdir_fid=${fid}&_page=${page}&_size=${PAGE_SIZE}&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,file_name:asc`,
     });
-    for (const f of r.data?.list ?? []) {
-      const name = unescapeHtml(String(f.file_name ?? ""));
-      const dir = f.file === false || f.dir === true;
-      entries.push({ fid: String(f.fid), name, dir, video: !dir && (f.category === 1 || VIDEO.test(name)) });
-    }
+    for (const f of r.data?.list ?? []) entries.push(entryOf(f));
     const total = Number(r.metadata?._total ?? 0);
     if (page * PAGE_SIZE >= total || (r.data?.list ?? []).length === 0) break;
   }
@@ -106,28 +109,27 @@ async function list(fid) {
   return entries;
 }
 
-async function rootFid() {
-  const path = folderPath(config.folder);
-  if (path.length === 0) return "0";
-  const key = `folder ${path.join("/")}`;
+/**
+ * Searches the whole drive for files and folders whose names contain `keyword` (Quark's own search), cached for a few minutes.
+ * @returns {Promise<{ fid: string, name: string, dir: boolean, video: boolean, parent: string }[]>}
+ */
+async function searchDrive(keyword) {
+  const key = `search ${keyword}`;
   const hit = cache.get(key);
-  if (hit) return hit;
-  let fid = "0";
-  for (const name of path) {
-    const next = (await list(fid)).find((e) => e.dir && e.name === name);
-    if (!next) throw new Error(`网盘里没有目录“/${path.join("/")}”`);
-    fid = next.fid;
-  }
-  cache.set(key, fid, LIST_TTL);
-  return fid;
+  if (hit) return JSON.parse(hit);
+  const r = await call("/file/search", {
+    query: `&q=${encodeURIComponent(keyword)}&_page=1&_size=${SEARCH_SIZE}&_fetch_total=1&_sort=file_type:desc,updated_at:desc`,
+  });
+  const entries = (r.data?.list ?? []).map(entryOf);
+  cache.set(key, JSON.stringify(entries), LIST_TTL);
+  return entries;
 }
 
-/** "/影视//电影/" → ["影视", "电影"]. */
-function folderPath(folder) {
-  return String(folder ?? "")
-    .split("/")
-    .map((s) => s.trim())
-    .filter(Boolean);
+/** One file or folder of the API (directory listings and search results being the same shape). */
+function entryOf(f) {
+  const name = unescapeHtml(String(f.file_name ?? ""));
+  const dir = f.file === false || f.dir === true;
+  return { fid: String(f.fid), name, dir, video: !dir && (f.category === 1 || VIDEO.test(name)), parent: String(f.pdir_fid ?? "") };
 }
 
 
@@ -169,6 +171,20 @@ function parseId(id) {
   return m ? { dir: m[1] === "d", fid: m[2], name: m[3] } : null;
 }
 
+const episodeMark = (name) => EPISODE.exec(name.replace(VIDEO, ""));
+
+function byEpisode(a, b) {
+  const n = (name) => {
+    const digits = (episodeMark(name)?.[1] ?? name).match(/\d+/g);
+    return digits ? Number(digits[digits.length - 1]) : NaN;
+  };
+  const [x, y] = [n(a.name), n(b.name)];
+  if (!Number.isNaN(x) && !Number.isNaN(y) && x !== y) return x - y;
+  return a.name.localeCompare(b.name);
+}
+
+const episodeName = (name) => episodeMark(name)?.[1] ?? titleOf(name);
+
 const episode = (fid, name) => ({ name, url: PLAY + encodeURIComponent(fid), playable: false, connections: CONNECTIONS });
 
 // ---------------------------------------------------------------- Exports
@@ -178,24 +194,26 @@ async function validate() {
   await call("/file/sort", { query: "&pdir_fid=0&_page=1&_size=1&_fetch_total=1" });
 }
 
-async function validateInstance() {
-  await rootFid();
-  const path = folderPath(config.folder);
-  return { folder: path.length ? `/${path.join("/")}` : "" };
-}
-
 async function search(keyword) {
   const kw = normalize(keyword);
   if (!kw) return { items: [], hasMore: false };
-  const items = (await list(await rootFid()))
-    .filter((e) => (e.dir || e.video) && normalize(titleOf(e.name)).includes(kw))
-    .map((e) => ({
-      id: itemId(e),
-      title: titleOf(e.name),
-      year: yearOf(e.name),
-      kind: e.dir ? undefined : "movie",
-      remarks: e.dir ? "文件夹" : "原画",
-    }));
+  const entries = await searchDrive(keyword.trim());
+  const matches = (title) => normalize(title).includes(kw);
+  const folders = entries.filter((e) => e.dir && matches(titleOf(e.name)));
+  const taken = new Set(folders.map((e) => e.fid));
+  const items = folders.map((e) => ({ id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "tv", remarks: "文件夹" }));
+  for (const e of entries) {
+    if (!e.video || taken.has(e.parent)) continue;
+    const mark = episodeMark(e.name);
+    if (mark) {
+      const show = e.name.slice(0, mark.index);
+      if (!matches(titleOf(show))) continue;
+      taken.add(e.parent);
+      items.push({ id: itemId({ dir: true, fid: e.parent, name: show }), title: titleOf(show), year: yearOf(show), kind: "tv", remarks: "分集" });
+    } else if (matches(titleOf(e.name))) {
+      items.push({ id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "movie", remarks: "原画" });
+    }
+  }
   return { items, hasMore: false };
 }
 
@@ -203,15 +221,15 @@ async function detail(id) {
   const item = parseId(id);
   if (!item) return null;
   const files = item.dir
-    ? (await list(item.fid)).filter((e) => e.video).sort((a, b) => a.name.localeCompare(b.name, "zh"))
-    : [{ fid: item.fid, name: item.name, dir: false, video: true }];
+    ? (await list(item.fid)).filter((e) => e.video).sort(byEpisode)
+    : [{ fid: item.fid, name: item.name, dir: false, video: true, parent: "" }];
   if (files.length === 0) return null;
   return {
     id,
     title: titleOf(item.name),
     year: yearOf(item.name),
     kind: item.dir ? "tv" : "movie",
-    lines: [{ name: "原画", episodes: files.map((f) => episode(f.fid, item.dir ? titleOf(f.name) : "正片")) }],
+    lines: [{ name: "原画", episodes: files.map((f) => episode(f.fid, item.dir ? episodeName(f.name) : "正片")) }],
   };
 }
 
@@ -231,7 +249,7 @@ async function resolve(url) {
 export { validate };
 
 /** @type {NTV.Source} */
-export const source = { search, detail, validate: validateInstance };
+export const source = { search, detail };
 
 /** @type {NTV.Resolver} */
 export const resolver = { resolve };

@@ -53,7 +53,7 @@ fn 示例清单都有效() {
     }
     let m = PluginManifest::parse(WEBDAV).unwrap();
     let fields: Vec<_> = m.fields.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(fields, ["url", "username", "password"]);
+    assert_eq!(fields, ["url", "username", "password", "connections"]);
 }
 
 #[test]
@@ -204,6 +204,20 @@ fn webdav_播放源() {
     let first = &detail.lines[0].episodes[0];
     assert!(first.playable);
     assert_eq!(first.headers["Authorization"], "Basic dTpw");
+    assert_eq!(first.connections, 1);
+    let four = plugin(
+        WEBDAV,
+        &[
+            ("url", ROOT),
+            ("username", "u"),
+            ("password", "p"),
+            ("connections", "4"),
+        ],
+    );
+    let detail = block_on(source::detail(&four, services.clone(), &show.items[0].id))
+        .unwrap()
+        .unwrap();
+    assert!(detail.lines[0].episodes.iter().all(|e| e.connections == 4));
     assert!(first.url.starts_with("https://dav.example.com/dav/"));
 
     let wrong = plugin(
@@ -307,6 +321,24 @@ fn 一体插件_同名函数各归各的扩展点() {
     assert_eq!(t.colors["highlight"], "#ff375f");
 }
 
+/// The files of the fake Quark cloud drive: (fid, name, is a folder, category, folder it is in). Category 1 is video.
+const QUARK_FILES: &[(&str, &str, bool, u8, &str)] = &[
+    ("d1", "影视", true, 0, "0"),
+    ("d2", "请回答1988 (2015)", true, 0, "d1"),
+    ("e2", "第02集.mkv", false, 1, "d2"),
+    ("e1", "第01集.mkv", false, 1, "d2"),
+    ("e10", "第10集.mkv", false, 1, "d2"),
+    ("f1", "肖申克的救赎.1994.2160p.REMUX.mkv", false, 1, "d1"),
+    ("t1", "肖申克的救赎 &amp; 说明.txt", false, 4, "d1"),
+    // Episodes scattered in a folder several levels down
+    ("d3", "剧集", true, 0, "0"),
+    ("d4", "韩剧", true, 0, "d3"),
+    ("k2", "机智的医生生活.S01E02.1080p.mkv", false, 1, "d4"),
+    ("k1", "机智的医生生活.S01E01.1080p.mkv", false, 1, "d4"),
+    ("m1", "WALL·E 2008.mkv", false, 1, "d4"),
+];
+
+/// The fake Quark API: directory listings, full-drive search (by keyword in the name) and direct links (rotating __puus). A 401 without the login cookie.
 #[derive(Default)]
 struct Quark {
     /// The requests received: method and URL.
@@ -314,9 +346,16 @@ struct Quark {
 }
 
 impl Quark {
-    fn sort(files: serde_json::Value) -> String {
-        let total = files.as_array().map_or(0, Vec::len);
-        serde_json::json!({ "status": 200, "code": 0, "message": "ok", "data": { "list": files }, "metadata": { "_total": total } })
+    fn files(filter: impl Fn(&(&str, &str, bool, u8, &str)) -> bool) -> String {
+        let list: Vec<_> = QUARK_FILES
+            .iter()
+            .filter(|f| filter(f))
+            .map(|(fid, name, dir, category, parent)| {
+                serde_json::json!({ "fid": fid, "file_name": name, "dir": dir, "file": !dir, "category": category, "pdir_fid": parent })
+            })
+            .collect();
+        let total = list.len();
+        serde_json::json!({ "status": 200, "code": 0, "message": "ok", "data": { "list": list }, "metadata": { "_total": total } })
             .to_string()
     }
 }
@@ -353,29 +392,21 @@ impl Fetcher for Quark {
                 json!({ "status": 401, "code": 31001, "message": "require login" }).to_string(),
             )
         } else if url.path() == "/1/clouddrive/file/sort" {
-            let files = match query["pdir_fid"].as_str() {
-                "0" => {
-                    json!([{ "fid": "d1", "file_name": "影视", "file": false, "dir": true, "category": 0 }])
-                }
-                "d1" => json!([
-                    { "fid": "d2", "file_name": "请回答1988 (2015)", "file": false, "dir": true, "category": 0 },
-                    { "fid": "f1", "file_name": "肖申克的救赎.1994.2160p.REMUX.mkv", "file": true, "dir": false, "category": 1 },
-                    { "fid": "t1", "file_name": "说明 &amp; 目录.txt", "file": true, "dir": false, "category": 4 },
-                ]),
-                "d2" => json!([
-                    { "fid": "e2", "file_name": "第02集.mkv", "file": true, "dir": false, "category": 1 },
-                    { "fid": "e1", "file_name": "第01集.mkv", "file": true, "dir": false, "category": 1 },
-                ]),
-                _ => json!([]),
-            };
-            (200, vec![], Self::sort(files))
+            let parent = query["pdir_fid"].clone();
+            (200, vec![], Self::files(|f| f.4 == parent))
+        } else if url.path() == "/1/clouddrive/file/search" {
+            let q = query["q"].clone();
+            (200, vec![], Self::files(|f| f.1.contains(q.as_str())))
         } else if url.path() == "/1/clouddrive/file/download" && request.method == "POST" {
             let body: serde_json::Value =
                 serde_json::from_slice(request.body.as_deref().unwrap_or_default()).unwrap();
             let fid = body["fids"][0].as_str().unwrap().to_owned();
             (
                 200,
-                vec![("set-cookie".to_owned(), "__puus=renewed; Path=/; HttpOnly".to_owned())],
+                vec![(
+                    "set-cookie".to_owned(),
+                    "__puus=renewed; Path=/; HttpOnly".to_owned(),
+                )],
                 json!({ "status": 200, "code": 0, "data": [{ "fid": fid, "download_url": format!("https://dl.pds.quark.cn/{fid}?sign=1") }] })
                     .to_string(),
             )
@@ -397,25 +428,27 @@ impl Fetcher for Quark {
 }
 
 #[test]
-fn 夸克网盘_播放源与地址解析() {
+fn 夸克网盘_全盘搜索与地址解析() {
     let quark = Rc::new(Quark::default());
     let services = Services::with_fetcher(quark.clone());
     let cookie = "__pus=ok; __puus=old";
-    let p = plugin(QUARK, &[("COOKIE", cookie), ("folder", " 影视/ ")]);
+    let p = plugin(QUARK, &[("COOKIE", cookie)]);
+    let titles = |keyword: &str| -> Vec<(String, Option<String>, String)> {
+        block_on(source::search(&p, services.clone(), keyword, 1))
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|i| (i.title, i.year, i.id))
+            .collect()
+    };
 
+    // Plugin level: the cookie is tested; an invalid one is reported with its reason
     block_on(runtime::validate(
         &p,
         runtime::Scope::Plugin,
         services.clone(),
     ))
     .unwrap();
-    let config = block_on(source::validate(&p, services.clone()))
-        .unwrap()
-        .unwrap();
-    assert_eq!(config["folder"], "/影视");
-    let missing = plugin(QUARK, &[("COOKIE", cookie), ("folder", "/没有")]);
-    let e = block_on(source::validate(&missing, services.clone())).unwrap_err();
-    assert!(e.to_string().contains("没有目录"), "{e}");
     let bad = plugin(QUARK, &[("COOKIE", "__pus=expired")]);
     let e = block_on(runtime::validate(
         &bad,
@@ -425,27 +458,34 @@ fn 夸克网盘_播放源与地址解析() {
     .unwrap_err();
     assert!(e.to_string().contains("Cookie 已失效"), "{e}");
 
-    let movie = block_on(source::search(&p, services.clone(), "肖申克的救赎", 1)).unwrap();
-    assert_eq!(movie.items.len(), 1);
     assert_eq!(
-        (
-            movie.items[0].title.as_str(),
-            movie.items[0].year.as_deref()
-        ),
-        ("肖申克的救赎", Some("1994"))
+        titles("肖申克的救赎"),
+        [(
+            "肖申克的救赎".to_owned(),
+            Some("1994".to_owned()),
+            "f/f1/肖申克的救赎.1994.2160p.REMUX.mkv".to_owned()
+        )]
     );
-    assert!(
-        block_on(source::search(&p, services.clone(), "说明", 1))
-            .unwrap()
-            .items
-            .is_empty()
-    );
+    // A series: the folder whose name matches; the 1988 of "请回答1988" is part of the title and the 2015 in brackets is the year; search results come from the cache
     let before = quark.calls.borrow().len();
-    let show = block_on(source::search(&p, services.clone(), "请回答", 1)).unwrap();
-    assert_eq!(quark.calls.borrow().len(), before, "目录列表应来自缓存");
-    assert_eq!(show.items[0].title, "请回答1988");
+    assert_eq!(
+        titles("请回答"),
+        titles("请回答"),
+        "同样的关键词第二次应来自缓存"
+    );
+    assert_eq!(quark.calls.borrow().len(), before + 1);
+    let show = &titles("请回答")[0];
+    assert_eq!(
+        (show.0.as_str(), show.1.as_deref()),
+        ("请回答1988", Some("2015"))
+    );
+    let doctor = titles("机智的医生生活");
+    assert_eq!(doctor.len(), 1);
+    assert_eq!(doctor[0].0, "机智的医生生活");
+    assert!(doctor[0].2.starts_with("d/d4/"), "{doctor:?}");
+    assert_eq!(titles("WALL")[0].0, "WALL·E");
 
-    let detail = block_on(source::detail(&p, services.clone(), &show.items[0].id))
+    let detail = block_on(source::detail(&p, services.clone(), &show.2))
         .unwrap()
         .unwrap();
     let episodes: Vec<_> = detail.lines[0]
@@ -457,7 +497,8 @@ fn 夸克网盘_播放源与地址解析() {
         episodes,
         [
             ("第01集", "https://drive.quark.cn/ntv/play?fid=e1"),
-            ("第02集", "https://drive.quark.cn/ntv/play?fid=e2")
+            ("第02集", "https://drive.quark.cn/ntv/play?fid=e2"),
+            ("第10集", "https://drive.quark.cn/ntv/play?fid=e10")
         ]
     );
     let first = &detail.lines[0].episodes[0];
@@ -467,6 +508,15 @@ fn 夸克网盘_播放源与地址解析() {
     );
     let m = PluginManifest::parse(QUARK).unwrap();
     assert!(crate::infrastructure::script::allowed_url(&first.url, &m.matches).is_some());
+    let doctor = block_on(source::detail(&p, services.clone(), &doctor[0].2))
+        .unwrap()
+        .unwrap();
+    let names: Vec<_> = doctor.lines[0]
+        .episodes
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(names, ["S01E01", "S01E02", "WALL·E"]);
 
     let r = block_on(resolver::resolve(&p, services.clone(), &first.url))
         .unwrap()
@@ -476,7 +526,6 @@ fn 夸克网盘_播放源与地址解析() {
     assert_eq!(r.headers["Referer"], "https://pan.quark.cn/");
     assert!(r.headers["User-Agent"].contains("quark-cloud-drive"));
     assert_eq!(r.headers["Cookie"], "__pus=ok; __puus=renewed");
-    block_on(resolver::resolve(&p, services.clone(), &first.url)).unwrap();
     assert!(
         block_on(resolver::resolve(
             &p,

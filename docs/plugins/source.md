@@ -2,7 +2,7 @@
 
 播放源插件回答两个问题：**这部片在你这儿有没有**（`search`），**有的话怎么播**（`detail` 给出线路与选集）。媒体库给出“看什么”，播放源给出“去哪儿看”。
 
-示例：[examples/webdav.js](examples/webdav.js)（WebDAV 目录，含认证、缓存、播放请求头）；内置的苹果 CMS（`ext/ntv-native/plugins/maccms.js`）是一个真实的完整例子：GBK 与 XML 的站、雪花 id、`ac=detail` 不认时退回 `ac=videolist`、各种播放串写法、搜索结果放进 `cache` 让紧接着的 `detail` 不再请求。
+示例：[examples/webdav.js](examples/webdav.js)（WebDAV 目录，含认证、缓存、播放请求头、连接数选项）；内置的苹果 CMS（`ext/ntv-native/plugins/maccms.js`）是一个真实的完整例子：GBK 与 XML 的站、雪花 id、`ac=detail` 不认时退回 `ac=videolist`、各种播放串写法、搜索结果放进 `cache` 让紧接着的 `detail` 不再请求。
 
 ## 插件与实例
 
@@ -129,6 +129,7 @@ async function validate() {
 - 选集要带同样的 `headers`：播放器取视频时也要认证。
 - 目录列表放 `storage` 缓存几分钟：匹配时会并发查很多部片。
 - 夸克、阿里等网盘本身不提供 WebDAV，可以用 AList / OpenList 挂载后得到 WebDAV 地址；更好的是直接对接网盘自己的接口（`http.request` 发 POST、读 `setCookie`、`util.hmac` 签名），登录状态放 `storage`。完整的例子是 [examples/quark.js](examples/quark.js)（夸克网盘）：
+  - 搜索用夸克自己的全盘搜索，文件放在第几层目录都找得到：名字对得上的文件夹是一部剧，散放在一个文件夹里的分集（“韩剧/机智的医生生活.S01E01.mkv”）按所在文件夹合成一部剧，其余视频是电影；
   - 一个插件同时 `@provides source resolver`。选集地址是插件自己的稳定地址（`https://drive.quark.cn/ntv/play?fid=…`，`playable: false`），`@match drive.quark.cn` 让它交给同一个插件的 `resolver`，播放前才换签名直链；
   - 直链会过期：经 `resolver` 解析的地址在播放、下载、投屏中过期（401 / 403 / 410）时，宿主再调一次 `resolve`，从断开处接着拉，播放不中断；
   - `connections: 4`：按单条连接限速的网盘必写，4K 原盘才流畅；

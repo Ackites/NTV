@@ -9,6 +9,11 @@
 // @field       url url WebDAV 目录地址（如 https://dav.example.com/dav/影视/）
 // @field       username text 用户名
 // @field       password secret 密码
+// @field       connections select 连接数
+// @option      connections 1 1 条
+// @option      connections 2 2 条
+// @option      connections 4 4 条（网盘挂载，按单条连接限速时）
+// @option      connections 8 8 条
 // ==/NTVPlugin==
 
 // @ts-check
@@ -99,7 +104,13 @@ async function detail(id) {
     lines: [
       {
         name: "WebDAV",
-        episodes: files.map((f) => ({ name: titleOf(f.name), url: f.url, playable: true, headers: auth() })),
+        episodes: files.map((f) => ({
+          name: titleOf(f.name),
+          url: f.url,
+          playable: true,
+          headers: auth(),
+          connections: Number(config.connections),
+        })),
       },
     ],
   };
