@@ -13,14 +13,14 @@
 //!
 //! The store ([`Memo`]) is passed in through the host services: one instance shared by the plugin thread pool in the app and a new one per test (tests never affect each other).
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::sync::{Arc, Mutex};
 
 use rquickjs::{Coerced, Ctx, Exception, Function, Object, Value as JsValue};
 
-use super::{host, http_cache::MAX_TTL, js_error, ttl_cache::TtlCache};
+use super::{
+    host, js_error,
+    ttl_cache::{TtlCache, ttl_of},
+};
 
 /// The limit across all plugins (the bytes of keys and values).
 const BUDGET: usize = 8 * 1024 * 1024;
@@ -84,11 +84,9 @@ fn set<'js>(
             "cache.set 的值应为字符串（对象请先 JSON.stringify）",
         ));
     };
-    let seconds = seconds.0;
-    if !(seconds.is_finite() && seconds > 0.0) {
+    let Some(ttl) = ttl_of(seconds.0) else {
         return Err(js_error(&ctx, "cache.set 的有效期应为正数（秒）"));
-    }
-    let ttl = Duration::from_secs_f64(seconds).min(MAX_TTL);
+    };
     let host = host(&ctx)?;
     let size = key.0.len() + value.len();
     host.services

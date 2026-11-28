@@ -1,3 +1,5 @@
+//! An LRU cache with a time to live and a byte limit, shared by the HTTP response cache ([`super::http_cache`]) and the plugin's in-memory cache ([`super::memo`]),
+//! which also share the rules for the time to live ([`ttl_of`], [`MAX_TTL`]).
 //!
 //! A lookup is one hash; beyond the total, expired entries go first and then the least recently used (one sort, dropping until it fits).
 //! It does not lock itself: the places using it put it in a `Mutex` shared by all plugin threads.
@@ -7,6 +9,16 @@ use std::{
     hash::Hash,
     time::{Duration, Instant},
 };
+
+/// The time to live is at most a day.
+pub const MAX_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The time to live a plugin wrote (seconds): only a finite positive number counts and one beyond [`MAX_TTL`] is capped at it; anything else (0, a negative, NaN, infinity) is `None`.
+/// Clamped before converting: `Duration::from_secs_f64` panics on an oversized number (a plugin writing `1e20`).
+pub fn ttl_of(seconds: f64) -> Option<Duration> {
+    (seconds.is_finite() && seconds > 0.0)
+        .then(|| Duration::from_secs_f64(seconds.min(MAX_TTL.as_secs_f64())))
+}
 
 struct Slot<V> {
     value: V,
@@ -109,6 +121,17 @@ mod tests {
     use super::*;
 
     const MINUTE: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn 有效期_只认有限的正数_过大的按上限() {
+        assert_eq!(ttl_of(60.0), Some(MINUTE));
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(ttl_of(bad), None, "{bad}");
+        }
+        // A number beyond Duration's range does not panic either
+        assert_eq!(ttl_of(1e9), Some(MAX_TTL));
+        assert_eq!(ttl_of(1e300), Some(MAX_TTL));
+    }
 
     #[test]
     fn 命中_过期_替换() {

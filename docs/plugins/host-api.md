@@ -131,7 +131,7 @@ try {
 | `setCookie` | 所有 `Set-Cookie` 的值（数组；它们不能合并） |
 | `body` | 正文：文本（编码规则同 `http.get`），或 Base64 |
 
-重定向按 Fetch 规范处理：303 一律改成不带正文的 GET；301、302 的 POST 改成 GET；307、308 原样重发。
+重定向按 Fetch 规范处理：303 一律改成不带正文的 GET；301、302 的 POST 改成 GET；307、308 原样重发。跳到别的源（协议、主机或端口与上一跳不同，比如网盘把下载跳到 CDN）时，去掉 `Authorization`、`Cookie`、`Proxy-Authorization` 请求头：只对最初那个站有效的凭据不会被带到别处。别的源也要凭据时，用 `redirect: "manual"` 取出 `headers.location`，自己再发一次。
 
 ```js
 // 登录，记下 Cookie
@@ -168,7 +168,7 @@ const tree = JSON.parse(await http.get(`${API}/categories`, {}, { cache: 600 }))
 const r = await http.request({ method: "PROPFIND", url: base, headers: { Depth: "1" }, cache: 600 });
 ```
 
-- 只缓存 2xx 响应；单个响应超过 2 MB 不缓存；有效期最长一天；
+- 只缓存 2xx 响应；单个响应超过 2 MB 不缓存；有效期最长一天（写得更长按一天算；0、负数或不是数字时不缓存）；
 - 按插件隔开：别的插件看不到你的缓存；
 - 同一时刻同样的请求只发一次：几次调用（或 `Promise.all` 里几处）同时请求同一个可缓存的地址时，第一个去请求，其余等它的结果；它失败或被取消时，等着的各自重新请求；
 - 放在内存里，所有插件合计 16 MB，最久没用的先丢；应用重启后清空。要跨重启保留的数据（登录令牌）放 `storage`；

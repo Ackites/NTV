@@ -4,6 +4,7 @@
 //! - Only 2xx responses are cached; they are isolated per plugin (the plugin id is part of the key), so plugins cannot see each other's cache;
 //! - The key is the plugin, method, URL, headers (sorted), body and whether redirects are followed: any difference means no hit;
 //! - It lives in memory, shared by all plugin threads, staying within [`BUDGET`] in total; a response over [`MAX_ENTRY`] is not cached and the least recently used go first;
+//!   the window is at most [`MAX_TTL`] (the rules for the seconds are in [`super::ttl_cache::ttl_of`]). The cache is empty after the app restarts;
 //! - **An identical request in flight is sent once** ([`join`]): the first one requests and the rest wait for its result. While matching playback sources one plugin requesting
 //!   the same directory from several calls at once (a WebDAV root, a resource site's categories) goes online once. When the leader is cancelled, times out
 //!   or fails, the waiters each start over (one of them becoming the leader).
@@ -18,15 +19,13 @@ use std::{
 
 use futures::channel::oneshot;
 
-use super::ttl_cache::TtlCache;
+use super::ttl_cache::{MAX_TTL, TtlCache};
 use crate::infrastructure::http::{Reply, Request};
 
 /// The total limit of the cache (body bytes).
 const BUDGET: usize = 16 * 1024 * 1024;
 /// A single response larger than this is not cached.
 const MAX_ENTRY: usize = 2 * 1024 * 1024;
-/// The time to live is at most a day.
-pub const MAX_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The cache key of one request.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -137,11 +136,6 @@ pub fn join(key: &Key) -> Turn {
     }
 }
 
-pub fn ttl_of(seconds: Option<f64>) -> Option<Duration> {
-    let seconds = seconds.filter(|s| s.is_finite() && *s > 0.0)?;
-    Some(Duration::from_secs_f64(seconds).min(MAX_TTL))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,9 +195,6 @@ mod tests {
         let big = key("c", "https://x.com/big");
         put(big.clone(), &hit(200, &vec![0; MAX_ENTRY + 1]), MINUTE);
         assert!(get(&big).is_none());
-        assert_eq!(ttl_of(Some(0.0)), None);
-        assert_eq!(ttl_of(Some(-1.0)), None);
-        assert_eq!(ttl_of(Some(1e9)), Some(MAX_TTL));
     }
 
     #[test]

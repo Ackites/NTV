@@ -6,9 +6,11 @@ use serde_json::{Value, json};
 use super::{FetchFuture, Fetcher, Memo, PluginStorage, Sandbox, Services, block_on, call};
 use crate::infrastructure::http::{Reply, Request};
 
+/// A fake cloud drive answering by URL, recording every request's method, URL and body along with its headers.
 #[derive(Default)]
 struct Drive {
     sent: RefCell<Vec<(String, String, Option<String>)>>,
+    headers: RefCell<Vec<Vec<(String, String)>>>,
 }
 
 impl Fetcher for Drive {
@@ -20,6 +22,7 @@ impl Fetcher for Drive {
         self.sent
             .borrow_mut()
             .push((request.method.clone(), request.url.clone(), body.clone()));
+        self.headers.borrow_mut().push(request.headers.clone());
         let reply = |status: u16, headers: &[(&str, &str)], body: &[u8]| Reply {
             status,
             headers: headers
@@ -28,6 +31,11 @@ impl Fetcher for Drive {
                 .collect(),
             body: body.to_vec(),
         };
+        // The drive's CDN is a subdomain (inside the declared hosts but another origin)
+        if request.url == "https://cdn.pan.example/file" {
+            let result = reply(200, &[], b"cdn");
+            return Box::pin(async move { Ok(result) });
+        }
         let path = request.url.trim_start_matches("https://pan.example");
         let result = match (request.method.as_str(), path) {
             ("PROPFIND", "/dav/") => reply(
@@ -43,6 +51,7 @@ impl Fetcher for Drive {
             ("POST", "/see-other") => reply(303, &[("location", "/target")], b""),
             ("GET", "/target") => reply(200, &[], b"arrived"),
             ("GET", "/moved") => reply(302, &[("location", "https://pan.example/target")], b""),
+            ("GET", "/to-cdn") => reply(302, &[("location", "https://cdn.pan.example/file")], b""),
             ("GET", "/binary") => reply(200, &[], &[0xff, 0x00, 0x01]),
             ("GET", "/missing") => reply(404, &[], b"nope"),
             // GBK bodies: one declared in Content-Type and one declaring nothing (inferred from invalid UTF-8)
@@ -76,6 +85,12 @@ export async function seeOther() {
 export async function manual() {
   const r = await http.request({ url: "https://pan.example/moved", redirect: "manual" });
   return [r.status, r.headers.location];
+}
+export async function credentials() {
+  const headers = { Authorization: "Bearer t", cookie: "sid=1", Referer: "https://pan.example/" };
+  const same = await http.request({ url: "https://pan.example/moved", headers });
+  const cross = await http.get("https://pan.example/to-cdn", headers);
+  return [same.body, cross];
 }
 export async function binary() {
   return (await http.request({ url: "https://pan.example/binary", responseType: "base64" })).body;
@@ -246,6 +261,32 @@ fn 重定向_303_改为_get_手动模式不跟随() {
     let (value, drive) = ok("manual");
     assert_eq!(value, json!([302, "https://pan.example/target"]));
     assert_eq!(drive.sent.borrow().len(), 1);
+}
+
+#[test]
+fn 跳到别的源时不带凭据_同源的重定向照常带() {
+    let (value, drive) = ok("credentials");
+    assert_eq!(value, json!(["arrived", "cdn"]));
+    let names = |i: usize| -> Vec<String> {
+        let mut names: Vec<String> = drive.headers.borrow()[i]
+            .iter()
+            .map(|(k, _)| k.to_ascii_lowercase())
+            .collect();
+        names.sort();
+        names
+    };
+    let all = ["authorization", "cookie", "referer"];
+    // Calls 0 and 1: a same origin redirect still carrying the credentials
+    assert_eq!(
+        (names(0), names(1)),
+        (
+            all.map(String::from).to_vec(),
+            all.map(String::from).to_vec()
+        )
+    );
+    // Call 2 is the drive itself (with the credentials) and call 3 jumps to the CDN (another origin), leaving only the Referer
+    assert_eq!(names(2), all.map(String::from).to_vec());
+    assert_eq!(names(3), ["referer"]);
 }
 
 #[test]

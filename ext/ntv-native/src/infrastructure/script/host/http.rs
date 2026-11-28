@@ -11,6 +11,9 @@
 //!
 //! Only the hosts a plugin declares can be reached (subdomains included, `*` for any host) and only http / https is allowed. Redirects are followed here hop by hop
 //! with the host checked again on every hop (otherwise one open redirect on a declared host could take the request to any host);
+//! per the Fetch standard a POST answered with 301/302 or any request answered with 303 becomes a GET without a body and 307/308 are resent as they are; on a hop to another origin (a different scheme, host or port)
+//! the credential headers are dropped ([`CREDENTIAL_HEADERS`]: the Fetch standard drops `Authorization` and curl drops `Cookie` as well),
+//! so a cloud drive's token never follows a redirect to a CDN or another site.
 
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
@@ -26,6 +29,7 @@ use super::{
     host,
     http_cache::{self, Hit, Turn},
     js_error, stop_error,
+    ttl_cache::ttl_of,
 };
 use crate::infrastructure::{
     charset,
@@ -38,6 +42,9 @@ pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Reply, String>>>>;
 
 /// The maximum number of redirects one request follows.
 const MAX_REDIRECTS: usize = 5;
+
+/// The headers dropped when hopping to another origin (lowercase): credentials only valid for the site the plugin originally requested.
+const CREDENTIAL_HEADERS: &[&str] = &["authorization", "cookie", "proxy-authorization"];
 
 /// The side that really sends requests: nsh's `fetch` in the app and fake data in tests.
 pub trait Fetcher {
@@ -64,7 +71,10 @@ async fn get<'js>(
         _ => Map::new(),
     };
     let headers = string_pairs(&object(headers.0));
-    let ttl = http_cache::ttl_of(object(options.0).get("cache").and_then(Value::as_f64));
+    let ttl = object(options.0)
+        .get("cache")
+        .and_then(Value::as_f64)
+        .and_then(ttl_of);
     let hit = cached(&ctx, Request::get(url.0, headers), true, ttl).await?;
     let status = hit.0.status;
     if !(200..300).contains(&status) {
@@ -110,7 +120,10 @@ async fn request<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<
     };
     let follow = text("redirect").as_deref() != Some("manual");
     let base64 = text("responseType").as_deref() == Some("base64");
-    let ttl = http_cache::ttl_of(options.get("cache").and_then(Value::as_f64));
+    let ttl = options
+        .get("cache")
+        .and_then(Value::as_f64)
+        .and_then(ttl_of);
     let hit = cached(&ctx, request, follow, ttl).await?;
     let (status, url) = (hit.0.status, hit.1.clone());
     let mut headers = Map::new();
@@ -204,14 +217,21 @@ async fn exchange(
         let Some(location) = location else {
             return Ok((reply, request.url));
         };
-        let next = Url::parse(&request.url)
-            .and_then(|base| base.join(location))
-            .map_err(|_| js_error(ctx, format!("服务器返回的重定向地址无效：{location}")))?;
+        let invalid = || js_error(ctx, format!("服务器返回的重定向地址无效：{location}"));
+        let current = Url::parse(&request.url).map_err(|_| invalid())?;
+        let next = current.join(location).map_err(|_| invalid())?;
         let see_other =
             reply.status == 303 || (matches!(reply.status, 301 | 302) && request.method == "POST");
         if see_other && request.method != "HEAD" {
             request.method = "GET".to_owned();
             request.body = None;
+        }
+        if current.origin() != next.origin() {
+            request.headers.retain(|(name, _)| {
+                !CREDENTIAL_HEADERS
+                    .iter()
+                    .any(|c| name.eq_ignore_ascii_case(c))
+            });
         }
         request.url = check(next.as_str())?;
     }
