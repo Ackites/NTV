@@ -1,3 +1,4 @@
+// List ordering: the user adjusts the priority of the playback sources and the web resolvers (a long press on a row: move to the front, move up, move down). It holds no state.
 
 /** A way of moving. */
 export type Move = "top" | "up" | "down";

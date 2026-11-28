@@ -1,3 +1,4 @@
+//! The web resolver use cases (the `resolver` extension point): handing a web play page and the like to a plugin that declares it can resolve it, getting a directly playable media URL back.
 //! Which plugin can resolve which URL is decided by the manifest's `@match` (TSX picks with `Plugins.hostAllowed`).
 
 use serde_json::{Value, json};

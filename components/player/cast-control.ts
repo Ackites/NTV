@@ -16,6 +16,7 @@ export interface CastMedia {
 }
 
 export function castControl(deps: {
+  /** The current episode (null before its playback URL is resolved). */
   current: () => CastMedia | null;
   /** The local playback position: a cast starts playing from here. */
   time: () => number;

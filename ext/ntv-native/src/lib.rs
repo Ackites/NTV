@@ -1,5 +1,6 @@
 //! The NTV business nshm (`ntv-native`): the plugin runtime and the extension points, exported to TSX.
 //!
+//! The app itself is only a framework: the media library (`catalog`), the playback source (`source`), web resolving (`resolver`) and the theme (`theme`)
 //! all come from plugins.
 //! Plugins are scripts running in a QuickJS sandbox: the built-in Douban, TMDB, liquid glass and Apple CMS plugins and the third-party ones subscribed by URL
 //! are the same thing under the same contract, see `docs_zh/plugins/`.
@@ -192,8 +193,17 @@ impl Sources {
         })
         .await
     }
+
+    /// Turns one of this source's own episode URLs (`resolve: true`) into a media URL and headers; null when the plugin cannot.
+    pub async fn resolve(plugin: PluginRef, url: String) -> Result<Option<Resolved>, String> {
+        invoke(plugin, "source.resolve", move |p, s| async move {
+            source::resolve(&p, s, &url).await
+        })
+        .await
+    }
 }
 
+/// Web resolving (the `resolver` extension point): turning a playback page and the like into a directly playable media URL by the site's host, shared across the playback sources.
 #[module]
 pub struct Resolvers;
 

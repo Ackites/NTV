@@ -1,4 +1,5 @@
 // A plugin page: the description and the reachable hosts, the plugin level settings to fill in (a TMDB token, say, kept on this device only) and save (testing the connection along the way when the plugin has a validate);
+// a "功能" group listing each capability it provides and whether it is in use, where a tap opens the matching page in "我的" (home source, playback source, web resolving, theme);
 // while one added by pasting a script has no URL and offers "粘贴新版本" (reading the clipboard and updating only the same id) and deletion.
 import { Plugins as PluginApi } from "ntv-native";
 import { Clipboard, cleanup, signal, Text, View } from "nsh";

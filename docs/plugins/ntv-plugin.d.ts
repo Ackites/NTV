@@ -163,6 +163,11 @@ declare namespace NTV {
     detail(id: string): MaybePromise<SourceDetail | null>;
     /** Tests the connection when adding an instance: an error fails it, and an object's instance settings are saved from the return value. */
     validate?(): MaybePromise<ConfigValues | void | null | undefined>;
+    /**
+     * Turns one of its own episode URLs (`resolve: true`) into a media URL before playback: a cloud drive's signed direct link, a URL needing a login state and so on.
+     * It returns `null` when it cannot. A URL expiring during playback or a download is resolved again by the host (a renewal), so no lifetime has to be worked out here.
+     */
+    resolve?(url: string): MaybePromise<Resolved | null>;
   }
 
   interface SourceItem {
@@ -201,6 +206,8 @@ declare namespace NTV {
     url: string;
     /** Whether it can go straight to the player; a missing value is judged by the extension (.m3u8, .mp4 and so on). */
     playable?: boolean | null;
+    /** Hands the URL to this plugin's `source.resolve(url)` before playback, so `url` may be any stable notation of the plugin's own (such as `fid:123`). */
+    resolve?: boolean | null;
     /** The headers to play with (Referer, User-Agent, Authorization, Cookie); Authorization and Cookie are dropped when a redirect goes to another site. */
     headers?: Record<string, string> | null;
     /** The file's stable identity (a cloud drive's file id, say): set it when the URL is a different signed direct link every time, since the download cache and the renewal go by it; the URL itself otherwise. */
@@ -209,7 +216,9 @@ declare namespace NTV {
     connections?: number | null;
   }
 
+  // ---------- Web resolving: resolver ----------
 
+  /** The web resolver's exported object: `export const resolver = { resolve }`. */
   interface Resolver {
     /** Turns a URL inside `@match` into a media URL; `null` when it cannot resolve it. */
     resolve(url: string): MaybePromise<Resolved | null>;

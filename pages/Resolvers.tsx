@@ -1,3 +1,4 @@
+// Web resolving: the plugins providing it by priority (with several able to resolve one URL the earliest is used) and a switch at the right enabling or disabling each;
 // a long press on a row changes the order and a tap opens the plugin page. A plugin with incomplete required settings reads "需要配置" and takes no part.
 import { View } from "nsh";
 import { MOVE_LABELS, type Move, movesAt } from "../lib/order";
@@ -10,12 +11,12 @@ import { Badge, Button, Empty, HoldMenu, IconTile, ListItem, ListSection, Page, 
 
 export function Resolvers() {
   return (
-    <Page title="地址解析" onBack={() => nav.pop()}>
+    <Page title="网页解析" onBack={() => nav.pop()}>
       <View class="flex-1">
         <If
           when={orderedResolvers().length > 0}
           else={
-            <Empty icon="bolt" title="没有地址解析插件" class="flex-1">
+            <Empty icon="bolt" title="没有网页解析插件" class="flex-1">
               <Button label="添加插件" icon="plus" onPress={() => nav.push({ name: "plugin-add" })} />
             </Empty>
           }

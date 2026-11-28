@@ -28,6 +28,7 @@ export const source = { search, detail, validate };
 | `search(keyword, page)` | `{ items: SourceItem[], hasMore }` | 匹配播放源、“选择播放源”页。`keyword` 是影视的片名，或换的别的写法（去掉季号的主名、主标题、又名，见下文），已去首尾空白；`page` 目前总是 1 |
 | `detail(id)` | `SourceDetail \| null` | 候选影片的详情；之前记住的影片每次打开详情页时也会取一次（列出选集、“继续播放”）。没有这部时返回 `null` |
 | `validate()` | 整理过的实例配置项，或什么都不返回 | 添加播放源时“测试并保存”。见下文 |
+| `resolve(url)` | `{ url, headers?, connections? } \| null` | 可选。播放（下载、投屏）一集写了 `resolve: true` 的选集之前，把它的 `url` 换成媒体地址。见下文“自己换播放地址” |
 
 ### validate：测试连接并整理配置项
 
@@ -90,7 +91,8 @@ async function validate() {
 | 选集字段 | 说明 |
 |---|---|
 | `name` | 集名，如“第01集”“HD”；空的补成“第N集” |
-| `url` | 播放地址：媒体地址，或要经[地址解析](resolver.md)的网页播放页等 |
+| `url` | 播放地址：媒体地址，或要经[网页解析](resolver.md)的网页播放页等 |
+| `resolve` | 写 `true` 时，播放前交给本插件的 `source.resolve(url)` 换地址（见下文“自己换播放地址”）；这时 `url` 是插件自己定的写法（如 `fid:123`），不按地址判断能不能播 |
 | `playable` | 能不能直接交给播放器。**不写时按地址判断**：http(s) 且路径以 `.m3u8`、`.mp4`、`.flv`、`.mkv`、`.webm`、`.mov`、`.m4v` 结尾。地址没有扩展名但确实是视频（网盘直链常这样）时写 `true` |
 | `headers` | 播放时带的请求头（`Referer`、`User-Agent`、`Authorization`、`Cookie`），作用于播放列表与全部分片。名称含空白或冒号、值含换行的会被丢掉。重定向跳到别的站（协议、主机或端口不同）时不再带 `Authorization`、`Cookie`、`Proxy-Authorization` |
 | `connections` | 同时用几条连接分段拉取（1～8，不写为 1）。只对单个文件（mp4、mkv 等）有效。网盘按单条连接限速时写 4（夸克实测：单连接约 10 Mbps，4 条约 300 Mbps，8 条反而被限流）。见 [分段并发传输](../transfer.md) |
@@ -115,9 +117,32 @@ async function validate() {
    - 按实例的**列表顺序**定胜负：排在前面的实例找到强匹配就用它，**不等后面的**（慢站、超时的站拖不住播放）；排在前面的还没查完时等它。都没有强匹配时，用排在最前的弱匹配。定下来之后，其余还在进行的查找全部取消；
 3. 找到 → 记住并直接播放；找不到 → 按钮变成“选择播放源”，用户在“选择播放源”页看到各实例的结果（同样的关键词搜，默认只列对得上的、按把握排序，可切到全部结果），点选后记住；所有实例都失败 → “重新查找播放源”。
 
-“能播放”不只看 `playable`：选集地址在某个已装的[地址解析](resolver.md)插件 `@match` 之内也算能播。
+“能播放”不只看 `playable`：选集地址在某个已装的[网页解析](resolver.md)插件 `@match` 之内也算能播。
 
 播放页按线路列出选集；换线路时尽量停在同一集。播放历史按影视记录（换了播放源也是同一条），续播时线路按**名字**、选集按**名字或下标**在新的源上找回。所以线路名、集名尽量稳定。
+
+## 自己换播放地址 `resolve`
+
+有的地址不能提前给：网盘的下载直链带签名、几个小时就过期，每次请求都不一样；有的要登录状态才取得到。这时选集写 `resolve: true`，`url` 写一个**稳定**、能让你认出是哪个文件的写法（如 `fid:文件id`），再导出 `source.resolve`：
+
+```js
+// detail 里
+episodes: files.map((f) => ({ name: f.name, url: `fid:${f.fid}`, resolve: true, connections: 4 }))
+
+async function resolve(url) {
+  const fid = url.slice(4);
+  const link = await getDownloadLink(fid); // 带登录状态请求网盘接口
+  return { url: link, headers: { Cookie: cookie(), Referer: "https://pan.example.com/" } };
+}
+export const source = { search, detail, resolve };
+```
+
+- 只在真正播放（下载、投屏）这一集时调用，不会在列选集时替每一集都去取；
+- 调用时 `config` 是插件级配置项加上**这个实例**的配置项，与 `search`、`detail` 一样；
+- 返回 `null` 或抛错：播放页显示“播放失败：…”，用户可以重试（再调一次）；
+- **续期**：换来的地址在播放、下载、投屏中过期（401 / 403 / 410）时，宿主再调一次 `resolve`，从断开处接着拉，播放不中断。签名直链放心返回，不必自己算有效期；
+- `url` 是这个文件的标识：下载缓存、断点续传与续期都认它（与每次不同的直链无关），所以要稳定；
+- 与[网页解析](resolver.md)的分工：`resolve` 换的是**自己**的地址（只有你懂、要你的登录状态）；网页解析按网站域名处理**任何播放源**给出的网页播放页（如官方平台的播放页），由用户选装、排序。
 
 ## 网盘与 WebDAV
 
@@ -130,8 +155,8 @@ async function validate() {
 - 目录列表放 `storage` 缓存几分钟：匹配时会并发查很多部片。
 - 夸克、阿里等网盘本身不提供 WebDAV，可以用 AList / OpenList 挂载后得到 WebDAV 地址；更好的是直接对接网盘自己的接口（`http.request` 发 POST、读 `setCookie`、`util.hmac` 签名），登录状态放 `storage`。完整的例子是 [examples/quark.js](examples/quark.js)（夸克网盘）：
   - 搜索用夸克自己的全盘搜索，文件放在第几层目录都找得到：名字对得上的文件夹是一部剧，散放在一个文件夹里的分集（“韩剧/机智的医生生活.S01E01.mkv”）按所在文件夹合成一部剧，其余视频是电影；
-  - 一个插件同时 `@provides source resolver`。选集地址是插件自己的稳定地址（`https://drive.quark.cn/ntv/play?fid=…`，`playable: false`），`@match drive.quark.cn` 让它交给同一个插件的 `resolver`，播放前才换签名直链；
-  - 直链会过期：经 `resolver` 解析的地址在播放、下载、投屏中过期（401 / 403 / 410）时，宿主再调一次 `resolve`，从断开处接着拉，播放不中断；
+  - 选集地址是 `fid:文件id`、写 `resolve: true`，播放前由同一个插件的 `source.resolve` 换签名直链（见上文“自己换播放地址”）；直链过期时宿主再换一次，播放不中断；
+  - 没有 `@field`：装上就建好它的播放源，填好 Cookie 就能用；
   - `connections: 4`：按单条连接限速的网盘必写，4K 原盘才流畅；
   - 用户填的 Cookie 在 `@setting`，接口换发 `__puus` 时更新进 `storage`（用户改了 Cookie 就从新的开始）。
 

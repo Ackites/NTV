@@ -1,3 +1,4 @@
+// The enablement and order of the web resolver plugins: with several able to resolve one URL the earliest is used and disabled ones take no part.
 // Only what the user adjusted is recorded: a plugin missing from the order (a freshly installed one) comes after in install order and is enabled by default.
 import { type Move, moved } from "../lib/order";
 import { persisted } from "./persist";
@@ -19,6 +20,7 @@ const state = persisted<Prefs>("ntv.resolvers.v1", { order: [], disabled: [] }, 
   return { order: strings(r.order), disabled: strings(r.disabled) };
 });
 
+/** The plugins providing web resolving, in the user's priority (unranked ones after, in install order). */
 export function orderedResolvers(): Plugin[] {
   const order = state.get().order;
   const rank = (p: Plugin) => {

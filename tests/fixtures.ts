@@ -1,3 +1,4 @@
+// The fake data and stand-ins the flow tests share: a Douban API, an Apple CMS resource site, example plugins (subscribed, playback source, web resolver, detail sections, a multi-season show),
 // a stand-in for the native downloads module and the way preset storage is written (matching the keys and shapes of store/). The cases are split by feature into the *.test.tsx files here.
 
 /** The app entry point (relative to the test files, all of which live in this directory). */
@@ -201,6 +202,7 @@ export const BOTH_SITES = {
   [`${SITE_B}*`]: { body: cmsBody("肖申克的救赎", "1994", "线路B") },
 };
 
+/** A web resolver plugin resolving *.share.example playback pages, exchanging them for an m3u8 URL and a Referer through its API; a URL containing fail cannot be resolved. */
 export const RESOLVER_URL = "https://ext.example/resolver.js";
 
 export const RESOLVER_PLUGIN = [

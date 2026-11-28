@@ -20,6 +20,7 @@ use crate::PlayMedia;
 pub struct DownloadTask {
     /// The unique identity (TSX builds it from the media, the line and the episode) and the same one is never downloaded twice.
     pub id: String,
+    /// This episode: the media URL (already resolved, either by the playback source itself or by a web resolver), the headers and the transfer settings.
     pub media: PlayMedia,
     /// The name shown in the notification.
     pub title: String,

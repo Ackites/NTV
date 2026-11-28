@@ -1,3 +1,4 @@
+// Uninstalling a third-party plugin (subscribed or pasted): its subscription (source) goes along with its settings, playback source instances, web resolver enablement and order and plugin storage, and the defaults return when it was the home source or the current theme.
 // The history and favorites entries coming from it stay: opening them shows only the recorded title and poster and still matches a source by title. Built-in plugins cannot be uninstalled.
 import { Plugins } from "ntv-native";
 import { forgetPrimary } from "./catalog";

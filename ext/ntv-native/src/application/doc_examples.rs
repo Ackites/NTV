@@ -45,7 +45,6 @@ fn 示例清单都有效() {
         (LIGHT, Capability::Theme),
         (ALL_IN_ONE, Capability::Catalog),
         (QUARK, Capability::Source),
-        (QUARK, Capability::Resolver),
     ];
     for (source, capability) in cases {
         let m = PluginManifest::parse(source).unwrap_or_else(|e| panic!("{e}"));
@@ -428,7 +427,7 @@ impl Fetcher for Quark {
 }
 
 #[test]
-fn 夸克网盘_全盘搜索与地址解析() {
+fn 夸克网盘_全盘搜索与播放源自己换地址() {
     let quark = Rc::new(Quark::default());
     let services = Services::with_fetcher(quark.clone());
     let cookie = "__pus=ok; __puus=old";
@@ -496,18 +495,27 @@ fn 夸克网盘_全盘搜索与地址解析() {
     assert_eq!(
         episodes,
         [
-            ("第01集", "https://drive.quark.cn/ntv/play?fid=e1"),
-            ("第02集", "https://drive.quark.cn/ntv/play?fid=e2"),
-            ("第10集", "https://drive.quark.cn/ntv/play?fid=e10")
+            ("第01集", "fid:e1"),
+            ("第02集", "fid:e2"),
+            ("第10集", "fid:e10")
         ]
     );
     let first = &detail.lines[0].episodes[0];
     assert_eq!(
-        (first.playable, first.connections, first.key.as_deref()),
-        (false, 4, None)
+        (
+            first.playable,
+            first.resolve,
+            first.connections,
+            first.key.as_deref()
+        ),
+        (false, true, 4, None)
     );
-    let m = PluginManifest::parse(QUARK).unwrap();
-    assert!(crate::infrastructure::script::allowed_url(&first.url, &m.matches).is_some());
+    // A playback source only: it no longer borrows the web resolver
+    assert!(
+        !PluginManifest::parse(QUARK)
+            .unwrap()
+            .provides(Capability::Resolver)
+    );
     let doctor = block_on(source::detail(&p, services.clone(), &doctor[0].2))
         .unwrap()
         .unwrap();
@@ -518,7 +526,8 @@ fn 夸克网盘_全盘搜索与地址解析() {
         .collect();
     assert_eq!(names, ["S01E01", "S01E02", "WALL·E"]);
 
-    let r = block_on(resolver::resolve(&p, services.clone(), &first.url))
+    // The playback source resolving its own URL: a signed direct link carrying the rotated cookie, the PC client UA and the Referer, with 4 connections
+    let r = block_on(source::resolve(&p, services.clone(), &first.url))
         .unwrap()
         .unwrap();
     assert_eq!(r.url, "https://dl.pds.quark.cn/e1?sign=1");
@@ -526,8 +535,9 @@ fn 夸克网盘_全盘搜索与地址解析() {
     assert_eq!(r.headers["Referer"], "https://pan.quark.cn/");
     assert!(r.headers["User-Agent"].contains("quark-cloud-drive"));
     assert_eq!(r.headers["Cookie"], "__pus=ok; __puus=renewed");
+    // A URL that is not its own is not resolved
     assert!(
-        block_on(resolver::resolve(
+        block_on(source::resolve(
             &p,
             services.clone(),
             "https://drive.quark.cn/other"

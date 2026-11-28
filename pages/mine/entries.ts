@@ -45,7 +45,11 @@ export const CONTENT: MineGroup = {
   ],
 };
 
-export const FEATURES: MineGroup = {
+/**
+ * Capabilities: choosing and managing each capability the plugins provide plus the plugins themselves (subscribed where read). Web resolving is an advanced capability left out while no such plugin is installed,
+ * since an ordinary user only touches the home source, the playback sources and the theme.
+ */
+export const featureGroup = (): MineGroup => ({
   title: "功能",
   entries: [
     { route: { name: "catalogs" }, title: "首页来源", icon: "film", color: "indigo", caption: () => primaryCatalog().manifest.name },
@@ -56,16 +60,18 @@ export const FEATURES: MineGroup = {
       color: "green",
       caption: () => enabledCaption(activeInstances().length, allInstances().length),
     },
-    {
-      route: { name: "resolvers" },
-      title: "地址解析",
-      icon: "bolt",
-      color: "orange",
-      caption: () => enabledCaption(activeResolvers().length, orderedResolvers().length),
-    },
+    ...(orderedResolvers().length > 0 ? [RESOLVERS] : []),
     { route: { name: "themes" }, title: "主题", icon: "sparkles", color: "purple", caption: () => activeTheme()?.manifest.name ?? "默认" },
     { route: { name: "plugins" }, title: "插件", icon: "grid", color: "blue", caption: () => `${allPlugins().length} 个` },
   ],
+});
+
+const RESOLVERS: MineEntry = {
+  route: { name: "resolvers" },
+  title: "网页解析",
+  icon: "bolt",
+  color: "orange",
+  caption: () => enabledCaption(activeResolvers().length, orderedResolvers().length),
 };
 
 /** Other: about, plus the component gallery in a development build (nsh run / dev / test) which a release does not have. */

@@ -94,13 +94,14 @@ export function offlineLines(media: MediaKey): PlayLine[] {
       lines.push(line);
     }
     const { url, headers, key, connections } = d.media;
-    line.episodes.push({ name: d.meta.episodeName, url, playable: true, headers, key, connections });
+    line.episodes.push({ name: d.meta.episodeName, url, playable: true, resolve: false, headers, key, connections });
   }
   return lines;
 }
 
+/** Downloads one episode (meta.episode): the media URL and headers are resolved first (a cloud drive by its source itself and a web page's line through web resolving, which can be downloaded too) and then handed to the native download. */
 export async function startDownload(meta: DownloadMeta) {
-  const media = await playUrlOf(meta.episode);
+  const media = await playUrlOf(meta.episode, meta.instance);
   await Downloads.add({
     id: downloadId(meta.media, meta.lineName, meta.episodeIndex),
     media,
@@ -114,7 +115,7 @@ async function renew(d: Download) {
   if (renewing.has(d.id)) return;
   renewing.add(d.id);
   try {
-    const fresh = await playUrlOf(d.meta.episode);
+    const fresh = await playUrlOf(d.meta.episode, d.meta.instance);
     await Downloads.renew(d.id, fresh.url, fresh.headers);
   } catch (e) {
     console.warn(`ntv.downloads 续期失败 ${d.id}：${e instanceof Error ? e.message : String(e)}`);

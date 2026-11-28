@@ -1,6 +1,6 @@
 # 架构
 
-NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统、播放器、播放历史与收藏、插件的安装与运行；媒体库（榜单、资料、搜索）、播放源、播放地址解析、界面主题都由插件提供。内置的豆瓣、TMDB、苹果 CMS、液态玻璃也是插件，与第三方插件遵守同一份约定。插件的写法见 [plugins/README.md](plugins/README.md)。
+NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统、播放器、播放历史与收藏、插件的安装与运行；媒体库（榜单、资料、搜索）、播放源、播放网页解析、界面主题都由插件提供。内置的豆瓣、TMDB、苹果 CMS、液态玻璃也是插件，与第三方插件遵守同一份约定。插件的写法见 [plugins/README.md](plugins/README.md)。
 
 ## 总览
 
@@ -32,8 +32,8 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | 扩展点 | 插件导出 | 框架怎么用 | 内置 |
 |---|---|---|---|
 | `catalog` | `catalog.{home, list, detail, search, related?}` | 首页的区块（用户选的首页来源）、榜单页、搜索、影视详情与详情页正文的区块、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
-| `source` | `source.{search, detail, validate?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配 | 苹果 CMS |
-| `resolver` | `resolver.resolve` | 选集不是媒体地址且域名在 `@match` 内时，播放前换成媒体地址与请求头 | — |
+| `source` | `source.{search, detail, validate?, resolve?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配；写了 `resolve: true` 的选集播放前由它自己的 `source.resolve` 换地址（网盘的签名直链） | 苹果 CMS |
+| `resolver`（网页解析） | `resolver.resolve` | 跨播放源通用：选集是网页播放页（分享页、官方平台的播放页）且域名在 `@match` 内时，播放前换成媒体地址与请求头；用户选装、排优先级，没装时「我的」里没有这个入口 | — |
 | `theme` | `theme.get` | 深浅交给 nsh `setColorScheme`（播放页强制深色）；颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 `radius` / `radius-artwork`，交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
 
 每个扩展点的函数在与扩展点同名的导出对象里，运行时按「扩展点.函数名」调用，所以一个插件可以同时提供几个扩展点、同名函数互不冲突；插件级配置项的测试是顶层的 `validate?`。
@@ -102,11 +102,11 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `subscriptions.ts` | `ntv.plugins.v1` | 第三方插件（按插件 id 认）：地址（粘贴脚本添加的为 null）、源码、检查时间、待确认的版本；按地址订阅的每天自动检查更新，粘贴的不检查 |
 | `settings.ts` | `ntv.plugin-settings.v1` | 插件级配置项；`refOf(插件, 实例配置项)` 拼出调用用的 `PluginRef` |
 | `instances.ts` | `ntv.instances.v1` | 播放源实例（id、插件、名称、实例配置项、是否启用），按列表顺序（用户可调整）；`activeInstances()` 只含启用且可用的；没有 `@field` 的播放源插件只有一个实例，装上时自动建好（`addDefaultInstance`，删了之后插件页才显示“添加播放源”） |
-| `resolvers.ts` | `ntv.resolvers.v1` | 地址解析插件的优先级与停用的插件（只记调整过的，新装的按安装顺序在后、默认启用）；`activeResolvers()` 为启用且配置项填全的，按优先级 |
+| `resolvers.ts` | `ntv.resolvers.v1` | 网页解析插件的优先级与停用的插件（只记调整过的，新装的按安装顺序在后、默认启用）；`activeResolvers()` 为启用且配置项填全的，按优先级 |
 | `catalog.ts` | `ntv.catalog.v1` | 首页来源；取首页区块、榜单、详情、搜索、相关推荐 |
 | `theme.ts` | `ntv.theme.v1` | 当前主题插件 |
 | `indexes.ts` | `ntv.plugin-indexes.v1` | 已添加的插件仓库 |
-| `uninstall.ts` | — | 卸载：订阅、配置项、实例、地址解析的启用与顺序、存储一并删除，首页来源 / 主题退回默认 |
+| `uninstall.ts` | — | 卸载：订阅、配置项、实例、网页解析的启用与顺序、存储一并删除，首页来源 / 主题退回默认 |
 | `bindings.ts` | `ntv.bindings.v2` | 影视（媒体库插件 + 条目 id，多季的剧加季号）→ 播放源影片（实例 + 影片 id） |
 | `history.ts`、`favorites.ts` | `ntv.history.v3`、`ntv.favorites.v3` | 按影视记录（条目是 `snapshot.ts` 的影视快照，`catalog` + `id`）；多季的剧整部一条：历史的快照带最后看的季号，收藏不带 |
 | `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例（全局）；跳过片头片尾（按影视，多季的剧各季共用，最多 300 部） |
@@ -124,8 +124,8 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `plugin-install.ts` | 安装：id 冲突检查 → 确认框 → 订阅（添加插件页与仓库页共用）；粘贴的脚本（`installScript`）与已粘贴的插件 id 相同时是更新（新增域名在确认框里列出） |
 | `plugin-index.ts` | 插件仓库（`ntvPluginIndex: 2`）解析：相对地址换成绝对地址，每个插件的 `provides` 只认识的（用于按功能筛选） |
 | `config-fields.ts` | 配置项的取值规则（与 Rust `domain/config.rs` 一致）：必填与可选、开关与选项的默认值、要存下的完整配置 |
-| `order.ts` | 列表排序（移到最前、上移、下移），播放源与地址解析的优先级共用 |
-| `playability.ts` | 能否播放：可直接播放，或有 `resolver` 的 `@match` 匹配（按协议 + 域名缓存匹配结果）；`playUrlOf` 播放前解析出地址与请求头 |
+| `order.ts` | 列表排序（移到最前、上移、下移），播放源与网页解析的优先级共用 |
+| `playability.ts` | 能否播放：可直接播放，或由播放源自己换地址（`resolve`），或有 `resolver` 的 `@match` 匹配（按协议 + 域名缓存匹配结果）；`playUrlOf` 播放前换出地址与请求头（`resolve` 的交给这个播放源实例的 `Sources.resolve`，其余交给网页解析） |
 | `playback-source.ts` | 播放源匹配（见下） |
 | `match/` | 匹配的纯函数：`target.ts` 从影视详情取匹配目标；`title.ts` 片名解析；`score.ts` 打分与分档；`keywords.ts` 搜索关键词（见下） |
 | `source-search.ts` | 在所有实例上并发搜索一组关键词，每个实例的结果合并去重（“选择播放源”页） |
@@ -148,11 +148,11 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `Plugins.tsx` | 插件列表：一个插件一行（副标题写提供的功能、来源与播放源数量，徽章：使用中 / 需要配置 / 有更新），按功能筛选（一体插件在每个对应的筛选里都出现）；插件仓库、添加插件 |
 | `PluginDetail.tsx` | 说明与可访问域名；插件级配置项（`components/ConfigForm.tsx` 按清单生成：文本类输入框，开关与选项行；保存时调顶层 `validate` 测试）；“功能”一组列出每种功能和用到了没有，点按进对应的选用页；播放源插件可添加播放源；订阅的：地址、检查更新（新增域名要确认）、删除；粘贴的（标“本地”）：粘贴新版本（同一个 id 才更新）、删除 |
 | `Catalogs.tsx`、`Themes.tsx` | 首页来源、主题的选择：当前的打勾，点按即换（主题先套用，成功才记下，失败写出原因）；必填配置项没填全的标“需要配置”，点按进插件页（`components/ChoiceMark.tsx`） |
-| `Resolvers.tsx` | 地址解析插件：按优先级列出，开关启用，长按调整顺序（`ui/menu.tsx` 的 `HoldMenu`，`lib/order.ts`） |
+| `Resolvers.tsx` | 网页解析插件：按优先级列出，开关启用，长按调整顺序（`ui/menu.tsx` 的 `HoldMenu`，`lib/order.ts`） |
 | `PluginAdd.tsx` | 一个输入框：插件地址、插件仓库地址或直接粘贴的脚本（自动识别），“粘贴”钮从剪贴板取 |
 | `PluginIndex.tsx` | 插件仓库：列出插件，已装的标出，其余逐个添加；删除仓库 |
 | `Sources.tsx`、`SourceAdd.tsx`、`SourceEdit.tsx` | 播放源实例：列表（不可用的标出，开关启用，长按调整顺序）；添加（先选插件，只有一个时直接用它；表单按 `@field` 生成，加名称，`source.validate` 测试并整理配置项，重复的不加）；改名、改开关与选项、删除 |
-| `Mine.tsx`、`Settings.tsx` | “我的”：播放历史、收藏、下载；“功能”：首页来源（写名称）、播放源与地址解析（写启用数）、主题（写名称）、插件（写数量）；关于（写版本）；组件展示只在开发构建（`appInfo().development`）里有入口。入口清单在 `mine/entries.ts`：手机的 `Mine.tsx` 画成分组列表；平板的 `Settings.tsx` 是左右分栏（左栏 `ui/sidebar.tsx`：粗标题的分组列表，选中项衬底；右栏是 `paneStack`，第一页是左栏选中的项、不显示返回钮——`ui/pane.ts` 提供在右栏导航栈外，`Page` 按创建时右栏的页数判断） |
+| `Mine.tsx`、`Settings.tsx` | “我的”：播放历史、收藏、下载；“功能”：首页来源（写名称）、播放源与网页解析（写启用数；网页解析只在装了这类插件时列出）、主题（写名称）、插件（写数量）；关于（写版本）；组件展示只在开发构建（`appInfo().development`）里有入口。入口清单在 `mine/entries.ts`：手机的 `Mine.tsx` 画成分组列表；平板的 `Settings.tsx` 是左右分栏（左栏 `ui/sidebar.tsx`：粗标题的分组列表，选中项衬底；右栏是 `paneStack`，第一页是左栏选中的项、不显示返回钮——`ui/pane.ts` 提供在右栏导航栈外，`Page` 按创建时右栏的页数判断） |
 | `About.tsx` | 关于：logo、名称、版本（取自构建时的 `nsh.json`） |
 
 ### 播放源匹配（找片与播放的衔接）
@@ -175,7 +175,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 “选择播放源”页（`pages/Match.tsx`）用同样的关键词搜（每个实例几个关键词同时搜、结果合并去重），“匹配”里只列对得上的、按把握排序；总是列出当前绑定的那部（即使对不上，排在最前，海报右上角对勾），“自动匹配”删掉绑定（`removeBinding`），回详情后点播放重新自动匹配：手动选错了也能撤回。
 
-“能播放”见 `lib/playability.ts`：可直接播放，或地址在某个 `resolver` 插件的 `@match` 内。
+“能播放”见 `lib/playability.ts`：可直接播放，或由播放源自己换地址（`resolve: true`），或地址在某个 `resolver` 插件的 `@match` 内。
 
 ### 播放页要点（`pages/Player.tsx`）
 
@@ -282,7 +282,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 - **玻璃材质**（`ui/glass.tsx`）：浮层控件（底部导航、返回钮、播放钮、工具组）第一个子元素放 `GlassBackdrop`。默认毛玻璃：`backdropFilter: blur(24px)` + `glass` 底色 + `glass-border` 细边（Android 12+ 由 nsh 用 `RenderEffect` 模糊，更早的系统只剩半透明底）。主题插件给了着色器时改用 nsh 的 `Shader`（WGSL，`sample_backdrop` 读背后的画面），下面垫一层不模糊的 `glass` 底色：nsh 取到背后画面之前（刚挂上、切回 Tab 的头几帧）`sample_backdrop` 是透明的，着色器按它的透明度输出，就露出底色而不是黑块。设备不支持着色器时仍是毛玻璃；着色器在取主题时先编译检查，编译不过就丢掉。底部导航的选中底块用 `glass-active`（默认不透明深灰，主题可改）。
 - **文字层级**：分区标题 22 粗体加强调色“全部”（`SectionHeader`）、正文 17、卡片标题 15、说明 13。Tab 根页面不放页面大标题。
 - **面板**（`ui/sheet.tsx`）：底部面板上沿 20 圆角、顶端拖动条、17 号粗体标题；面板里的分区用 `PanelSection`（13 号灰色小标题，右侧可放一个操作），内容与标题同一条 16 点左边距。多选一的选项列表、长按菜单共用 `BOTTOM_SHEET` / `SHEET_BACKDROP`。
-- **选择类控件**：开关（`ui/choice.tsx` 的 `Toggle`，iOS 式，开时为强调色）、“多选一”行（`SelectRow`，点按从底部弹出选项）、长按菜单（`ui/menu.tsx` 的 `HoldMenu`，排序等）。配置项表单、播放源与地址解析的启用都用它们。
+- **选择类控件**：开关（`ui/choice.tsx` 的 `Toggle`，iOS 式，开时为强调色）、“多选一”行（`SelectRow`，点按从底部弹出选项）、长按菜单（`ui/menu.tsx` 的 `HoldMenu`，排序等）。配置项表单、播放源与网页解析的启用都用它们。
 - **区块**（`components/sections/`）：首页与详情页按插件给的排布画：`SectionBlock` 按排布分派，影视排布给了榜单时按需加载并有“查看全部”；横版行（`media-rows.tsx`）、分类方块 / 人物 / 图片（`rows.tsx`）、资料与文字（`text.tsx`）。
 - **页面骨架**（`ui/page.tsx`）：隐藏系统标题栏，自绘透明顶栏；`bar="overlay"` 时内容铺到状态栏下；`bar="bare"` 什么都不加，内容自己避开状态栏（“我的”分栏页：Android 上每个导航栈页面都按整屏报告状态栏的高度，右栏里的页面会自己留，外层再留就重复了）。列表、表单、说明类页面的正文用 `PageBody`（可滚动，平板上居中成最宽 720 的一栏）。
 - **平板适配**（`ui/layout.ts`，页面与组件只从这里取，不各自判断设备）：
@@ -315,6 +315,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 | 插件可以直接粘贴脚本添加 | 一个插件就是一个文件；不放到网上也能装，写插件时改完粘贴新版本即可。没有地址的不自动更新，按 id 认同一个插件 |
 | 播放源是“插件 + 实例” | 资源站只差接口地址；一个插件多个实例，表单由 `@field` 生成，不用为每种播放源写页面 |
 | 解析插件用 `@match` 声明范围，与 `@hosts` 分开 | “哪些地址交给我”与“我能访问哪里”是两回事；按域名匹配，结果可缓存 |
+| 播放源自己的地址由它自己换（`source.resolve`），网页解析只做跨播放源的网页 | 网盘的签名直链、要登录状态的地址只有那个播放源懂：交给它自己，不出现在用户的设置里、也不会被误停用，地址可以是插件自己定的写法；网页播放页（官方平台、分享页）与播放源无关、解析服务常换，才做成用户选装、排序的独立插件 |
 | 去广告不开放给插件 | 在播放器线程上同步执行，起播延迟敏感 |
 | 存储键换新、不做迁移 | 约定：不保留向后兼容 |
 | Tab 导航自绘，不用系统 `TabBar` | 图标是 Canvas 画的；悬浮玻璃胶囊只能自绘 |

@@ -1,5 +1,6 @@
 //! The episode handed to the player, downloads and casting ([`PlayMedia`]): the URL, the headers and the transfer settings.
 //!
+//! TSX's `playUrlOf` computes it from the episode (and the URL the playback source resolved itself or a web resolver produced) and hands it to Java as it is (Java's `com.ntv.player.Media` reads the same JSON).
 //! The transfer settings are described in docs_zh/transfer.md: a single file needing several connections or a renewable URL goes through the concurrent range transfer (`com.ntv.player.transfer`).
 
 use std::collections::BTreeMap;
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayMedia {
+    /// The media URL (already resolved).
     pub url: String,
     /// The headers (Referer, User-Agent, Cookie and so on), sent with every request.
     #[serde(default)]
@@ -22,6 +24,7 @@ pub struct PlayMedia {
     /// How many connections fetch ranges at once (single files only).
     #[serde(default = "one")]
     pub connections: u32,
+    /// The URL was resolved (by the playback source itself or by a web resolver) and can be resolved again after expiry: on expiry the app is first asked to renew (`expired` event, a download's `renew`) instead of reporting an error at once.
     #[serde(default)]
     pub renewable: bool,
 }

@@ -11,7 +11,7 @@ import { NavStack } from "nsh/base";
 import { closeSettings, paneStack, type Route, selectPane } from "../nav";
 import { watchDownloads } from "../store/downloads";
 import { IconButton, Page, PAGE_END, PaneLevel, SidebarItem, SidebarSection, sidebarWidth } from "../ui";
-import { CONTENT, FEATURES, type MineEntry, otherGroups } from "./mine/entries";
+import { CONTENT, featureGroup, type MineEntry, otherGroups } from "./mine/entries";
 
 export function Settings(props: {
   /** The route to page mapping (pages/routes), passed in by the caller so the two do not reference each other. */
@@ -43,7 +43,7 @@ function Sidebar() {
       <Scroll class="flex-1" scrollbar={false}>
         <View class={`gap-7 px-4 pt-2 ${PAGE_END}`}>
           <IconButton icon="back" label="返回" variant="secondary" onPress={closeSettings} />
-          <Each of={[CONTENT, FEATURES, ...otherGroups()]} key={(g) => g.title}>
+          <Each of={[CONTENT, featureGroup(), ...otherGroups()]} key={(g) => g.title}>
             {(group) => (
               <SidebarSection title={group().title}>
                 <Each of={group().entries} key={(e) => e.route.name}>

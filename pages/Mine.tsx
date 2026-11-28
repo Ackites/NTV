@@ -1,9 +1,10 @@
+// The "我的" tab (a phone): the playback history, the favorites and the downloads, plus one entry per capability the plugins provide — home source, playback source, web resolving and theme (chosen and managed here) —
 // and the plugins themselves (installing, configuring, updating, deleting) under "插件", plus about. The entry list is in pages/mine/entries (the tablet's two column page pages/Settings uses the same).
 import { cleanup, Scroll, View } from "nsh";
 import { nav } from "../nav";
 import { watchDownloads } from "../store/downloads";
 import { GUTTER_X, IconTile, ListItem, ListSection, Separator, TabBarSpacer } from "../ui";
-import { CONTENT, FEATURES, type MineGroup, otherGroups } from "./mine/entries";
+import { CONTENT, featureGroup, type MineGroup, otherGroups } from "./mine/entries";
 
 export function Mine() {
   cleanup(watchDownloads());
@@ -11,7 +12,7 @@ export function Mine() {
     <Scroll class="flex-1" scrollbar={false}>
       <View class={`gap-6 pt-3 ${GUTTER_X}`}>
         <Group group={CONTENT} />
-        <Group group={FEATURES} />
+        <Group group={featureGroup()} />
         <Each of={otherGroups()} key={(g) => g.title}>
           {(group) => <Group group={group()} />}
         </Each>

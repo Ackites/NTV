@@ -13,6 +13,7 @@
 //! // ==/NTVPlugin==
 //! ```
 //!
+//! - `@provides`: the extension points provided (`catalog` media library, `source` playback source, `resolver` web resolver, `theme` theme), space separated, possibly over several lines;
 //! - `@hosts`: the hosts the script may reach through `http.get` (subdomains included; `*` for any host);
 //! - `@setting name type description`: plugin-level config items, filled in once by the user (such as an API token);
 //! - `@field name type description`: instance-level config items (`source` only): one filled in per instance (such as a resource site's API URL);
@@ -42,6 +43,7 @@ pub enum Capability {
     Catalog,
     /// Playback source: searching playable videos by title and fetching their lines and episodes.
     Source,
+    /// Web resolver: turning web play pages and the like into directly playable media URLs.
     Resolver,
     /// Theme: colors and the glass material (frosted glass, shader effects such as Liquid Glass).
     Theme,
@@ -74,7 +76,7 @@ impl Capability {
         match self {
             Self::Catalog => "媒体库",
             Self::Source => "播放源",
-            Self::Resolver => "地址解析",
+            Self::Resolver => "网页解析",
             Self::Theme => "主题",
         }
     }

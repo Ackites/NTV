@@ -1,3 +1,4 @@
+//! The domain model: plugin manifests and the data of each extension point (media library and sections, playback sources, web resolvers, themes).
 
 mod config;
 mod media;

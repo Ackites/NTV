@@ -19,14 +19,14 @@
 | `connections` | 选集、解析结果 | 同时用几条连接（1～8，不写为 1）。只对单个文件（mp4、mkv 等）有效，HLS 本来就是一段段的短请求。解析结果写了就用它，否则沿用选集的 |
 | `key` | 选集 | 文件的稳定标识（如网盘文件 id）。不写时为选集地址：多数情况下选集地址本身就是稳定的（插件自己的播放地址、交给 resolver 的页面地址），只有选集直接给签名直链时才要写 |
 
-另外，**经地址解析得来的地址能续期**：播放、下载、投屏中直链过期（401 / 403 / 410）时，宿主再调一次 `resolver.resolve` 换新地址，从断开处接着拉。插件不用为此做任何事。
+另外，**换来的地址能续期**（选集写了 `resolve: true`、由播放源自己的 `source.resolve` 换的，或经网页解析换的）：播放、下载、投屏中直链过期（401 / 403 / 410）时，宿主再换一次新地址，从断开处接着拉。插件不用为此做任何事。
 
-完整的例子是 [plugins/examples/quark.js](plugins/examples/quark.js)（夸克网盘：一个插件同时提供 `source` 与 `resolver`，4 条连接）。
+完整的例子是 [plugins/examples/quark.js](plugins/examples/quark.js)（夸克网盘：选集写 `resolve: true`，播放前由它自己的 `source.resolve` 换签名直链，4 条连接）。
 
 ## 数据流
 
 ```
-插件：选集 { url, key?, connections? } ──resolver──▶ { url（签名直链）, headers, connections? }
+插件：选集 { url, resolve?, key?, connections? } ──source.resolve 或网页解析──▶ { url（签名直链）, headers, connections? }
   │
 TSX lib/playability.ts playUrlOf ──▶ PlayMedia { url, headers, key, connections, renewable }
   │                                    （ext/ntv-player/src/media.rs，Java com.ntv.player.Media 读同一份 JSON）
@@ -76,9 +76,9 @@ TSX lib/playability.ts playUrlOf ──▶ PlayMedia { url, headers, key, connec
 
 ### 续期
 
-1. 能续期的流（`renewable`，地址来自解析插件）收到 401 / 403 / 410：停下所有请求，通知 `RenewListener`。
-2. 播放器（`NtvPlayerView`，这一集的 `key` 对上时）发 `expired` 事件；TSX 的播放页再解析一次（`resource.refetch`），把新地址交回同一个 `key` 的 `media`；`NtvPlayerView` 看到只换了地址（`Media.renews`）就交给 `TransferHub.renew`，**不重新加载**，已缓冲的照常播。
-3. 下载（`Downloads`）把这一项标上 `renew`；TSX 的下载轮询（有进行中的下载时，没有页面在看也每 5 秒一次）用下载时存下的原选集再解析一次，`Downloads.renew` 交回新地址：正在下的从断开处接着下，没在下的（失败、暂停、排队）换上新地址。
+1. 能续期的流（`renewable`，地址是换来的：播放源自己的 `source.resolve`，或网页解析）收到 401 / 403 / 410：停下所有请求，通知 `RenewListener`。
+2. 播放器（`NtvPlayerView`，这一集的 `key` 对上时）发 `expired` 事件；TSX 的播放页再换一次地址（`resource.refetch`），把新地址交回同一个 `key` 的 `media`；`NtvPlayerView` 看到只换了地址（`Media.renews`）就交给 `TransferHub.renew`，**不重新加载**，已缓冲的照常播。
+3. 下载（`Downloads`）把这一项标上 `renew`；TSX 的下载轮询（有进行中的下载时，没有页面在看也每 5 秒一次）用下载时存下的原选集（与播放源实例）再换一次地址，`Downloads.renew` 交回新地址：正在下的从断开处接着下，没在下的（失败、暂停、排队）换上新地址。
 4. 投屏不用另外处理：电视经代理取这一集，代理用同一个传输引擎；续期由播放页（本地播放器暂停着，`media` 还在）触发。
 
 续期之后，别处可能还拿着旧地址（投屏代理的会话、下载器手里的请求）。`TransferHub` 记着每个文件被换掉的旧地址（最近 32 个文件、每个 16 个）：拿着旧地址打开的换成最新的，过期的地址不会把续期过的流改回去。拿着一个新地址打开同一个文件，也算一次续期。

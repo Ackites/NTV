@@ -1,6 +1,10 @@
+// Whether it can play: an episode holds a directly playable media URL, or its playback source resolves one itself (resolve: true, source.resolve)
+// or a web resolver plugin declares it can resolve that site (@match); a line can play when it has a playable episode.
+// The source matching, the resume position and the playback page's lines and episodes all decide by this, so the rules live in one place.
 // Before playback an episode becomes what really reaches the player (playUrlOf): the URL, the headers and the transfer settings (see docs_zh/transfer.md).
-import { type Episode, type PlayLine, Plugins, Resolvers } from "ntv-native";
+import { type Episode, type PlayLine, Plugins, Resolvers, type Resolved, Sources } from "ntv-native";
 import type { PlayMedia } from "ntv-player";
+import { activate, instanceById } from "../store/instances";
 import type { Plugin } from "../store/plugins";
 import { activeResolvers } from "../store/resolvers";
 import { refOf } from "../store/settings";
@@ -32,7 +36,8 @@ export function resolverFor(url: string): Plugin | null {
 }
 
 /** This episode can play. */
-export const canPlay = (episode: Episode): boolean => episode.playable || resolverFor(episode.url) !== null;
+export const canPlay = (episode: Episode): boolean =>
+  episode.playable || episode.resolve || resolverFor(episode.url) !== null;
 
 /** This line has a playable episode. */
 export const lineCanPlay = (line: PlayLine): boolean => line.episodes.some(canPlay);
@@ -43,15 +48,17 @@ export const firstPlayableLine = (lines: readonly PlayLine[]): number => lines.f
 /** The episode handed to the player, downloads and casting. */
 export type PlayUrl = PlayMedia;
 
-export async function playUrlOf(episode: Episode, signal?: AbortSignal): Promise<PlayUrl> {
+/**
+ * An episode's playback URL: a directly playable one is used as it is, a `resolve` one goes to the playback source instance `instance` that provides it (source.resolve, with the instance's settings)
+ * and the rest to a web resolver. The resolved headers win (overriding the episode's by name) and the resolved connection count is used when given.
+ * The file identity is the episode's key (its URL when absent): a resolved signed direct link differs every time while the identity stays. A resolved URL is renewable (resolved once more after expiry).
+ */
+export async function playUrlOf(episode: Episode, instance: string, signal?: AbortSignal): Promise<PlayUrl> {
   const key = episode.key || episode.url;
   if (episode.playable) {
     return { url: episode.url, headers: episode.headers, key, connections: episode.connections, renewable: false };
   }
-  const resolver = resolverFor(episode.url);
-  if (!resolver) throw new Error("没有能解析这个地址的插件");
-  const resolved = await Resolvers.resolve(cancellable(refOf(resolver), signal), episode.url);
-  if (!resolved) throw new Error(`「${resolver.manifest.name}」没能解析这个地址`);
+  const resolved = episode.resolve ? await resolveBySource(episode, instance, signal) : await resolveByPage(episode, signal);
   return {
     url: resolved.url,
     headers: { ...episode.headers, ...resolved.headers },
@@ -59,4 +66,24 @@ export async function playUrlOf(episode: Episode, signal?: AbortSignal): Promise
     connections: resolved.connections ?? episode.connections,
     renewable: true,
   };
+}
+
+/** The source resolving its own URL, giving the reason when the plugin is deleted or its settings are incomplete. */
+async function resolveBySource(episode: Episode, instance: string, signal?: AbortSignal): Promise<Resolved> {
+  const saved = instanceById(instance);
+  if (!saved) throw new Error("这个播放源已删除，取不到播放地址");
+  const active = activate(saved);
+  if (!active) throw new Error(`播放源「${saved.name}」现在不可用（插件已删除或配置项没填全）`);
+  const resolved = await Sources.resolve(cancellable(active.ref, signal), episode.url);
+  if (!resolved) throw new Error(`「${saved.name}」没能取到播放地址`);
+  return resolved;
+}
+
+/** Web resolving: by the site the URL is on, handed to the first plugin that can resolve it. */
+async function resolveByPage(episode: Episode, signal?: AbortSignal): Promise<Resolved> {
+  const resolver = resolverFor(episode.url);
+  if (!resolver) throw new Error("没有能解析这个地址的插件");
+  const resolved = await Resolvers.resolve(cancellable(refOf(resolver), signal), episode.url);
+  if (!resolved) throw new Error(`「${resolver.manifest.name}」没能解析这个地址`);
+  return resolved;
 }

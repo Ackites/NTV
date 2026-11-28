@@ -2,6 +2,7 @@
 //!
 //! An instance is a plugin plus one set of instance config items (such as a resource site's API URL), passed in through [`PluginRef::config`].
 //! Adding an instance tests the connection and normalizes the instance config items with [`validate`] (`source.validate()`).
+//! An episode marked `resolve: true` is handed to the same plugin by [`resolve`] before playback to become a media URL (`source.resolve(url)`).
 
 use std::collections::BTreeMap;
 
@@ -9,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::runtime::{self, PluginError, PluginRef, decode, page_parts};
 use crate::{
-    domain::{Capability, SourceDetail, SourceItem, SourcePage},
+    domain::{Capability, Resolved, SourceDetail, SourceItem, SourcePage},
     infrastructure::script::Services,
 };
 
@@ -60,6 +61,29 @@ pub async fn detail(
     }
 }
 
+/// Turns this playback source's own episode URL `url` (a `resolve: true` one) into a media URL with headers; `None` when the plugin cannot resolve it (returns null).
+pub async fn resolve(
+    plugin: &PluginRef,
+    services: Services,
+    url: &str,
+) -> Result<Option<Resolved>, PluginError> {
+    match runtime::call(
+        plugin,
+        Capability::Source,
+        "resolve",
+        &[json!(url.trim())],
+        services,
+    )
+    .await?
+    {
+        Value::Null => Ok(None),
+        value => decode::<Resolved>(value, "resolve")?
+            .normalize()
+            .map(Some)
+            .ok_or_else(|| PluginError::Invalid("resolve 应返回 http(s) 地址".to_owned())),
+    }
+}
+
 #[cfg(test)]
 mod maccms_tests;
 
@@ -100,6 +124,37 @@ mod tests {
         // An empty keyword does not call the plugin
         let empty = block_on(search(&plugin("", "x"), Services::offline(), " ", 1)).unwrap();
         assert!(empty.items.is_empty());
+    }
+
+    #[test]
+    fn 播放源自己换地址() {
+        let p = plugin(
+            r#"export const source = { resolve(url) {
+                if (url === "fid:none") return null;
+                if (url === "fid:bad") return { url: "fid:still-not-media" };
+                return { url: "https://cdn.example/" + url.slice(4) + "?sign=" + config.site, headers: { Cookie: "a=1" }, connections: 4 };
+            } };"#,
+            "s",
+        );
+        let r = block_on(resolve(&p, Services::offline(), " fid:9 "))
+            .unwrap()
+            .unwrap();
+        // The instance config items are handed to the plugin as usual
+        assert_eq!(r.url, "https://cdn.example/9?sign=s");
+        assert_eq!(
+            (r.headers["Cookie"].as_str(), r.connections),
+            ("a=1", Some(4))
+        );
+        assert!(
+            block_on(resolve(&p, Services::offline(), "fid:none"))
+                .unwrap()
+                .is_none()
+        );
+        let e = block_on(resolve(&p, Services::offline(), "fid:bad")).unwrap_err();
+        assert!(e.to_string().contains("http(s)"), "{e}");
+        // A playback source without a `resolve` export: an error
+        let none = plugin("export const source = {};", "s");
+        assert!(block_on(resolve(&none, Services::offline(), "fid:1")).is_err());
     }
 
     #[test]

@@ -2,6 +2,7 @@
 // It only holds the state and the rules without drawing any UI (the same split as components/playback/controller on the detail page):
 // and drives the player with the URL, headers, paused flag and speed it gives while drawing the controls from its progress and state; the TV's progress comes back here too while casting (castProgress).
 //
+// - An episode goes through playUrlOf before reaching the player: a directly playable one is used as it is, a cloud drive and the like has its URL resolved by the playback source itself and a web page by the web resolver (resolved again on a retry);
 //   failing to resolve a URL enters the error state like a playback error and can be retried. When a resolved signed direct link expires (the player's expired) it is resolved once more
 // - Resuming, retrying and skipping the intro all use "seek once after this episode loads" (pendingSeek), and no history is recorded before that (which would overwrite the resume position with 0).
 // - With an intro set playback starts after it (resuming as usual when the resume position is past it), and reaching "remaining ≤ the end credits" moves straight to the next episode (once only, and not on the last one).
@@ -80,7 +81,7 @@ export function playerSession(deps: {
   /** The URL and headers handed to the player for this episode (resolved again on a retry). */
   const playUrl = resource(
     () => (reloading() ? null : (episode() ?? null)),
-    (e, { signal }) => playUrlOf(e, signal),
+    (e, { signal }) => playUrlOf(e, deps.instance, signal),
   );
 
   /** The position to seek to: seeked once after this episode loads (resuming, retrying, skipping the intro). */

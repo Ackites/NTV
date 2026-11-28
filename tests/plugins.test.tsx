@@ -1,3 +1,4 @@
+// Flow tests (phone form): subscribing, updating, configuring and uninstalling plugins, the home source, web resolving, the theme and the plugin repositories.
 // The shared fake data and stand-ins are in fixtures.ts.
 import { expect, open, test } from "nsh/test";
 import {
@@ -269,7 +270,17 @@ test("插件订阅：删除正在使用的插件，首页退回豆瓣", async ()
   await app.waitFor("豆瓣电影 Top250");
 });
 
-test("地址解析：没有解析插件时网页播放页线路不能播，订阅解析插件后能匹配并播放", async () => {
+test("网页解析：没装这类插件时“我的”里没有它的入口，装了才有", async () => {
+  const plain = await open(APP, { network: DOUBAN_NETWORK });
+  await plain.press("role:tab[我的]");
+  await plain.waitFor("播放源");
+  expect(plain.count("网页解析")).toBe(0);
+  const withResolver = await open(APP, { storage: subscribed(RESOLVER_PLUGIN, {}, RESOLVER_URL), network: DOUBAN_NETWORK });
+  await withResolver.press("role:tab[我的]");
+  await withResolver.waitFor("网页解析");
+});
+
+test("网页解析：没有解析插件时网页播放页线路不能播，订阅解析插件后能匹配并播放", async () => {
   const withoutResolver = await open(APP, {
     storage: cmsInstances(["a", "甲站", SITE_A]),
     network: { ...DOUBAN_NETWORK, [`${SITE_A}*`]: sharedOnly() },
@@ -302,7 +313,59 @@ test("地址解析：没有解析插件时网页播放页线路不能播，订�
   await app.waitFor("播放失败：无法解析播放地址：「示例解析」没能解析这个地址");
 });
 
-test("地址解析：解析出的地址能续期，下载的链接过期后用原选集再解析一次，新地址交回原生下载", async () => {
+/** A cloud drive type source whose episode URLs use its own notation (fid:1) and which resolves a signed direct link itself before playback (source.resolve) over 4 connections. */
+const DISK_PLUGIN = [
+  "// ==NTVPlugin==",
+  "// @id disk",
+  "// @name 示例网盘",
+  "// @version 1",
+  "// @api 2",
+  "// @provides source",
+  "// @hosts api.disk.example",
+  "// ==/NTVPlugin==",
+  "export const source = {",
+  '  search(kw) { return { items: [{ id: "1", title: "肖申克的救赎", year: 1994, kind: "movie" }], hasMore: false }; },',
+  '  detail(id) { return { id, title: "肖申克的救赎", year: 1994, lines: [{ name: "原画", episodes: [{ name: "正片", url: "fid:1", resolve: true, connections: 4 }] }] }; },',
+  "  async resolve(url) {",
+  '    const r = await http.request({ method: "POST", url: "https://api.disk.example/link", body: url });',
+  '    return { url: JSON.parse(r.body).link, headers: { Cookie: "s=1" } };',
+  "  },",
+  "};",
+].join("\n");
+
+test("播放源自己换地址：resolve 的选集能匹配、播放与下载，不经过网页解析；链接过期后由它再换一次", async () => {
+  let links = 0;
+  const fake = fakeDownloads();
+  const app = await open(APP, {
+    storage: subscribed(DISK_PLUGIN, { "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "disk", name: "网盘", config: {} }]) }, "https://ext.example/disk.js"),
+    modules: { "ntv-player": fake.module },
+    network: {
+      ...DOUBAN_NETWORK,
+      "POST https://api.disk.example/link": () => {
+        links += 1;
+        return { body: { link: `https://cdn.disk.example/1.mkv?sign=${links}` } };
+      },
+    },
+  });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("网盘 · 正片");
+  await app.waitUntil(() => links === 1);
+  expect(app.count("重试")).toBe(0);
+  await app.press("role:button[下载]");
+  await app.press("label:下载正片");
+  await app.waitUntil(() => fake.tasks.length === 1);
+  const task = fake.tasks[0];
+  expect(task.media).toMatchObject({ url: `https://cdn.disk.example/1.mkv?sign=${links}`, key: "fid:1", connections: 4, renewable: true, headers: { Cookie: "s=1" } });
+  const before = links;
+  fake.expire(task.id);
+  await app.waitUntil(() => fake.renewed.length === 1, { timeout: 8000 });
+  expect(links).toBe(before + 1);
+  expect(fake.renewed[0].url).toBe(`https://cdn.disk.example/1.mkv?sign=${links}`);
+});
+
+test("网页解析：解析出的地址能续期，下载的链接过期后用原选集再解析一次，新地址交回原生下载", async () => {
   let parsed = 0;
   const fake = fakeDownloads();
   const app = await open(APP, {
@@ -336,13 +399,13 @@ test("地址解析：解析出的地址能续期，下载的链接过期后用�
   expect(fake.renewed[0]).toEqual({ id: task.id, url: `https://cdn.share.example/1/v${parsed}.mkv`, headers: { Referer: "https://v.share.example/" } });
 });
 
-test("地址解析：在我的 → 地址解析停用后，网页播放页线路又不能播", async () => {
+test("网页解析：在我的 → 网页解析停用后，网页播放页线路又不能播", async () => {
   const app = await open(APP, {
     storage: subscribed(RESOLVER_PLUGIN, cmsInstances(["a", "甲站", SITE_A]), RESOLVER_URL),
     network: { ...DOUBAN_NETWORK, [`${SITE_A}*`]: sharedOnly() },
   });
   await app.press("role:tab[我的]");
-  await app.press("地址解析");
+  await app.press("网页解析");
   await app.waitFor("*.share.example");
   await app.waitFor("label:启用示例解析");
   await app.press("label:启用示例解析");
@@ -500,8 +563,9 @@ test("插件页按功能筛选：一个插件一行，副标题写提供的功�
   });
   await app.press("role:tab[我的]");
   await app.press("插件");
+  // Without a web resolver plugin there is no such filter
   for (const chip of ["全部", "媒体库", "播放源", "主题"]) await app.waitFor(`role:button[${chip}]`);
-  expect(app.count("role:button[地址解析]")).toBe(0);
+  expect(app.count("role:button[网页解析]")).toBe(0);
   await app.waitFor("播放源 · 内置 · 1 个播放源");
   await app.waitFor("媒体库、主题 · 订阅 · 版本 1");
   await app.press("role:button[主题]");

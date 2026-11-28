@@ -62,6 +62,7 @@ pub struct CastDevices {
 pub struct CastRequest {
     /// The device id (one from `devices`).
     pub device: String,
+    /// This episode: the media URL (already resolved, either by the playback source itself or by a web resolver), the headers and the transfer settings.
     pub media: PlayMedia,
     pub title: String,
     /// Where playback starts (seconds).

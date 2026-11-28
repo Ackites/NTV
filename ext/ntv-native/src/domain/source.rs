@@ -2,6 +2,9 @@
 //!
 //! These types are both exported to TSX (`JsObject`, fields in camelCase) and the format of plugin return values (`Deserialize`).
 //! What a plugin returns is normalized by [`SourceItem::normalize`] and the like: trimming and treating an empty string as absent;
+//! an episode without `playable` has its URL checked for being directly playable media, and playable lines come first.
+//! With `resolve: true` on an episode the playback source plugin providing it resolves the URL before playback (`source.resolve`, such as a cloud drive's signed direct link),
+//! and the URL may be in any form the plugin defines.
 //!
 //! The transfer settings (an episode's and a resolved result's `connections`, an episode's `key`) are described in docs_zh/transfer.md: when a cloud drive throttles per connection
 //! the player fetches the same file over several connections at once; `key` is the file's stable identity (a signed direct link differs every time) and both the download cache and renewal go by it.
@@ -133,6 +136,7 @@ pub struct PlayLine {
     /// The line's name.
     #[serde(default)]
     pub name: String,
+    /// Whether it has a playable episode: directly playable, or resolved by the playback source itself (the host computes it from the episodes, so plugins do not write it).
     #[serde(default)]
     pub playable: bool,
     /// The episodes, in the order the plugin gave.
@@ -156,7 +160,7 @@ impl PlayLine {
         if self.name.is_empty() {
             self.name = format!("线路{}", index + 1);
         }
-        self.playable = self.episodes.iter().any(|e| e.playable);
+        self.playable = self.episodes.iter().any(|e| e.playable || e.resolve);
         Some(self)
     }
 }
@@ -169,7 +173,11 @@ pub struct Episode {
     pub name: String,
     /// The playback URL: a media URL, or a web play page and the like to be resolved by a `resolver`.
     pub url: String,
+    /// Whether it is a directly playable media URL (m3u8, mp4 and so on) rather than a web play page to resolve. Always false for a `resolve` episode.
     pub playable: bool,
+    /// Resolved before playback by the playback source plugin providing it (`source.resolve(url)`): a cloud drive's signed direct link, a URL needing a login state and so on.
+    /// `url` is then in a form the plugin defines (such as `fid:123`), as long as it is stable enough for the plugin to tell which file it is.
+    pub resolve: bool,
     /// The request headers to play with (such as a cloud drive's Authorization, Cookie and Referer), applied to the playlist and every segment.
     pub headers: BTreeMap<String, String>,
     /// The file's stable identity (such as a cloud drive's file id): written when the URL is a signed direct link that changes, since the download cache and renewal go by it; the URL itself when omitted.
@@ -189,6 +197,7 @@ impl Episode {
     }
 }
 
+/// One episode as a plugin writes it: `playable` may be omitted, in which case the URL decides (see [`is_media_url`]); a `resolve` episode is not decided by its URL.
 #[derive(Deserialize)]
 struct RawEpisode {
     #[serde(default)]
@@ -196,6 +205,8 @@ struct RawEpisode {
     url: String,
     #[serde(default)]
     playable: Option<bool>,
+    #[serde(default)]
+    resolve: bool,
     #[serde(default)]
     headers: BTreeMap<String, String>,
     #[serde(default, deserialize_with = "super::media::lenient::opt_string")]
@@ -209,7 +220,8 @@ impl From<RawEpisode> for Episode {
         let url = raw.url.trim().to_owned();
         Self {
             name: raw.name.trim().to_owned(),
-            playable: raw.playable.unwrap_or_else(|| is_media_url(&url)),
+            playable: !raw.resolve && raw.playable.unwrap_or_else(|| is_media_url(&url)),
+            resolve: raw.resolve,
             url,
             headers: clean_headers(raw.headers),
             key: super::media::clean(raw.key),
@@ -330,6 +342,31 @@ mod tests {
             ),
             (None, 1)
         );
+    }
+
+    #[test]
+    fn 由播放源自己换地址的选集_不是直接播放_线路算能播() {
+        let d = serde_json::from_value::<SourceDetail>(json!({
+            "id": 1, "title": "片",
+            "lines": [
+                { "name": "网页", "episodes": [{ "url": "https://a.com/share/1" }] },
+                { "name": "原画", "episodes": [{ "url": "fid:9.mp4", "resolve": true, "playable": true }] },
+            ],
+        }))
+        .unwrap()
+        .normalize()
+        .unwrap();
+        // A line whose URL gets resolved counts as playable and comes first; its episodes are not directly playable (not even when `playable` is written) and their URLs are kept as they are
+        assert_eq!(
+            (d.lines[0].name.as_str(), d.lines[0].playable),
+            ("原画", true)
+        );
+        let e = &d.lines[0].episodes[0];
+        assert_eq!(
+            (e.url.as_str(), e.playable, e.resolve),
+            ("fid:9.mp4", false, true)
+        );
+        assert!(!d.lines[1].playable && !d.lines[1].episodes[0].resolve);
     }
 
     #[test]

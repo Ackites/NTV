@@ -29,6 +29,7 @@ export type Route =
   /** The component gallery, reachable only from a development build's "我的". */
   | { name: "gallery" }
   | { name: "about" }
+  /** Picking: the home source and the theme, plus the enablement and order of the web resolver plugins. */
   | { name: "catalogs" }
   | { name: "themes" }
   | { name: "resolvers" }

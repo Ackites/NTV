@@ -3,16 +3,19 @@
 // @name        夸克网盘
 // @version     1
 // @api         2
-// @provides    source resolver
-// @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链过期自动续期
+// @provides    source
+// @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链过期自动续期。Cookie 在电脑浏览器登录 pan.quark.cn 后，从开发者工具复制请求头里的 Cookie
 // @hosts       drive.quark.cn
-// @match       drive.quark.cn
-// @setting     COOKIE secret Cookie（在电脑浏览器登录 pan.quark.cn 后，从开发者工具复制请求头里的 Cookie）
+// @setting     COOKIE secret Cookie
 // ==/NTVPlugin==
 
 // @ts-check
 /// <reference path="../ntv-plugin.d.ts" />
 
+// A complete example of a cloud drive playback source (see "cloud drives" in docs/plugins/source.md and docs/transfer.md), showing:
+// - a source resolving its own URLs: the episode URL is the plugin's own notation (fid:<file id>) marked resolve: true, and before playback the host calls
+//   source.resolve to turn it into a signed direct link. The link expires (in a few hours) and, expiring during playback or a download, is resolved again by the host (a renewal), so playback never stops;
+// - nothing to fill in when adding (no @field): the source is created along with the install and works once the Cookie is set;
 // - connections: 4: Quark throttles the sustained throughput of each connection (about 10 Mbps each, while 4 pulling neighbouring ranges reach about 300 Mbps
 //   and 8 get throttled), so the host pulls one file over 4 connections in parallel ranges and even a 4K Blu-ray plays smoothly;
 // - the episode URL is stable (by file id) and the host uses it as the file's identity: the download cache, resuming and the renewal all go by it, whatever the different direct link;
@@ -22,7 +25,7 @@ const API = "https://drive.quark.cn/1/clouddrive";
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
 const REFERER = "https://pan.quark.cn/";
-const PLAY = "https://drive.quark.cn/ntv/play?fid=";
+const PLAY = "fid:";
 /** How many connections to use: 4 measured as the turning point on Quark. */
 const CONNECTIONS = 4;
 const VIDEO = /\.(mp4|mkv|m2ts|ts|mov|m4v|webm|flv|avi|wmv|rmvb|iso)$/i;
@@ -185,7 +188,8 @@ function byEpisode(a, b) {
 
 const episodeName = (name) => episodeMark(name)?.[1] ?? titleOf(name);
 
-const episode = (fid, name) => ({ name, url: PLAY + encodeURIComponent(fid), playable: false, connections: CONNECTIONS });
+/** The episodes: URLs of fid:<file id> (stable) turned into direct links by this plugin's source.resolve before playback, over 4 connections. */
+const episode = (fid, name) => ({ name, url: PLAY + fid, resolve: true, connections: CONNECTIONS });
 
 // ---------------------------------------------------------------- Exports
 
@@ -235,7 +239,7 @@ async function detail(id) {
 
 async function resolve(url) {
   if (!url.startsWith(PLAY)) return null;
-  const fid = decodeURIComponent(url.slice(PLAY.length));
+  const fid = url.slice(PLAY.length);
   const r = await call("/file/download", { method: "POST", body: { fids: [fid] } });
   const link = r.data?.[0]?.download_url;
   if (!link) throw new Error("夸克没有给出下载地址（文件可能已删除或违规）");
@@ -249,7 +253,4 @@ async function resolve(url) {
 export { validate };
 
 /** @type {NTV.Source} */
-export const source = { search, detail };
-
-/** @type {NTV.Resolver} */
-export const resolver = { resolve };
+export const source = { search, detail, resolve };
