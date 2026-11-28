@@ -15,6 +15,7 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::media::{MAX_ALIASES, clean, clean_ids, clean_texts, lenient};
+use super::subtitle::{Subtitle, clean_subtitles};
 
 /// At most this many cast and crew names are kept.
 const MAX_PEOPLE: usize = 40;
@@ -185,6 +186,8 @@ pub struct Episode {
     /// How many connections to fetch ranges over at once (1 to [`MAX_CONNECTIONS`]): only for a single file (mp4, mkv and so on), since HLS is a series of short requests anyway.
     /// Write 4 for a cloud drive that throttles per connection; 1 when omitted.
     pub connections: u32,
+    /// External subtitles (see [`Subtitle`]): listed together with the ones inside the source. A `resolve` episode may also give them when the URL is resolved (the resolved ones win when written).
+    pub subtitles: Vec<Subtitle>,
 }
 
 impl Episode {
@@ -213,6 +216,8 @@ struct RawEpisode {
     key: Option<String>,
     #[serde(default, deserialize_with = "super::media::lenient::connections")]
     connections: Option<u32>,
+    #[serde(default, deserialize_with = "super::media::lenient::list")]
+    subtitles: Vec<Subtitle>,
 }
 
 impl From<RawEpisode> for Episode {
@@ -226,6 +231,7 @@ impl From<RawEpisode> for Episode {
             headers: clean_headers(raw.headers),
             key: super::media::clean(raw.key),
             connections: raw.connections.unwrap_or(1),
+            subtitles: clean_subtitles(raw.subtitles),
         }
     }
 }
@@ -389,6 +395,21 @@ mod tests {
             ep(json!({ "url": "u", "key": 12345 })).key.as_deref(),
             Some("12345")
         );
+    }
+
+    #[test]
+    fn 选集带外挂字幕_写得不对的不影响这一集() {
+        let ep = |v| serde_json::from_value::<Episode>(v).unwrap();
+        let e = ep(json!({
+            "url": "https://a.com/1.mkv",
+            "subtitles": [{ "url": "https://a.com/1.chs.ass", "lang": "zh-Hans" }, { "url": "https://a.com/1.idx" }, 3],
+        }));
+        assert!(e.playable);
+        assert_eq!(e.subtitles.len(), 1);
+        assert_eq!(e.subtitles[0].language.as_deref(), Some("zh-Hans"));
+        // Not an array or not written both mean no subtitles
+        assert!(ep(json!({ "url": "https://a.com/1.mkv", "subtitles": "x" })).subtitles.is_empty());
+        assert!(ep(json!({ "url": "https://a.com/1.mkv" })).subtitles.is_empty());
     }
 
     #[test]

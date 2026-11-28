@@ -30,6 +30,34 @@ pub struct PlayMedia {
     /// When the URL expires (a millisecond timestamp): TSX resolves a new one before that (on the playback page, while polling downloads); null when unknown.
     #[serde(default)]
     pub expires_at: Option<f64>,
+    /// External subtitles (normalized by the plugin, see ntv-native's `Subtitle`): listed together with the ones inside the source and fetched with this episode's headers.
+    /// A subtitle that cannot be fetched or parsed simply does not exist and playback goes on (Media3 ignores loading errors of subtitle tracks). Downloads do not cache subtitle files
+    /// (offline playback still fetches them online and does without them when that fails) and casting carries none.
+    #[serde(default)]
+    pub subtitles: Vec<MediaSubtitle>,
+}
+
+/// One external subtitle.
+#[derive(Debug, Clone, PartialEq, JsObject, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaSubtitle {
+    pub url: String,
+    /// The display name; without one the player names it by language.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The language (BCP 47).
+    #[serde(default)]
+    pub language: Option<String>,
+    pub format: MediaSubtitleFormat,
+}
+
+/// The subtitle format (the same as ntv-native's `SubtitleFormat`): Java picks its parser by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaSubtitleFormat {
+    Srt,
+    Ass,
+    Vtt,
 }
 
 fn one() -> u32 {
@@ -55,6 +83,7 @@ mod tests {
     fn 缺省为一条连接_不续期() {
         let m: PlayMedia = serde_json::from_str(r#"{"url":"https://a.com/x.mkv"}"#).unwrap();
         assert_eq!((m.connections, m.renewable, m.key.as_str()), (1, false, ""));
+        assert!(m.subtitles.is_empty());
         assert!(!m.transfers());
         let m: PlayMedia =
             serde_json::from_str(r#"{"url":"https://a.com/x","connections":4,"key":"fid"}"#)

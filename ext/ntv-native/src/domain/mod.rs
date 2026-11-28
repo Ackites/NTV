@@ -7,6 +7,7 @@ mod plugin;
 mod resolve;
 mod section;
 mod source;
+mod subtitle;
 mod theme;
 
 pub use config::{ConfigField, ConfigOption, FieldKind};

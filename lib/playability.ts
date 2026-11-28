@@ -59,11 +59,20 @@ export type PlayUrl = PlayMedia;
  * An episode's playback URL: a directly playable one is used as it is, a `resolve` one goes to the playback source instance `instance` that provides it (source.resolve, with the instance's settings)
  * and the rest to a web resolver. The resolved headers win (overriding the episode's by name) and the resolved connection count is used when given.
  * The file identity is the episode's key (its URL when absent): a resolved signed direct link differs every time while the identity stays. A resolved URL is renewable (resolved once more after expiry).
+ * External subtitles: resolved ones are used when given (a signed URL usually changes with the video) and the episode's own otherwise.
  */
 export async function playUrlOf(episode: Episode, instance: string, signal?: AbortSignal): Promise<PlayUrl> {
   const key = episode.key || episode.url;
   if (episode.playable) {
-    return { url: episode.url, headers: episode.headers, key, connections: episode.connections, renewable: false, expiresAt: null };
+    return {
+      url: episode.url,
+      headers: episode.headers,
+      key,
+      connections: episode.connections,
+      renewable: false,
+      expiresAt: null,
+      subtitles: episode.subtitles,
+    };
   }
   const resolved = episode.resolve ? await resolveBySource(episode, instance, signal) : await resolveByPage(episode, signal);
   return {
@@ -73,6 +82,7 @@ export async function playUrlOf(episode: Episode, instance: string, signal?: Abo
     connections: resolved.connections ?? episode.connections,
     renewable: true,
     expiresAt: resolved.expiresAt ?? null,
+    subtitles: resolved.subtitles.length > 0 ? resolved.subtitles : episode.subtitles,
   };
 }
 

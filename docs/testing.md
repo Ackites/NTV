@@ -151,6 +151,17 @@ node tools/fake-cms.mjs http://127.0.0.1:8090/hls/subs.mkv
 
 按「音频解码」一节的办法播放，“字幕”里有 PGS、VobSub、SRT、ASS 四条：PGS 与 VobSub 显示样片里的 “This is the first subtitle.”（位图）；SRT 的斜体与金色保留；ASS 由 libass 画：底部一句的“绿色”“粗体”生效，顶部是带蓝边的黄字，“移动动画 →”从左往右移动（日志 `AssHandler: subtitle track changed to … text/x-ssa`）；切回别的字幕时 ASS 的画面清掉；控制层出现时，默认位置的字幕抬到进度条上方（竖屏与全屏各看一次）。
 
+## 外挂字幕
+
+苹果 CMS 没有字幕字段，用一个测试插件（放在 `.nsh/hls/subtest.js`，假资源站一起提供）：`source.detail` 给两条线路（`codecs.mkv`、`index.m3u8`），每集带三条 `subtitles`：`text.srt`（zh-Hans）、`styled.ass`，以及一条不存在的 `missing.srt`。「我的 → 插件 → 添加插件」填 `http://127.0.0.1:8090/hls/subtest.js`（没有配置项，装上就建好播放源），在一部影视的“选择播放源”里选「外挂字幕测试片」：
+
+- “字幕”里列出“外挂 SRT”“外挂 ASS”“不存在的字幕”；开播时假资源站的日志里**没有**字幕文件的请求（选中才取）；
+- 选“外挂 SRT”显示斜体与金色；选“外挂 ASS”由 libass 画（日志 `AssHandler: subtitle track changed to Format(2:1001, 外挂 ASS …`）；
+- 选“不存在的字幕”：日志里 `missing.srt` 404 几次，**播放照常**、不出错误层；
+- 切到 HLS 线路再选“外挂 SRT”，同样显示。
+
+测完在插件页删除这个插件（连同它的播放源），把那部影视的播放源换回去。
+
 ## 请求头（Referer）
 
 ```powershell

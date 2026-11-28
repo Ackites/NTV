@@ -1,14 +1,23 @@
 package com.ntv.player;
 
 import android.content.Context;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
+import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.LazySubtitleSources;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.MergingMediaSource;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.extractor.DefaultExtractorsFactory;
+import androidx.media3.extractor.Extractor;
+import androidx.media3.extractor.text.SubtitleExtractor;
+import java.util.ArrayList;
+import java.util.List;
 import io.github.peerless2012.ass.media.AssHandler;
 import io.github.peerless2012.ass.media.kt.AssPlayerKt;
 import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory;
@@ -20,8 +29,16 @@ import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory;
  * and HLS needs the ad stripping playlist parser, so its parts are used separately: an ASS track inside MKV goes to libass through
  * {@code AssMatroskaExtractor} ({@link AssPlayerKt#withAssMkvSupport}) while the parsers of the other subtitle formats stay as they are
  * ({@link AssSubtitleParserFactory} only takes over SSA / ASS).
+ *
+ * <p>Every external subtitle ({@link Media#subtitles}) gets a media source holding only that subtitle, merged with the episode ({@link MergingMediaSource}),
+ * the same for HLS as for a single file; it works as Media3's DefaultMediaSourceFactory does for a SubtitleConfiguration: parsed into subtitles when fetched
+ * and exposing one known track fetched only once selected ({@link LazySubtitleSources}), so a subtitle that cannot be fetched or parsed is simply dropped by Media3 and playback goes on.
+ * Subtitles are fetched over plain HTTP (with this episode's headers, dropping credentials across origins as well) and bypass both range transfers and the download cache.
  */
 final class MediaSources {
+    /** External subtitle track ids start here: ass-media requires them not to clash with the source's own track ids (it recognizes which ASS track is which by id). */
+    private static final int EXTERNAL_ID_BASE = 1000;
+
     private final Context context;
     private final AssHandler ass;
     private final AssSubtitleParserFactory assParsers;
@@ -41,7 +58,41 @@ final class MediaSources {
         // The download cache is checked first (a downloaded episode is read locally) and only otherwise does it go online
         CacheDataSource.Factory source = Http.cachedReadOnly(context, media);
         MediaSource.Factory factory = hls ? hls(source) : progressive(source);
-        return factory.createMediaSource(item.build());
+        MediaSource main = factory.createMediaSource(item.build());
+        if (media.subtitles.isEmpty()) return main;
+        List<MediaSource> all = new ArrayList<>();
+        all.add(main);
+        DataSource.Factory plain = Http.http(media.headers);
+        for (int i = 0; i < media.subtitles.size(); i++) {
+            MediaSource subtitle = subtitle(plain, media.subtitles.get(i), EXTERNAL_ID_BASE + i);
+            if (subtitle != null) all.add(subtitle);
+        }
+        return all.size() == 1 ? main : new MergingMediaSource(all.toArray(new MediaSource[0]));
+    }
+
+    /**
+     * One external subtitle: its name and language become the track's label and language (the subtitle menu names it by them) and the parser is picked by format.
+     * The format is always srt / ass / vtt ({@link Media.Subtitle} already filtered it) and each has a parser; should one be missing the subtitle is dropped (null is returned).
+     */
+    private MediaSource subtitle(DataSource.Factory source, Media.Subtitle subtitle, int id) {
+        Format format = new Format.Builder()
+                .setId(String.valueOf(id))
+                .setSampleMimeType(subtitle.mimeType())
+                .setLanguage(subtitle.language)
+                .setLabel(subtitle.name)
+                .build();
+        if (!assParsers.supportsFormat(format)) return null;
+        // Every load (retries included) needs a new parser
+        ProgressiveMediaSource.Factory factory = new ProgressiveMediaSource.Factory(source,
+                () -> new Extractor[] {new SubtitleExtractor(assParsers.create(format), /* format= */ null)});
+        // The track looks like what the subtitle renderer gets after parsing (parsed into Media3 Cues with the original format recorded in codecs)
+        Format track = format.buildUpon()
+                .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
+                .setCodecs(format.sampleMimeType)
+                .setCueReplacementBehavior(assParsers.getCueReplacementBehavior(format))
+                .build();
+        return LazySubtitleSources.singleTrack(factory, SubtitleExtractor.TRACK_ID, track)
+                .createMediaSource(MediaItem.fromUri(subtitle.url));
     }
 
     /**

@@ -100,8 +100,8 @@ export function offlineLines(media: MediaKey): PlayLine[] {
       line = { name: d.meta.lineName, playable: true, episodes: [] };
       lines.push(line);
     }
-    const { url, headers, key, connections } = d.media;
-    line.episodes.push({ name: d.meta.episodeName, url, playable: true, resolve: false, headers, key, connections });
+    const { url, headers, key, connections, subtitles } = d.media;
+    line.episodes.push({ name: d.meta.episodeName, url, playable: true, resolve: false, headers, key, connections, subtitles });
   }
   return lines;
 }

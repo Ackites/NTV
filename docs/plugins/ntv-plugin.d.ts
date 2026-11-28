@@ -214,6 +214,20 @@ declare namespace NTV {
     key?: string | null;
     /** How many connections to pull segments over (1 to 8, for a single file only): 4 for a drive that throttles each connection. 1 by default. */
     connections?: number | null;
+    /** External subtitles (20 at most); an episode using `resolve` may give them in resolve's return value instead. */
+    subtitles?: Subtitle[] | null;
+  }
+
+  /** One external subtitle, listed with the source's own in the player's "字幕" and fetched with this episode's headers. */
+  interface Subtitle {
+    url: string;
+    /** The name shown; named after the language without one. */
+    name?: string | null;
+    /** A BCP 47 language code such as `zh-Hans` or `en` (also writable as `lang`). */
+    language?: string | null;
+    lang?: string | null;
+    /** Judged by the URL's extension without one, with an unrecognized format dropped. `ssa` counts as `ass`. */
+    format?: "srt" | "ass" | "ssa" | "vtt" | null;
   }
 
   // ---------- Web resolving: resolver ----------
@@ -232,6 +246,8 @@ declare namespace NTV {
     connections?: number | null;
     /** When the URL expires (a millisecond timestamp): the host swaps in a new one a minute before, keeping playback smooth, and waits for the real expiry without one. */
     expiresAt?: number | null;
+    /** External subtitles, replacing the episode's own when given (a signed URL often changes along with the video). */
+    subtitles?: Subtitle[] | null;
   }
 
   // ---------- Sign-in: login (a manifest @login qrcode setting) ----------

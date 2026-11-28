@@ -29,7 +29,7 @@ export const source = { search, detail, validate };
 | `search(keyword, page)` | `{ items: SourceItem[], hasMore }` | 匹配播放源、“选择播放源”页。`keyword` 是影视的片名，或换的别的写法（去掉季号的主名、主标题、又名，见下文），已去首尾空白；`page` 目前总是 1 |
 | `detail(id)` | `SourceDetail \| null` | 候选影片的详情；之前记住的影片每次打开详情页时也会取一次（列出选集、“继续播放”）。没有这部时返回 `null` |
 | `validate()` | 整理过的实例配置项，或什么都不返回 | 添加播放源时“测试并保存”。见下文 |
-| `resolve(url)` | `{ url, headers?, connections? } \| null` | 可选。播放（下载、投屏）一集写了 `resolve: true` 的选集之前，把它的 `url` 换成媒体地址。见下文“自己换播放地址” |
+| `resolve(url)` | `{ url, headers?, connections?, expiresAt?, subtitles? } \| null` | 可选。播放（下载、投屏）一集写了 `resolve: true` 的选集之前，把它的 `url` 换成媒体地址。见下文“自己换播放地址” |
 
 ### validate：测试连接并整理配置项
 
@@ -98,6 +98,7 @@ async function validate() {
 | `headers` | 播放时带的请求头（`Referer`、`User-Agent`、`Authorization`、`Cookie`），作用于播放列表与全部分片。名称含空白或冒号、值含换行的会被丢掉。重定向跳到别的站（协议、主机或端口不同）时不再带 `Authorization`、`Cookie`、`Proxy-Authorization` |
 | `connections` | 同时用几条连接分段拉取（1～8，不写为 1）。只对单个文件（mp4、mkv 等）有效。网盘按单条连接限速时写 4（夸克实测：单连接约 10 Mbps，4 条约 300 Mbps，8 条反而被限流）。见 [分段并发传输](../transfer.md) |
 | `key` | 文件的稳定标识（如网盘文件 id）。选集直接给每次不同的签名直链时写上：下载缓存、断点续传与续期按它认同一个文件。不写为选集地址，经 `resolver` 解析的选集地址本身就是稳定的，一般不用写 |
+| `subtitles` | 外挂字幕：`[{ url, name?, language?, format? }]`，与片源里的字幕一起列在播放器的“字幕”里。`url` 须为 http(s)，用这一集的 `headers` 去取；`name` 是显示的名称（不写时按语言起名）；`language` 是 BCP 47 语言代码（`zh-Hans`、`en`，可简写为 `lang`）；`format` 为 `srt`、`ass`（含 `ssa`）或 `vtt`，不写时按地址的扩展名判断。认不出格式、地址不对的那一条丢掉；按地址去重，最多 20 条。ASS 按脚本渲染（libass）。取不到或解析不了时只是没有这条字幕，不影响播放；下载不缓存字幕文件。`resolve` 的选集也可以在 `resolve` 的返回值里给（签名地址常与视频一起换），给了就以那边的为准 |
 
 宿主整理：
 

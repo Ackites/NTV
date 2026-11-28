@@ -24,7 +24,7 @@
 
 | 返回 | 含义 |
 |---|---|
-| `{ url, headers, connections?, expiresAt? }` | 媒体地址（须为 http / https，否则报错）、播放时带的请求头，以及同时用几条连接（1～8，不写时沿用选集的 `connections`，见 [分段并发传输](../transfer.md)），以及地址的过期时间（毫秒时间戳，写了宿主在到期前 1 分钟换好新地址） |
+| `{ url, headers, connections?, expiresAt?, subtitles? }` | 媒体地址（须为 http / https，否则报错）、播放时带的请求头，以及同时用几条连接（1～8，不写时沿用选集的 `connections`，见 [分段并发传输](../transfer.md)），以及地址的过期时间（毫秒时间戳，写了宿主在到期前 1 分钟换好新地址），以及外挂字幕（写法同[选集的 `subtitles`](source.md#详情-sourcedetail)；写了就代替选集带的） |
 | `null` | 解析不了：播放页显示“播放失败：无法解析播放地址：「插件名」没能解析这个地址” |
 | 抛错 | 显示“播放失败：无法解析播放地址：插件的 resolver.resolve 出错：原因” |
 

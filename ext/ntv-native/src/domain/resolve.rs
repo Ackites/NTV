@@ -6,6 +6,7 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::source::clean_headers;
+use super::subtitle::{Subtitle, clean_subtitles};
 
 /// A resolved playback URL.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
@@ -23,6 +24,9 @@ pub struct Resolved {
     /// when omitted a new one is only resolved after it really expired (401 / 403 / 410).
     #[serde(default, deserialize_with = "super::media::lenient::timestamp")]
     pub expires_at: Option<f64>,
+    /// External subtitles (see [`Subtitle`]): when given they replace the episode's (a signed URL usually rotates together with the video); the episode's own when omitted.
+    #[serde(default, deserialize_with = "super::media::lenient::list")]
+    pub subtitles: Vec<Subtitle>,
 }
 
 impl Resolved {
@@ -34,6 +38,7 @@ impl Resolved {
             return None;
         }
         self.headers = clean_headers(self.headers);
+        self.subtitles = clean_subtitles(self.subtitles);
         Some(self)
     }
 }
@@ -58,6 +63,10 @@ mod tests {
         assert_eq!(ok.url, "https://a.com/1.m3u8");
         assert_eq!(ok.headers["Referer"], "https://a.com/");
         assert_eq!((ok.connections, ok.expires_at), (None, None));
+        assert!(ok.subtitles.is_empty());
+        let s = r(json!({ "url": "https://a.com/1.mkv", "subtitles": [{ "url": "https://a.com/1.ass" }, { "url": "x" }] }))
+            .unwrap();
+        assert_eq!(s.subtitles.len(), 1);
         let e =
             r(json!({ "url": "https://a.com/1.mkv", "expiresAt": 1_800_000_000_000_i64 })).unwrap();
         assert_eq!(e.expires_at, Some(1_800_000_000_000.0));

@@ -190,8 +190,8 @@ public final class Downloads {
             JSONObject stored = data.optJSONObject("media");
             Media old = stored == null ? null : Media.of(stored);
             if (old == null) return;
-            Media media = new Media(fresh.optString("url", old.url), Http.headers(fresh.optJSONObject("headers")),
-                    old.key, old.connections, old.renewable, fresh.optLong("expiresAt", 0));
+            Media media = old.renewed(fresh.optString("url", old.url), Http.headers(fresh.optJSONObject("headers")),
+                    fresh.optLong("expiresAt", 0));
             expired.remove(media.key);
             latestExpiry.put(media.key, media.expiresAt);
             Http.hub().renew(media.key, media.url, media.headers);

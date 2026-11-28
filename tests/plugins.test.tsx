@@ -462,6 +462,48 @@ const diskPlugin = (expiresIn?: number) =>
 
 const DISK_PLUGIN = diskPlugin();
 
+/** A cloud drive with external subtitles: the episode carries one (and another in an unrecognized format) and what resolve gives wins. */
+const subtitledDisk = (resolveSubs: boolean) =>
+  [
+  "// ==NTVPlugin==",
+  "// @id disk",
+  "// @name 示例网盘",
+  "// @version 1",
+  "// @api 2",
+  "// @provides source",
+  "// ==/NTVPlugin==",
+  "const subs = [{ url: 'https://cdn.disk.example/1.chs.srt', name: '简体' }, { url: 'https://cdn.disk.example/1.idx' }];",
+  "export const source = {",
+  '  search(kw) { return { items: [{ id: "1", title: "肖申克的救赎", year: 1994, kind: "movie" }], hasMore: false }; },',
+  '  detail(id) { return { id, title: "肖申克的救赎", year: 1994, lines: [{ name: "原画", episodes: [{ name: "正片", url: "fid:1", resolve: true, subtitles: subs }] }] }; },',
+  "  resolve(url) {",
+  `    return { url: 'https://cdn.disk.example/1.mkv'${resolveSubs ? ", subtitles: [{ url: 'https://cdn.disk.example/1.eng.ass?sign=2', lang: 'en' }]" : ""} };`,
+  "  },",
+  "};",
+].join("\n");
+
+test("外挂字幕：选集带的整理后交给播放器，resolve 给了就以 resolve 的为准", async () => {
+  for (const resolveSubs of [false, true]) {
+    const fake = fakeDownloads();
+    const app = await open(APP, {
+      storage: subscribed(subtitledDisk(resolveSubs), { "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "disk", name: "网盘", config: {} }]) }, "https://ext.example/disk.js"),
+      modules: { "ntv-player": fake.module },
+      network: DOUBAN_NETWORK,
+    });
+    await app.waitFor("label:肖申克的救赎");
+    await app.press("label:肖申克的救赎");
+    await app.press("role:button[播放]");
+    await app.waitFor("网盘 · 正片");
+    await app.press("role:button[下载]");
+    await app.press("label:下载正片");
+    await app.waitUntil(() => fake.tasks.length === 1);
+    const expected = resolveSubs
+      ? [{ url: "https://cdn.disk.example/1.eng.ass?sign=2", name: null, language: "en", format: "ass" }]
+      : [{ url: "https://cdn.disk.example/1.chs.srt", name: "简体", language: null, format: "srt" }];
+    expect((fake.tasks[0].media as { subtitles?: unknown }).subtitles).toEqual(expected);
+  }
+});
+
 test("播放源自己换地址：resolve 的选集能匹配、播放与下载，不经过网页解析；链接过期后由它再换一次", async () => {
   let links = 0;
   const fake = fakeDownloads();
