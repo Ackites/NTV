@@ -1,4 +1,5 @@
 // Picking a library directory: the playback source first (only those supporting a library, that is plugins exporting source.browse; resource sites are not here), then down through the directories level by level,
+// No count is shown: only the films recognized right at this level are known, those in subdirectories taking a scan, and most directories would read 0 here, which misleads.
 // Adding returns to the page it came from (the library or the library directories) and starts scanning that directory.
 import { resource, Scroll, View } from "nsh";
 import { Sources } from "ntv-native";
@@ -7,7 +8,7 @@ import { scanRoot } from "../lib/library/scan";
 import { nav, rootStack } from "../nav";
 import { type ActiveInstance, activate, activeInstances, instanceById, instancesLoaded } from "../store/instances";
 import { addRoot, hasRoot } from "../store/library";
-import { Badge, Button, Empty, GUTTER_X, IconTile, ListItem, ListSection, Page, PAGE_END, Separator, Spinner } from "../ui";
+import { Button, Empty, GUTTER_X, IconButton, IconTile, ListItem, ListSection, Page, PAGE_END, Separator, Spinner } from "../ui";
 
 export function LibraryPick(props: { instance?: string; path: string; trail: string[] }) {
   return (
@@ -64,6 +65,7 @@ function SourceList() {
   );
 }
 
+/** One level: "添加这个目录" at the top right with the subdirectories and the films recognized here below. */
 function FolderList(props: { instance: string; path: string; trail: string[] }) {
   const source = (): ActiveInstance | null => {
     const i = instanceById(props.instance);
@@ -89,7 +91,19 @@ function FolderList(props: { instance: string; path: string; trail: string[] }) 
   const items = () => page()?.items ?? [];
 
   return (
-    <Page title={title()} onBack={() => nav.pop()}>
+    <Page
+      title={title()}
+      onBack={() => nav.pop()}
+      actions={
+        <IconButton
+          icon={added() ? "check" : "plus"}
+          label={added() ? "已添加" : "添加这个目录"}
+          variant="glass"
+          disabled={added()}
+          onPress={add}
+        />
+      }
+    >
       <If
         when={!page.error()}
         else={
@@ -101,10 +115,6 @@ function FolderList(props: { instance: string; path: string; trail: string[] }) 
         <If when={page() !== undefined} else={<View class="flex-1 items-center justify-center"><Spinner /></View>}>
           <Scroll class="flex-1" scrollbar={false}>
             <View class={`gap-6 pt-3 ${GUTTER_X} ${PAGE_END}`}>
-              <View class="flex-row items-center gap-3">
-                <Button label={added() ? "已添加" : "添加这个目录"} icon={added() ? "check" : "plus"} disabled={added()} onPress={add} />
-                <Badge label={`${items().length} 部`} />
-              </View>
               <If when={folders().length > 0}>
                 <ListSection title="目录">
                   <Each of={folders()} key={(f) => f.path}>
