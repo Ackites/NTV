@@ -1,10 +1,10 @@
 // ==NTVPlugin==
 // @id          quark-example
 // @name        夸克网盘
-// @version     3
+// @version     4
 // @api         2
 // @provides    source
-// @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
+// @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），也可以切到夸克转码的超清、高清、标清（省流量、老设备也解得了），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
 // @hosts       drive.quark.cn uop.quark.cn pan.quark.cn
 // @setting     COOKIE secret Cookie
 // @login       qrcode COOKIE
@@ -39,7 +39,17 @@ const LOGIN_PAGE = "https://su.quark.cn/4_eMHBJ";
 /** How many times an API request is tried (a backoff on network errors, 429 and 5xx); once this long (ms) has gone it stops trying, a call taking 30 seconds at most. */
 const ATTEMPTS = 3;
 const RETRY_BUDGET = 12_000;
+/** How episode URLs are written: fid:<file id> for the original picture and play:<quality>:<file id> for a transcode, both stable, with source.resolve recognizing the two prefixes. */
 const PLAY = "fid:";
+const TRANSCODED = "play:";
+/** The transcode levels from low to high (in Quark's notation). */
+const RESOLUTIONS = ["low", "normal", "high", "super", "2k", "4k"];
+/** The lines offered besides the original picture: their names and the level wanted. */
+const QUALITY_LINES = [
+  { name: "超清", resolution: "super" },
+  { name: "高清", resolution: "high" },
+  { name: "标清", resolution: "normal" },
+];
 /** How many connections to use: 4 measured as the turning point on Quark. */
 const CONNECTIONS = 4;
 const VIDEO = /\.(mp4|mkv|m2ts|ts|mov|m4v|webm|flv|avi|wmv|rmvb|iso)$/i;
@@ -237,6 +247,9 @@ const episodeName = (name) => episodeMark(name)?.[1] ?? titleOf(name);
 /** The episodes: URLs of fid:<file id> (stable) turned into direct links by this plugin's source.resolve before playback, over 4 connections. */
 const episode = (fid, name) => ({ name, url: PLAY + fid, resolve: true, connections: CONNECTIONS });
 
+/** The transcoded episodes: play:<quality>:<file id>, a transcode mostly being HLS (many short requests) and taking no multiple connections. */
+const transcodedEpisode = (resolution, fid, name) => ({ name, url: `${TRANSCODED}${resolution}:${fid}`, resolve: true });
+
 // ---------------------------------------------------------------- Exports
 
 /** Plugin level: tests the Cookie (by fetching the first page of the drive's root). */
@@ -281,10 +294,20 @@ async function detail(id) {
   if (files.length === 0 && !disc) return null;
   const base = { id, title: titleOf(item.name), year: yearOf(item.name) };
   if (disc) return { ...base, kind: "movie", lines: [{ name: "原盘", episodes: [episode(disc.fid, "正片")] }] };
+  const named = files.map((f) => ({ fid: f.fid, name: item.dir ? episodeName(f.name) : "正片", iso: /\.iso$/i.test(f.name) }));
+  const transcodable = named.filter((f) => !f.iso);
   return {
     ...base,
     kind: item.dir ? "tv" : "movie",
-    lines: [{ name: "原画", episodes: files.map((f) => episode(f.fid, item.dir ? episodeName(f.name) : "正片")) }],
+    lines: [
+      { name: "原画", episodes: named.map((f) => episode(f.fid, f.name)) },
+      ...(transcodable.length === 0
+        ? []
+        : QUALITY_LINES.map((q) => ({
+            name: q.name,
+            episodes: transcodable.map((f) => transcodedEpisode(q.resolution, f.fid, f.name)),
+          }))),
+    ],
   };
 }
 
@@ -336,6 +359,7 @@ async function browse(path) {
 }
 
 async function resolve(url) {
+  if (url.startsWith(TRANSCODED)) return resolveTranscoded(url.slice(TRANSCODED.length));
   if (!url.startsWith(PLAY)) return null;
   const fid = url.slice(PLAY.length);
   const r = await call("/file/download", { method: "POST", body: { fids: [fid] } });
@@ -347,6 +371,27 @@ async function resolve(url) {
     connections: CONNECTIONS,
     expiresAt: expiresOf(link),
   };
+}
+
+async function resolveTranscoded(spec) {
+  const at = spec.indexOf(":");
+  if (at < 0) return null;
+  const [want, fid] = [spec.slice(0, at), spec.slice(at + 1)];
+  const r = await call("/file/v2/play/project", {
+    method: "POST",
+    body: { fid, resolutions: RESOLUTIONS.join(","), supports: "fmp4_av,m3u8" },
+  });
+  /** @type {Map<string, string>} the quality → the URL */
+  const ready = new Map();
+  for (const v of r.data?.video_list ?? []) {
+    const link = v.video_info?.url;
+    if (link) ready.set(String(v.resolution ?? v.video_info?.resolution ?? ""), link);
+  }
+  const rank = RESOLUTIONS.indexOf(want);
+  const order = [...RESOLUTIONS.slice(0, rank + 1).reverse(), ...RESOLUTIONS.slice(rank + 1)];
+  const link = order.map((q) => ready.get(q)).find(Boolean);
+  if (!link) throw new Error("夸克还没有转码这个视频，请用原画");
+  return { url: link, headers: { Referer: REFERER, "User-Agent": UA }, expiresAt: expiresOf(link) };
 }
 
 /** The direct link's expiry: the Expires (seconds) of an OSS signed URL turned into milliseconds, left out without one (the host waiting for the real expiry). */

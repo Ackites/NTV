@@ -563,6 +563,29 @@ impl Fetcher for Quark {
         } else if url.path() == "/1/clouddrive/file/search" {
             let q = query["q"].clone();
             (200, vec![], Self::files(|f| f.1.contains(q.as_str())))
+        } else if url.path() == "/1/clouddrive/file/v2/play/project" && request.method == "POST" {
+            let body: serde_json::Value =
+                serde_json::from_slice(request.body.as_deref().unwrap_or_default()).unwrap();
+            let fid = body["fid"].as_str().unwrap().to_owned();
+            let ready = |q: &str| fid == "e1" && ["low", "normal", "high"].contains(&q);
+            let list: Vec<_> = ["low", "normal", "high", "super"]
+                .iter()
+                .map(|q| {
+                    let link = if ready(q) {
+                        format!(
+                            "https://video.quark.cn/{fid}/{q}/index.m3u8?Expires=1800000000&auth=1"
+                        )
+                    } else {
+                        String::new()
+                    };
+                    json!({ "resolution": q, "video_info": { "url": link, "resolution": q } })
+                })
+                .collect();
+            (
+                200,
+                vec![],
+                json!({ "status": 200, "code": 0, "data": { "video_list": list } }).to_string(),
+            )
         } else if url.path() == "/1/clouddrive/file/download" && request.method == "POST" {
             let body: serde_json::Value =
                 serde_json::from_slice(request.body.as_deref().unwrap_or_default()).unwrap();
@@ -736,6 +759,38 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
         .unwrap()
         .is_none()
     );
+
+    // Quality: the original comes first, then Super HD, HD and SD, the episodes matching one to one (each with its own URL, so the download cache is split by quality)
+    let lines: Vec<_> = detail.lines.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(lines, ["原画", "超清", "高清", "标清"]);
+    let high = &detail.lines[2].episodes[0];
+    assert_eq!(
+        (
+            high.name.as_str(),
+            high.url.as_str(),
+            high.resolve,
+            high.connections
+        ),
+        ("第01集", "play:high:e1", true, 1)
+    );
+    let r = block_on(source::resolve(&p, services.clone(), "play:normal:e1"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        r.url,
+        "https://video.quark.cn/e1/normal/index.m3u8?Expires=1800000000&auth=1"
+    );
+    assert_eq!(r.expires_at, Some(1_800_000_000_000.0));
+    assert!(!r.headers.contains_key("Cookie"));
+    assert_eq!(r.headers["Referer"], "https://pan.quark.cn/");
+    let r = block_on(source::resolve(&p, services.clone(), "play:super:e1"))
+        .unwrap()
+        .unwrap();
+    assert!(r.url.contains("/high/"), "{}", r.url);
+    let e = block_on(source::resolve(&p, services.clone(), "play:high:e2")).unwrap_err();
+    assert!(e.to_string().contains("请用原画"), "{e}");
+    // A disc only has its original line (Quark does not transcode m2ts discs)
+    assert_eq!(disc.lines.len(), 1);
 }
 
 #[test]
