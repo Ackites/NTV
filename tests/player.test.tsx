@@ -81,6 +81,32 @@ test("播放页：实体键盘 F 切换全屏；面板开着时不响应", async
   await app.waitFor("role:button[退出全屏]");
 });
 
+test("播放设置：清晰度与字幕样式的偏好读得回来，写得不对的回到默认", async () => {
+  const base = cmsWith("肖申克的救赎", "1994");
+  const read = async (saved: Record<string, unknown>) => {
+    const app = await open(APP, { ...base, storage: { ...base.storage, "ntv.player.v1": JSON.stringify(saved) } });
+    await app.waitFor("label:肖申克的救赎");
+    await app.press("label:肖申克的救赎");
+    await app.press("role:button[播放]");
+    await app.waitFor("甲站 · 第01集");
+    // One speed change makes the preferences write again, reading back what was written
+    await app.press("role:button[播放设置]");
+    await app.press("1.5×");
+    return JSON.parse(app.storage()["ntv.player.v1"]);
+  };
+  expect(await read({ quality: 720, subtitleSize: "large", subtitleBox: true })).toMatchObject({
+    quality: 720,
+    subtitleSize: "large",
+    subtitleBox: true,
+  });
+  expect(await read({ quality: "best", subtitleSize: "huge", subtitleBox: "yes" })).toMatchObject({
+    quality: "auto",
+    subtitleSize: "normal",
+    subtitleBox: false,
+  });
+  expect((await read({ quality: 720.5 })).quality).toBe("auto");
+});
+
 test("播放设置：片头片尾按影视记住，损坏的数据被丢弃", async () => {
   const prefs = {
     "ntv.player.v1": JSON.stringify({

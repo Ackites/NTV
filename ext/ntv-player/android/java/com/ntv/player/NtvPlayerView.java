@@ -60,6 +60,12 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     /** libass: parsing and rendering ASS / SSA subtitles. */
     private final AssHandler ass;
     private final MediaSources sources;
+    /** The video information: changes of format and decoder are merged and reported once with the next frame (an info event). */
+    private final MediaInfo info;
+    private final Runnable reportInfo = this::reportInfo;
+    private boolean infoPending;
+    /** The quality preference (auto / highest / a height), see {@link Quality}. */
+    private String quality = "auto";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable progressTick = this::reportProgress;
     private final Runnable applySource = this::applySource;
@@ -116,6 +122,8 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         AssPlayerKt.withAssSupport(subtitles.view(), ass);
         ass.init(player);
         sources = new MediaSources(context, ass);
+        info = new MediaInfo(context, this::scheduleInfo);
+        player.addAnalyticsListener(info);
         session = new PlaybackSession(context, player, action -> emit("media", action));
         // The same as NSH's <Video>: paused defaults to false (ExoPlayer itself does not autoplay)
         player.setPlayWhenReady(true);
@@ -156,6 +164,28 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     /** The height (dp) subtitles must keep clear of the component's bottom edge, making room for the progress bar while the controls show; 0 means no avoidance. */
     public void setSubtitleInset(double dp) {
         subtitles.setInset(dp);
+    }
+
+    /** The quality preference: auto (adaptive), highest, or a height (such as "720" for the highest level not above it). Kept across episodes. */
+    public void setQuality(String value) {
+        String next = value == null || value.isEmpty() ? "auto" : value;
+        if (next.equals(quality)) return;
+        quality = next;
+        Quality.apply(getContext(), player, quality);
+    }
+
+    /** The subtitle style {"scale": a font size multiplier, "box": a translucent background} (JSON); the default is used when it is wrong. */
+    public void setSubtitleStyle(String json) {
+        double scale = 1;
+        boolean box = false;
+        try {
+            JSONObject o = new JSONObject(json);
+            scale = o.optDouble("scale", 1);
+            box = o.optBoolean("box", false);
+        } catch (JSONException ignored) {
+            // The default style
+        }
+        subtitles.setStyle(Double.isNaN(scale) ? 1 : scale, box);
     }
 
     public void setResizeMode(String value) {
@@ -201,6 +231,8 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         handle = 0;
         ui.removeCallbacks(progressTick);
         ui.removeCallbacks(applySource);
+        ui.removeCallbacks(reportInfo);
+        player.removeAnalyticsListener(info);
         player.removeListener(this);
         session.release();
         ass.release();
@@ -240,6 +272,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
             player.clearMediaItems();
             return;
         }
+        info.reset();
         player.setMediaSource(sources.create(next));
         player.setPlaybackParameters(new PlaybackParameters(rate));
         player.prepare();
@@ -301,7 +334,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
 
     @Override
     public void onTracksChanged(Tracks tracks) {
-        emit("tracks", TrackMenu.describe(tracks));
+        emit("tracks", put(TrackMenu.describe(tracks), "video", Quality.heights(tracks)));
     }
 
     @Override
@@ -392,6 +425,18 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     }
 
     // ---------------------------------------------------------------- Utilities
+
+    private void scheduleInfo() {
+        if (!infoPending && !released) {
+            infoPending = true;
+            ui.post(reportInfo);
+        }
+    }
+
+    private void reportInfo() {
+        infoPending = false;
+        if (!released) emit("info", info.describe());
+    }
 
     private void reportLevels() {
         if (released) return;

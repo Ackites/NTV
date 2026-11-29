@@ -164,6 +164,20 @@ node tools/fake-cms.mjs http://127.0.0.1:8090/hls/subs.mkv
 
 测完在插件页删除这个插件（连同它的播放源），删掉测试下载，把那部影视的播放源换回去。
 
+## 清晰度与视频信息
+
+ffmpeg 做一部三档的 HLS（10 分钟，太短会整个缓冲完、切档后不再取分片，看不出变化）：
+
+```powershell
+ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=25:duration=600 -f lavfi -i sine=duration=600 `
+  -filter_complex "[0:v]split=3[v1][v2][v3];[v2]scale=1280:720[v2o];[v3]scale=854:480[v3o]" `
+  -map "[v1]" -map "[v2o]" -map "[v3o]" -map 1:a -map 1:a -map 1:a -c:v libx264 -preset ultrafast -pix_fmt yuv420p `
+  -b:v:0 3000k -b:v:1 1500k -b:v:2 700k -g 50 -c:a aac -f hls -hls_time 4 -hls_playlist_type vod -master_pl_name master.m3u8 `
+  -var_stream_map "v:0,a:0 v:1,a:1 v:2,a:2" -hls_segment_filename "abr/v%v/seg%03d.ts" "abr/v%v/index.m3u8"
+```
+
+放在 `.nsh/hls/abr/`，按「外挂字幕」一节的办法用测试插件给出 `abr/master.m3u8`。播放设置的“清晰度”列出 自动 · 1080p · 720p · 480p，“自动”后面写正在播的那一档；选 720p / 480p / 1080p 后假资源站日志里的分片换成 `v1` / `v2` / `v0`；选 480p 后重启应用再播，一开始就取 `v2`。“信息”里的画面尺寸跟着变。字幕样式：选一条文字字幕（SRT），字幕大小“特大”、底色“半透明底”，竖屏与全屏各看一次。
+
 ## 请求头（Referer）
 
 ```powershell

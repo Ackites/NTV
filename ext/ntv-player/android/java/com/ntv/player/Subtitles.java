@@ -15,6 +15,9 @@ import java.util.List;
  * <p>Subtitles are drawn natively rather than by TSX: bitmap subtitles (Blu-ray PGS, DVD VobSub, DVB) are images placed by their position and scale within the picture
  * and text subtitles keep the source's styling (bold, italic, color, position). The picture rectangle is the subtitles' coordinate system, so bitmap subtitles are neither distorted nor misplaced.
  *
+ * <p>The style: white text with a black outline and no background by default (readable over a bright picture), switchable to a translucent black background ({@link #setStyle});
+ * the font size follows the picture height (5%), never below 16dp, multiplied by the system's caption size setting and the size the user chose. It only affects text subtitles:
+ * bitmap subtitles are images from the source and ASS is drawn by libass from its script.
  * Bottom avoidance: TSX gives the height to keep clear of the component's bottom edge (making room for the progress bar while the controls show), which becomes a bottom margin inside the picture.
  */
 final class Subtitles {
@@ -31,15 +34,34 @@ final class Subtitles {
     private int insetPx;
     private int frameHeight;
     private int gapBelow;
+    /** The font size multiplier the user chose (the "subtitle size" in the playback settings). */
+    private float scale = 1f;
+    private boolean box;
 
     Subtitles(Context context) {
         view = new SubtitleView(context);
         density = context.getResources().getDisplayMetrics().density;
         CaptioningManager captioning = context.getSystemService(CaptioningManager.class);
         fontScale = captioning != null && captioning.isEnabled() ? captioning.getFontScale() : 1f;
-        view.setStyle(new CaptionStyleCompat(
-                Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
-                CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, /* typeface= */ null));
+        applyColors();
+    }
+
+    /** The font size multiplier (0.5 to 2) and the background: {@code box} gives a translucent black background, otherwise a black outline. */
+    void setStyle(double scale, boolean box) {
+        float next = (float) Math.max(0.5, Math.min(2, scale));
+        if (next == this.scale && box == this.box) return;
+        this.scale = next;
+        this.box = box;
+        applyColors();
+        apply();
+    }
+
+    private void applyColors() {
+        view.setStyle(box
+                ? new CaptionStyleCompat(Color.WHITE, 0xB3000000, Color.TRANSPARENT,
+                        CaptionStyleCompat.EDGE_TYPE_NONE, Color.TRANSPARENT, /* typeface= */ null)
+                : new CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
+                        CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, /* typeface= */ null));
     }
 
     SubtitleView view() {
@@ -68,7 +90,7 @@ final class Subtitles {
 
     private void apply() {
         if (frameHeight <= 0) return;
-        float size = Math.max(MIN_TEXT_SIZE_DP * density, frameHeight * TEXT_SIZE_FRACTION) * fontScale;
+        float size = Math.max(MIN_TEXT_SIZE_DP * density, frameHeight * TEXT_SIZE_FRACTION) * fontScale * scale;
         view.setFixedTextSize(TypedValue.COMPLEX_UNIT_PX, size);
         // The bar below the picture already clears part of it, so only the shortfall is added, keeping at least MIN_BOTTOM_DP from the picture's bottom edge
         float bottom = Math.max(MIN_BOTTOM_DP * density, insetPx - gapBelow);

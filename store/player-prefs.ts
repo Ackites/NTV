@@ -1,3 +1,4 @@
+// The playback preferences: speed, aspect, quality and subtitle style (global) plus each media's intro and end credits skipping (recorded per media and shared by its episodes).
 import { persisted } from "./persist";
 import { type MediaKey, showKeyOf } from "./snapshot";
 
@@ -15,6 +16,21 @@ export const RESIZE_MODES: { mode: ResizeMode; label: string }[] = [
   { mode: "4:3", label: "4:3" },
 ];
 
+/**
+ * The quality preference (used when the source has several levels, see components/player/quality.ts): auto adapts and highest always takes the top level,
+ * with a number being a height: the highest level not above it. What is remembered is the preference rather than a level, so the next film picks the closest level by it.
+ */
+export type Quality = "auto" | "highest" | number;
+
+/** The subtitle size and its font multiplier. */
+export type SubtitleSize = "small" | "normal" | "large" | "xlarge";
+export const SUBTITLE_SIZES: { size: SubtitleSize; label: string; scale: number }[] = [
+  { size: "small", label: "小", scale: 0.8 },
+  { size: "normal", label: "标准", scale: 1 },
+  { size: "large", label: "大", scale: 1.25 },
+  { size: "xlarge", label: "特大", scale: 1.5 },
+];
+
 /** One media's skipping settings (seconds): the intro jumps from the start to intro and the end credits move on with outro seconds left; 0 for no skip. */
 export interface Skip {
   intro: number;
@@ -24,6 +40,10 @@ export interface Skip {
 interface Prefs {
   rate: number;
   resizeMode: ResizeMode;
+  quality: Quality;
+  subtitleSize: SubtitleSize;
+  /** Subtitles use a translucent black background (a black outline otherwise). */
+  subtitleBox: boolean;
   /** A media key (showKeyOf, shared by the seasons of a multi-season show since the intro and credits rarely change) → the skipping settings. */
   skips: Record<string, Skip>;
 }
@@ -31,7 +51,7 @@ interface Prefs {
 /** The skipping settings are remembered for this many media at most (dropping the earliest beyond). */
 const MAX_SKIPS = 300;
 
-const DEFAULTS: Prefs = { rate: 1, resizeMode: "fit", skips: {} };
+const DEFAULTS: Prefs = { rate: 1, resizeMode: "fit", quality: "auto", subtitleSize: "normal", subtitleBox: false, skips: {} };
 
 const state = persisted<Prefs>("ntv.player.v1", DEFAULTS, parsePrefs);
 
@@ -45,6 +65,26 @@ export function setPlaybackRate(rate: number) {
 export function setResizeMode(mode: ResizeMode) {
   state.update((p) => ({ ...p, resizeMode: mode }));
 }
+
+export const quality = () => state.get().quality;
+export function setQuality(next: Quality) {
+  state.update((p) => ({ ...p, quality: next }));
+}
+
+export const subtitleSize = () => state.get().subtitleSize;
+export const subtitleBox = () => state.get().subtitleBox;
+export function setSubtitleSize(size: SubtitleSize) {
+  state.update((p) => ({ ...p, subtitleSize: size }));
+}
+export function setSubtitleBox(box: boolean) {
+  state.update((p) => ({ ...p, subtitleBox: box }));
+}
+
+/** The subtitle style handed to the player: the font multiplier and whether the background is translucent. */
+export const subtitleStyle = () => ({
+  scale: SUBTITLE_SIZES.find((s) => s.size === subtitleSize())?.scale ?? 1,
+  box: subtitleBox(),
+});
 
 /** This media's skipping settings; 0 and 0 when never set. */
 export const skipOf = (m: MediaKey): Skip => state.get().skips[showKeyOf(m)] ?? { intro: 0, outro: 0 };
@@ -62,6 +102,11 @@ export function setSkip(m: MediaKey, next: Partial<Skip>) {
 
 const isResizeMode = (v: unknown): v is ResizeMode => RESIZE_MODES.some((r) => r.mode === v);
 
+const isQuality = (v: unknown): v is Quality =>
+  v === "auto" || v === "highest" || (typeof v === "number" && Number.isInteger(v) && v > 0 && v <= 10_000);
+
+const isSubtitleSize = (v: unknown): v is SubtitleSize => SUBTITLE_SIZES.some((s) => s.size === v);
+
 const seconds = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
 
 function parsePrefs(raw: unknown): Prefs | null {
@@ -78,6 +123,9 @@ function parsePrefs(raw: unknown): Prefs | null {
   return {
     rate: typeof r.rate === "number" && (RATES as readonly number[]).includes(r.rate) ? r.rate : 1,
     resizeMode: isResizeMode(r.resizeMode) ? r.resizeMode : "fit",
+    quality: isQuality(r.quality) ? r.quality : "auto",
+    subtitleSize: isSubtitleSize(r.subtitleSize) ? r.subtitleSize : "normal",
+    subtitleBox: r.subtitleBox === true,
     skips,
   };
 }

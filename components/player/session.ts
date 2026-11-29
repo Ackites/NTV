@@ -40,10 +40,12 @@ const RELOAD_GAP = 50;
 /** The speed of a long press speed up: 2x below 2x and 3x at 2x or above. */
 export const boostOf = (rate: number) => (rate < 2 ? 2 : 3);
 
+/** The audio tracks, subtitles and selectable quality heights the player reports. */
 export interface Tracks {
   audio: Track[];
   text: Track[];
   textOff: boolean;
+  video: number[];
 }
 
 export type PlayerSession = ReturnType<typeof playerSession>;
@@ -77,7 +79,8 @@ export function playerSession(deps: {
   const reloading = signal(false);
   /** Speeding up on a long press. */
   const boosting = signal(false);
-  const tracks = signal<Tracks>({ audio: [], text: [], textOff: true });
+  /** This episode's audio tracks, subtitles and quality levels. */
+  const tracks = signal<Tracks>({ audio: [], text: [], textOff: true, video: [] });
 
   const line = () => deps.lines[lineIndex()];
   const episode = () => line()?.episodes[episodeIndex()];

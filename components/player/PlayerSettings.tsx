@@ -1,8 +1,12 @@
+// It goes in a panel (ui/sheet) with one PanelSection per item. Subtitles list only the tracks the source really carries (the player no longer invents a CEA-608 track for an HLS without declared subtitles).
+// After "自动" in the quality list comes the level playing now (which one the adaptation switched to).
 import { type JSX, Text, View } from "nsh";
 import { formatDuration } from "../../lib/time";
-import { RATES, RESIZE_MODES, type ResizeMode, type Skip } from "../../store/player-prefs";
+import { type Quality, RATES, RESIZE_MODES, type ResizeMode, type Skip, SUBTITLE_SIZES, type SubtitleSize } from "../../store/player-prefs";
 import { Button, Chip, PanelSection } from "../../ui";
-import type { Track } from "../VideoPlayer";
+import type { StreamInfo, Track } from "../VideoPlayer";
+import { preferenceFor, tierLabel, tierOf } from "./quality";
+import { infoFacts } from "./stream-info";
 
 export function PlayerSettings(props: {
   rate: number;
@@ -18,7 +22,19 @@ export function PlayerSettings(props: {
   text: Track[];
   textOff: boolean;
   onTrack: (type: "audio" | "text", id: string) => void;
+  /** The selectable heights (highest first, empty with a single level) and the quality preference. */
+  heights: number[];
+  quality: Quality;
+  onQuality: (next: Quality) => void;
+  subtitleSize: SubtitleSize;
+  onSubtitleSize: (size: SubtitleSize) => void;
+  subtitleBox: boolean;
+  onSubtitleBox: (box: boolean) => void;
+  info: StreamInfo | null;
 }) {
+  const tier = () => tierOf(props.quality, props.heights);
+  const playing = () => props.info?.video?.height ?? 0;
+  const facts = () => infoFacts(props.info);
   return (
     <>
       <Row title="倍速">
@@ -26,6 +42,20 @@ export function PlayerSettings(props: {
           {(rate) => <Chip label={`${rate()}×`} selected={props.rate === rate()} onPress={() => props.onRate(rate())} />}
         </Each>
       </Row>
+      <If when={props.heights.length > 1}>
+        <Row title="清晰度">
+          <Chip
+            label={props.quality === "auto" && playing() > 0 ? `自动 · ${tierLabel(playing())}` : "自动"}
+            selected={props.quality === "auto"}
+            onPress={() => props.onQuality("auto")}
+          />
+          <Each of={props.heights}>
+            {(h) => (
+              <Chip label={tierLabel(h())} selected={tier() === h()} onPress={() => props.onQuality(preferenceFor(h(), props.heights))} />
+            )}
+          </Each>
+        </Row>
+      </If>
       <Row title="画面">
         <Each of={RESIZE_MODES}>
           {(r) => <Chip label={r().label} selected={props.resizeMode === r().mode} onPress={() => props.onResizeMode(r().mode)} />}
@@ -59,6 +89,29 @@ export function PlayerSettings(props: {
             {(t) => <Chip label={t().label} selected={t().selected} onPress={() => props.onTrack("text", t().id)} />}
           </Each>
         </Row>
+        <Row title="字幕大小">
+          <Each of={SUBTITLE_SIZES}>
+            {(s) => <Chip label={s().label} selected={props.subtitleSize === s().size} onPress={() => props.onSubtitleSize(s().size)} />}
+          </Each>
+        </Row>
+        <Row title="字幕底色">
+          <Chip label="描边" selected={!props.subtitleBox} onPress={() => props.onSubtitleBox(false)} />
+          <Chip label="半透明底" selected={props.subtitleBox} onPress={() => props.onSubtitleBox(true)} />
+        </Row>
+      </If>
+      <If when={facts().length > 0}>
+        <PanelSection title="信息">
+          <View class="px-4">
+            <Each of={facts()} key={(f) => f.label}>
+              {(f) => (
+                <View class="flex-row gap-3 py-1.5">
+                  <Text class="w-20 text-[15px] text-muted-foreground">{f().label}</Text>
+                  <Text class="flex-1 text-[15px] text-foreground">{f().value}</Text>
+                </View>
+              )}
+            </Each>
+          </View>
+        </PanelSection>
       </If>
     </>
   );

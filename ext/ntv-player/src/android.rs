@@ -134,6 +134,26 @@ impl NativeComponent for Player {
                     &[JValue::Double(inset)],
                 );
             }
+            // The quality preference: "auto", "highest" or a height (a number); Java parses the string and falls back to auto when absent or unrecognized
+            "quality" => {
+                let height = value
+                    .and_then(JsonValue::as_f64)
+                    .filter(|h| h.is_finite() && *h > 0.0)
+                    .map(|h| (h.round() as i64).to_string());
+                let quality = value
+                    .and_then(JsonValue::as_str)
+                    .map(str::to_owned)
+                    .or(height)
+                    .unwrap_or_else(|| "auto".to_owned());
+                call_with_string(env, view, "setQuality", &quality);
+            }
+            // The subtitle style { scale, box }: the object becomes JSON text and an empty string when absent (Java uses the default style)
+            "subtitleStyle" => {
+                let json = value
+                    .filter(|v| v.is_object())
+                    .map_or_else(String::new, JsonValue::to_string);
+                call_with_string(env, view, "setSubtitleStyle", &json);
+            }
             "resizeMode" => {
                 let mode = value.and_then(JsonValue::as_str).unwrap_or("fit");
                 call_with_string(env, view, "setResizeMode", mode);

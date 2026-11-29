@@ -17,7 +17,7 @@ import { cleanup, effect, type NativeComponentRef, resource, Scroll, type Scroll
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import { lineCanPlay } from "../lib/playability";
-import { VideoPlayer } from "../components/VideoPlayer";
+import { type StreamInfo, VideoPlayer } from "../components/VideoPlayer";
 import { EpisodePanel } from "../components/player/EpisodePanel";
 import { AmbientBackdrop, NowPlaying } from "../components/player/NowPlaying";
 import { creditsOf, PeopleRow } from "../components/sections/rows";
@@ -41,7 +41,20 @@ import { fetchDetail } from "../store/catalog";
 import { downloadedSourceName, downloadOf } from "../store/downloads";
 import { imageReferer, pluginById } from "../store/plugins";
 import { instanceById } from "../store/instances";
-import { playbackRate, resizeMode, setPlaybackRate, setResizeMode, setSkip } from "../store/player-prefs";
+import {
+  playbackRate,
+  quality,
+  resizeMode,
+  setPlaybackRate,
+  setQuality,
+  setResizeMode,
+  setSkip,
+  setSubtitleBox,
+  setSubtitleSize,
+  subtitleBox,
+  subtitleSize,
+  subtitleStyle,
+} from "../store/player-prefs";
 import type { MediaSnapshot } from "../store/snapshot";
 import { Button, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, Spinner, TABLET, wideLayout } from "../ui";
 
@@ -102,6 +115,8 @@ export function Player(props: {
   const locked = signal(false);
   const panel = signal<"settings" | "episodes" | "download" | "cast" | null>(null);
   const levels = signal({ brightness: 0.5, volume: 0.5 });
+  /** The video information (the "info" in the playback settings), reported empty first on an episode change and updated once the formats and decoders come in. */
+  const streamInfo = signal<StreamInfo | null>(null);
   // Entering full screen puts the page back at the top (the video being its first block filling the screen, with no scrolling)
   effect(() => {
     if (fullscreen()) untracked(() => scroll?.scrollTo({ y: 0, animated: false }));
@@ -297,6 +312,8 @@ export function Player(props: {
                 rate={session.rate()}
                 resizeMode={resizeMode()}
                 subtitleInset={controls() ? SUBTITLE_INSET_CONTROLS : 0}
+                quality={quality()}
+                subtitleStyle={subtitleStyle()}
                 session={{ title: props.media.title, subtitle: subtitle(), hasNext: session.hasNext() }}
                 cast={castInfo()}
                 style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
@@ -306,6 +323,7 @@ export function Player(props: {
                 onError={session.onError}
                 onEnd={session.onEnd}
                 onTracks={session.onTracks}
+                onInfo={(e) => streamInfo.set(e)}
                 onExpired={session.onExpired}
                 onLevels={(e) => levels.set(e)}
                 onMedia={(e) => applyMediaAction(e, mediaTarget())}
@@ -445,6 +463,14 @@ export function Player(props: {
           text={session.tracks().text}
           textOff={session.tracks().textOff}
           onTrack={(type, id) => player?.command("selectTrack", { type, id })}
+          heights={session.tracks().video}
+          quality={quality()}
+          onQuality={setQuality}
+          subtitleSize={subtitleSize()}
+          onSubtitleSize={setSubtitleSize}
+          subtitleBox={subtitleBox()}
+          onSubtitleBox={setSubtitleBox}
+          info={streamInfo()}
         />
       </Panel>
       <Panel open={panel() === "episodes"} side="right" title="选集" onClose={closePanel}>

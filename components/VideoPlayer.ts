@@ -9,7 +9,7 @@
 // Subtitles are drawn natively (bitmap subtitles, the source's styling) and TSX only gives the height to keep clear (subtitleInset).
 import { nativeComponent } from "nsh";
 import type { CastState, PlayMedia } from "ntv-player";
-import type { ResizeMode } from "../store/player-prefs";
+import type { Quality, ResizeMode } from "../store/player-prefs";
 
 export interface VideoPlayerProps {
   /** This episode; null stops it. */
@@ -21,6 +21,10 @@ export interface VideoPlayerProps {
   resizeMode?: ResizeMode;
   /** The height (points) subtitles keep clear of the component's bottom edge, making room for the progress bar while the controls show; 0 by default, no avoidance. */
   subtitleInset?: number;
+  /** The quality preference (when the source has several levels); auto by default, kept across episodes. */
+  quality?: Quality;
+  /** The font size multiplier and background of text subtitles (bitmap subtitles and ASS are unaffected). */
+  subtitleStyle?: { scale: number; box: boolean };
   /** The now-playing information (shown in the media notification and on the lock screen); null means none, so the notification goes away and there is no background playback. */
   session?: PlaybackInfo | null;
   /** The casting TV's state, shown in the notification and on the lock screen and controlling the TV; null for local playback. */
@@ -56,6 +60,26 @@ export interface Track {
   selected: boolean;
 }
 
+/** The video information (the "info" in the playback settings): an unknown number is 0 and an unknown text an empty string. */
+export interface StreamInfo {
+  video: {
+    width: number;
+    height: number;
+    frameRate: number;
+    codec: string;
+    /** SDR, HDR10, HLG and Dolby Vision (possibly with its profile, such as "杜比视界 P8"). */
+    range: string;
+    bitDepth: number;
+    /** Bits per second. */
+    bitrate: number;
+    decoder: string;
+  } | null;
+  audio: { codec: string; channels: string; sampleRate: number; bitrate: number; decoder: string } | null;
+  droppedFrames: number;
+  /** The HDR the screen supports (Dolby Vision, HDR10, HLG, HDR10+); empty when none. */
+  displayHdr: string[];
+}
+
 export interface VideoPlayerEvents {
   loadStart: Record<string, never>;
   load: { duration: number; size: { width: number; height: number } };
@@ -64,7 +88,10 @@ export interface VideoPlayerEvents {
   /** code: ExoPlayer's error code name (such as ERROR_CODE_IO_BAD_HTTP_STATUS); status: the HTTP status code, when there is one. */
   error: { message: string; code?: string; status?: number };
   end: Record<string, never>;
-  tracks: { audio: Track[]; text: Track[]; textOff: boolean };
+  /** A track change (after loading or switching): the audio and subtitle lists, with textOff for no subtitle selected, and video holding the selectable heights (highest first, empty with a single level). */
+  tracks: { audio: Track[]; text: Track[]; textOff: boolean; video: number[] };
+  /** The formats playing, the decoders, the dropped frames and the screen's HDR capabilities, reported on change (an empty one comes first after a new episode). */
+  info: StreamInfo;
   /** The current brightness and volume (0 to 1), reported on creation and after every adjustment. */
   levels: { brightness: number; volume: number };
   media: MediaAction;
@@ -73,6 +100,6 @@ export interface VideoPlayerEvents {
 }
 
 export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>("ntv.player", {
-  props: ["media", "paused", "rate", "resizeMode", "subtitleInset", "session", "cast"],
-  events: ["loadStart", "load", "progress", "buffer", "error", "end", "tracks", "levels", "media", "expired"],
+  props: ["media", "paused", "rate", "resizeMode", "subtitleInset", "quality", "subtitleStyle", "session", "cast"],
+  events: ["loadStart", "load", "progress", "buffer", "error", "end", "tracks", "info", "levels", "media", "expired"],
 });

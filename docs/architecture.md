@@ -110,7 +110,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `uninstall.ts` | — | 卸载：订阅、配置项、实例、网页解析的启用与顺序、存储一并删除，首页来源 / 主题退回默认 |
 | `bindings.ts` | `ntv.bindings.v2` | 影视（媒体库插件 + 条目 id，多季的剧加季号）→ 播放源影片（实例 + 影片 id） |
 | `history.ts`、`favorites.ts` | `ntv.history.v3`、`ntv.favorites.v3` | 按影视记录（条目是 `snapshot.ts` 的影视快照，`catalog` + `id`）；多季的剧整部一条：历史的快照带最后看的季号，收藏不带 |
-| `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例（全局）；跳过片头片尾（按影视，多季的剧各季共用，最多 300 部） |
+| `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例、清晰度偏好、字幕大小与底色（全局）；跳过片头片尾（按影视，多季的剧各季共用，最多 300 部） |
 | `downloads.ts` | —（下载列表在原生的下载数据库里） | 离线下载：一集一个，id 为“影视 + 线路名 + 选集下标”，下载的这一集（`PlayMedia`）与元数据（影视快照、播放源实例与影片、下载时的播放源名、线路、选集、原选集）存在下载里；分组标题与离线播放写播放源名：播放源还在用它现在的名字，删了用下载时记下的；读不了的下载（旧格式、数据坏了：原生那边启动时认不出这一集，或这里认不出元数据）连同已下载的数据一起删掉；按影视分组、离线播放的线路（按文件标识读本地缓存）；链接过期的（`renew`）用原选集再解析、`Downloads.renew` 交回新地址。有进行中的下载时，没有页面在看也每 5 秒轮询一次（续期要用） |
 
 存储键带版本号；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
@@ -186,7 +186,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
   - `PlayerControls.tsx` 控制层：上下渐变遮罩；返回、片名与“播放源名 · 集名”（资源站的线路名多是 lzm3u8 这类代号，只在几条能播的线路时才加上）、下一集、选集（全屏时）、播放设置；左侧居中锁屏（全屏时）；后退 10 秒、播放/暂停（缓冲时为加载圈）、前进 10 秒；进度条与剩余时间，最右是全屏 / 退出全屏。3 秒无操作自动隐藏；拖动、暂停、出错、面板打开时保持显示。锁屏后只剩解锁钮。
   - `PlayerGestures.tsx` 手势层（`PanResponder`，铺在视频上、控制层之下，控制层是 `box-none`，空白处的触摸落到它）：轻点显示/隐藏控制层；双击播放/暂停；长按 0.5 秒临时加速（不到 2 倍时 2 倍，否则 3 倍），松手恢复；移动超过 12 点后按方向锁定：横滑拖进度（整屏宽 = 本集时长与 3 分钟中较短的），左半屏竖滑亮度、右半屏竖滑音量（整屏高 = 0～1）。锁屏时只认轻点。
   - `gesture-state.ts` 把相对变化换成目标值（起点在手势开始时取一次）并驱动 `GestureHud.tsx`（进度“目标 / 时长”与增量、亮度 / 音量条、加速倍数）；手势中控制层收起，只留提示，松手后提示再留 0.6 秒。
-  - `PlayerSettings.tsx` 播放设置：倍速（0.5～3）、画面（适应 / 填充 / 16:9 / 4:3）、跳过片头片尾（“设为当前”取当前位置，片尾取剩余时长）、音轨（多于一条时）、字幕（有时，可关闭）。
+  - `PlayerSettings.tsx` 播放设置：倍速（0.5～3）、画面（适应 / 填充 / 16:9 / 4:3）、跳过片头片尾（“设为当前”取当前位置，片尾取剩余时长）、清晰度（片源有几档时：“自动”后面写正在播的那一档，其余按档名列出，`components/player/quality.ts`）、音轨（多于一条时）、字幕（有时，可关闭）与字幕大小（小 / 标准 / 大 / 特大）、字幕底色（描边 / 半透明底），最后是“信息”（`components/player/stream-info.ts`：画面尺寸与帧率，视频编码、动态范围、位深、码率，视频解码器，音频编码、声道、采样率，音频解码器，丢帧，屏幕支持的 HDR）。
   - `EpisodePanel.tsx` 线路与选集：非全屏时在视频下方（`variant="page"`，页面的分区标题），全屏时在右侧面板里（`variant="panel"`，面板的小标题）。
   - `NowPlaying.tsx` 视频下方的影视封面（海报）、片名、“播放源名 · 集名”与资料行（有详情时年份、地区、类型、评分）；`AmbientBackdrop` 是铺在页面后面的氛围背景（剧照模糊 40、半透明，往下渐隐到底色；`Artwork` 的 `blur`）。
   - `DownloadPanel.tsx` 下载（播放页与详情页共用）：当前线路的选集芯片写下载状态，点按加入（失败的重新下载），分区标题右侧“全部下载”。
@@ -194,7 +194,8 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
   - `player-keys.ts` 实体键盘（`keymap.bind`）：空格 / K 播放暂停、← / → 进退 10 秒与 ↑ / ↓ 音量（按住连续）、F 全屏；只在没有面板、没在投屏、没出错时绑定，面板里的方向键与空格留给面板。
   - `media-actions.ts` 通知栏、锁屏、耳机按键上的操作（播放器的 `media` 事件）：播放页按是否在投屏给出对象（本地播放器或电视），这里换成对它的调用，跳转限定在本集范围内。
   - 面板用 `ui/sheet.tsx` 的 `Panel`：全屏时与平板上从右侧滑出（不挡视频），手机竖屏时从底部（顶端拖动条，可下滑关闭）；点背景、返回键关闭，不放关闭钮。
-- 倍速与画面比例全局记住，跳过片头片尾按影视记住（`store/player-prefs.ts`）：设了片头的从片头之后开始（续播位置在片头之后时照常续播）；播到“剩余 ≤ 片尾”时直接进下一集（只跳一次，最后一集不跳）。
+- 清晰度记的是偏好而不是某一档：选最高一档记 `highest`（以后有更高的档也取最高），选其余一档记它的高度（以后取不超过它的最高一档，都更高时取最低一档），“自动”为自适应。原生层全用 Media3 的轨道选择约束实现（`Quality.java`：最大尺寸、强制最高码率；自动时不超过屏幕物理分辨率，选了某一档时去掉这个限制），换集后照样生效，不用指定轨道的 override。
+- 倍速、画面比例、清晰度与字幕样式全局记住，跳过片头片尾按影视记住（`store/player-prefs.ts`）：设了片头的从片头之后开始（续播位置在片头之后时照常续播）；播到“剩余 ≤ 片尾”时直接进下一集（只跳一次，最后一集不跳）。
 - 字幕由原生层画（`Subtitles.java`：Media3 的 `SubtitleView`，与画面同一个矩形），TSX 只给出要避让的高度（`subtitleInset`：控制层显示时 56 点，让出进度条）。原生画是因为图片字幕（PGS、VobSub、DVB）是位图，要按画面里的位置与比例摆放，文字字幕也保留片源里的样式（粗斜体、颜色、位置）。样式：白字黑描边、无底色；字号为画面高度的 5%、不小于 16dp，乘以系统“字幕”设置里的字号倍数。ASS / SSA 由 libass 画（ass-media 的 `AssHandler`，`OVERLAY_OPEN_GL`：在 `SubtitleView` 里叠一层 OpenGL 画布，特效、动画、字体、位置都照脚本，支持 HDR 画面，不占界面线程；渲染分辨率限制在 1080p）；MKV 里的 ASS 轨道由它的 `AssMatroskaExtractor` 交给 libass。ass-media 的 `buildWithAssSupport` 会给播放器设统一的媒体源工厂，而每一集要按自己的请求头建数据源、HLS 要去广告，所以拆开用它的部件（`MediaSources.java`）。外挂字幕（插件在选集或 `resolve` / `resolver` 的结果里给的 `subtitles`，`domain/subtitle.rs` 整理：只认 http(s)，格式按扩展名推断，认不出的丢掉，最多 20 条；换来的给了就以换来的为准）由 `playUrlOf` 放进 `PlayMedia.subtitles`，`MediaSources` 给每条建一个只含这条字幕的媒体源并与这一集合并（HLS 与单文件一样），用普通 HTTP 带这一集的请求头去取。字幕源照 `DefaultMediaSourceFactory` 处理 `SubtitleConfiguration` 的做法“只有一条已知轨道、选中才加载”：Media3 才会在取不到、解析不了时只丢掉这条字幕、播放照常；这个开关是 Media3 包内可见的，由同包的 `androidx/media3/exoplayer/source/LazySubtitleSources.java` 转调（Media3 版本锁定，签名变了编译胶水时就报错）。下载不缓存字幕文件，投屏不带。HLS 用 `DefaultHlsExtractorFactory(0, false)`：主列表没声明 `CLOSED-CAPTIONS` 时不假定 TS 里有 CEA-608（Media3 默认会列出一条无名的空字幕轨）；声明了的照常列出，无名的隐藏字幕叫“CC”。
 - 本集加载出时长之前，控制层只有上面一条、中间的加载圈与右下角的全屏钮；开播后缓冲持续 0.6 秒才显示加载圈。
 - 手机上非全屏锁竖屏、全屏锁横屏；平板不限制方向。非全屏时都是上下排，不分左右栏：视频、封面与片名（资料行写年份、地区、类型、评分；文字与封面垂直居中）、简介、线路与选集、演职员（简介与演职员取媒体库插件的详情，加载失败时不显示）。整页是一个滚动视图，视频是它的第一块：竖排时视频贴顶整宽、`position: sticky` 钉在顶上；平板横放时视频是页边距之间的大圆角块（宽度占满页边距之间，高度按 16:9、不超过第一屏扣掉状态栏、顶上间距与露出的一截），随页面滚动；全屏时这一块铺满整屏、页面回到顶上且 `scrollable` 关掉。几种版式只改尺寸、类名与样式，视频始终是同一个节点，旋转、进出全屏不重新加载。返回钮：平板非全屏时一直显示，竖放、横放都钉在视频左上角（控制层在那里留空位），不用先点视频；手机上与全屏时在控制层里，点视频显示控制层时才出现（不挡画面）。平板横放、非全屏时视频占了第一屏的大半，在视频上竖滑是滚动页面：手势层不拦原生滚动（`onShouldBlockNativeResponder` 返回 false），竖向拖动由页面接走，亮度与音量只在全屏时竖滑调；其余版式手势层一旦开始就不让给页面的滚动（`onPanResponderTerminationRequest`），亮度与音量按按下的位置在视频里的左右半边分。
@@ -209,18 +210,20 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 | `media` | object \| null | 这一集（`PlayMedia`，`src/media.rs`）：`{ url, headers, key, connections, renewable, expiresAt, subtitles }`，null 停止。请求头作用于播放列表与全部分片；HLS（地址含 `.m3u8`）与 DASH（含 `.mpd`，`media3-exoplayer-dash`，由 `DefaultMediaSourceFactory` 交给它）显式标注类型，分片按各自的地址缓存；单个文件按 `key` 缓存（`customCacheKey`），要多条连接或能续期的走分段并发传输（只对单个文件，HLS、DASH 本来就是一段段短请求）。同一个 `key` 只换了地址或请求头时是续期：交给传输引擎，不重新加载 |
 | `paused` | boolean | 默认 `false` |
 | `rate` | number | 播放速度，默认 1；换集后保持 |
+| `quality` | string \| number | 清晰度偏好：`auto`（默认）、`highest` 或高度（如 720），见上 |
+| `subtitleStyle` | object | `{ scale, box }`：文字字幕的字号倍数（0.5～2）与半透明底（否则黑描边）；图片字幕、ASS 不受影响 |
 | `subtitleInset` | number | 字幕距组件底边要让出的高度（点），默认 0；画面下方的黑边已让出的部分不再重复让 |
 | `resizeMode` | string | `fit`（完整显示）、`fill`（铺满裁切）、`16:9`、`4:3`（按该比例完整显示）：完整显示的几种把画面层缩成该比例、居中；`fill` 让画面层铺满组件，由解码器保持比例放大、裁掉超出的部分（`VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING`；只认解码出的像素，非方形像素的片源在 `fill` 下略有变形） |
 | `session` | object \| null | 正在播放的信息 `{ title, subtitle, hasNext }`：给了就接系统的媒体会话与后台播放服务（见下面“后台播放”），null 收起 |
 | `cast` | object \| null | 投屏中电视的状态 `{ state, position, duration, deviceName }`：媒体会话改为显示、控制电视；null 为本地播放 |
 
-命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效）、`levels`（`{ brightness, volume }`，创建时与每次调节后）、`media`（通知栏、锁屏、耳机按键上的操作与系统让播放器停下：`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）、`expired`（这一集分段传输的链接过期，等 TSX 交回新地址）。播放中保持亮屏。
+命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效；`video` 为能选的各档高度，从高到低，只有一档时为空）、`info`（视频信息，见 `StreamInfo`：送进解码器的格式、解码器名、丢帧、屏幕的 HDR 能力；换集时先报一次空的，自适应切档时跟着变）、`levels`（`{ brightness, volume }`，创建时与每次调节后）、`media`（通知栏、锁屏、耳机按键上的操作与系统让播放器停下：`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）、`expired`（这一集分段传输的链接过期，等 TSX 交回新地址）。播放中保持亮屏。
 
 画面输出到 `SurfaceView`（Media3 推荐）：HDR10 / HLG / 杜比视界要经 SurfaceView 才按 HDR 显示（`TextureView` 只有 Android 13 起的有限支持），也更省电，并按片源帧率切换屏幕刷新率（Media3 默认只在能无缝切换时切）。代价：画面不在应用的绘制树里，压在视频上的玻璃控件取不到背后的画面，只剩半透明底；SurfaceView 也不受父布局裁切，所以“填充”不能靠把画面层放大后裁掉，改由解码器在画面层范围内裁切。解码器打开回退（`setEnableDecoderFallback`）：首选的硬件解码器初始化失败时换下一个能解的。
 
 音频解码：系统解码器优先，系统解不了的交给 FFmpeg 扩展（`android/ffmpeg`，`EXTENSION_RENDERER_MODE_ON`：`FfmpegAudioRenderer` 排在 `MediaCodecAudioRenderer` 之后，由 `DefaultRenderersFactory` 按类名反射加载）。扩展编进了 AC-3、E-AC-3（含全景声的床层）、DTS（含 DTS-HD 的核心层）、TrueHD / MLP、ALAC，以及兜底的 FLAC、MP3、AAC、PCM；手机普遍没有前几种的系统解码器，原盘 / Remux 的音轨以前只有画面没有声音（不支持的音轨不列在音轨里）。视频只用系统解码器（硬解覆盖 H.264 / HEVC / VP9 / AV1，手机软解 4K 不现实），没有编 Media3 的实验性 FFmpeg 视频渲染器。音轨名后面带编码与声道（`TrackMenu`：“英语 · TrueHD 7.1”），原盘常有同一语言的几条音轨。
 
-Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`Subtitles`（字幕层）、`MediaSources`（给一集建媒体源：数据源、HLS 去广告、ASS 交给 libass、合并外挂字幕）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换，音轨名带编码与声道）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
+Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`Subtitles`（字幕层与字幕样式）、`Quality`（清晰度：各档高度与偏好）、`MediaInfo`（视频信息）、`Codecs`（编码、声道、动态范围的写法，音轨名与视频信息共用）、`MediaSources`（给一集建媒体源：数据源、HLS 去广告、ASS 交给 libass、合并外挂字幕）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换，音轨名带编码与声道）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
 
 HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代理共用一个客户端和连接池）：重定向跳到别的源（协议、主机或端口与最初的地址不同）时，网络拦截器去掉 `Authorization`、`Cookie`、`Proxy-Authorization`，网盘的凭据不会随重定向带到 CDN 或别的站；同源的照常带，http 与 https 之间的重定向照常跟随。不用 Media3 自带的 `DefaultHttpDataSource`：它每一跳都原样带上全部请求头，又没有按跳改请求头的地方。没给 User-Agent 时用系统的（`http.agent`，与原来的 HttpURLConnection 一样）；TLS 先用现代套件，握不上时退到兼容套件（老资源站）。
 

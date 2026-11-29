@@ -42,7 +42,7 @@ final class TrackMenu {
                     put(item, "id", index + ":" + i);
                     Format format = group.getTrackFormat(i);
                     String label = label(format, target.length() + 1, type);
-                    String detail = type == C.TRACK_TYPE_AUDIO ? audioDetail(format) : "";
+                    String detail = type == C.TRACK_TYPE_AUDIO ? Codecs.audio(format) : "";
                     put(item, "label", detail.isEmpty() ? label : label + " · " + detail);
                     put(item, "selected", selected);
                     target.put(item);
@@ -95,52 +95,6 @@ final class TrackMenu {
             return "CC";
         }
         return (type == C.TRACK_TYPE_AUDIO ? "音轨 " : "字幕 ") + ordinal;
-    }
-
-    /** The audio track's codec and channels, such as "TrueHD 7.1" or "AAC 立体声"; an empty string when neither is known. */
-    private static String audioDetail(Format format) {
-        String codec = codecName(format.sampleMimeType);
-        String channels = channelName(format.channelCount);
-        if (codec.isEmpty()) return channels;
-        return channels.isEmpty() ? codec : codec + " " + channels;
-    }
-
-    private static String codecName(String mime) {
-        if (mime == null) return "";
-        switch (mime) {
-            case MimeTypes.AUDIO_AAC: return "AAC";
-            case MimeTypes.AUDIO_MPEG: return "MP3";
-            case MimeTypes.AUDIO_AC3: return "AC-3";
-            case MimeTypes.AUDIO_E_AC3: return "E-AC-3";
-            // E-AC-3 JOC (Dolby Atmos): a device without an Atmos decoder plays its 5.1 / 7.1 channels
-            case MimeTypes.AUDIO_E_AC3_JOC: return "E-AC-3 Atmos";
-            case MimeTypes.AUDIO_AC4: return "AC-4";
-            case MimeTypes.AUDIO_TRUEHD: return "TrueHD";
-            case MimeTypes.AUDIO_DTS: return "DTS";
-            case MimeTypes.AUDIO_DTS_HD: return "DTS-HD";
-            case MimeTypes.AUDIO_DTS_EXPRESS: return "DTS Express";
-            case MimeTypes.AUDIO_DTS_X: return "DTS:X";
-            case MimeTypes.AUDIO_FLAC: return "FLAC";
-            case MimeTypes.AUDIO_ALAC: return "ALAC";
-            case MimeTypes.AUDIO_OPUS: return "Opus";
-            case MimeTypes.AUDIO_VORBIS: return "Vorbis";
-            case MimeTypes.AUDIO_RAW:
-            case MimeTypes.AUDIO_MLAW:
-            case MimeTypes.AUDIO_ALAW: return "PCM";
-            default: return "";
-        }
-    }
-
-    /** The channels: mono, stereo, 5.1, 7.1 and the channel count for anything else; an empty string when unknown. */
-    private static String channelName(int count) {
-        switch (count) {
-            case Format.NO_VALUE: return "";
-            case 1: return "单声道";
-            case 2: return "立体声";
-            case 6: return "5.1";
-            case 8: return "7.1";
-            default: return count > 0 ? count + " 声道" : "";
-        }
     }
 
     private static void put(JSONObject object, String key, Object value) {
