@@ -692,3 +692,63 @@ export async function failure(url) {
     );
     assert_eq!(nas.asked.borrow().len(), asked + 1);
 }
+
+#[test]
+fn media_认文件名_归类目录_参数宽松() {
+    const SCRIPT: &str = r#"
+export function parse(name) { return media.parseName(name); }
+export function shelve(folder, entries) { return media.classify(folder, entries); }
+export function bad() {
+  try { media.classify("x", "不是数组"); } catch (e) { return String(e.message); }
+  return "没有出错";
+}
+"#;
+    let sandbox = Sandbox {
+        plugin: "t",
+        hosts: &[],
+        config: &[],
+        services: Services::offline(),
+    };
+    let run =
+        |export: &str, args: &[Value]| block_on(call(SCRIPT, &sandbox, export, args)).unwrap();
+    let parsed = run(
+        "parse",
+        &[json!("生化危机：爆发夜.Resident.Evil.2026.2160p.DV.mkv")],
+    );
+    assert_eq!(
+        parsed,
+        json!({
+            "title": "生化危机：爆发夜", "aliases": ["Resident Evil"], "year": "2026", "season": null, "episode": null,
+            "part": null, "version": "4K 杜比视界", "extra": false, "video": true
+        })
+    );
+    // Entries may lack fields and a size may be a string; a season folder gives folder and context and a film's line gives the file's index and the episode name
+    let shelf = run(
+        "shelve",
+        &[
+            json!("好搭档"),
+            json!([
+                { "name": "第1季（2024）", "dir": true },
+                { "name": "Good.Partner.SP.2160p.mkv", "size": "3221225472" },
+                { "name": "封面.jpg" },
+                { "dir": true }
+            ]),
+        ],
+    );
+    assert_eq!(
+        shelf,
+        json!({
+            "works": [
+                { "key": "m:好搭档:", "kind": "movie", "title": "好搭档", "aliases": ["Good Partner SP"], "year": null, "season": null,
+                  "lines": [{ "name": "4K", "files": [{ "index": 1, "name": "正片" }] }] },
+                { "key": "s:1", "kind": "tv", "title": "好搭档 第1季", "aliases": [], "year": "2024", "season": 1,
+                  "folder": 0, "context": "好搭档 第1季 (2024)", "lines": [] }
+            ],
+            "folders": [3]
+        })
+    );
+    assert_eq!(
+        run("bad", &[]),
+        json!("media.classify 的第二个参数应为条目数组 [{ name, dir, size }]")
+    );
+}

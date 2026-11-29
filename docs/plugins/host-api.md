@@ -11,6 +11,8 @@
 | [`crypto`](#crypto加解密) | AES / DES / 3DES 加解密、RSA 公钥加密、随机字节、编码转换 |
 | [`storage`](#storage插件存储) | 插件自己的持久化键值 |
 | [`cache`](#cache内存缓存) | 插件的内存缓存：带有效期，跨调用共享，不落盘 |
+| [`smb`](#smbsmb-共享) | 列 SMB 共享里的目录 |
+| [`media`](#media认片) | 从文件名、文件夹名认影片：片名、季集、版本，把一层目录归成影片 |
 | [`console`](#console日志) | 写应用日志 |
 
 另外是 JavaScript 标准库（ES2023）：`Promise` 与 `async/await`、`JSON`、`RegExp`、`Map`/`Set`、`Date`、`Math`、`BigInt`、`Proxy`/`Reflect`、`encodeURIComponent`、`atob`/`btoa`、`queueMicrotask` 等。
@@ -371,6 +373,50 @@ const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { usern
 ```
 
 读文件不在这里：选集写 `smb://` 地址，账号放在 `headers` 的 `Authorization: "Basic " + util.base64Encode(用户 + ":" + 密码)` 里（与 WebDAV 一样，不要写进地址：地址会存进播放历史与下载记录），播放、下载与投屏由宿主自己读。外挂字幕的地址也可以是 `smb://`。每次调用会连到服务器（同一个服务器与用户共用一条连接），列表放进 `cache` 几分钟。完整的例子是 [examples/smb.js](examples/smb.js)。
+
+## `media`：认片
+
+网盘、WebDAV、SMB 这类存储播放源只有文件名。认片的规则由宿主做（Rust，`domain/naming`），各插件共用一份、一起改进；插件只负责列目录。
+
+| 函数 | 说明 |
+|---|---|
+| `media.parseName(name)` | 一个文件名或文件夹名 → `{ title, aliases, year, season, episode, part, version, extra, video }`；认不出片名时 `title` 为空串 |
+| `media.classify(folder, entries)` | 一层目录 → `{ works, folders }`：`folder` 是这个目录的名字（根目录为空串），`entries` 是 `[{ name, dir?, size? }]`（可以带别的字段，原样不用）；`folders` 是要往下走的子目录在 `entries` 里的下标 |
+
+`parseName` 认得出的写法：
+
+- 发布名：`生化危机：爆发夜.Resident.Evil.2026.2160p.WEB-DL.HDR.DV.mkv` → 片名“生化危机：爆发夜”、别名“Resident Evil”、2026、版本“4K 杜比视界”；片名到第一个季集、发布标注（分辨率、片源、编码、音频、HDR）或中文标注（中英双字、国语、高码率、蓝光原盘、全16集……）为止；
+- 年份：独立的、括号里的；片名里的数字不算（“请回答1988”“流浪地球2”），有两个时取后一个（“Blade Runner 2049 2017”）；
+- 季集：`S01E02`、`1x02`、`E02` / `EP 02`、第二季 / 第3集 / 第五期、`Season 2`、字幕组的 `[120]`、`Show - 01`，只有一个小数字的文件名（`05.mp4`）；分段：`CD1`、`Part 2`、（上）/（下）；
+- 网站广告（`【xx网 www.xx.com】`、`[电影天堂www…]`）、字幕组与分类标签（`[GM-Team][国漫]`）去掉；《书名号》里的就是片名；防屏蔽的“【标.准.人】”拼回“标准人”；“H 好搭档”的首字母归档前缀去掉；
+- 中英混写拆开：中文是片名，英文进 `aliases`（刮削时片名搜不到再用它搜）；
+- `extra`：预告、花絮、样片；`video`：扩展名是视频（含 m2ts、iso）。
+
+`classify` 的 `works` 是认出的影片：
+
+```js
+{
+  key: "m:生化危机爆发夜:2026",  // 在这个目录里的标识：写进影片 id，详情时用同样的目录名再归类一次、按它找回来
+  kind: "movie",                 // "movie" | "tv"
+  title: "生化危机：爆发夜",     // 剧集带“第N季”（刮削按它认季）
+  aliases: ["Resident Evil"],
+  year: "2026",
+  season: null,
+  lines: [                       // 一个版本一条线路，画质高的在前（同样分辨率 HDR10、SDR、杜比视界）
+    { name: "4K 杜比视界", files: [{ index: 0, name: "正片" }] },
+    { name: "1080P", files: [{ index: 1, name: "正片" }] },
+  ],
+}
+```
+
+- 文件名认不出片名（`2026.2160p.WEB-DL.mkv`、`第05集.mp4`）用所在文件夹的名字；目录里只认出一部、文件夹名又更像片名（带年份或发布标注、是中文而文件名不是、两者互相包含）时，片名用文件夹的、文件里的作别名。“电影”“影视”“来自：分享”这类收纳用的文件夹名不当片名；
+- 剧集：带集号的视频按“片名 + 季”合成一部，线路里按集排（集名“第N集”），几个版本各一条线路；电影：分段合成一条线路（“第N部分”）；样片、花絮不算；
+- 只有一个版本、没写画质时线路名是空串，插件用自己的名字（“原画”“SMB”）；
+- 季文件夹（`Season 1`、“第2季（2026）【共16集】”）是一部：带 `folder`（它的下标）与 `context`（列那个目录时作为 `folder` 交给 `classify` 的名字，如“好搭档 第1季 (2024)”），`lines` 为空；
+- 有 `BDMV` 的目录本身是一部原盘：`disc: true`、`lines` 为空，正片由插件在 `BDMV/STREAM` 里找（最大的 m2ts）；
+- 花絮、字幕、系统文件夹（`Extras`、`@eaDir`）跳过。
+
+只做计算、不联网，一次最多 20000 项。三个示例插件（[quark.js](examples/quark.js)、[webdav.js](examples/webdav.js)、[smb.js](examples/smb.js)）的 `search`、`detail`、`browse` 都用它。
 
 ## `console`：日志
 

@@ -161,7 +161,7 @@ fn smb_共享_找片_详情带凭据与字幕_原盘_片库() {
         .iter()
         .map(|e| e.name.as_str())
         .collect();
-    assert_eq!(names, ["第01集", "第02集", "第10集"]);
+    assert_eq!(names, ["第1集", "第2集", "第10集"]);
     assert_eq!(show.lines[0].episodes[0].subtitles.len(), 1);
     assert!(show.lines[0].episodes[1].subtitles.is_empty());
 

@@ -66,6 +66,45 @@ test("选择播放源：没有海报的片子按片名在首页来源里刮一�
   expect(searches).toBe(1);
 });
 
+/** A Chinese name scribbled on a folder (which Douban cannot find) whose alternative title recognized by the plugin is the real one. */
+const ALIASED = NAMES_ONLY.replace("// @id names", "// @id aliased").replace(
+  '{ id: "1", title: "肖申克的救赎", year: "1994", kind: "movie", remarks: "原画" }',
+  '{ id: "1", title: "刺激1995", aliases: ["肖申克的救赎"], year: "1994", kind: "movie", remarks: "原画" }',
+);
+
+test("刮削：片名搜不到时用插件认出的又名搜（英文名、文件夹名）", async () => {
+  const keywords: string[] = [];
+  const files = libraryFiles();
+  const app = await open(APP, {
+    storage: subscribed(ALIASED, { "ntv.instances.v1": JSON.stringify([{ id: "n", plugin: "aliased", name: "文件盘", config: {} }]) }, "https://ext.example/aliased.js"),
+    modules: { "ntv-native": files.module },
+    network: {
+      ...DOUBAN_NETWORK,
+      [`${DOUBAN}/search/*`]: (request: { url: string }) => {
+        const q = new URL(request.url).searchParams.get("q") ?? "";
+        keywords.push(q);
+        return {
+          body: q.includes("肖申克")
+            ? { total: 1, items: [{ layout: "subject", target_type: "movie", target: { id: "1292052", title: "肖申克的救赎", year: "1994", cover_url: POSTER, rating: { count: 10, value: 9.7 } } }] }
+            : { total: 0, items: [] },
+        };
+      },
+    },
+  });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[更换播放源]");
+  await app.waitFor("刺激1995");
+  // The title is searched first and the alternative title then finds it, recording the scrape (whose poster replaces the old one)
+  await app.waitUntil(() => keywords.includes("肖申克的救赎"));
+  expect(keywords.indexOf("刺激1995")).toBeLessThan(keywords.indexOf("肖申克的救赎"));
+  await app.waitUntil(() => files.saved.length > 0, { timeout: 5000 });
+  const index = JSON.parse(files.saved[files.saved.length - 1]);
+  const result = Object.values(index.scrapes)[0] as { media: { id: string; poster: string } };
+  expect(result.media.id).toBe("movie/1292052");
+  expect(result.media.poster).toContain("p9.jpg");
+});
+
 const DRIVE = [
   "// ==NTVPlugin==",
   "// @id lib",

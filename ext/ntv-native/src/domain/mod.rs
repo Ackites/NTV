@@ -3,6 +3,7 @@
 mod config;
 mod login;
 mod media;
+pub mod naming;
 mod plugin;
 mod resolve;
 mod section;

@@ -156,18 +156,19 @@ export const source = { search, detail, resolve };
 - 认证：`Authorization: "Basic " + util.base64Encode(user + ":" + pass)`，账号密码用 `@field`（每个目录一份）或 `@setting`（所有目录共用）声明，类型 `secret` 的不回显。
 - 列目录：`http.request({ method: "PROPFIND", headers: { Depth: "1" } })`，状态 207，用 `util.parseXml` 读 `response` / `href` / `collection`。
 - 选集要带同样的 `headers`：播放器取视频时也要认证。
-- 目录列表放 `storage` 缓存几分钟：匹配时会并发查很多部片。
+- 目录列表放 `cache` 缓存几分钟：匹配时会并发查很多部片。
+- **认片交给宿主的 [`media.classify`](host-api.md#media认片)**：列出一层目录，连同目录的名字交给它，得到认出的影片（片名、别名、年份、季，几个版本各一条线路、分集按集排）与要往下走的子目录。别自己写片名正则：中英混写、只有年份与画质的文件名、季文件夹、原盘这些写法都在那里认，各插件共用、一起改进。影片 `id` 记下所在目录、影片的 `key` 与归类时用的目录名，`detail` 时列同一个目录、用同样的名字再归类一次，按 `key` 找回那部片；季文件夹（`folder`）的 `id` 记下那个子目录与 `context`。
 - 夸克、阿里等网盘本身不提供 WebDAV，可以用 AList / OpenList 挂载后得到 WebDAV 地址；更好的是直接对接网盘自己的接口（`http.request` 发 POST、读 `setCookie`、`util.hmac` 签名），登录状态放 `storage`。完整的例子是 [examples/quark.js](examples/quark.js)（夸克网盘）：
-  - 搜索用夸克自己的全盘搜索，文件放在第几层目录都找得到：名字对得上的文件夹是一部剧，散放在一个文件夹里的分集（“韩剧/机智的医生生活.S01E01.mkv”）按所在文件夹合成一部剧，其余视频是电影；
+  - 搜索用夸克自己的全盘搜索，文件放在第几层目录都找得到：名字对得上的文件夹列出来交给 `media.classify`（剧集文件夹里的几季、电影文件夹里的几个版本都认得出），散放的视频按所在文件夹归类（“韩剧/机智的医生生活.S01E01.mkv”合成一部剧）；
   - 选集地址是 `fid:文件id`、写 `resolve: true`，播放前由同一个插件的 `source.resolve` 换签名直链（见上文“自己换播放地址”）；直链过期时宿主再换一次，播放不中断；
   - 没有 `@field`：装上就建好它的播放源，填好 Cookie 就能用；
   - `connections: 4`：按单条连接限速的网盘必写，4K 原盘才流畅；
-  - 文件名整理：去掉零宽字符与“H 好搭档”这种首字母归档的前缀；剧集文件夹里只放着季文件夹（“第1季（2024）”“第2季（2026）【共16集】”）时，搜索把每一季展开成一部（“好搭档 第1季”），年份取季文件夹上写的，详情直接列那一季的分集；
+  - 一部片有几个版本（4K HDR、4K、杜比视界、1080P）时每个版本一条线路，转码线路按第一个版本给；
   - 清晰度做成几条线路：“原画”在前（选播放源、续播都按第一条能播的线路），后面“超清”“高清”“标清”是夸克网页版播放器的云端转码（`drive-pc.quark.cn` 的 `/file/v2/play`；客户端的 `/file/v2/play/project` 现在报 `plf_invalid`），选集地址 `play:清晰度:fid` 同样写 `resolve: true`，换来的是 HLS，m3u8 与分片都要带登录 Cookie（不带 412），`auth_key` 里写着过期时间（3 小时）；第一次播放夸克要先转码（`21002`），插件等十几秒再问；档位按会员等级给，拿不到的（`accessable: false`）跳过，要的那一档没有时退一档，都没有时报“请用原画”；原盘与 ISO 不转码，不给这几条。播放器的“清晰度”设置只管一个片源里的几档（HLS 主列表、DASH），网盘这种一档一个地址的，用线路表达；
   - Cookie 在 `@setting`，可以扫码登录（`@login qrcode COOKIE`，见[扫码登录](login.md)）也可以手动粘贴；接口换发 `__puus` 时更新进 `storage`（用户改了 Cookie 就从新的开始）；
   - 直链里的 `Expires` 交给宿主（`expiresAt`），到期前换新；接口请求遇到网络错误、429、5xx 时退避重试，带上网页版的 `Origin`、`Referer` 与 PC 客户端的 UA。
 - SMB 共享（Windows 共享文件夹、NAS）：[examples/smb.js](examples/smb.js)，结构与 WebDAV 相同，列目录用宿主的 `smb.list`（见[宿主能力](host-api.md#smbsmb-共享)）；选集地址是 `smb://主机/共享/路径`、账号在 `Authorization: Basic` 请求头里（访客不带），带视频扩展名的不用写 `playable`；与视频同名开头的 `.srt` / `.ass` / `.vtt` 作为外挂字幕。
-- 蓝光原盘：ISO 镜像、散放的 `.m2ts` 直接作为一集给出（地址没有扩展名也行，播放器开播时自己认）；BDMV 文件夹由插件找正片，一般是 `BDMV/STREAM` 里最大的 `.m2ts`（两个示例都这样做：夸克按文件夹名字里的 BluRay / 原盘 等标记把它当电影）。
+- 蓝光原盘：ISO 镜像、散放的 `.m2ts` 直接作为一集给出（地址没有扩展名也行，播放器开播时自己认）；BDMV 文件夹由插件找正片，一般是 `BDMV/STREAM` 里最大的 `.m2ts`（`media.classify` 遇到有 `BDMV` 的目录给出 `disc: true`，三个示例都这样找正片）。
 
 ## 片库 `browse`
 
@@ -177,18 +178,18 @@ export const source = { search, detail, resolve };
 async function browse(path) {
   // path：空串是根目录，其余是你自己给出的子目录 path
   return {
-    folders: [{ path: "d/123", name: "电影" }],          // 往下走的子目录
-    items: [{ id: "f/456/肖申克的救赎.1994.mkv", title: "肖申克的救赎", year: "1994", kind: "movie" }],
+    folders: [{ path: "d/123/电影", name: "电影" }],      // 往下走的子目录
+    items: [{ id: "w/123/m:肖申克的救赎:1994/电影", title: "肖申克的救赎", aliases: ["The Shawshank Redemption"], year: "1994", kind: "movie" }],
   };
 }
 ```
 
 - **一次只列一层**。宿主用它做两件事：选目录的界面一层层点进去；扫描时从选定的目录往下走（最多 8 层、每个播放源 2000 个目录）。
 - **在这一层认出影片**：视频文件是一部电影；剧集文件夹（里面是分集）、蓝光原盘文件夹（里面是 `BDMV`）本身算一部，作为 `items` 给出，不要再放进 `folders`。判断只看这一层的内容（被列出的目录自己），不要为了判断去列每个子目录：列“剧集/请回答1988/”时发现里面全是分集，就把它自己作为一部剧给出、`folders` 为空。
-- 影片与搜索结果的格式相同：`id` 交回 `detail`，`title` 只写片名本身，能看出年份、类型的写上（刮削时用来比对）。
+- 影片与搜索结果的格式相同：`id` 交回 `detail`，`title` 只写片名本身，能看出年份、类型的写上（刮削时用来比对）；`aliases` 写上英文名、文件夹名等（片名在媒体库里搜不到时再用它们搜）。
 - `path` 是你自己定的写法（网盘的文件夹 id、WebDAV 的地址），要稳定：片库按它记住用户选的目录。目录没了返回 `null`。
 - 列表放进 `cache` 几分钟：扫描会一个个目录列下去。
-- 完整的例子：[examples/quark.js](examples/quark.js) 与 [examples/webdav.js](examples/webdav.js) 的 `browse`（视频文件是电影；有集号的视频合成一部剧、片名取集号前面的部分；里面有 `BDMV` 的文件夹是一部原盘电影；`Season 1`、`第二季` 这类子文件夹各是一季，片名写“剧名 第N季”，刮削时按那一季比对）。
+- 认影片用 [`media.classify`](host-api.md#media认片)：它给出的 `works` 就是这一层的影片、`folders` 就是要往下走的子目录（季文件夹、原盘文件夹已经认成影片，不在里面）。完整的例子：[examples/quark.js](examples/quark.js)、[examples/webdav.js](examples/webdav.js) 与 [examples/smb.js](examples/smb.js) 的 `browse`。
 
 ## 建议
 

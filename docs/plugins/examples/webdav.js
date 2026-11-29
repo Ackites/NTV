@@ -1,10 +1,10 @@
 // ==NTVPlugin==
 // @id          webdav-example
 // @name        WebDAV 示例
-// @version     3
+// @version     4
 // @api         2
 // @provides    source
-// @description 把 WebDAV 目录里的视频当作播放源：按片名匹配子文件夹（剧集，一个文件一集）或视频文件（电影）。AList / OpenList 挂载的夸克、阿里等网盘也是 WebDAV
+// @description 把 WebDAV 目录里的视频当作播放源：文件名、文件夹名都能认（中英混写、几个版本、分集、季文件夹、蓝光原盘），也能加进片库。AList / OpenList 挂载的夸克、阿里等网盘也是 WebDAV
 // @hosts       *
 // @field       url url WebDAV 目录地址（如 https://dav.example.com/dav/影视/）
 // @field       username text 用户名
@@ -19,13 +19,11 @@
 // @ts-check
 /// <reference path="../ntv-plugin.d.ts" />
 
+// - The library (source.browse): one level at a time, classifying that level's videos and handing the other subdirectories to the host to descend into.
 
-const VIDEO = /\.(mp4|mkv|m3u8|mov|m4v|webm|flv|ts|avi|m2ts|mts|iso)$/i;
-const CACHE_MS = 10 * 60 * 1000;
-const EPISODE =
-  /(第\s*[0-9一二三四五六七八九十百]+\s*[集话話]|(?<=^|[\s._\-[\]()（）])(?:[Ss]\d{1,2}[Ee]\d{1,4}|[Ee][Pp]?\d{1,4})(?=[\s._\-[\]()（）]|$))/;
-const SEASON_DIR = /^(?:season|series|s)[\s._-]*0*(\d{1,2})$|^第\s*([0-9一二三四五六七八九十]+)\s*季$/i;
-const BROWSE_TTL = 300;
+/** Listings are cached for a few seconds: matching queries many videos at once and a library scan lists level after level. */
+const LIST_TTL = 300;
+const MAX_EXPAND = 5;
 
 /** The directory URL, guaranteed to end with /. */
 function root() {
@@ -35,6 +33,9 @@ function root() {
 function auth() {
   return { Authorization: "Basic " + util.base64Encode(config.username + ":" + config.password) };
 }
+
+/** The last level of the URL (decoded). */
+const nameOf = (url) => decodeURIComponent(url.replace(/\/$/, "").split("/").pop() ?? "");
 
 async function listDir(url) {
   const r = await http.request({
@@ -54,40 +55,61 @@ async function listDir(url) {
       const dir = !!find(n, "collection");
       const path = decodeURIComponent(href.replace(/\/$/, ""));
       const size = Number(find(n, "getcontentlength")?.text ?? 0) || 0;
-      return { name: path.slice(path.lastIndexOf("/") + 1), href, url: util.resolveUrl(url, href), dir, size };
+      const full = util.resolveUrl(url, href);
+      return { name: path.slice(path.lastIndexOf("/") + 1), href, url: dir ? full.replace(/\/*$/, "/") : full, dir, size };
     })
     .filter((e) => e.url.replace(/\/*$/, "/") !== self);
 }
 
-async function rootEntries() {
-  const key = "root:" + root();
-  const cached = storage.get(key);
-  if (cached) {
-    const { at, entries } = JSON.parse(cached);
-    if (Date.now() - at < CACHE_MS) return entries;
-  }
-  const entries = await listDir(root());
-  storage.set(key, JSON.stringify({ at: Date.now(), entries }));
+async function list(url) {
+  const key = "list " + url;
+  const hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  const entries = await listDir(url);
+  cache.set(key, JSON.stringify(entries), LIST_TTL);
   return entries;
 }
 
-const YEAR = /[(（\[【]((?:19|20)\d{2})[)）\]】]|(?:^|[.\s_])((?:19|20)\d{2})(?=[.\s_]|$)/;
+const normalize = (s) => s.toLowerCase().replace(/[\s·:：,，.!！?？'"“”-]/g, "");
 
-function titleOf(name) {
-  return name
-    .replace(VIDEO, "")
-    .replace(new RegExp(YEAR.source, "g"), " ")
-    .replace(/[._]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+/** A video id: [the directory it is in, its identity within it, the directory name used when classifying]; an empty identity means "the whole directory is one work" (a season folder). */
+const workId = (dir, key, name) => JSON.stringify([dir, key, name]);
+
+function parseWork(id) {
+  try {
+    const [dir, key, name] = JSON.parse(id);
+    return typeof dir === "string" ? { dir, key: String(key ?? ""), name: String(name ?? "") } : null;
+  } catch {
+    return null;
+  }
 }
 
-function yearOf(name) {
-  const m = YEAR.exec(name.replace(VIDEO, ""));
-  return m ? (m[1] ?? m[2]) : null;
+function remarksOf(w) {
+  if (w.disc) return "原盘";
+  if (w.folder !== undefined) return "文件夹";
+  if (w.kind === "tv") return `${w.lines[0]?.files.length ?? 0} 集`;
+  return w.lines.length > 1 ? `${w.lines.length} 个版本` : "视频";
 }
 
-const normalize = (s) => s.toLowerCase().replace(/\s+/g, "");
+function shelve(url, name, entries) {
+  const shelf = media.classify(name, entries);
+  const items = shelf.works.map((w) => ({
+    id: w.folder !== undefined ? workId(entries[w.folder].url, "", w.context ?? w.title) : workId(url, w.key, name),
+    title: w.title,
+    year: w.year,
+    kind: w.kind,
+    aliases: w.aliases,
+    remarks: remarksOf(w),
+  }));
+  return { items, folders: shelf.folders.map((i) => entries[i]) };
+}
+
+function primary(works) {
+  const own = works.filter((w) => w.folder === undefined);
+  const shows = own.filter((w) => w.kind === "tv");
+  shows.sort((a, b) => (b.lines[0]?.files.length ?? 0) - (a.lines[0]?.files.length ?? 0));
+  return shows[0] ?? own[0] ?? null;
+}
 
 async function validate() {
   await listDir(root());
@@ -96,90 +118,57 @@ async function validate() {
 
 async function search(keyword) {
   const kw = normalize(keyword);
-  const items = (await rootEntries())
-    .filter((e) => (e.dir || VIDEO.test(e.name)) && normalize(titleOf(e.name)).includes(kw))
-    .map((e) => ({ id: e.url, title: titleOf(e.name), year: yearOf(e.name), remarks: e.dir ? "文件夹" : "视频" }));
-  return { items, hasMore: false };
+  if (!kw) return { items: [], hasMore: false };
+  /** @param {{ title: string, aliases: string[] }} p */
+  const matches = (p) => [p.title, ...p.aliases].some((t) => normalize(t).includes(kw));
+  const { items, folders } = shelve(root(), "", await list(root()));
+  const found = items.filter(matches);
+  for (const f of folders.filter((e) => matches(media.parseName(e.name))).slice(0, MAX_EXPAND)) {
+    found.push(...shelve(f.url, f.name, await list(f.url)).items);
+  }
+  return { items: found, hasMore: false };
 }
 
 async function detail(id) {
-  const name = decodeURIComponent(id.replace(/\/$/, "").split("/").pop());
-  const isDir = id.endsWith("/");
-  const entries = isDir ? await listDir(id) : [];
-  let files = isDir
-    ? entries.filter((e) => !e.dir && VIDEO.test(e.name)).sort((a, b) => a.name.localeCompare(b.name, "zh"))
-    : [{ name, url: id }];
-  if (isDir && files.length === 0) {
+  const ref = parseWork(id);
+  if (!ref) return null;
+  const entries = await list(ref.dir);
+  const works = media.classify(ref.name, entries).works;
+  const work = ref.key ? works.find((w) => w.key === ref.key) : primary(works);
+  if (!work) return null;
+  const base = { id, title: work.title, year: work.year, kind: work.kind, aliases: work.aliases };
+  const episode = (url, name) => ({ name, url, playable: true, headers: auth(), connections: Number(config.connections) });
+  if (work.disc) {
     const main = await discMain(entries);
-    if (main) files = [{ name: "正片", url: main.url }];
+    return main ? { ...base, lines: [{ name: "原盘", episodes: [episode(main.url, "正片")] }] } : null;
   }
-  if (files.length === 0) return null;
   return {
-    id,
-    title: titleOf(name),
-    year: yearOf(name),
-    lines: [
-      {
-        name: "WebDAV",
-        episodes: files.map((f) => ({
-          name: titleOf(f.name),
-          url: f.url,
-          playable: true,
-          headers: auth(),
-          connections: Number(config.connections),
-        })),
-      },
-    ],
+    ...base,
+    lines: work.lines.map((l) => ({
+      name: work.lines.length === 1 || !l.name ? "WebDAV" : l.name,
+      episodes: l.files.map((f) => episode(entries[f.index].url, f.name)),
+    })),
   };
 }
 
 /** The feature of a Blu-ray folder (from the entries already listed): the largest m2ts in BDMV/STREAM; null when it is not a disc. */
 async function discMain(entries) {
-  const dir = (list, name) => list.find((e) => e.dir && e.name.toUpperCase() === name);
+  const dir = (items, name) => items.find((e) => e.dir && e.name.toUpperCase() === name);
   const bdmv = dir(entries, "BDMV");
-  const stream = bdmv && dir(await listDir(bdmv.url), "STREAM");
+  const stream = bdmv && dir(await list(bdmv.url), "STREAM");
   if (!stream) return null;
-  const clips = (await listDir(stream.url)).filter((e) => !e.dir && /\.(m2ts|mts)$/i.test(e.name));
+  const clips = (await list(stream.url)).filter((e) => !e.dir && /\.(m2ts|mts)$/i.test(e.name));
   return clips.sort((a, b) => b.size - a.size)[0] ?? null;
 }
 
+/**
+ * The library: lists one directory (an empty path is the root, anything else a subdirectory's URL), classifies this level's videos and hands the other subdirectories to the host to descend into.
+ * @param {string} path
+ */
 async function browse(path) {
   const url = path || root();
-  const name = path ? decodeURIComponent(url.replace(/\/$/, "").split("/").pop() ?? "") : "";
-  const key = "browse " + url;
-  const hit = cache.get(key);
-  const entries = hit ? JSON.parse(hit) : await listDir(url);
-  if (!hit) cache.set(key, JSON.stringify(entries), BROWSE_TTL);
-  const dirUrl = url.replace(/\/*$/, "/");
-  if (name && entries.some((e) => e.dir && e.name.toUpperCase() === "BDMV")) {
-    return { items: [{ id: dirUrl, title: titleOf(name), year: yearOf(name), kind: "movie", remarks: "原盘" }] };
-  }
-  const videos = entries.filter((e) => !e.dir && VIDEO.test(e.name));
-  const items = [];
-  const shows = new Set();
-  for (const e of videos) {
-    const mark = EPISODE.exec(e.name.replace(VIDEO, ""));
-    if (mark) {
-      const show = titleOf(e.name.slice(0, mark.index).replace(/[\s._-]+$/, "")) || titleOf(name);
-      if (!show || shows.has(normalize(show))) continue;
-      shows.add(normalize(show));
-      items.push({ id: dirUrl, title: show, year: yearOf(e.name.slice(0, mark.index)) ?? yearOf(name), kind: "tv", remarks: "分集" });
-    } else {
-      const named = name && videos.length === 1 && yearOf(name) ? name : e.name;
-      items.push({ id: e.url, title: titleOf(named), year: yearOf(named), kind: "movie", remarks: "视频" });
-    }
-  }
-  const folders = [];
-  for (const e of entries.filter((d) => d.dir)) {
-    const season = name ? SEASON_DIR.exec(e.name.trim()) : null;
-    if (season) {
-      const title = `${titleOf(name)} ${season[1] ? `第${Number(season[1])}季` : `第${season[2]}季`}`;
-      items.push({ id: e.url.replace(/\/*$/, "/"), title, year: yearOf(name), kind: "tv", remarks: "文件夹" });
-    } else {
-      folders.push({ path: e.url.replace(/\/*$/, "/"), name: e.name });
-    }
-  }
-  return { folders, items };
+  const { items, folders } = shelve(url, path ? nameOf(url) : "", await list(url));
+  return { items, folders: folders.map((e) => ({ path: e.url, name: e.name })) };
 }
 
 function child(node, tag) {

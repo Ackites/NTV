@@ -11,7 +11,12 @@ import type { ActiveInstance } from "../store/instances";
 import { Badge, GUTTER_X, Spinner } from "../ui";
 import { PosterTile } from "./MediaTiles";
 
-const queryOf = (item: SourceItem) => ({ title: item.title, year: item.year ?? null, kind: item.kind === "movie" || item.kind === "tv" ? item.kind : null });
+const queryOf = (item: SourceItem) => ({
+  title: item.title,
+  aliases: item.aliases ?? [],
+  year: item.year ?? null,
+  kind: item.kind === "movie" || item.kind === "tv" ? item.kind : null,
+});
 
 /** The poster: the source's own or, without one, the scraped one (with the Referer of the media library plugin that provided it). */
 function posterOf(item: SourceItem): { poster: string | null; referer: string | null } {

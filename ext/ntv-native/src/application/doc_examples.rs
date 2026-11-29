@@ -219,8 +219,15 @@ fn webdav_播放源() {
     );
     let before = *dav.propfinds.borrow();
     let show = block_on(source::search(&p, services.clone(), "请回答", 1)).unwrap();
-    assert_eq!(*dav.propfinds.borrow(), before, "根目录列表应来自缓存");
-    assert_eq!(show.items[0].remarks.as_deref(), Some("文件夹"));
+    assert_eq!(*dav.propfinds.borrow(), before + 1, "根目录列表应来自缓存");
+    assert_eq!(
+        (
+            show.items[0].title.as_str(),
+            show.items[0].year.as_deref(),
+            show.items[0].remarks.as_deref()
+        ),
+        ("请回答1988", None, Some("2 集"))
+    );
 
     let detail = block_on(source::detail(&p, services.clone(), &show.items[0].id))
         .unwrap()
@@ -230,7 +237,7 @@ fn webdav_播放源() {
         .iter()
         .map(|e| e.name.as_str())
         .collect();
-    assert_eq!(episodes, ["第01集", "第02集"]);
+    assert_eq!(episodes, ["第1集", "第2集"]);
     let first = &detail.lines[0].episodes[0];
     assert!(first.playable);
     assert_eq!(first.headers["Authorization"], "Basic dTpw");
@@ -685,12 +692,13 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
     .unwrap_err();
     assert!(e.to_string().contains("Cookie 已失效"), "{e}");
 
+    // A movie: the title loses the year and quality tags; note files do not count; the id records the directory it is in and its identity within it
     assert_eq!(
         titles("肖申克的救赎"),
         [(
             "肖申克的救赎".to_owned(),
             Some("1994".to_owned()),
-            "f/f1/肖申克的救赎.1994.2160p.REMUX.mkv".to_owned()
+            "w/d1/m:肖申克的救赎:1994/".to_owned()
         )]
     );
     // A series: the folder whose name matches; the 1988 of "请回答1988" is part of the title and the 2015 in brackets is the year; search results come from the cache
@@ -700,18 +708,23 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
         titles("请回答"),
         "同样的关键词第二次应来自缓存"
     );
+    // One full-drive search plus one listing of the matching folder (classifying the shows and season folders inside); the second time everything comes from the cache
     assert_eq!(quark.calls.borrow().len(), before + 2);
     let show = &titles("请回答")[0];
     assert_eq!(
         (show.0.as_str(), show.1.as_deref()),
         ("请回答1988", Some("2015"))
     );
+    // A season folder inside a series folder is a work too
+    assert_eq!(titles("请回答")[1].0, "请回答1988 第2季");
+    // Episodes scattered several levels down: grouped into one show by their folder (their names carry S01, so the title gains the season); "WALL·E 2008" is not taken for an episode
     let doctor = titles("机智的医生生活");
     assert_eq!(doctor.len(), 1);
-    assert_eq!(doctor[0].0, "机智的医生生活");
-    assert!(doctor[0].2.starts_with("d/d4/"), "{doctor:?}");
+    assert_eq!(doctor[0].0, "机智的医生生活 第1季");
+    assert_eq!(doctor[0].2, "w/d4/t:机智的医生生活:1/");
     assert_eq!(titles("WALL")[0].0, "WALL·E");
 
+    // A series detail: one video per episode ordered by number (episode 2 before episode 10) named "第N集"; the episodes are the plugin's own playback URLs, not directly playable, with 4 connections
     let detail = block_on(source::detail(&p, services.clone(), &show.2))
         .unwrap()
         .unwrap();
@@ -723,8 +736,8 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
     assert_eq!(
         episodes,
         [
-            ("第01集", "fid:e1"),
-            ("第02集", "fid:e2"),
+            ("第1集", "fid:e1"),
+            ("第2集", "fid:e2"),
             ("第10集", "fid:e10")
         ]
     );
@@ -752,7 +765,8 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
         .iter()
         .map(|e| e.name.as_str())
         .collect();
-    assert_eq!(names, ["S01E01", "S01E02", "WALL·E"]);
+    // Movies in the same folder do not leak in
+    assert_eq!(names, ["第1集", "第2集"]);
 
     // A Blu-ray folder: one whose name carries a disc mark is a movie; the feature is the largest m2ts in BDMV/STREAM, handed to the player (which recognizes M2TS itself)
     let disc = block_on(source::search(&p, services.clone(), "阿凡达", 1)).unwrap();
@@ -809,7 +823,7 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
             high.resolve,
             high.connections
         ),
-        ("第01集", "play:high:e1", true, 1)
+        ("第1集", "play:high:e1", true, 1)
     );
     // The wanted level exists: use it (drive-pc's web player API); the m3u8 needs the login cookie and its expiry comes from auth_key
     let r = block_on(source::resolve(&p, services.clone(), "play:normal:e1"))
@@ -845,6 +859,7 @@ fn 夸克网盘_剧集文件夹里只有季文件夹时按季展开() {
     let quark = Rc::new(Quark::default());
     let p = plugin(QUARK, &[("COOKIE", "__pus=ok")]);
     let services = Services::with_fetcher(quark.clone());
+    // Searching "好搭档": the alphabetical prefix is dropped; season folders with a year and a note are recognized too; each season is a work, its year taken from the folder
     let found = block_on(source::search(&p, services.clone(), "好搭档", 1)).unwrap();
     let items: Vec<_> = found
         .items
@@ -872,7 +887,9 @@ fn 夸克网盘_剧集文件夹里只有季文件夹时按季展开() {
         .iter()
         .map(|e| e.name.as_str())
         .collect();
-    assert_eq!(names, ["S01E01", "S01E02"]);
+    assert_eq!(names, ["第1集", "第2集"]);
+    // The episodes have English names: the English title becomes an alias (and is searched with when scraping)
+    assert_eq!(season.item.aliases, ["Good Partner"]);
     // Listing this series folder in the library: the two season folders are one season each
     let page = block_on(source::browse(&p, services.clone(), "d/d7/H 好搭档"))
         .unwrap()
@@ -933,7 +950,7 @@ fn 夸克网盘_片库按层列目录_认出电影剧集原盘与季() {
             "肖申克的救赎".to_owned(),
             Some("1994".to_owned()),
             Some(Movie),
-            "f/f1/肖申克的救赎.1994.2160p.REMUX.mkv".to_owned()
+            "w/d1/m:肖申克的救赎:1994/影视".to_owned()
         )]
     );
     assert_eq!(movies.folders.len(), 2);
@@ -948,13 +965,13 @@ fn 夸克网盘_片库按层列目录_认出电影剧集原盘与季() {
                 "请回答1988".to_owned(),
                 Some("2015".to_owned()),
                 Some(Tv),
-                "d/d2/请回答1988 (2015)".to_owned()
+                "w/d2/t:请回答1988:0/请回答1988 (2015)".to_owned()
             ),
             (
                 "请回答1988 第2季".to_owned(),
                 Some("2015".to_owned()),
                 Some(Tv),
-                "d/d6/请回答1988 第2季 (2015)".to_owned()
+                "w/d6//请回答1988 第2季 (2015)".to_owned()
             ),
         ]
     );
@@ -964,24 +981,26 @@ fn 夸克网盘_片库按层列目录_认出电影剧集原盘与季() {
         .unwrap();
     assert_eq!(season.lines[0].episodes.len(), 1);
 
+    // Scattered episodes are grouped into one show by the title before the episode number; "WALL·E 2008" is a movie; "H 好搭档" is descended into
     let mixed = browse("d/d4/韩剧");
     assert_eq!(
         items(&mixed),
         [
             (
-                "机智的医生生活".to_owned(),
-                None,
-                Some(Tv),
-                "d/d4/机智的医生生活".to_owned()
-            ),
-            (
                 "WALL·E".to_owned(),
                 Some("2008".to_owned()),
                 Some(Movie),
-                "f/m1/WALL·E 2008.mkv".to_owned()
+                "w/d4/m:walle:2008/韩剧".to_owned()
+            ),
+            (
+                "机智的医生生活 第1季".to_owned(),
+                None,
+                Some(Tv),
+                "w/d4/t:机智的医生生活:1/韩剧".to_owned()
             ),
         ]
     );
+    assert_eq!(mixed.folders.len(), 1);
 
     // A Blu-ray folder: it is a movie itself and the feature in its detail is the largest m2ts
     let disc = browse("d/d5/阿凡达.2009.UHD.BluRay.2160p");

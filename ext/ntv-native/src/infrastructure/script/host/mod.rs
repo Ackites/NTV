@@ -8,6 +8,7 @@
 //! | `cache` | The plugin's in-memory cache (with a time to live, shared across calls, never on disk) | [`memo`] |
 //! | `console` | Logging (`log` / `info` / `warn` / `error`) into the app log | [`console`] |
 //! | `smb` | `list(url, { username, password }?)` listing a directory in an SMB share | [`smb`] |
+//! | `media` | `parseName(name)` recognizing the title, season and episode and version from a file name; `classify(folder, entries)` grouping one directory level into videos and subdirectories | [`media`] |
 //! | `config` | The config items the user filled in (read-only, only the declared ones, given by type: switches as booleans) | this file |
 //!
 //! Going online only reaches the hosts a plugin declares (redirects in `http` are checked hop by hop and an `smb` host must be declared too); the other capabilities touch neither the network nor the file system.
@@ -17,6 +18,7 @@ mod crypto;
 mod html;
 pub mod http;
 mod http_cache;
+mod media;
 pub mod memo;
 pub mod smb;
 pub mod storage;
@@ -228,6 +230,7 @@ pub(super) fn install<'js>(
     storage::install(ctx)?;
     memo::install(ctx)?;
     smb::install(ctx)?;
+    media::install(ctx)?;
     console::install(ctx)
 }
 

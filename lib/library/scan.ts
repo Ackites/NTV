@@ -31,7 +31,7 @@ export const scanningRoot = (r: LibraryRoot) => scanningRoots().includes(rootKey
 export const scanFailure = (r: LibraryRoot) => failures()[rootKey(r)] ?? null;
 
 /** The query used for scraping: a film's title, year and kind. */
-export const queryOf = (e: Pick<LibraryEntry, "title" | "year" | "kind">) => ({ title: e.title, year: e.year, kind: e.kind });
+export const queryOf = (e: Pick<LibraryEntry, "title" | "aliases" | "year" | "kind">) => ({ title: e.title, aliases: e.aliases, year: e.year, kind: e.kind });
 
 /** Every film in the library without a match picked by hand and not scraped yet is scraped (queued, at most 2 at a time). Changing the home source rescrapes against the new one. */
 export function scrapePending() {

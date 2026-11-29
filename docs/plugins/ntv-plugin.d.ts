@@ -468,6 +468,62 @@ declare namespace NTV {
     size: number;
   }
 
+  /** Title recognition (done by the host with rules shared by the plugins; see media in host-api.md). */
+  interface MediaNames {
+    /** Recognizes one file name or folder name, with `title` an empty string when no title is found. */
+    parseName(name: string): ParsedName;
+    /** Classifies one directory into films and subdirectories to descend into, with `folder` this directory's name (an empty string for the root). */
+    classify(folder: string, entries: ShelfEntry[]): Shelf;
+  }
+
+  interface ParsedName {
+    title: string;
+    /** An alias: the other language of a mixed Chinese and English name, another translation in brackets. */
+    aliases: string[];
+    year: string | null;
+    season: number | null;
+    episode: number | null;
+    /** A part: CD1, Part 2, 上 / 下. */
+    part: number | null;
+    /** The version: "4K 杜比视界", "1080P" or "原盘", and an empty string without a stated quality. */
+    version: string;
+    /** Extras, trailers and samples. */
+    extra: boolean;
+    /** The extension is a video (m2ts and iso included). */
+    video: boolean;
+  }
+
+  /** One entry of a directory: only the name is needed (the size helps recognize samples). */
+  interface ShelfEntry {
+    name: string;
+    dir?: boolean;
+    size?: number;
+  }
+
+  interface Shelf {
+    works: Work[];
+    /** A subdirectory to descend into: its index in entries. */
+    folders: number[];
+  }
+
+  /** One film recognized. */
+  interface Work {
+    /** Its identity inside this directory, written into the film's id and used on a detail to classify the same directory again and find it back. */
+    key: string;
+    kind: "movie" | "tv";
+    /** The title, a series carrying "第N季". */
+    title: string;
+    aliases: string[];
+    year: string | null;
+    season: number | null;
+    /** This one is a subdirectory (a season folder): its index, with `lines` empty, the detail listing that directory and classifying with `context` as the folder name. */
+    folder?: number;
+    context?: string;
+    /** This directory is itself a Blu-ray (it holds BDMV): `lines` is empty and the plugin finds the feature in BDMV/STREAM. */
+    disc?: boolean;
+    lines: { name: string; files: { index: number; name: string }[] }[];
+  }
+
   interface Cache {
     /** The value while valid, `null` when absent or expired. */
     get(key: string): string | null;
@@ -496,6 +552,8 @@ declare const storage: NTV.Storage;
 declare const cache: NTV.Cache;
 /** Lists a directory in an SMB share. */
 declare const smb: NTV.Smb;
+/** Recognizes films from file and folder names. */
+declare const media: NTV.MediaNames;
 declare const console: NTV.Console;
 declare function atob(data: string): string;
 declare function btoa(data: string): string;

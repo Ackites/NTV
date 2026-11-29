@@ -9,6 +9,7 @@ const entry = (instance: string, itemId: string, title: string, more: Partial<Li
   instance,
   itemId,
   title,
+  aliases: [],
   year: null,
   kind: "movie",
   remarks: null,

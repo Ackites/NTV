@@ -63,6 +63,7 @@ export function merged(
       instance: root.instance,
       itemId: item.id,
       title: item.title,
+      aliases: item.aliases ?? [],
       year: item.year ?? null,
       kind: item.kind === "movie" || item.kind === "tv" ? item.kind : null,
       remarks: item.remarks ?? null,

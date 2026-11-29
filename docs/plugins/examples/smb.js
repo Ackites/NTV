@@ -1,10 +1,10 @@
 // ==NTVPlugin==
 // @id          smb-example
 // @name        SMB 共享
-// @version     1
+// @version     2
 // @api         2
 // @provides    source
-// @description 把局域网里的 SMB 共享（Windows 共享文件夹、NAS）当作播放源：按片名匹配子文件夹（剧集，一个文件一集）或视频文件（电影），也能加进片库。支持 SMB 2/3，不支持 SMB1
+// @description 把局域网里的 SMB 共享（Windows 共享文件夹、NAS）当作播放源：文件名、文件夹名都能认（中英混写、几个版本、分集、季文件夹、蓝光原盘），也能加进片库。支持 SMB 2/3，不支持 SMB1
 // @hosts       *
 // @field       url url 共享地址（如 smb://192.168.1.10/影视，可以带子目录）
 // @field       username text? 用户名（访客留空）
@@ -16,14 +16,10 @@
 
 // - A Blu-ray folder (BDMV/STREAM/*.m2ts): the feature is the largest m2ts in STREAM;
 
-const VIDEO = /\.(mp4|mkv|mov|m4v|webm|flv|ts|avi|m2ts|mts|iso)$/i;
 const SUBTITLE = /\.(srt|ass|ssa|vtt)$/i;
 /** Listings are cached for a few seconds: matching queries many videos at once and a library scan lists level after level. */
 const LIST_TTL = 300;
-const EPISODE =
-  /(第\s*[0-9一二三四五六七八九十百]+\s*[集话話]|(?<=^|[\s._\-[\]()（）])(?:[Ss]\d{1,2}[Ee]\d{1,4}|[Ee][Pp]?\d{1,4})(?=[\s._\-[\]()（）]|$))/;
-const SEASON_DIR = /^(?:season|series|s)[\s._-]*0*(\d{1,2})$|^第\s*([0-9一二三四五六七八九十]+)\s*季$/i;
-const YEAR = /[(（\[【]((?:19|20)\d{2})[)）\]】]|(?:^|[.\s_])((?:19|20)\d{2})(?=[.\s_]|$)/;
+const MAX_EXPAND = 5;
 
 /** The share URL, guaranteed to end with /. */
 function root() {
@@ -54,32 +50,45 @@ async function list(url) {
   return entries;
 }
 
-function titleOf(name) {
-  return name
-    .replace(VIDEO, "")
-    .replace(new RegExp(YEAR.source, "g"), " ")
-    .replace(/[._]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+const normalize = (s) => s.toLowerCase().replace(/[\s·:：,，.!！?？'"“”-]/g, "");
+
+/** A video id: [the directory it is in, its identity within it, the directory name used when classifying]; an empty identity means "the whole directory is one work" (a season folder). */
+const workId = (dir, key, name) => JSON.stringify([dir, key, name]);
+
+function parseWork(id) {
+  try {
+    const [dir, key, name] = JSON.parse(id);
+    return typeof dir === "string" ? { dir, key: String(key ?? ""), name: String(name ?? "") } : null;
+  } catch {
+    return null;
+  }
 }
 
-function yearOf(name) {
-  const m = YEAR.exec(name.replace(VIDEO, ""));
-  return m ? (m[1] ?? m[2]) : null;
+function remarksOf(w) {
+  if (w.disc) return "原盘";
+  if (w.folder !== undefined) return "文件夹";
+  if (w.kind === "tv") return `${w.lines[0]?.files.length ?? 0} 集`;
+  return w.lines.length > 1 ? `${w.lines.length} 个版本` : "视频";
 }
 
-const normalize = (s) => s.toLowerCase().replace(/\s+/g, "");
+function shelve(url, name, entries) {
+  const shelf = media.classify(name, entries);
+  const items = shelf.works.map((w) => ({
+    id: w.folder !== undefined ? workId(entries[w.folder].url, "", w.context ?? w.title) : workId(url, w.key, name),
+    title: w.title,
+    year: w.year,
+    kind: w.kind,
+    aliases: w.aliases,
+    remarks: remarksOf(w),
+  }));
+  return { items, folders: shelf.folders.map((i) => entries[i]) };
+}
 
-const episodeMark = (name) => EPISODE.exec(name.replace(VIDEO, ""));
-
-function byEpisode(a, b) {
-  const n = (name) => {
-    const digits = (episodeMark(name)?.[1] ?? name).match(/\d+/g);
-    return digits ? Number(digits[digits.length - 1]) : NaN;
-  };
-  const [x, y] = [n(a.name), n(b.name)];
-  if (!Number.isNaN(x) && !Number.isNaN(y) && x !== y) return x - y;
-  return a.name.localeCompare(b.name, "zh");
+function primary(works) {
+  const own = works.filter((w) => w.folder === undefined);
+  const shows = own.filter((w) => w.kind === "tv");
+  shows.sort((a, b) => (b.lines[0]?.files.length ?? 0) - (a.lines[0]?.files.length ?? 0));
+  return shows[0] ?? own[0] ?? null;
 }
 
 async function validate() {
@@ -90,14 +99,19 @@ async function validate() {
 
 async function search(keyword) {
   const kw = normalize(keyword);
-  const items = (await list(root()))
-    .filter((e) => (e.dir || VIDEO.test(e.name)) && normalize(titleOf(e.name)).includes(kw))
-    .map((e) => ({ id: e.url, title: titleOf(e.name), year: yearOf(e.name), remarks: e.dir ? "文件夹" : "视频" }));
-  return { items, hasMore: false };
+  if (!kw) return { items: [], hasMore: false };
+  /** @param {{ title: string, aliases: string[] }} p */
+  const matches = (p) => [p.title, ...p.aliases].some((t) => normalize(t).includes(kw));
+  const { items, folders } = shelve(root(), "", await list(root()));
+  const found = items.filter(matches);
+  for (const f of folders.filter((e) => matches(media.parseName(e.name))).slice(0, MAX_EXPAND)) {
+    found.push(...shelve(f.url, f.name, await list(f.url)).items);
+  }
+  return { items: found, hasMore: false };
 }
 
 function subtitlesOf(video, entries) {
-  const base = video.name.replace(VIDEO, "");
+  const base = video.name.replace(/\.[^.]+$/, "");
   return entries
     .filter((e) => !e.dir && SUBTITLE.test(e.name) && e.name.startsWith(base))
     .map((e) => {
@@ -107,34 +121,24 @@ function subtitlesOf(video, entries) {
 }
 
 async function detail(id) {
-  const isDir = id.endsWith("/");
-  const name = nameOf(id);
-  const parent = isDir ? id : id.slice(0, id.lastIndexOf("/") + 1);
-  const entries = await list(parent);
-  let files = isDir ? entries.filter((e) => !e.dir && VIDEO.test(e.name)).sort(byEpisode) : entries.filter((e) => e.url === id);
-  if (!isDir && files.length === 0) files = [{ name, url: id, dir: false, size: 0 }];
-  if (isDir && files.length === 0) {
+  const ref = parseWork(id);
+  if (!ref) return null;
+  const entries = await list(ref.dir);
+  const works = media.classify(ref.name, entries).works;
+  const work = ref.key ? works.find((w) => w.key === ref.key) : primary(works);
+  if (!work) return null;
+  const base = { id, title: work.title, year: work.year, kind: work.kind, aliases: work.aliases };
+  const episode = (file, name) => ({ name, url: file.url, playable: true, headers: headers(), subtitles: subtitlesOf(file, entries) });
+  if (work.disc) {
     const main = await discMain(entries);
-    if (main) files = [{ ...main, name: "正片" }];
+    return main ? { ...base, lines: [{ name: "原盘", episodes: [episode(main, "正片")] }] } : null;
   }
-  if (files.length === 0) return null;
   return {
-    id,
-    title: titleOf(name),
-    year: yearOf(name),
-    kind: isDir && files.length > 1 ? "tv" : "movie",
-    lines: [
-      {
-        name: "SMB",
-        episodes: files.map((f) => ({
-          name: isDir ? (episodeMark(f.name)?.[1] ?? titleOf(f.name)) : "正片",
-          url: f.url,
-          playable: true,
-          headers: headers(),
-          subtitles: subtitlesOf(f, entries),
-        })),
-      },
-    ],
+    ...base,
+    lines: work.lines.map((l) => ({
+      name: work.lines.length === 1 || !l.name ? "SMB" : l.name,
+      episodes: l.files.map((f) => episode(entries[f.index], f.name)),
+    })),
   };
 }
 
@@ -148,39 +152,14 @@ async function discMain(entries) {
   return clips.sort((a, b) => b.size - a.size)[0] ?? null;
 }
 
+/**
+ * The library: lists one directory (an empty path is the share URL itself, anything else a subdirectory's URL), classifies this level's videos and hands the other subdirectories to the host to descend into.
+ * @param {string} path
+ */
 async function browse(path) {
   const url = path || root();
-  const name = path ? nameOf(url) : "";
-  const entries = await list(url);
-  if (name && entries.some((e) => e.dir && e.name.toUpperCase() === "BDMV")) {
-    return { items: [{ id: url, title: titleOf(name), year: yearOf(name), kind: "movie", remarks: "原盘" }] };
-  }
-  const videos = entries.filter((e) => !e.dir && VIDEO.test(e.name));
-  const items = [];
-  const shows = new Set();
-  for (const e of videos) {
-    const mark = episodeMark(e.name);
-    if (mark) {
-      const show = titleOf(e.name.slice(0, mark.index).replace(/[\s._-]+$/, "")) || titleOf(name);
-      if (!show || shows.has(normalize(show))) continue;
-      shows.add(normalize(show));
-      items.push({ id: url, title: show, year: yearOf(e.name.slice(0, mark.index)) ?? yearOf(name), kind: "tv", remarks: "分集" });
-    } else {
-      const named = name && videos.length === 1 && yearOf(name) ? name : e.name;
-      items.push({ id: e.url, title: titleOf(named), year: yearOf(named), kind: "movie", remarks: "视频" });
-    }
-  }
-  const folders = [];
-  for (const e of entries.filter((d) => d.dir)) {
-    const season = name ? SEASON_DIR.exec(e.name.trim()) : null;
-    if (season) {
-      const title = `${titleOf(name)} ${season[1] ? `第${Number(season[1])}季` : `第${season[2]}季`}`;
-      items.push({ id: e.url, title, year: yearOf(name), kind: "tv", remarks: "文件夹" });
-    } else {
-      folders.push({ path: e.url, name: e.name });
-    }
-  }
-  return { folders, items };
+  const { items, folders } = shelve(url, path ? nameOf(url) : "", await list(url));
+  return { items, folders: folders.map((e) => ({ path: e.url, name: e.name })) };
 }
 
 /** @type {NTV.Source} */

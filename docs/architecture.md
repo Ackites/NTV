@@ -45,9 +45,9 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 | 层 | 内容 |
 |---|---|
-| `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`subtitle.rs` 外挂字幕（选集与换来的地址带的 `subtitles`：只认 http(s) 与 smb、按扩展名推断格式、去重、最多 20 条）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
+| `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`subtitle.rs` 外挂字幕（选集与换来的地址带的 `subtitles`：只认 http(s) 与 smb、按扩展名推断格式、去重、最多 20 条）；`resolve.rs`；`theme.rs`；`naming/` 片名识别（`parse_name`：文件名、文件夹名 → 片名、别名、年份、季集、分段、版本、是否花絮；`classify`：一层目录 → 影片（几个版本各一条线路、分集、季文件夹、原盘）与要往下走的子目录；`words.rs` 是词表），经宿主全局 `media` 给存储类播放源插件用。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
 | `application/` | `runtime.rs` 插件运行时：读 `PluginRef` 里源码的清单，检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`），以及各用例共用的返回值读取（`decode`、`array`、`page_parts`：形状不对时报“插件返回的数据无效”）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
-| `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`html`、`crypto`、`storage`、`cache`、`console`、`config`、`smb`：列 SMB 目录，经 `Services.shares`，另开线程调 ntv-smb，主机按 `@hosts` 检查） |
+| `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`html`、`crypto`、`storage`、`cache`、`console`、`config`、`smb`：列 SMB 目录，经 `Services.shares`，另开线程调 ntv-smb，主机按 `@hosts` 检查；`media`：认片，转调 `domain/naming`，只做计算） |
 | `infrastructure/worker.rs`、`net.rs`、`host_limit.rs` | 插件线程池：调用在 2～4 个专用线程上并行执行，网络与计时经通道回到引擎线程（`net.rs`：nsh 的 `fetch`、`timer`；`host_limit.rs`：同一站点同时最多 6 个请求，多出的排队，排队的不等了就让给下一个） |
 | `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
 | `library_files.rs` | `LibraryFiles`：片库索引文件的读出与整个写入（`<应用数据目录>/library/index.json`，先写临时文件再改名；没有应用数据目录时只在内存里）。应用数据目录由 TSX 传入（`process.dataDir`）：nsh 的 `data_dir()` 只在引擎进入了反应式运行时时能取，片库在定时器回调里合并写盘时取不到 |
@@ -363,6 +363,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 | 解析插件用 `@match` 声明范围，与 `@hosts` 分开 | “哪些地址交给我”与“我能访问哪里”是两回事；按域名匹配，结果可缓存 |
 | 播放源自己的地址由它自己换（`source.resolve`），网页解析只做跨播放源的网页 | 网盘的签名直链、要登录状态的地址只有那个播放源懂：交给它自己，不出现在用户的设置里、也不会被误停用，地址可以是插件自己定的写法；网页播放页（官方平台、分享页）与播放源无关、解析服务常换，才做成用户选装、排序的独立插件 |
 | 压在视频上的按钮与手势提示不用玻璃（`variant="video"`、`GlassTint`：同样的半透明底与细边，不取背后的画面） | 玻璃取背后的画面时会把视频的 SurfaceView 画进自己的图层，Android 按那个图层的变换重新摆放视频：按钮按下一缩放、拖动时手势提示一出现，整个视频就缩一下。玻璃本来也取不到 SurfaceView 里的视频（只剩半透明底），换掉看不出差别 |
+| 认片（文件名、文件夹名 → 影片）放在宿主（`domain/naming`，插件经 `media.parseName` / `media.classify` 调用），不写在插件里；自己写，不用 hunch（guessit 的 Rust 移植） | 夸克、WebDAV、SMB 三个插件原来各抄一份正则，遇到新写法要改三处，第三方插件还得自己再写。hunch 认英文发布名很好，但试了国内网盘常见的写法：网站广告前缀（“[电影天堂www…]沙丘2”认成“电影天堂”）、字幕组方括号（认成“国漫”）、“请回答1988”（1988 当年份）、中英混写都认错，还是要自己再包一层中文规则；它已进入维护模式。自己写的按“切词 + 词表”，规则与测试都在一处 |
 | SMB 用纯 Rust 的 smb2，不用 smbj、不用 `smb` crate | smbj（Java）依赖的 BouncyCastle 一个 jar 就 10 MB，nsh 打包不裁剪；`smb` crate 依赖的 sspi 锁死了一串预发布版加密库（pkcs1、p256……），与 nsh 自带的 QuickJS 标准库要的正式版冲突，应用链接不起来。smb2 的 NTLM 自己实现、依赖都是正式版，按位置读支持并发、自动重连，每个 ABI 约 1.4 MB |
 | SMB 列目录给插件、读文件在播放器里 | 与 HTTP 的分工一样：插件只找片、给地址与凭据，视频数据不从插件沙箱过；凭据放请求头不进地址，历史与下载记录里没有密码 |
 | 去广告不开放给插件 | 在播放器线程上同步执行，起播延迟敏感 |

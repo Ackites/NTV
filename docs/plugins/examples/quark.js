@@ -1,10 +1,10 @@
 // ==NTVPlugin==
 // @id          quark-example
 // @name        夸克网盘
-// @version     5
+// @version     6
 // @api         2
 // @provides    source
-// @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），也可以切到夸克转码的超清、高清、标清（省流量、老设备也解得了），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
+// @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件名、文件夹名都能认（中英混写、只有年份与画质的文件名、几个版本、季文件夹、蓝光原盘）。原画播放，4 条连接分段并发（夸克按单条连接限速），也可以切到夸克转码的超清、高清、标清（省流量、老设备也解得了），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
 // @hosts       drive.quark.cn drive-pc.quark.cn uop.quark.cn pan.quark.cn
 // @setting     COOKIE secret Cookie
 // @login       qrcode COOKIE
@@ -23,7 +23,12 @@
 // - the login state: the Cookie in @setting, signed in by QR code (@login qrcode COOKIE, login.start / login.poll) or pasted by hand; one account per plugin; when the API reissues
 //   __puus in a response it is updated and stored (a changed Cookie starting over);
 // - API requests retry with a backoff on network errors, 429 and 5xx; a direct link stating an expiry (Expires) has the host renew it beforehand;
+// - recognizing films is left to the host (media.parseName / media.classify, sharing rules with the WebDAV and SMB examples): a mixed Chinese and English name splits into a title and an alias,
+//   a file name yielding no title ("2026.2160p.WEB-DL.mkv") uses the folder's, a film's several versions become one line each (4K HDR, 4K, 1080P),
+//   season folders are seasons and a folder holding BDMV is a Blu-ray; the film id records the directory and its identity there, classified once more to find it back on a detail;
+//   the search results and directory listings go into cache for a few minutes, since tapping play searches every source at once;
 // - a Blu-ray folder (holding BDMV/STREAM/*.m2ts): the feature is the largest m2ts in STREAM and the player turns the M2TS into a standard TS to read it;
+//   an ISO image is a video file on its own (the player reading the UDF filesystem inside);
 // - quality: besides the original picture, lines for 超清, 高清 and 标清 (Quark's cloud transcoding for its web player, /file/v2/play on drive-pc.quark.cn;
 //   the client's /file/v2/play/project now always reports plf_invalid), with the episode URL written play:<quality>:fid and source.resolve swapping it before playback too;
 //   the transcode is HLS (m3u8) needing the login Cookie (412 without) and expiring in 3 hours; the first playback needs Quark to transcode first (21002), taking ten odd seconds;
@@ -58,14 +63,10 @@ const QUALITY_LINES = [
 ];
 /** How many connections to use: 4 measured as the turning point on Quark. */
 const CONNECTIONS = 4;
-const VIDEO = /\.(mp4|mkv|m2ts|ts|mov|m4v|webm|flv|avi|wmv|rmvb|iso)$/i;
 /** How many seconds a directory listing and a search result stay cached. */
 const LIST_TTL = 300;
-const DISC = /blu-?ray|bdmv|bd-?(25|50|66|100)|uhd|原盘/i;
 const PAGE_SIZE = 100;
 const SEARCH_SIZE = 100;
-const EPISODE =
-  /(第\s*[0-9一二三四五六七八九十百]+\s*[集话話]|(?<=^|[\s._\-[\]()（）])(?:[Ss]\d{1,2}[Ee]\d{1,4}|[Ee][Pp]?\d{1,4})(?=[\s._\-[\]()（）]|$))/;
 
 // ---------------------------------------------------------------- The login state and requests
 
@@ -191,46 +192,17 @@ async function searchDrive(keyword) {
 
 /** One file or folder of the API (directory listings and search results being the same shape). */
 function entryOf(f) {
-  const name = clean(unescapeHtml(String(f.file_name ?? "")));
+  const name = unescapeHtml(String(f.file_name ?? "")).trim();
   const dir = f.file === false || f.dir === true;
   return {
     fid: String(f.fid),
     name,
     dir,
-    video: !dir && (f.category === 1 || VIDEO.test(name)),
+    video: !dir && (f.category === 1 || media.parseName(name).video),
     parent: String(f.pdir_fid ?? ""),
     size: Number(f.size ?? 0),
   };
 }
-
-
-const TAGS = /[.\s_-]+(2160p|1080p|720p|4k|uhd|hdr|dv|remux|bluray|blu-ray|web-?dl|webrip|x26[45]|hevc|h\.?26[45])\b.*$/i;
-const YEAR = /[(（\[【]((?:19|20)\d{2})[)）\]】]|(?:^|[.\s_])((?:19|20)\d{2})(?=[.\s_]|$)/;
-
-const INVISIBLE = /[\u200B-\u200F\u2060\uFEFF]/g;
-
-const clean = (name) => name.replace(INVISIBLE, "").trim();
-
-const INDEX_LETTER = /^[A-Za-z]\s+(?=[\u4e00-\u9fff])/;
-
-function titleOf(name) {
-  return clean(name)
-    .replace(INDEX_LETTER, "")
-    .replace(VIDEO, "")
-    .replace(TAGS, "")
-    .replace(new RegExp(YEAR.source, "g"), " ")
-    .replace(/[(（\[【][^)）\]】]*[)）\]】]/g, "")
-    .replace(/[._]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function yearOf(name) {
-  const m = YEAR.exec(name.replace(VIDEO, ""));
-  return m ? (m[1] ?? m[2]) : null;
-}
-
-const normalize = (s) => s.toLowerCase().replace(/[\s·:：,，.!！?？'"“”-]/g, "");
 
 /** Quark escapes & < > and the like inside the file names it returns. */
 function unescapeHtml(s) {
@@ -242,26 +214,63 @@ function unescapeHtml(s) {
     .replace(/&amp;/g, "&");
 }
 
-const itemId = (e) => `${e.dir ? "d" : "f"}/${e.fid}/${e.name}`;
+const normalize = (s) => s.toLowerCase().replace(/[\s·:：,，.!！?？'"“”-]/g, "");
 
-function parseId(id) {
-  const m = /^([df])\/([^/]+)\/(.*)$/s.exec(String(id));
-  return m ? { dir: m[1] === "d", fid: m[2], name: m[3] } : null;
+// ---------------------------------------------------------------- Films
+
+/** How library directory paths are written: d/<folder id>/<name>, the name being the context used when classifying. */
+const folderPath = (fid, name) => `d/${fid}/${name}`;
+
+function parseFolder(path) {
+  const m = /^d\/([^/]+)\/(.*)$/s.exec(String(path));
+  return m ? { fid: m[1], name: m[2] } : null;
 }
 
-const episodeMark = (name) => EPISODE.exec(name.replace(VIDEO, ""));
+/**
+ * A film id: w/<directory id>/<the film's identity in that directory>/<the directory name used when classifying>. A detail lists that directory, classifies it again under the same name and finds the film by its identity;
+ * an empty identity marks a season folder and the like, where the whole directory is one film.
+ */
+const workId = (fid, key, name) => `w/${fid}/${key}/${name}`;
 
-function byEpisode(a, b) {
-  const n = (name) => {
-    const digits = (episodeMark(name)?.[1] ?? name).match(/\d+/g);
-    return digits ? Number(digits[digits.length - 1]) : NaN;
-  };
-  const [x, y] = [n(a.name), n(b.name)];
-  if (!Number.isNaN(x) && !Number.isNaN(y) && x !== y) return x - y;
-  return a.name.localeCompare(b.name);
+function parseWork(id) {
+  const m = /^w\/([^/]+)\/([^/]*)\/(.*)$/s.exec(String(id));
+  return m ? { fid: m[1], key: m[2], name: m[3] } : null;
 }
 
-const episodeName = (name) => episodeMark(name)?.[1] ?? titleOf(name);
+/** The note in a list: a Blu-ray, a season folder, how many episodes, how many versions. */
+function remarksOf(w) {
+  if (w.disc) return "原盘";
+  if (w.folder !== undefined) return "文件夹";
+  if (w.kind === "tv") return `${w.lines[0]?.files.length ?? 0} 集`;
+  return w.lines.length > 1 ? `${w.lines.length} 个版本` : "原画";
+}
+
+/**
+ * Classifying one directory (the host's media.classify, sharing rules with the other storage plugins) → the films recognized and the subdirectories to descend into.
+ * @param {string} fid the directory id
+ * @param {string} name the directory's name (an empty string for the root)
+ * @param {{ fid: string, name: string, dir: boolean, size: number }[]} entries
+ */
+function shelve(fid, name, entries) {
+  const shelf = media.classify(name, entries);
+  const items = shelf.works.map((w) => ({
+    id: w.folder !== undefined ? workId(entries[w.folder].fid, "", w.context ?? w.title) : workId(fid, w.key, name),
+    title: w.title,
+    year: w.year,
+    kind: w.kind,
+    aliases: w.aliases,
+    remarks: remarksOf(w),
+  }));
+  return { items, folders: shelf.folders.map((i) => entries[i]) };
+}
+
+/** When the detail URL states no identity (a season folder): the series with the most episodes, or the first film without a series. */
+function primary(works) {
+  const own = works.filter((w) => w.folder === undefined);
+  const shows = own.filter((w) => w.kind === "tv");
+  shows.sort((a, b) => (b.lines[0]?.files.length ?? 0) - (a.lines[0]?.files.length ?? 0));
+  return shows[0] ?? own[0] ?? null;
+}
 
 /** The episodes: URLs of fid:<file id> (stable) turned into direct links by this plugin's source.resolve before playback, over 4 connections. */
 const episode = (fid, name) => ({ name, url: PLAY + fid, resolve: true, connections: CONNECTIONS });
@@ -276,78 +285,68 @@ async function validate() {
   await call("/file/sort", { query: "&pdir_fid=0&_page=1&_size=1&_fetch_total=1" });
 }
 
+/** How many matching folders a search may list (one request each, cached); the rest are not listed and count as one film. */
+const MAX_EXPAND = 5;
+
+/**
+ * Turns a full-drive search (Quark's own, whatever level the files sit on) into films:
+ * - folders whose names match are listed and classified, everything recognized inside counting (the seasons of a series folder, the versions of a movie folder);
+ * - scattered videos (whose folder did not match) are classified grouped by their folder (the episodes of one folder making one series), taking only the ones whose titles match.
+ */
 async function search(keyword) {
   const kw = normalize(keyword);
   if (!kw) return { items: [], hasMore: false };
   const entries = await searchDrive(keyword.trim());
-  const matches = (title) => normalize(title).includes(kw);
-  const folders = entries.filter((e) => e.dir && matches(titleOf(e.name)));
-  const taken = new Set(folders.map((e) => e.fid));
+  /** @param {{ title: string, aliases: string[] }} p */
+  const matches = (p) => [p.title, ...p.aliases].some((t) => normalize(t).includes(kw));
   /** @type {any[]} */
   const items = [];
-  for (const [i, e] of folders.entries()) {
-    if (DISC.test(e.name)) {
-      items.push({ id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "movie", remarks: "原盘" });
-      continue;
+  const folders = entries.filter((e) => e.dir && matches(media.parseName(e.name)));
+  const taken = new Set(folders.map((e) => e.fid));
+  for (const [i, f] of folders.entries()) {
+    if (i < MAX_EXPAND) {
+      items.push(...shelve(f.fid, f.name, await list(f.fid)).items);
+    } else {
+      const p = media.parseName(f.name);
+      items.push({ id: workId(f.fid, "", f.name), title: p.title, year: p.year, aliases: p.aliases, remarks: "文件夹" });
     }
-    const seasons = i < MAX_EXPAND ? await seasonsOf(e) : [];
-    if (seasons.length > 0) items.push(...seasons);
-    else items.push({ id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "tv", remarks: "文件夹" });
   }
+  /** @type {Map<string, typeof entries>} the containing folder → the scattered videos */
+  const loose = new Map();
   for (const e of entries) {
     if (!e.video || taken.has(e.parent)) continue;
-    const mark = episodeMark(e.name);
-    if (mark) {
-      const show = e.name.slice(0, mark.index);
-      if (!matches(titleOf(show))) continue;
-      taken.add(e.parent);
-      items.push({ id: itemId({ dir: true, fid: e.parent, name: show }), title: titleOf(show), year: yearOf(show), kind: "tv", remarks: "分集" });
-    } else if (matches(titleOf(e.name))) {
-      items.push({ id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "movie", remarks: "原画" });
-    }
+    loose.set(e.parent, [...(loose.get(e.parent) ?? []), e]);
+  }
+  for (const [parent, files] of loose) {
+    items.push(...shelve(parent, "", files).items.filter(matches));
   }
   return { items, hasMore: false };
 }
 
-const MAX_EXPAND = 5;
-
-async function seasonsOf(show) {
-  const children = await list(show.fid);
-  if (children.some((c) => c.video)) return [];
-  return children.filter((c) => c.dir).flatMap((c) => {
-    const label = seasonLabel(c.name);
-    if (!label) return [];
-    const year = yearOf(c.name) ?? yearOf(show.name);
-    const name = `${titleOf(show.name)} ${label}${year ? ` (${year})` : ""}`;
-    return [{ id: itemId({ dir: true, fid: c.fid, name }), title: `${titleOf(show.name)} ${label}`, year, kind: "tv", remarks: label }];
-  });
-}
-
 async function detail(id) {
-  const item = parseId(id);
-  if (!item) return null;
-  const files = item.dir
-    ? (await list(item.fid)).filter((e) => e.video).sort(byEpisode)
-    : [{ fid: item.fid, name: item.name, dir: false, video: true, parent: "", size: 0 }];
-  const disc = item.dir && files.length === 0 ? await discMain(item.fid) : null;
-  if (files.length === 0 && !disc) return null;
-  const base = { id, title: titleOf(item.name), year: yearOf(item.name) };
-  if (disc) return { ...base, kind: "movie", lines: [{ name: "原盘", episodes: [episode(disc.fid, "正片")] }] };
-  const named = files.map((f) => ({ fid: f.fid, name: item.dir ? episodeName(f.name) : "正片", iso: /\.iso$/i.test(f.name) }));
-  const transcodable = named.filter((f) => !f.iso);
-  return {
-    ...base,
-    kind: item.dir ? "tv" : "movie",
-    lines: [
-      { name: "原画", episodes: named.map((f) => episode(f.fid, f.name)) },
-      ...(transcodable.length === 0
-        ? []
-        : QUALITY_LINES.map((q) => ({
-            name: q.name,
-            episodes: transcodable.map((f) => transcodedEpisode(q.resolution, f.fid, f.name)),
-          }))),
-    ],
-  };
+  const ref = parseWork(id);
+  if (!ref) return null;
+  const entries = await list(ref.fid);
+  const works = media.classify(ref.name, entries).works;
+  const work = ref.key ? works.find((w) => w.key === ref.key) : primary(works);
+  if (!work) return null;
+  const base = { id, title: work.title, year: work.year, kind: work.kind, aliases: work.aliases };
+  if (work.disc) {
+    const main = await discMain(ref.fid);
+    return main ? { ...base, lines: [{ name: "原盘", episodes: [episode(main.fid, "正片")] }] } : null;
+  }
+  const lines = work.lines.map((l) => ({
+    name: work.lines.length === 1 || !l.name ? "原画" : l.name,
+    episodes: l.files.map((f) => episode(entries[f.index].fid, f.name)),
+  }));
+  // The transcoded lines follow the first version (Quark transcodes no ISO)
+  const transcodable = (work.lines[0]?.files ?? []).filter((f) => !/\.iso$/i.test(entries[f.index].name));
+  if (transcodable.length > 0) {
+    for (const q of QUALITY_LINES) {
+      lines.push({ name: q.name, episodes: transcodable.map((f) => transcodedEpisode(q.resolution, entries[f.index].fid, f.name)) });
+    }
+  }
+  return { ...base, lines };
 }
 
 /** The feature of a Blu-ray folder: the largest m2ts in BDMV/STREAM, null when it is not a Blu-ray. */
@@ -360,48 +359,16 @@ async function discMain(fid) {
   return clips.sort((a, b) => b.size - a.size)[0] ?? null;
 }
 
-const SEASON_DIR = /^(?:season|series|s)[\s._-]*0*(\d{1,2})(?![\d\p{L}])|^第\s*([0-9一二三四五六七八九十]+)\s*季/iu;
-
-function seasonLabel(name) {
-  const m = SEASON_DIR.exec(clean(name));
-  if (!m) return null;
-  return m[1] ? `第${Number(m[1])}季` : `第${/^\d+$/.test(m[2]) ? Number(m[2]) : m[2]}季`;
-}
-
+/**
+ * The library: lists one directory (an empty path for the root and d/fid/name otherwise) and classifies its films (media.classify),
+ * leaving the other subdirectories for the host to descend into.
+ * @param {string} path
+ */
 async function browse(path) {
-  const here = path ? parseId(path) : { dir: true, fid: "0", name: "" };
-  if (!here || !here.dir) return null;
-  const entries = await list(here.fid);
-  const self = (kind, remarks) => ({ id: itemId({ dir: true, fid: here.fid, name: here.name }), title: titleOf(here.name), year: yearOf(here.name), kind, remarks });
-  if (here.name && entries.some((e) => e.dir && e.name.toUpperCase() === "BDMV")) return { items: [self("movie", "原盘")] };
-  const videos = entries.filter((e) => e.video);
-  const items = [];
-  const shows = new Set();
-  for (const e of videos) {
-    const mark = episodeMark(e.name);
-    if (mark) {
-      const show = titleOf(e.name.slice(0, mark.index)) || titleOf(here.name);
-      if (!show || shows.has(normalize(show))) continue;
-      shows.add(normalize(show));
-      const name = e.name.slice(0, mark.index).replace(/[\s._-]+$/, "") || here.name;
-      items.push({ id: itemId({ dir: true, fid: here.fid, name }), title: show, year: yearOf(name), kind: "tv", remarks: "分集" });
-    } else {
-      const named = here.name && videos.length === 1 && yearOf(here.name) ? here.name : e.name;
-      items.push({ id: itemId(e), title: titleOf(named), year: yearOf(named), kind: "movie", remarks: "原画" });
-    }
-  }
-  const folders = [];
-  for (const e of entries.filter((d) => d.dir)) {
-    const label = here.name ? seasonLabel(e.name) : null;
-    if (label) {
-      const title = `${titleOf(here.name)} ${label}`;
-      const year = yearOf(e.name) ?? yearOf(here.name);
-      items.push({ id: itemId({ dir: true, fid: e.fid, name: `${title}${year ? ` (${year})` : ""}` }), title, year, kind: "tv", remarks: "文件夹" });
-    } else {
-      folders.push({ path: itemId(e), name: e.name });
-    }
-  }
-  return { folders, items };
+  const here = path ? parseFolder(path) : { fid: "0", name: "" };
+  if (!here) return null;
+  const { items, folders } = shelve(here.fid, here.name, await list(here.fid));
+  return { items, folders: folders.map((e) => ({ path: folderPath(e.fid, e.name), name: e.name })) };
 }
 
 async function resolve(url) {

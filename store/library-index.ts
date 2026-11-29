@@ -47,6 +47,8 @@ export interface LibraryEntry {
   instance: string;
   itemId: string;
   title: string;
+  /** The alternative titles (the English name the plugin recognized, the folder name and so on), searched when the title finds nothing good. */
+  aliases: string[];
   year: string | null;
   kind: "movie" | "tv" | null;
   remarks: string | null;
@@ -142,6 +144,7 @@ function parseIndex(raw: unknown): LibraryIndex | null {
       instance: e.instance as string,
       itemId: e.itemId as string,
       title: e.title as string,
+      aliases: Array.isArray(e.aliases) ? e.aliases.filter((a): a is string => typeof a === "string") : [],
       year: str(e.year),
       kind: e.kind === "movie" || e.kind === "tv" ? e.kind : null,
       remarks: str(e.remarks),

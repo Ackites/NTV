@@ -17,11 +17,15 @@ import { normalizeName, parseTitle } from "../match/title";
 /** One film to scrape. */
 export interface ScrapeQuery {
   title: string;
+  /** The alternative titles (the English title, the folder name), searched when the title finds nothing good and counted in the comparison. */
+  aliases: readonly string[];
   year: string | null;
   kind: MediaKind | null;
 }
 
 const CONCURRENCY = 2;
+/** How many alternative titles are searched at most after the title's keywords. */
+const ALIAS_SEARCHES = 2;
 
 /** The key of a scrape result: media library plugin + normalized title + year + kind. */
 export const scrapeKey = (catalog: string, q: ScrapeQuery) =>
@@ -70,13 +74,26 @@ function queued<T>(task: () => Promise<T>): Promise<T> {
   });
 }
 
+/**
+ * Which keywords to search: first the title's several forms (lib/match/keywords) and then the alternative titles (the English name recognized on a cloud drive and the folder name,
+ * since a Chinese title scribbled on a folder finds nothing where the English release name often does).
+ */
+function lookupKeywords(q: ScrapeQuery, season: number | null): string[] {
+  const keywords = searchKeywords({ ...titleTarget(q.title), season: season && season > 0 ? season : null });
+  const extra = q.aliases
+    .map((a) => a.trim())
+    .filter((a) => a && !keywords.some((k) => k.toLowerCase() === a.toLowerCase()))
+    .slice(0, ALIAS_SEARCHES);
+  return [...keywords, ...extra];
+}
+
 async function lookup(q: ScrapeQuery): Promise<{ media: ScrapedMedia; season: number | null } | null> {
   const plugin = primaryCatalog();
   const season = parseTitle(q.title).season;
   // This film counts as the "playback source film" and the candidate as the "target" for scoring
-  const item: SourceItem = { id: "", title: q.title, year: q.year, kind: q.kind ?? undefined, aliases: [], ids: {}, people: [] };
+  const item: SourceItem = { id: "", title: q.title, year: q.year, kind: q.kind ?? undefined, aliases: [...q.aliases], ids: {}, people: [] };
   let best: { media: Media; match: Match } | null = null;
-  for (const keyword of searchKeywords({ ...titleTarget(q.title), season: season && season > 0 ? season : null })) {
+  for (const keyword of lookupKeywords(q, season)) {
     const page = await fetchSearch(plugin, keyword, 1);
     for (const media of page.items) {
       const match = createMatcher({
