@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          quark-example
 // @name        夸克网盘
-// @version     1
+// @version     2
 // @api         2
 // @provides    source
 // @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
@@ -23,6 +23,7 @@
 // - the login state: the Cookie in @setting, signed in by QR code (@login qrcode COOKIE, login.start / login.poll) or pasted by hand; one account per plugin; when the API reissues
 //   __puus in a response it is updated and stored (a changed Cookie starting over);
 // - API requests retry with a backoff on network errors, 429 and 5xx; a direct link stating an expiry (Expires) has the host renew it beforehand;
+// - a Blu-ray folder (holding BDMV/STREAM/*.m2ts): the feature is the largest m2ts in STREAM and the player turns the M2TS into a standard TS to read it;
 
 const API = "https://drive.quark.cn/1/clouddrive";
 /** The Quark PC client's UA, which alone the direct links accept (the same as OpenList and quarkdrive-webdav). */
@@ -44,6 +45,7 @@ const CONNECTIONS = 4;
 const VIDEO = /\.(mp4|mkv|m2ts|ts|mov|m4v|webm|flv|avi|wmv|rmvb|iso)$/i;
 /** How many seconds a directory listing and a search result stay cached. */
 const LIST_TTL = 300;
+const DISC = /blu-?ray|bdmv|bd-?(25|50|66|100)|uhd|原盘/i;
 const PAGE_SIZE = 100;
 const SEARCH_SIZE = 100;
 const EPISODE =
@@ -130,7 +132,7 @@ async function requestWithRetry(options) {
 
 /**
  * Lists every entry of directory `fid` (turning all the pages): [{ fid, name, dir, video, parent }], cached for a few minutes.
- * @returns {Promise<{ fid: string, name: string, dir: boolean, video: boolean, parent: string }[]>}
+ * @returns {Promise<{ fid: string, name: string, dir: boolean, video: boolean, parent: string, size: number }[]>}
  */
 async function list(fid) {
   const key = `list ${fid}`;
@@ -151,7 +153,7 @@ async function list(fid) {
 
 /**
  * Searches the whole drive for files and folders whose names contain `keyword` (Quark's own search), cached for a few minutes.
- * @returns {Promise<{ fid: string, name: string, dir: boolean, video: boolean, parent: string }[]>}
+ * @returns {Promise<{ fid: string, name: string, dir: boolean, video: boolean, parent: string, size: number }[]>}
  */
 async function searchDrive(keyword) {
   const key = `search ${keyword}`;
@@ -169,7 +171,14 @@ async function searchDrive(keyword) {
 function entryOf(f) {
   const name = unescapeHtml(String(f.file_name ?? ""));
   const dir = f.file === false || f.dir === true;
-  return { fid: String(f.fid), name, dir, video: !dir && (f.category === 1 || VIDEO.test(name)), parent: String(f.pdir_fid ?? "") };
+  return {
+    fid: String(f.fid),
+    name,
+    dir,
+    video: !dir && (f.category === 1 || VIDEO.test(name)),
+    parent: String(f.pdir_fid ?? ""),
+    size: Number(f.size ?? 0),
+  };
 }
 
 
@@ -242,7 +251,11 @@ async function search(keyword) {
   const matches = (title) => normalize(title).includes(kw);
   const folders = entries.filter((e) => e.dir && matches(titleOf(e.name)));
   const taken = new Set(folders.map((e) => e.fid));
-  const items = folders.map((e) => ({ id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "tv", remarks: "文件夹" }));
+  const items = folders.map((e) =>
+    DISC.test(e.name)
+      ? { id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "movie", remarks: "原盘" }
+      : { id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "tv", remarks: "文件夹" },
+  );
   for (const e of entries) {
     if (!e.video || taken.has(e.parent)) continue;
     const mark = episodeMark(e.name);
@@ -263,15 +276,26 @@ async function detail(id) {
   if (!item) return null;
   const files = item.dir
     ? (await list(item.fid)).filter((e) => e.video).sort(byEpisode)
-    : [{ fid: item.fid, name: item.name, dir: false, video: true, parent: "" }];
-  if (files.length === 0) return null;
+    : [{ fid: item.fid, name: item.name, dir: false, video: true, parent: "", size: 0 }];
+  const disc = item.dir && files.length === 0 ? await discMain(item.fid) : null;
+  if (files.length === 0 && !disc) return null;
+  const base = { id, title: titleOf(item.name), year: yearOf(item.name) };
+  if (disc) return { ...base, kind: "movie", lines: [{ name: "原盘", episodes: [episode(disc.fid, "正片")] }] };
   return {
-    id,
-    title: titleOf(item.name),
-    year: yearOf(item.name),
+    ...base,
     kind: item.dir ? "tv" : "movie",
     lines: [{ name: "原画", episodes: files.map((f) => episode(f.fid, item.dir ? episodeName(f.name) : "正片")) }],
   };
+}
+
+/** The feature of a Blu-ray folder: the largest m2ts in BDMV/STREAM, null when it is not a Blu-ray. */
+async function discMain(fid) {
+  const dir = (entries, name) => entries.find((e) => e.dir && e.name.toUpperCase() === name);
+  const bdmv = dir(await list(fid), "BDMV");
+  const stream = bdmv && dir(await list(bdmv.fid), "STREAM");
+  if (!stream) return null;
+  const clips = (await list(stream.fid)).filter((e) => !e.dir && /\.(m2ts|mts)$/i.test(e.name));
+  return clips.sort((a, b) => b.size - a.size)[0] ?? null;
 }
 
 async function resolve(url) {

@@ -107,11 +107,16 @@ fn href(path: &str) -> String {
 }
 
 fn multistatus(entries: &[(String, bool)]) -> String {
+    let sized: Vec<_> = entries.iter().map(|(h, d)| (h.clone(), *d, 0)).collect();
+    multistatus_sized(&sized)
+}
+
+fn multistatus_sized(entries: &[(String, bool, u64)]) -> String {
     let responses: String = entries
         .iter()
-        .map(|(href, dir)| {
+        .map(|(href, dir, size)| {
             let kind = if *dir { "<d:collection/>" } else { "" };
-            format!("<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype>{kind}</d:resourcetype></d:prop></d:propstat></d:response>")
+            format!("<d:response><d:href>{href}</d:href><d:propstat><d:prop><d:resourcetype>{kind}</d:resourcetype><d:getcontentlength>{size}</d:getcontentlength></d:prop></d:propstat></d:response>")
         })
         .collect();
     format!(r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">{responses}</d:multistatus>"#)
@@ -132,6 +137,32 @@ impl Fetcher for Dav {
                 (href(""), true),
                 (href("肖申克的救赎 (1994).mkv"), false),
                 (href("请回答1988/"), true),
+                (href("阿凡达 BluRay/"), true),
+            ])
+        } else if path == href("阿凡达 BluRay/") {
+            multistatus(&[
+                (href("阿凡达 BluRay/"), true),
+                (href("阿凡达 BluRay/BDMV/"), true),
+                (href("阿凡达 BluRay/CERTIFICATE/"), true),
+            ])
+        } else if path == href("阿凡达 BluRay/BDMV/") {
+            multistatus(&[
+                (href("阿凡达 BluRay/BDMV/"), true),
+                (href("阿凡达 BluRay/BDMV/STREAM/"), true),
+            ])
+        } else if path == href("阿凡达 BluRay/BDMV/STREAM/") {
+            multistatus_sized(&[
+                (href("阿凡达 BluRay/BDMV/STREAM/"), true, 0),
+                (
+                    href("阿凡达 BluRay/BDMV/STREAM/00001.m2ts"),
+                    false,
+                    2_000_000,
+                ),
+                (
+                    href("阿凡达 BluRay/BDMV/STREAM/00800.m2ts"),
+                    false,
+                    30_000_000_000,
+                ),
             ])
         } else if path == href("请回答1988/") {
             multistatus(&[
@@ -229,6 +260,19 @@ fn webdav_播放源() {
     ))
     .unwrap_err();
     assert!(e.to_string().contains("用户名或密码不对"), "{e}");
+
+    let disc = block_on(source::search(&p, services.clone(), "阿凡达", 1)).unwrap();
+    let disc = block_on(source::detail(&p, services.clone(), &disc.items[0].id))
+        .unwrap()
+        .unwrap();
+    let main = &disc.lines[0].episodes;
+    assert_eq!(main.len(), 1);
+    assert_eq!(main[0].name, "正片");
+    assert!(
+        main[0].url.ends_with("/STREAM/00800.m2ts"),
+        "{}",
+        main[0].url
+    );
 }
 
 struct Page;
@@ -335,7 +379,23 @@ const QUARK_FILES: &[(&str, &str, bool, u8, &str)] = &[
     ("k2", "机智的医生生活.S01E02.1080p.mkv", false, 1, "d4"),
     ("k1", "机智的医生生活.S01E01.1080p.mkv", false, 1, "d4"),
     ("m1", "WALL·E 2008.mkv", false, 1, "d4"),
+    // A Blu-ray folder: the name carries UHD / BluRay marks; the feature is the largest m2ts in STREAM (x2)
+    ("d5", "阿凡达.2009.UHD.BluRay.2160p", true, 0, "d1"),
+    ("b1", "BDMV", true, 0, "d5"),
+    ("c1", "CERTIFICATE", true, 0, "d5"),
+    ("s1", "STREAM", true, 0, "b1"),
+    ("x1", "00001.m2ts", false, 1, "s1"),
+    ("x2", "00800.m2ts", false, 1, "s1"),
 ];
+
+/// The sizes of the fake Quark files: the disc's feature is the largest.
+fn quark_size(fid: &str) -> u64 {
+    match fid {
+        "x2" => 30_000_000_000,
+        "x1" => 2_000_000_000,
+        _ => 1000,
+    }
+}
 
 /// The fake Quark API: directory listings, full-drive search (by keyword in the name) and direct links (rotating __puus). A 401 without the login cookie.
 #[derive(Default)]
@@ -354,7 +414,7 @@ impl Quark {
             .iter()
             .filter(|f| filter(f))
             .map(|(fid, name, dir, category, parent)| {
-                serde_json::json!({ "fid": fid, "file_name": name, "dir": dir, "file": !dir, "category": category, "pdir_fid": parent })
+                serde_json::json!({ "fid": fid, "file_name": name, "dir": dir, "file": !dir, "category": category, "pdir_fid": parent, "size": quark_size(fid) })
             })
             .collect();
         let total = list.len();
@@ -590,6 +650,23 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
         .map(|e| e.name.as_str())
         .collect();
     assert_eq!(names, ["S01E01", "S01E02", "WALL·E"]);
+
+    // A Blu-ray folder: one whose name carries a disc mark is a movie; the feature is the largest m2ts in BDMV/STREAM, handed to the player (which recognizes M2TS itself)
+    let disc = block_on(source::search(&p, services.clone(), "阿凡达", 1)).unwrap();
+    assert_eq!(disc.items.len(), 1);
+    assert_eq!(
+        (disc.items[0].kind, disc.items[0].remarks.as_deref()),
+        (Some(crate::domain::SourceKind::Movie), Some("原盘"))
+    );
+    let disc = block_on(source::detail(&p, services.clone(), &disc.items[0].id))
+        .unwrap()
+        .unwrap();
+    let main: Vec<_> = disc.lines[0]
+        .episodes
+        .iter()
+        .map(|e| (e.name.as_str(), e.url.as_str()))
+        .collect();
+    assert_eq!(main, [("正片", "fid:x2")]);
 
     // The playback source resolving its own URL: a signed direct link carrying the rotated cookie, the PC client UA and the Referer, with 4 connections
     let r = block_on(source::resolve(&p, services.clone(), &first.url))

@@ -1,0 +1,364 @@
+package com.ntv.player.disc;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * A read-only UDF file system (ECMA-167 / OSTA UDF) just enough to find a file inside a Blu-ray ISO and compute its byte extents in the image:
+ * Blu-ray uses UDF 2.50 (file and directory descriptions live in a "metadata partition", itself a file in the physical partition) while DVDs and other discs mostly use 1.02 to 2.01.
+ *
+ * <p>Only what playback needs: the anchor (sector 256, or the last sector when that is wrong) → the partition and logical volume in the volume descriptor sequence (logical block size, partition map,
+ * the file set descriptor's position) → the root directory → lookup by name level by layer. File entries support the plain (tag 261) and extended (tag 266) forms
+ * and allocation descriptors support the short, long and extended forms, embedded data and the continuation allocation descriptor (tag 258, at most 32 levels).
+ * Unsupported ones (several physical partitions, virtual partitions, sparse partitions) report "unsupported". Every integer is little-endian.
+ */
+public final class Udf {
+    private static final int SECTOR = 2048;
+    private static final int TAG_AVDP = 2;
+    private static final int TAG_PD = 5;
+    private static final int TAG_LVD = 6;
+    private static final int TAG_TD = 8;
+    private static final int TAG_FSD = 256;
+    private static final int TAG_FID = 257;
+    private static final int TAG_AED = 258;
+    private static final int TAG_FE = 261;
+    private static final int TAG_EFE = 266;
+    /** At most this much directory data is read (a Blu-ray directory is only a few KB). */
+    private static final int MAX_DIRECTORY = 1 << 20;
+    private static final int MAX_AED_DEPTH = 32;
+
+    /** A file or directory: the name, the size and the data's extents in the image (byte offset, length). */
+    public static final class Entry {
+        public final String name;
+        public final boolean directory;
+        public final long size;
+        /** The data's extents in the image as {offset, length} items in file order; empty for a small file embedded in its file entry ({@link #embedded}). */
+        public final List<long[]> extents;
+        final byte[] embedded;
+
+        Entry(String name, boolean directory, long size, List<long[]> extents, byte[] embedded) {
+            this.name = name;
+            this.directory = directory;
+            this.size = size;
+            this.extents = extents;
+            this.embedded = embedded;
+        }
+    }
+
+    private final Bytes bytes;
+    private int blockSize = SECTOR;
+    /** The physical partitions' first sectors (partition number → first logical sector). */
+    private int physicalPartition = -1;
+    private long physicalStart;
+    /** The partition map: the index is the partition reference number (the partitionReference of an lb_addr). */
+    private final List<int[]> maps = new ArrayList<>();
+    /** The metadata partition (UDF 2.50): the extents of the metadata file in the physical partition, where block numbers become byte offsets in that file and then image offsets through the extents. */
+    private List<long[]> metadataExtents;
+    private Entry root;
+
+    private static final int MAP_PHYSICAL = 1;
+    private static final int MAP_METADATA = 2;
+
+    private Udf(Bytes bytes) {
+        this.bytes = bytes;
+    }
+
+    /** Reads the image's UDF file system; a non-UDF one (a disc with only ISO 9660, say) is an error. */
+    public static Udf open(Bytes bytes) throws IOException {
+        Udf udf = new Udf(bytes);
+        udf.mount();
+        return udf;
+    }
+
+    /** Whether the image has UDF's volume recognition sequence (from sector 16: BEA01 ... NSR02 / NSR03 ... TEA01). Only the first few sectors are looked at, without reading the anchor. */
+    public static boolean recognizes(byte[] head, int length) {
+        for (int sector = 16; sector < 32 && (sector + 1) * SECTOR <= length; sector++) {
+            String id = new String(head, sector * SECTOR + 1, 5, StandardCharsets.US_ASCII);
+            if (id.equals("NSR02") || id.equals("NSR03")) return true;
+            if (id.equals("TEA01")) return false;
+        }
+        return false;
+    }
+
+    public Entry root() {
+        return root;
+    }
+
+    /** Whether file and directory descriptions live in the metadata partition (as on a UDF 2.50 Blu-ray); for tests. */
+    boolean usesMetadataPartition() {
+        return metadataExtents != null;
+    }
+
+    /** Looks up a path (case insensitively), such as `find("BDMV", "STREAM")`; null without one. */
+    public Entry find(String... path) throws IOException {
+        Entry current = root;
+        for (String name : path) {
+            if (current == null || !current.directory) return null;
+            Entry next = null;
+            for (Entry e : list(current)) {
+                if (e.name.equalsIgnoreCase(name)) {
+                    next = e;
+                    break;
+                }
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    /** The files and subdirectories of a directory (without the parent entry). */
+    public List<Entry> list(Entry directory) throws IOException {
+        List<Entry> result = new ArrayList<>();
+        byte[] data = content(directory, MAX_DIRECTORY);
+        int pos = 0;
+        while (pos + 38 <= data.length) {
+            int tag = u16(data, pos);
+            if (tag != TAG_FID) break;
+            int characteristics = data[pos + 18] & 0xFF;
+            int nameLength = data[pos + 19] & 0xFF;
+            long icbLength = u32(data, pos + 20) & 0x3FFFFFFFL;
+            int icbBlock = (int) u32(data, pos + 24);
+            int icbPartition = u16(data, pos + 28);
+            int implUseLength = u16(data, pos + 36);
+            int nameStart = pos + 38 + implUseLength;
+            boolean parent = (characteristics & 0x08) != 0;
+            boolean deleted = (characteristics & 0x04) != 0;
+            if (!parent && !deleted && icbLength > 0 && nameStart + nameLength <= data.length) {
+                String name = dString(data, nameStart, nameLength);
+                result.add(entry(name, icbBlock, icbPartition));
+            }
+            pos += (38 + implUseLength + nameLength + 3) & ~3;
+        }
+        return result;
+    }
+
+    // ---------------------------------------------------------------- Mounting
+
+    private void mount() throws IOException {
+        byte[] avdp = anchor();
+        long vdsLength = u32(avdp, 16);
+        long vdsSector = u32(avdp, 20);
+        byte[] lvd = null;
+        long fsdBlock = -1;
+        int fsdPartition = 0;
+        for (long s = vdsSector; s < vdsSector + Math.max(1, vdsLength / SECTOR) && s < vdsSector + 64; s++) {
+            byte[] d = bytes.readFully(s * SECTOR, SECTOR);
+            int tag = u16(d, 0);
+            if (tag == TAG_PD && physicalPartition < 0) {
+                physicalPartition = u16(d, 22);
+                physicalStart = u32(d, 188);
+            } else if (tag == TAG_LVD && lvd == null) {
+                lvd = d;
+            } else if (tag == TAG_TD) {
+                break;
+            }
+        }
+        if (lvd == null || physicalPartition < 0) throw new DiscException("不是有效的 UDF 光盘镜像（没有分区或逻辑卷）");
+        blockSize = (int) u32(lvd, 212);
+        if (blockSize != SECTOR) throw new DiscException("不支持的 UDF 块大小：" + blockSize);
+        fsdBlock = u32(lvd, 248 + 4);
+        fsdPartition = u16(lvd, 248 + 8);
+        readMaps(lvd);
+        byte[] fsd = read(lb(fsdBlock, fsdPartition), SECTOR);
+        if (u16(fsd, 0) != TAG_FSD) throw new DiscException("不是有效的 UDF 光盘镜像（找不到文件集描述符）");
+        root = entry("", (int) u32(fsd, 400 + 4), u16(fsd, 400 + 8));
+        if (!root.directory) throw new DiscException("不是有效的 UDF 光盘镜像（根目录不是目录）");
+    }
+
+    /** The anchor volume descriptor pointer: sector 256, or the last sector when that is wrong (some burning tools only write it at the end). */
+    private byte[] anchor() throws IOException {
+        byte[] d = bytes.readFully(256L * SECTOR, SECTOR);
+        if (u16(d, 0) == TAG_AVDP) return d;
+        long length = bytes.length();
+        if (length > 0) {
+            d = bytes.readFully((length / SECTOR - 1) * SECTOR, SECTOR);
+            if (u16(d, 0) == TAG_AVDP) return d;
+        }
+        throw new DiscException("不是 UDF 光盘镜像（找不到锚点）");
+    }
+
+    /** The partition map: type 1 is a physical partition while type 2 accepts only a UDF metadata partition, whose metadata file's extents are read. */
+    private void readMaps(byte[] lvd) throws IOException {
+        int count = (int) u32(lvd, 268);
+        int pos = 440;
+        for (int i = 0; i < count && pos + 2 <= lvd.length; i++) {
+            int type = lvd[pos] & 0xFF;
+            int length = lvd[pos + 1] & 0xFF;
+            if (length < 6) break;
+            if (type == 1) {
+                maps.add(new int[] {MAP_PHYSICAL, u16(lvd, pos + 4)});
+            } else if (type == 2 && length >= 64) {
+                String id = new String(lvd, pos + 5, 23, StandardCharsets.US_ASCII);
+                if (!id.startsWith("*UDF Metadata Partition")) {
+                    throw new DiscException("不支持的 UDF 分区类型：" + id.trim());
+                }
+                maps.add(new int[] {MAP_METADATA, u16(lvd, pos + 38)});
+                long metadataFile = u32(lvd, pos + 40);
+                metadataExtents = fileEntryExtents(physical(metadataFile), MAP_PHYSICAL_REF);
+            } else {
+                throw new DiscException("不支持的 UDF 分区映射类型：" + type);
+            }
+            pos += length;
+        }
+        if (maps.isEmpty()) maps.add(new int[] {MAP_PHYSICAL, physicalPartition});
+    }
+
+    /** When reading the metadata file's own file entry the short allocation descriptors are relative to the physical partition (marked by a reference number absent from the map). */
+    private static final int MAP_PHYSICAL_REF = -1;
+
+    // ---------------------------------------------------------------- File entries
+
+    private Entry entry(String name, int block, int partition) throws IOException {
+        long address = lb(block, partition);
+        byte[] fe = read(address, SECTOR);
+        int tag = u16(fe, 0);
+        if (tag != TAG_FE && tag != TAG_EFE) throw new DiscException("UDF 文件条目损坏：" + name);
+        int fileType = fe[16 + 11] & 0xFF;
+        boolean directory = fileType == 4;
+        long size = u64(fe, 56);
+        int adType = u16(fe, 16 + 18) & 0x07;
+        int eaLength = (int) u32(fe, tag == TAG_FE ? 168 : 208);
+        int adLength = (int) u32(fe, tag == TAG_FE ? 172 : 212);
+        int adStart = (tag == TAG_FE ? 176 : 216) + eaLength;
+        if (adStart + adLength > fe.length) throw new DiscException("UDF 文件条目损坏：" + name);
+        if (adType == 3) {
+            byte[] data = new byte[(int) Math.min(size, adLength)];
+            System.arraycopy(fe, adStart, data, 0, data.length);
+            return new Entry(name, directory, size, new ArrayList<>(), data);
+        }
+        List<long[]> extents = new ArrayList<>();
+        descriptors(fe, adStart, adLength, adType, partition, extents, 0);
+        return new Entry(name, directory, size, trim(extents, size), null);
+    }
+
+    private List<long[]> fileEntryExtents(long address, int partition) throws IOException {
+        byte[] fe = read(address, SECTOR);
+        int tag = u16(fe, 0);
+        if (tag != TAG_FE && tag != TAG_EFE) throw new DiscException("UDF 元数据分区损坏");
+        int adType = u16(fe, 16 + 18) & 0x07;
+        int eaLength = (int) u32(fe, tag == TAG_FE ? 168 : 208);
+        int adLength = (int) u32(fe, tag == TAG_FE ? 172 : 212);
+        int adStart = (tag == TAG_FE ? 176 : 216) + eaLength;
+        List<long[]> extents = new ArrayList<>();
+        descriptors(fe, adStart, adLength, adType, partition, extents, 0);
+        return trim(extents, u64(fe, 56));
+    }
+
+    /** Reads a run of allocation descriptors, adding the extents holding data (image offset, length) to `out` and continuing into the next block on a continuation descriptor. */
+    private void descriptors(byte[] data, int start, int length, int adType, int partition, List<long[]> out, int depth)
+            throws IOException {
+        int size = adType == 0 ? 8 : adType == 1 ? 16 : 20;
+        if (adType > 2) throw new DiscException("UDF 分配描述符类型不对：" + adType);
+        for (int pos = start; pos + size <= start + length; pos += size) {
+            long raw = u32(data, pos);
+            long extentLength = raw & 0x3FFFFFFFL;
+            int extentType = (int) (raw >>> 30);
+            if (extentLength == 0) break;
+            long block;
+            int ref;
+            if (adType == 0) {
+                block = u32(data, pos + 4);
+                ref = partition;
+            } else if (adType == 1) {
+                block = u32(data, pos + 4);
+                ref = u16(data, pos + 8);
+            } else {
+                // An extended descriptor: the extent length, the recorded length, the information length and then the lb_addr
+                block = u32(data, pos + 12);
+                ref = u16(data, pos + 16);
+            }
+            if (extentType == 3) {
+                if (depth >= MAX_AED_DEPTH) throw new DiscException("UDF 分配描述符续接太深");
+                byte[] aed = read(lb(block, ref), (int) Math.min(extentLength, SECTOR));
+                if (u16(aed, 0) != TAG_AED) throw new DiscException("UDF 分配扩展描述符损坏");
+                int next = (int) u32(aed, 20);
+                descriptors(aed, 24, Math.min(next, aed.length - 24), adType, partition, out, depth + 1);
+                return;
+            }
+            // 0: allocated and recorded; 1 and 2: unrecorded data (reads as 0), which a playable file does not have, so treating it as 0 only affects this extent
+            out.add(new long[] {lb(block, ref), extentLength, extentType});
+        }
+    }
+
+    /** Extents are cut down to the file length (the last one is usually padded to a whole block) and extents without recorded data lose their flag. */
+    private static List<long[]> trim(List<long[]> extents, long size) {
+        List<long[]> result = new ArrayList<>();
+        long left = size;
+        for (long[] e : extents) {
+            if (left <= 0) break;
+            long n = Math.min(left, e[1]);
+            result.add(new long[] {e[0], n});
+            left -= n;
+        }
+        return result;
+    }
+
+    /** Reads a file's data (for directories); larger than `limit` is an error. */
+    private byte[] content(Entry entry, int limit) throws IOException {
+        if (entry.embedded != null) return entry.embedded;
+        if (entry.size > limit) throw new DiscException("UDF 目录太大：" + entry.name);
+        byte[] data = new byte[(int) entry.size];
+        int pos = 0;
+        for (long[] e : entry.extents) {
+            int n = (int) Math.min(e[1], data.length - pos);
+            if (bytes.read(e[0], data, pos, n) < n) throw new DiscException("文件不完整：读不到目录 " + entry.name);
+            pos += n;
+        }
+        return data;
+    }
+
+    // ---------------------------------------------------------------- Addresses
+
+    /** A logical block address (block number, partition reference number) → the byte offset in the image. */
+    private long lb(long block, int partitionRef) throws DiscException {
+        if (partitionRef == MAP_PHYSICAL_REF) return physical(block);
+        if (partitionRef < 0 || partitionRef >= maps.size()) throw new DiscException("UDF 分区引用不对：" + partitionRef);
+        int[] map = maps.get(partitionRef);
+        if (map[0] == MAP_PHYSICAL) return physical(block);
+        long offset = block * blockSize;
+        for (long[] e : metadataExtents) {
+            if (offset < e[1]) return e[0] + offset;
+            offset -= e[1];
+        }
+        throw new DiscException("UDF 元数据分区越界：块 " + block);
+    }
+
+    private long physical(long block) {
+        return (physicalStart + block) * blockSize;
+    }
+
+    private byte[] read(long position, int length) throws IOException {
+        return bytes.readFully(position, length);
+    }
+
+    // ---------------------------------------------------------------- Little-endian integers and strings
+
+    static int u16(byte[] b, int pos) {
+        return (b[pos] & 0xFF) | (b[pos + 1] & 0xFF) << 8;
+    }
+
+    static long u32(byte[] b, int pos) {
+        return (b[pos] & 0xFFL) | (b[pos + 1] & 0xFFL) << 8 | (b[pos + 2] & 0xFFL) << 16 | (b[pos + 3] & 0xFFL) << 24;
+    }
+
+    static long u64(byte[] b, int pos) {
+        return u32(b, pos) | u32(b, pos + 4) << 32;
+    }
+
+    /** OSTA compressed Unicode: the first byte is 8 (one byte per character) or 16 (UTF-16 big-endian). */
+    static String dString(byte[] b, int pos, int length) {
+        if (length <= 1) return "";
+        int compression = b[pos] & 0xFF;
+        if (compression == 16) return new String(b, pos + 1, (length - 1) & ~1, StandardCharsets.UTF_16BE);
+        return new String(b, pos + 1, length - 1, StandardCharsets.ISO_8859_1);
+    }
+
+    /** A file name's extension (lowercase, without the dot). */
+    public static String extension(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+}

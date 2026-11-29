@@ -1,0 +1,167 @@
+package com.ntv.player.disc;
+
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * The disc format tests (the M2TS conversion, the UDF and the format detection), run on a desktop JVM against the samples in tests/fixtures/disc (without JUnit, every method whose name starts with test being run in turn).
+ * The samples: main.m2ts (ffmpeg -mpegts_m2ts_mode 1); bd.iso (UDF 2.50 burnt by Windows IMAPI2 with a metadata partition: in BDMV/STREAM
+ * 00000.m2ts is small and 00001.m2ts is identical to main.m2ts); dvd.iso (VIDEO_TS only). Run: pwsh ext/ntv-player/android/test-disc.ps1
+ */
+public final class DiscTest {
+    private static Path fixtures;
+
+    public static void main(String[] args) throws Exception {
+        fixtures = Paths.get(args.length > 0 ? args[0] : "ext/ntv-player/tests/fixtures/disc");
+        int failed = 0;
+        List<Method> tests = new ArrayList<>();
+        for (Method m : DiscTest.class.getDeclaredMethods()) if (m.getName().startsWith("test")) tests.add(m);
+        tests.sort((a, b) -> a.getName().compareTo(b.getName()));
+        for (Method m : tests) {
+            try {
+                m.invoke(new DiscTest());
+                System.out.printf("ok    %s%n", m.getName());
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                failed++;
+                System.out.printf("FAIL  %s%n", m.getName());
+                e.getCause().printStackTrace(System.out);
+            }
+        }
+        System.out.printf("%d 个测试，%d 个失败%n", tests.size(), failed);
+        System.exit(failed == 0 ? 0 : 1);
+    }
+
+    // ---------------------------------------------------------------- Utilities
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static byte[] fixture(String name) throws IOException {
+        return Files.readAllBytes(fixtures.resolve(name));
+    }
+
+    /** A file in memory (whose bytes can be changed to imitate damage or encryption). */
+    private static Bytes memory(byte[] data) {
+        return new Bytes() {
+            @Override
+            public int read(long position, byte[] buffer, int offset, int length) {
+                if (position >= data.length) return 0;
+                int n = (int) Math.min(length, data.length - position);
+                System.arraycopy(data, (int) position, buffer, offset, n);
+                return n;
+            }
+
+            @Override
+            public long length() {
+                return data.length;
+            }
+        };
+    }
+
+    private static DiscLayout probe(byte[] data) throws IOException {
+        int n = Math.min(DiscLayout.PROBE_BYTES, data.length);
+        return DiscLayout.probe(memory(data), Arrays.copyOf(data, n), n);
+    }
+
+    /** Reads the whole logical stream through the layout (in M2TS bytes). */
+    private static byte[] logical(DiscLayout layout, byte[] file) {
+        byte[] out = new byte[(int) layout.length];
+        long pos = 0;
+        while (pos < out.length) {
+            long[] at = layout.locate(pos);
+            int n = (int) Math.min(at[1], out.length - pos);
+            System.arraycopy(file, (int) at[0], out, (int) pos, n);
+            pos += n;
+        }
+        return out;
+    }
+
+    // ---------------------------------------------------------------- M2TS
+
+    public void testM2ts认得出源包且位置换算正确() throws Exception {
+        byte[] m2ts = fixture("main.m2ts");
+        check(M2ts.looksLike(m2ts, m2ts.length), "认不出 M2TS");
+        // Ordinary TS (with the sync byte at the start of every 188 bytes) does not count
+        byte[] ts = new byte[188 * 8];
+        for (int i = 0; i < 8; i++) ts[i * 188] = 0x47;
+        check(!M2ts.looksLike(ts, ts.length), "把普通 TS 当成了 M2TS");
+        check(M2ts.sourceOffset(0) == 4, "第 0 字节");
+        check(M2ts.sourceOffset(187) == 191, "第一个包的最后一个字节");
+        check(M2ts.sourceOffset(188) == 196, "第二个包的第一个字节");
+        check(M2ts.tsLength(192 * 3 + 100) == 188 * 3, "不完整的最后一个源包要丢掉");
+        // After the conversion every TS packet starts with the sync byte
+        for (int p = 0; p < m2ts.length / 192; p++) check(m2ts[(int) M2ts.sourceOffset(p * 188L)] == 0x47, "第 " + p + " 个包");
+    }
+
+    public void test探测_M2TS与普通文件() throws Exception {
+        DiscLayout m2ts = probe(fixture("main.m2ts"));
+        check(m2ts.kind == DiscLayout.Kind.M2TS, "M2TS：" + m2ts.kind);
+        check(m2ts.tsLength() == M2ts.tsLength(fixture("main.m2ts").length), "TS 长度");
+        byte[] other = new byte[64 * 1024];
+        for (int i = 0; i < other.length; i++) other[i] = (byte) (i * 31);
+        check(probe(other).isPlain(), "随便的数据当成了光盘格式");
+        check(probe(new byte[10]).isPlain(), "很短的文件");
+    }
+
+    // ---------------------------------------------------------------- UDF and ISO
+
+    public void testUdf_找得到蓝光的目录与文件_区段读出来与原文件一致() throws Exception {
+        byte[] iso = fixture("bd.iso");
+        check(Udf.recognizes(iso, DiscLayout.PROBE_BYTES), "认不出 UDF");
+        Udf udf = Udf.open(memory(iso));
+        check(udf.usesMetadataPartition(), "样本应是带元数据分区的 UDF 2.50");
+        Udf.Entry stream = udf.find("bdmv", "Stream");
+        check(stream != null && stream.directory, "找不到 BDMV/STREAM（不分大小写）");
+        List<String> names = new ArrayList<>();
+        for (Udf.Entry e : udf.list(stream)) names.add(e.name + ":" + e.size);
+        check(names.contains("00000.m2ts:12288") && names.contains("00001.m2ts:24576"), "文件列表：" + names);
+        check(udf.find("BDMV", "PLAYLIST", "00000.mpls") != null, "找不到播放列表文件");
+        check(udf.find("BDMV", "没有") == null, "不存在的文件应为 null");
+    }
+
+    public void testISO_正片是最大的M2TS_逻辑流与原文件逐字节相同() throws Exception {
+        byte[] iso = fixture("bd.iso");
+        DiscLayout layout = probe(iso);
+        check(layout.kind == DiscLayout.Kind.ISO, "ISO：" + layout.kind);
+        check("00001.m2ts".equals(layout.clip), "正片：" + layout.clip);
+        check(Arrays.equals(logical(layout, iso), fixture("main.m2ts")), "逻辑流与原文件不同");
+        check(layout.locate(layout.length) == null, "越过结尾应为 null");
+    }
+
+    public void testISO_DVD与加密的原盘报不支持() throws Exception {
+        try {
+            probe(fixture("dvd.iso"));
+            throw new AssertionError("DVD 应报错");
+        } catch (DiscException e) {
+            check(e.getMessage().contains("DVD"), e.getMessage());
+        }
+        // The sync byte of the feature's first source packet is changed: taken for an encrypted one
+        byte[] iso = fixture("bd.iso").clone();
+        DiscLayout layout = probe(iso);
+        long first = layout.locate(0)[0];
+        iso[(int) first + M2ts.HEADER] = 0x12;
+        try {
+            probe(iso);
+            throw new AssertionError("加密的原盘应报错");
+        } catch (DiscException e) {
+            check(e.getMessage().contains("AACS"), e.getMessage());
+        }
+    }
+
+    public void testISO_镜像不完整时报错而不是崩溃() throws Exception {
+        byte[] iso = Arrays.copyOf(fixture("bd.iso"), 300 * 2048);
+        try {
+            probe(iso);
+            throw new AssertionError("不完整的镜像应报错");
+        } catch (DiscException e) {
+            check(!e.getMessage().isEmpty(), "没有原因");
+        }
+    }
+}

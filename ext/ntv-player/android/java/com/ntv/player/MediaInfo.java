@@ -31,11 +31,10 @@ final class MediaInfo implements AnalyticsListener {
         this.changed = changed;
     }
 
+    /** An episode changed: the formats and the dropped frames are cleared and the new formats awaited. The decoder names stay: a decoder is reused for the same format and does not report again (it is cleared on release). */
     void reset() {
         video = null;
         audio = null;
-        videoDecoder = null;
-        audioDecoder = null;
         droppedFrames = 0;
         changed.run();
     }
@@ -49,6 +48,22 @@ final class MediaInfo implements AnalyticsListener {
     @Override
     public void onAudioInputFormatChanged(EventTime eventTime, Format format, DecoderReuseEvaluation evaluation) {
         audio = format;
+        changed.run();
+    }
+
+    /**
+     * A decoder was released (a track or codec change): its name is cleared and reported again once a new decoder is built. One that bypasses the decoder (PCM straight to the sound card)
+     * stays empty and the "audio decoder" line is not shown. It is not cleared on a format change: decoders such as FFmpeg report "built" before "format changed".
+     */
+    @Override
+    public void onVideoDecoderReleased(EventTime eventTime, String decoderName) {
+        if (decoderName.equals(videoDecoder)) videoDecoder = null;
+        changed.run();
+    }
+
+    @Override
+    public void onAudioDecoderReleased(EventTime eventTime, String decoderName) {
+        if (decoderName.equals(audioDecoder)) audioDecoder = null;
         changed.run();
     }
 

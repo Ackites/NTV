@@ -15,7 +15,10 @@ import androidx.media3.exoplayer.source.MergingMediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.Extractor;
+import androidx.media3.extractor.ExtractorsFactory;
 import androidx.media3.extractor.text.SubtitleExtractor;
+import com.ntv.player.disc.BluRayExtractors;
+import com.ntv.player.disc.DiscDataSource;
 import java.util.ArrayList;
 import java.util.List;
 import io.github.peerless2012.ass.media.AssHandler;
@@ -59,7 +62,7 @@ final class MediaSources {
         else item.setCustomCacheKey(media.key);
         // The download cache is checked first (a downloaded episode is read locally) and only otherwise does it go online
         CacheDataSource.Factory source = Http.cachedReadOnly(context, media);
-        MediaSource.Factory factory = hls ? hls(source) : progressive(source);
+        MediaSource.Factory factory = hls ? hls(source) : progressive(source, media);
         MediaSource main = factory.createMediaSource(item.build());
         if (media.subtitles.isEmpty()) return main;
         List<MediaSource> all = new ArrayList<>();
@@ -107,8 +110,14 @@ final class MediaSources {
                 .setExtractorFactory(new DefaultHlsExtractorFactory(/* payloadReaderFactoryFlags= */ 0, /* exposeCea608WhenMissingDeclarations= */ false));
     }
 
-    private MediaSource.Factory progressive(CacheDataSource.Factory source) {
-        return new DefaultMediaSourceFactory(source, AssPlayerKt.withAssMkvSupport(new DefaultExtractorsFactory(), assParsers, ass))
-                .setSubtitleParserFactory(assParsers);
+    /**
+     * Single files and DASH: the default extractors, with MKV swapped for the one handing ASS tracks to libass. Blu-ray M2TS and ISO are turned into standard TS at the data source layer
+     * ({@link DiscDataSource}, which reads ordinary files as they are) and the extractor follows into the TS parsing that knows the Blu-ray stream types ({@link BluRayExtractors}).
+     */
+    private MediaSource.Factory progressive(CacheDataSource.Factory source, Media media) {
+        DiscDataSource.Factory disc = new DiscDataSource.Factory(source, media.url, media.key);
+        ExtractorsFactory extractors = new BluRayExtractors(
+                AssPlayerKt.withAssMkvSupport(new DefaultExtractorsFactory(), assParsers, ass), disc.probe(), assParsers);
+        return new DefaultMediaSourceFactory(disc, extractors).setSubtitleParserFactory(assParsers);
     }
 }

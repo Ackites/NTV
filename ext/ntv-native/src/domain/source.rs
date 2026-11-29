@@ -23,8 +23,11 @@ const MAX_PEOPLE: usize = 40;
 /// At most this many connections at once for one file (a plugin asking for more gets this): measured on Quark, 4 is where it turns, 8 gets throttled instead; the rest is headroom for other cloud drives.
 pub const MAX_CONNECTIONS: u32 = 8;
 
+/// The extensions of media URLs the player can take directly: HLS and DASH playlists, single-file containers Media3 can parse (TS and AVI included),
+/// and Blu-ray M2TS and ISO which the player reads as TS itself (ntv-player's disc).
 const MEDIA_EXTENSIONS: &[&str] = &[
-    ".m3u8", ".mpd", ".mp4", ".flv", ".mkv", ".webm", ".mov", ".m4v", ".ts", ".avi",
+    ".m3u8", ".mpd", ".mp4", ".flv", ".mkv", ".webm", ".mov", ".m4v", ".ts", ".avi", ".m2ts",
+    ".mts", ".iso",
 ];
 
 /// The kind of a playback source video. The plugin's spelling is case insensitive and may carry spaces; absent or unrecognized counts as uncertain.
@@ -288,6 +291,8 @@ mod tests {
             "https://a.com/v/manifest.mpd",
             "https://a.com/1.ts",
             "https://a.com/1.AVI?x=1",
+            "https://a.com/BDMV/STREAM/00001.m2ts",
+            "https://a.com/片.iso",
         ] {
             assert!(is_media_url(url), "{url}");
         }

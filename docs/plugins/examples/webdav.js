@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          webdav-example
 // @name        WebDAV 示例
-// @version     1
+// @version     2
 // @api         2
 // @provides    source
 // @description 把 WebDAV 目录里的视频当作播放源：按片名匹配子文件夹（剧集，一个文件一集）或视频文件（电影）。AList / OpenList 挂载的夸克、阿里等网盘也是 WebDAV
@@ -20,7 +20,7 @@
 /// <reference path="../ntv-plugin.d.ts" />
 
 
-const VIDEO = /\.(mp4|mkv|m3u8|mov|m4v|webm|flv|ts)$/i;
+const VIDEO = /\.(mp4|mkv|m3u8|mov|m4v|webm|flv|ts|avi|m2ts|mts|iso)$/i;
 const CACHE_MS = 10 * 60 * 1000;
 
 /** The directory URL, guaranteed to end with /. */
@@ -37,7 +37,7 @@ async function listDir(url) {
     method: "PROPFIND",
     url,
     headers: { ...auth(), Depth: "1", "Content-Type": "application/xml" },
-    body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+    body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/></d:prop></d:propfind>',
   });
   if (r.status === 401) throw new Error("用户名或密码不对");
   if (r.status !== 207) throw new Error(`WebDAV 返回 HTTP ${r.status}`);
@@ -49,7 +49,8 @@ async function listDir(url) {
       const href = child(n, "href").text;
       const dir = !!find(n, "collection");
       const path = decodeURIComponent(href.replace(/\/$/, ""));
-      return { name: path.slice(path.lastIndexOf("/") + 1), href, url: util.resolveUrl(url, href), dir };
+      const size = Number(find(n, "getcontentlength")?.text ?? 0) || 0;
+      return { name: path.slice(path.lastIndexOf("/") + 1), href, url: util.resolveUrl(url, href), dir, size };
     })
     .filter((e) => e.url.replace(/\/*$/, "/") !== self);
 }
@@ -93,9 +94,14 @@ async function search(keyword) {
 async function detail(id) {
   const name = decodeURIComponent(id.replace(/\/$/, "").split("/").pop());
   const isDir = id.endsWith("/");
-  const files = isDir
-    ? (await listDir(id)).filter((e) => !e.dir && VIDEO.test(e.name)).sort((a, b) => a.name.localeCompare(b.name, "zh"))
+  const entries = isDir ? await listDir(id) : [];
+  let files = isDir
+    ? entries.filter((e) => !e.dir && VIDEO.test(e.name)).sort((a, b) => a.name.localeCompare(b.name, "zh"))
     : [{ name, url: id }];
+  if (isDir && files.length === 0) {
+    const main = await discMain(entries);
+    if (main) files = [{ name: "正片", url: main.url }];
+  }
   if (files.length === 0) return null;
   return {
     id,
@@ -114,6 +120,16 @@ async function detail(id) {
       },
     ],
   };
+}
+
+/** The feature of a Blu-ray folder (from the entries already listed): the largest m2ts in BDMV/STREAM; null when it is not a disc. */
+async function discMain(entries) {
+  const dir = (list, name) => list.find((e) => e.dir && e.name.toUpperCase() === name);
+  const bdmv = dir(entries, "BDMV");
+  const stream = bdmv && dir(await listDir(bdmv.url), "STREAM");
+  if (!stream) return null;
+  const clips = (await listDir(stream.url)).filter((e) => !e.dir && /\.(m2ts|mts)$/i.test(e.name));
+  return clips.sort((a, b) => b.size - a.size)[0] ?? null;
 }
 
 function child(node, tag) {

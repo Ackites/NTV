@@ -225,11 +225,23 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 音频解码：系统解码器优先，系统解不了的交给 FFmpeg 扩展（`android/ffmpeg`，`EXTENSION_RENDERER_MODE_ON`：`FfmpegAudioRenderer` 排在 `MediaCodecAudioRenderer` 之后，由 `DefaultRenderersFactory` 按类名反射加载）。扩展编进了 AC-3、E-AC-3（含全景声的床层）、DTS（含 DTS-HD 的核心层）、TrueHD / MLP、ALAC，以及兜底的 FLAC、MP3、AAC、PCM；手机普遍没有前几种的系统解码器，原盘 / Remux 的音轨以前只有画面没有声音（不支持的音轨不列在音轨里）。视频只用系统解码器（硬解覆盖 H.264 / HEVC / VP9 / AV1，手机软解 4K 不现实），没有编 Media3 的实验性 FFmpeg 视频渲染器。音轨名后面带编码与声道（`TrackMenu`：“英语 · TrueHD 7.1”），原盘常有同一语言的几条音轨。
 
-Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`Subtitles`（字幕层与字幕样式）、`Quality`（清晰度：各档高度与偏好）、`Delays`（字幕与音频延迟）、`MediaInfo`（视频信息）、`Codecs`（编码、声道、动态范围的写法，音轨名与视频信息共用）、`MediaSources`（给一集建媒体源：数据源、HLS 去广告、ASS 交给 libass、合并外挂字幕）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换，音轨名带编码与声道）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
+Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`Subtitles`（字幕层与字幕样式）、`Quality`（清晰度：各档高度与偏好）、`Delays`（字幕与音频延迟）、`MediaInfo`（视频信息）、`Codecs`（编码、声道、动态范围的写法，音轨名与视频信息共用）、`disc/`（蓝光 M2TS 与 ISO，见下）、`MediaSources`（给一集建媒体源：数据源、HLS 去广告、ASS 交给 libass、合并外挂字幕）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换，音轨名带编码与声道）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
 
 HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代理共用一个客户端和连接池）：重定向跳到别的源（协议、主机或端口与最初的地址不同）时，网络拦截器去掉 `Authorization`、`Cookie`、`Proxy-Authorization`，网盘的凭据不会随重定向带到 CDN 或别的站；同源的照常带，http 与 https 之间的重定向照常跟随。不用 Media3 自带的 `DefaultHttpDataSource`：它每一跳都原样带上全部请求头，又没有按跳改请求头的地方。没给 User-Agent 时用系统的（`http.agent`，与原来的 HttpURLConnection 一样）；TLS 先用现代套件，握不上时退到兼容套件（老资源站）。
 
 **分段并发传输**（[transfer.md](transfer.md)，`com.ntv.player.transfer`）：网盘按单条连接限速，单个文件要多条连接（`connections > 1`）或能续期时，`Http.network` 把网络这一层换成 `TransferDataSource` → `TransferHub`：文件切成 2 MiB 的块，几条连接（只用 HTTP/1.1）同时拉相邻区间、按顺序交出，慢启动、跳转后让出连接、读者走开后暂留 10 秒、断线续传、限流时少用一条连接，内存按设备内存定预算（32～128 MiB，堆外）；同一个文件的播放、下载与投屏中转共用拉回的块。不支持分段的站退回普通读取。直链过期时停下等续期（最多 30 秒）。不依赖 Android，桌面 JVM 上有测试（`android/test-transfer.ps1`）。
+
+### 蓝光（`android/java/com/ntv/player/disc/`）
+
+蓝光原盘有三种样子：散放的 `.m2ts`、BDMV 文件夹（正片是 `BDMV/STREAM` 里的 m2ts）、ISO 镜像。都在播放器的数据源与解析器这一层处理，对插件、缓存、下载、续期透明：
+
+- **M2TS**（`M2ts`）：每个 192 字节的源包是 4 字节的到达时间戳加一个 188 字节的 TS 包，Media3 的 TS 解析器只认 188 字节。`DiscDataSource` 包在一集的数据源（先查下载缓存、分段传输）外面，按包号换算位置、跳过源包头，对播放器呈现成标准 TS；里面的数据源看到的始终是原始文件的区间。
+- **ISO**（`Udf`、`DiscLayout`）：自己写的只读 UDF（ECMA-167 / OSTA UDF，含蓝光 2.50 的元数据分区、普通与扩展文件条目、短 / 长 / 扩展分配描述符、内嵌数据、续接描述符），按区间读几十 KB 找到 `BDMV/STREAM`，正片取最大的 m2ts，把它在镜像里的区段拼成一条逻辑流再按 M2TS 读。无缝分支的原盘（一部片按 .mpls 播放列表拼很多段）只播最大的一段；DVD 的 ISO 与加密（AACS，解密前源包里的 TS 不以同步字节开头）报不支持。没有用 oxideav-bluray 这类现成库：它们按本地路径读、还很早期，这里要按 HTTP 区间远程读。
+- **认格式**：地址或文件标识的扩展名是常见的普通格式（mp4、mkv、ts、m3u8……）时不探测；是 m2ts / mts / iso 或认不出（网盘的 `fid:`）时，第一次打开读开头 40 KB 判断（同一集的数据源共用结果，`DiscDataSource.Probe`）。
+- **流类型**（`BdPayloadReaders`，`BluRayExtractors` 在探测出是光盘时换上带它的 TS 解析）：蓝光用 HDMV 的编号，Media3 认得的不全，有的还认错。0x84 E-AC-3、0x85 / 0x86 DTS-HD（0x86 在普通 TS 里是 SCTE-35）、0xA1 / 0xA2 次要音轨映射到 Media3 现有的解析器，打开 HDMV DTS（0x82）；0x80 LPCM（`BdLpcmReader`：大端转小端，去掉奇数声道的填充声道，5.1 / 7.1 重排成 Android 的顺序，7.0 补静音的低音声道按 7.1 出，与 FFmpeg 的 pcm-bluray 一致）；0x83 TrueHD（`BdTrueHdReader`：同一路里夹着 AC-3 兼容帧，跳过；按主同步取采样率与声道，见到主同步之前的单元丢掉，16 个单元一个样本，交给 FFmpeg 扩展解）；0x90 PGS（`BdPgsReader`：一个 PES 一个分段，攒到 END 成一个显示集交给 Media3 的 PGS 解析器）；0x91 IG 菜单、0x92 文本字幕不要。VC-1 视频 Media3 不认。蓝光 TS 里没有语言，音轨叫“音轨 1”等（语言在 .clpi / .mpls 里，没读）。
+- BDMV 文件夹由插件处理（示例的夸克、WebDAV：文件夹里没有视频但有 `BDMV/STREAM` 时取最大的 m2ts）。投屏：ISO 报不能投屏（电视不认），看不出扩展名的网盘地址投过去电视会播不了；m2ts 交给电视自己认。
+
+测试：`test-disc.ps1`（桌面 JVM，样本在 `tests/fixtures/disc`：ffmpeg 的 m2ts、Windows IMAPI2 刻的 UDF 2.50 ISO）；流类型与数据源在真机上测（testing.md「蓝光」）。
 
 ### Android 库清单（`ext/ntv-player/android/AndroidManifest.xml`）
 

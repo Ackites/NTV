@@ -94,7 +94,7 @@ async function validate() {
 | `name` | 集名，如“第01集”“HD”；空的补成“第N集” |
 | `url` | 播放地址：媒体地址，或要经[网页解析](resolver.md)的网页播放页等 |
 | `resolve` | 写 `true` 时，播放前交给本插件的 `source.resolve(url)` 换地址（见下文“自己换播放地址”）；这时 `url` 是插件自己定的写法（如 `fid:123`），不按地址判断能不能播 |
-| `playable` | 能不能直接交给播放器。**不写时按地址判断**：http(s) 且路径以 `.m3u8`、`.mpd`（DASH）、`.mp4`、`.flv`、`.mkv`、`.webm`、`.mov`、`.m4v`、`.ts`、`.avi` 结尾。地址没有扩展名但确实是视频（网盘直链常这样）时写 `true` |
+| `playable` | 能不能直接交给播放器。**不写时按地址判断**：http(s) 且路径以 `.m3u8`、`.mpd`（DASH）、`.mp4`、`.flv`、`.mkv`、`.webm`、`.mov`、`.m4v`、`.ts`、`.avi`、`.m2ts` / `.mts`（蓝光）、`.iso`（蓝光原盘镜像）结尾。地址没有扩展名但确实是视频（网盘直链常这样）时写 `true` |
 | `headers` | 播放时带的请求头（`Referer`、`User-Agent`、`Authorization`、`Cookie`），作用于播放列表与全部分片。名称含空白或冒号、值含换行的会被丢掉。重定向跳到别的站（协议、主机或端口不同）时不再带 `Authorization`、`Cookie`、`Proxy-Authorization` |
 | `connections` | 同时用几条连接分段拉取（1～8，不写为 1）。只对单个文件（mp4、mkv 等）有效。网盘按单条连接限速时写 4（夸克实测：单连接约 10 Mbps，4 条约 300 Mbps，8 条反而被限流）。见 [分段并发传输](../transfer.md) |
 | `key` | 文件的稳定标识（如网盘文件 id）。选集直接给每次不同的签名直链时写上：下载缓存、断点续传与续期按它认同一个文件。不写为选集地址，经 `resolver` 解析的选集地址本身就是稳定的，一般不用写 |
@@ -163,6 +163,7 @@ export const source = { search, detail, resolve };
   - `connections: 4`：按单条连接限速的网盘必写，4K 原盘才流畅；
   - Cookie 在 `@setting`，可以扫码登录（`@login qrcode COOKIE`，见[扫码登录](login.md)）也可以手动粘贴；接口换发 `__puus` 时更新进 `storage`（用户改了 Cookie 就从新的开始）；
   - 直链里的 `Expires` 交给宿主（`expiresAt`），到期前换新；接口请求遇到网络错误、429、5xx 时退避重试，带上网页版的 `Origin`、`Referer` 与 PC 客户端的 UA。
+- 蓝光原盘：ISO 镜像、散放的 `.m2ts` 直接作为一集给出（地址没有扩展名也行，播放器开播时自己认）；BDMV 文件夹由插件找正片，一般是 `BDMV/STREAM` 里最大的 `.m2ts`（两个示例都这样做：夸克按文件夹名字里的 BluRay / 原盘 等标记把它当电影）。
 
 ## 建议
 

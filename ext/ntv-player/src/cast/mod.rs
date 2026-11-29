@@ -312,6 +312,9 @@ fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> 
     let media = &request.media;
     let hls = media.is_hls();
     let relay = !media.headers.is_empty() || request.local || media.transfers();
+    if media.is_disc_image() {
+        return Err("蓝光原盘镜像（ISO）不能投屏：电视不认 ISO".to_owned());
+    }
     if media.is_dash() {
         if relay {
             return Err("这一集是 DASH 片源，需要请求头或已下载时不能投屏".to_owned());

@@ -70,6 +70,19 @@ impl PlayMedia {
         self.url.to_ascii_lowercase().contains(".m3u8")
     }
 
+    /// A Blu-ray image (the URL or the file identity ending in .iso): the player parses the UDF inside itself and the TV cannot, so it cannot be cast.
+    /// A cloud drive URL without an extension cannot be told apart (the player probes it when playback starts).
+    pub fn is_disc_image(&self) -> bool {
+        let ends_iso = |s: &str| {
+            s.split(['?', '#'])
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .ends_with(".iso")
+        };
+        ends_iso(&self.url) || ends_iso(&self.key)
+    }
+
     /// A DASH manifest (decided by the URL, the same as Java's `Media.isDash`).
     pub fn is_dash(&self) -> bool {
         self.url.to_ascii_lowercase().contains(".mpd")
@@ -102,5 +115,10 @@ mod tests {
             serde_json::from_str(r#"{"url":"https://a.com/v/manifest.mpd","renewable":true}"#)
                 .unwrap();
         assert!(m.is_dash() && !m.transfers());
+        let m: PlayMedia = serde_json::from_str(
+            r#"{"url":"https://a.com/x?sign=1","key":"https://a.com/片.ISO"}"#,
+        )
+        .unwrap();
+        assert!(m.is_disc_image());
     }
 }

@@ -2,7 +2,8 @@
 // - 8090: the Apple CMS API (every query returning the same film) and the test HLS under /hls/;
 // - 8091: the control port, where /down makes HLS requests return 503 and drops the existing connections, /up restores them and /state reports.
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -63,14 +64,31 @@ const main = createServer(async (req, res) => {
       res.end();
       return;
     }
+    // Range is supported (reading a Blu-ray ISO by range, seeking) for a single range only, bytes=a-b / bytes=a-, and read as a stream so a large file never lands in memory whole
+    let size;
     try {
-      const body = await readFile(file);
-      res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
-      res.end(body);
+      size = (await stat(file)).size;
     } catch {
       res.writeHead(404);
       res.end();
+      return;
     }
+    const type = TYPES[extname(file)] ?? "application/octet-stream";
+    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
+    if (range) {
+      const start = Number(range[1]);
+      const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+      if (start >= size || start > end) {
+        res.writeHead(416, { "content-range": `bytes */${size}` });
+        res.end();
+        return;
+      }
+      res.writeHead(206, { "content-type": type, "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${size}`, "accept-ranges": "bytes" });
+      createReadStream(file, { start, end }).pipe(res);
+      return;
+    }
+    res.writeHead(200, { "content-type": type, "content-length": size, "accept-ranges": "bytes" });
+    createReadStream(file).pipe(res);
     return;
   }
   res.writeHead(404);
