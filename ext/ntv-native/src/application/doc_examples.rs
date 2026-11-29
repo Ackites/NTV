@@ -421,6 +421,19 @@ const QUARK_FILES: &[(&str, &str, bool, u8, &str)] = &[
     ("k2", "机智的医生生活.S01E02.1080p.mkv", false, 1, "d4"),
     ("k1", "机智的医生生活.S01E01.1080p.mkv", false, 1, "d4"),
     ("m1", "WALL·E 2008.mkv", false, 1, "d4"),
+    // A series folder filed by its initial, holding only season folders (with a year and a note, the second one even with a zero-width character at the end of its name) whose episodes have English names only
+    ("d7", "H 好搭档", true, 0, "d4"),
+    ("d8", "第1季（2024）", true, 0, "d7"),
+    (
+        "d9",
+        "第2季（2026）【共16集 每周五更新】\u{feff}\u{feff}",
+        true,
+        0,
+        "d7",
+    ),
+    ("g1", "Good.Partner.S01E01.2160p.mkv", false, 1, "d8"),
+    ("g2", "Good.Partner.S01E02.2160p.mkv", false, 1, "d8"),
+    ("g3", "Good.Partner.S02E01.mkv", false, 1, "d9"),
     // A Blu-ray folder: the name carries UHD / BluRay marks; the feature is the largest m2ts in STREAM (x2)
     ("d5", "阿凡达.2009.UHD.BluRay.2160p", true, 0, "d1"),
     ("b1", "BDMV", true, 0, "d5"),
@@ -448,6 +461,8 @@ struct Quark {
     flaky: std::cell::Cell<u32>,
     /// How many times the scan login was polled: still waiting the first time, confirmed afterwards.
     polls: std::cell::Cell<u32>,
+    /// How many times e2's transcoding was asked about: still transcoding the first time.
+    transcoding: std::cell::Cell<u32>,
 }
 
 impl Quark {
@@ -563,29 +578,52 @@ impl Fetcher for Quark {
         } else if url.path() == "/1/clouddrive/file/search" {
             let q = query["q"].clone();
             (200, vec![], Self::files(|f| f.1.contains(q.as_str())))
-        } else if url.path() == "/1/clouddrive/file/v2/play/project" && request.method == "POST" {
+        } else if url.host_str() == Some("drive-pc.quark.cn")
+            && url.path() == "/1/clouddrive/file/v2/play"
+            && request.method == "POST"
+        {
+            // Cloud transcoding (the web player's API): e1 has SD, smooth and HD with Super HD needing membership (accessable is false);
+            // e2 is still transcoding the first time (21002) and afterwards only has HD; e10 cannot be streamed (21112)
             let body: serde_json::Value =
                 serde_json::from_slice(request.body.as_deref().unwrap_or_default()).unwrap();
             let fid = body["fid"].as_str().unwrap().to_owned();
-            let ready = |q: &str| fid == "e1" && ["low", "normal", "high"].contains(&q);
-            let list: Vec<_> = ["low", "normal", "high", "super"]
-                .iter()
-                .map(|q| {
-                    let link = if ready(q) {
-                        format!(
-                            "https://video.quark.cn/{fid}/{q}/index.m3u8?Expires=1800000000&auth=1"
-                        )
+            let error = |code: u32, message: &str| {
+                (
+                    400,
+                    vec![],
+                    json!({ "status": 400, "code": code, "message": message }).to_string(),
+                )
+            };
+            let entry = |q: &str, accessable: bool| {
+                let link = format!(
+                    "https://video-play-h-sz.drive.quark.cn/qv/{fid}/{q}/media.m3u8?auth_key=1800000000-31759-10800-sig"
+                );
+                json!({ "resolution": q, "accessable": accessable, "trans_status": "success", "video_info": { "url": link, "resolution": q } })
+            };
+            match fid.as_str() {
+                "e2" if self.transcoding.replace(self.transcoding.get() + 1) == 0 => {
+                    error(21002, "video is transcoding")
+                }
+                "e10" => error(21112, "not support"),
+                _ => {
+                    let list: Vec<_> = if fid == "e2" {
+                        vec![entry("high", true)]
                     } else {
-                        String::new()
+                        vec![
+                            entry("low", true),
+                            entry("normal", true),
+                            entry("high", true),
+                            entry("super", false),
+                        ]
                     };
-                    json!({ "resolution": q, "video_info": { "url": link, "resolution": q } })
-                })
-                .collect();
-            (
-                200,
-                vec![],
-                json!({ "status": 200, "code": 0, "data": { "video_list": list } }).to_string(),
-            )
+                    (
+                        200,
+                        vec![],
+                        json!({ "status": 200, "code": 0, "data": { "video_list": list } })
+                            .to_string(),
+                    )
+                }
+            }
         } else if url.path() == "/1/clouddrive/file/download" && request.method == "POST" {
             let body: serde_json::Value =
                 serde_json::from_slice(request.body.as_deref().unwrap_or_default()).unwrap();
@@ -662,7 +700,7 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
         titles("请回答"),
         "同样的关键词第二次应来自缓存"
     );
-    assert_eq!(quark.calls.borrow().len(), before + 1);
+    assert_eq!(quark.calls.borrow().len(), before + 2);
     let show = &titles("请回答")[0];
     assert_eq!(
         (show.0.as_str(), show.1.as_deref()),
@@ -773,24 +811,85 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
         ),
         ("第01集", "play:high:e1", true, 1)
     );
+    // The wanted level exists: use it (drive-pc's web player API); the m3u8 needs the login cookie and its expiry comes from auth_key
     let r = block_on(source::resolve(&p, services.clone(), "play:normal:e1"))
         .unwrap()
         .unwrap();
     assert_eq!(
         r.url,
-        "https://video.quark.cn/e1/normal/index.m3u8?Expires=1800000000&auth=1"
+        "https://video-play-h-sz.drive.quark.cn/qv/e1/normal/media.m3u8?auth_key=1800000000-31759-10800-sig"
     );
     assert_eq!(r.expires_at, Some(1_800_000_000_000.0));
-    assert!(!r.headers.contains_key("Cookie"));
+    assert!(r.headers["Cookie"].starts_with("__pus=ok"));
     assert_eq!(r.headers["Referer"], "https://pan.quark.cn/");
+    // Super HD needs membership (accessable is false): fall back to HD
     let r = block_on(source::resolve(&p, services.clone(), "play:super:e1"))
         .unwrap()
         .unwrap();
     assert!(r.url.contains("/high/"), "{}", r.url);
-    let e = block_on(source::resolve(&p, services.clone(), "play:high:e2")).unwrap_err();
+    // Still transcoding: ask again after a while and get it (HD only, so asking for SD gives HD as well)
+    let r = block_on(source::resolve(&p, services.clone(), "play:normal:e2"))
+        .unwrap()
+        .unwrap();
+    assert!(r.url.contains("/e2/high/"), "{}", r.url);
+    assert_eq!(quark.transcoding.get(), 2);
+    // One Quark cannot stream: the reason is reported and the original is asked for
+    let e = block_on(source::resolve(&p, services.clone(), "play:high:e10")).unwrap_err();
     assert!(e.to_string().contains("请用原画"), "{e}");
     // A disc only has its original line (Quark does not transcode m2ts discs)
     assert_eq!(disc.lines.len(), 1);
+}
+
+#[test]
+fn 夸克网盘_剧集文件夹里只有季文件夹时按季展开() {
+    let quark = Rc::new(Quark::default());
+    let p = plugin(QUARK, &[("COOKIE", "__pus=ok")]);
+    let services = Services::with_fetcher(quark.clone());
+    let found = block_on(source::search(&p, services.clone(), "好搭档", 1)).unwrap();
+    let items: Vec<_> = found
+        .items
+        .iter()
+        .map(|i| (i.title.as_str(), i.year.as_deref(), i.kind))
+        .collect();
+    use crate::domain::SourceKind::Tv;
+    assert_eq!(
+        items,
+        [
+            ("好搭档 第1季", Some("2024"), Some(Tv)),
+            ("好搭档 第2季", Some("2026"), Some(Tv))
+        ]
+    );
+    // The detail of each season lists that season's episodes
+    let season = block_on(source::detail(&p, services.clone(), &found.items[0].id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (season.item.title.as_str(), season.item.year.as_deref()),
+        ("好搭档 第1季", Some("2024"))
+    );
+    let names: Vec<_> = season.lines[0]
+        .episodes
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(names, ["S01E01", "S01E02"]);
+    // Listing this series folder in the library: the two season folders are one season each
+    let page = block_on(source::browse(&p, services.clone(), "d/d7/H 好搭档"))
+        .unwrap()
+        .unwrap();
+    assert!(page.folders.is_empty());
+    let titles: Vec<_> = page
+        .items
+        .iter()
+        .map(|i| (i.title.as_str(), i.year.as_deref()))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            ("好搭档 第1季", Some("2024")),
+            ("好搭档 第2季", Some("2026"))
+        ]
+    );
 }
 
 #[test]
@@ -855,7 +954,7 @@ fn 夸克网盘_片库按层列目录_认出电影剧集原盘与季() {
                 "请回答1988 第2季".to_owned(),
                 Some("2015".to_owned()),
                 Some(Tv),
-                "d/d6/请回答1988 第2季".to_owned()
+                "d/d6/请回答1988 第2季 (2015)".to_owned()
             ),
         ]
     );

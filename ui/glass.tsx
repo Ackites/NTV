@@ -48,6 +48,21 @@ export function GlassBackdrop() {
   );
 }
 
+/**
+ * The "glass" over a video: the same translucent base and thin bright edge without sampling the picture behind (no blur, no shader).
+ * The video is drawn on a SurfaceView: sampling the picture behind would draw the SurfaceView into the glass's own layer, and Android would place the video again by that layer's transform,
+ * so pressing a button to scale or a gesture hint appearing would shrink and shift the whole video. Glass cannot sample the video inside a SurfaceView anyway
+ * and only the translucent base would show over the video, so this is always used there. `class` gives the corner radius (a circle or a capsule by default).
+ */
+export function GlassTint(props: { class?: string }) {
+  return (
+    <View
+      class={`absolute inset-0 border border-glass-border bg-glass ${props.class ?? "rounded-full"}`}
+      style={{ pointerEvents: "none" }}
+    />
+  );
+}
+
 /** A glass capsule grouping a few icon buttons (the "sort / refresh" at the top right). */
 export function GlassGroup(props: { children: JSX.Element; class?: string }) {
   return (

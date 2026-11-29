@@ -4,7 +4,7 @@ export { ActionButton, Button, Chip, IconButton } from "./button";
 export { SelectRow, Toggle } from "./choice";
 export type { ChoiceOption } from "./choice";
 export type { ButtonProps, ButtonSize, ButtonVariant, IconButtonVariant } from "./button";
-export { GlassBackdrop, GlassGroup, glassLook, setGlassLook } from "./glass";
+export { GlassBackdrop, GlassGroup, GlassTint, glassLook, setGlassLook } from "./glass";
 export type { GlassLook } from "./glass";
 export { Icon, ICON_NAMES } from "./icon";
 export { hideLaunchCover, LaunchCover } from "./launch-cover";

@@ -323,7 +323,12 @@ export function playerSession(deps: {
     hasNext,
     /** This episode's resolved URL and headers (casting uses them too); undefined while resolving. */
     playUrl: () => playUrl(),
-    media: () => (reloading() ? null : (playUrl() ?? null)),
+    /**
+     * The episode handed to the player, null while retrying and after a failed resolution (which stops the player). After a failed resolution resource still holds the previous episode's URL
+     * and leaving it would keep the player on the previous line (still making sound under the error layer), while switching back to that line would find the same URL identity, which the player takes for a renewal
+     * without reloading, so it never reports "loaded" and the spinner keeps turning.
+     */
+    media: () => (reloading() || playUrl.error() ? null : (playUrl() ?? null)),
     paused: () => paused(),
     /** The speed handed to the player, raised temporarily by a long press speed up. */
     rate: () => (boosting() ? boostOf(playbackRate()) : playbackRate()),

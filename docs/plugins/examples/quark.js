@@ -1,11 +1,11 @@
 // ==NTVPlugin==
 // @id          quark-example
 // @name        夸克网盘
-// @version     4
+// @version     5
 // @api         2
 // @provides    source
 // @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），也可以切到夸克转码的超清、高清、标清（省流量、老设备也解得了），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
-// @hosts       drive.quark.cn uop.quark.cn pan.quark.cn
+// @hosts       drive.quark.cn drive-pc.quark.cn uop.quark.cn pan.quark.cn
 // @setting     COOKIE secret Cookie
 // @login       qrcode COOKIE
 // ==/NTVPlugin==
@@ -24,8 +24,14 @@
 //   __puus in a response it is updated and stored (a changed Cookie starting over);
 // - API requests retry with a backoff on network errors, 429 and 5xx; a direct link stating an expiry (Expires) has the host renew it beforehand;
 // - a Blu-ray folder (holding BDMV/STREAM/*.m2ts): the feature is the largest m2ts in STREAM and the player turns the M2TS into a standard TS to read it;
+// - quality: besides the original picture, lines for 超清, 高清 and 标清 (Quark's cloud transcoding for its web player, /file/v2/play on drive-pc.quark.cn;
+//   the client's /file/v2/play/project now always reports plf_invalid), with the episode URL written play:<quality>:fid and source.resolve swapping it before playback too;
+//   the transcode is HLS (m3u8) needing the login Cookie (412 without) and expiring in 3 hours; the first playback needs Quark to transcode first (21002), taking ten odd seconds;
+//   the levels follow the membership (accessable false for what it cannot reach) and a missing level falls back one below; Quark transcodes neither Blu-rays nor ISOs and offers no such lines;
 
 const API = "https://drive.quark.cn/1/clouddrive";
+/** The API address the web player uses (cloud transcoding lives only here). */
+const API_PC = "https://drive-pc.quark.cn/1/clouddrive";
 /** The Quark PC client's UA, which alone the direct links accept (the same as OpenList and quarkdrive-webdav). */
 const UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
@@ -86,10 +92,16 @@ function keepCookie(setCookie) {
   storage.set("cookie", JSON.stringify({ base: config.COOKIE, value: parts.join("; ") }));
 }
 
-async function call(path, { method = "GET", query = "", body } = {}) {
+/**
+ * Calls the Quark API: `path` such as "/file/sort", `query` appended after pr=ucpro&fr=pc, `body` the JSON request body and `base` the API address (API by default).
+ * An API error throws its description, carrying Quark's error code (`code`).
+ * @param {string} path
+ * @param {{ method?: string, query?: string, body?: unknown, base?: string }} [options]
+ */
+async function call(path, { method = "GET", query = "", body, base = API } = {}) {
   const r = await requestWithRetry({
     method,
-    url: `${API}${path}?pr=ucpro&fr=pc${query}`,
+    url: `${base}${path}?pr=ucpro&fr=pc${query}`,
     headers: {
       Cookie: cookie(),
       Referer: REFERER,
@@ -110,7 +122,7 @@ async function call(path, { method = "GET", query = "", body } = {}) {
     throw new Error(`夸克返回 HTTP ${r.status}`);
   }
   if ((data.status ?? r.status) >= 400 || (data.code ?? 0) !== 0) {
-    throw new Error(data.message || `夸克返回 HTTP ${r.status}`);
+    throw Object.assign(new Error(data.message || `夸克返回 HTTP ${r.status}`), { code: Number(data.code ?? 0) });
   }
   return data;
 }
@@ -179,7 +191,7 @@ async function searchDrive(keyword) {
 
 /** One file or folder of the API (directory listings and search results being the same shape). */
 function entryOf(f) {
-  const name = unescapeHtml(String(f.file_name ?? ""));
+  const name = clean(unescapeHtml(String(f.file_name ?? "")));
   const dir = f.file === false || f.dir === true;
   return {
     fid: String(f.fid),
@@ -195,8 +207,15 @@ function entryOf(f) {
 const TAGS = /[.\s_-]+(2160p|1080p|720p|4k|uhd|hdr|dv|remux|bluray|blu-ray|web-?dl|webrip|x26[45]|hevc|h\.?26[45])\b.*$/i;
 const YEAR = /[(（\[【]((?:19|20)\d{2})[)）\]】]|(?:^|[.\s_])((?:19|20)\d{2})(?=[.\s_]|$)/;
 
+const INVISIBLE = /[\u200B-\u200F\u2060\uFEFF]/g;
+
+const clean = (name) => name.replace(INVISIBLE, "").trim();
+
+const INDEX_LETTER = /^[A-Za-z]\s+(?=[\u4e00-\u9fff])/;
+
 function titleOf(name) {
-  return name
+  return clean(name)
+    .replace(INDEX_LETTER, "")
     .replace(VIDEO, "")
     .replace(TAGS, "")
     .replace(new RegExp(YEAR.source, "g"), " ")
@@ -264,11 +283,17 @@ async function search(keyword) {
   const matches = (title) => normalize(title).includes(kw);
   const folders = entries.filter((e) => e.dir && matches(titleOf(e.name)));
   const taken = new Set(folders.map((e) => e.fid));
-  const items = folders.map((e) =>
-    DISC.test(e.name)
-      ? { id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "movie", remarks: "原盘" }
-      : { id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "tv", remarks: "文件夹" },
-  );
+  /** @type {any[]} */
+  const items = [];
+  for (const [i, e] of folders.entries()) {
+    if (DISC.test(e.name)) {
+      items.push({ id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "movie", remarks: "原盘" });
+      continue;
+    }
+    const seasons = i < MAX_EXPAND ? await seasonsOf(e) : [];
+    if (seasons.length > 0) items.push(...seasons);
+    else items.push({ id: itemId(e), title: titleOf(e.name), year: yearOf(e.name), kind: "tv", remarks: "文件夹" });
+  }
   for (const e of entries) {
     if (!e.video || taken.has(e.parent)) continue;
     const mark = episodeMark(e.name);
@@ -282,6 +307,20 @@ async function search(keyword) {
     }
   }
   return { items, hasMore: false };
+}
+
+const MAX_EXPAND = 5;
+
+async function seasonsOf(show) {
+  const children = await list(show.fid);
+  if (children.some((c) => c.video)) return [];
+  return children.filter((c) => c.dir).flatMap((c) => {
+    const label = seasonLabel(c.name);
+    if (!label) return [];
+    const year = yearOf(c.name) ?? yearOf(show.name);
+    const name = `${titleOf(show.name)} ${label}${year ? ` (${year})` : ""}`;
+    return [{ id: itemId({ dir: true, fid: c.fid, name }), title: `${titleOf(show.name)} ${label}`, year, kind: "tv", remarks: label }];
+  });
 }
 
 async function detail(id) {
@@ -321,7 +360,13 @@ async function discMain(fid) {
   return clips.sort((a, b) => b.size - a.size)[0] ?? null;
 }
 
-const SEASON_DIR = /^(?:season|series|s)[\s._-]*0*(\d{1,2})$|^第\s*([0-9一二三四五六七八九十]+)\s*季$/i;
+const SEASON_DIR = /^(?:season|series|s)[\s._-]*0*(\d{1,2})(?![\d\p{L}])|^第\s*([0-9一二三四五六七八九十]+)\s*季/iu;
+
+function seasonLabel(name) {
+  const m = SEASON_DIR.exec(clean(name));
+  if (!m) return null;
+  return m[1] ? `第${Number(m[1])}季` : `第${/^\d+$/.test(m[2]) ? Number(m[2]) : m[2]}季`;
+}
 
 async function browse(path) {
   const here = path ? parseId(path) : { dir: true, fid: "0", name: "" };
@@ -347,10 +392,11 @@ async function browse(path) {
   }
   const folders = [];
   for (const e of entries.filter((d) => d.dir)) {
-    const season = here.name ? SEASON_DIR.exec(e.name.trim()) : null;
-    if (season) {
-      const name = `${titleOf(here.name)} ${season[1] ? `第${Number(season[1])}季` : `第${season[2]}季`}`;
-      items.push({ id: itemId({ dir: true, fid: e.fid, name }), title: name, year: yearOf(here.name), kind: "tv", remarks: "文件夹" });
+    const label = here.name ? seasonLabel(e.name) : null;
+    if (label) {
+      const title = `${titleOf(here.name)} ${label}`;
+      const year = yearOf(e.name) ?? yearOf(here.name);
+      items.push({ id: itemId({ dir: true, fid: e.fid, name: `${title}${year ? ` (${year})` : ""}` }), title, year, kind: "tv", remarks: "文件夹" });
     } else {
       folders.push({ path: itemId(e), name: e.name });
     }
@@ -362,7 +408,11 @@ async function resolve(url) {
   if (url.startsWith(TRANSCODED)) return resolveTranscoded(url.slice(TRANSCODED.length));
   if (!url.startsWith(PLAY)) return null;
   const fid = url.slice(PLAY.length);
-  const r = await call("/file/download", { method: "POST", body: { fids: [fid] } });
+  const r = await call("/file/download", { method: "POST", body: { fids: [fid] } }).catch((e) => {
+    // Quark caps direct links by file size (about 100 MB and above without a membership)
+    if (e.code === 23018) throw new Error("夸克限制了这个大文件的原画直链，请切到超清、高清线路");
+    throw e;
+  });
   const link = r.data?.[0]?.download_url;
   if (!link) throw new Error("夸克没有给出下载地址（文件可能已删除或违规）");
   return {
@@ -373,25 +423,70 @@ async function resolve(url) {
   };
 }
 
+/** How long (ms) to wait before asking again while transcoding (21002), about 15 seconds in all, a call taking 30 seconds at most. */
+const TRANSCODE_WAITS = [1000, 2000, 3000, 4000, 5000];
+
+/** Quark's playback API error codes → the reasons shown to the user. */
+const PLAY_ERRORS = {
+  21001: "夸克找不到这个视频",
+  21002: "夸克还在转码这个视频，请稍后再试，或先用原画",
+  21003: "夸克不能在线播放这个视频，请用原画",
+  21005: "这个文件不是视频",
+  21112: "夸克不能在线播放这个视频，请用原画",
+  22001: "夸克不能在线播放这个视频（风险文件）",
+};
+
+/**
+ * The transcoded URL ("quality:file id"): the Quark web player's API (/file/v2/play) gives the levels this account can watch and the one wanted is taken;
+ * a missing one falls back a level below and then searches upwards. The first playback needs Quark to transcode first (21002), so it asks again after a while.
+ * The transcode is HLS whose m3u8 and segments both need the login Cookie (412 without), the URL expiring in 3 hours (as auth_key states).
+ * @param {string} spec
+ */
 async function resolveTranscoded(spec) {
   const at = spec.indexOf(":");
   if (at < 0) return null;
   const [want, fid] = [spec.slice(0, at), spec.slice(at + 1)];
-  const r = await call("/file/v2/play/project", {
-    method: "POST",
-    body: { fid, resolutions: RESOLUTIONS.join(","), supports: "fmp4_av,m3u8" },
-  });
+  const r = await playInfo(fid);
   /** @type {Map<string, string>} the quality → the URL */
   const ready = new Map();
   for (const v of r.data?.video_list ?? []) {
     const link = v.video_info?.url;
-    if (link) ready.set(String(v.resolution ?? v.video_info?.resolution ?? ""), link);
+    // A members-only level has accessable false and an unfinished one has trans_status other than success
+    if (!link || v.accessable === false || (v.trans_status && v.trans_status !== "success")) continue;
+    ready.set(String(v.resolution ?? v.video_info?.resolution ?? ""), link);
   }
   const rank = RESOLUTIONS.indexOf(want);
   const order = [...RESOLUTIONS.slice(0, rank + 1).reverse(), ...RESOLUTIONS.slice(rank + 1)];
   const link = order.map((q) => ready.get(q)).find(Boolean);
-  if (!link) throw new Error("夸克还没有转码这个视频，请用原画");
-  return { url: link, headers: { Referer: REFERER, "User-Agent": UA }, expiresAt: expiresOf(link) };
+  if (!link) throw new Error("这个账号没有可以在线播放的转码清晰度，请用原画");
+  return { url: link, headers: { Cookie: cookie(), Referer: REFERER, "User-Agent": UA }, expiresAt: authExpiry(link) };
+}
+
+/** Asks Quark for this video's transcode, waiting and asking again while it runs (21002) and turning any other error into a Chinese reason. */
+async function playInfo(fid) {
+  for (let i = 0; ; i++) {
+    try {
+      return await call("/file/v2/play", {
+        method: "POST",
+        base: API_PC,
+        query: "&uc_param_str=",
+        body: { fid, resolutions: RESOLUTIONS.join(","), supports: "fmp4,m3u8" },
+      });
+    } catch (e) {
+      if (e.code === 21002 && i < TRANSCODE_WAITS.length) {
+        await util.sleep(TRANSCODE_WAITS[i]);
+        continue;
+      }
+      const reason = PLAY_ERRORS[e.code];
+      throw reason ? new Error(reason) : e;
+    }
+  }
+}
+
+/** The transcoded URL's expiry: auth_key=<expiry seconds>-<random>-<valid seconds>-<signature> turned into milliseconds, left out when unrecognized. */
+function authExpiry(link) {
+  const m = /[?&]auth_key=(\d+)-/.exec(link);
+  return m ? Number(m[1]) * 1000 : undefined;
 }
 
 /** The direct link's expiry: the Expires (seconds) of an OSS signed URL turned into milliseconds, left out without one (the host waiting for the real expiry). */

@@ -392,8 +392,8 @@ export function Player(props: {
                   onEpisodes={fullscreen() ? () => openPanel("episodes") : undefined}
                   actions={
                     <>
-                      <IconButton icon="cast" label="投屏" variant="glass" size="sm" onPress={() => openPanel("cast")} />
-                      <IconButton icon="download" label="下载" variant="glass" size="sm" onPress={() => openPanel("download")} />
+                      <IconButton icon="cast" label="投屏" variant="video" size="sm" onPress={() => openPanel("cast")} />
+                      <IconButton icon="download" label="下载" variant="video" size="sm" onPress={() => openPanel("download")} />
                     </>
                   }
                   onBack={back}
@@ -425,7 +425,7 @@ export function Player(props: {
               {/* 平板非全屏：一直显示的返回钮，钉在视频左上角（控制层在这里留了空位）；手机上只在控制层里 */}
               <If when={TABLET && !fullscreen()}>
                 <View class="absolute left-3 top-2">
-                  <IconButton icon="back" label="返回" variant="glass" size="sm" onPress={back} />
+                  <IconButton icon="back" label="返回" variant="video" size="sm" onPress={back} />
                 </View>
               </If>
             </View>

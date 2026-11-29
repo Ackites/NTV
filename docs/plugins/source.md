@@ -162,7 +162,8 @@ export const source = { search, detail, resolve };
   - 选集地址是 `fid:文件id`、写 `resolve: true`，播放前由同一个插件的 `source.resolve` 换签名直链（见上文“自己换播放地址”）；直链过期时宿主再换一次，播放不中断；
   - 没有 `@field`：装上就建好它的播放源，填好 Cookie 就能用；
   - `connections: 4`：按单条连接限速的网盘必写，4K 原盘才流畅；
-  - 清晰度做成几条线路：“原画”在前（选播放源、续播都按第一条能播的线路），后面“超清”“高清”“标清”是夸克转码的版本（`/file/v2/play/project`），选集地址 `play:清晰度:fid` 同样写 `resolve: true`，换来的多是 HLS；要的那一档没有（没转完、要会员）时退一档，都没有时报“请用原画”；原盘与 ISO 不转码，不给这几条。播放器的“清晰度”设置只管一个片源里的几档（HLS 主列表、DASH），网盘这种一档一个地址的，用线路表达；
+  - 文件名整理：去掉零宽字符与“H 好搭档”这种首字母归档的前缀；剧集文件夹里只放着季文件夹（“第1季（2024）”“第2季（2026）【共16集】”）时，搜索把每一季展开成一部（“好搭档 第1季”），年份取季文件夹上写的，详情直接列那一季的分集；
+  - 清晰度做成几条线路：“原画”在前（选播放源、续播都按第一条能播的线路），后面“超清”“高清”“标清”是夸克网页版播放器的云端转码（`drive-pc.quark.cn` 的 `/file/v2/play`；客户端的 `/file/v2/play/project` 现在报 `plf_invalid`），选集地址 `play:清晰度:fid` 同样写 `resolve: true`，换来的是 HLS，m3u8 与分片都要带登录 Cookie（不带 412），`auth_key` 里写着过期时间（3 小时）；第一次播放夸克要先转码（`21002`），插件等十几秒再问；档位按会员等级给，拿不到的（`accessable: false`）跳过，要的那一档没有时退一档，都没有时报“请用原画”；原盘与 ISO 不转码，不给这几条。播放器的“清晰度”设置只管一个片源里的几档（HLS 主列表、DASH），网盘这种一档一个地址的，用线路表达；
   - Cookie 在 `@setting`，可以扫码登录（`@login qrcode COOKIE`，见[扫码登录](login.md)）也可以手动粘贴；接口换发 `__puus` 时更新进 `storage`（用户改了 Cookie 就从新的开始）；
   - 直链里的 `Expires` 交给宿主（`expiresAt`），到期前换新；接口请求遇到网络错误、429、5xx 时退避重试，带上网页版的 `Origin`、`Referer` 与 PC 客户端的 UA。
 - SMB 共享（Windows 共享文件夹、NAS）：[examples/smb.js](examples/smb.js)，结构与 WebDAV 相同，列目录用宿主的 `smb.list`（见[宿主能力](host-api.md#smbsmb-共享)）；选集地址是 `smb://主机/共享/路径`、账号在 `Authorization: Basic` 请求头里（访客不带），带视频扩展名的不用写 `playable`；与视频同名开头的 `.srt` / `.ass` / `.vtt` 作为外挂字幕。

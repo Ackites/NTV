@@ -2,15 +2,17 @@
 // The caller gives only the semantics (variant, size, state) and the content while `class` only serves the layout (width, flex, margins, alignment).
 import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { GlassBackdrop } from "./glass";
+import { GlassBackdrop, GlassTint } from "./glass";
 import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
 import { PRESS_TRANSITION, pressSink, touchSlop } from "./press";
 import { Spinner, type SpinnerTone } from "./spinner";
 
 /**
  * primary is the screen's single main action (play, continue playing) and secondary an ordinary one;
+ * glass is an action over a picture and video one over the video (looking like glass without sampling behind it, see GlassTint);
+ * ghost is a light inline action and danger a destructive one.
  */
-export type ButtonVariant = "primary" | "secondary" | "glass" | "ghost" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "glass" | "video" | "ghost" | "danger";
 
 /** The heights: sm 36, md 44 and lg 50 points, with every tappable area at least 48 points. */
 export type ButtonSize = "sm" | "md" | "lg";
@@ -19,6 +21,7 @@ const FRAME: Record<ButtonVariant, string> = {
   primary: "bg-primary active:bg-primary/80",
   secondary: "bg-secondary active:bg-accent",
   glass: "active:bg-accent",
+  video: "active:bg-accent",
   ghost: "active:bg-secondary",
   danger: "bg-destructive/15 active:bg-destructive/25",
 };
@@ -27,6 +30,7 @@ const LABEL: Record<ButtonVariant, string> = {
   primary: "text-primary-foreground",
   secondary: "text-foreground",
   glass: "text-foreground",
+  video: "text-foreground",
   ghost: "text-foreground",
   danger: "text-destructive",
 };
@@ -35,6 +39,7 @@ const ICON_TONE: Record<ButtonVariant, IconTone> = {
   primary: "on-primary",
   secondary: "foreground",
   glass: "foreground",
+  video: "foreground",
   ghost: "foreground",
   danger: "destructive",
 };
@@ -43,6 +48,7 @@ const SPINNER_TONE: Record<ButtonVariant, SpinnerTone> = {
   primary: "on-primary",
   secondary: "foreground",
   glass: "foreground",
+  video: "foreground",
   ghost: "foreground",
   danger: "muted",
 };
@@ -120,6 +126,9 @@ export function Button(props: ButtonProps) {
       <If when={variant() === "glass"}>
         <GlassBackdrop />
       </If>
+      <If when={variant() === "video"}>
+        <GlassTint />
+      </If>
       <If when={progress() > 0}>
         <View
           class="absolute inset-y-0 left-0 bg-primary-foreground/15"
@@ -137,10 +146,12 @@ export function Button(props: ButtonProps) {
   );
 }
 
-export type IconButtonVariant = "glass" | "secondary" | "ghost";
+/** glass is a round button over a picture (back, more), video one over the video (the player controls, see GlassTint), secondary has a dark grey background and ghost a transparent one. */
+export type IconButtonVariant = "glass" | "video" | "secondary" | "ghost";
 
 const ICON_FRAME: Record<IconButtonVariant, string> = {
   glass: "active:bg-accent",
+  video: "active:bg-accent",
   secondary: "bg-secondary active:bg-accent",
   ghost: "active:bg-secondary",
 };
@@ -177,6 +188,9 @@ export function IconButton(props: {
     >
       <If when={variant() === "glass"}>
         <GlassBackdrop />
+      </If>
+      <If when={variant() === "video"}>
+        <GlassTint />
       </If>
       <Icon name={props.icon} size={size().icon} tone={props.tone ?? "foreground"} />
     </BaseButton>

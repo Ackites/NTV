@@ -37,7 +37,7 @@ export function CastOverlay(props: {
   return (
     <View class="absolute inset-0 bg-player">
       <View class="absolute inset-x-0 top-0 flex-row items-center gap-3 px-3 pt-2">
-        <IconButton icon="back" label="返回" variant="glass" size="sm" onPress={props.onBack} />
+        <IconButton icon="back" label="返回" variant="video" size="sm" onPress={props.onBack} />
         <View class="flex-1 gap-0.5">
           <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
           <View class="flex-row items-center gap-1.5">
@@ -45,13 +45,13 @@ export function CastOverlay(props: {
             <Text class="flex-1 text-[13px] text-scrim-foreground/70 line-clamp-1">{`${s().deviceName} · ${LABEL[s().state]}`}</Text>
           </View>
         </View>
-        <Button label="结束投屏" size="sm" variant="glass" onPress={props.onStop} />
+        <Button label="结束投屏" size="sm" variant="video" onPress={props.onStop} />
       </View>
 
       <View class="absolute inset-0 items-center justify-center gap-3" style={{ pointerEvents: "box-none" }}>
         <If when={s().error}>{(error) => <Text class="px-6 text-center text-[13px] text-destructive line-clamp-2">{error()}</Text>}</If>
         <View class="flex-row items-center gap-8">
-          <IconButton icon="skip-back" label="后退 10 秒" variant="glass" onPress={() => props.onSeek(Math.max(0, s().position - 10))} />
+          <IconButton icon="skip-back" label="后退 10 秒" variant="video" onPress={() => props.onSeek(Math.max(0, s().position - 10))} />
           <If
             when={!busy()}
             else={
@@ -63,23 +63,23 @@ export function CastOverlay(props: {
             <IconButton
               icon={s().state === "playing" ? "pause" : "play"}
               label={s().state === "playing" ? "暂停" : "播放"}
-              variant="glass"
+              variant="video"
               size="lg"
               onPress={s().state === "playing" ? props.onPause : props.onPlay}
             />
           </If>
-          <IconButton icon="skip-forward" label="前进 10 秒" variant="glass" onPress={() => props.onSeek(s().position + 10)} />
+          <IconButton icon="skip-forward" label="前进 10 秒" variant="video" onPress={() => props.onSeek(s().position + 10)} />
         </View>
         <If when={s().volume >= 0}>
           <View class="flex-row items-center gap-3">
-            <IconButton icon="minus" label="减小音量" size="sm" variant="glass" onPress={() => props.onVolume(Math.max(0, s().volume - VOLUME_STEP))} />
+            <IconButton icon="minus" label="减小音量" size="sm" variant="video" onPress={() => props.onVolume(Math.max(0, s().volume - VOLUME_STEP))} />
             <View class="flex-row items-center gap-1.5" style={{ pointerEvents: "none" }}>
               <Icon name="volume" size="sm" />
               <Text class="min-w-8 text-[13px] text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
                 {String(Math.round(s().volume))}
               </Text>
             </View>
-            <IconButton icon="plus" label="增大音量" size="sm" variant="glass" onPress={() => props.onVolume(Math.min(100, s().volume + VOLUME_STEP))} />
+            <IconButton icon="plus" label="增大音量" size="sm" variant="video" onPress={() => props.onVolume(Math.min(100, s().volume + VOLUME_STEP))} />
           </View>
         </If>
       </View>
