@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use super::runtime::{self, PluginError, PluginRef, decode, page_parts};
 use crate::{
-    domain::{Capability, Resolved, SourceDetail, SourceItem, SourcePage},
-    infrastructure::script::Services,
+    domain::{BrowsePage, Capability, RawBrowse, Resolved, SourceDetail, SourceItem, SourcePage},
+    infrastructure::script::{ScriptError, Services},
 };
 
 /// Tests whether the instance config items work (`source.validate()`, passing when not exported) and returns the instance config items the plugin normalized.
@@ -41,6 +41,31 @@ pub async fn search(
         .filter_map(|v| serde_json::from_value::<SourceItem>(v).ok()?.normalize())
         .collect();
     Ok(SourcePage { items, has_more })
+}
+
+/// Lists one directory level (`source.browse(path)`, `path` being an empty string for the root): used to pick and scan library directories.
+/// `None` when the plugin exports no `browse` (such a playback source cannot enter the library, Apple CMS for one); an empty level when the plugin returns null (the directory is gone).
+pub async fn browse(
+    plugin: &PluginRef,
+    services: Services,
+    path: &str,
+) -> Result<Option<BrowsePage>, PluginError> {
+    let value = match runtime::call(
+        plugin,
+        Capability::Source,
+        "browse",
+        &[json!(path.trim())],
+        services,
+    )
+    .await
+    {
+        Err(PluginError::Script(ScriptError::MissingExport(_))) => return Ok(None),
+        other => other?,
+    };
+    if value.is_null() {
+        return Ok(Some(BrowsePage::default()));
+    }
+    Ok(Some(decode::<RawBrowse>(value, "browse")?.normalize()))
 }
 
 /// The detail of the video `id`; `None` when the plugin returns null.

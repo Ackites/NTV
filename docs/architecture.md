@@ -32,7 +32,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | 扩展点 | 插件导出 | 框架怎么用 | 内置 |
 |---|---|---|---|
 | `catalog` | `catalog.{home, list, detail, search, related?}` | 首页的区块（用户选的首页来源）、榜单页、搜索、影视详情与详情页正文的区块、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
-| `source` | `source.{search, detail, validate?, resolve?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配；写了 `resolve: true` 的选集播放前由它自己的 `source.resolve` 换地址（网盘的签名直链） | 苹果 CMS |
+| `source` | `source.{search, detail, validate?, resolve?, browse?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配；写了 `resolve: true` 的选集播放前由它自己的 `source.resolve` 换地址（网盘的签名直链） | 苹果 CMS |
 | （登录，不是扩展点） | `login.{start, poll}` | 清单声明 `@login qrcode 配置项` 的插件：凭据是 `@setting` 时插件页“扫码登录”，是 `@field` 时添加、编辑播放源页“扫码登录”（每个播放源各登各的，调用带着这个播放源已填的配置项）；面板是 `components/QrLogin.tsx`，二维码由 Rust 编码（`Plugins.qrcode`，`qrcode` crate）、界面 Canvas 画（`ui/qr-code.tsx`）；每 2 秒查一次，确认后交回的插件级配置项按 `validate` 的规则采用、写入并测试连接 | — |
 | `resolver`（网页解析） | `resolver.resolve` | 跨播放源通用：选集是网页播放页（分享页、官方平台的播放页）且域名在 `@match` 内时，播放前换成媒体地址与请求头；用户选装、排优先级，没装时「我的」里没有这个入口 | — |
 | `theme` | `theme.get` | 深浅交给 nsh `setColorScheme`（播放页强制深色）；颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 `radius` / `radius-artwork`，交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
@@ -50,6 +50,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`html`、`crypto`、`storage`、`cache`、`console`、`config`） |
 | `infrastructure/worker.rs`、`net.rs`、`host_limit.rs` | 插件线程池：调用在 2～4 个专用线程上并行执行，网络与计时经通道回到引擎线程（`net.rs`：nsh 的 `fetch`、`timer`；`host_limit.rs`：同一站点同时最多 6 个请求，多出的排队，排队的不等了就让给下一个） |
 | `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
+| `library_files.rs` | `LibraryFiles`：片库索引文件的读出与整个写入（`<应用数据目录>/library/index.json`，先写临时文件再改名；没有应用数据目录时只在内存里） |
 | `cli.rs`、`infrastructure/cli_net.rs`、`bin/ntv-plugin.rs` | 命令行插件运行器（`--features cli`，应用不打开）：与应用相同的用例与沙箱，网络换成 `ureq`（每个请求一个线程）与按地址指定的本地样本，结果按 TSX 看到的字段名输出 JSON（领域类型为此带 `Serialize`） |
 | `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
 
@@ -110,6 +111,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `uninstall.ts` | — | 卸载：订阅、配置项、实例、网页解析的启用与顺序、存储一并删除，首页来源 / 主题退回默认 |
 | `bindings.ts` | `ntv.bindings.v2` | 影视（媒体库插件 + 条目 id，多季的剧加季号）→ 播放源影片（实例 + 影片 id） |
 | `history.ts`、`favorites.ts` | `ntv.history.v3`、`ntv.favorites.v3` | 按影视记录（条目是 `snapshot.ts` 的影视快照，`catalog` + `id`）；多季的剧整部一条：历史的快照带最后看的季号，收藏不带 |
+| `library-index.ts` | 文件 `<应用数据目录>/library/index.json`（ntv-native 的 `LibraryFiles`） | 片库的索引：扫描到的影片（播放源实例 + 影片 id、片名、年份、类型、所在目录、第一次扫到的时间、手动选的匹配）与刮削结果。可能上千条，不放 Storage；启动时读一次，改动后 1 秒内合并写一次（先写临时文件再改名）；读完前已改过时合并 |
 | `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例、清晰度偏好、字幕大小与底色（全局）；跳过片头片尾（按影视，多季的剧各季共用，最多 300 部） |
 | `downloads.ts` | —（下载列表在原生的下载数据库里） | 离线下载：一集一个，id 为“影视 + 线路名 + 选集下标”，下载的这一集（`PlayMedia`）与元数据（影视快照、播放源实例与影片、下载时的播放源名、线路、选集、原选集）存在下载里；分组标题与离线播放写播放源名：播放源还在用它现在的名字，删了用下载时记下的；读不了的下载（旧格式、数据坏了：原生那边启动时认不出这一集，或这里认不出元数据）连同已下载的数据一起删掉；按影视分组、离线播放的线路（按文件标识读本地缓存）；链接过期的（`renew`）用原选集再解析、`Downloads.renew` 交回新地址。有进行中的下载时，没有页面在看也每 5 秒轮询一次（续期要用） |
 
@@ -130,6 +132,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `playback-source.ts` | 播放源匹配（见下） |
 | `match/` | 匹配的纯函数：`target.ts` 从影视详情取匹配目标；`title.ts` 片名解析；`score.ts` 打分与分档；`keywords.ts` 搜索关键词（见下） |
 | `source-search.ts` | 在所有实例上并发搜索一组关键词，每个实例的结果合并去重（“选择播放源”页） |
+| `library/scrape.ts` | 刮削：播放源上的一部片（片名、年份、类型）→ 首页来源里的条目（海报、评分等）。在媒体库里搜片名（不行再搜主名），候选反过来用播放源匹配的打分比对（候选当目标、这部片当播放源影片），强匹配直接用、否则最好的弱匹配；片名里写着季号时按那一季比、记下季号。结果（找不到的也记）存在片库索引里，按“媒体库插件 + 规范化片名 + 年份 + 类型”认；同时最多 2 个在刮，同一部只刮一次。“选择播放源”页给没有海报的片子补海报、片库的海报墙都用它 |
 | `recommend.ts` | 猜你喜欢：几份相关推荐轮流取、去重、去掉看过与收藏的 |
 | `theme.ts` | 套用主题：颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 token，`setTheme`；深浅 `setColorScheme`（`darkWhile()` 让播放页在时保持深色）；玻璃交给 `ui/glass`；失败回到默认 |
 

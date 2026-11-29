@@ -19,7 +19,9 @@ pub use section::{
     BuiltinSection, Fact, Page, Section, SectionLayout, Tile, default_detail_sections,
     normalize_sections,
 };
+pub(crate) use source::RawBrowse;
 pub use source::{
-    Episode, MAX_CONNECTIONS, PlayLine, SourceDetail, SourceItem, SourceKind, SourcePage,
+    BrowsePage, Episode, MAX_CONNECTIONS, PlayLine, SourceDetail, SourceFolder, SourceItem,
+    SourceKind, SourcePage,
 };
 pub use theme::{Appearance, GlassSpec, ShapeSpec, ThemeSpec};

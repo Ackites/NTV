@@ -29,6 +29,7 @@ export const source = { search, detail, validate };
 | `search(keyword, page)` | `{ items: SourceItem[], hasMore }` | 匹配播放源、“选择播放源”页。`keyword` 是影视的片名，或换的别的写法（去掉季号的主名、主标题、又名，见下文），已去首尾空白；`page` 目前总是 1 |
 | `detail(id)` | `SourceDetail \| null` | 候选影片的详情；之前记住的影片每次打开详情页时也会取一次（列出选集、“继续播放”）。没有这部时返回 `null` |
 | `validate()` | 整理过的实例配置项，或什么都不返回 | 添加播放源时“测试并保存”。见下文 |
+| `browse(path)` | `{ folders?, items? } \| null` | 可选。片库：列出一层目录，见下文“片库”。导出了它，这个播放源才进片库 |
 | `resolve(url)` | `{ url, headers?, connections?, expiresAt?, subtitles? } \| null` | 可选。播放（下载、投屏）一集写了 `resolve: true` 的选集之前，把它的 `url` 换成媒体地址。见下文“自己换播放地址” |
 
 ### validate：测试连接并整理配置项
@@ -164,6 +165,26 @@ export const source = { search, detail, resolve };
   - Cookie 在 `@setting`，可以扫码登录（`@login qrcode COOKIE`，见[扫码登录](login.md)）也可以手动粘贴；接口换发 `__puus` 时更新进 `storage`（用户改了 Cookie 就从新的开始）；
   - 直链里的 `Expires` 交给宿主（`expiresAt`），到期前换新；接口请求遇到网络错误、429、5xx 时退避重试，带上网页版的 `Origin`、`Referer` 与 PC 客户端的 UA。
 - 蓝光原盘：ISO 镜像、散放的 `.m2ts` 直接作为一集给出（地址没有扩展名也行，播放器开播时自己认）；BDMV 文件夹由插件找正片，一般是 `BDMV/STREAM` 里最大的 `.m2ts`（两个示例都这样做：夸克按文件夹名字里的 BluRay / 原盘 等标记把它当电影）。
+
+## 片库 `browse`
+
+片库把用户选的几个目录里的影片扫出来、按片名到首页来源（TMDB / 豆瓣）刮削海报与资料，聚合成一面海报墙。播放源要导出 `source.browse(path)` 才进片库：资源站（苹果 CMS）这类只能搜索、列不出“我有什么”的不导出。
+
+```js
+async function browse(path) {
+  // path：空串是根目录，其余是你自己给出的子目录 path
+  return {
+    folders: [{ path: "d/123", name: "电影" }],          // 往下走的子目录
+    items: [{ id: "f/456/肖申克的救赎.1994.mkv", title: "肖申克的救赎", year: "1994", kind: "movie" }],
+  };
+}
+```
+
+- **一次只列一层**。宿主用它做两件事：选目录的界面一层层点进去；扫描时从选定的目录往下走（最多 8 层、每个播放源 2000 个目录）。
+- **在这一层认出影片**：视频文件是一部电影；剧集文件夹（里面是分集）、蓝光原盘文件夹（里面是 `BDMV`）本身算一部，作为 `items` 给出，不要再放进 `folders`。判断只看这一层的内容（被列出的目录自己），不要为了判断去列每个子目录：列“剧集/请回答1988/”时发现里面全是分集，就把它自己作为一部剧给出、`folders` 为空。
+- 影片与搜索结果的格式相同：`id` 交回 `detail`，`title` 只写片名本身，能看出年份、类型的写上（刮削时用来比对）。
+- `path` 是你自己定的写法（网盘的文件夹 id、WebDAV 的地址），要稳定：片库按它记住用户选的目录。目录没了返回 `null`。
+- 列表放进 `cache` 几分钟：扫描会一个个目录列下去。
 
 ## 建议
 

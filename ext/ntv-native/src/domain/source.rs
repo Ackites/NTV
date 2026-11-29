@@ -251,6 +251,67 @@ pub struct SourcePage {
     pub has_more: bool,
 }
 
+/// At most this many subdirectories and videos are listed per level (the rest are dropped: thousands of videos in one directory is rare, and scans have a total limit too).
+pub const MAX_BROWSE_FOLDERS: usize = 2000;
+pub const MAX_BROWSE_ITEMS: usize = 5000;
+
+/// One directory on a playback source (listed by `source.browse`): used to pick a library directory and descended into when scanning.
+#[derive(Debug, Clone, PartialEq, JsObject, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceFolder {
+    /// The directory in the plugin's own form (such as a cloud drive's folder id or a WebDAV URL), handed back to `browse` unchanged; it must be stable (the library remembers the chosen directory by it).
+    #[serde(deserialize_with = "lenient::string")]
+    pub path: String,
+    /// The display name.
+    #[serde(deserialize_with = "lenient::string")]
+    pub name: String,
+}
+
+/// One directory level (`source.browse(path)`): the subdirectories to descend into and the videos recognized on this level.
+/// The plugin recognizes them by its own rules: a video file is a movie, while a series folder (holding episodes) or a Blu-ray folder counts as one work and is given as a video instead of as a subdirectory.
+/// Videos have the same format as search results (the id goes back to `detail`).
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowsePage {
+    pub folders: Vec<SourceFolder>,
+    pub items: Vec<SourceItem>,
+}
+
+/// One directory level as a plugin writes it: either part may be omitted and a badly written entry is dropped on its own.
+#[derive(Deserialize)]
+pub(crate) struct RawBrowse {
+    #[serde(default, deserialize_with = "lenient::list")]
+    folders: Vec<SourceFolder>,
+    #[serde(default, deserialize_with = "lenient::list")]
+    items: Vec<SourceItem>,
+}
+
+impl RawBrowse {
+    /// Normalization: trimmed, directories without a path or name and invalid videos dropped, deduplicated by path and id, each with its own limit.
+    pub(crate) fn normalize(self) -> BrowsePage {
+        let mut seen = std::collections::HashSet::new();
+        let folders = self
+            .folders
+            .into_iter()
+            .filter_map(|f| {
+                let (path, name) = (f.path.trim().to_owned(), f.name.trim().to_owned());
+                (!path.is_empty() && !name.is_empty() && seen.insert(path.clone()))
+                    .then_some(SourceFolder { path, name })
+            })
+            .take(MAX_BROWSE_FOLDERS)
+            .collect();
+        let mut ids = std::collections::HashSet::new();
+        let items = self
+            .items
+            .into_iter()
+            .filter_map(SourceItem::normalize)
+            .filter(|i| ids.insert(i.id.clone()))
+            .take(MAX_BROWSE_ITEMS)
+            .collect();
+        BrowsePage { folders, items }
+    }
+}
+
 pub fn is_media_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     if !(lower.starts_with("http://") || lower.starts_with("https://")) {
@@ -432,6 +493,28 @@ mod tests {
                 .subtitles
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn 整理一层目录_写得不对的条目丢掉_去重() {
+        let raw: RawBrowse = serde_json::from_value(json!({
+            "folders": [{ "path": " d1 ", "name": " 电影 " }, { "path": "d1", "name": "重复" }, { "path": "", "name": "空" }, 3],
+            "items": [{ "id": 1, "title": "片" }, { "id": "1", "title": "重复" }, { "title": "没有 id" }],
+        }))
+        .unwrap();
+        let page = raw.normalize();
+        assert_eq!(
+            page.folders,
+            [SourceFolder {
+                path: "d1".into(),
+                name: "电影".into()
+            }]
+        );
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].id, "1");
+        // Either may be omitted
+        let empty: RawBrowse = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(empty.normalize(), BrowsePage::default());
     }
 
     #[test]

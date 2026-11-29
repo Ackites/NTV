@@ -17,6 +17,9 @@ mod application;
 pub mod cli;
 mod domain;
 mod infrastructure;
+mod library_files;
+
+pub use library_files::LibraryFiles;
 
 use std::{collections::BTreeMap, future::Future};
 
@@ -24,11 +27,11 @@ use nsh_core::prelude::*;
 
 pub use application::{builtins::BuiltinPlugin, runtime::PluginRef};
 pub use domain::{
-    Appearance, BuiltinSection, Capability, ConfigField, ConfigLevel, ConfigOption, Episode, Fact,
-    FieldKind, GlassSpec, LoginKind, LoginPoll, LoginSpec, LoginStatus, Media, MediaDetail,
-    MediaKind, MediaPage, Person, PlayLine, PluginManifest, QrLogin, QrMatrix, Resolved, Season,
-    Section, SectionLayout, ShapeSpec, SourceDetail, SourceItem, SourceKind, SourcePage, ThemeSpec,
-    Tile,
+    Appearance, BrowsePage, BuiltinSection, Capability, ConfigField, ConfigLevel, ConfigOption,
+    Episode, Fact, FieldKind, GlassSpec, LoginKind, LoginPoll, LoginSpec, LoginStatus, Media,
+    MediaDetail, MediaKind, MediaPage, Person, PlayLine, PluginManifest, QrLogin, QrMatrix,
+    Resolved, Season, Section, SectionLayout, ShapeSpec, SourceDetail, SourceFolder, SourceItem,
+    SourceKind, SourcePage, ThemeSpec, Tile,
 };
 
 use application::{
@@ -48,6 +51,7 @@ fn native(registry: &mut Registry) {
     registry.module::<Sources>();
     registry.module::<Resolvers>();
     registry.module::<Themes>();
+    registry.module::<LibraryFiles>();
 }
 
 /// Runs one call on a plugin thread, registering its cancellation token and turning a failure into a Chinese string (a cancelled call giving "已取消").
@@ -207,6 +211,14 @@ impl Sources {
     ) -> Result<SourcePage, String> {
         invoke(plugin, "source.search", move |p, s| async move {
             source::search(&p, s, &keyword, page).await
+        })
+        .await
+    }
+
+    /// Lists one directory (`path` empty for the root), for picking and scanning library directories; null when the plugin exports no `browse` (such a source stays out of the library).
+    pub async fn browse(plugin: PluginRef, path: String) -> Result<Option<BrowsePage>, String> {
+        invoke(plugin, "source.browse", move |p, s| async move {
+            source::browse(&p, s, &path).await
         })
         .await
     }

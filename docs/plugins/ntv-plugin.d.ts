@@ -168,6 +168,18 @@ declare namespace NTV {
      * It returns `null` when it cannot. A URL expiring during playback or a download is resolved again by the host (a renewal), so no lifetime has to be worked out here.
      */
     resolve?(url: string): MaybePromise<Resolved | null>;
+    /**
+     * The library: lists one directory (`path` empty for the root), returning the subdirectories to descend into and the films recognized at this level:
+     * a video file is a movie, while a series folder and a Blu-ray folder are films of their own, given as films rather than as subdirectories.
+     * Only a plugin exporting it joins the library (picking directories, scanning and scraping into a poster wall). A directory gone gives `null`.
+     */
+    browse?(path: string): MaybePromise<BrowsePage | null>;
+  }
+
+  /** One directory: `folders` to descend into and `items` the films recognized at this level (in the same format as search results, with their ids handed back to `detail`). */
+  interface BrowsePage {
+    folders?: { path: Id; name: string }[] | null;
+    items?: SourceItem[] | null;
   }
 
   interface SourceItem {
