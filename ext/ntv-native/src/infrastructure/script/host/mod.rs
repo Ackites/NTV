@@ -7,8 +7,10 @@
 //! | `storage` | The plugin's own persistent key-values (a login state, a cache) | [`storage`] |
 //! | `cache` | The plugin's in-memory cache (with a time to live, shared across calls, never on disk) | [`memo`] |
 //! | `console` | Logging (`log` / `info` / `warn` / `error`) into the app log | [`console`] |
+//! | `smb` | `list(url, { username, password }?)` listing a directory in an SMB share | [`smb`] |
 //! | `config` | The config items the user filled in (read-only, only the declared ones, given by type: switches as booleans) | this file |
 //!
+//! Going online only reaches the hosts a plugin declares (redirects in `http` are checked hop by hop and an `smb` host must be declared too); the other capabilities touch neither the network nor the file system.
 
 pub mod console;
 mod crypto;
@@ -16,6 +18,7 @@ mod html;
 pub mod http;
 mod http_cache;
 pub mod memo;
+pub mod smb;
 pub mod storage;
 mod ttl_cache;
 pub mod util;
@@ -34,6 +37,7 @@ use serde_json::Value;
 
 pub use http::{FetchFuture, Fetcher, allowed_url};
 pub use memo::Memo;
+pub use smb::{NetworkShares, Shares};
 pub use storage::PluginStorage;
 
 use super::cancel::CancelToken;
@@ -50,10 +54,13 @@ pub trait Timer {
     fn sleep(&self, duration: Duration) -> SleepFuture;
 }
 
+/// The external services the host depends on and this call's constraints: the network, SMB, plugin storage, the in-memory cache, timers, plus the cancellation token and the deadline.
 /// In the app the network and timers go through the engine thread ([`crate::infrastructure::worker`]) and storage is a file on the device; in tests these are fakes.
 #[derive(Clone)]
 pub struct Services {
     pub fetcher: Rc<dyn Fetcher>,
+    /// Lists an SMB directory (`smb.list`).
+    pub shares: Rc<dyn Shares>,
     pub storage: PluginStorage,
     /// The plugin's in-memory cache (`cache`).
     pub memo: Memo,
@@ -70,6 +77,7 @@ impl Services {
     pub fn with_fetcher(fetcher: Rc<dyn Fetcher>) -> Self {
         Self {
             fetcher,
+            shares: Rc::new(NetworkShares),
             storage: PluginStorage::memory(),
             memo: Memo::new(),
             timer: Rc::new(ThreadTimer),
@@ -219,6 +227,7 @@ pub(super) fn install<'js>(
     util::install(ctx)?;
     storage::install(ctx)?;
     memo::install(ctx)?;
+    smb::install(ctx)?;
     console::install(ctx)
 }
 

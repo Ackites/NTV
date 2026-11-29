@@ -357,6 +357,21 @@ if (hit) return JSON.parse(hit);
 - 与 `storage` 的分工：要跨重启保留的（登录令牌）放 `storage`；能重新算出来、只是想省一次请求的放 `cache`；
   整个 HTTP 响应能直接复用的，用请求上的 `cache: 秒数`（见上文“缓存”）更省事。
 
+## `smb`：SMB 共享
+
+局域网里的 Windows 共享文件夹、NAS（SMB 2/3，不支持 SMB1）。地址写成 `smb://主机[:端口]/共享名/路径`，中文等按 URL 规则编码（`encodeURIComponent` 每一级）；主机要在 `@hosts` 里（地址由用户填写时写 `*`）。
+
+| 函数 | 说明 |
+|---|---|
+| `smb.list(url, { username?, password? }?)` | 列出目录：`[{ name, dir, size }]`，按名字排好，不含 `.` 与 `..`，最多一万项；没给用户名时以访客登录。出错时抛中文原因（“SMB 登录失败：用户名或密码不对”“SMB 共享里找不到这个文件或目录”“连不上 SMB 服务器：…”） |
+
+```js
+const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { username: config.username, password: config.password });
+// [{ name: "肖申克的救赎 (1994).mkv", dir: false, size: 8589934592 }, { name: "请回答1988", dir: true, size: 0 }]
+```
+
+读文件不在这里：选集写 `smb://` 地址，账号放在 `headers` 的 `Authorization: "Basic " + util.base64Encode(用户 + ":" + 密码)` 里（与 WebDAV 一样，不要写进地址：地址会存进播放历史与下载记录），播放、下载与投屏由宿主自己读。外挂字幕的地址也可以是 `smb://`。每次调用会连到服务器（同一个服务器与用户共用一条连接），列表放进 `cache` 几分钟。完整的例子是 [examples/smb.js](examples/smb.js)。
+
 ## `console`：日志
 
 `console.log` / `info` / `debug`（信息）、`console.warn`（警告）、`console.error`（错误），写进应用日志，前缀 `ntv.plugin[插件 id]`。参数用空格连接，对象写成 JSON。

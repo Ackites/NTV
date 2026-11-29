@@ -37,9 +37,11 @@ use serde_json::Value;
 #[cfg(test)]
 pub use host::ThreadTimer;
 pub use host::{
-    CALL_DEADLINE, FetchFuture, Fetcher, Memo, PluginStorage, Sandbox, Services, SleepFuture, Stop,
-    Timer, allowed_url,
+    CALL_DEADLINE, FetchFuture, Fetcher, Memo, NetworkShares, PluginStorage, Sandbox, Services,
+    SleepFuture, Stop, Timer, allowed_url,
 };
+#[cfg(test)]
+pub use host::{Shares, smb::ShareFuture};
 
 /// A minimal executor for tests: it only polls and never waits, which suits a fake Fetcher that is ready at once.
 #[cfg(test)]

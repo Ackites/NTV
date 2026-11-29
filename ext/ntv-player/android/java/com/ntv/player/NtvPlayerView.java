@@ -369,6 +369,8 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         put(data, "code", error.getErrorCodeName());
         int status = httpStatus(error);
         if (status > 0) put(data, "status", status);
+        String reason = Smb.reasonOf(error);
+        if (reason != null) put(data, "reason", reason);
         emit("error", data);
     }
 

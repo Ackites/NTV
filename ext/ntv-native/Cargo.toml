@@ -40,6 +40,8 @@ scraper = { version = "0.29", default-features = false, features = ["errors"] }
 ego-tree = "0.11"
 ureq = { version = "3.5", optional = true }
 qrcode = { version = "0.15.0", default-features = false }
+# The SMB client (the plugin's smb.list): it shares its connection pool with ntv-player
+ntv-smb = { path = "../ntv-smb" }
 
 [features]
 # The command line plugin runner (src/cli.rs, the ntv-plugin bin): only for debugging plugins on the computer, the app does not enable it

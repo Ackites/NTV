@@ -1,0 +1,151 @@
+//! `smb://` addresses: `smb://host[:port]/share/path`. The path was percent-encoded by the URL rules (Chinese, spaces) and is decoded here.
+//!
+//! An address may not carry an account (as in `smb://user@host/share`): the address ends up in playback history, download records and logs,
+//! so the credentials go into an episode's `Authorization: Basic` header ([`crate::Credentials`]).
+
+use url::Url;
+
+use crate::SmbError;
+
+/// A parsed `smb://` address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmbAddress {
+    /// The host name or IP (lowercase, IPv6 in brackets) without the port: a plugin's `@hosts` is checked against it.
+    host: String,
+    /// The host, or `host:port` when a port is given (which the smb crate accepts as it is).
+    server: String,
+    /// The share name.
+    share: String,
+    /// The path inside the share (decoded) with the levels separated by `/` (smb2's form); an empty string for the share's root.
+    path: String,
+}
+
+impl SmbAddress {
+    /// Whether the address is an `smb://` one (only the scheme is looked at, nothing else is validated).
+    pub fn is_smb(url: &str) -> bool {
+        url.trim()
+            .get(..6)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("smb://"))
+    }
+
+    pub fn parse(url: &str) -> Result<Self, SmbError> {
+        let invalid = |why: &str| SmbError::Address(format!("{why}：{url}"));
+        if !Self::is_smb(url) {
+            return Err(invalid("不是 smb:// 地址"));
+        }
+        let parsed = Url::parse(url.trim()).map_err(|_| invalid("地址写得不对"))?;
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err(invalid("地址里不能写账号密码"));
+        }
+        // smb is not a "special scheme" in the URL standard, so the host keeps its case: host names are case insensitive, so it is lowercased (the pool identifies connections by it)
+        let host = parsed
+            .host_str()
+            .filter(|h| !h.is_empty())
+            .ok_or_else(|| invalid("缺少主机"))?
+            .to_ascii_lowercase();
+        let server = match parsed.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.clone(),
+        };
+        let mut segments = Vec::new();
+        for raw in parsed.path_segments().into_iter().flatten() {
+            if raw.is_empty() {
+                continue;
+            }
+            let segment = percent_decode(raw).ok_or_else(|| invalid("路径不是 UTF-8"))?;
+            if segment.contains('\\') || segment == ".." || segment == "." {
+                return Err(invalid("路径里有不允许的名字"));
+            }
+            segments.push(segment);
+        }
+        let mut segments = segments.into_iter();
+        let share = segments.next().ok_or_else(|| invalid("缺少共享名"))?;
+        let path = segments.collect::<Vec<_>>().join("/");
+        Ok(Self {
+            host,
+            server,
+            share,
+            path,
+        })
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn server(&self) -> &str {
+        &self.server
+    }
+
+    pub fn share(&self) -> &str {
+        &self.share
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+/// Percent decoding (`%E5%BD%B1` → "影"); `None` when the result is not UTF-8. A `+` in a path is not a space and is kept.
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+        {
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 解析主机端口共享与路径_中文与空格解码() {
+        let a = SmbAddress::parse(
+            "SMB://NAS.local:4450/影视/电影/%E8%82%96%E7%94%B3%E5%85%8B 1994.mkv",
+        )
+        .unwrap();
+        assert_eq!((a.host(), a.server()), ("nas.local", "nas.local:4450"));
+        assert_eq!(a.share(), "影视");
+        assert_eq!(a.path(), "电影/肖申克 1994.mkv");
+        // The share's root: a trailing slash does not count
+        let root = SmbAddress::parse("smb://192.168.1.10/media/").unwrap();
+        assert_eq!(
+            (root.server(), root.share(), root.path()),
+            ("192.168.1.10", "media", "")
+        );
+        // + is not a space; a % not followed by hexadecimal digits is kept as it is
+        let odd = SmbAddress::parse("smb://h/s/a+b%zz.mkv").unwrap();
+        assert_eq!(odd.path(), "a+b%zz.mkv");
+    }
+
+    #[test]
+    fn 不收的地址() {
+        for url in [
+            "http://h/s",
+            "smb://",
+            "smb://h",
+            "smb://h/",
+            "smb://u:p@h/s/a.mkv",
+            "smb://u@h/s",
+            "smb://h/s/%5C..%5Cx",
+            "smb://h/s/%FF",
+        ] {
+            assert!(SmbAddress::parse(url).is_err(), "{url}");
+        }
+        assert!(SmbAddress::is_smb(" Smb://h/s"));
+        assert!(!SmbAddress::is_smb("smb:/h"));
+    }
+}

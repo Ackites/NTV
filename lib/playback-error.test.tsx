@@ -29,5 +29,9 @@ test("其余错误码按前缀归类", () => {
 
 test("认不出或缺少错误码时显示未知错误，不透出原始信息", () => {
   expect(describePlaybackError({ message: "Source error", code: "ERROR_CODE_UNSPECIFIED" })).toBe("未知错误");
+  // The player gave a reason (SMB): it is used instead of guessing from the error code
+  expect(
+    describePlaybackError({ message: "Source error", code: "ERROR_CODE_IO_UNSPECIFIED", reason: "SMB 登录失败：用户名或密码不对" }),
+  ).toBe("SMB 登录失败：用户名或密码不对");
   expect(describePlaybackError({ message: "Source error" })).toBe("未知错误");
 });

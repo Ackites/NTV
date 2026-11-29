@@ -452,6 +452,22 @@ declare namespace NTV {
     keys(): string[];
   }
 
+  /**
+   * SMB shares (Windows shared folders, NAS; SMB 2/3). The URL is `smb://host[:port]/share/path` with Chinese and the rest in the path percent encoded;
+   * the host has to be in `@hosts`. Reading files is not here: an episode writes the `smb://` URL and an `Authorization: Basic` header and the player reads it itself.
+   */
+  interface Smb {
+    /** Lists a directory (sorted by name, without `.` and `..`, 10000 entries at most); without a user name it is a guest. A failure throws a Chinese reason (a failed login, not found...). */
+    list(url: string, account?: { username?: string; password?: string }): Promise<SmbEntry[]>;
+  }
+
+  interface SmbEntry {
+    name: string;
+    dir: boolean;
+    /** The file's size in bytes, 0 for a directory. */
+    size: number;
+  }
+
   interface Cache {
     /** The value while valid, `null` when absent or expired. */
     get(key: string): string | null;
@@ -478,6 +494,8 @@ declare const crypto: NTV.Crypto;
 declare const storage: NTV.Storage;
 /** A plugin's memory cache: it has a lifetime, is shared across calls, never touches the disk and may be evicted at any time. */
 declare const cache: NTV.Cache;
+/** Lists a directory in an SMB share. */
+declare const smb: NTV.Smb;
 declare const console: NTV.Console;
 declare function atob(data: string): string;
 declare function btoa(data: string): string;

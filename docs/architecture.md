@@ -45,9 +45,9 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 | 层 | 内容 |
 |---|---|
-| `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`subtitle.rs` 外挂字幕（选集与换来的地址带的 `subtitles`：只认 http(s)、按扩展名推断格式、去重、最多 20 条）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
+| `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`subtitle.rs` 外挂字幕（选集与换来的地址带的 `subtitles`：只认 http(s) 与 smb、按扩展名推断格式、去重、最多 20 条）；`resolve.rs`；`theme.rs`。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
 | `application/` | `runtime.rs` 插件运行时：读 `PluginRef` 里源码的清单，检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`），以及各用例共用的返回值读取（`decode`、`array`、`page_parts`：形状不对时报“插件返回的数据无效”）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
-| `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`html`、`crypto`、`storage`、`cache`、`console`、`config`） |
+| `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`html`、`crypto`、`storage`、`cache`、`console`、`config`、`smb`：列 SMB 目录，经 `Services.shares`，另开线程调 ntv-smb，主机按 `@hosts` 检查） |
 | `infrastructure/worker.rs`、`net.rs`、`host_limit.rs` | 插件线程池：调用在 2～4 个专用线程上并行执行，网络与计时经通道回到引擎线程（`net.rs`：nsh 的 `fetch`、`timer`；`host_limit.rs`：同一站点同时最多 6 个请求，多出的排队，排队的不等了就让给下一个） |
 | `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
 | `library_files.rs` | `LibraryFiles`：片库索引文件的读出与整个写入（`<应用数据目录>/library/index.json`，先写临时文件再改名；没有应用数据目录时只在内存里）。应用数据目录由 TSX 传入（`process.dataDir`）：nsh 的 `data_dir()` 只在引擎进入了反应式运行时时能取，片库在定时器回调里合并写盘时取不到 |
@@ -211,6 +211,18 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 - 手机上非全屏锁竖屏、全屏锁横屏；平板不限制方向。非全屏时都是上下排，不分左右栏：视频、封面与片名（资料行写年份、地区、类型、评分；文字与封面垂直居中）、简介、线路与选集、演职员（简介与演职员取媒体库插件的详情，加载失败时不显示）。整页是一个滚动视图，视频是它的第一块：竖排时视频贴顶整宽、`position: sticky` 钉在顶上；平板横放时视频是页边距之间的大圆角块（宽度占满页边距之间，高度按 16:9、不超过第一屏扣掉状态栏、顶上间距与露出的一截），随页面滚动；全屏时这一块铺满整屏、页面回到顶上且 `scrollable` 关掉。几种版式只改尺寸、类名与样式，视频始终是同一个节点，旋转、进出全屏不重新加载。返回钮：平板非全屏时一直显示，竖放、横放都钉在视频左上角（控制层在那里留空位），不用先点视频；手机上与全屏时在控制层里，点视频显示控制层时才出现（不挡画面）。平板横放、非全屏时视频占了第一屏的大半，在视频上竖滑是滚动页面：手势层不拦原生滚动（`onShouldBlockNativeResponder` 返回 false），竖向拖动由页面接走，亮度与音量只在全屏时竖滑调；其余版式手势层一旦开始就不让给页面的滚动（`onPanResponderTerminationRequest`），亮度与音量按按下的位置在视频里的左右半边分。
 - 续播与重试都用「本集加载完成后跳转一次」（`pendingSeek`）；本集加载前不记录历史。剩余不到 15 秒视为看完，续播从下一集开头开始。换线路时尽量停在同一集。
 
+## ntv-smb（`ext/ntv-smb`）
+
+SMB 客户端，ntv-native（插件的 `smb.list`）与 ntv-player（播放器读文件）都依赖它，链接进应用的只有一份、连接池也只有一个。协议由纯 Rust 的 [smb2](https://crates.io/crates/smb2) 实现（SMB 2/3、签名与加密、NTLM，不支持 SMB1），跑在 smol 运行时上，对外是同步函数（`futures::executor::block_on`），调用方放在自己的线程上。
+
+| 文件 | 内容 |
+|---|---|
+| `address.rs` | `smb://主机[:端口]/共享名/路径`：百分号解码、主机小写，地址里写账号密码的不收（会进历史与下载记录） |
+| `credentials.rs` | 账号：选集的 `Authorization: Basic` 请求头或插件给的用户名密码，没有时为访客；`Debug` 不打密码 |
+| `client.rs` | 连接池：每个“服务器 + 用户”一个 `SmbClient` 与连上的共享；列目录、打开文件在连接的锁里做，打开得到的 `FileReader` 读的时候不持锁，几个读者在同一个会话上同时读；smb2 自己重连（只重放读、列目录），断线超时仍失败时扔掉连接再试一次 |
+| `error.rs` | 出错原因（中文）：登录失败、没有权限、找不到、文件 / 目录不对、连不上（可重连再试）、其他 |
+| `live_tests.rs` | 对着真服务器的测试（设了 `NTV_SMB_TEST` 才跑，见 testing.md） |
+
 ## ntv-player（`ext/ntv-player`）
 
 Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java 视图 `com.ntv.player.NtvPlayerView` 并把属性、命令转成 JNI 调用；Java 发来的事件（JSON）原样交给 NSH。所有调用都在 Android UI 线程。`src` 与 `headers` 常在同一批属性里先后到达，合并到下一帧统一生效。
@@ -228,15 +240,17 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 | `session` | object \| null | 正在播放的信息 `{ title, subtitle, hasNext }`：给了就接系统的媒体会话与后台播放服务（见下面“后台播放”），null 收起 |
 | `cast` | object \| null | 投屏中电视的状态 `{ state, position, duration, deviceName }`：媒体会话改为显示、控制电视；null 为本地播放 |
 
-命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码）、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效；`video` 为能选的各档高度，从高到低，只有一档时为空）、`info`（视频信息，见 `StreamInfo`：送进解码器的格式、解码器名、丢帧、屏幕的 HDR 能力；换集时先报一次空的，自适应切档时跟着变）、`levels`（`{ brightness, volume }`，创建时与每次调节后）、`media`（通知栏、锁屏、耳机按键上的操作与系统让播放器停下：`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）、`expired`（这一集分段传输的链接过期，等 TSX 交回新地址）。播放中保持亮屏。
+命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status?, reason? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码，`reason` 为能直接给用户看的原因（SMB））、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效；`video` 为能选的各档高度，从高到低，只有一档时为空）、`info`（视频信息，见 `StreamInfo`：送进解码器的格式、解码器名、丢帧、屏幕的 HDR 能力；换集时先报一次空的，自适应切档时跟着变）、`levels`（`{ brightness, volume }`，创建时与每次调节后）、`media`（通知栏、锁屏、耳机按键上的操作与系统让播放器停下：`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）、`expired`（这一集分段传输的链接过期，等 TSX 交回新地址）。播放中保持亮屏。
 
 画面输出到 `SurfaceView`（Media3 推荐）：HDR10 / HLG / 杜比视界要经 SurfaceView 才按 HDR 显示（`TextureView` 只有 Android 13 起的有限支持），也更省电，并按片源帧率切换屏幕刷新率（Media3 默认只在能无缝切换时切）。代价：画面不在应用的绘制树里，压在视频上的玻璃控件取不到背后的画面，只剩半透明底；SurfaceView 也不受父布局裁切，所以“填充”不能靠把画面层放大后裁掉，改由解码器在画面层范围内裁切。解码器打开回退（`setEnableDecoderFallback`）：首选的硬件解码器初始化失败时换下一个能解的。
 
 音频解码：系统解码器优先，系统解不了的交给 FFmpeg 扩展（`android/ffmpeg`，`EXTENSION_RENDERER_MODE_ON`：`FfmpegAudioRenderer` 排在 `MediaCodecAudioRenderer` 之后，由 `DefaultRenderersFactory` 按类名反射加载）。扩展编进了 AC-3、E-AC-3（含全景声的床层）、DTS（含 DTS-HD 的核心层）、TrueHD / MLP、ALAC，以及兜底的 FLAC、MP3、AAC、PCM；手机普遍没有前几种的系统解码器，原盘 / Remux 的音轨以前只有画面没有声音（不支持的音轨不列在音轨里）。视频只用系统解码器（硬解覆盖 H.264 / HEVC / VP9 / AV1，手机软解 4K 不现实），没有编 Media3 的实验性 FFmpeg 视频渲染器。音轨名后面带编码与声道（`TrackMenu`：“英语 · TrueHD 7.1”），原盘常有同一语言的几条音轨。
 
-Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`Subtitles`（字幕层与字幕样式）、`Quality`（清晰度：各档高度与偏好）、`Delays`（字幕与音频延迟）、`MediaInfo`（视频信息）、`Codecs`（编码、声道、动态范围的写法，音轨名与视频信息共用）、`disc/`（蓝光 M2TS 与 ISO，见下）、`MediaSources`（给一集建媒体源：数据源、HLS 去广告、ASS 交给 libass、合并外挂字幕）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换，音轨名带编码与声道）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
+Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`Subtitles`（字幕层与字幕样式）、`Quality`（清晰度：各档高度与偏好）、`Delays`（字幕与音频延迟）、`MediaInfo`（视频信息）、`Codecs`（编码、声道、动态范围的写法，音轨名与视频信息共用）、`disc/`（蓝光 M2TS 与 ISO，见下）、`MediaSources`（给一集建媒体源：数据源、HLS 去广告、ASS 交给 libass、合并外挂字幕）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换，音轨名带编码与声道）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`Smb` / `SmbDataSource`（SMB 共享里的文件，见下）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
 
 HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代理共用一个客户端和连接池）：重定向跳到别的源（协议、主机或端口与最初的地址不同）时，网络拦截器去掉 `Authorization`、`Cookie`、`Proxy-Authorization`，网盘的凭据不会随重定向带到 CDN 或别的站；同源的照常带，http 与 https 之间的重定向照常跟随。不用 Media3 自带的 `DefaultHttpDataSource`：它每一跳都原样带上全部请求头，又没有按跳改请求头的地方。没给 User-Agent 时用系统的（`http.agent`，与原来的 HttpURLConnection 一样）；TLS 先用现代套件，握不上时退到兼容套件（老资源站）。
+
+**SMB**：一集的地址是 `smb://` 时，`Http.network` 把网络这一层换成 `SmbDataSource`（凭据取选集的 `Authorization: Basic`，没有时为访客），于是播放、下载与投屏中转（`smb://` 一律经代理，电视不认）都读得到，蓝光 M2TS / ISO 那一层照常套在外面；外挂字幕按地址分开（`Smb.or`）。数据经 JNI 从 Rust（`src/smb.rs`，句柄表；协议在 ntv-smb）读：ExoPlayer 每次只读几十 KB，所以按 1 MiB 一块向 Rust 要、块里的再一点点交出去。出错时 Rust 抛 `Smb.SmbException`（中文原因），`error` 事件带上 `reason`，播放页直接显示它（不按错误码猜成“网络异常”）。
 
 **分段并发传输**（[transfer.md](transfer.md)，`com.ntv.player.transfer`）：网盘按单条连接限速，单个文件要多条连接（`connections > 1`）或能续期时，`Http.network` 把网络这一层换成 `TransferDataSource` → `TransferHub`：文件切成 2 MiB 的块，几条连接（只用 HTTP/1.1）同时拉相邻区间、按顺序交出，慢启动、跳转后让出连接、读者走开后暂留 10 秒、断线续传、限流时少用一条连接，内存按设备内存定预算（32～128 MiB，堆外）；同一个文件的播放、下载与投屏中转共用拉回的块。不支持分段的站退回普通读取。直链过期时停下等续期（最多 30 秒）。不依赖 Android，桌面 JVM 上有测试（`android/test-transfer.ps1`）。
 
@@ -348,6 +362,8 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 | 播放源是“插件 + 实例” | 资源站只差接口地址；一个插件多个实例，表单由 `@field` 生成，不用为每种播放源写页面 |
 | 解析插件用 `@match` 声明范围，与 `@hosts` 分开 | “哪些地址交给我”与“我能访问哪里”是两回事；按域名匹配，结果可缓存 |
 | 播放源自己的地址由它自己换（`source.resolve`），网页解析只做跨播放源的网页 | 网盘的签名直链、要登录状态的地址只有那个播放源懂：交给它自己，不出现在用户的设置里、也不会被误停用，地址可以是插件自己定的写法；网页播放页（官方平台、分享页）与播放源无关、解析服务常换，才做成用户选装、排序的独立插件 |
+| SMB 用纯 Rust 的 smb2，不用 smbj、不用 `smb` crate | smbj（Java）依赖的 BouncyCastle 一个 jar 就 10 MB，nsh 打包不裁剪；`smb` crate 依赖的 sspi 锁死了一串预发布版加密库（pkcs1、p256……），与 nsh 自带的 QuickJS 标准库要的正式版冲突，应用链接不起来。smb2 的 NTLM 自己实现、依赖都是正式版，按位置读支持并发、自动重连，每个 ABI 约 1.4 MB |
+| SMB 列目录给插件、读文件在播放器里 | 与 HTTP 的分工一样：插件只找片、给地址与凭据，视频数据不从插件沙箱过；凭据放请求头不进地址，历史与下载记录里没有密码 |
 | 去广告不开放给插件 | 在播放器线程上同步执行，起播延迟敏感 |
 | 存储键换新、不做迁移 | 约定：不保留向后兼容 |
 | Tab 导航自绘，不用系统 `TabBar` | 图标是 Canvas 画的；悬浮玻璃胶囊只能自绘 |

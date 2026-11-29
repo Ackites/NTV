@@ -312,13 +312,21 @@ impl RawBrowse {
     }
 }
 
+/// Whether it is a directly playable media URL: an http(s) file or one in an SMB share (the player reads `smb://` itself), decided by the path's extension, ignoring the query string.
 pub fn is_media_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
-    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+    if !is_fetchable(&lower) {
         return false;
     }
     let path = lower.split(['?', '#']).next().unwrap_or_default();
     MEDIA_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
+}
+
+/// A URL the player can take: http, https and smb (compared lowercased).
+pub(crate) fn is_fetchable(lower: &str) -> bool {
+    ["http://", "https://", "smb://"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
 }
 
 /// Request headers: names and values trimmed, a name that is empty or contains a space and a value containing a newline are dropped (no other header may be injected through them).
@@ -348,6 +356,9 @@ mod tests {
             "https://v.lzcdn31.com/20261006/12413_83b015d8/index.m3u8"
         ));
         assert!(is_media_url("HTTP://a.com/x.MP4?sign=1&t=2"));
+        assert!(is_media_url("smb://nas/影视/肖申克的救赎.mkv"));
+        assert!(!is_media_url("smb://nas/影视/说明.txt"));
+        assert!(!is_media_url("ftp://a.com/x.mp4"));
         for url in [
             "https://a.com/v/manifest.mpd",
             "https://a.com/1.ts",

@@ -8,6 +8,9 @@ use nsh_core::prelude::*;
 mod cast;
 mod downloads;
 mod media;
+/// Reads files in an SMB share: over JNI to Java's `SmbDataSource` on Android (playback, downloads and the casting relay).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod smb;
 
 pub use cast::{Cast, CastDevice, CastDevices, CastRequest, CastState, CastStatus};
 pub use downloads::{DownloadItem, DownloadState, DownloadTask, Downloads};

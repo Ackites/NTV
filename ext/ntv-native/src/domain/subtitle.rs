@@ -1,6 +1,7 @@
 //! External subtitles: the subtitle files an episode ([`Episode`](super::Episode)) or a resolved URL ([`Resolved`](super::Resolved)) carries,
 //! such as a fansub group's srt / ass or a subtitle file in a cloud drive named like the video. The player lists them among "Subtitles" together with the ones inside the source.
 //!
+//! A plugin writes `subtitles: [{ url, name?, language?, format? }]`: URLs may only be http(s) or smb (subtitles sitting next to a video in an SMB share); when the format is omitted it is inferred from the URL's extension,
 //! and one whose format cannot be recognized is dropped (the player would not know how to parse it); a badly written entry only loses itself. Deduplicated by URL, at most [`MAX_SUBTITLES`].
 //! The subtitle files are fetched with this episode's request headers (so on the same site as the video the Referer, Cookie and so on still apply).
 
@@ -56,6 +57,7 @@ impl SubtitleFormat {
 #[derive(Debug, Clone, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(try_from = "RawSubtitle")]
 pub struct Subtitle {
+    /// The subtitle file URL (http / https, or smb:// inside an SMB share).
     pub url: String,
     /// The display name, such as "简体中文（字幕组）"; when omitted the player names it by language.
     pub name: Option<String>,
@@ -83,8 +85,8 @@ impl TryFrom<RawSubtitle> for Subtitle {
     fn try_from(raw: RawSubtitle) -> Result<Self, Self::Error> {
         let url = raw.url.trim().to_owned();
         let lower = url.to_ascii_lowercase();
-        if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-            return Err(format!("字幕地址应为 http(s)：{url}"));
+        if !super::source::is_fetchable(&lower) {
+            return Err(format!("字幕地址应为 http(s) 或 smb：{url}"));
         }
         // A written format wins (the URL may have no extension); an unrecognized one falls back to the extension
         let format = raw
@@ -163,9 +165,15 @@ mod tests {
             { "name": "没有地址" },
             "https://a.com/2.srt",
             { "url": "https://a.com/3.srt", "name": 3 },
+            // A subtitle sitting next to the video in an SMB share
+            { "url": "smb://nas/影视/片.chs.srt" },
         ]));
-        assert_eq!(s.len(), 1);
+        assert_eq!(s.len(), 2);
         assert_eq!(s[0].name.as_deref(), Some("3"));
+        assert_eq!(
+            (s[1].url.as_str(), s[1].format),
+            ("smb://nas/影视/片.chs.srt", SubtitleFormat::Srt)
+        );
         // Empty when it is not an array
         assert!(list(json!("https://a.com/1.srt")).is_empty());
     }

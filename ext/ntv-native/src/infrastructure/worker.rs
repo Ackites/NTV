@@ -42,8 +42,8 @@ use std::{
 use super::{
     http::{Reply, Request},
     script::{
-        CALL_DEADLINE, FetchFuture, Fetcher, Memo, PluginStorage, Services, SleepFuture, Timer,
-        cancel::CancelToken,
+        CALL_DEADLINE, FetchFuture, Fetcher, Memo, NetworkShares, PluginStorage, Services,
+        SleepFuture, Timer, cancel::CancelToken,
     },
 };
 use futures::{
@@ -207,6 +207,8 @@ where
         let proxy = Rc::new(Proxy(io_tx));
         let services = Services {
             fetcher: proxy.clone(),
+            // SMB does not go through the engine thread: ntv-smb opens its own thread and connects directly (nsh's fetch only covers HTTP)
+            shares: Rc::new(NetworkShares),
             timer: proxy,
             storage: shared.storage,
             memo: shared.memo,

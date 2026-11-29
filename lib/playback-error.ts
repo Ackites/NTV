@@ -1,3 +1,5 @@
+// The user text of a playback error: the error code the player reports (ExoPlayer's getErrorCodeName) and the HTTP status code become Chinese explanations,
+// using the reason the player gives when it can be read directly (reason, such as an SMB login failure).
 // The raw error code and message are not shown to the user and the caller logs them.
 
 /** The error the player reports (the same as components/VideoPlayer's error event). */
@@ -5,6 +7,8 @@ export interface PlaybackError {
   message: string;
   code?: string;
   status?: number;
+  /** The Chinese reason the player gives that can be shown directly (an SMB login failure, a missing file and so on). */
+  reason?: string;
 }
 
 /** An unrecognized error code. */
@@ -47,6 +51,7 @@ function describeHttpStatus(status: number | undefined): string {
 
 /** The error explanation for the user (without the "播放失败" prefix). */
 export function describePlaybackError(error: PlaybackError): string {
+  if (error.reason) return error.reason;
   const code = error.code ?? "";
   if (code === "ERROR_CODE_IO_BAD_HTTP_STATUS" || (error.status ?? 0) > 0) return describeHttpStatus(error.status);
   const exact = EXACT[code];

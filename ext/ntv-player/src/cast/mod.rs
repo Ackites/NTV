@@ -305,13 +305,14 @@ fn discover() {
     }
 }
 
+/// Decides the URL handed to the TV: HLS always goes through the proxy (to strip ads); other formats go through the proxy when they need headers, are local, are in an SMB share (the TV does not understand smb://) or need concurrent ranges or renewal
 /// ([`PlayMedia::transfers`]: the TV pulls with a single connection and cannot renew an expired signed direct link), otherwise the original URL is used.
 /// Through the proxy this episode's URL is the first one the session allows and the rest are added as the proxy rewrites playlists ([`rewrite::Rewritten::targets`]).
 /// DASH can only be pulled by the TV directly: the proxy only rewrites HLS playlists, so after relaying a DASH manifest the TV could not fetch its segments, and a DASH needing the proxy is reported unsupported.
 fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> {
     let media = &request.media;
     let hls = media.is_hls();
-    let relay = !media.headers.is_empty() || request.local || media.transfers();
+    let relay = !media.headers.is_empty() || request.local || media.is_smb() || media.transfers();
     if media.is_disc_image() {
         return Err("蓝光原盘镜像（ISO）不能投屏：电视不认 ISO".to_owned());
     }

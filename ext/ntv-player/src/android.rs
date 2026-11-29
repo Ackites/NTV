@@ -13,8 +13,8 @@ use nsh::{
     jni::{
         JNIEnv,
         errors::Result as JniResult,
-        objects::{GlobalRef, JClass, JObject, JString, JValue},
-        sys::{jboolean, jlong, jobjectArray, jstring},
+        objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue},
+        sys::{jboolean, jint, jlong, jlongArray, jobjectArray, jstring},
     },
 };
 use nsh_core::JsonValue;
@@ -379,6 +379,88 @@ extern "system" fn Java_com_ntv_player_CastProxy_nativeRewrite<'local>(
         .map(|(route, target)| format!("{} {target}", route.path()));
     let items: Vec<String> = std::iter::once(out.playlist).chain(targets).collect();
     string_array(&mut env, &items).unwrap_or(std::ptr::null_mut())
+}
+
+/// The exception thrown on an SMB failure: the message is a Chinese reason for the user (Java's `Smb.reasonOf` finds it along the cause chain).
+const SMB_EXCEPTION: &str = "com/ntv/player/Smb$SmbException";
+
+/// `Smb.nativeOpen`: opens a file in an SMB share (`authorization` being the episode's `Authorization` header, possibly null).
+/// It returns `long[]{handle, length}`; an open failure throws an `IOException` (with a Chinese reason). It blocks (signing in, opening) and is called on the loading thread.
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_Smb_nativeOpen<'local>(
+    mut env: JNIEnv<'local>,
+    _: JClass<'local>,
+    url: JString<'local>,
+    authorization: JString<'local>,
+) -> jlongArray {
+    let Ok(url) = env.get_string(&url).map(String::from) else {
+        return std::ptr::null_mut();
+    };
+    let authorization = if authorization.is_null() {
+        None
+    } else {
+        env.get_string(&authorization).map(String::from).ok()
+    };
+    match crate::smb::open(&url, authorization.as_deref()) {
+        Ok((handle, length)) => {
+            let pair = || -> JniResult<jlongArray> {
+                let array = env.new_long_array(2)?;
+                env.set_long_array_region(&array, 0, &[handle, length as jlong])?;
+                Ok(array.into_raw())
+            };
+            pair().unwrap_or_else(|_| {
+                crate::smb::close(handle);
+                std::ptr::null_mut()
+            })
+        }
+        Err(e) => {
+            let _ = env.throw_new(SMB_EXCEPTION, e.to_string());
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// `Smb.nativeRead`: reads `length` bytes from `position` into `buffer[offset..]`, returning the bytes read or -1 at the end of the file.
+/// A failure throws an `IOException`. It blocks and is called on the loading thread.
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_Smb_nativeRead<'local>(
+    mut env: JNIEnv<'local>,
+    _: JClass<'local>,
+    handle: jlong,
+    position: jlong,
+    buffer: JByteArray<'local>,
+    offset: jint,
+    length: jint,
+) -> jint {
+    if position < 0 || offset < 0 || length <= 0 {
+        return 0;
+    }
+    let mut bytes = vec![0u8; length as usize];
+    match crate::smb::read(handle, position as u64, &mut bytes) {
+        Ok(0) => -1,
+        Ok(n) => {
+            // SAFETY: u8 and i8 have the same size and alignment, so this only reinterprets the same memory as Java's byte
+            let signed = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<i8>(), n) };
+            match env.set_byte_array_region(&buffer, offset, signed) {
+                Ok(()) => n as jint,
+                Err(_) => -1,
+            }
+        }
+        Err(e) => {
+            let _ = env.throw_new(SMB_EXCEPTION, e.to_string());
+            -1
+        }
+    }
+}
+
+/// `Smb.nativeClose`: closes the handle (an already closed one is ignored).
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_Smb_nativeClose<'local>(
+    _: JNIEnv<'local>,
+    _: JClass<'local>,
+    handle: jlong,
+) {
+    crate::smb::close(handle);
 }
 
 /// A Java `String[]`. Items are built one by one and each local reference is released right away: a long series has over a thousand segments and must not fill the local reference table.

@@ -1,3 +1,4 @@
+//! Tests of the host capabilities (`http.request`, `util`, `storage`, `console` and `smb`) with a fake network, SMB and in-memory storage, never going online.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -580,4 +581,114 @@ fn 内存缓存跨调用保留_有效期_按插件隔开() {
     assert_eq!(call_as("memo-a", "memoRead"), json!("v1"));
     // Other plugins do not see it
     assert_eq!(call_as("memo-b", "memoRead"), Value::Null);
+}
+
+/// A fake SMB: `smb://nas.local/影视` holds one directory and one file, and the URLs and user names received are recorded. Any other URL is "not found".
+#[derive(Default)]
+struct Nas {
+    asked: RefCell<Vec<(String, String, String)>>,
+}
+
+impl super::host::Shares for Nas {
+    fn list(
+        &self,
+        address: ntv_smb::SmbAddress,
+        credentials: ntv_smb::Credentials,
+    ) -> super::host::smb::ShareFuture {
+        self.asked.borrow_mut().push((
+            format!(
+                "{}|{}|{}",
+                address.server(),
+                address.share(),
+                address.path()
+            ),
+            credentials.user.clone(),
+            credentials.password.clone(),
+        ));
+        let result = if address.share() == "影视" && address.path().is_empty() {
+            Ok(vec![
+                ntv_smb::Entry {
+                    name: "电影".into(),
+                    dir: true,
+                    size: 0,
+                },
+                ntv_smb::Entry {
+                    name: "肖申克的救赎 (1994).mkv".into(),
+                    dir: false,
+                    size: 1 << 33,
+                },
+            ])
+        } else {
+            Err(ntv_smb::SmbError::NotFound)
+        };
+        Box::pin(async move { result })
+    }
+}
+
+#[test]
+fn smb_列目录_凭据_主机要声明_出错原因() {
+    const NAS: &str = r#"
+export async function list(url, user) {
+  return user ? await smb.list(url, { username: user, password: "p:w" }) : await smb.list(url);
+}
+export async function failure(url) {
+  try { await smb.list(url); } catch (e) { return String(e.message); }
+  return "没有出错";
+}
+"#;
+    let nas = Rc::new(Nas::default());
+    let hosts = ["nas.local".to_owned()];
+    let sandbox = Sandbox {
+        plugin: "t",
+        hosts: &hosts,
+        config: &[],
+        services: Services {
+            shares: nas.clone(),
+            ..Services::with_fetcher(Rc::new(Drive::default()))
+        },
+    };
+    let run = |export: &str, args: &[Value]| block_on(call(NAS, &sandbox, export, args)).unwrap();
+    // Percent encoded Chinese in the URL works too and the port does not affect the @hosts check
+    let got = run(
+        "list",
+        &[
+            json!("smb://NAS.local:4450/%E5%BD%B1%E8%A7%86/"),
+            json!("张三"),
+        ],
+    );
+    assert_eq!(
+        got,
+        json!([
+            { "name": "电影", "dir": true, "size": 0 },
+            { "name": "肖申克的救赎 (1994).mkv", "dir": false, "size": 8589934592u64 }
+        ])
+    );
+    assert_eq!(
+        nas.asked.borrow()[0],
+        (
+            "nas.local:4450|影视|".to_owned(),
+            "张三".to_owned(),
+            "p:w".to_owned()
+        )
+    );
+    // No account given: a guest
+    run("list", &[json!("smb://nas.local/影视")]);
+    assert_eq!(nas.asked.borrow()[1].1, "guest");
+    // The reason for a failure reaches the plugin as it is, and an undeclared host or a malformed URL never goes online
+    let asked = nas.asked.borrow().len();
+    assert_eq!(
+        run("failure", &[json!("smb://nas.local/影视/没有")]),
+        json!("SMB 共享里找不到这个文件或目录")
+    );
+    let other = run("failure", &[json!("smb://evil.example/s")]);
+    assert!(
+        other.as_str().unwrap().contains("不在插件声明的域名内"),
+        "{other}"
+    );
+    let written = run("failure", &[json!("smb://u:p@nas.local/影视")]);
+    assert!(
+        written.as_str().unwrap().contains("不能写账号密码"),
+        "{written}"
+    );
+    assert_eq!(nas.asked.borrow().len(), asked + 1);
 }

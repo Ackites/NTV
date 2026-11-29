@@ -89,7 +89,8 @@ export interface VideoPlayerEvents {
   progress: { currentTime: number; duration: number };
   buffer: { isBuffering: boolean };
   /** code: ExoPlayer's error code name (such as ERROR_CODE_IO_BAD_HTTP_STATUS); status: the HTTP status code, when there is one. */
-  error: { message: string; code?: string; status?: number };
+  /** `reason`: a reason the player can show the user directly (an SMB login failure, say), sometimes preferred for display. */
+  error: { message: string; code?: string; status?: number; reason?: string };
   end: Record<string, never>;
   /** A track change (after loading or switching): the audio and subtitle lists, with textOff for no subtitle selected, and video holding the selectable heights (highest first, empty with a single level). */
   tracks: { audio: Track[]; text: Track[]; textOff: boolean; video: number[] };

@@ -258,8 +258,15 @@ pub fn allowed_url(url: &str, allowed_hosts: &[String]) -> Option<String> {
     if !matches!(parsed.scheme(), "http" | "https") {
         return None;
     }
-    let host = parsed.host_str()?.trim_end_matches('.');
-    let allowed = allowed_hosts.iter().any(|allowed| {
+    // Parsing already lowercased the host (an internationalized one becoming punycode)
+    host_allowed(parsed.host_str()?, allowed_hosts).then(|| parsed.into())
+}
+
+/// Whether the (lowercase) host is a declared host itself or a subdomain of one (a declaration may be written `*.example.com`; a lone `*` is any host).
+/// `http` and `smb` share this rule. A trailing dot means the same host.
+pub(super) fn host_allowed(host: &str, allowed_hosts: &[String]) -> bool {
+    let host = host.trim_end_matches('.');
+    allowed_hosts.iter().any(|allowed| {
         if allowed.trim() == "*" {
             return true;
         }
@@ -269,6 +276,5 @@ pub fn allowed_url(url: &str, allowed_hosts: &[String]) -> Option<String> {
                 || host
                     .strip_suffix(allowed.as_str())
                     .is_some_and(|prefix| prefix.ends_with('.')))
-    });
-    allowed.then(|| parsed.into())
+    })
 }

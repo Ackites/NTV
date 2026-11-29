@@ -1,0 +1,16 @@
+[package]
+name = "ntv-smb"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "NTV 的 SMB 客户端（纯 Rust 的 smb2 crate，smol 运行时）：插件列目录（ntv-native）与播放器按位置读文件（ntv-player）共用一个连接池。"
+
+[workspace]
+
+[dependencies]
+base64 = "0.23.1"
+futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
+log = "0.4.35"
+# smol: smb2's own reactor thread moves the data and any executor can wait on it (futures' block_on here); no tokio runtime
+smb2 = { version = "0.43.2", default-features = false, features = ["smol"] }
+url = "2.5.9"

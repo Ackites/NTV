@@ -67,7 +67,8 @@ final class MediaSources {
         if (media.subtitles.isEmpty()) return main;
         List<MediaSource> all = new ArrayList<>();
         all.add(main);
-        DataSource.Factory plain = Http.http(media.headers);
+        // A subtitle may be in an SMB share (next to the video) or online
+        DataSource.Factory plain = Smb.or(media.headers, Http.http(media.headers));
         for (int i = 0; i < media.subtitles.size(); i++) {
             MediaSource subtitle = subtitle(plain, media.subtitles.get(i), EXTERNAL_ID_BASE + i);
             if (subtitle != null) all.add(subtitle);
