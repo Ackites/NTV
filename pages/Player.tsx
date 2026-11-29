@@ -117,6 +117,9 @@ export function Player(props: {
   const levels = signal({ brightness: 0.5, volume: 0.5 });
   /** The video information (the "info" in the playback settings), reported empty first on an episode change and updated once the formats and decoders come in. */
   const streamInfo = signal<StreamInfo | null>(null);
+  /** The subtitle and audio delay (seconds), kept only within this playback page (components/player/delay.ts). */
+  const subtitleDelay = signal(0);
+  const audioDelay = signal(0);
   // Entering full screen puts the page back at the top (the video being its first block filling the screen, with no scrolling)
   effect(() => {
     if (fullscreen()) untracked(() => scroll?.scrollTo({ y: 0, animated: false }));
@@ -314,6 +317,8 @@ export function Player(props: {
                 subtitleInset={controls() ? SUBTITLE_INSET_CONTROLS : 0}
                 quality={quality()}
                 subtitleStyle={subtitleStyle()}
+                subtitleDelay={subtitleDelay()}
+                audioDelay={audioDelay()}
                 session={{ title: props.media.title, subtitle: subtitle(), hasNext: session.hasNext() }}
                 cast={castInfo()}
                 style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
@@ -471,6 +476,10 @@ export function Player(props: {
           subtitleBox={subtitleBox()}
           onSubtitleBox={setSubtitleBox}
           info={streamInfo()}
+          subtitleDelay={subtitleDelay()}
+          onSubtitleDelay={(s) => subtitleDelay.set(s)}
+          audioDelay={audioDelay()}
+          onAudioDelay={(s) => audioDelay.set(s)}
         />
       </Panel>
       <Panel open={panel() === "episodes"} side="right" title="选集" onClose={closePanel}>

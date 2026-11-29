@@ -134,6 +134,19 @@ impl NativeComponent for Player {
                     &[JValue::Double(inset)],
                 );
             }
+            // The subtitle and audio delay (seconds, positive meaning later); 0 when absent or invalid, with Java clamping the range
+            "subtitleDelay" | "audioDelay" => {
+                let seconds = value
+                    .and_then(JsonValue::as_f64)
+                    .filter(|s| s.is_finite())
+                    .unwrap_or(0.0);
+                let method = if name == "subtitleDelay" {
+                    "setSubtitleDelay"
+                } else {
+                    "setAudioDelay"
+                };
+                call(env, view, method, "(D)V", &[JValue::Double(seconds)]);
+            }
             // The quality preference: "auto", "highest" or a height (a number); Java parses the string and falls back to auto when absent or unrecognized
             "quality" => {
                 let height = value

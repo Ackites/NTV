@@ -59,6 +59,8 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     private final Subtitles subtitles;
     /** libass: parsing and rendering ASS / SSA subtitles. */
     private final AssHandler ass;
+    /** The subtitle and audio delay (an offset of the render position). */
+    private final Delays delays;
     private final MediaSources sources;
     /** The video information: changes of format and decoder are merged and reported once with the next frame (an info event). */
     private final MediaInfo info;
@@ -108,7 +110,8 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         // The glyph and bitmap caches use ass-media's defaults; the render resolution is capped at 1080p (so complex effects do not drop frames on a tablet's 2K or 4K screen, with the GPU doing the upscaling)
         ass = new AssHandler(AssRenderType.OVERLAY_OPEN_GL,
                 new AssHandlerConfig(/* glyphSize= */ 10000, /* cacheSize= */ 128, /* maxRenderPixels= */ 1920 * 1080));
-        player = new ExoPlayer.Builder(context, AssPlayerKt.withAssSupport(renderers, ass))
+        delays = new Delays(AssPlayerKt.withAssSupport(renderers, ass));
+        player = new ExoPlayer.Builder(context, delays)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
                         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -164,6 +167,22 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     /** The height (dp) subtitles must keep clear of the component's bottom edge, making room for the progress bar while the controls show; 0 means no avoidance. */
     public void setSubtitleInset(double dp) {
         subtitles.setInset(dp);
+    }
+
+    /** The subtitle delay (seconds, positive meaning subtitles appear later, -10 to 10), kept across episodes. A larger delay seeks once so the subtitle renderer fetches the subtitles already passed. */
+    public void setSubtitleDelay(double seconds) {
+        if (delays.setSubtitle(clampDelay(seconds)) && player.getPlaybackState() != Player.STATE_IDLE) {
+            player.seekTo(player.getCurrentPosition());
+        }
+    }
+
+    /** The audio delay (seconds, positive meaning the sound comes later, -10 to 10), kept across episodes. */
+    public void setAudioDelay(double seconds) {
+        delays.setAudio(clampDelay(seconds));
+    }
+
+    private static double clampDelay(double seconds) {
+        return Double.isNaN(seconds) ? 0 : Math.max(-10, Math.min(10, seconds));
     }
 
     /** The quality preference: auto (adaptive), highest, or a height (such as "720" for the highest level not above it). Kept across episodes. */

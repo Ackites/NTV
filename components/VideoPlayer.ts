@@ -21,6 +21,9 @@ export interface VideoPlayerProps {
   resizeMode?: ResizeMode;
   /** The height (points) subtitles keep clear of the component's bottom edge, making room for the progress bar while the controls show; 0 by default, no avoidance. */
   subtitleInset?: number;
+  /** The subtitle and audio delay (seconds, positive meaning later, ±10); 0 by default, kept across episodes. */
+  subtitleDelay?: number;
+  audioDelay?: number;
   /** The quality preference (when the source has several levels); auto by default, kept across episodes. */
   quality?: Quality;
   /** The font size multiplier and background of text subtitles (bitmap subtitles and ASS are unaffected). */
@@ -100,6 +103,6 @@ export interface VideoPlayerEvents {
 }
 
 export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>("ntv.player", {
-  props: ["media", "paused", "rate", "resizeMode", "subtitleInset", "quality", "subtitleStyle", "session", "cast"],
+  props: ["media", "paused", "rate", "resizeMode", "subtitleInset", "subtitleDelay", "audioDelay", "quality", "subtitleStyle", "session", "cast"],
   events: ["loadStart", "load", "progress", "buffer", "error", "end", "tracks", "info", "levels", "media", "expired"],
 });

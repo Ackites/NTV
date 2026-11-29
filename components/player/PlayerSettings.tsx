@@ -1,3 +1,4 @@
+// The playback settings: speed, quality (when the source has several levels), aspect, skipping the intro and the end credits (remembered per media), audio tracks and audio delay, subtitles and subtitle style, subtitle delay and the video information.
 // It goes in a panel (ui/sheet) with one PanelSection per item. Subtitles list only the tracks the source really carries (the player no longer invents a CEA-608 track for an HLS without declared subtitles).
 // After "自动" in the quality list comes the level playing now (which one the adaptation switched to).
 import { type JSX, Text, View } from "nsh";
@@ -5,6 +6,7 @@ import { formatDuration } from "../../lib/time";
 import { type Quality, RATES, RESIZE_MODES, type ResizeMode, type Skip, SUBTITLE_SIZES, type SubtitleSize } from "../../store/player-prefs";
 import { Button, Chip, PanelSection } from "../../ui";
 import type { StreamInfo, Track } from "../VideoPlayer";
+import { DELAY_STEPS, formatDelay, stepDelay } from "./delay";
 import { preferenceFor, tierLabel, tierOf } from "./quality";
 import { infoFacts } from "./stream-info";
 
@@ -31,6 +33,10 @@ export function PlayerSettings(props: {
   subtitleBox: boolean;
   onSubtitleBox: (box: boolean) => void;
   info: StreamInfo | null;
+  subtitleDelay: number;
+  onSubtitleDelay: (seconds: number) => void;
+  audioDelay: number;
+  onAudioDelay: (seconds: number) => void;
 }) {
   const tier = () => tierOf(props.quality, props.heights);
   const playing = () => props.info?.video?.height ?? 0;
@@ -82,6 +88,7 @@ export function PlayerSettings(props: {
           </Each>
         </Row>
       </If>
+      <DelayRow title="音频延迟" value={props.audioDelay} onChange={props.onAudioDelay} />
       <If when={props.text.length > 0}>
         <Row title="字幕">
           <Chip label="关闭" selected={props.textOff} onPress={() => props.onTrack("text", "")} />
@@ -98,6 +105,7 @@ export function PlayerSettings(props: {
           <Chip label="描边" selected={!props.subtitleBox} onPress={() => props.onSubtitleBox(false)} />
           <Chip label="半透明底" selected={props.subtitleBox} onPress={() => props.onSubtitleBox(true)} />
         </Row>
+        <DelayRow title="字幕延迟" value={props.subtitleDelay} onChange={props.onSubtitleDelay} />
       </If>
       <If when={facts().length > 0}>
         <PanelSection title="信息">
@@ -121,6 +129,35 @@ function Row(props: { title: string; children: JSX.Element }) {
   return (
     <PanelSection title={props.title}>
       <View class="flex-row flex-wrap gap-2 px-4">{props.children}</View>
+    </PanelSection>
+  );
+}
+
+/** The delay: −0.5, −0.1, the current value, +0.1 and +0.5, with a reset to zero when it is not 0. */
+function DelayRow(props: { title: string; value: number; onChange: (seconds: number) => void }) {
+  const step = (delta: number, text: string) => (
+    <Button
+      label={text}
+      accessibilityLabel={`${props.title}${delta > 0 ? "增加" : "减少"} ${Math.abs(delta)} 秒`}
+      size="sm"
+      variant="secondary"
+      onPress={() => props.onChange(stepDelay(props.value, delta))}
+    />
+  );
+  return (
+    <PanelSection title={props.title}>
+      <View class="flex-row flex-wrap items-center gap-2 px-4">
+        {step(-DELAY_STEPS[1], `−${DELAY_STEPS[1]}`)}
+        {step(-DELAY_STEPS[0], `−${DELAY_STEPS[0]}`)}
+        <Text class="min-w-20 text-center text-[17px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+          {formatDelay(props.value)}
+        </Text>
+        {step(DELAY_STEPS[0], `+${DELAY_STEPS[0]}`)}
+        {step(DELAY_STEPS[1], `+${DELAY_STEPS[1]}`)}
+        <If when={props.value !== 0}>
+          <Button label="归零" accessibilityLabel={`${props.title}归零`} size="sm" variant="ghost" onPress={() => props.onChange(0)} />
+        </If>
+      </View>
     </PanelSection>
   );
 }
