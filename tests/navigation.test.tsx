@@ -4,9 +4,10 @@ import { expect, open, test } from "nsh/test";
 import { APP } from "./fixtures";
 
 // The tablet's navigation and search are in tablet.test.tsx
-test("导航（手机）：只有图标的底栏，三个 Tab", async () => {
+test("导航（手机）：只有图标的底栏，四个 Tab（首页、片库、搜索、我的）", async () => {
   const phone = await open(APP);
-  expect(phone.count("role:tab")).toBe(3);
+  expect(phone.count("role:tab")).toBe(4);
+  expect(phone.count("role:tab[片库]")).toBe(1);
   expect(phone.count("text:我的")).toBe(0);
 });
 

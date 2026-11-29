@@ -24,7 +24,7 @@ function libraryFiles() {
   const saved: string[] = [];
   return {
     saved,
-    module: { "LibraryFiles.load": () => null, "LibraryFiles.save": (text: string) => void saved.push(text) },
+    module: { "LibraryFiles.load": () => null, "LibraryFiles.save": (_dir: string | null, text: string) => void saved.push(text) },
   };
 }
 
@@ -64,4 +64,100 @@ test("选择播放源：没有海报的片子按片名在首页来源里刮一�
   await app.press("role:button[更换播放源]");
   await app.waitFor("文件盘");
   expect(searches).toBe(1);
+});
+
+const DRIVE = [
+  "// ==NTVPlugin==",
+  "// @id lib",
+  "// @name 片库网盘",
+  "// @version 1",
+  "// @api 2",
+  "// @provides source",
+  "// @field site text 站点",
+  "// ==/NTVPlugin==",
+  "const MOVIES = { a: [['f1', '肖申克的救赎', '1994'], ['h1', '家庭录像', '2020']], b: [['x9', '肖申克的救赎', '1994']] };",
+  "export const source = {",
+  "  search() { return { items: [], hasMore: false }; },",
+  "  detail(id) { return { id, title: id, lines: [{ name: '原画', episodes: [{ name: '正片', url: 'https://cdn.example/' + config.site + '/' + id + '.mkv' }] }] }; },",
+  "  browse(path) {",
+  "    if (path === '') return { folders: [{ path: 'movies', name: '电影' }] };",
+  "    if (path === 'movies') return { items: MOVIES[config.site].map(([id, title, year]) => ({ id, title, year, kind: 'movie', remarks: '原画' })) };",
+  "    return null;",
+  "  },",
+  "};",
+].join("\n");
+
+/** Douban search: only "肖申克" is found. */
+const DOUBAN_SEARCH = {
+  [`${DOUBAN}/search/*`]: (request: { url: string }) => ({
+    body: decodeURIComponent(request.url).includes("肖申克")
+      ? {
+          total: 1,
+          items: [{ layout: "subject", target_type: "movie", target: { id: "1292052", title: "肖申克的救赎", year: "1994", cover_url: POSTER, rating: { count: 10, value: 9.7 } } }],
+        }
+      : { total: 0, items: [] },
+  }),
+};
+
+/** Picks one source's "电影" directory in the library and adds it. */
+async function addMovies(app: Awaited<ReturnType<typeof open>>, source: string) {
+  await app.waitFor(source);
+  await app.press(source);
+  await app.waitFor("电影");
+  await app.press("电影");
+  await app.waitFor("影片");
+  await app.press("role:button[添加这个目录]");
+}
+
+test("片库：选目录、扫描、刮削成海报墙；几个来源的同一部片选从哪个播；没刮到的手动选影视", async () => {
+  const files = libraryFiles();
+  const app = await open(APP, {
+    storage: subscribed(
+      DRIVE,
+      {
+        "ntv.instances.v1": JSON.stringify([
+          { id: "a", plugin: "lib", name: "网盘甲", config: { site: "a" } },
+          { id: "b", plugin: "lib", name: "网盘乙", config: { site: "b" } },
+        ]),
+      },
+      "https://ext.example/lib.js",
+    ),
+    modules: { "ntv-native": files.module },
+    network: { ...DOUBAN_NETWORK, ...DOUBAN_SEARCH },
+  });
+  await app.press("role:tab[片库]");
+  await app.press("role:button[添加目录]");
+  await app.waitFor("网盘乙");
+  await addMovies(app, "网盘甲");
+  // Back in the library: the scraped film has a poster and the unscraped one a text poster
+  await app.waitFor("label:肖申克的救赎");
+  await app.waitFor("label:家庭录像");
+
+  await app.press("role:button[片库目录]");
+  await app.waitFor("2 部");
+  await app.press("role:button[添加目录]");
+  await addMovies(app, "网盘乙");
+  await app.waitFor("网盘乙");
+  await app.back();
+  // The Shawshank Redemption on both sources gathers into one poster
+  await app.waitFor("2 个来源");
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("选择播放源");
+  await app.press("网盘乙");
+  // Entering the Douban detail with the picked source
+  await app.waitFor("label:更换播放源，当前：网盘乙 · 原画");
+  const bindings = JSON.parse(app.storage()["ntv.bindings.v2"] ?? "{}");
+  expect(bindings["douban|movie/1292052"]).toEqual({ instance: "b", itemId: "x9", title: "肖申克的救赎" });
+
+  // The unscraped one has its media picked by hand and then gathers with the Shawshank Redemption
+  await app.back();
+  await app.press("label:家庭录像");
+  await app.waitFor("选择影片");
+  await app.press("role:button[清除]");
+  await app.type("label:搜索影片", "肖申克");
+  await app.submit("label:搜索影片");
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("3 个来源");
+  // The manual pick is written into the library index
+  await app.waitUntil(() => files.saved.some((t) => JSON.parse(t).entries.some((e: { itemId: string; manual: unknown }) => e.itemId === "h1" && e.manual)), { timeout: 5000 });
 });

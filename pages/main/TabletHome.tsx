@@ -1,4 +1,5 @@
 // The tablet's root page (standing in for the phone's three tabs): the home content fills the screen with a top bar floating over it (the tablet layout),
+// the glass capsule search box on the left and "片库", "下载" (ringed with the overall progress while downloads run) and "我的" (a portrait opening the two column settings page pages/Settings) on the right.
 //
 // Searching has no page of its own: a tap on the search box expands it in place into a long input (ui/search-field's native layout animation), the buttons at the right become "取消" and the home page fades out,
 // with the results (a poster grid) under the top bar once something is typed. "取消" or the back key collapses it, clearing the search and fading the home page back in at the same scroll position (it stays mounted throughout, only covered).
@@ -137,6 +138,7 @@ function TopBar(props: {
           else={
             <>
               <View class="flex-1" />
+              <IconButton icon="film" label="片库" variant="glass" onPress={() => nav.push({ name: "library" })} />
               <DownloadsButton />
               <IconButton icon="user" label="我的" variant="glass" onPress={() => openSettings()} />
             </>

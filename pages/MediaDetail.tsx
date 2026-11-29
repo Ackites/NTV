@@ -7,7 +7,7 @@
 //
 // The body holds the sections the media library plugin gives in the detail: the built-in ones (synopsis, credits, stills, related) are drawn where the plugin places them (with the side column layout's synopsis already on the left)
 // and the plugin's own through components/sections, with an on-demand section failing or coming up empty left out.
-import { type JSX, resource, Scroll, signal, Text, View, windowSize } from "nsh";
+import { effect, type JSX, resource, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { MediaDetail as Detail, Season, Section } from "ntv-native";
 import { createPlaybackController } from "../components/playback/controller";
 import { EpisodeRows } from "../components/playback/EpisodeRows";
@@ -20,6 +20,7 @@ import { errorMessage } from "../lib/error";
 import { type MatchTarget, matchTargetOf, titleTarget } from "../lib/match/target";
 import { nav } from "../nav";
 import { fetchDetail, fetchRelated } from "../store/catalog";
+import { type Binding, setBinding } from "../store/bindings";
 import { isFavorite, toggleFavorite } from "../store/favorites";
 import { lastSeasonOf } from "../store/history";
 import { imageReferer, type Plugin, pluginById } from "../store/plugins";
@@ -32,7 +33,7 @@ const MAX_STILLS = 12;
 /** The side column layout: the share of the screen height the information column takes on the first screen, with the start of the episodes or the body showing below it as a hint that there is more to scroll. */
 const SIDE_HERO_HEIGHT = 0.84;
 
-export function MediaDetail(props: MediaRef) {
+export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
   const show = { catalog: props.catalog, id: props.id };
   const plugin = pluginById(props.catalog);
   const referer = plugin ? imageReferer(plugin) : null;
@@ -69,6 +70,14 @@ export function MediaDetail(props: MediaRef) {
     if (d) return matchTargetOf(d, season());
     return detail.loading() ? null : titleTarget(props.title);
   };
+  // Opened from the library: the chosen source film becomes this media's (this season's) source. It waits for the details, since whether there are seasons comes from them (bindings being per season)
+  let preferred = false;
+  effect(() => {
+    if (preferred || !props.prefer || detail.loading()) return;
+    preferred = true;
+    const s = snapshot();
+    untracked(() => setBinding({ catalog: s.catalog, id: s.id, season: s.season ?? null }, props.prefer!));
+  });
   const playback = createPlaybackController({ media: snapshot, target });
 
   /** The favorite button (favoriting the whole show), which needs the details loaded (to store the title and poster). It is a component since each layout carries one. */

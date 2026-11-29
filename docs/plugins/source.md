@@ -185,6 +185,7 @@ async function browse(path) {
 - 影片与搜索结果的格式相同：`id` 交回 `detail`，`title` 只写片名本身，能看出年份、类型的写上（刮削时用来比对）。
 - `path` 是你自己定的写法（网盘的文件夹 id、WebDAV 的地址），要稳定：片库按它记住用户选的目录。目录没了返回 `null`。
 - 列表放进 `cache` 几分钟：扫描会一个个目录列下去。
+- 完整的例子：[examples/quark.js](examples/quark.js) 与 [examples/webdav.js](examples/webdav.js) 的 `browse`（视频文件是电影；有集号的视频合成一部剧、片名取集号前面的部分；里面有 `BDMV` 的文件夹是一部原盘电影；`Season 1`、`第二季` 这类子文件夹各是一季，片名写“剧名 第N季”，刮削时按那一季比对）。
 
 ## 建议
 

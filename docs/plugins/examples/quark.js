@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          quark-example
 // @name        夸克网盘
-// @version     2
+// @version     3
 // @api         2
 // @provides    source
 // @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件夹是剧集（一个视频一集），视频文件是电影。原画播放，4 条连接分段并发（夸克按单条连接限速），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
@@ -298,6 +298,43 @@ async function discMain(fid) {
   return clips.sort((a, b) => b.size - a.size)[0] ?? null;
 }
 
+const SEASON_DIR = /^(?:season|series|s)[\s._-]*0*(\d{1,2})$|^第\s*([0-9一二三四五六七八九十]+)\s*季$/i;
+
+async function browse(path) {
+  const here = path ? parseId(path) : { dir: true, fid: "0", name: "" };
+  if (!here || !here.dir) return null;
+  const entries = await list(here.fid);
+  const self = (kind, remarks) => ({ id: itemId({ dir: true, fid: here.fid, name: here.name }), title: titleOf(here.name), year: yearOf(here.name), kind, remarks });
+  if (here.name && entries.some((e) => e.dir && e.name.toUpperCase() === "BDMV")) return { items: [self("movie", "原盘")] };
+  const videos = entries.filter((e) => e.video);
+  const items = [];
+  const shows = new Set();
+  for (const e of videos) {
+    const mark = episodeMark(e.name);
+    if (mark) {
+      const show = titleOf(e.name.slice(0, mark.index)) || titleOf(here.name);
+      if (!show || shows.has(normalize(show))) continue;
+      shows.add(normalize(show));
+      const name = e.name.slice(0, mark.index).replace(/[\s._-]+$/, "") || here.name;
+      items.push({ id: itemId({ dir: true, fid: here.fid, name }), title: show, year: yearOf(name), kind: "tv", remarks: "分集" });
+    } else {
+      const named = here.name && videos.length === 1 && yearOf(here.name) ? here.name : e.name;
+      items.push({ id: itemId(e), title: titleOf(named), year: yearOf(named), kind: "movie", remarks: "原画" });
+    }
+  }
+  const folders = [];
+  for (const e of entries.filter((d) => d.dir)) {
+    const season = here.name ? SEASON_DIR.exec(e.name.trim()) : null;
+    if (season) {
+      const name = `${titleOf(here.name)} ${season[1] ? `第${Number(season[1])}季` : `第${season[2]}季`}`;
+      items.push({ id: itemId({ dir: true, fid: e.fid, name }), title: name, year: yearOf(here.name), kind: "tv", remarks: "文件夹" });
+    } else {
+      folders.push({ path: itemId(e), name: e.name });
+    }
+  }
+  return { folders, items };
+}
+
 async function resolve(url) {
   if (!url.startsWith(PLAY)) return null;
   const fid = url.slice(PLAY.length);
@@ -382,4 +419,4 @@ export { validate };
 export const login = { start: loginStart, poll: loginPoll };
 
 /** @type {NTV.Source} */
-export const source = { search, detail, resolve };
+export const source = { search, detail, resolve, browse };

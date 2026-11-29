@@ -10,6 +10,7 @@
 import { createNavStack, type NavStackState } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import type { MatchTarget } from "./lib/match/target";
+import type { Binding } from "./store/bindings";
 import type { MediaRef, MediaSnapshot } from "./store/snapshot";
 import { TABLET } from "./ui/layout";
 
@@ -41,7 +42,15 @@ export type Route =
   | { name: "plugin-index"; url: string }
   /** A ranking page: the media library plugin id, the ranking id and its name. */
   | { name: "media-list"; catalog: string; listId: string; title: string }
-  | ({ name: "media" } & MediaRef)
+  /** A media detail (the media library). `prefer`: the playback source film picked when opened from the library, recorded as this media's source. */
+  | ({ name: "media"; prefer?: Binding } & MediaRef)
+  /** The library (a tablet page, a tab on a phone). */
+  | { name: "library" }
+  /** The library directories: those picked on each playback source. */
+  | { name: "library-folders" }
+  | { name: "library-pick"; instance?: string; path?: string; trail?: string[] }
+  /** Picking the media of a library film by hand (nothing scraped, or the wrong thing): these playback source films change together. */
+  | { name: "library-match"; title: string; entries: { instance: string; itemId: string }[] }
   /** Choosing a playback source: looking for a media (media library plugin + entry id) across the sources by its match target (title, alternative titles, year and so on) and remembering the choice. */
   | { name: "match"; catalog: string; id: string; season: number | null; target: MatchTarget }
   /** Playback: the media snapshot (for the history), the matched playback source instance and film, every line, the starting line and episode index and the starting position (seconds, for resuming). */
@@ -153,6 +162,6 @@ export function selectPane(route: PaneRoute) {
 }
 
 /** Opens a media detail, showing the card's title, poster and backdrop first and replacing them once the detail loads. A season number (continue watching, the history) opens that season. */
-export function openMedia(catalog: string, m: Omit<MediaRef, "catalog">) {
-  nav.push({ name: "media", catalog, id: m.id, title: m.title, poster: m.poster ?? null, backdrop: m.backdrop ?? null, season: m.season ?? null });
+export function openMedia(catalog: string, m: Omit<MediaRef, "catalog">, prefer?: Binding) {
+  nav.push({ name: "media", catalog, id: m.id, title: m.title, poster: m.poster ?? null, backdrop: m.backdrop ?? null, season: m.season ?? null, prefer });
 }

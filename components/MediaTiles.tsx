@@ -50,6 +50,12 @@ export function PosterTile(props: {
         ratio={2 / 3}
         class="rounded-(--radius-artwork) border border-border"
       >
+        {/* 没有海报（网盘这类只有文件名的）：片名画在海报的位置上 */}
+        <If when={!props.media.poster}>
+          <View class="absolute inset-0 items-center justify-center p-3" style={{ pointerEvents: "none" }}>
+            <Text class="text-center text-[15px] font-semibold text-muted-foreground line-clamp-4">{props.media.title}</Text>
+          </View>
+        </If>
         <If when={(props.progress ?? 0) > 0}>
           <View class="absolute right-1.5 bottom-1.5" style={{ pointerEvents: "none" }}>
             <PlayBadge progress={props.progress} class="size-8" icon="sm" stroke={2.5} />

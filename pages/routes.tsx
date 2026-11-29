@@ -7,6 +7,10 @@ import { DownloadDetail } from "./DownloadDetail";
 import { Downloads } from "./Downloads";
 import { Favorites } from "./Favorites";
 import { History } from "./History";
+import { Library } from "./Library";
+import { LibraryFolders } from "./LibraryFolders";
+import { LibraryMatch } from "./LibraryMatch";
+import { LibraryPick } from "./LibraryPick";
 import { Main } from "./Main";
 import { Match } from "./Match";
 import { MediaDetail } from "./MediaDetail";
@@ -73,8 +77,17 @@ export function renderRoute(route: Route): JSX.Element {
           poster={route.poster}
           backdrop={route.backdrop}
           season={route.season}
+          prefer={route.prefer}
         />
       );
+    case "library":
+      return <Library />;
+    case "library-folders":
+      return <LibraryFolders />;
+    case "library-pick":
+      return <LibraryPick instance={route.instance} path={route.path ?? ""} trail={route.trail ?? []} />;
+    case "library-match":
+      return <LibraryMatch title={route.title} entries={route.entries} />;
     case "match":
       return <Match media={{ catalog: route.catalog, id: route.id, season: route.season }} target={route.target} />;
     case "player":

@@ -162,6 +162,8 @@ test("下载：播放页加入下载，下载页按影视分组，下载完离�
   await app.back();
   await app.back();
   await app.back();
+  // The tab is tapped only after the transition back to the home page ends (on a busy machine the third back has not finished)
+  await app.waitFor("role:tab[我的]");
   await app.press("role:tab[我的]");
   await app.waitFor("0 集 · 下载中 1");
   await app.press("下载");

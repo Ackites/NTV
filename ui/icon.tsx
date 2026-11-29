@@ -202,6 +202,11 @@ const GLYPHS = {
     rect(cx, 3.5, 5, 17, 14, 2.5);
     triangle(cx, [10, 9, 15, 12, 10, 15]);
   },
+  /** A folder (a library directory). */
+  folder: (cx) => {
+    cx.lineJoin = "round";
+    line(cx, [3.5, 18.5, 3.5, 5.5, 9.5, 5.5, 11.5, 8, 20.5, 8, 20.5, 18.5, 3.5, 18.5]);
+  },
   // The icons used by the category tiles
   /** A clapperboard. */
   clapper: (cx) => {

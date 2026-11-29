@@ -1,23 +1,30 @@
+// The root page: four tabs on a phone (home, library, search, mine with the floating bottom navigation of ui/tab-layout) and the home page with a top bar on a tablet (pages/main/TabletHome:
 // the search box expanding in place and "我的" a separate two column page). No page carries a title and the content starts at the top. An unselected tab is hidden rather than unmounted, keeping its scroll position and the rest when switched back to.
 // The home page and search load only after the media library's settings are read, subscribed plugins are checked for updates once in the background and a chosen theme plugin's theme is applied.
 // At start-up a logo cover matching the system splash screen sits on top (ui/launch-cover) and fades out to the home page once its rankings are ready,
 // or 1.5 seconds after the settings are read when a plugin is too slow (the home page showing a spinner), so it never stays on the splash screen.
 import { effect, signal, untracked } from "nsh";
 import { applyTheme } from "../lib/theme";
+import { autoScan } from "../lib/library/scan";
 import { catalogReady, primaryKey } from "../store/catalog";
+import { instancesLoaded } from "../store/instances";
+import { libraryLoaded } from "../store/library";
+import { libraryIndexLoaded } from "../store/library-index";
 import { activeTheme, themeKey, themeLoaded } from "../store/theme";
 import { startDownloadPolling } from "../store/downloads";
 import { autoCheckUpdates } from "../store/subscriptions";
 import { hideLaunchCover, Page, TABLET, type TabItem, TabLayout, TabPane } from "../ui";
 import { Home } from "./Home";
+import { Library } from "./Library";
 import { TabletHome } from "./main/TabletHome";
 import { Mine } from "./Mine";
 import { Search } from "./Search";
 
-type TabId = "home" | "search" | "mine";
+type TabId = "home" | "library" | "search" | "mine";
 
 const TABS: readonly TabItem<TabId>[] = [
   { id: "home", label: "首页", icon: "home" },
+  { id: "library", label: "片库", icon: "film" },
   { id: "search", label: "搜索", icon: "search" },
   { id: "mine", label: "我的", icon: "user" },
 ];
@@ -43,6 +50,13 @@ export function Main() {
       startDownloadPolling();
     });
   });
+  // The library: once the sources, directories and index are read, a rescan happens when more than a day has passed since the last complete one and otherwise only the unscraped films are scraped
+  let library = false;
+  effect(() => {
+    if (library || !catalogReady() || !instancesLoaded() || !libraryLoaded() || !libraryIndexLoaded()) return;
+    library = true;
+    untracked(autoScan);
+  });
   if (TABLET) {
     return (
       <Page title="首页" bar="none">
@@ -56,6 +70,7 @@ export function Main() {
   return <PhoneTabs keys={keys()} />;
 }
 
+/** A phone: four tabs. */
 function PhoneTabs(props: { keys: string[] }) {
   const tab = signal<TabId>("home");
   const title = () => TABS.find((t) => t.id === tab())?.label ?? "";
@@ -67,6 +82,9 @@ function PhoneTabs(props: { keys: string[] }) {
           <Each of={props.keys} key={(k) => k}>
             {() => <Home onReady={hideLaunchCover} />}
           </Each>
+        </TabPane>
+        <TabPane active={tab() === "library"}>
+          <Library />
         </TabPane>
         <TabPane active={tab() === "search"}>
           <Each of={props.keys} key={(k) => k}>

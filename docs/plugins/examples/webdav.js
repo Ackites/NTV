@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          webdav-example
 // @name        WebDAV 示例
-// @version     2
+// @version     3
 // @api         2
 // @provides    source
 // @description 把 WebDAV 目录里的视频当作播放源：按片名匹配子文件夹（剧集，一个文件一集）或视频文件（电影）。AList / OpenList 挂载的夸克、阿里等网盘也是 WebDAV
@@ -22,6 +22,10 @@
 
 const VIDEO = /\.(mp4|mkv|m3u8|mov|m4v|webm|flv|ts|avi|m2ts|mts|iso)$/i;
 const CACHE_MS = 10 * 60 * 1000;
+const EPISODE =
+  /(第\s*[0-9一二三四五六七八九十百]+\s*[集话話]|(?<=^|[\s._\-[\]()（）])(?:[Ss]\d{1,2}[Ee]\d{1,4}|[Ee][Pp]?\d{1,4})(?=[\s._\-[\]()（）]|$))/;
+const SEASON_DIR = /^(?:season|series|s)[\s._-]*0*(\d{1,2})$|^第\s*([0-9一二三四五六七八九十]+)\s*季$/i;
+const BROWSE_TTL = 300;
 
 /** The directory URL, guaranteed to end with /. */
 function root() {
@@ -67,13 +71,20 @@ async function rootEntries() {
   return entries;
 }
 
+const YEAR = /[(（\[【]((?:19|20)\d{2})[)）\]】]|(?:^|[.\s_])((?:19|20)\d{2})(?=[.\s_]|$)/;
+
 function titleOf(name) {
-  return name.replace(VIDEO, "").replace(/[(（\[【]?(19|20)\d{2}[)）\]】]?/g, "").replace(/[._]/g, " ").trim();
+  return name
+    .replace(VIDEO, "")
+    .replace(new RegExp(YEAR.source, "g"), " ")
+    .replace(/[._]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function yearOf(name) {
-  const m = /(19|20)\d{2}/.exec(name);
-  return m ? m[0] : null;
+  const m = YEAR.exec(name.replace(VIDEO, ""));
+  return m ? (m[1] ?? m[2]) : null;
 }
 
 const normalize = (s) => s.toLowerCase().replace(/\s+/g, "");
@@ -132,6 +143,45 @@ async function discMain(entries) {
   return clips.sort((a, b) => b.size - a.size)[0] ?? null;
 }
 
+async function browse(path) {
+  const url = path || root();
+  const name = path ? decodeURIComponent(url.replace(/\/$/, "").split("/").pop() ?? "") : "";
+  const key = "browse " + url;
+  const hit = cache.get(key);
+  const entries = hit ? JSON.parse(hit) : await listDir(url);
+  if (!hit) cache.set(key, JSON.stringify(entries), BROWSE_TTL);
+  const dirUrl = url.replace(/\/*$/, "/");
+  if (name && entries.some((e) => e.dir && e.name.toUpperCase() === "BDMV")) {
+    return { items: [{ id: dirUrl, title: titleOf(name), year: yearOf(name), kind: "movie", remarks: "原盘" }] };
+  }
+  const videos = entries.filter((e) => !e.dir && VIDEO.test(e.name));
+  const items = [];
+  const shows = new Set();
+  for (const e of videos) {
+    const mark = EPISODE.exec(e.name.replace(VIDEO, ""));
+    if (mark) {
+      const show = titleOf(e.name.slice(0, mark.index).replace(/[\s._-]+$/, "")) || titleOf(name);
+      if (!show || shows.has(normalize(show))) continue;
+      shows.add(normalize(show));
+      items.push({ id: dirUrl, title: show, year: yearOf(e.name.slice(0, mark.index)) ?? yearOf(name), kind: "tv", remarks: "分集" });
+    } else {
+      const named = name && videos.length === 1 && yearOf(name) ? name : e.name;
+      items.push({ id: e.url, title: titleOf(named), year: yearOf(named), kind: "movie", remarks: "视频" });
+    }
+  }
+  const folders = [];
+  for (const e of entries.filter((d) => d.dir)) {
+    const season = name ? SEASON_DIR.exec(e.name.trim()) : null;
+    if (season) {
+      const title = `${titleOf(name)} ${season[1] ? `第${Number(season[1])}季` : `第${season[2]}季`}`;
+      items.push({ id: e.url.replace(/\/*$/, "/"), title, year: yearOf(name), kind: "tv", remarks: "文件夹" });
+    } else {
+      folders.push({ path: e.url.replace(/\/*$/, "/"), name: e.name });
+    }
+  }
+  return { folders, items };
+}
+
 function child(node, tag) {
   return node.children.find((c) => c.tag === tag) || { text: "", children: [] };
 }
@@ -146,4 +196,4 @@ function find(node, tag) {
 }
 
 /** @type {NTV.Source} */
-export const source = { validate, search, detail };
+export const source = { validate, search, detail, browse };

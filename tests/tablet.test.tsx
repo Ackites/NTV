@@ -5,13 +5,18 @@ import { APP, DOUBAN } from "./fixtures";
 
 const TABLET = { width: 1280, height: 800, modules: { nsh: { "platform.idiom": "pad" } } };
 
-test("平板首页：没有 Tab，顶上是搜索框、下载与我的", async () => {
+test("平板首页：没有 Tab，顶上是搜索框、片库、下载与我的", async () => {
   const app = await open(APP, TABLET);
   await app.waitFor("label:搜索片名");
   expect(app.count("role:tab")).toBe(0);
   expect(app.count("role:button[下载]")).toBe(1);
   expect(app.count("role:button[我的]")).toBe(1);
   expect(app.count("role:button[取消]")).toBe(0);
+  // The library button opens a page of its own and back returns to the home page
+  await app.press("role:button[片库]");
+  await app.waitFor("片库是空的");
+  await app.back();
+  await app.waitFor("片库是空的", { state: "gone" });
 });
 
 test("平板搜索：在搜索框输入时原地展开、显示结果，取消收回并清空", async () => {

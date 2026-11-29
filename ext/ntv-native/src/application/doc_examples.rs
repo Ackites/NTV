@@ -273,6 +273,45 @@ fn webdav_播放源() {
         "{}",
         main[0].url
     );
+
+    let browse = |path: &str| {
+        block_on(source::browse(&p, services.clone(), path))
+            .unwrap()
+            .unwrap()
+    };
+    let root = browse("");
+    assert_eq!(root.items.len(), 1);
+    assert_eq!(
+        (root.items[0].title.as_str(), root.items[0].year.as_deref()),
+        ("肖申克的救赎", Some("1994"))
+    );
+    assert_eq!(root.folders.len(), 2);
+    let show = root
+        .folders
+        .iter()
+        .find(|f| f.name == "请回答1988")
+        .unwrap();
+    let show = browse(&show.path);
+    assert!(show.folders.is_empty());
+    assert_eq!(show.items.len(), 1);
+    assert_eq!(
+        (show.items[0].title.as_str(), show.items[0].kind),
+        ("请回答1988", Some(crate::domain::SourceKind::Tv))
+    );
+    let detail = block_on(source::detail(&p, services.clone(), &show.items[0].id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(detail.lines[0].episodes.len(), 2);
+    let disc = root
+        .folders
+        .iter()
+        .find(|f| f.name == "阿凡达 BluRay")
+        .unwrap();
+    let disc = browse(&disc.path);
+    assert_eq!(disc.items[0].remarks.as_deref(), Some("原盘"));
+    let before = *dav.propfinds.borrow();
+    browse("");
+    assert_eq!(*dav.propfinds.borrow(), before);
 }
 
 struct Page;
@@ -371,6 +410,9 @@ const QUARK_FILES: &[(&str, &str, bool, u8, &str)] = &[
     ("e2", "第02集.mkv", false, 1, "d2"),
     ("e1", "第01集.mkv", false, 1, "d2"),
     ("e10", "第10集.mkv", false, 1, "d2"),
+    // A season folder inside a series folder: in the library it is season 2 of that show
+    ("d6", "Season 2", true, 0, "d2"),
+    ("e20", "第01集.mkv", false, 1, "d6"),
     ("f1", "肖申克的救赎.1994.2160p.REMUX.mkv", false, 1, "d1"),
     ("t1", "肖申克的救赎 &amp; 说明.txt", false, 4, "d1"),
     // Episodes scattered in a folder several levels down
@@ -690,6 +732,131 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
             &p,
             services.clone(),
             "https://drive.quark.cn/other"
+        ))
+        .unwrap()
+        .is_none()
+    );
+}
+
+#[test]
+fn 夸克网盘_片库按层列目录_认出电影剧集原盘与季() {
+    let quark = Rc::new(Quark::default());
+    let p = plugin(QUARK, &[("COOKIE", "__pus=ok")]);
+    let services = Services::with_fetcher(quark.clone());
+    let browse = |path: &str| {
+        block_on(source::browse(&p, services.clone(), path))
+            .unwrap()
+            .unwrap()
+    };
+    let items = |page: &crate::domain::BrowsePage| -> Vec<(
+        String,
+        Option<String>,
+        Option<crate::domain::SourceKind>,
+        String,
+    )> {
+        page.items
+            .iter()
+            .map(|i| (i.title.clone(), i.year.clone(), i.kind, i.id.clone()))
+            .collect()
+    };
+    use crate::domain::SourceKind::{Movie, Tv};
+
+    // The root: folders only
+    let root = browse("");
+    assert!(root.items.is_empty());
+    let names: Vec<_> = root
+        .folders
+        .iter()
+        .map(|f| (f.name.as_str(), f.path.as_str()))
+        .collect();
+    assert_eq!(names, [("影视", "d/d1/影视"), ("剧集", "d/d3/剧集")]);
+
+    // Movies and shows: a video file is a movie and folders are descended into (a series or disc folder is only recognized once it is listed)
+    let movies = browse("d/d1/影视");
+    assert_eq!(
+        items(&movies),
+        [(
+            "肖申克的救赎".to_owned(),
+            Some("1994".to_owned()),
+            Some(Movie),
+            "f/f1/肖申克的救赎.1994.2160p.REMUX.mkv".to_owned()
+        )]
+    );
+    assert_eq!(movies.folders.len(), 2);
+
+    // A series folder: it is a show itself; a season folder is one season of it and is not descended into
+    let show = browse("d/d2/请回答1988 (2015)");
+    assert!(show.folders.is_empty());
+    assert_eq!(
+        items(&show),
+        [
+            (
+                "请回答1988".to_owned(),
+                Some("2015".to_owned()),
+                Some(Tv),
+                "d/d2/请回答1988 (2015)".to_owned()
+            ),
+            (
+                "请回答1988 第2季".to_owned(),
+                Some("2015".to_owned()),
+                Some(Tv),
+                "d/d6/请回答1988 第2季".to_owned()
+            ),
+        ]
+    );
+    // The season's id handed back to `detail` lists its episodes
+    let season = block_on(source::detail(&p, services.clone(), &show.items[1].id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(season.lines[0].episodes.len(), 1);
+
+    let mixed = browse("d/d4/韩剧");
+    assert_eq!(
+        items(&mixed),
+        [
+            (
+                "机智的医生生活".to_owned(),
+                None,
+                Some(Tv),
+                "d/d4/机智的医生生活".to_owned()
+            ),
+            (
+                "WALL·E".to_owned(),
+                Some("2008".to_owned()),
+                Some(Movie),
+                "f/m1/WALL·E 2008.mkv".to_owned()
+            ),
+        ]
+    );
+
+    // A Blu-ray folder: it is a movie itself and the feature in its detail is the largest m2ts
+    let disc = browse("d/d5/阿凡达.2009.UHD.BluRay.2160p");
+    assert!(disc.folders.is_empty());
+    assert_eq!(disc.items[0].kind, Some(Movie));
+    assert_eq!(disc.items[0].remarks.as_deref(), Some("原盘"));
+    let detail = block_on(source::detail(&p, services.clone(), &disc.items[0].id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(detail.lines[0].episodes[0].url, "fid:x2");
+
+    // A path that is not a folder: null (the host takes it as an empty level)
+    let gone = block_on(source::browse(&p, services.clone(), "f/f1/x.mkv"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(gone, crate::domain::BrowsePage::default());
+}
+
+#[test]
+fn 没有导出_browse_的播放源不进片库() {
+    let p = plugin(
+        "// ==NTVPlugin==\n// @id plain\n// @name 资源站\n// @version 1\n// @api 2\n// @provides source\n// ==/NTVPlugin==\nexport const source = { search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
+        &[],
+    );
+    assert!(
+        block_on(source::browse(
+            &p,
+            Services::with_fetcher(Rc::new(Quark::default())),
+            ""
         ))
         .unwrap()
         .is_none()
