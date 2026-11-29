@@ -21,7 +21,8 @@ const FRAME: Record<ButtonVariant, string> = {
   primary: "bg-primary active:bg-primary/80",
   secondary: "bg-secondary active:bg-accent",
   glass: "active:bg-accent",
-  video: "active:bg-accent",
+  // Pressing brightens it (translucent white) rather than using accent, which is an opaque dark grey in a dark theme and would look like a black flash over the video
+  video: "active:bg-scrim-foreground/20",
   ghost: "active:bg-secondary",
   danger: "bg-destructive/15 active:bg-destructive/25",
 };
@@ -151,7 +152,8 @@ export type IconButtonVariant = "glass" | "video" | "secondary" | "ghost";
 
 const ICON_FRAME: Record<IconButtonVariant, string> = {
   glass: "active:bg-accent",
-  video: "active:bg-accent",
+  // Pressing brightens it (translucent white) rather than using accent, which is an opaque dark grey in a dark theme and would look like a black flash over the video
+  video: "active:bg-scrim-foreground/20",
   secondary: "bg-secondary active:bg-accent",
   ghost: "active:bg-secondary",
 };
