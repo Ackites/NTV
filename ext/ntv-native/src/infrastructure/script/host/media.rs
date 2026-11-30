@@ -4,6 +4,7 @@
 //! | Function | Description |
 //! |---|---|
 //! | `parseName(name)` | One name → `{ title, aliases, year, season, episode, part, version, extra, video }`; `title` is an empty string when none can be recognized |
+//! | `classify(folder, entries)` | One directory level → `{ works, folders, subtitleFolders }`: `entries` is `[{ name, dir?, size?, folder? }]` where `folder` is this directory's name (an empty string for the root); `works` are the recognized videos (several versions as separate lines, episodes, season folders, Blu-ray discs, each video carrying its paired subtitles), `folders` are the subdirectories to descend into and `subtitleFolders` are the indices in `entries` of the subtitle folders; a file inside a subtitle folder writes `folder` (that folder's index) |
 //!
 //! It only computes: it goes online for nothing and touches no files.
 
@@ -55,6 +56,8 @@ fn shelve<'js>(
     to_js(&ctx, &shelf)
 }
 
+/// One entry: the name (an empty string when absent, so nothing is recognized), whether it is a directory (any truthy value), the size (a number or numeric string, 0 otherwise)
+/// and the subtitle folder it is in (a non-negative integer index; anything else counts as not written).
 fn entry_of(value: &Value) -> ShelfEntry {
     let name = match value.get("name") {
         Some(Value::String(s)) => s.clone(),
@@ -76,5 +79,14 @@ fn entry_of(value: &Value) -> ShelfEntry {
         Some(Value::String(s)) => s.trim().parse().unwrap_or(0),
         _ => 0,
     };
-    ShelfEntry { name, dir, size }
+    let folder = value
+        .get("folder")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok());
+    ShelfEntry {
+        name,
+        dir,
+        size,
+        folder,
+    }
 }

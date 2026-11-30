@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          quark-example
 // @name        夸克网盘
-// @version     6
+// @version     7
 // @api         2
 // @provides    source
 // @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件名、文件夹名都能认（中英混写、只有年份与画质的文件名、几个版本、季文件夹、蓝光原盘）。原画播放，4 条连接分段并发（夸克按单条连接限速），也可以切到夸克转码的超清、高清、标清（省流量、老设备也解得了），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
@@ -33,6 +33,10 @@
 //   the client's /file/v2/play/project now always reports plf_invalid), with the episode URL written play:<quality>:fid and source.resolve swapping it before playback too;
 //   the transcode is HLS (m3u8) needing the login Cookie (412 without) and expiring in 3 hours; the first playback needs Quark to transcode first (21002), taking ten odd seconds;
 //   the levels follow the membership (accessable false for what it cannot reach) and a missing level falls back one below; Quark transcodes neither Blu-rays nor ISOs and offers no such lines;
+// - the library (source.browse): one directory listed at a time with the films of this level classified and the other subdirectories left for the host to descend into;
+// - external subtitles are paired by the host (media.classify giving every video its subtitles: the same name at the start, by episode number, a Subs / 字幕 folder, and all of them for a lone movie),
+//   and the subtitle folder is listed on a detail and classified once more. A subtitle file needs a signed direct link too: detail records each video's paired subtitles in cache (a day) and
+//   source.resolve swaps the subtitles along with the video URL (one request) for both the original and the transcoded lines, with cache misses simply leaving no subtitles.
 
 const API = "https://drive.quark.cn/1/clouddrive";
 /** The API address the web player uses (cloud transcoding lives only here). */
@@ -272,6 +276,63 @@ function primary(works) {
   return shows[0] ?? own[0] ?? null;
 }
 
+/**
+ * The classification used by a detail: when the directory holds a subtitle folder (Subs, 字幕) it is listed too and its files, carrying folder (the subtitle folder's index),
+ * are classified once more so the host pairs those subtitles with the videos. A subtitle folder that cannot be listed simply costs a few subtitles.
+ * @param {string} fid
+ * @param {string} name
+ */
+async function shelveWithSubtitles(fid, name) {
+  const entries = await list(fid);
+  const shelf = media.classify(name, entries);
+  if (shelf.subtitleFolders.length === 0) return { entries, works: shelf.works };
+  /** @type {(typeof entries[number] & { folder?: number })[]} */
+  const all = [...entries];
+  for (const i of shelf.subtitleFolders) {
+    for (const e of await list(entries[i].fid).catch(() => [])) if (!e.dir) all.push({ ...e, folder: i });
+  }
+  return { entries: all, works: media.classify(name, all).works };
+}
+
+/** How long (seconds, a day at most) a video's paired subtitles stay in cache, which resolve reads by the video's fid during playback and renewal. */
+const SUBTITLE_TTL = 86_400;
+
+/**
+ * Records a video's paired subtitles (their fids, names, languages and formats) for resolve.
+ * @param {string} fid the video's fid
+ * @param {NTV.WorkSubtitle[]} subtitles
+ * @param {{ fid: string }[]} entries
+ */
+function rememberSubtitles(fid, subtitles, entries) {
+  const key = `subtitles ${fid}`;
+  if (subtitles.length === 0) return cache.remove(key);
+  const list = subtitles.map((s) => ({ fid: entries[s.index].fid, format: s.format, name: s.name, language: s.language }));
+  cache.set(key, JSON.stringify(list), SUBTITLE_TTL);
+}
+
+/**
+ * Turns a video's external subtitles into signed direct links (one request for all of them), empty when nothing was recorded or the fetch fails (which never breaks playback).
+ * A direct link carries no extension, so the format is the one the host recognized.
+ * @param {string} fid the video's fid
+ * @returns {Promise<NTV.Subtitle[]>}
+ */
+async function subtitlesOf(fid) {
+  const hit = cache.get(`subtitles ${fid}`);
+  if (!hit) return [];
+  /** @type {{ fid: string, format: NTV.WorkSubtitle["format"], name?: string, language?: string }[]} */
+  const subtitles = JSON.parse(hit);
+  try {
+    const r = await call("/file/download", { method: "POST", body: { fids: subtitles.map((s) => s.fid) } });
+    /** @type {Map<string, string>} */
+    const links = new Map((r.data ?? []).map((d) => [String(d.fid), String(d.download_url ?? "")]));
+    return subtitles
+      .filter((s) => links.get(s.fid))
+      .map((s) => ({ url: /** @type {string} */ (links.get(s.fid)), format: s.format, name: s.name, language: s.language }));
+  } catch {
+    return [];
+  }
+}
+
 /** The episodes: URLs of fid:<file id> (stable) turned into direct links by this plugin's source.resolve before playback, over 4 connections. */
 const episode = (fid, name) => ({ name, url: PLAY + fid, resolve: true, connections: CONNECTIONS });
 
@@ -326,8 +387,7 @@ async function search(keyword) {
 async function detail(id) {
   const ref = parseWork(id);
   if (!ref) return null;
-  const entries = await list(ref.fid);
-  const works = media.classify(ref.name, entries).works;
+  const { entries, works } = await shelveWithSubtitles(ref.fid, ref.name);
   const work = ref.key ? works.find((w) => w.key === ref.key) : primary(works);
   if (!work) return null;
   const base = { id, title: work.title, year: work.year, kind: work.kind, aliases: work.aliases };
@@ -339,6 +399,7 @@ async function detail(id) {
     name: work.lines.length === 1 || !l.name ? "原画" : l.name,
     episodes: l.files.map((f) => episode(entries[f.index].fid, f.name)),
   }));
+  for (const f of work.lines.flatMap((l) => l.files)) rememberSubtitles(entries[f.index].fid, f.subtitles, entries);
   // The transcoded lines follow the first version (Quark transcodes no ISO)
   const transcodable = (work.lines[0]?.files ?? []).filter((f) => !/\.iso$/i.test(entries[f.index].name));
   if (transcodable.length > 0) {
@@ -371,10 +432,13 @@ async function browse(path) {
   return { items, folders: folders.map((e) => ({ path: folderPath(e.fid, e.name), name: e.name })) };
 }
 
+/** An episode URL (fid:<file id>) → a signed direct link: with the Cookie, the PC client's UA and the Referer, over 4 connections, and the paired subtitles resolved too. The host resolves again on an expiry. */
 async function resolve(url) {
   if (url.startsWith(TRANSCODED)) return resolveTranscoded(url.slice(TRANSCODED.length));
   if (!url.startsWith(PLAY)) return null;
   const fid = url.slice(PLAY.length);
+  // Fetched along with the video's direct link (subtitlesOf catching its own errors so playback never fails)
+  const subtitles = subtitlesOf(fid);
   const r = await call("/file/download", { method: "POST", body: { fids: [fid] } }).catch((e) => {
     // Quark caps direct links by file size (about 100 MB and above without a membership)
     if (e.code === 23018) throw new Error("夸克限制了这个大文件的原画直链，请切到超清、高清线路");
@@ -387,6 +451,7 @@ async function resolve(url) {
     headers: { Cookie: cookie(), Referer: REFERER, "User-Agent": UA },
     connections: CONNECTIONS,
     expiresAt: expiresOf(link),
+    subtitles: await subtitles,
   };
 }
 
@@ -413,6 +478,7 @@ async function resolveTranscoded(spec) {
   const at = spec.indexOf(":");
   if (at < 0) return null;
   const [want, fid] = [spec.slice(0, at), spec.slice(at + 1)];
+  const subtitles = subtitlesOf(fid);
   const r = await playInfo(fid);
   /** @type {Map<string, string>} the quality → the URL */
   const ready = new Map();
@@ -426,7 +492,7 @@ async function resolveTranscoded(spec) {
   const order = [...RESOLUTIONS.slice(0, rank + 1).reverse(), ...RESOLUTIONS.slice(rank + 1)];
   const link = order.map((q) => ready.get(q)).find(Boolean);
   if (!link) throw new Error("这个账号没有可以在线播放的转码清晰度，请用原画");
-  return { url: link, headers: { Cookie: cookie(), Referer: REFERER, "User-Agent": UA }, expiresAt: authExpiry(link) };
+  return { url: link, headers: { Cookie: cookie(), Referer: REFERER, "User-Agent": UA }, expiresAt: authExpiry(link), subtitles: await subtitles };
 }
 
 /** Asks Quark for this video's transcode, waiting and asking again while it runs (21002) and turning any other error into a Chinese reason. */

@@ -232,6 +232,7 @@ declare namespace NTV {
 
   /** One external subtitle, listed with the source's own in the player's "字幕" and fetched with this episode's headers. */
   interface Subtitle {
+    /** Has to be http / https, or smb:// for an SMB share. */
     url: string;
     /** The name shown; named after the language without one. */
     name?: string | null;
@@ -498,12 +499,27 @@ declare namespace NTV {
     name: string;
     dir?: boolean;
     size?: number;
+    /** A file inside a subtitle folder: that folder's index in entries (only used to pair subtitles, never counted as a video). */
+    folder?: number;
   }
 
   interface Shelf {
     works: Work[];
     /** A subdirectory to descend into: its index in entries. */
     folders: number[];
+    /** A subtitle folder (Subs, 字幕): its index in entries. Listed on a detail and its files classified once more with `folder`. */
+    subtitleFolders: number[];
+  }
+
+  /** An external subtitle paired with a video. */
+  interface WorkSubtitle {
+    /** The subtitle file's index in entries. */
+    index: number;
+    format: "srt" | "ass" | "vtt";
+    /** The display name ("简体中文", "英语 SDH"); absent when the file name states none. */
+    name?: string;
+    /** The language code (zh-Hans, zh-Hant, zh, en, ja, ko); absent when unrecognized. */
+    language?: string;
   }
 
   /** One film recognized. */
@@ -521,7 +537,8 @@ declare namespace NTV {
     context?: string;
     /** This directory is itself a Blu-ray (it holds BDMV): `lines` is empty and the plugin finds the feature in BDMV/STREAM. */
     disc?: boolean;
-    lines: { name: string; files: { index: number; name: string }[] }[];
+    /** The lines, one per version (higher quality first) and ordered by episode for a series; every file carries its paired subtitles (Chinese first). */
+    lines: { name: string; files: { index: number; name: string; subtitles: WorkSubtitle[] }[] }[];
   }
 
   interface Cache {

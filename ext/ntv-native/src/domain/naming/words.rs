@@ -308,9 +308,6 @@ const SKIPPED_FOLDERS: &[&str] = &[
     "samples",
     "trailers",
     "behind the scenes",
-    "subs",
-    "subtitles",
-    "字幕",
     "花絮",
     "特典",
     "预告",
@@ -403,9 +400,19 @@ pub(super) fn is_generic_folder(normalized: &str) -> bool {
     GENERIC_FOLDERS.contains(&normalized) || normalized.starts_with("来自")
 }
 
+/// Subtitle folders (lowercase): not descended into; the plugin lists them in `detail` and their subtitles are handed to classify to pair with the videos.
+const SUBTITLE_FOLDERS: &[&str] = &["subs", "sub", "subtitles", "subtitle", "字幕"];
+
+/// Subfolders not descended into: extras, system folders and subtitle folders.
 pub(super) fn is_skipped_folder(name: &str) -> bool {
     let lower = name.trim().to_lowercase();
-    lower.starts_with('.') || SKIPPED_FOLDERS.contains(&lower.as_str())
+    lower.starts_with('.')
+        || SKIPPED_FOLDERS.contains(&lower.as_str())
+        || SUBTITLE_FOLDERS.contains(&lower.as_str())
+}
+
+pub(super) fn is_subtitle_folder(name: &str) -> bool {
+    SUBTITLE_FOLDERS.contains(&name.trim().to_lowercase().as_str())
 }
 
 /// Normalization (for grouping and comparison): lowercase, keeping only letters, digits and characters.

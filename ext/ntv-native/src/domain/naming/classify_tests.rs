@@ -9,6 +9,7 @@ fn file(name: &str, size: u64) -> ShelfEntry {
         name: name.into(),
         dir: false,
         size,
+        folder: None,
     }
 }
 
@@ -17,6 +18,7 @@ fn dir(name: &str) -> ShelfEntry {
         name: name.into(),
         dir: true,
         size: 0,
+        folder: None,
     }
 }
 

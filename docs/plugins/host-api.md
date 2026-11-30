@@ -12,7 +12,7 @@
 | [`storage`](#storage插件存储) | 插件自己的持久化键值 |
 | [`cache`](#cache内存缓存) | 插件的内存缓存：带有效期，跨调用共享，不落盘 |
 | [`smb`](#smbsmb-共享) | 列 SMB 共享里的目录 |
-| [`media`](#media认片) | 从文件名、文件夹名认影片：片名、季集、版本，把一层目录归成影片 |
+| [`media`](#media认片) | 从文件名、文件夹名认影片：片名、季集、版本，把一层目录归成影片，字幕配给视频 |
 | [`console`](#console日志) | 写应用日志 |
 
 另外是 JavaScript 标准库（ES2023）：`Promise` 与 `async/await`、`JSON`、`RegExp`、`Map`/`Set`、`Date`、`Math`、`BigInt`、`Proxy`/`Reflect`、`encodeURIComponent`、`atob`/`btoa`、`queueMicrotask` 等。
@@ -381,7 +381,7 @@ const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { usern
 | 函数 | 说明 |
 |---|---|
 | `media.parseName(name)` | 一个文件名或文件夹名 → `{ title, aliases, year, season, episode, part, version, extra, video }`；认不出片名时 `title` 为空串 |
-| `media.classify(folder, entries)` | 一层目录 → `{ works, folders }`：`folder` 是这个目录的名字（根目录为空串），`entries` 是 `[{ name, dir?, size? }]`（可以带别的字段，原样不用）；`folders` 是要往下走的子目录在 `entries` 里的下标 |
+| `media.classify(folder, entries)` | 一层目录 → `{ works, folders, subtitleFolders }`：`folder` 是这个目录的名字（根目录为空串），`entries` 是 `[{ name, dir?, size?, folder? }]`（可以带别的字段，原样不用）；`folders` 是要往下走的子目录、`subtitleFolders` 是字幕文件夹（`Subs`、`字幕`）在 `entries` 里的下标；字幕文件夹里的文件写上 `folder`（那个字幕文件夹的下标），见下文“外挂字幕” |
 
 `parseName` 认得出的写法：
 
@@ -403,8 +403,8 @@ const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { usern
   year: "2026",
   season: null,
   lines: [                       // 一个版本一条线路，画质高的在前（同样分辨率 HDR10、SDR、杜比视界）
-    { name: "4K 杜比视界", files: [{ index: 0, name: "正片" }] },
-    { name: "1080P", files: [{ index: 1, name: "正片" }] },
+    { name: "4K 杜比视界", files: [{ index: 0, name: "正片", subtitles: [{ index: 2, format: "ass", name: "简体中文", language: "zh-Hans" }] }] },
+    { name: "1080P", files: [{ index: 1, name: "正片", subtitles: [] }] },
   ],
 }
 ```
@@ -415,6 +415,35 @@ const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { usern
 - 季文件夹（`Season 1`、“第2季（2026）【共16集】”）是一部：带 `folder`（它的下标）与 `context`（列那个目录时作为 `folder` 交给 `classify` 的名字，如“好搭档 第1季 (2024)”），`lines` 为空；
 - 有 `BDMV` 的目录本身是一部原盘：`disc: true`、`lines` 为空，正片由插件在 `BDMV/STREAM` 里找（最大的 m2ts）；
 - 花絮、字幕、系统文件夹（`Extras`、`@eaDir`）跳过。
+
+### 外挂字幕
+
+`classify` 把目录里的字幕文件（`.srt`、`.ass` / `.ssa`、`.vtt`；`.sub` / `.idx` / `.sup` 播放器不能外挂，不配）配给各个视频，写在线路里每个文件的 `subtitles`：`{ index, format, name?, language? }`，中文在前。插件把 `index` 换成字幕文件的地址，放进选集的 [`subtitles`](source.md#详情-sourcedetail)（`format` 照抄：网盘直链没有扩展名时靠它）。
+
+一条字幕依次按下面的规则找视频，前一条配上了就不看后面的：
+
+1. **同名开头**：字幕名以视频名（去掉扩展名）开头、后面是分隔符或什么都没有（`电影.mkv` 配 `电影.chs.ass`、`电影.srt`）；几个视频都对得上时取名字最长的（`S01E01.Extended`）；
+2. **集号**：字幕名里认出集号（`Show.S01E02.chs.srt`、`第02集.ass`、`02.chs.srt`），配给同一季同一集，几个版本的同一集都配；目录里有几部剧时片名还要对得上（片名或别名）；
+3. **唯一一部电影**：目录里只认出一部电影（不分段）时，其余的字幕都归它的每个版本（`Subs/2_English.srt`）。
+
+字幕名末尾的标注认成语言与显示名：`chs` / `sc` / `简体` / `zh-CN` → 简体中文（`zh-Hans`），`cht` / `tc` / `繁中` / `zh-TW` → 繁体中文（`zh-Hant`），`chi` / `中文` → 中文（`zh`），`eng` / `英文` → 英语，`jpn` → 日语，`kor` → 韩语；`简英`、`chs&eng` 这类双语写作“简体中文 / 英语”、语言按中文；认不出的说明词跟在后面（“英语 SDH”）；开头的序号（`2_English` 的 2）去掉；什么都没写的没有名字（播放器叫它“字幕 N”）。
+
+**字幕文件夹**：`subtitleFolders` 里的子目录（`Subs`、`Sub`、`Subtitles`、`字幕`）不往下走。详情时把它也列出来，里面的文件带上 `folder`（字幕文件夹的下标）追加到 `entries` 后面，再归类一次；带 `folder` 的只拿来配字幕，不算视频。只看字幕文件夹里直接放着的文件（不再往下一层）：
+
+```js
+async function shelveWithSubtitles(dir, name) {
+  const entries = await list(dir);
+  const shelf = media.classify(name, entries);
+  if (shelf.subtitleFolders.length === 0) return { entries, works: shelf.works };
+  const all = [...entries];
+  for (const i of shelf.subtitleFolders) {
+    for (const e of await list(entries[i].url).catch(() => [])) if (!e.dir) all.push({ ...e, folder: i });
+  }
+  return { entries: all, works: media.classify(name, all).works };
+}
+```
+
+`search`、`browse` 用不到字幕，不用列字幕文件夹。
 
 只做计算、不联网，一次最多 20000 项。三个示例插件（[quark.js](examples/quark.js)、[webdav.js](examples/webdav.js)、[smb.js](examples/smb.js)）的 `search`、`detail`、`browse` 都用它。
 

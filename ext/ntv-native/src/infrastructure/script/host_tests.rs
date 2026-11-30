@@ -740,13 +740,40 @@ export function bad() {
         json!({
             "works": [
                 { "key": "m:好搭档:", "kind": "movie", "title": "好搭档", "aliases": ["Good Partner SP"], "year": null, "season": null,
-                  "lines": [{ "name": "4K", "files": [{ "index": 1, "name": "正片" }] }] },
+                  "lines": [{ "name": "4K", "files": [{ "index": 1, "name": "正片", "subtitles": [] }] }] },
                 { "key": "s:1", "kind": "tv", "title": "好搭档 第1季", "aliases": [], "year": "2024", "season": 1,
                   "folder": 0, "context": "好搭档 第1季 (2024)", "lines": [] }
             ],
-            "folders": [3]
+            "folders": [3],
+            "subtitleFolders": []
         })
     );
+    // Subtitles: the same-named ones on this level and those in a subtitle folder carrying folder (that folder's index); the subtitle folders are listed in subtitleFolders and not descended into
+    let shelf = run(
+        "shelve",
+        &[
+            json!(""),
+            json!([
+                { "name": "Movie.2020.mkv", "size": 3221225472u64 },
+                { "name": "Subs", "dir": true },
+                { "name": "Movie.2020.chs.srt" },
+                { "name": "2_English.srt", "folder": 1 },
+                { "name": "trailer.mkv", "folder": 1 }
+            ]),
+        ],
+    );
+    assert_eq!(
+        (&shelf["folders"], &shelf["subtitleFolders"]),
+        (&json!([]), &json!([1]))
+    );
+    assert_eq!(
+        shelf["works"][0]["lines"][0]["files"][0]["subtitles"],
+        json!([
+            { "index": 2, "format": "srt", "name": "简体中文", "language": "zh-Hans" },
+            { "index": 3, "format": "srt", "name": "英语", "language": "en" }
+        ])
+    );
+    assert_eq!(shelf["works"].as_array().unwrap().len(), 1);
     assert_eq!(
         run("bad", &[]),
         json!("media.classify 的第二个参数应为条目数组 [{ name, dir, size }]")

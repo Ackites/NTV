@@ -143,7 +143,13 @@ fn smb_共享_找片_详情带凭据与字幕_原盘_片库() {
     assert!(ep.playable);
     assert_eq!(ep.headers["Authorization"], "Basic dTpw");
     assert_eq!(ep.subtitles.len(), 1);
-    assert_eq!(ep.subtitles[0].name.as_deref(), Some("chs"));
+    assert_eq!(
+        (
+            ep.subtitles[0].name.as_deref(),
+            ep.subtitles[0].language.as_deref()
+        ),
+        (Some("简体中文"), Some("zh-Hans"))
+    );
     assert!(
         SmbAddress::parse(&ep.url)
             .unwrap()

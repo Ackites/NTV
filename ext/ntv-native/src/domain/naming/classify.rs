@@ -9,13 +9,17 @@
 //! - When only one work is recognized in the directory and the folder name looks more like a title (it has a year or release tags, it is Chinese while the file name is not, or one contains the other),
 //!   the folder's name becomes the title and the file's becomes an alias ("生化危机：爆发夜/Resident.Evil.2026.mkv");
 //! - A season folder ("Season 1", "第2季（2026）【共16集】") is one season whose title is "this directory's title 第N季", listed again by the plugin;
+//!   extras, subtitle and system folders are skipped and the other subdirectories are descended into;
+//! - Subtitle files are paired with the videos ([`subtitles`](super::subtitles)): subtitle folders (Subs, 字幕) are listed in `subtitle_folders`,
+//!   and the plugin lists them and classifies their files once more with `folder` so they are paired together with this level's subtitles.
 //!
 //! Filing folder names such as categories, downloads and shares ("电影", "影视", "来自：分享") are not taken as titles.
 
 use serde::Serialize;
 
 use super::parse::{ParsedName, Quality, parse_name};
-use super::words::{has_cjk, is_generic_folder, is_skipped_folder, normalize};
+use super::subtitles::{WorkSubtitle, attach};
+use super::words::{has_cjk, is_generic_folder, is_skipped_folder, is_subtitle_folder, normalize};
 
 /// One entry in the directory (as listed by the plugin).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -24,14 +28,19 @@ pub struct ShelfEntry {
     pub dir: bool,
     /// The size in bytes; 0 when unknown.
     pub size: u64,
+    /// Which subtitle folder it is in (that folder's index in `entries`): such files only pair subtitles, they are not videos and are not descended into. None for this level.
+    pub folder: Option<usize>,
 }
 
 /// The result of classifying.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Shelf {
     pub works: Vec<Work>,
     /// The subdirectories to descend into (their indices in `entries`).
     pub folders: Vec<usize>,
+    /// The indices in `entries` of the subtitle folders (Subs, 字幕): the plugin lists them in `detail` and classifies their files once more with `folder`.
+    pub subtitle_folders: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -80,6 +89,8 @@ pub struct WorkFile {
     pub index: usize,
     /// The episode name: "第3集", "第1部分", "正片".
     pub name: String,
+    /// The external subtitles paired with it (Chinese first).
+    pub subtitles: Vec<WorkSubtitle>,
 }
 
 /// The folder name as context.
@@ -125,7 +136,7 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
     let context = Context::new(folder);
     if entries
         .iter()
-        .any(|e| e.dir && e.name.trim().eq_ignore_ascii_case("bdmv"))
+        .any(|e| e.dir && e.folder.is_none() && e.name.trim().eq_ignore_ascii_case("bdmv"))
     {
         let works = context
             .named()
@@ -145,7 +156,7 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
             .collect();
         return Shelf {
             works,
-            folders: Vec::new(),
+            ..Shelf::default()
         };
     }
 
@@ -162,9 +173,18 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
     }
 
     let mut works: Vec<Work> = groups.into_iter().map(work_of).collect();
+    attach(&mut works, entries);
     let mut folders = Vec::new();
+    let mut subtitle_folders = Vec::new();
     for (index, e) in entries.iter().enumerate() {
-        if !e.dir || is_skipped_folder(&e.name) {
+        if !e.dir || e.folder.is_some() {
+            continue;
+        }
+        if is_subtitle_folder(&e.name) {
+            subtitle_folders.push(index);
+            continue;
+        }
+        if is_skipped_folder(&e.name) {
             continue;
         }
         match season_folder(&context, &e.name) {
@@ -176,19 +196,23 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
         }
     }
     works.sort_by(|a, b| (normalize(&a.title), a.season).cmp(&(normalize(&b.title), b.season)));
-    Shelf { works, folders }
+    Shelf {
+        works,
+        folders,
+        subtitle_folders,
+    }
 }
 
 fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
     let largest = entries
         .iter()
-        .filter(|e| !e.dir)
+        .filter(|e| !e.dir && e.folder.is_none())
         .map(|e| e.size)
         .max()
         .unwrap_or(0);
     let mut groups: Vec<Group> = Vec::new();
     for (index, e) in entries.iter().enumerate() {
-        if e.dir || e.name.starts_with('.') {
+        if e.dir || e.folder.is_some() || e.name.starts_with('.') {
             continue;
         }
         let parsed = parse_name(&e.name);
@@ -437,6 +461,7 @@ fn movie_lines(mut files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
                 name: p
                     .part
                     .map_or_else(|| "正片".into(), |n| format!("第{n}部分")),
+                subtitles: Vec::new(),
             })
             .collect();
         return vec![WorkLine { name, files }];
@@ -456,6 +481,7 @@ fn movie_lines(mut files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
             files: vec![WorkFile {
                 index,
                 name: "正片".into(),
+                subtitles: Vec::new(),
             }],
         })
         .collect()
@@ -529,6 +555,7 @@ fn episode_lines(files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
                         name: p
                             .episode
                             .map_or_else(|| "正片".into(), |n| format!("第{n}集")),
+                        subtitles: Vec::new(),
                     })
                     .collect(),
             }

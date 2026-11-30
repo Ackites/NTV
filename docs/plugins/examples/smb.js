@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          smb-example
 // @name        SMB 共享
-// @version     2
+// @version     3
 // @api         2
 // @provides    source
 // @description 把局域网里的 SMB 共享（Windows 共享文件夹、NAS）当作播放源：文件名、文件夹名都能认（中英混写、几个版本、分集、季文件夹、蓝光原盘），也能加进片库。支持 SMB 2/3，不支持 SMB1
@@ -14,9 +14,9 @@
 // @ts-check
 /// <reference path="../ntv-plugin.d.ts" />
 
+// - external subtitles are paired by the host (media.classify giving every video its subtitles: the same name at the start, by episode number, a Subs / 字幕 folder, and all of them for a lone movie),
 // - A Blu-ray folder (BDMV/STREAM/*.m2ts): the feature is the largest m2ts in STREAM;
 
-const SUBTITLE = /\.(srt|ass|ssa|vtt)$/i;
 /** Listings are cached for a few seconds: matching queries many videos at once and a library scan lists level after level. */
 const LIST_TTL = 300;
 const MAX_EXPAND = 5;
@@ -110,25 +110,33 @@ async function search(keyword) {
   return { items: found, hasMore: false };
 }
 
-function subtitlesOf(video, entries) {
-  const base = video.name.replace(/\.[^.]+$/, "");
-  return entries
-    .filter((e) => !e.dir && SUBTITLE.test(e.name) && e.name.startsWith(base))
-    .map((e) => {
-      const label = e.name.slice(base.length).replace(SUBTITLE, "").replace(/^[._\s-]+/, "");
-      return label ? { url: e.url, name: label } : { url: e.url };
-    });
+async function shelveWithSubtitles(dir, name) {
+  const entries = await list(dir);
+  const shelf = media.classify(name, entries);
+  if (shelf.subtitleFolders.length === 0) return { entries, works: shelf.works };
+  /** @type {(typeof entries[number] & { folder?: number })[]} */
+  const all = [...entries];
+  for (const i of shelf.subtitleFolders) {
+    for (const e of await list(entries[i].url).catch(() => [])) if (!e.dir) all.push({ ...e, folder: i });
+  }
+  return { entries: all, works: media.classify(name, all).works };
 }
 
 async function detail(id) {
   const ref = parseWork(id);
   if (!ref) return null;
-  const entries = await list(ref.dir);
-  const works = media.classify(ref.name, entries).works;
+  const { entries, works } = await shelveWithSubtitles(ref.dir, ref.name);
   const work = ref.key ? works.find((w) => w.key === ref.key) : primary(works);
   if (!work) return null;
   const base = { id, title: work.title, year: work.year, kind: work.kind, aliases: work.aliases };
-  const episode = (file, name) => ({ name, url: file.url, playable: true, headers: headers(), subtitles: subtitlesOf(file, entries) });
+  /** @param {{ url: string }} file @param {string} name @param {NTV.WorkSubtitle[]} [subtitles] */
+  const episode = (file, name, subtitles = []) => ({
+    name,
+    url: file.url,
+    playable: true,
+    headers: headers(),
+    subtitles: subtitles.map((s) => ({ url: entries[s.index].url, format: s.format, name: s.name, language: s.language })),
+  });
   if (work.disc) {
     const main = await discMain(entries);
     return main ? { ...base, lines: [{ name: "原盘", episodes: [episode(main, "正片")] }] } : null;
@@ -137,7 +145,7 @@ async function detail(id) {
     ...base,
     lines: work.lines.map((l) => ({
       name: work.lines.length === 1 || !l.name ? "SMB" : l.name,
-      episodes: l.files.map((f) => episode(entries[f.index], f.name)),
+      episodes: l.files.map((f) => episode(entries[f.index], f.name, f.subtitles)),
     })),
   };
 }

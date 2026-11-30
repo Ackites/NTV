@@ -169,7 +169,14 @@ impl Fetcher for Dav {
                 (href("请回答1988/"), true),
                 (href("请回答1988/第02集.mp4"), false),
                 (href("请回答1988/第01集.mp4"), false),
+                (href("请回答1988/第01集.chs.srt"), false),
                 (href("请回答1988/说明.txt"), false),
+                (href("请回答1988/字幕/"), true),
+            ])
+        } else if path == href("请回答1988/字幕/") {
+            multistatus(&[
+                (href("请回答1988/字幕/"), true),
+                (href("请回答1988/字幕/02.eng.ass"), false),
             ])
         } else {
             String::new()
@@ -241,6 +248,42 @@ fn webdav_播放源() {
     let first = &detail.lines[0].episodes[0];
     assert!(first.playable);
     assert_eq!(first.headers["Authorization"], "Basic dTpw");
+    let subtitles: Vec<_> = detail.lines[0]
+        .episodes
+        .iter()
+        .map(|e| {
+            e.subtitles
+                .iter()
+                .map(|s| {
+                    (
+                        s.url.rsplit('/').next().unwrap().to_owned(),
+                        s.name.clone(),
+                        s.language.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(
+        subtitles,
+        [
+            vec![(
+                "%E7%AC%AC01%E9%9B%86.chs.srt".to_owned(),
+                Some("简体中文".to_owned()),
+                Some("zh-Hans".to_owned())
+            )],
+            vec![(
+                "02.eng.ass".to_owned(),
+                Some("英语".to_owned()),
+                Some("en".to_owned())
+            )],
+        ]
+    );
+    assert!(
+        detail.lines[0].episodes[1].subtitles[0]
+            .url
+            .contains("/%E5%AD%97%E5%B9%95/")
+    );
     assert_eq!(first.connections, 1);
     let four = plugin(
         WEBDAV,
@@ -417,6 +460,10 @@ const QUARK_FILES: &[(&str, &str, bool, u8, &str)] = &[
     ("e2", "第02集.mkv", false, 1, "d2"),
     ("e1", "第01集.mkv", false, 1, "d2"),
     ("e10", "第10集.mkv", false, 1, "d2"),
+    // External subtitles: same-name-prefix ones on this level, the ones in a Subs folder paired by episode number
+    ("u1", "第01集.简体.srt", false, 4, "d2"),
+    ("d10", "Subs", true, 0, "d2"),
+    ("u2", "E02.eng.ass", false, 4, "d10"),
     // A season folder inside a series folder: in the library it is season 2 of that show
     ("d6", "Season 2", true, 0, "d2"),
     ("e20", "第01集.mkv", false, 1, "d6"),
@@ -634,15 +681,23 @@ impl Fetcher for Quark {
         } else if url.path() == "/1/clouddrive/file/download" && request.method == "POST" {
             let body: serde_json::Value =
                 serde_json::from_slice(request.body.as_deref().unwrap_or_default()).unwrap();
-            let fid = body["fids"][0].as_str().unwrap().to_owned();
+            // The direct links of several files can be fetched at once (subtitles fetched apart from videos)
+            let data: Vec<_> = body["fids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|fid| {
+                    let fid = fid.as_str().unwrap();
+                    json!({ "fid": fid, "download_url": format!("https://dl.pds.quark.cn/{fid}?Expires=1800000000&sign=1") })
+                })
+                .collect();
             (
                 200,
                 vec![(
                     "set-cookie".to_owned(),
                     "__puus=renewed; Path=/; HttpOnly".to_owned(),
                 )],
-                json!({ "status": 200, "code": 0, "data": [{ "fid": fid, "download_url": format!("https://dl.pds.quark.cn/{fid}?Expires=1800000000&sign=1") }] })
-                    .to_string(),
+                json!({ "status": 200, "code": 0, "data": data }).to_string(),
             )
         } else {
             (
@@ -801,6 +856,43 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
     assert_eq!(r.headers["Referer"], "https://pan.quark.cn/");
     assert!(r.headers["User-Agent"].contains("quark-cloud-drive"));
     assert_eq!(r.headers["Cookie"], "__pus=ok; __puus=renewed");
+    // External subtitles: `detail` records the paired subtitles and `resolve` turns them into direct links too (their URLs have no extension, so the host's recognized format is used)
+    let subtitle = |r: &crate::domain::Resolved| -> Vec<(String, Option<String>, Option<String>)> {
+        r.subtitles
+            .iter()
+            .map(|s| (s.url.clone(), s.name.clone(), s.language.clone()))
+            .collect()
+    };
+    assert_eq!(
+        subtitle(&r),
+        [(
+            "https://dl.pds.quark.cn/u1?Expires=1800000000&sign=1".to_owned(),
+            Some("简体中文".to_owned()),
+            Some("zh-Hans".to_owned())
+        )]
+    );
+    assert_eq!(serde_json::to_value(r.subtitles[0].format).unwrap(), "srt");
+    // "E02.eng.ass" in the Subs folder is paired with episode 2; the transcoded lines carry the subtitles too
+    let r2 = block_on(source::resolve(&p, services.clone(), "fid:e2"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            r2.subtitles.len(),
+            serde_json::to_value(r2.subtitles[0].format).unwrap(),
+            r2.subtitles[0].language.as_deref()
+        ),
+        (1, serde_json::json!("ass"), Some("en"))
+    );
+    let high = block_on(source::resolve(&p, services.clone(), "play:high:e1"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(subtitle(&high), subtitle(&r));
+    // Without paired subtitles or without a cache entry: no subtitles and playback goes on as usual
+    let r10 = block_on(source::resolve(&p, services.clone(), "fid:e10"))
+        .unwrap()
+        .unwrap();
+    assert!(r10.subtitles.is_empty());
     // A URL that is not its own is not resolved
     assert!(
         block_on(source::resolve(
