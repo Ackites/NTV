@@ -150,6 +150,11 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
     }
 
     let mut groups = group_videos(&context, entries);
+    if let Some(c) = context.named()
+        && is_release_folder(c, &groups)
+    {
+        groups = vec![merge_groups(groups)];
+    }
     if let ([group], Some(c)) = (groups.as_mut_slice(), context.named())
         && should_promote(c, group)
     {
@@ -277,6 +282,46 @@ fn merge_aliases(into: &mut Vec<String>, title: &str, more: &[String]) {
             into.push(a.clone());
         }
     }
+}
+
+/**
+ * Whether this directory is one movie's release folder: the folder name carries a year or a release tag ("生化危机：爆发夜 .HDR&杜比视界 高码率")
+ * and it holds movies only (no episodes), all of the same year (the folder's own year having to match too).
+ * If so, several differently written file names ("Resident.Evil.2026...", "Resident Evil 2026 (2026)..." and "生化危机：爆发夜.4K...") are versions of one film.
+ * A collection folder holding several films is split by year and is not merged when the years differ or none is written.
+ */
+fn is_release_folder(folder: &ParsedName, groups: &[Group]) -> bool {
+    if groups.len() < 2
+        || !(folder.year.is_some() || folder.tagged)
+        || groups.iter().any(|g| g.episodic)
+    {
+        return false;
+    }
+    let mut years = groups
+        .iter()
+        .filter_map(|g| g.year.as_deref())
+        .chain(folder.year.as_deref());
+    match years.next() {
+        Some(first) => years.all(|y| y == first),
+        None => false,
+    }
+}
+
+/// Merges several groups into one: the title comes from the group with the most files (the folder name takes over afterwards), the other titles become aliases and all the files join.
+fn merge_groups(mut groups: Vec<Group>) -> Group {
+    groups.sort_by(|a, b| b.files.len().cmp(&a.files.len()));
+    let mut rest = groups.into_iter();
+    let mut first = rest.next().expect("至少两组");
+    for g in rest {
+        let title = first.title.clone();
+        merge_aliases(&mut first.aliases, &title, &[g.title]);
+        merge_aliases(&mut first.aliases, &title, &g.aliases);
+        if first.year.is_none() {
+            first.year = g.year;
+        }
+        first.files.extend(g.files);
+    }
+    first
 }
 
 /// Whether the folder's name should be the title when it is the only work in the directory.

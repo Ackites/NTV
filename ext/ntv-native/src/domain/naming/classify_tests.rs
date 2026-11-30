@@ -121,6 +121,40 @@ fn 文件夹名更像片名_用文件夹名_文件里的作别名() {
 }
 
 #[test]
+fn 发布文件夹里文件名写法不同_同一年的电影并成一部() {
+    let entries = [
+        file("Resident.Evil.2026.2160p.WEB-DL.DV.mkv", 18 * GB),
+        file("Resident Evil 2026 (2026) 2160p HDR.mkv", 17 * GB),
+        file("生化危机：爆发夜.2026.1080p.mkv", 5 * GB),
+        file("Resident.Evil.Outbreak.Night.2160p.mkv", 16 * GB),
+    ];
+    let shelf = classify("生化危机：爆发夜 .HDR&杜比视界 高码率", &entries);
+    assert_eq!(shelf.works.len(), 1);
+    let w = &shelf.works[0];
+    assert_eq!(
+        (w.title.as_str(), w.year.as_deref()),
+        ("生化危机：爆发夜", Some("2026"))
+    );
+    assert!(
+        w.aliases.contains(&"Resident Evil".to_string()),
+        "{:?}",
+        w.aliases
+    );
+    assert_eq!(w.lines.len(), 4);
+    // A collection folder: different years, or no year at all, are not merged
+    let entries = [
+        file("Dune.1984.mkv", 4 * GB),
+        file("Dune.2021.2160p.mkv", 30 * GB),
+    ];
+    assert_eq!(classify("沙丘 合集 4K", &entries).works.len(), 2);
+    let entries = [
+        file("千与千寻.1080p.mkv", 4 * GB),
+        file("龙猫.1080p.mkv", 4 * GB),
+    ];
+    assert_eq!(classify("宫崎骏 1080P", &entries).works.len(), 2);
+}
+
+#[test]
 fn 收纳用的文件夹不当片名_几部电影各是一部() {
     let entries = [
         file("Dune.1984.mkv", 4 * GB),

@@ -4,6 +4,8 @@ import androidx.media3.common.C;
 import androidx.media3.common.ColorInfo;
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.exoplayer.ExoPlaybackException;
 import java.util.Locale;
 
 /** The conventional spellings of codecs, channels and HDR, shared by track names ({@link TrackMenu}) and the video information ({@link MediaInfo}). Unrecognized ones are empty strings. */
@@ -97,6 +99,31 @@ final class Codecs {
         if (color != null && color.colorTransfer == C.COLOR_TRANSFER_ST2084) return "HDR10";
         if (color != null && color.colorTransfer == C.COLOR_TRANSFER_HLG) return "HLG";
         return "SDR";
+    }
+
+    /**
+     * When the decoder cannot handle this video's profile (the codec, resolution or bit depth beyond what it declares, such as an 8-bit-only HEVC decoder meeting 4K 10-bit)
+     * the reason for the user is "设备的解码器不支持这个视频（HEVC · 3840×2160 · 10-bit）"; other errors give null.
+     */
+    static String unsupportedVideo(PlaybackException error) {
+        if (!(error instanceof ExoPlaybackException)) return null;
+        ExoPlaybackException e = (ExoPlaybackException) error;
+        Format format = e.rendererFormat;
+        if (e.type != ExoPlaybackException.TYPE_RENDERER || format == null || e.rendererFormatSupport == C.FORMAT_HANDLED
+                || !MimeTypes.isVideo(format.sampleMimeType)) {
+            return null;
+        }
+        StringBuilder spec = new StringBuilder(videoCodec(format.sampleMimeType));
+        if (format.width > 0 && format.height > 0) {
+            if (spec.length() > 0) spec.append(" · ");
+            spec.append(format.width).append('×').append(format.height);
+        }
+        int depth = bitDepth(format);
+        if (depth > 0) {
+            if (spec.length() > 0) spec.append(" · ");
+            spec.append(depth).append("-bit");
+        }
+        return spec.length() == 0 ? "设备的解码器不支持这个视频" : "设备的解码器不支持这个视频（" + spec + "）";
     }
 
     /** The bit depth (such as 10); 0 when unknown. */

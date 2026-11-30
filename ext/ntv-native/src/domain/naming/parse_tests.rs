@@ -94,6 +94,10 @@ fn 年份_片名里的数字不当年份_取最后一个独立的年份() {
     );
     check("1917.2019.mkv", ("1917", &[], Some("2019"), None, None, ""));
     check(
+        "Resident Evil 2026 (2026) 2160p.mkv",
+        ("Resident Evil", &[], Some("2026"), None, None, "4K"),
+    );
+    check(
         "[电影天堂www.dytt89.com]沙丘2-2024_HD国英双语中英双字.mp4",
         ("沙丘2", &[], Some("2024"), None, None, ""),
     );

@@ -114,11 +114,12 @@ final class MediaSources {
     /**
      * Single files and DASH: the default extractors, with MKV swapped for the one handing ASS tracks to libass. Blu-ray M2TS and ISO are turned into standard TS at the data source layer
      * ({@link DiscDataSource}, which reads ordinary files as they are) and the extractor follows into the TS parsing that knows the Blu-ray stream types ({@link BluRayExtractors}).
+     * The outermost layer makes Dolby Vision profile 7 (discs, REMUXes) that the device cannot decode play as HEVC HDR10 ({@link DolbyVisionFallback}).
      */
     private MediaSource.Factory progressive(CacheDataSource.Factory source, Media media) {
         DiscDataSource.Factory disc = new DiscDataSource.Factory(source, media.url, media.key);
-        ExtractorsFactory extractors = new BluRayExtractors(
-                AssPlayerKt.withAssMkvSupport(new DefaultExtractorsFactory(), assParsers, ass), disc.probe(), assParsers);
+        ExtractorsFactory extractors = new DolbyVisionFallback(new BluRayExtractors(
+                AssPlayerKt.withAssMkvSupport(new DefaultExtractorsFactory(), assParsers, ass), disc.probe(), assParsers), context);
         return new DefaultMediaSourceFactory(disc, extractors).setSubtitleParserFactory(assParsers);
     }
 }

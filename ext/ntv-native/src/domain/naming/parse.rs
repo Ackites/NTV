@@ -167,6 +167,14 @@ pub fn parse_name(raw: &str) -> ParsedName {
     // The title: words from the front up to the first stopping word
     let (mut words, slots, alias, stop) = title_words(&pieces);
     let mut year = bracket_year;
+    // The year is written in brackets and repeated after the title ("Resident Evil 2026 (2026)"): the one in the title is dropped
+    if let (Some(y), Some(&last)) = (&year, slots.last())
+        && last > 0
+        && last + 1 == words.len()
+        && words[last] == *y
+    {
+        words.truncate(last);
+    }
     if year.is_none()
         && let Some(&last) = slots.last()
     {
