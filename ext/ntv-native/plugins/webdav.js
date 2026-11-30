@@ -12,7 +12,7 @@
 // @field       connections select 连接数
 // @option      connections 1 1 条
 // @option      connections 2 2 条
-// @option      connections 4 4 条（网盘挂载，按单条连接限速时）
+// @option      connections 4 4 条
 // @option      connections 8 8 条
 // ==/NTVPlugin==
 

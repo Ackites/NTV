@@ -4,7 +4,7 @@ import { Text, View } from "nsh";
 import { Select, Switch } from "nsh/base";
 import { Icon } from "./icon";
 import { PRESS_TRANSITION } from "./press";
-import { BOTTOM_SHEET, SHEET_BACKDROP } from "./sheet";
+import { BOTTOM_LIST, SHEET_BACKDROP } from "./sheet";
 
 /** A switch of 51×31 points whose track turns accent colored when on. `label` is what the screen reader says is being switched. */
 export function Toggle(props: { checked: boolean; onChange: (checked: boolean) => void; label: string; disabled?: boolean }) {
@@ -47,7 +47,7 @@ export function SelectRow(props: {
       disabled={props.disabled}
       accessibilityLabel={props.label}
       backdropClass={SHEET_BACKDROP}
-      popupClass={`max-h-[70%] pt-3 ${BOTTOM_SHEET}`}
+      popupClass={`max-h-[70%] ${BOTTOM_LIST}`}
       itemClass="min-h-[52px] justify-center px-4 text-[17px] text-foreground focus:bg-accent selected:text-highlight"
       trigger={
         <View class="min-h-[52px] flex-row items-center gap-3 px-4 py-2.5 active:bg-accent disabled:opacity-40" style={PRESS_TRANSITION}>

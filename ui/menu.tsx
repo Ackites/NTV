@@ -2,7 +2,7 @@
 // nsh/base's ContextMenu handles the long press, the screen reader ("显示菜单") and the keyboard while the look lives here: a dark grey bottom panel with one action per row.
 import { type JSX, Text } from "nsh";
 import { ContextMenu, MenuItem } from "nsh/base";
-import { BOTTOM_SHEET, SHEET_BACKDROP } from "./sheet";
+import { BOTTOM_LIST, SHEET_BACKDROP } from "./sheet";
 
 /** One action. */
 export interface MenuAction {
@@ -26,7 +26,7 @@ export function HoldMenu(props: {
       trigger={props.children}
       disabled={props.disabled || props.actions.length === 0}
       backdropClass={SHEET_BACKDROP}
-      popupClass={`pt-3 ${BOTTOM_SHEET}`}
+      popupClass={BOTTOM_LIST}
     >
       <Each of={props.actions as MenuAction[]} key={(a) => a.id}>
         {(action) => (

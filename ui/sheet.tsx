@@ -10,9 +10,16 @@ import { TABLET } from "./layout";
 export const SHEET_BACKDROP = "bg-scrim/60";
 
 /**
+ * A bottom panel (the option lists of choose one and the long press menu included) has 20 point radii on its top edge and 12 points beyond the safe area at the bottom, keeping clear of the gesture bar.
  * On a tablet it does not fill the screen's width but centers at 600 points at most (what Material's bottom panels do on large screens).
  */
 export const BOTTOM_SHEET = `rounded-t-[20px] bg-card pb-[calc(env(safe-area-inset-bottom)+12px)] ${TABLET ? "w-full max-w-[600px] mx-auto" : ""}`;
+
+/**
+ * The option lists popping up from the bottom (choose one, the long press menu) keep a top padding equal to their radius (20 points).
+ * With less, the square background of a pressed or selected first row reaches into the radii and its corners poke out at both sides.
+ */
+export const BOTTOM_LIST = `pt-5 ${BOTTOM_SHEET}`;
 
 export function Panel(props: {
   open: boolean;
