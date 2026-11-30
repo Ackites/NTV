@@ -102,16 +102,40 @@ struct Quark {
     transcoding: std::cell::Cell<u32>,
 }
 
+/// The API form of a fake file.
+fn quark_file(fid: &str, name: &str, dir: bool, category: u8, parent: &str) -> serde_json::Value {
+    serde_json::json!({ "fid": fid, "file_name": name, "dir": dir, "file": !dir, "category": category, "pdir_fid": parent, "size": quark_size(fid) })
+}
+
+/// The full-drive search results for "长河落日": the first 100 are note files (exactly one page) and only the 101st is the video, so taking the first page alone would not find it.
+fn quark_crowded() -> Vec<serde_json::Value> {
+    let mut list: Vec<_> = (0..100)
+        .map(|i| quark_file(&format!("n{i}"), &format!("长河落日 说明{i}.txt"), false, 4, "d1"))
+        .collect();
+    list.push(quark_file("h1", "长河落日.2026.mkv", false, 1, "d1"));
+    list
+}
+
 impl Quark {
-    fn files(filter: impl Fn(&(&str, &str, bool, u8, &str)) -> bool) -> String {
-        let list: Vec<_> = QUARK_FILES
+    fn files(
+        query: &BTreeMap<String, String>,
+        filter: impl Fn(&(&str, &str, bool, u8, &str)) -> bool,
+    ) -> String {
+        let list = QUARK_FILES
             .iter()
             .filter(|f| filter(f))
-            .map(|(fid, name, dir, category, parent)| {
-                serde_json::json!({ "fid": fid, "file_name": name, "dir": dir, "file": !dir, "category": category, "pdir_fid": parent, "size": quark_size(fid) })
-            })
+            .map(|(fid, name, dir, category, parent)| quark_file(fid, name, *dir, *category, parent))
             .collect();
+        Self::page(query, list)
+    }
+
+    /// One page of the response: cut by `_page` and `_size` (everything when not given), with `_total` being the total count, as the real API does it.
+    fn page(query: &BTreeMap<String, String>, list: Vec<serde_json::Value>) -> String {
         let total = list.len();
+        let number = |k: &str| query.get(k).and_then(|v| v.parse::<usize>().ok());
+        let size = number("_size").unwrap_or(total).max(1);
+        let page = number("_page").unwrap_or(1).max(1);
+        let list: Vec<_> = list.into_iter().skip((page - 1) * size).take(size).collect();
         serde_json::json!({ "status": 200, "code": 0, "message": "ok", "data": { "list": list }, "metadata": { "_total": total } })
             .to_string()
     }
@@ -211,10 +235,12 @@ impl Fetcher for Quark {
             )
         } else if url.path() == "/1/clouddrive/file/sort" {
             let parent = query["pdir_fid"].clone();
-            (200, vec![], Self::files(|f| f.4 == parent))
+            (200, vec![], Self::files(&query, |f| f.4 == parent))
+        } else if url.path() == "/1/clouddrive/file/search" && query["q"] == "长河落日" {
+            (200, vec![], Self::page(&query, quark_crowded()))
         } else if url.path() == "/1/clouddrive/file/search" {
             let q = query["q"].clone();
-            (200, vec![], Self::files(|f| f.1.contains(q.as_str())))
+            (200, vec![], Self::files(&query, |f| f.1.contains(q.as_str())))
         } else if url.host_str() == Some("drive-pc.quark.cn")
             && url.path() == "/1/clouddrive/file/v2/play"
             && request.method == "POST"
@@ -361,6 +387,26 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
     assert_eq!(doctor[0].0, "机智的医生生活 第1季");
     assert_eq!(doctor[0].2, "w/d4/t:机智的医生生活:1/");
     assert_eq!(titles("WALL")[0].0, "WALL·E");
+    // Search paging: when the first page is all note files the video on the second page is still found; a second page that is not full stops the paging
+    let before = quark.calls.borrow().len();
+    assert_eq!(
+        titles("长河落日"),
+        [(
+            "长河落日".to_owned(),
+            Some("2026".to_owned()),
+            "w/d1/m:长河落日:2026/".to_owned()
+        )]
+    );
+    let pages: Vec<_> = quark.calls.borrow()[before..]
+        .iter()
+        .filter(|(_, url)| url.contains("/file/search"))
+        .map(|(_, url)| {
+            let url = Url::parse(url).unwrap();
+            let page = url.query_pairs().find(|(k, _)| k == "_page").unwrap().1;
+            page.into_owned()
+        })
+        .collect();
+    assert_eq!(pages, ["1", "2"]);
 
     // A series detail: one video per episode ordered by number (episode 2 before episode 10) named "第N集"; the episodes are the plugin's own playback URLs, not directly playable, with 4 connections
     let detail = block_on(source::detail(&p, services.clone(), &show.2))

@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          quark-example
 // @name        夸克网盘
-// @version     7
+// @version     8
 // @api         2
 // @provides    source
 // @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件名、文件夹名都能认（中英混写、只有年份与画质的文件名、几个版本、季文件夹、蓝光原盘）。原画播放，4 条连接分段并发（夸克按单条连接限速），也可以切到夸克转码的超清、高清、标清（省流量、老设备也解得了），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
@@ -26,6 +26,7 @@
 // - recognizing films is left to the host (media.parseName / media.classify, sharing rules with the WebDAV and SMB examples): a mixed Chinese and English name splits into a title and an alias,
 //   a file name yielding no title ("2026.2160p.WEB-DL.mkv") uses the folder's, a film's several versions become one line each (4K HDR, 4K, 1080P),
 //   season folders are seasons and a folder holding BDMV is a Blu-ray; the film id records the directory and its identity there, classified once more to find it back on a detail;
+// - searching uses Quark's own full-drive search (/file/search, paged by _page, looking at the first few hundred), whatever level a file sits on; folders whose names match are listed and classified and scattered videos are classified by their folder;
 //   the search results and directory listings go into cache for a few minutes, since tapping play searches every source at once;
 // - a Blu-ray folder (holding BDMV/STREAM/*.m2ts): the feature is the largest m2ts in STREAM and the player turns the M2TS into a standard TS to read it;
 //   an ISO image is a video file on its own (the player reading the UDF filesystem inside);
@@ -70,7 +71,13 @@ const CONNECTIONS = 4;
 /** How many seconds a directory listing and a search result stay cached. */
 const LIST_TTL = 300;
 const PAGE_SIZE = 100;
+/** How many entries one page of a search takes. */
 const SEARCH_SIZE = 100;
+/**
+ * How many pages a search may turn at most: with many same-named files (subtitles, screenshots, several versions of an episode) the video may sit beyond the first page;
+ * with too broad a keyword (thousands) only the first 500 are looked at, since every playback searches every source and must not turn too many pages.
+ */
+const SEARCH_PAGES = 5;
 
 // ---------------------------------------------------------------- The login state and requests
 
@@ -186,10 +193,16 @@ async function searchDrive(keyword) {
   const key = `search ${keyword}`;
   const hit = cache.get(key);
   if (hit) return JSON.parse(hit);
-  const r = await call("/file/search", {
-    query: `&q=${encodeURIComponent(keyword)}&_page=1&_size=${SEARCH_SIZE}&_fetch_total=1&_sort=file_type:desc,updated_at:desc`,
-  });
-  const entries = (r.data?.list ?? []).map(entryOf);
+  const entries = [];
+  for (let page = 1; page <= SEARCH_PAGES; page++) {
+    const r = await call("/file/search", {
+      query: `&q=${encodeURIComponent(keyword)}&_page=${page}&_size=${SEARCH_SIZE}&_fetch_total=1&_sort=file_type:desc,updated_at:desc`,
+    });
+    const found = r.data?.list ?? [];
+    for (const f of found) entries.push(entryOf(f));
+    const total = Number(r.metadata?._total ?? 0);
+    if (found.length < SEARCH_SIZE || page * SEARCH_SIZE >= total) break;
+  }
   cache.set(key, JSON.stringify(entries), LIST_TTL);
   return entries;
 }
