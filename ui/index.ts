@@ -12,7 +12,7 @@ export type { IconName, IconSize, IconTone } from "./icon";
 export { ProgressRing } from "./progress-ring";
 export { Skeleton, Spinner } from "./spinner";
 export type { SpinnerSize, SpinnerTone } from "./spinner";
-export { Badge, Card, Empty, IconTile, ListItem, ListSection, Separator } from "./surface";
+export { Badge, Card, Centered, Empty, IconTile, ListItem, ListSection, Separator } from "./surface";
 export type { BadgeVariant, ListItemProps, TileColor } from "./surface";
 export { Field, TextField } from "./text-field";
 export type { TextFieldProps } from "./text-field";

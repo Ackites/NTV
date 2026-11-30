@@ -11,7 +11,7 @@ import { nav } from "../nav";
 import { fetchSearch, primaryCatalog } from "../store/catalog";
 import { updateLibraryIndex } from "../store/library-index";
 import { imageReferer } from "../store/plugins";
-import { Empty, GUTTER_X, Page, PAGE_END, Spinner, TextField } from "../ui";
+import { Centered, Empty, GUTTER_X, Page, PAGE_END, Spinner, TextField } from "../ui";
 import { View } from "nsh";
 
 export function LibraryMatch(props: { title: string; entries: { instance: string; itemId: string }[] }) {
@@ -62,9 +62,9 @@ export function LibraryMatch(props: { title: string; entries: { instance: string
       </View>
       <If
         when={!results.error()}
-        else={<Empty icon="alert" title="搜索失败" description={errorMessage(results.error())} class="flex-1" />}
+        else={<Centered><Empty icon="alert" title="搜索失败" description={errorMessage(results.error())} /></Centered>}
       >
-        <If when={!results.loading()} else={<View class="flex-1 items-center justify-center"><Spinner /></View>}>
+        <If when={!results.loading()} else={<Centered><Spinner /></Centered>}>
           <PosterGrid
             each={results()?.items ?? []}
             keyExtractor={(m) => m.id}

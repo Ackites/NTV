@@ -7,7 +7,7 @@ import { nav } from "../nav";
 import { instanceById } from "../store/instances";
 import { libraryIndex } from "../store/library-index";
 import { type LibraryRoot, libraryRoots } from "../store/library";
-import { Badge, Button, confirm, Empty, GUTTER_X, IconButton, IconTile, ListItem, ListSection, Page, PAGE_END, Separator, Spinner } from "../ui";
+import { Badge, Button, Centered, confirm, Empty, GUTTER_X, IconButton, IconTile, ListItem, ListSection, Page, PAGE_END, Separator, Spinner } from "../ui";
 
 export function LibraryFolders() {
   const add = () => nav.push({ name: "library-pick" });
@@ -28,9 +28,11 @@ export function LibraryFolders() {
       <If
         when={libraryRoots().length > 0}
         else={
-          <Empty icon="folder" title="还没有目录" class="flex-1">
-            <Button label="添加目录" icon="plus" onPress={add} />
-          </Empty>
+          <Centered>
+            <Empty icon="folder" title="还没有目录">
+              <Button label="添加目录" icon="plus" onPress={add} />
+            </Empty>
+          </Centered>
         }
       >
         <Scroll class="flex-1" scrollbar={false}>

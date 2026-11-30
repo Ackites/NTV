@@ -13,7 +13,7 @@ import { nav } from "../nav";
 import { instanceById, removeInstance, updateInstance } from "../store/instances";
 import { pluginById } from "../store/plugins";
 import { loginAt, refOf } from "../store/settings";
-import { Button, confirm, Empty, Field, Page, PageBody, TextField } from "../ui";
+import { Button, Centered, confirm, Empty, Field, Page, PageBody, TextField } from "../ui";
 
 export function SourceEdit(props: { id: string }) {
   const instance = instanceById(props.id);
@@ -77,7 +77,7 @@ export function SourceEdit(props: { id: string }) {
 
   return (
     <Page title="编辑播放源" onBack={() => nav.pop()}>
-      <If when={instance} else={<Empty icon="server" title="这个播放源已删除" class="flex-1" />}>
+      <If when={instance} else={<Centered><Empty icon="server" title="这个播放源已删除" /></Centered>}>
         {(i) => (
           <PageBody class="gap-5">
             <Field label="名称">

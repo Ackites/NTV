@@ -10,7 +10,7 @@ import { scanRoot } from "../lib/library/scan";
 import { nav, rootStack } from "../nav";
 import { type ActiveInstance, activate, activeInstances, instanceById, instancesLoaded } from "../store/instances";
 import { addRoot, hasRoot } from "../store/library";
-import { Button, Empty, GUTTER_X, IconButton, IconTile, ListItem, ListSection, Page, PAGE_END, Separator, Spinner } from "../ui";
+import { Button, Centered, Empty, GUTTER_X, IconButton, IconTile, ListItem, ListSection, Page, PAGE_END, Separator, Spinner } from "../ui";
 
 /** One directory of the levels gone through. */
 type Step = { path: string; name: string };
@@ -41,8 +41,8 @@ function SourceList() {
   const shown = () => (probes() ?? []).filter((p) => p.supported);
   return (
     <Page title="选择播放源" onBack={() => nav.pop()}>
-      <If when={probes()} else={<View class="flex-1 items-center justify-center"><Spinner /></View>}>
-        <If when={shown().length > 0} else={<Empty icon="server" title="没有支持片库的播放源" class="flex-1" />}>
+      <If when={probes()} else={<Centered><Spinner /></Centered>}>
+        <If when={shown().length > 0} else={<Centered><Empty icon="server" title="没有支持片库的播放源" /></Centered>}>
           <Scroll class="flex-1" scrollbar={false}>
             <View class={`pt-3 ${GUTTER_X} ${PAGE_END}`}>
               <ListSection>
@@ -117,12 +117,14 @@ function FolderList(props: { instance: string; trail: Step[] }) {
       <If
         when={!page.error()}
         else={
-          <Empty icon="alert" title="列不出这个目录" description={errorMessage(page.error())} class="flex-1">
-            <Button label="重试" icon="refresh" variant="secondary" onPress={() => page.refetch()} />
-          </Empty>
+          <Centered>
+            <Empty icon="alert" title="列不出这个目录" description={errorMessage(page.error())}>
+              <Button label="重试" icon="refresh" variant="secondary" onPress={() => page.refetch()} />
+            </Empty>
+          </Centered>
         }
       >
-        <If when={page() !== undefined} else={<View class="flex-1 items-center justify-center"><Spinner /></View>}>
+        <If when={page() !== undefined} else={<Centered><Spinner /></Centered>}>
           <Scroll class="flex-1" scrollbar={false}>
             <View class={`gap-6 pt-3 ${GUTTER_X} ${PAGE_END}`}>
               <If when={folders().length > 0}>

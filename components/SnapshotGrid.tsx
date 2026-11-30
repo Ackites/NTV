@@ -29,7 +29,7 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
       each={props.items}
       keyExtractor={(e) => mediaKeyOf(e.media)}
       contentClass={`pt-2 ${PAGE_END}`}
-      empty={<View class="items-center p-8">{props.empty}</View>}
+      empty={props.empty}
     >
       {/* 单元格会被复用：在用到的地方读 item()，不在这里存状态 */}
       {(item) => (

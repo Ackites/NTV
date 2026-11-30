@@ -5,7 +5,7 @@ import { MediaGrid } from "../components/MediaGrid";
 import { createSearchFeed } from "../components/search-feed";
 import { primaryCatalog } from "../store/catalog";
 import { imageReferer } from "../store/plugins";
-import { Empty, GUTTER_X, TabBarSpacer, TextField } from "../ui";
+import { Centered, Empty, GUTTER_X, TextField } from "../ui";
 
 export function Search() {
   const plugin = primaryCatalog();
@@ -26,13 +26,13 @@ export function Search() {
           autoCorrect={false}
         />
       </View>
-      <If when={search.keyword()} else={<Empty icon="search" title="搜索影视" class="flex-1" />}>
+      <If when={search.keyword()} else={<Centered tabBar><Empty icon="search" title="搜索影视" /></Centered>}>
         <MediaGrid
           catalog={plugin.manifest.id}
           referer={imageReferer(plugin)}
           feed={search.feed}
           emptyTitle="没有找到相关影视"
-          footer={<TabBarSpacer />}
+          tabBar
         />
       </If>
     </View>

@@ -23,13 +23,13 @@ import { completeValues } from "../lib/config-fields";
 import { checkUpdate, replaceSource, subscriptionById } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
 import { uninstall } from "../store/uninstall";
-import { Button, Card, confirm, Empty, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
+import { Button, Card, Centered, confirm, Empty, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
 
 export function PluginDetail(props: { id: string }) {
   const plugin = () => pluginById(props.id);
   return (
     <Page title={plugin()?.manifest.name ?? "插件"} onBack={() => nav.pop()}>
-      <If when={plugin()} else={<Empty icon="alert" title="插件不存在" class="flex-1" />}>
+      <If when={plugin()} else={<Centered><Empty icon="alert" title="插件不存在" /></Centered>}>
         {(p) => <PluginBody plugin={p()} />}
       </If>
     </Page>

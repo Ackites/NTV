@@ -7,7 +7,7 @@ import { nav } from "../nav";
 import { activate, allInstances, type Instance, moveInstance, setInstanceEnabled } from "../store/instances";
 import { needsLogin } from "../store/settings";
 import { pluginById } from "../store/plugins";
-import { Badge, Button, Empty, HoldMenu, IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator, Toggle } from "../ui";
+import { Badge, Button, Centered, Empty, HoldMenu, IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator, Toggle } from "../ui";
 
 export function Sources() {
   const add = () => nav.push({ name: "source-add" });
@@ -18,9 +18,11 @@ export function Sources() {
         <If
           when={allInstances().length > 0}
           else={
-            <Empty icon="server" title="还没有播放源" class="flex-1">
-              <Button label="添加播放源" icon="plus" onPress={add} />
-            </Empty>
+            <Centered>
+              <Empty icon="server" title="还没有播放源">
+                <Button label="添加播放源" icon="plus" onPress={add} />
+              </Empty>
+            </Centered>
           }
         >
           <PageBody>

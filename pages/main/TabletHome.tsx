@@ -14,7 +14,7 @@ import { nav, openSettings, rootStack } from "../../nav";
 import { primaryCatalog } from "../../store/catalog";
 import { activeProgress, watchDownloads } from "../../store/downloads";
 import { imageReferer } from "../../store/plugins";
-import { Button, GUTTER_X, IconButton, ProgressRing, SearchField, TabBarSpacer } from "../../ui";
+import { Button, GUTTER_X, IconButton, ProgressRing, SearchField } from "../../ui";
 import { Home } from "../Home";
 
 /** The height (points) of the top bar. */
@@ -90,7 +90,7 @@ export function TabletHome(props: { onReady: () => void }) {
               referer={imageReferer(plugin)}
               feed={search.feed}
               emptyTitle="没有找到相关影视"
-              footer={<TabBarSpacer />}
+              tabBar
             />
           </If>
         </View>

@@ -7,7 +7,7 @@ import { nav } from "../nav";
 import type { Plugin } from "../store/plugins";
 import { isResolverEnabled, moveResolver, orderedResolvers, setResolverEnabled } from "../store/resolvers";
 import { isConfigured } from "../store/settings";
-import { Badge, Button, Empty, HoldMenu, IconTile, ListItem, ListSection, Page, PageBody, Separator, Toggle } from "../ui";
+import { Badge, Button, Centered, Empty, HoldMenu, IconTile, ListItem, ListSection, Page, PageBody, Separator, Toggle } from "../ui";
 
 export function Resolvers() {
   return (
@@ -16,9 +16,11 @@ export function Resolvers() {
         <If
           when={orderedResolvers().length > 0}
           else={
-            <Empty icon="bolt" title="没有网页解析插件" class="flex-1">
-              <Button label="添加插件" icon="plus" onPress={() => nav.push({ name: "plugin-add" })} />
-            </Empty>
+            <Centered>
+              <Empty icon="bolt" title="没有网页解析插件">
+                <Button label="添加插件" icon="plus" onPress={() => nav.push({ name: "plugin-add" })} />
+              </Empty>
+            </Centered>
           }
         >
           <PageBody>

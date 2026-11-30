@@ -32,7 +32,6 @@ import {
   Separator,
   Spinner,
   TABLET,
-  TabBarSpacer,
 } from "../ui";
 
 type Kind = "all" | "movie" | "tv";
@@ -114,7 +113,7 @@ function LibraryWall() {
         each={tiles()}
         keyExtractor={(t) => t.key}
         contentClass={`pt-2 ${PAGE_END}`}
-        footer={TABLET ? undefined : <TabBarSpacer />}
+        tabBar={!TABLET}
         empty={
           <If
             when={libraryRoots().length > 0}
@@ -124,7 +123,7 @@ function LibraryWall() {
               </Empty>
             }
           >
-            <If when={!scanning()} else={<View class="items-center p-8"><Spinner /></View>}>
+            <If when={!scanning()} else={<Spinner />}>
               <Empty icon="film" title="没有影片" />
             </If>
           </If>

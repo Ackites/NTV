@@ -3,6 +3,7 @@ import { type JSX, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "./icon";
 import { PRESS_TRANSITION } from "./press";
+import { TabBarSpacer } from "./tab-layout";
 
 /** A card: a dark grey background and the theme's radii, with `padded` adding padding. */
 export function Card(props: { children: JSX.Element; padded?: boolean; class?: string }) {
@@ -134,10 +135,9 @@ export function Empty(props: {
   /** Information only (an error reason, say), without instructions or feature descriptions. */
   description?: string;
   children?: JSX.Element;
-  class?: string;
 }) {
   return (
-    <View class={`items-center justify-center gap-3 p-8 ${props.class ?? ""}`}>
+    <View class="items-center justify-center gap-3 p-8">
       <View class="size-16 items-center justify-center rounded-full bg-secondary">
         <Icon name={props.icon} size="lg" tone="muted" />
       </View>
@@ -145,7 +145,24 @@ export function Empty(props: {
       <If when={props.description}>
         {(description) => <Text class="text-[15px] text-muted-foreground text-center">{description()}</Text>}
       </If>
-      <View class="pt-2">{props.children}</View>
+      {/* 没有操作时不留空块：空块也吃一份 gap，整体会偏上 */}
+      <If when={props.children}>{(children) => <View class="pt-2">{children()}</View>}</If>
+    </View>
+  );
+}
+
+/**
+ * Fills the remaining space and centers its content (a page's empty state, a spinner) in the available area.
+ * The bottom first keeps clear of the system gesture bar or navigation bar (the safe area) and a phone tab root page (`tabBar`) then of the floating bottom bar,
+ * since otherwise the centering covers the whole content area including the part that is covered and looks too low.
+ */
+export function Centered(props: { tabBar?: boolean; children: JSX.Element }) {
+  return (
+    <View class="flex-1">
+      <View class="flex-1 items-center justify-center">{props.children}</View>
+      <If when={props.tabBar} else={<View class="pb-[env(safe-area-inset-bottom)]" />}>
+        <TabBarSpacer />
+      </If>
     </View>
   );
 }

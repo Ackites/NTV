@@ -13,7 +13,7 @@ import { nav } from "../nav";
 import { addInstance, canAddInstance, hasInstance } from "../store/instances";
 import { type Plugin, pluginById, pluginsProviding } from "../store/plugins";
 import { isConfigured, loginAt, refOf } from "../store/settings";
-import { Badge, Button, Empty, Field, IconTile, ListItem, ListSection, Page, PageBody, Separator, TextField } from "../ui";
+import { Badge, Button, Centered, Empty, Field, IconTile, ListItem, ListSection, Page, PageBody, Separator, TextField } from "../ui";
 
 export function SourceAdd(props: { plugin?: string }) {
   /** The plugin picked: the given one is used and a lone playback source plugin that can still take one is used directly. */
@@ -37,7 +37,7 @@ export function SourceAdd(props: { plugin?: string }) {
 function PluginPicker(props: { onPick: (id: string) => void }) {
   const plugins = () => pluginsProviding("source");
   return (
-    <If when={plugins().length > 0} else={<Empty icon="server" title="没有提供播放源的插件" class="flex-1" />}>
+    <If when={plugins().length > 0} else={<Centered><Empty icon="server" title="没有提供播放源的插件" /></Centered>}>
       <PageBody>
         <ListSection title="选择插件">
           <Each of={plugins()} key={(p) => p.manifest.id}>
@@ -117,9 +117,11 @@ function InstanceForm(props: { plugin: Plugin }) {
     <If
       when={isConfigured(props.plugin)}
       else={
-        <Empty icon="gear" title={`先配置「${props.plugin.manifest.name}」`} class="flex-1">
-          <Button label="去配置" onPress={() => nav.push({ name: "plugin", id: props.plugin.manifest.id })} />
-        </Empty>
+        <Centered>
+          <Empty icon="gear" title={`先配置「${props.plugin.manifest.name}」`}>
+            <Button label="去配置" onPress={() => nav.push({ name: "plugin", id: props.plugin.manifest.id })} />
+          </Empty>
+        </Centered>
       }
     >
       <PageBody class="gap-5" keyboardDismiss>

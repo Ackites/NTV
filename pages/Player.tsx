@@ -1,6 +1,9 @@
 // The playback page: the video area (the gesture layer and the controls of components/player, hidden after 3 seconds without input) and below it "now playing" (the cover, the title, the source and the episode name,
 // the year, region, genres and rating from components/player/NowPlaying), the synopsis, the lines and episodes and the credits (the synopsis and credits coming from the media library plugin's detail);
 // when not full screen a blurred, darkened still fills the page behind (AmbientBackdrop). Everything is stacked vertically without columns, the whole page being one scroll view with the video as its first block:
+// - portrait (a phone or an upright tablet): the video is at the top and full width with the page not scrolling, and the content below sits in its own scroll view filling the space under the video.
+//   The video is not pinned with sticky, since nsh's content clipping (a scroll view only building native views for what is near the viewport) judges the views inside a sticky element by where they would be unpinned,
+//   so controls and spinners appearing after the page scrolls far would never be built (taps on the video doing nothing) and, with the video overlapping the content, the gesture layer would take no native presses and a tap on the video would hit the episodes underneath.
 // - a sideways tablet, not full screen: the video is a large rounded block between the page margins taking most of the first screen and scrolling with the page, where a vertical swipe over it scrolls too (changing no brightness or volume).
 // - the back button: on a phone it sits in the controls (appearing when a tap shows them, covering no picture) and on a tablet not full screen it is always at the video's top left (upright or sideways).
 // - full screen: the video block fills the screen with the page back at the top and not scrolling, and the back button sits in the controls.
@@ -108,6 +111,7 @@ export function Player(props: {
   const fullscreen = signal(false);
   /** A landscape window: a sideways tablet not full screen (the page scrolls and the video with it). */
   const landscape = () => !fullscreen() && wideLayout();
+  /** A portrait window: a phone or an upright tablet not full screen (the video stays at the top while the content below scrolls). */
   const portrait = () => !fullscreen() && !wideLayout();
   /** Which side the panel comes from: the right in full screen and on a tablet (covering no video) and the bottom on an upright phone. */
   const panelSide = () => (fullscreen() || TABLET ? "right" : "bottom");
@@ -259,11 +263,26 @@ export function Player(props: {
     const { width, height } = windowedVideo();
     return { width, height };
   };
-  const videoBlockStyle = () => {
-    if (fullscreen()) return { height: windowSize().height };
-    if (portrait()) return { position: "sticky" as const, top: 0, zIndex: 1 };
-    return undefined;
-  };
+
+  /** The content below the video (in its own scroll view in portrait and right after the video in landscape; the two never appear together). */
+  const below = () => (
+    <View class={`gap-7 pt-6 ${PAGE_END}`}>
+      <NowPlaying media={props.media} subtitle={subtitle()} detail={detail()} />
+      <If when={detail()?.media.overview}>{(text) => <TextBlock text={text()} lines={3} />}</If>
+      <EpisodePanel
+        variant="page"
+        lines={props.lines}
+        line={session.lineIndex()}
+        episode={session.episodeIndex()}
+        onLine={session.switchLine}
+        onEpisode={(index) => session.playEpisode(session.lineIndex(), index)}
+      />
+      <If when={people().length > 0}>
+        <PeopleRow title="演职员" people={people()} referer={catalogReferer} />
+      </If>
+      <View class="h-4" />
+    </View>
+  );
 
   /** The lines and episodes in the "选集" panel on the right in full screen. */
   const episodes = () => (
@@ -293,11 +312,12 @@ export function Player(props: {
         <If when={!fullscreen()}>
           <AmbientBackdrop media={props.media} />
         </If>
-        <Scroll ref={(node) => (scroll = node)} class="flex-1" scrollable={!fullscreen()} scrollbar={false}>
-          {/* 视频：全屏时铺满整屏；竖排时贴顶、整宽，钉在顶上不随页面滚走；平板横放时是页边距内的大圆角块，随页面滚动 */}
+        {/* 只有平板横放时整页滚动；grow：内容至少与视口一样高，竖排时视频下面的滚动视图才填得满剩下的空间 */}
+        <Scroll ref={(node) => (scroll = node)} class="flex-1" contentClass="grow" scrollable={landscape()} scrollbar={false}>
+          {/* 视频：全屏时铺满整屏；竖排时贴顶、整宽；平板横放时是页边距内的大圆角块，随页面滚动 */}
           <View
             classList={{ "pt-[env(safe-area-inset-top)]": !fullscreen(), "bg-player": portrait(), [GUTTER_X]: landscape() }}
-            style={videoBlockStyle()}
+            style={fullscreen() ? { height: windowSize().height } : undefined}
           >
             {/* 平板横放：圆角块与状态栏之间留一点间距 */}
             <If when={landscape()}>
@@ -431,25 +451,13 @@ export function Player(props: {
             </View>
           </View>
 
-          {/* 视频下方：封面与片名、简介、线路与选集、演职员，占满整宽 */}
-          <If when={!fullscreen()}>
-            <View class={`gap-7 pt-6 ${PAGE_END}`}>
-              <NowPlaying media={props.media} subtitle={subtitle()} detail={detail()} />
-              <If when={detail()?.media.overview}>{(text) => <TextBlock text={text()} lines={3} />}</If>
-              <EpisodePanel
-                variant="page"
-                lines={props.lines}
-                line={session.lineIndex()}
-                episode={session.episodeIndex()}
-                onLine={session.switchLine}
-                onEpisode={(index) => session.playEpisode(session.lineIndex(), index)}
-              />
-              <If when={people().length > 0}>
-                <PeopleRow title="演职员" people={people()} referer={catalogReferer} />
-              </If>
-              <View class="h-4" />
-            </View>
+          {/* 视频下方：封面与片名、简介、线路与选集、演职员，占满整宽。竖排时在自己的滚动视图里（填满视频下方），横放时随整页滚动 */}
+          <If when={portrait()}>
+            <Scroll class="flex-1" scrollbar={false}>
+              {below()}
+            </Scroll>
           </If>
+          <If when={landscape()}>{below()}</If>
         </Scroll>
 
       </View>

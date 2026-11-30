@@ -13,7 +13,7 @@ import { nav } from "../nav";
 import { bindingOf, removeBinding, setBinding } from "../store/bindings";
 import { type ActiveInstance, activeInstances, instancesLoaded } from "../store/instances";
 import type { MediaKey } from "../store/snapshot";
-import { Button, Chip, Empty, GUTTER_X, Page, PAGE_END } from "../ui";
+import { Button, Centered, Chip, Empty, GUTTER_X, Page, PAGE_END } from "../ui";
 
 export function Match(props: { media: MediaKey; target: MatchTarget }) {
   /** This media (this season of a multi-season show), which the choice is remembered against. */
@@ -47,9 +47,11 @@ export function Match(props: { media: MediaKey; target: MatchTarget }) {
       <If
         when={activeInstances().length > 0}
         else={
-          <Empty icon="server" title="还没有可用的播放源" class="flex-1">
-            <Button label="添加播放源" icon="plus" onPress={() => nav.push({ name: "source-add" })} />
-          </Empty>
+          <Centered>
+            <Empty icon="server" title="还没有可用的播放源">
+              <Button label="添加播放源" icon="plus" onPress={() => nav.push({ name: "source-add" })} />
+            </Empty>
+          </Centered>
         }
       >
         <Scroll class="flex-1" scrollbar={false}>
