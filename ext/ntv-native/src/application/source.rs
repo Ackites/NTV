@@ -111,6 +111,10 @@ pub async fn resolve(
 
 #[cfg(test)]
 mod maccms_tests;
+#[cfg(test)]
+mod smb_tests;
+#[cfg(test)]
+mod webdav_tests;
 
 #[cfg(test)]
 mod tests {

@@ -85,7 +85,7 @@ export function renderRoute(route: Route): JSX.Element {
     case "library-folders":
       return <LibraryFolders />;
     case "library-pick":
-      return <LibraryPick instance={route.instance} path={route.path ?? ""} trail={route.trail ?? []} />;
+      return <LibraryPick instance={route.instance} trail={route.trail ?? []} />;
     case "library-match":
       return <LibraryMatch title={route.title} entries={route.entries} />;
     case "match":

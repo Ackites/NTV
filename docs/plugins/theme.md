@@ -2,7 +2,7 @@
 
 主题插件改界面的四样东西：**深浅**（深色或浅色）、**颜色 token**、**圆角**与**玻璃材质**（底部导航、返回钮、播放钮、右上角工具组这些浮在画面上的控件背后的那层）。框架的组件只从 token 取颜色与圆角，所以改 token 就改了整个界面；玻璃默认是毛玻璃，主题可以换成着色器，比如内置的液态玻璃。
 
-示例：[examples/orange-theme.js](examples/orange-theme.js)（只改颜色与模糊）、[examples/light-theme.js](examples/light-theme.js)（浅色、圆角，强调色用 `select` 配置项选）、`ext/ntv-native/plugins/liquid-glass.js`（液态玻璃着色器）。
+真实的例子是内置的液态玻璃 `ext/ntv-native/plugins/liquid-glass.js`（WGSL 着色器、uniform、配色）；下文的片段可以直接拼成一个插件。
 
 用户在「我的 → 主题」点选主题插件：宿主先调用一次 `theme.get()` 并套用，成功了才记下；失败时显示“主题套用失败：原因”，界面保持原样。选“默认”回到应用自带的主题。主题插件的配置项（强调色等）在它的插件页改。应用启动时自动套用记下的主题；插件更新、配置项变了会重新套用。
 
@@ -22,6 +22,27 @@ export const theme = {
 ```
 
 可以是 `async`（比如按配置项从网上取配色），但要快：启动时会等它。主题插件用 `@setting` 的 `select` / `bool` 给用户几种配色或效果可选，比发几个插件好：改了配置项、点“保存”后宿主重新调用 `theme.get()` 套用。
+
+```js
+// @setting ACCENT select 强调色
+// @option  ACCENT blue 蓝
+// @option  ACCENT orange 橙
+// @setting ROUND bool 更圆的卡片
+
+const ACCENTS = { blue: "#007aff", orange: "#ff9500" };
+
+export const theme = {
+  get() {
+    const accent = ACCENTS[config.ACCENT] ?? ACCENTS.blue;
+    return {
+      appearance: "light",
+      colors: { highlight: accent, ring: accent },
+      shape: config.ROUND ? { radius: 18, artworkRadius: 14 } : {},
+      glass: { blur: 30 },
+    };
+  },
+};
+```
 
 ## 深浅 `appearance`
 

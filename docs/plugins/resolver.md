@@ -4,7 +4,7 @@
 
 播放源**自己的**地址（网盘的签名直链、要登录状态才取得到的）不用网页解析：选集写 `resolve: true`，由播放源插件自己的 `source.resolve` 换，见[播放源 · 自己换播放地址](source.md#自己换播放地址-resolve)。
 
-示例：[examples/page-resolver.js](examples/page-resolver.js)（从播放页里取出 m3u8 地址）。
+下文 `resolve(url)` 一节的片段（从播放页里取出 m3u8 地址）就是一个完整的解析插件的主体。
 
 ## 清单
 

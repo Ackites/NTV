@@ -55,4 +55,33 @@ mod tests {
         let t = block_on(theme(&broken, Services::offline())).unwrap();
         assert_eq!((t.glass.shader, t.glass.blur), (None, 12.0));
     }
+
+    #[test]
+    fn 浅色与圆角_按配置项选() {
+        use crate::domain::Appearance;
+        let p = |round: &str| {
+            PluginRef {
+            source: "// ==NTVPlugin==
+// @id light
+// @name 浅色
+// @version 1
+// @api 2
+// @provides theme
+// @setting ROUND bool 更圆的卡片
+// ==/NTVPlugin==
+                export const theme = { get() { return { appearance: \"light\", colors: { highlight: \"#007AFF\" }, shape: config.ROUND ? { radius: 18, artworkRadius: 14 } : {} }; } };"
+                .to_owned(),
+            config: [("ROUND".to_owned(), round.to_owned())].into(),
+            ..PluginRef::default()
+        }
+        };
+        let t = block_on(theme(&p("false"), Services::offline())).unwrap();
+        assert_eq!(t.appearance, Appearance::Light);
+        assert_eq!((t.shape.radius, t.shape.artwork_radius), (None, None));
+        let t = block_on(theme(&p("true"), Services::offline())).unwrap();
+        assert_eq!(
+            (t.shape.radius, t.shape.artwork_radius),
+            (Some(18.0), Some(14.0))
+        );
+    }
 }

@@ -310,4 +310,33 @@ export const source = {
             PluginError::Unsupported(Capability::Source)
         );
     }
+
+    #[test]
+    fn 一个插件几个扩展点_同名函数各归各的() {
+        use crate::{
+            application::{catalog, source},
+            domain::MediaKind,
+        };
+        let p = PluginRef {
+            source: "// ==NTVPlugin==
+// @id both
+// @name 一体
+// @version 1
+// @api 2
+// @provides catalog source
+// ==/NTVPlugin==
+                export const catalog = { home() { return []; }, search() { return { items: [{ id: \"m1\", kind: \"movie\", title: \"示例\" }], hasMore: false }; } };
+                export const source = { search() { return { items: [{ id: \"s1\", title: \"示例\" }], hasMore: false }; }, detail() { return null; } };"
+                .to_owned(),
+            ..PluginRef::default()
+        };
+        // The media library's `search` gives Media (with a kind) while a playback source's gives SourceItem (with a different id)
+        let media = block_on(catalog::search(&p, Services::offline(), "示例", 1)).unwrap();
+        assert_eq!(
+            (media.items[0].id.as_str(), media.items[0].kind),
+            ("m1", MediaKind::Movie)
+        );
+        let items = block_on(source::search(&p, Services::offline(), "示例", 1)).unwrap();
+        assert_eq!(items.items[0].id, "s1");
+    }
 }

@@ -5,6 +5,8 @@
 //   and films scanned there before but not seen this time are kept too (it is unknown whether they were deleted or just not listed), with a complete listing being the last word;
 // - a film's first scan time and the match picked by hand survive across scans;
 // - a disabled source is not scanned (its films stay but are not shown) and a deleted source goes along with its directories and films;
+// - nested directories (a subdirectory added first and a directory above it later): the upper one skips the subdirectory and records that it lies within it (within in store/library)
+//   and the subdirectory scans itself, while deleting the subdirectory hands its films to the upper directory and rescans it (removeLibraryRoot);
 // - when to scan: after adding a directory, on start-up with a full pass once more than a day has passed since the last complete one, and from the library page's refresh button.
 import { Sources } from "ntv-native";
 import { signal, untracked } from "nsh";
@@ -12,7 +14,7 @@ import { errorMessage } from "../error";
 import { activate, instanceById } from "../../store/instances";
 import { type LibraryEntry, libraryIndex, updateLibraryIndex } from "../../store/library-index";
 import { merged, walk } from "./walk";
-import { lastScanAt, libraryRoots, type LibraryRoot, markScanned, pruneRoots, sameRoot } from "../../store/library";
+import { lastScanAt, libraryRoots, type LibraryRoot, markScanned, markWithin, pruneRoots, removeRoot, sameRoot } from "../../store/library";
 import { scrape, scraped } from "./scrape";
 
 /** The interval of the automatic scan: one day. */
@@ -58,7 +60,7 @@ export function autoScan() {
 }
 
 /** Scans one directory, doing nothing while the source is disabled or unavailable. */
-export async function scanRoot(root: LibraryRoot) {
+export async function scanRoot(root: Pick<LibraryRoot, "instance" | "path">) {
   const key = rootKey(root);
   if (untracked(scanningRoots).includes(key)) return;
   const instance = instanceById(root.instance);
@@ -66,10 +68,17 @@ export async function scanRoot(root: LibraryRoot) {
   if (!source) return;
   scanningRoots.update((list) => [...list, key]);
   try {
-    const { items, complete } = await walk((path) => Sources.browse(source.ref, path), root.path);
+    // Another library directory of the same source: skipped here since it scans itself
+    const others = new Set(
+      untracked(libraryRoots)
+        .filter((r) => r.instance === root.instance && r.path !== root.path)
+        .map((r) => r.path),
+    );
+    const { items, complete, skipped } = await walk((path) => Sources.browse(source.ref, path), root.path, others);
     // The user deleted the directory while it was scanned: nothing is written back
     if (!untracked(libraryRoots).some((r) => sameRoot(r, root))) return;
     updateLibraryIndex((index) => ({ ...index, entries: merged(index.entries, root, items, complete, Date.now()) }));
+    markWithin(root.instance, skipped, root.path);
     failures.update(({ [key]: _done, ...rest }) => rest);
     scrapePending();
   } catch (e) {
@@ -77,4 +86,16 @@ export async function scanRoot(root: LibraryRoot) {
   } finally {
     scanningRoots.update((list) => list.filter((k) => k !== key));
   }
+}
+
+/**
+ * Removes a directory from the library: one lying within another library directory (within) hands its films to that one (keeping the added time and the match picked by hand) and has it rescanned,
+ * otherwise it goes along with its films.
+ */
+export function removeLibraryRoot(root: LibraryRoot) {
+  const heir = root.within !== null && untracked(libraryRoots).some((r) => sameRoot(r, { instance: root.instance, path: root.within! }))
+    ? root.within
+    : null;
+  removeRoot(root, heir);
+  if (heir !== null) void scanRoot({ instance: root.instance, path: heir });
 }

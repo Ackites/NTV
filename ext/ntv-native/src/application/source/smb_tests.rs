@@ -1,17 +1,23 @@
+//! The built-in SMB plugin (plugins/smb.js) really runs against a fake share: testing the connection (a Windows-style URL), finding videos (a few levels down),
+//! details (credentials in the headers, the host's paired subtitles, a disc's feature), listing the library level by level and guests.
+//! The fake share answers by the URL ntv-smb parsed, so encoding and decoding the address is covered too.
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use super::{
-    runtime::{self, PluginRef},
-    source,
-};
 use crate::{
+    application::{
+        builtins,
+        runtime::{self, PluginRef},
+        source,
+    },
     domain::{Capability, PluginManifest, SourceKind},
     infrastructure::script::{FetchFuture, Fetcher, Services, ShareFuture, Shares, block_on},
 };
 use ntv_smb::{Credentials, Entry, SmbAddress, SmbError};
 
-const SMB: &str = include_str!("../../../../docs/plugins/examples/smb.js");
+fn script() -> &'static str {
+    builtins::script("smb")
+}
 
 /// A fake `smb://nas.local/影视`: it serves directories by the path inside the share and records the paths and user names received.
 #[derive(Default)]
@@ -38,7 +44,14 @@ impl Shares for Nas {
                 entry("肖申克的救赎 (1994).mkv", false, 8 << 30),
                 entry("请回答1988", true, 0),
                 entry("阿凡达 BluRay", true, 0),
+                entry("纪录片", true, 0),
                 entry("说明.txt", false, 1),
+            ]),
+            // A series folder inside a category folder: finding it takes descending a level
+            ("影视", "纪录片") => Some(vec![entry("地球脉动 (2006)", true, 0)]),
+            ("影视", "纪录片/地球脉动 (2006)") => Some(vec![
+                entry("Planet.Earth.S01E01.1080p.mkv", false, 1 << 30),
+                entry("Planet.Earth.S01E02.1080p.mkv", false, 1 << 30),
             ]),
             ("影视", "请回答1988") => Some(vec![
                 entry("Season 2", true, 0),
@@ -73,7 +86,7 @@ impl Fetcher for NoHttp {
 
 fn plugin(config: &[(&str, &str)]) -> PluginRef {
     PluginRef {
-        source: SMB.to_owned(),
+        source: script().to_owned(),
         config: config
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
@@ -91,7 +104,7 @@ fn services(nas: &Rc<Nas>) -> Services {
 
 #[test]
 fn smb_共享_找片_详情带凭据与字幕_原盘_片库() {
-    let manifest = PluginManifest::parse(SMB).unwrap();
+    let manifest = PluginManifest::parse(script()).unwrap();
     assert!(manifest.provides(Capability::Source));
     let fields: Vec<_> = manifest.fields.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(fields, ["url", "username", "password"]);
@@ -114,6 +127,16 @@ fn smb_共享_找片_详情带凭据与字幕_原盘_片库() {
     ]);
     let e = block_on(source::validate(&wrong, s.clone())).unwrap_err();
     assert!(e.to_string().contains("smb://主机/共享名"), "{e}");
+    // The Windows form (\\host\share\dir) is normalized into smb://
+    let unc = plugin(&[
+        ("url", r"\\nas.local\影视"),
+        ("username", "u"),
+        ("password", "p"),
+    ]);
+    let config = block_on(source::validate(&unc, s.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(config["url"], "smb://nas.local/影视/");
     let p = plugin(&[
         ("url", "smb://nas.local/影视/"),
         ("username", "u"),
@@ -171,6 +194,17 @@ fn smb_共享_找片_详情带凭据与字幕_原盘_片库() {
     assert_eq!(show.lines[0].episodes[0].subtitles.len(), 1);
     assert!(show.lines[0].episodes[1].subtitles.is_empty());
 
+    // A show inside a category folder: root → 纪录片 → 地球脉动 (expanded and classified)
+    let docs = block_on(source::search(&p, s.clone(), "地球脉动", 1)).unwrap();
+    assert_eq!(
+        (
+            docs.items.len(),
+            docs.items[0].title.as_str(),
+            docs.items[0].year.as_deref()
+        ),
+        (1, "地球脉动 第1季", Some("2006"))
+    );
+
     // A disc folder: the feature is the largest m2ts in BDMV/STREAM
     let disc = block_on(source::search(&p, s.clone(), "阿凡达", 1)).unwrap();
     let disc = block_on(source::detail(&p, s.clone(), &disc.items[0].id))
@@ -192,7 +226,7 @@ fn smb_共享_找片_详情带凭据与字幕_原盘_片库() {
     };
     let root = browse("");
     assert_eq!(root.items.len(), 1);
-    assert_eq!(root.folders.len(), 2);
+    assert_eq!(root.folders.len(), 3);
     let folder = root
         .folders
         .iter()
@@ -223,7 +257,10 @@ fn smb_共享_找片_详情带凭据与字幕_原盘_片库() {
     let asked = nas.asked.borrow();
     assert!(asked.iter().all(|(_, user)| user == "u"));
     let roots = asked.iter().filter(|(path, _)| path.is_empty()).count();
-    assert_eq!(roots, 2, "根目录：添加时测试一次，之后走缓存：{asked:?}");
+    assert_eq!(
+        roots, 3,
+        "根目录：两次测试连接各一次，之后走缓存：{asked:?}"
+    );
 }
 
 #[test]

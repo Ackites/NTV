@@ -1,3 +1,4 @@
+# The plugins' type check: the built-in plugins (ext/ntv-native/plugins) and the example one (plugin-sdk/examples, Quark) against plugin-sdk/ntv-plugin.d.ts.
 # It uses the native TypeScript compiler nsh check downloads (run nsh check once first), and $env:NTV_TSC can name another.
 # Usage: pwsh tools/check-plugins.ps1, exiting non-zero on errors.
 $ErrorActionPreference = 'Stop'

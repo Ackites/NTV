@@ -48,7 +48,8 @@ export type Route =
   | { name: "library" }
   /** The library directories: those picked on each playback source. */
   | { name: "library-folders" }
-  | { name: "library-pick"; instance?: string; path?: string; trail?: string[] }
+  /** Picking a library directory: the source is picked first without an `instance`, and `trail` holds the directories gone through (the last one being this level and an empty one the source's root). */
+  | { name: "library-pick"; instance?: string; trail?: { path: string; name: string }[] }
   /** Picking the media of a library film by hand (nothing scraped, or the wrong thing): these playback source films change together. */
   | { name: "library-match"; title: string; entries: { instance: string; itemId: string }[] }
   /** Choosing a playback source: looking for a media (media library plugin + entry id) across the sources by its match target (title, alternative titles, year and so on) and remembering the choice. */

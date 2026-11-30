@@ -344,6 +344,7 @@ test("播放源管理：从我的进入添加苹果 CMS 资源站，表单未填
   await app.press("播放源");
   await app.waitFor("甲站");
   await app.press("role:button[添加播放源]");
+  await app.press("苹果 CMS");
   await app.waitFor("label:接口地址");
   expect(app.enabled("role:button[测试并保存]")).toBe(false);
   // Written differently, the same address once normalized

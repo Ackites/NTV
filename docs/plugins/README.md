@@ -1,6 +1,6 @@
 # NTV 插件开发指南
 
-NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设计系统、插件运行时。**首页榜单与影视资料、播放源、网页播放页的解析、界面主题都由插件提供**。内置的豆瓣、TMDB、苹果 CMS、液态玻璃也是插件，和第三方插件遵守同一份约定。
+NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设计系统、插件运行时。**首页榜单与影视资料、播放源、网页播放页的解析、界面主题都由插件提供**。内置的豆瓣、TMDB（媒体库）、苹果 CMS、WebDAV、SMB 共享（播放源）、液态玻璃（主题）也是插件，和第三方插件遵守同一份约定。
 
 插件是**一个 JavaScript 文件**（ES 模块），开头一段声明块（清单），后面按扩展点导出对象（`export const catalog = { ... }`），对象里是这个扩展点的函数。用户在应用里填插件的地址订阅它，不用改应用、不用重新打包。
 
@@ -10,16 +10,16 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 |---|---|
 | 本页 | 插件是什么、能做什么、十分钟写出第一个插件 |
 | [清单](manifest.md) | 声明块的每个字段、校验规则、配置项 |
-| [宿主能力](host-api.md) | 沙箱里能用的全局对象：`http`、`util`、`html`、`crypto`、`storage`、`cache`、`console`、`config`；限制、取消与错误 |
+| [宿主能力](host-api.md) | 沙箱里能用的全局对象：`http`、`util`、`html`、`crypto`、`storage`、`cache`、`smb`、`media`、`console`、`config`；限制、取消与错误 |
 | [类型定义](ntv-plugin.d.ts) | 全局对象与各扩展点返回值的 TypeScript 类型：编辑器补全与检查 |
 | [媒体库 `catalog`](catalog.md) | 首页榜单、影视详情、搜索；首页怎么排 |
-| [播放源 `source`](source.md) | 播放源实例、按片名匹配、线路与选集、播放请求头；WebDAV / 网盘 |
+| [播放源 `source`](source.md) | 播放源实例、按片名匹配、线路与选集、播放请求头、外挂字幕；网盘、WebDAV、SMB 与片库 |
 | [网页解析 `resolver`](resolver.md) | 把网页播放页换成媒体地址 |
 | [主题 `theme`](theme.md) | 颜色与玻璃材质（毛玻璃、液态玻璃着色器） |
 | [扫码登录 `@login`](login.md) | “扫码登录”：二维码、查询结果，登录得到的凭据写进配置项；插件级（插件页）或实例级（每个播放源各登各的） |
 | [发布、订阅与更新](publishing.md) | 托管插件文件、版本与权限确认、插件仓库（索引） |
 | [调试与测试](debugging.md) | 在电脑上用命令行跑插件、在真机上试、看日志、写自动测试、常见错误 |
-| [`examples/`](examples/) | 能直接用的示例：最小媒体库（含首页与详情页区块）、WebDAV 播放源、夸克网盘（扫码登录，播放源自己换签名直链，4 条连接分段并发、直链到期前自动换新）、网页解析、橙色主题、浅色主题（配置项选强调色）、一体插件（媒体库 + 播放源 + 主题）（都有自动测试跑着） |
+| [`examples/quark.js`](examples/quark.js) | 示例插件：夸克网盘（扫码登录、播放源自己换签名直链、4 条连接分段并发、直链到期前自动换新、转码清晰度线路、片库、外挂字幕），有自动测试跑着。其余扩展点的真实例子是内置插件（见文末“相关代码”） |
 
 ## 插件能做什么
 
@@ -28,7 +28,7 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 | 扩展点 | 插件导出 | 框架用它做什么 | 内置的 |
 |---|---|---|---|
 | `catalog` 媒体库 | `catalog.home`、`list`、`detail`、`search`，可选 `related` | 首页（用户选一个“首页来源”）与详情页正文的区块、榜单页、搜索 | 豆瓣、TMDB |
-| `source` 播放源 | `source.search`、`detail`，可选 `validate` | 点“播放”时按片名在所有播放源中找同名影片，列出线路与选集 | 苹果 CMS |
+| `source` 播放源 | `source.search`、`detail`，可选 `validate`、`resolve`、`browse` | 点“播放”时按片名在所有播放源中找同名影片，列出线路与选集；导出 `browse` 的能加进片库 | 苹果 CMS、WebDAV、SMB 共享 |
 | `resolver` 网页解析 | `resolver.resolve` | 选集不是媒体地址（网页播放页等）时，播放前换成媒体地址与请求头 | — |
 | `theme` 主题 | `theme.get` | 改颜色 token 与浮层控件背后的玻璃材质 | 液态玻璃 |
 
@@ -42,7 +42,7 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 
 ### 1. 写文件
 
-新建 `hello.js`（完整版见 [examples/hello-catalog.js](examples/hello-catalog.js)）：
+新建 `hello.js`：
 
 ```js
 // ==NTVPlugin==
@@ -150,5 +150,5 @@ const headers = () => ({ Authorization: `Bearer ${config.API_KEY}` });
 | `ext/ntv-native/src/domain/plugin.rs` | 清单解析与校验 |
 | `ext/ntv-native/src/infrastructure/script/` | 沙箱运行时（QuickJS）与宿主能力 |
 | `ext/ntv-native/src/domain/{media,source,resolve,theme}.rs` | 各扩展点返回值的格式与整理规则 |
-| `ext/ntv-native/plugins/` | 内置插件：`douban.js`、`tmdb.js`、`liquid-glass.js`、`maccms.js` |
-| `ext/ntv-native/plugins/maccms.js` | 内置的苹果 CMS 播放源插件：完整的真实例子（GBK、XML、大整数 id、接口回退、播放串容错） |
+| `ext/ntv-native/plugins/` | 内置插件，也是各扩展点的真实例子：`douban.js`、`tmdb.js`（媒体库：首页与详情页区块、相关推荐、多季）、`maccms.js`（播放源：GBK、XML、大整数 id、接口回退、播放串容错）、`webdav.js`、`smb.js`（存储类播放源：认片与配字幕交给 `media.classify`、片库 `browse`、认证头）、`liquid-glass.js`（主题：WGSL 着色器） |
+| `docs/plugins/examples/quark.js` | 示例插件：网盘（私有接口、扫码登录、`source.resolve` 换签名直链、转码线路） |

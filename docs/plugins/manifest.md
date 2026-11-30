@@ -5,15 +5,15 @@
 ```js
 // 声明块前可以有其他注释（版权说明等）
 // ==NTVPlugin==
-// @id           webdav-example
-// @name         WebDAV 示例
+// @id           my-dav
+// @name         我的网盘
 // @version      3
 // @api          2
 // @provides     source
-// @description  把 WebDAV 目录里的视频当作播放源
+// @description  把网盘目录里的视频当作播放源
 // @hosts        *
 // @setting      TOKEN secret 访问令牌
-// @field        url url WebDAV 目录地址
+// @field        url url 目录地址
 // @field        username text 用户名
 // @field        original bool 原画优先
 // ==/NTVPlugin==
@@ -55,7 +55,7 @@ export const source   = { search: findPlayable, detail: playableDetail, validate
 export const theme    = { get };
 ```
 
-框架只在插件声明了对应扩展点时才调用；声明了却没导出要调用的函数时报“插件没有导出函数 catalog.list”。完整的例子见 [examples/all-in-one.js](examples/all-in-one.js)（媒体库 + 播放源 + 主题）。
+框架只在插件声明了对应扩展点时才调用；声明了却没导出要调用的函数时报“插件没有导出函数 catalog.list”。几个扩展点的同名函数（媒体库与播放源都有 `search`、`detail`）互不干扰，`ext/ntv-native/src/application/runtime.rs` 的测试“一个插件几个扩展点”就是这样一个插件。
 
 提供几个扩展点的插件在「我的 → 插件」里只占一行（副标题列出它提供的功能），按功能筛选时在每个对应的筛选里都出现；插件仓库的索引里用 `provides` 写明（见[发布](publishing.md#插件仓库索引)）。
 

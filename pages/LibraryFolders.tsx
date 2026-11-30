@@ -1,10 +1,12 @@
+// The library directories: those picked into the library on each source, grouped by source, with each row giving how many films were found, a spinner while scanning and the reason for the last failure, plus a delete button at the right
+// (deleting the films found with it, or handing them to the containing library directory, removeLibraryRoot in lib/library/scan).
 // Adding a directory is at the top right (pages/LibraryPick). A disabled source's directories are still listed, marked "已停用" (not scanned, their films not shown).
 import { Scroll, View } from "nsh";
-import { scanFailure, scanningRoot } from "../lib/library/scan";
+import { removeLibraryRoot, scanFailure, scanningRoot } from "../lib/library/scan";
 import { nav } from "../nav";
 import { instanceById } from "../store/instances";
 import { libraryIndex } from "../store/library-index";
-import { type LibraryRoot, libraryRoots, removeRoot } from "../store/library";
+import { type LibraryRoot, libraryRoots } from "../store/library";
 import { Badge, Button, confirm, Empty, GUTTER_X, IconButton, IconTile, ListItem, ListSection, Page, PAGE_END, Separator, Spinner } from "../ui";
 
 export function LibraryFolders() {
@@ -18,7 +20,7 @@ export function LibraryFolders() {
   const count = (r: LibraryRoot) => libraryIndex().entries.filter((e) => e.instance === r.instance && e.root === r.path).length;
   const remove = async (r: LibraryRoot) => {
     const ok = await confirm({ title: `从片库移除“${r.name}”？`, confirmLabel: "移除", destructive: true });
-    if (ok) removeRoot(r);
+    if (ok) removeLibraryRoot(r);
   };
 
   return (

@@ -92,6 +92,19 @@ test("扫描：一层层往下列，同一个目录只列一次；子目录列�
   expect(ok.complete).toBe(true);
 });
 
+test("扫描：遇到别的片库目录时跳过（由它自己扫）、记在 skipped 里，不算没列全", async () => {
+  const tree: Record<string, { folders: { path: string }[]; items: SourceItem[] }> = {
+    "": { folders: [{ path: "child" }, { path: "a" }], items: [] },
+    child: { folders: [], items: [item("in-child")] },
+    a: { folders: [{ path: "child" }], items: [item("in-a")] },
+  };
+  const listed: string[] = [];
+  const r = await walk(async (path) => (listed.push(path), tree[path]), "", new Set(["child"]));
+  expect(r.items.map((i) => i.id)).toEqual(["in-a"]);
+  expect([r.skipped, r.complete]).toEqual([["child"], true]);
+  expect(listed).toEqual(["", "a"]);
+});
+
 test("扫描：超过最多层数时停下、标为没列全", async () => {
   const deep = async (path: string) => ({ folders: [{ path: `${path}/d` }], items: [item(path || "top")] });
   const r = await walk(deep, "");

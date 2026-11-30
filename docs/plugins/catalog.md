@@ -4,7 +4,7 @@
 
 播放不归媒体库管：点“播放”时，框架拿详情里的**片名、年份、又名、外部 id 与演职员**去各个[播放源](source.md)里找这部片。所以片名要尽量给中文、年份单独给；有又名（`aliases`）、豆瓣等外部 id（`ids`）的也给上，同名不同版本、写法差得多时靠它们认。
 
-示例：[examples/hello-catalog.js](examples/hello-catalog.js)（最小）、`ext/ntv-native/plugins/douban.js`、`ext/ntv-native/plugins/tmdb.js`（真实接口）。
+最小的例子见[插件开发指南](README.md#十分钟写出第一个插件)；真实的例子是内置的 `ext/ntv-native/plugins/douban.js`、`ext/ntv-native/plugins/tmdb.js`。
 
 ## 导出函数
 

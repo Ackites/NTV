@@ -2,7 +2,7 @@
 
 播放源插件回答两个问题：**这部片在你这儿有没有**（`search`），**有的话怎么播**（`detail` 给出线路与选集）。媒体库给出“看什么”，播放源给出“去哪儿看”。
 
-示例：[examples/webdav.js](examples/webdav.js)（WebDAV 目录，含认证、缓存、播放请求头、连接数选项）；内置的苹果 CMS（`ext/ntv-native/plugins/maccms.js`）是一个真实的完整例子：GBK 与 XML 的站、雪花 id、`ac=detail` 不认时退回 `ac=videolist`、各种播放串写法、搜索结果放进 `cache` 让紧接着的 `detail` 不再请求。
+真实的例子是内置插件：WebDAV（`ext/ntv-native/plugins/webdav.js`：认证、缓存、播放请求头、连接数选项、片库）、SMB 共享（`ext/ntv-native/plugins/smb.js`），以及苹果 CMS（`ext/ntv-native/plugins/maccms.js`）：GBK 与 XML 的站、雪花 id、`ac=detail` 不认时退回 `ac=videolist`、各种播放串写法、搜索结果放进 `cache` 让紧接着的 `detail` 不再请求。
 
 ## 插件与实例
 
@@ -150,13 +150,14 @@ export const source = { search, detail, resolve };
 
 ## 网盘、WebDAV 与 SMB
 
-[examples/webdav.js](examples/webdav.js) 是完整的例子，要点：
+内置的 WebDAV 插件（`ext/ntv-native/plugins/webdav.js`）与 SMB 插件（`ext/ntv-native/plugins/smb.js`）是这类播放源的完整例子，要点：
 
-- 地址由用户填写，所以 `@hosts *`；用户添加时看到“可访问：任意域名”。
-- 认证：`Authorization: "Basic " + util.base64Encode(user + ":" + pass)`，账号密码用 `@field`（每个目录一份）或 `@setting`（所有目录共用）声明，类型 `secret` 的不回显。
-- 列目录：`http.request({ method: "PROPFIND", headers: { Depth: "1" } })`，状态 207，用 `util.parseXml` 读 `response` / `href` / `collection`。
+- 地址由用户填写，所以 `@hosts *`；用户添加时看到“可访问：任意域名”。每个目录（共享）添加为一个实例，账号各填各的：几台 NAS、几个账号可以同时用。
+- 认证：`Authorization: "Basic " + util.base64Encode(user + ":" + pass)`，账号密码用 `@field`（每个目录一份）或 `@setting`（所有目录共用）声明，类型 `secret` 的不回显；用户名可以不填（公开的目录、SMB 访客），这时不带认证头。只接受 Digest 认证的 WebDAV 服务器要说清楚原因（宿主只发 Basic），别报成“密码不对”。
+- 列目录：`http.request({ method: "PROPFIND", headers: { Depth: "1" } })`，状态 207，用 `util.parseXml` 读 `response` / `href` / `collection`。目录自己也在列表里，各家服务器给的 `href` 编码不一样（中文编码或不编码、大小写不一），按**解码后的路径**认出它；`decodeURIComponent` 遇到文件名里裸的 `%` 会抛错，要接住。
 - 选集要带同样的 `headers`：播放器取视频时也要认证。
 - 目录列表放 `cache` 缓存几分钟：匹配时会并发查很多部片。
+- **找片**：存储没有搜索接口，只能列目录找。只看根目录找不到放在分类文件夹（“电影/肖申克的救赎/”）里的片子；内置插件从根目录往下一层层列（最多 3 层、24 个目录，同一层并发），名字对得上的文件夹展开归类（最多 5 个），这一层认出的影片片名对得上的也算。
 - **认片交给宿主的 [`media.classify`](host-api.md#media认片)**：列出一层目录，连同目录的名字交给它，得到认出的影片（片名、别名、年份、季，几个版本各一条线路、分集按集排）与要往下走的子目录。别自己写片名正则：中英混写、只有年份与画质的文件名、季文件夹、原盘这些写法都在那里认，各插件共用、一起改进。影片 `id` 记下所在目录、影片的 `key` 与归类时用的目录名，`detail` 时列同一个目录、用同样的名字再归类一次，按 `key` 找回那部片；季文件夹（`folder`）的 `id` 记下那个子目录与 `context`。
 - **外挂字幕也交给 `media.classify`**：它把目录里的字幕配给各个视频（同名开头、按集号、Subs / 字幕文件夹、只有一部电影时都归它，认出语言与显示名），插件在 `detail` 里把 `subtitles` 的下标换成地址放进选集；字幕文件夹要在 `detail` 时列出来再归类一次（见[外挂字幕](host-api.md#外挂字幕)）。WebDAV 与 SMB 的字幕地址直接可取（用选集的认证头）；网盘要签名直链的，`detail` 把配上的字幕记进 `cache`，`resolve` 换视频地址时一并换好、放进返回值的 `subtitles`（夸克示例的做法）。
 - 夸克、阿里等网盘本身不提供 WebDAV，可以用 AList / OpenList 挂载后得到 WebDAV 地址；更好的是直接对接网盘自己的接口（`http.request` 发 POST、读 `setCookie`、`util.hmac` 签名），登录状态放 `storage`。完整的例子是 [examples/quark.js](examples/quark.js)（夸克网盘）：
@@ -168,8 +169,8 @@ export const source = { search, detail, resolve };
   - 清晰度做成几条线路：“原画”在前（选播放源、续播都按第一条能播的线路），后面“超清”“高清”“标清”是夸克网页版播放器的云端转码（`drive-pc.quark.cn` 的 `/file/v2/play`；客户端的 `/file/v2/play/project` 现在报 `plf_invalid`），选集地址 `play:清晰度:fid` 同样写 `resolve: true`，换来的是 HLS，m3u8 与分片都要带登录 Cookie（不带 412），`auth_key` 里写着过期时间（3 小时）；第一次播放夸克要先转码（`21002`），插件等十几秒再问；档位按会员等级给，拿不到的（`accessable: false`）跳过，要的那一档没有时退一档，都没有时报“请用原画”；原盘与 ISO 不转码，不给这几条。播放器的“清晰度”设置只管一个片源里的几档（HLS 主列表、DASH），网盘这种一档一个地址的，用线路表达；
   - Cookie 在 `@setting`，可以扫码登录（`@login qrcode COOKIE`，见[扫码登录](login.md)）也可以手动粘贴；接口换发 `__puus` 时更新进 `storage`（用户改了 Cookie 就从新的开始）；
   - 直链里的 `Expires` 交给宿主（`expiresAt`），到期前换新；接口请求遇到网络错误、429、5xx 时退避重试，带上网页版的 `Origin`、`Referer` 与 PC 客户端的 UA。
-- SMB 共享（Windows 共享文件夹、NAS）：[examples/smb.js](examples/smb.js)，结构与 WebDAV 相同，列目录用宿主的 `smb.list`（见[宿主能力](host-api.md#smbsmb-共享)）；选集地址是 `smb://主机/共享/路径`、账号在 `Authorization: Basic` 请求头里（访客不带），带视频扩展名的不用写 `playable`；外挂字幕的地址也是 `smb://`。
-- 蓝光原盘：ISO 镜像、散放的 `.m2ts` 直接作为一集给出（地址没有扩展名也行，播放器开播时自己认）；BDMV 文件夹由插件找正片，一般是 `BDMV/STREAM` 里最大的 `.m2ts`（`media.classify` 遇到有 `BDMV` 的目录给出 `disc: true`，三个示例都这样找正片）。
+- SMB 共享（Windows 共享文件夹、NAS）：内置的 `smb.js`，结构与 WebDAV 相同，列目录用宿主的 `smb.list`（见[宿主能力](host-api.md#smbsmb-共享)）；用户写的 Windows 地址（`\\主机\共享\目录`）在 `validate` 里整理成 `smb://`；选集地址是 `smb://主机/共享/路径`、账号在 `Authorization: Basic` 请求头里（访客不带），带视频扩展名的不用写 `playable`；外挂字幕的地址也是 `smb://`。
+- 蓝光原盘：ISO 镜像、散放的 `.m2ts` 直接作为一集给出（地址没有扩展名也行，播放器开播时自己认）；BDMV 文件夹由插件找正片，一般是 `BDMV/STREAM` 里最大的 `.m2ts`（`media.classify` 遇到有 `BDMV` 的目录给出 `disc: true`，WebDAV、SMB 与夸克都这样找正片）。
 
 ## 片库 `browse`
 
@@ -188,13 +189,14 @@ async function browse(path) {
 - **一次只列一层**。宿主用它做两件事：选目录的界面一层层点进去；扫描时从选定的目录往下走（最多 8 层、每个播放源 2000 个目录）。
 - **在这一层认出影片**：视频文件是一部电影；剧集文件夹（里面是分集）、蓝光原盘文件夹（里面是 `BDMV`）本身算一部，作为 `items` 给出，不要再放进 `folders`。判断只看这一层的内容（被列出的目录自己），不要为了判断去列每个子目录：列“剧集/请回答1988/”时发现里面全是分集，就把它自己作为一部剧给出、`folders` 为空。
 - 影片与搜索结果的格式相同：`id` 交回 `detail`，`title` 只写片名本身，能看出年份、类型的写上（刮削时用来比对）；`aliases` 写上英文名、文件夹名等（片名在媒体库里搜不到时再用它们搜）。
-- `path` 是你自己定的写法（网盘的文件夹 id、WebDAV 的地址），要稳定：片库按它记住用户选的目录。目录没了返回 `null`。
+- `path` 是你自己定的写法（网盘的文件夹 id、WebDAV 的地址），要稳定：片库按它记住用户选的目录，扫描时也按它认出“这是另一个已添加的片库目录”（嵌套的目录见下）。目录没了返回 `null`。
 - 列表放进 `cache` 几分钟：扫描会一个个目录列下去。
-- 认影片用 [`media.classify`](host-api.md#media认片)：它给出的 `works` 就是这一层的影片、`folders` 就是要往下走的子目录（季文件夹、原盘文件夹已经认成影片，不在里面）。完整的例子：[examples/quark.js](examples/quark.js)、[examples/webdav.js](examples/webdav.js) 与 [examples/smb.js](examples/smb.js) 的 `browse`。
+- 认影片用 [`media.classify`](host-api.md#media认片)：它给出的 `works` 就是这一层的影片、`folders` 就是要往下走的子目录（季文件夹、原盘文件夹已经认成影片，不在里面）。完整的例子：[examples/quark.js](examples/quark.js) 与内置的 `webdav.js`、`smb.js` 的 `browse`。
+- **嵌套的片库目录**由宿主处理，插件不用管：选目录时，已添加的目录下面显示“已包含”、不能再添加；先加了子目录、后加它上面的目录时，上面的目录扫描到子目录就跳过（由子目录自己扫，部数也各算各的）；删掉这样的子目录时，它的影片交给上面的目录（保留添加时间与手动选的影视），再重扫上面的目录。
 
 ## 建议
 
-- `search` 要快：每次点播放会在所有实例上并发调用。搜索接口顺带返回了线路的，把完整影片放进 `cache` 几分钟，紧接着的 `detail`（匹配时每个同名候选都会调一次）就不用再请求。能用接口的搜索就别全量拉列表；只能拉列表的（WebDAV）就缓存。
+- `search` 要快：每次点播放会在所有实例上并发调用。搜索接口顺带返回了线路的，把完整影片放进 `cache` 几分钟，紧接着的 `detail`（匹配时每个同名候选都会调一次）就不用再请求。能用接口的搜索就别全量拉列表；只能拉列表的（WebDAV、SMB）就缓存，并限制往下列的层数与目录数。
 - 搜不到返回 `{ items: [], hasMore: false }`，不要抛错（抛错会显示为“失败”）。
 - 站上有豆瓣 id、又名、演职员、分类的，都交出来（`ids`、`aliases`、`people`、`kind`）：同名不同版本（翻拍、剧版与动画版、短剧）靠它们分开，片名写法差得多时（只有译名）靠 id 认出来。苹果 CMS 插件的做法：`vod_douban_id`（0 为没有）、`vod_sub` 按 `/`、逗号与连续空白拆开、`vod_director` 与 `vod_actor`、`type_name`（“xx片”为电影、“xx剧”与综艺为剧集、解说与预告为 `extra`、动漫说不准不写）。
 - 一部剧集多季时，每季作为单独的一部（片名与年份按那一季），比一个 `detail` 里塞好几季更容易匹配。媒体库把多季作为一个条目时（TMDB），用户在详情页选季，框架按选中的季号与这一季的年份比对，第 2 季以后先搜“片名第N季”。

@@ -6,9 +6,10 @@
 
 ```powershell
 cd ext/ntv-native
-cargo run --features cli --bin ntv-plugin -- ../../docs/plugins/examples/hello-catalog.js catalog.home
+cargo run --features cli --bin ntv-plugin -- plugins/douban.js catalog.home
 cargo run --features cli --bin ntv-plugin -- plugins/douban.js catalog.list movie_top250 1
 cargo run --features cli --bin ntv-plugin -- plugins/maccms.js source.search 霸王别姬 --config api=https://站点/api.php/provide/vod/
+cargo run --features cli --bin ntv-plugin -- plugins/webdav.js source.search 请回答 --config url=https://dav.example.com/dav/ --config username=u --config password=p
 ```
 
 | 调用 | 参数 |
@@ -57,7 +58,7 @@ A logcat -v brief | Select-String "ntv.plugin"
 日志内容形如（行首的级别、标签格式随平台的日志输出而定）：
 
 ```
-ntv.plugin[webdav-example]: 列表 /dav/影视/ {"count":12}
+ntv.plugin[my-dav]: 列表 /dav/影视/ {"count":12}
 ntv.plugin: 插件的 detail 出错：用户名或密码不对
 ```
 
@@ -89,21 +90,22 @@ ntv.plugin: 插件的 detail 出错：用户名或密码不对
 |---|---|
 | `src/application/catalog/tests.rs` | 豆瓣插件跑在 `tests/fixtures/douban/` 的真实响应上 |
 | `src/application/catalog/tmdb_tests.rs` | TMDB 插件：令牌、401、混合结果 |
-| `src/application/doc_examples.rs` | 本文档 `examples/` 里的示例：最小媒体库的区块、假的 WebDAV（认证、中文路径、缓存）、假的播放页、橙色与浅色主题（按配置项）、一体插件（同名函数各归各的扩展点） |
+| `src/application/doc_examples.rs` | 示例插件 `examples/quark.js`：假的夸克接口（全盘搜索、目录、直链、转码、扫码登录、接口出错重试） |
+| `src/application/source/webdav_tests.rs`、`smb_tests.rs` | 内置 WebDAV、SMB 插件：假的 WebDAV 服务器（认证、Digest、中文路径、往下几层找片、字幕、原盘、缓存）与假的 SMB 共享 |
 | `src/infrastructure/script/host_tests.rs` | 宿主能力：`http.request`、重定向、正文编码（GBK）、`util`（含 `parseJson` 大整数）、`storage` |
 | `src/application/source/maccms_tests.rs` | 内置苹果 CMS 插件跑在 18 份真实资源站样本上：按 `ac` 应答的假资源站、HTTP 错误与网络失败、GBK 正文 |
 | `src/infrastructure/script/tests.rs` | 沙箱：导出对象里的函数以对象为 `this` 调用、配置项按类型给出、缺少导出 |
 | `src/application/builtins.rs` | 内置插件的清单；液态玻璃着色器用 nsh 的编译器检查 |
 
-写一个新插件的测试：把接口的真实响应存进 `tests/fixtures/<插件>/`，照 `doc_examples.rs` 写一个按地址返回样本的 `Fetcher`，用 `catalog::list` / `source::search` 等用例函数调用插件、断言整理后的结果。
+写一个新插件的测试：把接口的真实响应存进 `tests/fixtures/<插件>/`，照 `doc_examples.rs` 或 `source/webdav_tests.rs` 写一个按地址返回样本的 `Fetcher`，用 `catalog::list` / `source::search` 等用例函数调用插件、断言整理后的结果。
 
 ```powershell
 cd ext/ntv-native
 cargo test                       # 全部
-cargo test doc_examples          # 只跑文档示例
+cargo test doc_examples          # 只跑示例插件（夸克）
 ```
 
-**类型检查**：`pwsh tools/check-plugins.ps1` 用 `docs/plugins/tsconfig.json` 把示例与内置插件按 [ntv-plugin.d.ts](ntv-plugin.d.ts) 检查一遍（用 `nsh check` 下载的 TypeScript 原生编译器）。改了宿主能力或返回值格式时同时改 `ntv-plugin.d.ts`，这一步会告诉你哪些插件跟着要改。
+**类型检查**：`pwsh tools/check-plugins.ps1` 用 `docs/plugins/tsconfig.json` 把内置插件与夸克示例按 [ntv-plugin.d.ts](ntv-plugin.d.ts) 检查一遍（用 `nsh check` 下载的 TypeScript 原生编译器）。改了宿主能力或返回值格式时同时改 `ntv-plugin.d.ts`，这一步会告诉你哪些插件跟着要改。
 
 **无头界面测试**：`tests/*.test.tsx` 用 `open("../App.tsx", { storage, network })`（入口相对测试文件） 预置订阅（`ntv.plugins.v1`）、配置项（`ntv.plugin-settings.v1`）、播放源实例（`ntv.instances.v1`），伪造网络（键为 `"POST https://…"`，裸地址是 GET），从添加插件到播放走完整流程。`nsh test` 一起跑。
 

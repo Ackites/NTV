@@ -13,8 +13,10 @@ test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进�
   await app.waitFor("1994 · 美国 · 142分钟");
   await app.waitFor("剧情 / 犯罪");
   await app.waitFor("豆瓣 9.7");
+  // No playback source: the play button is "添加播放源" and, with several built-in source plugins (Apple CMS, WebDAV, SMB), the plugin is picked first
   await app.waitFor("role:button[添加播放源]");
   await app.press("role:button[添加播放源]");
+  await app.press("苹果 CMS");
   await app.waitFor("label:接口地址");
 });
 

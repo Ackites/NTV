@@ -1,3 +1,7 @@
+// Type checking of plugins (tools/check-plugins.ps1): the built-in plugins and the Quark example are
+// checked against ntv-plugin.d.ts.
+// Kept apart from the app's tsconfig: the plugin globals (http, util, console and so on) must not
+// leak into the app.
 {
   "compilerOptions": {
     "target": "ES2023",

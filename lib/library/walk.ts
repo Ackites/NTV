@@ -10,12 +10,15 @@ export const MAX_FOLDERS = 2000;
 /**
  * Lists down from `path` (breadth first, each directory once), throwing when `path` itself cannot be listed;
  * a subdirectory that cannot be listed is skipped with `complete` false. A source without library support (a null browse) gives nothing at all.
+ * `skip` holds the same source's other library directories: they are not descended into (they scan themselves) and are recorded in `skipped`.
  */
 export async function walk(
   browse: (path: string) => Promise<{ folders: { path: string }[]; items: SourceItem[] } | null>,
   path: string,
-): Promise<{ items: SourceItem[]; complete: boolean }> {
+  skip: ReadonlySet<string> = new Set(),
+): Promise<{ items: SourceItem[]; complete: boolean; skipped: string[] }> {
   const items = new Map<string, SourceItem>();
+  const skipped: string[] = [];
   const seen = new Set<string>([path]);
   let queue = [path];
   let complete = true;
@@ -33,6 +36,11 @@ export async function walk(
       for (const item of page?.items ?? []) if (!items.has(item.id)) items.set(item.id, item);
       for (const folder of page?.folders ?? []) {
         if (seen.has(folder.path)) continue;
+        if (skip.has(folder.path)) {
+          seen.add(folder.path);
+          skipped.push(folder.path);
+          continue;
+        }
         if (seen.size >= MAX_FOLDERS) {
           complete = false;
           break;
@@ -44,7 +52,7 @@ export async function walk(
     queue = next;
     if (depth === MAX_DEPTH && queue.length > 0) complete = false;
   }
-  return { items: [...items.values()], complete };
+  return { items: [...items.values()], complete, skipped };
 }
 
 /** Merges the films scanned in one directory into the index, keeping the first scan time and the match picked by hand and, when the listing was incomplete, the old films not seen this time. */

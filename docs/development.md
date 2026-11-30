@@ -19,7 +19,7 @@
 nsh check                               # cargo check + tsc，导出给 TSX 的类型生成在 .nsh/types
 nsh build                               # 打 JS bundle：会报 tsc 看不到的问题（未知类名、View 里的裸文本）
 nsh test                                # cargo test + *.test.tsx 无头测试
-pwsh tools/check-plugins.ps1            # 示例与内置插件按 docs/plugins/ntv-plugin.d.ts 做类型检查
+pwsh tools/check-plugins.ps1            # 内置插件与夸克示例按 docs/plugins/ntv-plugin.d.ts 做类型检查
 cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plugin -- <插件.js> <调用> [参数...]   # 在电脑上跑插件（docs/plugins/debugging.md）
 nsh package --target android --run      # 调试签名打包、安装、启动
 ```
@@ -52,7 +52,7 @@ CLI、宿主与 crate 必须是同一版本：
 - 插件的写法、约定与示例见 [plugins/README.md](plugins/README.md)。
 - 内置脚本插件在 `ext/ntv-native/plugins/`（`douban.js`、`tmdb.js`、`liquid-glass.js`、`maccms.js`），由 `application/builtins.rs` 的 `include_str!` 编进应用；新增内置插件时加到那里的 `SCRIPTS`，并补测试（参考 `application/catalog/tests.rs`、`application/source/maccms_tests.rs`）。
 - 内置插件的 id 不能被订阅的插件占用；改内置插件时同样要增大 `@version`（订阅判断、主题重新套用都看它）。
-- `docs/plugins/examples/` 的示例由 `application/doc_examples.rs` 测试；改了宿主能力或约定，示例与文档要一起改。
+- 内置插件（`ext/ntv-native/plugins/`）的测试在 `application/catalog/`、`application/source/`、`builtins.rs`；唯一的示例插件 `docs/plugins/examples/quark.js` 由 `application/doc_examples.rs` 测试。改了宿主能力或约定，内置插件、示例与文档要一起改。
 - 宿主新增能力或改了约定：改 `@api` 版本要慎重（`@api` 必须与应用一致，旧插件会被拒绝安装）；只新增可选的能力时不改版本。
 
 ## 主题与图标

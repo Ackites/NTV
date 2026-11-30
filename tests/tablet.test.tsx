@@ -67,6 +67,7 @@ test("平板我的：左栏选中项显示在右栏，右栏里推进与返回�
   await app.waitFor("还没有播放源");
   // One "添加播放源" at the top right and another in the empty state
   await app.press("role:button[添加播放源] >> nth=0");
+  await app.press("苹果 CMS");
   await app.waitFor("测试并保存");
   // A pushed page has a back button and the left column stays
   expect(app.count("role:button[返回]")).toBe(2);

@@ -105,6 +105,7 @@ test("刮削：片名搜不到时用插件认出的又名搜（英文名、文�
   expect(result.media.poster).toContain("p9.jpg");
 });
 
+/** Cloud drives supporting a library (two instances, A and B): the root holds "电影" and "纪录片", with A's film directory holding one more unscraped home video. */
 const DRIVE = [
   "// ==NTVPlugin==",
   "// @id lib",
@@ -119,7 +120,8 @@ const DRIVE = [
   "  search() { return { items: [], hasMore: false }; },",
   "  detail(id) { return { id, title: id, lines: [{ name: '原画', episodes: [{ name: '正片', url: 'https://cdn.example/' + config.site + '/' + id + '.mkv' }] }] }; },",
   "  browse(path) {",
-  "    if (path === '') return { folders: [{ path: 'movies', name: '电影' }] };",
+  "    if (path === '') return { folders: [{ path: 'movies', name: '电影' }, { path: 'docs', name: '纪录片' }] };",
+  "    if (path === 'docs') return { items: [{ id: 'd1', title: '地球脉动', year: '2006', kind: 'tv' }] };",
   "    if (path === 'movies') return { items: MOVIES[config.site].map(([id, title, year]) => ({ id, title, year, kind: 'movie', remarks: '原画' })) };",
   "    return null;",
   "  },",
@@ -199,4 +201,54 @@ test("片库：选目录、扫描、刮削成海报墙；几个来源的同一�
   await app.waitFor("3 个来源");
   // The manual pick is written into the library index
   await app.waitUntil(() => files.saved.some((t) => JSON.parse(t).entries.some((e: { itemId: string; manual: unknown }) => e.itemId === "h1" && e.manual)), { timeout: 5000 });
+});
+
+test("片库：嵌套的目录——上面的目录已添加时下面的显示“已包含”；后加的上层目录跳过已添加的子目录；删掉子目录时影片交给上层目录", async () => {
+  const files = libraryFiles();
+  const app = await open(APP, {
+    storage: subscribed(
+      DRIVE,
+      { "ntv.instances.v1": JSON.stringify([{ id: "a", plugin: "lib", name: "网盘甲", config: { site: "a" } }]) },
+      "https://ext.example/lib.js",
+    ),
+    modules: { "ntv-native": files.module },
+    network: { ...DOUBAN_NETWORK, ...DOUBAN_SEARCH },
+  });
+  await app.press("role:tab[片库]");
+  await app.press("role:button[添加目录]");
+  // The "电影" subdirectory is added first
+  await addMovies(app, "网盘甲");
+  await app.waitFor("label:肖申克的救赎");
+
+  // The root is added after: scanning skips the added "电影" and finds only the documentary
+  await app.press("role:button[片库目录]");
+  await app.waitFor("2 部");
+  await app.press("role:button[添加目录]");
+  await app.waitFor("网盘甲");
+  await app.press("网盘甲");
+  await app.waitFor("纪录片");
+  await app.press("role:button[添加这个目录]");
+  await app.waitFor("1 部");
+  await app.waitFor("2 部");
+  const roots = () => (JSON.parse(app.storage()["ntv.library.v1"] ?? "{}").roots ?? []) as { path: string; within: string | null }[];
+  await app.waitUntil(() => roots().some((r) => r.path === "movies" && r.within === ""), { timeout: 5000 });
+
+  // With the root added, "纪录片" reads "已包含" and cannot be tapped
+  await app.press("role:button[添加目录]");
+  await app.waitFor("网盘甲");
+  await app.press("网盘甲");
+  await app.waitFor("纪录片");
+  await app.press("纪录片");
+  await app.waitFor("role:button[已包含]");
+  await app.back();
+  await app.back();
+  await app.back();
+
+  // Deleting "电影" hands its films to the root, which rescans to 3 films
+  app.onDialog((d) => (d.title === "从片库移除“电影”？" ? "移除" : null));
+  await app.press("role:button[移除电影]");
+  await app.waitFor("3 部");
+  expect(roots().map((r) => r.path)).toEqual([""]);
+  const index = () => JSON.parse(files.saved[files.saved.length - 1] ?? "{}");
+  await app.waitUntil(() => (index().entries ?? []).filter((e: { root: string }) => e.root === "").length === 3, { timeout: 5000 });
 });

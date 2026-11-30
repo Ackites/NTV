@@ -4,8 +4,6 @@ pub mod builtins;
 pub mod catalog;
 #[cfg(test)]
 mod doc_examples;
-#[cfg(test)]
-mod doc_examples_smb;
 pub mod login;
 pub mod resolver;
 pub mod runtime;

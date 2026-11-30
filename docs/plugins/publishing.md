@@ -14,7 +14,7 @@
 「我的 → 插件 → 添加插件」，填地址（或直接粘贴脚本，见下文“粘贴脚本”）→ 下载并读清单 → 确认框列出：
 
 ```
-添加「WebDAV 示例」？
+添加「我的网盘」？
 版本 1 · 提供：播放源
 可访问：任意域名
 插件的脚本在本机沙箱中运行，只能访问以上域名。请只添加你信任的插件。
@@ -62,7 +62,7 @@
   "name": "示例插件库",
   "description": "可选：仓库的说明",
   "plugins": [
-    { "url": "webdav.js", "name": "WebDAV", "provides": ["source"], "description": "WebDAV 目录当播放源" },
+    { "url": "drive.js", "name": "我的网盘", "provides": ["source"], "description": "网盘目录当播放源" },
     { "url": "https://cdn.example.com/ntv/theme-orange.js", "name": "橙色主题", "provides": ["theme"] },
     { "url": "site.js", "name": "某站", "provides": ["catalog", "source"] }
   ]
