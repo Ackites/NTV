@@ -4,6 +4,7 @@
 import { type JSX, Scroll, Text, untracked, View } from "nsh";
 import { NavPage } from "nsh/base";
 import { IconButton } from "./button";
+import { TAP_THROUGH } from "./keyboard";
 import { PAGE_END, READABLE } from "./layout";
 import { PaneLevel } from "./pane";
 
@@ -96,7 +97,12 @@ function TopBar(props: { title?: string; onBack?: () => void; actions?: JSX.Elem
  */
 export function PageBody(props: { children: JSX.Element; class?: string; keyboardDismiss?: boolean }) {
   return (
-    <Scroll class="flex-1" scrollbar={false} keyboardDismissMode={props.keyboardDismiss ? "on-drag" : undefined}>
+    <Scroll
+      class="flex-1"
+      scrollbar={false}
+      keyboardShouldPersistTaps={TAP_THROUGH}
+      keyboardDismissMode={props.keyboardDismiss ? "on-drag" : undefined}
+    >
       <View class={`${READABLE} px-4 pt-4 ${PAGE_END} ${props.class ?? "gap-6"}`}>{props.children}</View>
     </Scroll>
   );

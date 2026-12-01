@@ -10,7 +10,7 @@ import { cleanup, type JSX, Scroll, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { closeSettings, paneStack, type Route, selectPane } from "../nav";
 import { watchDownloads } from "../store/downloads";
-import { IconButton, Page, PAGE_END, PaneLevel, SidebarItem, SidebarSection, sidebarWidth } from "../ui";
+import { IconButton, Page, PAGE_END, PaneLevel, SidebarItem, SidebarSection, sidebarWidth, TAP_THROUGH } from "../ui";
 import { CONTENT, featureGroup, type MineEntry, otherGroups } from "./mine/entries";
 
 export function Settings(props: {
@@ -42,7 +42,7 @@ function Sidebar() {
   const selected = (entry: MineEntry) => paneStack.routes()[0]?.name === entry.route.name;
   return (
     <View class="border-r border-border bg-card pt-[env(safe-area-inset-top)]" style={{ width: sidebarWidth() }}>
-      <Scroll class="flex-1" scrollbar={false}>
+      <Scroll class="flex-1" scrollbar={false} keyboardShouldPersistTaps={TAP_THROUGH}>
         <View class={`gap-7 px-4 pt-2 ${PAGE_END}`}>
           <IconButton icon="back" label="返回" variant="secondary" onPress={closeSettings} />
           <Each of={[CONTENT, featureGroup(), ...otherGroups()]} key={(g) => g.title}>

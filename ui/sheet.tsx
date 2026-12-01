@@ -4,6 +4,7 @@
 // everything sharing the title's 16 point left margin. The option lists popping up from the bottom (choose one, the long press menu) share the panel's background, radii and scrim.
 import { type JSX, Scroll, Text, View } from "nsh";
 import { Sheet } from "nsh/base";
+import { TAP_THROUGH } from "./keyboard";
 import { TABLET } from "./layout";
 
 /** The scrim behind the panel. */
@@ -53,7 +54,7 @@ export function Panel(props: {
       <Text role="header" class="px-4 pt-4 text-[17px] font-semibold text-foreground line-clamp-1">
         {props.title}
       </Text>
-      <Scroll class="shrink" scrollbar={false}>
+      <Scroll class="shrink" scrollbar={false} keyboardShouldPersistTaps={TAP_THROUGH}>
         <View class="gap-6 pt-3 pb-2">{props.children}</View>
       </Scroll>
     </Sheet>

@@ -4,6 +4,7 @@ import { cleanup, effect, signal, Text, untracked, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { GlassBackdrop, GlassTint } from "./glass";
 import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
+import { dismissKeyboard } from "./keyboard";
 import { PRESS_TRANSITION, pressSink, touchSlop } from "./press";
 import { Spinner, type SpinnerTone } from "./spinner";
 
@@ -118,7 +119,9 @@ export function Button(props: ButtonProps) {
       accessibilityLabel={props.accessibilityLabel}
       hitSlop={touchSlop(size().height)}
       onPress={() => {
-        if (!props.busy) props.onPress();
+        if (props.busy) return;
+        dismissKeyboard();
+        props.onPress();
       }}
       class={`flex-row items-center justify-center overflow-hidden rounded-full disabled:opacity-40 ${showBusy() ? "opacity-60" : ""} ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
       style={PRESS_TRANSITION}

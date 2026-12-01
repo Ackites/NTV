@@ -3,11 +3,28 @@
 // a grid narrower than 600 points (the "我的" side column upright) keeps the phone margins (ui/layout's compactGrid).
 // When a rotation changes the column count the list is rebuilt (the scroll position back at the top); nothing is drawn before the width is measured, so a frame is not laid out with the wrong column count.
 // With nothing at all no list is drawn and `empty` sits in the middle of the available area (ui's Centered), since the list's empty slot sits on top of the content without filling the height.
-import { type JSX, List, signal, View } from "nsh";
-import { Centered, compactGrid, posterColumns, TABLET, TabBarSpacer } from "../ui";
+// Loading more (onLoadMore) fires LOAD_AHEAD screens early: a page is about two screens, so a fast flick brings the next page before the momentum reaches the bottom
+// instead of hitting the bottom and bouncing. The row height is estimated from the real cell width (EST_EXTRA), so unmeasured rows differ little and the total height does not jump while scrolling.
+// With the keyboard up a poster tap still opens it (ui's TAP_THROUGH) without a first tap to dismiss the keyboard.
+import { type JSX, List, signal, View, windowSize } from "nsh";
+import { Centered, compactGrid, posterColumns, TABLET, TabBarSpacer, TAP_THROUGH } from "../ui";
 
 /** The horizontal padding of the list content and of a cell, adding up to the page margin (10 + 6 = 16 on a phone and a narrow grid, 40 + 8 = 48 on a tablet). */
 const spacing = (width: number) => (compactGrid(width) ? { content: "px-2.5", cell: "p-1.5" } : { content: "px-10", cell: "p-2" });
+
+/** How many screens from the end the next page loads (nsh defaults to 1, where a fast flick reaches the bottom and only carries on after the bounce). */
+const LOAD_AHEAD = 3;
+
+/** The height (points) of a cell besides the poster: its vertical padding, the gap between poster and title and one title line. */
+const EST_EXTRA = 40;
+
+/** The estimated height of a row: the poster (2:3) plus EST_EXTRA, with `width` the grid's width (the screen's on a phone). */
+function estimatedRow(width: number, columns: number): number {
+  const compact = compactGrid(width);
+  const inner = width - (compact ? 20 : 80);
+  const cell = inner / columns - (compact ? 12 : 16);
+  return Math.max(120, Math.round(cell * 1.5 + EST_EXTRA));
+}
 
 export function PosterGrid<T>(props: {
   each: readonly T[];
@@ -39,7 +56,9 @@ export function PosterGrid<T>(props: {
               each={props.each}
               numColumns={n()}
               keyExtractor={props.keyExtractor}
-              estimatedItemSize={220}
+              estimatedItemSize={estimatedRow(TABLET ? width() : windowSize().width, n())}
+              loadMoreThreshold={LOAD_AHEAD}
+              keyboardShouldPersistTaps={TAP_THROUGH}
               class="flex-1"
               contentClass={`${spacing(width()).content} ${props.contentClass ?? ""}`}
               keyboardDismissMode={props.dismissKeyboard ? "on-drag" : undefined}

@@ -27,6 +27,7 @@ export { sidebarWidth, SidebarItem, SidebarSection } from "./sidebar";
 export type { PageProps } from "./page";
 export { confirm } from "./dialog";
 export { Pressable } from "./pressable";
+export { dismissKeyboard, TAP_THROUGH } from "./keyboard";
 export { SeekBar } from "./seek-bar";
 export { Panel, PanelSection } from "./sheet";
 export { HoldMenu } from "./menu";
