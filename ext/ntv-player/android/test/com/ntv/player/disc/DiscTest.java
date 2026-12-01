@@ -204,6 +204,15 @@ public final class DiscTest {
         };
     }
 
+    /** The reason for the user when a player error wraps a DiscException (a few causes deep); null for other errors. */
+    public void testDiscException_沿cause链取原因() throws Exception {
+        DiscException disc = new DiscException("加密的蓝光原盘（AACS），不能直接播放");
+        Exception wrapped = new RuntimeException("播放出错", new IOException("加载出错", disc));
+        check("加密的蓝光原盘（AACS），不能直接播放".equals(DiscException.reasonOf(wrapped)), "取不到原因");
+        check(DiscException.reasonOf(new IOException("网络")) == null, "别的错误应为 null");
+        check(DiscException.reasonOf(null) == null, "null");
+    }
+
     public void testISO_镜像不完整时报错而不是崩溃() throws Exception {
         byte[] iso = Arrays.copyOf(fixture("bd.iso"), 300 * 2048);
         try {

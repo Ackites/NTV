@@ -1,6 +1,7 @@
 package com.ntv.player;
 
 import android.content.Context;
+import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
@@ -13,12 +14,15 @@ import androidx.media3.exoplayer.source.LazySubtitleSources;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.MergingMediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.Extractor;
 import androidx.media3.extractor.ExtractorsFactory;
 import androidx.media3.extractor.text.SubtitleExtractor;
 import com.ntv.player.disc.BluRayExtractors;
 import com.ntv.player.disc.DiscDataSource;
+import com.ntv.player.disc.DiscException;
 import java.util.ArrayList;
 import java.util.List;
 import io.github.peerless2012.ass.media.AssHandler;
@@ -41,6 +45,18 @@ import io.github.peerless2012.ass.media.parser.AssSubtitleParserFactory;
 final class MediaSources {
     /** External subtitle track ids start here: ass-media requires them not to clash with the source's own track ids (it recognizes which ASS track is which by id). */
     private static final int EXTERNAL_ID_BASE = 1000;
+
+    /**
+     * Retrying on a load error: an unreadable disc format (a DVD ISO, an encrypted disc, a damaged image, {@link DiscException}) fails the same way however often it is retried,
+     * so it is not retried and the reason is reported (DiscException is an IOException, which Media3 by default retries 3 times as a network error, probing and parsing the UDF again each time);
+     * everything else follows Media3's defaults.
+     */
+    private static final LoadErrorHandlingPolicy LOAD_ERRORS = new DefaultLoadErrorHandlingPolicy() {
+        @Override
+        public long getRetryDelayMsFor(LoadErrorHandlingPolicy.LoadErrorInfo info) {
+            return DiscException.reasonOf(info.exception) != null ? C.TIME_UNSET : super.getRetryDelayMsFor(info);
+        }
+    };
 
     private final Context context;
     private final AssHandler ass;
@@ -120,6 +136,8 @@ final class MediaSources {
         DiscDataSource.Factory disc = new DiscDataSource.Factory(source, media.url, media.key);
         ExtractorsFactory extractors = new DolbyVisionFallback(new BluRayExtractors(
                 AssPlayerKt.withAssMkvSupport(new DefaultExtractorsFactory(), assParsers, ass), disc.probe(), assParsers), context);
-        return new DefaultMediaSourceFactory(disc, extractors).setSubtitleParserFactory(assParsers);
+        return new DefaultMediaSourceFactory(disc, extractors)
+                .setSubtitleParserFactory(assParsers)
+                .setLoadErrorHandlingPolicy(LOAD_ERRORS);
     }
 }

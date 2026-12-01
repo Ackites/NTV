@@ -19,6 +19,7 @@ import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import com.ntv.player.disc.DiscException;
 import com.ntv.player.transfer.TransferHub;
 import io.github.peerless2012.ass.media.AssHandler;
 import io.github.peerless2012.ass.media.AssHandlerConfig;
@@ -384,7 +385,9 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         put(data, "code", error.getErrorCodeName());
         int status = httpStatus(error);
         if (status > 0) put(data, "status", status);
+        // A reason the user can read directly (an SMB login failure, a missing file, a DVD ISO or an encrypted disc, a decoder that cannot handle this profile and so on)
         String reason = Smb.reasonOf(error);
+        if (reason == null) reason = DiscException.reasonOf(error);
         if (reason == null) reason = Codecs.unsupportedVideo(error);
         if (reason != null) put(data, "reason", reason);
         emit("error", data);
