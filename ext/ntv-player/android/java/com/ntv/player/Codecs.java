@@ -5,6 +5,7 @@ import androidx.media3.common.ColorInfo;
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.ExoPlaybackException;
 import java.util.Locale;
 
@@ -112,6 +113,35 @@ final class Codecs {
         if (e.type != ExoPlaybackException.TYPE_RENDERER || format == null || e.rendererFormatSupport == C.FORMAT_HANDLED
                 || !MimeTypes.isVideo(format.sampleMimeType)) {
             return null;
+        }
+        return unsupportedReason(format);
+    }
+
+    /** Dolby Vision profile 5 (common among cloud drive 4K sources): single layer with no HDR10 compatibility layer, so without a Dolby Vision decoder that handles it there is no picture. */
+    private static final int DOLBY_VISION_SINGLE_LAYER = 5;
+
+    /**
+     * The reason shown to the user when not a single video track can be played once the tracks are loaded; null when one can (or there is no video track).
+     *
+     * <p>When the device cannot decode a video track Media3 does not report an error but drops the video and plays the sound alone: Dolby Vision profile 5 has no compatibility layer
+     * and Media3 does not fall back to a plain HEVC decoder the way it does for profiles 4 and 8 (and 7, which {@link DolbyVisionFallback} handles),
+     * leaving a black screen with sound. This recognizes it as soon as the tracks appear and has the playback page report it. One beyond the decoder's capabilities (EXCEEDS_CAPABILITIES) is still tried:
+     * when it really cannot be decoded a decoding error is reported ({@link #unsupportedVideo}).
+     */
+    static String unplayableVideo(Tracks tracks) {
+        Format unsupported = null;
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_VIDEO || group.length == 0) continue;
+            if (group.isSupported(/* allowExceedsCapabilities= */ true)) return null;
+            if (unsupported == null) unsupported = group.getTrackFormat(0);
+        }
+        return unsupported == null ? null : unsupportedReason(unsupported);
+    }
+
+    /** The reason for a decoder that cannot handle {@code format}: Dolby Vision profile 5 gets its own explanation (change the line) and the rest spell out the codec, resolution and bit depth. */
+    private static String unsupportedReason(Format format) {
+        if (DolbyVisionFallback.profileOf(format.codecs) == DOLBY_VISION_SINGLE_LAYER) {
+            return "这台设备不支持杜比视界配置档 5，请换 HDR 线路";
         }
         StringBuilder spec = new StringBuilder(videoCodec(format.sampleMimeType));
         if (format.width > 0 && format.height > 0) {

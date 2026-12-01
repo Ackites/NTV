@@ -360,6 +360,15 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     @Override
     public void onTracksChanged(Tracks tracks) {
         emit("tracks", put(TrackMenu.describe(tracks), "video", Quality.heights(tracks)));
+        // The device cannot decode any video track (Dolby Vision profile 5 and the like): Media3 would drop the video and play the sound alone, so this reports an error and stops instead of leaving a black screen with sound
+        String reason = Codecs.unplayableVideo(tracks);
+        if (reason != null) {
+            player.stop();
+            JSONObject data = put(new JSONObject(), "message", reason);
+            put(data, "code", "ERROR_CODE_DECODING_FORMAT_UNSUPPORTED");
+            put(data, "reason", reason);
+            emit("error", data);
+        }
     }
 
     @Override
