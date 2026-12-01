@@ -263,6 +263,41 @@ fn smb_共享_找片_详情带凭据与字幕_原盘_片库() {
     );
 }
 
+/// The same share added under two accounts (the plugin description suggests this; both instances share the plugin's
+/// `cache`): accounts have different permissions, so each one must list the directory itself.
+#[test]
+fn smb_列表缓存按账号分开() {
+    let nas = Rc::new(Nas::default());
+    let s = services(&nas);
+    let user = |name: &str| {
+        plugin(&[
+            ("url", "smb://nas.local/影视/"),
+            ("username", name),
+            ("password", "p"),
+        ])
+    };
+    block_on(source::search(&user("u"), s.clone(), "肖申克", 1)).unwrap();
+    block_on(source::search(&user("v"), s.clone(), "肖申克", 1)).unwrap();
+    let guest = plugin(&[
+        ("url", "smb://nas.local/影视/"),
+        ("username", ""),
+        ("password", ""),
+    ]);
+    block_on(source::search(&guest, s.clone(), "肖申克", 1)).unwrap();
+    let roots: Vec<String> = nas
+        .asked
+        .borrow()
+        .iter()
+        .filter(|(path, _)| path.is_empty())
+        .map(|(_, user)| user.clone())
+        .collect();
+    assert_eq!(roots, ["u", "v", "guest"], "每个账号都要自己列根目录");
+    // The same account still hits the cache
+    let before = nas.asked.borrow().len();
+    block_on(source::search(&user("u"), s.clone(), "肖申克", 1)).unwrap();
+    assert_eq!(nas.asked.borrow().len(), before, "同一个账号应走缓存");
+}
+
 #[test]
 fn smb_访客_不带凭据() {
     let nas = Rc::new(Nas::default());

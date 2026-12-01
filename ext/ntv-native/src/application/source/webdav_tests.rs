@@ -383,6 +383,38 @@ fn 片库_逐层列目录_剧集与原盘文件夹自己是一部() {
     assert_eq!(*dav.propfinds.borrow(), before, "列表应来自缓存");
 }
 
+/// The same address added under two accounts (both instances share the plugin's `cache`): a listing fetched with one
+/// account must not be served to another, or an instance with no login, a wrong password or fewer permissions would
+/// list videos it cannot open and only fail on playback.
+#[test]
+fn 列表缓存按账号分开_别的账号列过的目录不共用() {
+    let dav = Rc::new(Dav::default());
+    let services = Services::with_fetcher(dav.clone());
+    let found = block_on(search(&account(), services.clone(), "肖申克", 1)).unwrap();
+    assert_eq!(found.items.len(), 1);
+    // Same address, no account: the server requires a login, so this must fail instead of reusing the cached listing
+    let anonymous = block_on(search(&plugin(&[("url", ROOT)]), services.clone(), "肖申克", 1));
+    assert!(
+        anonymous
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains("要登录")),
+        "{anonymous:?}"
+    );
+    // Same for a wrong password
+    let wrong = plugin(&[("url", ROOT), ("username", "u"), ("password", "x")]);
+    let wrong = block_on(search(&wrong, services.clone(), "肖申克", 1));
+    assert!(
+        wrong
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains("用户名或密码不对")),
+        "{wrong:?}"
+    );
+    // The same account still hits the cache
+    let before = *dav.propfinds.borrow();
+    block_on(search(&account(), services.clone(), "肖申克", 1)).unwrap();
+    assert_eq!(*dav.propfinds.borrow(), before, "同一个账号应走缓存");
+}
+
 #[test]
 fn 公开目录_不带认证头() {
     let dav = Rc::new(Dav {

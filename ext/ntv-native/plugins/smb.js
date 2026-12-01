@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          smb
 // @name        SMB 共享
-// @version     1
+// @version     2
 // @api         2
 // @provides    source
 // @description 局域网里的 Windows 共享文件夹、NAS（SMB 2/3）；每个共享添加为一个播放源，可加进片库
@@ -14,6 +14,7 @@
 // The built-in playback source plugin: every share (or directory inside a share) is one instance with its own account, so several NAS boxes, several shares and several accounts on one box all work at once
 // (the host's connection pool opens one connection per "server + user name"). It follows the same contract as third-party plugins and runs in the same sandbox.
 //
+// - Listing: the host's smb.list(url, { username, password }) (ntv-smb, SMB 2/3); an empty user name signs in as a guest; listings stay in cache for a few minutes, separated by account;
 // - URLs: smb://host[:port]/share/path with every level of Chinese encoded by the URL rules; the Windows form (\\host\share\dir) becomes smb:// when the connection is tested;
 // - An episode's URL is smb://..., with the account in the headers' Authorization: Basic (never in the URL, which would end up in playback history and download records),
 //   so the player, downloads and the casting relay read SMB themselves; an external subtitle's URL is smb:// too and is read with the same headers, a guest carrying none;
@@ -69,8 +70,22 @@ const join = (dir, e) => dir.replace(/\/*$/, "/") + encodeURIComponent(e.name) +
 /** The last level of the URL (decoded). */
 const nameOf = (url) => decode(url.replace(/\/+$/, "").split("/").pop() ?? "");
 
+/**
+ * Account part of the listing cache key. Instances of one plugin share `cache`, and the same share is often added
+ * several times with different accounts (different permissions), so a listing fetched with one account must not be
+ * served to another one (or to a guest or wrong-password instance). Stores a digest, never the password.
+ */
+function accountKey() {
+  return config.username ? util.hash("sha256", `${config.username}\n${config.password ?? ""}`).slice(0, 16) : "guest";
+}
+
+/**
+ * Lists a directory: [{ name, dir, size, url }], cached for a few minutes (separated by account).
+ * @param {string} url
+ * @returns {Promise<{ name: string, dir: boolean, size: number, url: string }[]>}
+ */
 async function list(url) {
-  const key = "list " + url;
+  const key = `list ${accountKey()} ${url}`;
   const hit = cache.get(key);
   if (hit) return JSON.parse(hit);
   const entries = (await smb.list(url, account())).map((e) => ({ ...e, url: join(url, e) }));

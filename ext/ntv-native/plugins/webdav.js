@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          webdav
 // @name        WebDAV
-// @version     1
+// @version     2
 // @api         2
 // @provides    source
 // @description NAS、AList / OpenList 挂载的网盘等 WebDAV 目录；每个目录添加为一个播放源，可加进片库
@@ -19,6 +19,7 @@
 // The built-in playback source plugin: every WebDAV directory is one instance (the URL is filled in by the user, hence @hosts *), following the same contract as third-party plugins in the same sandbox.
 //
 // - Listing: PROPFIND (Depth: 1) with Basic auth and util.parseXml reading the 207 Multi-Status; the directory itself is in the listing and is dropped by its decoded path
+//   (servers encode the href differently: some encode Chinese, some do not, and the case differs too); listings stay in cache for a few minutes, separated by account;
 // - Authentication: an empty user name sends no auth header (public WebDAV); a server that only accepts Digest is reported clearly (the host only sends Basic);
 // - Media recognition and subtitle pairing come from the host (media.classify, the same rules as SMB and Quark): one directory level becomes videos and a video id records the directory plus its identity within it,
 //   found again by classifying once more in `detail`; subtitle folders (Subs, 字幕) are listed in `detail` and their files classified again with `folder`;
@@ -103,8 +104,21 @@ async function listDir(url) {
   return entries;
 }
 
+/**
+ * Account part of the listing cache key. Instances of one plugin share `cache`, and the same address may be added
+ * several times with different accounts (different permissions), so a listing fetched with one account must not be
+ * served to another one (or to an instance with no or wrong credentials). Stores a digest, never the password.
+ */
+function accountKey() {
+  return config.username ? util.hash("sha256", `${config.username}\n${config.password ?? ""}`).slice(0, 16) : "guest";
+}
+
+/**
+ * Lists a directory, cached for a few minutes (separated by account).
+ * @param {string} url
+ */
 async function list(url) {
-  const key = "list " + url;
+  const key = `list ${accountKey()} ${url}`;
   const hit = cache.get(key);
   if (hit) return /** @type {Awaited<ReturnType<typeof listDir>>} */ (JSON.parse(hit));
   const entries = await listDir(url);
