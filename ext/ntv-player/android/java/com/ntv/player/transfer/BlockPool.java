@@ -3,6 +3,12 @@ package com.ntv.player.transfer;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 
+/**
+ * The block memory: direct buffers accounted against a budget and put back for reuse once done (so big arrays are not allocated and collected over and over, which would cause GC pauses).
+ *
+ * <p>Note that on ART direct buffers are in the Java heap too (the non-moving space) and count against the same heap limit as the player's buffers,
+ * so the budget goes by the heap limit (`com.ntv.player.Http`). When no stream is using any ({@link #trim}) the idle buffers are released.
+ */
 final class BlockPool {
     private final int blockSize;
     private final int capacity;

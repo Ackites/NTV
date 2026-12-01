@@ -1,6 +1,5 @@
 package com.ntv.player;
 
-import android.app.ActivityManager;
 import android.content.Context;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.HttpDataSource;
@@ -55,8 +54,15 @@ final class Http {
             .addNetworkInterceptor(Http::dropCredentialsAcrossOrigins)
             .build();
 
+    /**
+     * The memory budget: a quarter of the app's Java heap limit, between 32 and 64 MiB.
+     * It goes by the heap rather than the device's memory: on ART the memory of {@code ByteBuffer.allocateDirect} is in the Java heap too (the non-moving space)
+     * and counts against the same limit (256 MiB on most phones regardless of their memory). The player's own buffers take another quarter ({@link #playerBufferBytes}),
+     * half together, leaving the rest for the UI, images and decoding. It used to be a 64th of the device's memory, 128 MiB on a 16 GB phone,
+     * and with Media3's default 130 MB video buffer a 4K source bursting the buffer went past 256 MiB and the process crashed with an OutOfMemoryError.
+     */
     private static final long MIN_BUDGET = 32L << 20;
-    private static final long MAX_BUDGET = 128L << 20;
+    private static final long MAX_BUDGET = 64L << 20;
 
     /** The connection limit per site for range transfers and reconnects: each of the concurrent connections has to be kept. */
     private static final int TRANSFER_IDLE_CONNECTIONS = 16;
@@ -75,17 +81,21 @@ final class Http {
                     .protocols(Collections.singletonList(Protocol.HTTP_1_1))
                     .connectionPool(new ConnectionPool(TRANSFER_IDLE_CONNECTIONS, 1, TimeUnit.MINUTES))
                     .build();
-            hub = new TransferHub(client, TransferConfig.forBudget(budget(NtvInit.context())));
+            hub = new TransferHub(client, TransferConfig.forBudget(budget()));
         }
         return hub;
     }
 
-    private static long budget(Context context) {
-        ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-        if (am == null) return MIN_BUDGET;
-        ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
-        am.getMemoryInfo(info);
-        return Math.max(MIN_BUDGET, Math.min(MAX_BUDGET, info.totalMem / 64));
+    private static long budget() {
+        return Math.max(MIN_BUDGET, Math.min(MAX_BUDGET, Runtime.getRuntime().maxMemory() / 4));
+    }
+
+    /**
+     * The player buffer limit (bytes): a quarter of the Java heap limit. Media3 gives video 130 MB by default, which a 256 MiB heap cannot hold along with range transfers.
+     * That buffers six or seven seconds of a 4K source (about 60 to 80 Mbps) and the range transfer prefetches a few seconds further, which a cloud drive's speed keeps up with.
+     */
+    static int playerBufferBytes() {
+        return (int) Math.min(Integer.MAX_VALUE, Runtime.getRuntime().maxMemory() / 4);
     }
 
     /** The network data source of an episode: SMB goes to {@link Smb}, one needing range transfers to {@link TransferDataSource} (a site without range support falls back to plain reads) and the rest to plain HTTP. */

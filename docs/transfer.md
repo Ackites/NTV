@@ -64,7 +64,7 @@ TSX lib/playability.ts playUrlOf ──▶ PlayMedia { url, headers, key, connec
 |---|---|---|
 | 块 | 2 MiB | 缓存、读取与记账的单位 |
 | 一个请求最多 | 8 块（16 MiB） | 再小则请求数与首字节等待的占比上去（夸克实测 16 MiB，OpenList 10 MiB） |
-| 内存预算 | 设备内存的 1/64，32～128 MiB | 所有流合计；一个读者最多预读预算的一半 |
+| 内存预算 | Java 堆上限的 1/4，32～64 MiB | 所有流合计；一个读者最多预读预算的一半。ART 上 direct 缓冲区也算在 Java 堆里（多数手机 256 MiB，与设备内存无关），播放器自己的缓冲另占 1/4（`Http.playerBufferBytes`，Media3 默认的 130 MB 放不下）。原先按设备内存的 1/64 算，16 GB 的手机上 128 MiB，4K 片源连点前进时 OutOfMemoryError 闪退 |
 | 读者走开后保留 | 10 秒 | 播放器跳转、电视换连接时常常马上回来接着读 |
 | 等续期 | 30 秒 | 超过仍没有新地址，读者收到过期的状态码 |
 

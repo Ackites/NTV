@@ -28,6 +28,9 @@ const SAVE_INTERVAL = 5000;
 /** Once playing, the buffering has to last this long (ms) before the spinner shows, so the brief buffering a 10 second seek causes does not flash the play button into a spinner. */
 const STALL_DELAY = 600;
 
+/** When the forward or back button is tapped repeatedly, the target only reaches the player this long (ms) after the last tap (see seekTo). */
+const SEEK_SETTLE = 250;
+
 /** A resume position under this many seconds starts from the beginning and one this close to the end is not seeked to. */
 const RESUME_MARGIN = 5;
 
@@ -175,18 +178,40 @@ export function playerSession(deps: {
     else stallTimer = setTimeout(() => stalled.set(true), STALL_DELAY);
   });
 
-  const seekTo = (seconds: number) => {
-    deps.player()?.command("seek", seconds);
+  /**
+   * Seek coalescing: repeated taps on forward or back move the position on screen at once while only the last target after the taps stop reaches the player (bursts within SEEK_SETTLE becoming one)
+   * and the history is recorded once. Every seek makes the player flush its buffers, reopen connections and reset decoders (the FFmpeg audio and libass subtitles),
+   * so a dozen seeks a second would rebuild those native parts over and over; coalesced, the player sees one seek however fast the tapping.
+   */
+  let seekTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The target shown but not yet handed to the player (seconds); null for none. */
+  let seekTarget: number | null = null;
+  const flushSeek = () => {
+    clearTimeout(seekTimer);
+    seekTimer = undefined;
+    if (seekTarget === null) return;
+    deps.player()?.command("seek", seekTarget);
+    seekTarget = null;
+    save();
+  };
+  cleanup(() => clearTimeout(seekTimer));
+
+  /** Seeks to second `seconds` (the end of a drag and the seeks from the keyboard and the notification all come through here); `settle` marks a burst of skips handed over only once it stops. */
+  const seekTo = (seconds: number, settle = false) => {
+    seekTarget = seconds;
     batch(() => {
       time.set(seconds);
       scrub.set(null);
     });
-    save();
+    clearTimeout(seekTimer);
+    if (settle) seekTimer = setTimeout(flushSeek, SEEK_SETTLE);
+    else flushSeek();
     deps.onActivity();
   };
 
   /** Plays episode `e` of line `l` from the beginning, first recording the current episode's progress. */
   const playEpisode = (l: number, e: number) => {
+    flushSeek();
     save();
     loaded = false;
     outroDone = false;
@@ -217,6 +242,9 @@ export function playerSession(deps: {
 
   /** Retries after an error: resolved again, loaded again and back at the position it failed at. */
   const retry = () => {
+    // A seek not yet handed over is dropped: after reloading playback carries on from the on-screen position (time)
+    clearTimeout(seekTimer);
+    seekTarget = null;
     pendingSeek = time();
     loaded = false;
     batch(() => {
@@ -238,7 +266,8 @@ export function playerSession(deps: {
   const skipBy = (delta: number) => {
     const d = duration();
     if (d <= 0) return;
-    seekTo(Math.min(Math.max(time() + delta, 0), d));
+    const from = seekTarget ?? time();
+    seekTo(Math.min(Math.max(from + delta, 0), d), true);
   };
 
   // ---------- The native player's events ----------
@@ -263,7 +292,8 @@ export function playerSession(deps: {
 
   const onProgress = (e: { currentTime: number; duration: number }) => {
     batch(() => {
-      if (untracked(scrub) === null) time.set(e.currentTime);
+      // While dragging or with a seek not yet handed to the player the player reports an old position, which does not override the on-screen one
+      if (untracked(scrub) === null && seekTarget === null) time.set(e.currentTime);
       if (e.duration > 0) duration.set(e.duration);
     });
     // The set end credits are reached: straight to the next episode
@@ -348,7 +378,8 @@ export function playerSession(deps: {
     switchLine,
     advance,
     retry,
-    seekTo,
+    /** Seeks to second `seconds`, handing it to the player at once (a drag ending, the keyboard, the notification). */
+    seekTo: (seconds: number) => seekTo(seconds),
     skipBy,
     setPaused,
     togglePaused: () => setPaused(!untracked(paused)),

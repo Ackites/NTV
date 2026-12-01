@@ -261,7 +261,7 @@ HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代
 
 **SMB**：一集的地址是 `smb://` 时，`Http.network` 把网络这一层换成 `SmbDataSource`（凭据取选集的 `Authorization: Basic`，没有时为访客），于是播放、下载与投屏中转（`smb://` 一律经代理，电视不认）都读得到，蓝光 M2TS / ISO 那一层照常套在外面；外挂字幕按地址分开（`Smb.or`）。数据经 JNI 从 Rust（`src/smb.rs`，句柄表；协议在 ntv-smb）读：ExoPlayer 每次只读几十 KB，所以按 1 MiB 一块向 Rust 要、块里的再一点点交出去。出错时 Rust 抛 `Smb.SmbException`（中文原因），`error` 事件带上 `reason`，播放页直接显示它（不按错误码猜成“网络异常”）。
 
-**分段并发传输**（[transfer.md](transfer.md)，`com.ntv.player.transfer`）：网盘按单条连接限速，单个文件要多条连接（`connections > 1`）或能续期时，`Http.network` 把网络这一层换成 `TransferDataSource` → `TransferHub`：文件切成 2 MiB 的块，几条连接（只用 HTTP/1.1）同时拉相邻区间、按顺序交出，慢启动、跳转后让出连接、读者走开后暂留 10 秒、断线续传、限流时少用一条连接，内存按设备内存定预算（32～128 MiB，堆外）；同一个文件的播放、下载与投屏中转共用拉回的块。不支持分段的站退回普通读取。直链过期时停下等续期（最多 30 秒）。不依赖 Android，桌面 JVM 上有测试（`android/test-transfer.ps1`）。
+**分段并发传输**（[transfer.md](transfer.md)，`com.ntv.player.transfer`）：网盘按单条连接限速，单个文件要多条连接（`connections > 1`）或能续期时，`Http.network` 把网络这一层换成 `TransferDataSource` → `TransferHub`：文件切成 2 MiB 的块，几条连接（只用 HTTP/1.1）同时拉相邻区间、按顺序交出，慢启动、跳转后让出连接、读者走开后暂留 10 秒、断线续传、限流时少用一条连接，内存按 Java 堆上限定预算（1/4，32～64 MiB；播放器缓冲另占 1/4）；同一个文件的播放、下载与投屏中转共用拉回的块。不支持分段的站退回普通读取。直链过期时停下等续期（最多 30 秒）。不依赖 Android，桌面 JVM 上有测试（`android/test-transfer.ps1`）。
 
 ### 蓝光（`android/java/com/ntv/player/disc/`）
 

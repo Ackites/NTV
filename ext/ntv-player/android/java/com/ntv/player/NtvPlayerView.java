@@ -16,6 +16,7 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import com.ntv.player.transfer.TransferHub;
@@ -111,7 +112,12 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         ass = new AssHandler(AssRenderType.OVERLAY_OPEN_GL,
                 new AssHandlerConfig(/* glyphSize= */ 10000, /* cacheSize= */ 128, /* maxRenderPixels= */ 1920 * 1080));
         delays = new Delays(AssPlayerKt.withAssSupport(renderers, ass));
+        // The buffers are capped by the heap (Http.playerBufferBytes): Media3's default 130 MB of video buffer plus range transfers would burst a 256 MiB heap
+        DefaultLoadControl load = new DefaultLoadControl.Builder()
+                .setTargetBufferBytes(Http.playerBufferBytes())
+                .build();
         player = new ExoPlayer.Builder(context, delays)
+                .setLoadControl(load)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
                         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
