@@ -265,3 +265,26 @@ test("投屏：搜到电视后投放当前这一集，电视的进度记进历�
   await app.waitUntil(() => app.count("role:button[结束投屏]") === 0);
   expect(stopped).toBe(1);
 });
+
+test("投屏：这一集投不了时投屏层写明原因，结束投屏后回到手机", async () => {
+  const cast = {
+    "Cast.discover": () => {},
+    "Cast.devices": () => ({ searching: false, devices: [{ id: "uuid:tv", name: "客厅的电视" }], error: null }),
+    "Cast.start": () => {
+      throw new Error("蓝光原盘镜像（ISO）不能投屏：电视不认 ISO");
+    },
+    "Cast.status": () => ({ state: "idle", device: "", deviceName: "", position: 0, duration: 0, volume: -1, error: null }),
+    "Cast.stop": () => {},
+  };
+  const app = await open(APP, { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": cast } });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[播放]");
+  await app.waitFor("甲站 · 第01集");
+  await app.press("role:button[投屏]");
+  await app.press("客厅的电视");
+  await app.waitFor("蓝光原盘镜像（ISO）不能投屏：电视不认 ISO");
+  await app.waitFor("客厅的电视 · 出错");
+  await app.press("role:button[结束投屏]");
+  await app.waitUntil(() => app.count("role:button[结束投屏]") === 0);
+});

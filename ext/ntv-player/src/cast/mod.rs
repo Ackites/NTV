@@ -164,19 +164,23 @@ impl Cast {
     }
 
     /// Casts one episode: ends the casting in progress (changing episodes does that too) and connects to the TV on a new thread. The result shows in `status`.
+    /// When this episode cannot be cast (the device is gone, an ISO and so on) the previous one stops too, so the TV does not carry on with it.
     pub fn start(request: CastRequest) -> Result<(), String> {
         // Changing episodes keeps one proxy service for the new and the previous episode (only the proxy session changes). The proxy is only closed when casting really ends: when the previous episode's session thread
         // exits it is not closed if a new episode has taken over. Opening, taking over and closing the proxy all happen under `ACTIVE`'s lock, so the proxy a new episode just opened is never closed.
-        let renderer = DISCOVERY
-            .lock()
-            .ok()
-            .and_then(|d| d.renderers.iter().find(|r| r.id == request.device).cloned())
-            .ok_or_else(|| "设备已不在，请重新搜索".to_owned())?;
         let mut active = ACTIVE.lock().map_err(|_| "投屏状态不可用".to_owned())?;
-        let media = prepare(&renderer, &request)?;
-        if let Some(old) = active.take() {
-            let _ = old.commands.send(Command::Stop);
+        let old = active.take();
+        let prepared = renderer_of(&request.device)
+            .and_then(|renderer| Ok((prepare(&renderer, &request)?, renderer)));
+        if let Some(old) = old {
+            // The same TV casting the next episode: the previous session only exits without stopping the TV (the new session stops it before setting the URL;
+            // when both sessions sent a Stop the previous one might arrive late and stop the episode that just started)
+            let handover = matches!(&prepared, Ok((_, r)) if r.id == old.renderer.id);
+            let _ = old
+                .commands
+                .send(if handover { Command::Leave } else { Command::Stop });
         }
+        let (media, renderer) = prepared?;
         let (sender, receiver) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status::default()));
         *active = Some(Active {
@@ -254,6 +258,15 @@ impl Cast {
             let _ = a.commands.send(Command::Stop);
         }
     }
+}
+
+/// The found device whose id is `id`.
+fn renderer_of(id: &str) -> Result<Renderer, String> {
+    DISCOVERY
+        .lock()
+        .ok()
+        .and_then(|d| d.renderers.iter().find(|r| r.id == id).cloned())
+        .ok_or_else(|| "设备已不在，请重新搜索".to_owned())
 }
 
 fn send(command: Command) {

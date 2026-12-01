@@ -53,7 +53,10 @@ pub(crate) enum Command {
     Pause,
     Seek(f64),
     Volume(u32),
+    /// Ends casting: the TV stops and the session exits.
     Stop,
+    /// The same TV casting the next episode: the session exits without touching the TV (the new session carries on with it).
+    Leave,
 }
 
 /// The media handed to the TV.
@@ -67,6 +70,7 @@ pub(crate) struct Media {
     pub(crate) start: f64,
 }
 
+/// Runs one session until `Stop` / `Leave` arrives, the channel closes or the TV drops off.
 pub(crate) fn run(
     renderer: Renderer,
     media: Media,
@@ -114,6 +118,7 @@ pub(crate) fn run(
                 set(&|s| s.state = CastState::Stopped);
                 return;
             }
+            Ok(Command::Leave) => return,
             Ok(command) => {
                 if let Err(e) = apply(&renderer, command) {
                     log::warn!("ntv.cast: {e}");
@@ -171,5 +176,7 @@ fn apply(renderer: &Renderer, command: Command) -> Result<(), String> {
             None => Err("电视不支持调音量".to_owned()),
         },
         Command::Stop => soap::stop(av),
+        // Handled inside run, so this is never reached
+        Command::Leave => Ok(()),
     }
 }

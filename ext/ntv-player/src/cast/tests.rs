@@ -161,6 +161,31 @@ fn 取描述_投放_开播后跳到起播位置_控制_结束() {
 }
 
 #[test]
+fn 换投下一集时上一集的会话只退出_不让电视停() {
+    let tv = fake_tv();
+    let location = format!("{}/description.xml", tv.base);
+    let renderer: Renderer = device::parse(&location, &http::get(&location).unwrap().body).unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let status = Arc::new(Mutex::new(Status::default()));
+    let media = Media {
+        url: "http://phone:1/t/1".to_owned(),
+        mime: "video/mp4",
+        title: "第1集".to_owned(),
+        start: 0.0,
+    };
+    let s2 = status.clone();
+    let handle = thread::spawn(move || session::run(renderer, media, receiver, s2));
+    wait_until(|| status.lock().unwrap().state == CastState::Playing);
+    sender.send(Command::Leave).unwrap();
+    handle.join().unwrap();
+    // Only the Stop before playback starts: none is sent on exit
+    assert_eq!(
+        *tv.actions.lock().unwrap(),
+        ["Stop", "SetAVTransportURI http://phone:1/t/1", "Play"]
+    );
+}
+
+#[test]
 fn 电视连不上时报错() {
     let renderer = Renderer {
         id: "x".into(),
