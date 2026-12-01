@@ -11,7 +11,7 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 | 本页 | 插件是什么、能做什么、十分钟写出第一个插件 |
 | [清单](manifest.md) | 声明块的每个字段、校验规则、配置项 |
 | [宿主能力](host-api.md) | 沙箱里能用的全局对象：`http`、`util`、`html`、`crypto`、`storage`、`cache`、`smb`、`media`、`console`、`config`；限制、取消与错误 |
-| [类型定义](ntv-plugin.d.ts) | 全局对象与各扩展点返回值的 TypeScript 类型：编辑器补全与检查 |
+| [类型定义](../../plugin-sdk/ntv-plugin.d.ts) | 全局对象与各扩展点返回值的 TypeScript 类型：编辑器补全与检查 |
 | [媒体库 `catalog`](catalog.md) | 首页榜单、影视详情、搜索；首页怎么排 |
 | [播放源 `source`](source.md) | 播放源实例、按片名匹配、线路与选集、播放请求头、外挂字幕；网盘、WebDAV、SMB 与片库 |
 | [网页解析 `resolver`](resolver.md) | 把网页播放页换成媒体地址 |
@@ -19,7 +19,7 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 | [扫码登录 `@login`](login.md) | “扫码登录”：二维码、查询结果，登录得到的凭据写进配置项；插件级（插件页）或实例级（每个播放源各登各的） |
 | [发布、订阅与更新](publishing.md) | 托管插件文件、版本与权限确认、插件仓库（索引） |
 | [调试与测试](debugging.md) | 在电脑上用命令行跑插件、在真机上试、看日志、写自动测试、常见错误 |
-| [`examples/quark.js`](examples/quark.js) | 示例插件：夸克网盘（扫码登录、播放源自己换签名直链、4 条连接分段并发、直链到期前自动换新、转码清晰度线路、片库、外挂字幕），有自动测试跑着。其余扩展点的真实例子是内置插件（见文末“相关代码”） |
+| [`examples/quark.js`](../../plugin-sdk/examples/quark.js) | 示例插件：夸克网盘（扫码登录、播放源自己换签名直链、4 条连接分段并发、直链到期前自动换新、转码清晰度线路、片库、外挂字幕），有自动测试跑着。其余扩展点的真实例子是内置插件（见文末“相关代码”） |
 
 ## 插件能做什么
 
@@ -84,7 +84,7 @@ export const catalog = {
 - 扩展点的函数放在与扩展点同名的导出对象里（这里是 `catalog`），可以是同步的，也可以是 `async`；参数与返回值都是 JSON 能表示的值；
 - 返回值由宿主整理：缺 `id` / `title` 的条目单独丢掉，不影响同页其他条目。
 
-**编辑器补全与检查**（可选，推荐）：把 [ntv-plugin.d.ts](ntv-plugin.d.ts) 放在插件旁边，文件开头（声明块之后）写两行，再给导出对象标上类型：
+**编辑器补全与检查**（可选，推荐）：把 [ntv-plugin.d.ts](../../plugin-sdk/ntv-plugin.d.ts) 放在插件旁边，文件开头（声明块之后）写两行，再给导出对象标上类型：
 
 ```js
 // @ts-check
@@ -151,4 +151,4 @@ const headers = () => ({ Authorization: `Bearer ${config.API_KEY}` });
 | `ext/ntv-native/src/infrastructure/script/` | 沙箱运行时（QuickJS）与宿主能力 |
 | `ext/ntv-native/src/domain/{media,source,resolve,theme}.rs` | 各扩展点返回值的格式与整理规则 |
 | `ext/ntv-native/plugins/` | 内置插件，也是各扩展点的真实例子：`douban.js`、`tmdb.js`（媒体库：首页与详情页区块、相关推荐、多季）、`maccms.js`（播放源：GBK、XML、大整数 id、接口回退、播放串容错）、`webdav.js`、`smb.js`（存储类播放源：认片与配字幕交给 `media.classify`、片库 `browse`、认证头）、`liquid-glass.js`（主题：WGSL 着色器） |
-| `docs/plugins/examples/quark.js` | 示例插件：网盘（私有接口、扫码登录、`source.resolve` 换签名直链、转码线路） |
+| `plugin-sdk/examples/quark.js` | 示例插件：网盘（私有接口、扫码登录、`source.resolve` 换签名直链、转码线路） |

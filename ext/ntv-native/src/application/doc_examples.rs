@@ -17,7 +17,7 @@ use crate::{
     },
 };
 
-const QUARK: &str = include_str!("../../../../docs/plugins/examples/quark.js");
+const QUARK: &str = include_str!("../../../../plugin-sdk/examples/quark.js");
 
 fn plugin(source: &str, config: &[(&str, &str)]) -> PluginRef {
     PluginRef {

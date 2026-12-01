@@ -18,6 +18,6 @@ if (-not $tsc) {
     Write-Error '找不到 TypeScript 编译器：先运行一次 nsh check（它会下载），或设置 $env:NTV_TSC'
 }
 
-& $tsc -p docs/plugins/tsconfig.json
+& $tsc -p plugin-sdk/tsconfig.json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Output '插件类型检查通过'

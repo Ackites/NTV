@@ -23,7 +23,7 @@
 
 另外，**换来的地址能续期**（选集写了 `resolve: true`、由播放源自己的 `source.resolve` 换的，或经网页解析换的）：播放、下载、投屏中直链过期（401 / 403 / 410）时，宿主再换一次新地址，从断开处接着拉。插件不用为此做任何事。
 
-完整的例子是 [plugins/examples/quark.js](plugins/examples/quark.js)（夸克网盘：选集写 `resolve: true`，播放前由它自己的 `source.resolve` 换签名直链，4 条连接）。
+完整的例子是 [plugin-sdk/examples/quark.js](../plugin-sdk/examples/quark.js)（夸克网盘：选集写 `resolve: true`，播放前由它自己的 `source.resolve` 换签名直链，4 条连接）。
 
 ## 数据流
 
