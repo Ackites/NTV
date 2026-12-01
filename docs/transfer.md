@@ -80,7 +80,7 @@ TSX lib/playability.ts playUrlOf ──▶ PlayMedia { url, headers, key, connec
 
 1. 能续期的流（`renewable`，地址是换来的：播放源自己的 `source.resolve`，或网页解析）收到 401 / 403 / 410：停下所有请求，通知 `RenewListener`。
 2. 播放器（`NtvPlayerView`，这一集的 `key` 对上时）发 `expired` 事件；TSX 的播放页再换一次地址（`resource.refetch`），把新地址交回同一个 `key` 的 `media`；`NtvPlayerView` 看到只换了地址（`Media.renews`）就交给 `TransferHub.renew`，**不重新加载**，已缓冲的照常播。
-3. 下载（`Downloads`）把这一项标上 `renew`；TSX 的下载轮询（有进行中的下载时，没有页面在看也每 5 秒一次）用下载时存下的原选集（与播放源实例）再换一次地址，`Downloads.renew` 交回新地址：正在下的从断开处接着下，没在下的（失败、暂停、排队）换上新地址。
+3. 下载（`Downloads`）把这一项标上 `renew`；TSX 的下载轮询（有进行中的下载时，没有页面在看也每 5 秒一次）用下载时存下的原选集（与播放源实例）再换一次地址，`Downloads.renew` 交回新地址：正在下的从断开处接着下，没在下的（失败、暂停、排队）换上新地址；暂停着的仍是暂停（换地址时带上原来的停止原因，不然 Media3 合并请求后会当成开始下载）。
 4. 提前换：地址写了 `expiresAt` 的，播放页（`components/player/session.ts` 的 `renewEarly`：到期前 1 分钟调 `playUrlOf`，结果用 `resource.mutate` 交回，失败不进错误层、30 秒后再试）与下载轮询（`store/downloads.ts`：进行中的下载快到期就换，每个下载 30 秒最多一次；真的过期的不受这个限制）在过期之前就换好，走的是同一条续期路径。正在下的任务续期时 Java 不改它存着的请求，新地址的过期时间记在 `Downloads.latestExpiry`、按它报给 TSX。
 5. 投屏不用另外处理：电视经代理取这一集，代理用同一个传输引擎；续期由播放页（本地播放器暂停着，`media` 还在）触发。
 

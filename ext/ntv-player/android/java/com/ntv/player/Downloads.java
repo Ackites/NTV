@@ -201,8 +201,10 @@ public final class Downloads {
             } catch (JSONException ignored) {
                 // key is not null
             }
+            // One in progress keeps its request untouched (the manager's request merge would reschedule tasks) and only one not running takes the new URL.
+            // The original stop reason is carried over: without it the request merge treats it as "start downloading" and a paused download starts by itself because of the renewal
             if (d.state == Download.STATE_FAILED || d.state == Download.STATE_STOPPED || d.state == Download.STATE_QUEUED) {
-                m.addDownload(request(id, media, data));
+                m.addDownload(request(id, media, data), d.stopReason);
             }
             refresh();
         });
@@ -247,9 +249,22 @@ public final class Downloads {
         return out.toString();
     }
 
+    /**
+     * Pauses or resumes. A failed download is a terminal state: the manager only changes the stop reason in the database for those and does not restart them,
+     * so resuming a failed download has to add its request once more (what was downloaded stays in the cache by its cache identity and the download carries on).
+     */
     public static void setPaused(String id, boolean paused) {
         Context context = NtvInit.context();
-        MAIN.post(() -> manager(context).setStopReason(id, paused ? STOP_PAUSED : Download.STOP_REASON_NONE));
+        MAIN.post(() -> {
+            DownloadManager m = manager(context);
+            if (paused) {
+                m.setStopReason(id, STOP_PAUSED);
+                return;
+            }
+            Download d = find(m, id);
+            if (d != null && d.state == Download.STATE_FAILED) m.addDownload(d.request);
+            else m.setStopReason(id, Download.STOP_REASON_NONE);
+        });
     }
 
     /** Deletes a download and its data (the episode's playlist and segments are removed from the cache, freeing the space). */
