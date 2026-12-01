@@ -1,0 +1,56 @@
+android: Take a shader's backdrop after the window's frame synced
+
+A backdrop was asked for from an OnPreDrawListener, before the window's
+frame. Its HardwareRenderer draws the views behind (their render nodes)
+too, and the first renderer to sync a node takes its changes: the window's
+then saw none, marked nothing damaged, and where the screen is only partly
+redrawn (EGL partial updates, as on Adreno GPUs) what only moved there
+stood still. A spinner (a view rotated by an animator, under a glass tab
+bar) did not turn while a liquid glass shader was on screen.
+
+takePictures now posts the backdrop's request: it runs once the frame was
+handed to the render thread, so the window syncs first, and the views'
+display lists are clean by then (nothing is recorded twice).
+---
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
+@@ -384,12 +384,36 @@
+             if (reads(input)) more |= picture(input, false);
+             stale = false;
+         }
+-        // Only while it shows: off screen (scrolled away, a page under the top one, a hidden tab) a backdrop
+-        // would still be recorded, read back and rendered before every window frame, as Backdrop skips it.
+-        if (reads(BACKDROP) && onScreen()) backdrop();
++        // After this frame synced (askBackdrop()).
++        if (reads(BACKDROP) && !backdropAsked) {
++            backdropAsked = true;
++            post(askBackdrop);
++        }
+         if (more) mounter.host.requestFrames();
+     }
+ 
++    /** {@link #askBackdrop()} is posted. */
++    private boolean backdropAsked;
++
++    /**
++     * Asks for the backdrop once the window's frame synced: posted from before
++     * it, it runs after the UI thread handed the frame to the render thread.
++     * The picture's renderer draws the views behind (their render nodes) too,
++     * and the first renderer to sync a node takes its changes: had the
++     * picture's taken them first, the window's would see none, mark nothing
++     * damaged, and where the screen is only partly redrawn (EGL partial
++     * updates) what only moved there (a spinner turning, a fade) stood still.
++     * Only while it shows: off screen (scrolled away, a page under the top
++     * one, a hidden tab) it would still be drawn, read back and rendered
++     * before every window frame, as Backdrop skips it.
++     */
++    private final Runnable askBackdrop = this::askBackdrop;
++
++    private void askBackdrop() {
++        backdropAsked = false;
++        if (watching && mounter.handle() != 0 && reads(BACKDROP) && onScreen()) backdrop();
++    }
++
+     private final Rect visibleArea = new Rect();
+ 
+     /** Whether any of what it shows is on screen (`Backdrop.onPreDraw`'s check). */
