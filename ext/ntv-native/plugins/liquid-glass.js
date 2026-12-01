@@ -4,7 +4,7 @@
 // @version     3
 // @api         2
 // @provides    theme
-// @description 浮在画面上的导航栏、返回钮、播放钮换成液态玻璃：边缘像透镜一样折射背后的画面，带一圈高光。设备不支持着色器时仍是毛玻璃
+// @description 浮在画面上的导航栏、返回钮、工具组换成液态玻璃：边缘像透镜一样折射背后的画面，带一圈高光。设备不支持着色器时仍是毛玻璃
 // ==/NTVPlugin==
 
 // The built-in theme plugin, and an example of how to write one (see docs_zh/plugins/theme.md):

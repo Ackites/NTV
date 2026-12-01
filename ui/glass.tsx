@@ -3,6 +3,7 @@
 // a theme plugin can switch it to a shader (liquid glass with refraction and highlights, say) and a device without shader support keeps the frosted glass. On a system without background blur only the translucent background remains.
 //
 // Usage: the glass control itself is a rounded capsule or a circle (rounded-full) whose first child is <GlassBackdrop />, filling it and taking no touches.
+// Small controls appearing in rows on cards (the play buttons on posters and stills) use <GlassBackdrop frosted />, which stays frosted glass even under a shader theme.
 import { type JSX, Shader, type ShaderUniform, shadersAvailable, signal, View } from "nsh";
 
 /** The glass look: the blur radius (points), the shader (WGSL, with only the blur without one) and its uniforms. */
@@ -29,10 +30,14 @@ export const glassLook = () => look();
  * An unblurred glass base sits under the shader, so that before nsh has sampled the picture behind (the first frames after mounting or after a tab switch back)
  * `sample_backdrop` reads transparent and, when the shader outputs by that transparency, those frames show the base color instead of a black block.
  * The base color also enters the picture the shader samples, so a shader theme's glass color should be very faint (liquid glass uses 6% white).
+ *
+ * `frosted` uses only frosted glass whatever the theme's shader (the blur radius, base color and edge still following the theme). A shader makes every visible control
+ * sample the picture behind it every frame (nsh recording on the UI thread, handing it to the render thread and reading it back), and with a dozen play buttons on screen
+ * scrolling sideways drops frames on a 120 Hz screen, while frosted glass is blurred by the render thread without touching the UI thread.
  */
-export function GlassBackdrop() {
+export function GlassBackdrop(props: { frosted?: boolean }) {
   const frame = "absolute inset-0 rounded-full border border-glass-border";
-  const shader = () => (look().shader && shadersAvailable() ? look().shader : null);
+  const shader = () => (!props.frosted && look().shader && shadersAvailable() ? look().shader : null);
   return (
     <If
       when={shader()}

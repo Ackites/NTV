@@ -12,10 +12,14 @@ export function mediaCaption(media: TileMedia): string {
   return [media.year, media.rating ? media.rating.toFixed(1) : null].filter(Boolean).join(" · ");
 }
 
+/**
+ * A frosted glass round play button with a progress ring around it when there is progress. The size (square) comes from `class`.
+ * A screen holds about a dozen of them and even under a shader theme only frosted glass is used (`GlassBackdrop frosted`, see ui/glass.tsx for why).
+ */
 function PlayBadge(props: { progress?: number; class: string; icon: "sm" | "lg"; stroke: number }) {
   return (
     <View class={`items-center justify-center rounded-full ${props.class}`} style={{ pointerEvents: "none" }}>
-      <GlassBackdrop />
+      <GlassBackdrop frosted />
       <If when={(props.progress ?? 0) > 0}>
         <ProgressRing value={props.progress ?? 0} stroke={props.stroke} />
       </If>
