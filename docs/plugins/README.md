@@ -1,48 +1,48 @@
-# NTV 插件开发指南
+# NTV plugin development guide
 
-NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设计系统、插件运行时。**首页榜单与影视资料、播放源、网页播放页的解析、界面主题都由插件提供**。内置的豆瓣、TMDB（媒体库）、苹果 CMS、WebDAV、SMB 共享（播放源）、液态玻璃（主题）也是插件，和第三方插件遵守同一份约定。
+NTV itself is only a framework: navigation, the player, playback history and favorites, the design system, the plugin runtime. **The home lists and media metadata, the playback sources, the resolution of web play pages and the UI theme are all provided by plugins.** The built-in Douban, TMDB (media library), Apple CMS, WebDAV, SMB shares (playback sources) and Liquid Glass (theme) are plugins too and follow the same contract as third-party ones.
 
-插件是**一个 JavaScript 文件**（ES 模块），开头一段声明块（清单），后面按扩展点导出对象（`export const catalog = { ... }`），对象里是这个扩展点的函数。用户在应用里填插件的地址订阅它，不用改应用、不用重新打包。
+A plugin is **a single JavaScript file** (an ES module) with a declaration block (the manifest) at the top and, after it, one exported object per extension point (`export const catalog = { ... })` holding that extension point's functions. Users subscribe to it by URL inside the app, with no app change and no rebuild.
 
-## 目录
+## Contents
 
-| 文档 | 内容 |
+| Document | Contents |
 |---|---|
-| 本页 | 插件是什么、能做什么、十分钟写出第一个插件 |
-| [清单](manifest.md) | 声明块的每个字段、校验规则、配置项 |
-| [宿主能力](host-api.md) | 沙箱里能用的全局对象：`http`、`util`、`html`、`crypto`、`storage`、`cache`、`smb`、`media`、`console`、`config`；限制、取消与错误 |
-| [类型定义](../../plugin-sdk/ntv-plugin.d.ts) | 全局对象与各扩展点返回值的 TypeScript 类型：编辑器补全与检查 |
-| [媒体库 `catalog`](catalog.md) | 首页榜单、影视详情、搜索；首页怎么排 |
-| [播放源 `source`](source.md) | 播放源实例、按片名匹配、线路与选集、播放请求头、外挂字幕；网盘、WebDAV、SMB 与片库 |
-| [网页解析 `resolver`](resolver.md) | 把网页播放页换成媒体地址 |
-| [主题 `theme`](theme.md) | 颜色与玻璃材质（毛玻璃、液态玻璃着色器） |
-| [扫码登录 `@login`](login.md) | “扫码登录”：二维码、查询结果，登录得到的凭据写进配置项；插件级（插件页）或实例级（每个播放源各登各的） |
-| [发布、订阅与更新](publishing.md) | 托管插件文件、版本与权限确认、插件仓库（索引） |
-| [调试与测试](debugging.md) | 在电脑上用命令行跑插件、在真机上试、看日志、写自动测试、常见错误 |
-| [`examples/quark.js`](../../plugin-sdk/examples/quark.js) | 示例插件：夸克网盘（扫码登录、播放源自己换签名直链、4 条连接分段并发、直链到期前自动换新、转码清晰度线路、片库、外挂字幕），有自动测试跑着。其余扩展点的真实例子是内置插件（见文末“相关代码”） |
+| This page | What a plugin is, what it can do, write your first one in ten minutes |
+| [Manifest](manifest.md) | Every field of the declaration block, validation rules, config items |
+| [Host capabilities](host-api.md) | The global objects available in the sandbox: `http`, `util`, `html`, `crypto`, `storage`, `cache`, `smb`, `media`, `console`, `config`; limits, cancellation and errors |
+| [Type definitions](../../plugin-sdk/ntv-plugin.d.ts) | TypeScript types for the global objects and each extension point's return values: editor completion and checking |
+| [Media library `catalog`](catalog.md) | Home lists, media detail, search; how the home page is laid out |
+| [Playback source `source`](source.md) | Playback source instances, matching by title, lines and episodes, playback request headers, external subtitles; cloud drives, WebDAV, SMB and the library |
+| [Web resolver `resolver`](resolver.md) | Turn a web play page into a media URL |
+| [Theme `theme`](theme.md) | Colors and the glass material (frosted glass, liquid glass shaders) |
+| [QR code login `@login`](login.md) | "Sign in with a QR code": the code, polling the result, the credentials written into a config item; plugin level (on the plugin page) or instance level (each playback source signs in on its own) |
+| [Publishing, subscribing and updates](publishing.md) | Hosting the plugin file, versions and permission confirmation, plugin repositories (indexes) |
+| [Debugging and testing](debugging.md) | Run plugins from the command line on a computer, try them on a device, read logs, write automated tests, common errors |
+| [`examples/quark.js`](../../plugin-sdk/examples/quark.js) | Example plugin: the Quark cloud drive (QR code login, the source resolving its own signed direct link, 4 connections with parallel ranges, renewing the link before it expires, transcoded quality lines, the library, external subtitles), kept running by automated tests. Real examples of the other extension points are the built-in plugins (see "Related code" at the end) |
 
-## 插件能做什么
+## What a plugin can do
 
-一个插件提供一个或几个**扩展点**（清单的 `@provides`）：
+A plugin provides one or several **extension points** (the manifest's `@provides`):
 
-| 扩展点 | 插件导出 | 框架用它做什么 | 内置的 |
+| Extension point | The plugin exports | What the framework does with it | Built-in |
 |---|---|---|---|
-| `catalog` 媒体库 | `catalog.home`、`list`、`detail`、`search`，可选 `related` | 首页（用户选一个“首页来源”）与详情页正文的区块、榜单页、搜索 | 豆瓣、TMDB |
-| `source` 播放源 | `source.search`、`detail`，可选 `validate`、`resolve`、`browse` | 点“播放”时按片名在所有播放源中找同名影片，列出线路与选集；导出 `browse` 的能加进片库 | 苹果 CMS、WebDAV、SMB 共享 |
-| `resolver` 网页解析 | `resolver.resolve` | 选集不是媒体地址（网页播放页等）时，播放前换成媒体地址与请求头 | — |
-| `theme` 主题 | `theme.get` | 改颜色 token 与浮层控件背后的玻璃材质 | 液态玻璃 |
+| `catalog` media library | `catalog.home`, `list`, `detail`, `search`, optionally `related` | The home page (the user picks one "home source") and the sections of the detail body, list pages, search | Douban, TMDB |
+| `source` playback source | `source.search`, `detail`, optionally `validate`, `resolve`, `browse` | When "Play" is tapped, looks for the same title across all playback sources and lists lines and episodes; those exporting `browse` can be added to the library | Apple CMS, WebDAV, SMB shares |
+| `resolver` web resolver | `resolver.resolve` | When an episode is not a media URL (a web play page and so on), turns it into a media URL with request headers before playback | — |
+| `theme` theme | `theme.get` | Changes the color tokens and the glass material behind floating controls | Liquid Glass |
 
-插件级配置项（`@setting`）的测试连接是顶层导出的 `validate()`（可选）。一个插件可以同时提供几个扩展点，每个扩展点一个导出对象，同名函数互不冲突（见[清单](manifest.md#字段)）。
+Testing a plugin-level config item (`@setting`) is the optionally exported top-level `validate()`. A plugin can provide several extension points at once, one exported object each, so same-named functions do not collide (see the [manifest](manifest.md#fields)).
 
-插件**不能**画自己的界面：界面全部由框架用自己的组件画，插件给的是数据（首页与详情页由哪些区块组成、每块用哪种排布，主题颜色与着色器这类描述）。这样外观统一，插件也碰不到界面以外的东西。
+A plugin **cannot** draw its own UI: every screen is drawn by the framework with its own components and the plugin supplies data (which sections the home and detail pages consist of, which layout each uses, theme colors and shaders and similar descriptions). That keeps the look consistent, and plugins never touch anything outside the UI.
 
-插件能用的只有宿主提供的几个全局对象（见[宿主能力](host-api.md)）：联网（只能访问清单声明的域名）、工具函数、插件自己的存储、日志、用户填写的配置项。没有文件系统、没有其他插件的数据。
+A plugin can only use the few globals the host provides (see [host capabilities](host-api.md)): the network (only the hosts declared in the manifest), utility functions, the plugin's own storage, logging and the config items the user filled in. No file system, no other plugins' data.
 
-## 十分钟写出第一个插件
+## Write your first plugin in ten minutes
 
-### 1. 写文件
+### 1. Write the file
 
-新建 `hello.js`：
+Create `hello.js`:
 
 ```js
 // ==NTVPlugin==
@@ -55,15 +55,15 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 // ==/NTVPlugin==
 
 const MOVIES = [
-  { id: "movie/1", kind: "movie", title: "肖申克的救赎", year: "1994", rating: 9.7 },
-  { id: "movie/2", kind: "movie", title: "霸王别姬", year: "1993", rating: 9.6 },
+  { id: "movie/1", kind: "movie", title: "The Shawshank Redemption", year: "1994", rating: 9.7 },
+  { id: "movie/2", kind: "movie", title: "Farewell My Concubine", year: "1993", rating: 9.6 },
 ];
 
 export const catalog = {
   home() {
     return [
-      { id: "hot", title: "热门", layout: "hero", list: "hot" },
-      { id: "all", title: "全部", layout: "posters", list: "all" },
+      { id: "hot", title: "Trending", layout: "hero", list: "hot" },
+      { id: "all", title: "All", layout: "posters", list: "all" },
     ];
   },
   list(id, page) {
@@ -78,13 +78,13 @@ export const catalog = {
 };
 ```
 
-要点：
+Key points:
 
-- 声明块必须全是 `//` 注释行，从 `// ==NTVPlugin==` 到 `// ==/NTVPlugin==`；`@id`、`@name`、`@version`、`@api`、`@provides` 必填；
-- 扩展点的函数放在与扩展点同名的导出对象里（这里是 `catalog`），可以是同步的，也可以是 `async`；参数与返回值都是 JSON 能表示的值；
-- 返回值由宿主整理：缺 `id` / `title` 的条目单独丢掉，不影响同页其他条目。
+- The declaration block must consist only of `//` comment lines, from `// ==NTVPlugin==` to `// ==/NTVPlugin==`; `@id`, `@name`, `@version`, `@api` and `@provides` are required;
+- The extension point's functions go into an exported object of the same name (here `catalog`) and may be synchronous or `async`; arguments and return values are JSON-representable values;
+- The host normalizes the return value: entries without `id` / `title` are dropped individually without affecting the other entries on the page.
 
-**编辑器补全与检查**（可选，推荐）：把 [ntv-plugin.d.ts](../../plugin-sdk/ntv-plugin.d.ts) 放在插件旁边，文件开头（声明块之后）写两行，再给导出对象标上类型：
+**Editor completion and checking** (optional, recommended): put [ntv-plugin.d.ts](../../plugin-sdk/ntv-plugin.d.ts) next to your plugin, add two lines at the top of the file (after the declaration block) and annotate the exported object:
 
 ```js
 // @ts-check
@@ -94,24 +94,24 @@ export const catalog = {
 export const catalog = { home, list, detail, search };
 ```
 
-VS Code 等编辑器就会补全 `http`、`util`、`html` 的参数，并指出写错的字段（`titel`）、放错位置的参数、可能为 `null` 的值。这两行都是注释，不影响插件运行。TypeScript 7 默认是严格模式，JS 里没标类型的参数会报“implicitly has an 'any' type”：在插件目录放一个 `jsconfig.json` 写 `{ "compilerOptions": { "strict": false, "strictNullChecks": true, "checkJs": true, "lib": ["ES2023"], "types": [] } }` 即可（`lib` 不含 DOM：沙箱里没有 `fetch`、`document`）。
+VS Code and similar editors then complete the arguments of `http`, `util` and `html` and point out misspelled fields (`titel`), misplaced arguments and values that may be `null`. Both lines are comments and do not affect how the plugin runs. TypeScript 7 is strict by default, so untyped JS parameters report "implicitly has an 'any' type": add a `jsconfig.json` in the plugin directory with `{ "compilerOptions": { "strict": false, "strictNullChecks": true, "checkJs": true, "lib": ["ES2023"], "types": [] } }` (`lib` has no DOM: the sandbox has no `fetch` or `document`).
 
-### 2. 在手机上试
+### 2. Try it on the phone
 
-把文件放进一个目录，在电脑上起一个静态服务器，用 adb 把端口转到手机：
+Put the file in a directory, start a static server on the computer and forward the port to the phone with adb:
 
 ```powershell
 python -m http.server 8092 --bind 127.0.0.1
 . tools/adb.ps1; A reverse tcp:8092 tcp:8092
 ```
 
-应用里「我的 → 插件 → 添加插件」，填 `http://127.0.0.1:8092/hello.js`，确认后回到「我的 → 首页来源」选它。回到首页就能看到“热门”“全部”两排。
+In the app go to "Mine → Plugins → Add plugin", enter `http://127.0.0.1:8092/hello.js`, confirm and then pick it under "Mine → Home source". Back on the home page you see the "Trending" and "All" rows.
 
-改了文件后把 `@version` 加 1，在插件页点「检查更新」即可换成新版本。
+After changing the file, bump `@version` and tap "Check for updates" on the plugin page to switch to the new version.
 
-### 3. 联网
+### 3. Go online
 
-真实的插件要请求接口。先在清单里声明要访问的域名，再用 `http.get`：
+A real plugin calls APIs. Declare the hosts it needs in the manifest first, then use `http.get`:
 
 ```js
 // @hosts api.example.com
@@ -124,31 +124,31 @@ async function list(id, page) {
 export const catalog = { home, list, detail, search };
 ```
 
-不在 `@hosts` 里的域名一律拒绝（重定向的每一跳也查）。需要 API key 的，用 `@setting` 声明，让用户在应用里填写，脚本从 `config` 读，**不要把密钥写进插件文件**：
+Hosts outside `@hosts` are always refused (every redirect hop is checked too). For an API key, declare it with `@setting` and let the user fill it in inside the app, read it from `config` and **never write the key into the plugin file**:
 
 ```js
-// @setting API_KEY secret API 密钥
+// @setting API_KEY secret API key
 
 const headers = () => ({ Authorization: `Bearer ${config.API_KEY}` });
 ```
 
-### 4. 发布
+### 4. Publish
 
-把文件放到任意 http(s) 能访问的地方（GitHub 仓库、对象存储、自己的服务器），把地址发给用户即可。发新版本时增大 `@version`；新增可访问的域名会让用户再确认一次。也可以做一个[插件仓库](publishing.md#插件仓库索引)，一个地址列出你的全部插件。
+Put the file anywhere reachable over http(s) (a GitHub repository, object storage, your own server) and hand the URL to users. Bump `@version` when you release a new version; adding a host makes users confirm once more. You can also build a [plugin repository](publishing.md#plugin-repository-index) that lists all your plugins behind a single URL.
 
-## 设计约定
+## Design conventions
 
-- **无状态**：每次调用都在新的环境里执行，模块顶层每次都会重跑，顶层变量不会在两次调用之间保留。要跨调用保留的数据（登录状态、令牌、目录缓存）放进 [`storage`](host-api.md#storage插件存储)。顶层只放常量与函数定义，别在顶层发请求。
-- **中文错误**：出错时 `throw new Error("中文原因")`，消息会原样显示给用户（前面加上“插件的 catalog.list 出错：”）。
-- **宽进严出**：宿主会整理你的返回值（去空白、补缺省、丢无效条目），但插件尽量给干净、完整的数据：片名用中文（要拿去和播放源比对），年份单独给。
-- **版本**：`@api` 是插件 API 的版本（目前 `2`），必须与应用的相同：插件的更新时提示更新应用，更旧时提示更新插件。
+- **Stateless**: every call runs in a fresh environment, the module top level runs again each time and top-level variables are not kept between calls. Data that must survive calls (login state, tokens, directory caches) goes into [`storage`](host-api.md#storageplugin-storage). Keep only constants and function definitions at the top level and never issue requests there.
+- **Error messages in Chinese**: the app's UI is Chinese, so `throw new Error("原因")` with a Chinese reason; the message is shown to the user as it is (prefixed with "plugin catalog.list failed: ").
+- **Lenient in, strict out**: the host normalizes your return value (trims, fills defaults, drops invalid entries), but plugins should still provide clean, complete data: titles in the language used for matching against playback sources, the year as its own field.
+- **Versions**: `@api` is the version of the plugin API (currently `2`) and must match the app's: a newer plugin asks the user to update the app, an older one asks to update the plugin.
 
-## 相关代码
+## Related code
 
-| 位置 | 内容 |
+| Location | Contents |
 |---|---|
-| `ext/ntv-native/src/domain/plugin.rs` | 清单解析与校验 |
-| `ext/ntv-native/src/infrastructure/script/` | 沙箱运行时（QuickJS）与宿主能力 |
-| `ext/ntv-native/src/domain/{media,source,resolve,theme}.rs` | 各扩展点返回值的格式与整理规则 |
-| `ext/ntv-native/plugins/` | 内置插件，也是各扩展点的真实例子：`douban.js`、`tmdb.js`（媒体库：首页与详情页区块、相关推荐、多季）、`maccms.js`（播放源：GBK、XML、大整数 id、接口回退、播放串容错）、`webdav.js`、`smb.js`（存储类播放源：认片与配字幕交给 `media.classify`、片库 `browse`、认证头）、`liquid-glass.js`（主题：WGSL 着色器） |
-| `plugin-sdk/examples/quark.js` | 示例插件：网盘（私有接口、扫码登录、`source.resolve` 换签名直链、转码线路） |
+| `ext/ntv-native/src/domain/plugin.rs` | Manifest parsing and validation |
+| `ext/ntv-native/src/infrastructure/script/` | The sandbox runtime (QuickJS) and host capabilities |
+| `ext/ntv-native/src/domain/{media,source,resolve,theme}.rs` | The format and normalization rules of each extension point's return values |
+| `ext/ntv-native/plugins/` | Built-in plugins, also the real examples of each extension point: `douban.js`, `tmdb.js` (media library: home and detail sections, related recommendations, multiple seasons), `maccms.js` (playback source: GBK, XML, big integer ids, API fallback, lenient play string parsing), `webdav.js`, `smb.js` (storage-like playback sources: media recognition and subtitle pairing come from `media.classify`, library `browse`, auth headers), `liquid-glass.js` (theme: WGSL shader) |
+| `plugin-sdk/examples/quark.js` | The example plugin: a cloud drive (private API, QR code login, `source.resolve` turning out a signed direct link, transcoded lines) |

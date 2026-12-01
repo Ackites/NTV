@@ -1,106 +1,106 @@
-# 宿主能力
+# Host capabilities
 
-插件脚本在沙箱里执行：引擎是 QuickJS（与 nsh 运行应用界面的是同一份），每次调用一个全新的运行时。沙箱外能做的事只有宿主装上的这几个全局对象：
+Plugin scripts run in a sandbox: the engine is QuickJS (the same one nsh uses to run the app UI), with a brand-new runtime for every call. Everything outside the sandbox is limited to these few globals the host installs:
 
-| 全局 | 用途 |
+| Global | Purpose |
 |---|---|
-| [`config`](#config配置项) | 用户填写的配置项（只读） |
-| [`http`](#http联网) | 联网：`get` 取文本、`request` 任意请求 |
-| [`util`](#util工具) | Base64、哈希与 HMAC、解析 JSON（大整数不丢精度）与 XML、拼接地址、等待 |
-| [`html`](#html解析网页) | 解析网页，用 CSS 选择器查找元素 |
-| [`crypto`](#crypto加解密) | AES / DES / 3DES 加解密、RSA 公钥加密、随机字节、编码转换 |
-| [`storage`](#storage插件存储) | 插件自己的持久化键值 |
-| [`cache`](#cache内存缓存) | 插件的内存缓存：带有效期，跨调用共享，不落盘 |
-| [`smb`](#smbsmb-共享) | 列 SMB 共享里的目录 |
-| [`media`](#media认片) | 从文件名、文件夹名认影片：片名、季集、版本，把一层目录归成影片，字幕配给视频 |
-| [`console`](#console日志) | 写应用日志 |
+| [`config`](#configconfig-items) | The config items the user filled in (read-only) |
+| [`http`](#httpnetwork) | The network: `get` fetches text, `request` makes any request |
+| [`util`](#utilutilities) | Base64, hashes and HMAC, JSON (without losing big integers) and XML parsing, URL joining, sleeping |
+| [`html`](#htmlparse-web-pages) | Parse web pages and find elements with CSS selectors |
+| [`crypto`](#cryptociphers) | AES / DES / 3DES encryption and decryption, RSA public key encryption, random bytes, encoding conversion |
+| [`storage`](#storageplugin-storage) | The plugin's own persistent key-values |
+| [`cache`](#cachein-memory-cache) | The plugin's in-memory cache: with a time to live, shared across calls, never on disk |
+| [`smb`](#smbsmb-shares) | List directories in an SMB share |
+| [`media`](#mediamedia-recognition) | Recognize media from file and folder names: title, season and episode, versions, group one directory level into videos, pair subtitles with videos |
+| [`console`](#consolelogging) | Write to the app log |
 
-另外是 JavaScript 标准库（ES2023）：`Promise` 与 `async/await`、`JSON`、`RegExp`、`Map`/`Set`、`Date`、`Math`、`BigInt`、`Proxy`/`Reflect`、`encodeURIComponent`、`atob`/`btoa`、`queueMicrotask` 等。
+On top of that comes the JavaScript standard library (ES2023): `Promise` and `async/await`, `JSON`, `RegExp`, `Map`/`Set`, `Date`, `Math`, `BigInt`, `Proxy`/`Reflect`, `encodeURIComponent`, `atob`/`btoa`, `queueMicrotask` and so on.
 
-**没有**：`fetch`、`setTimeout`/`setInterval`（等待用 `util.sleep`）、`URL` 类（拼地址用 `util.resolveUrl`）、`TextEncoder`、`Intl`（`localeCompare` 可用但不分语言）、`structuredClone`、`require`，也**不能 `import` 别的文件**：一个插件就是一个文件。
+**Not available**: `fetch`, `setTimeout`/`setInterval` (wait with `util.sleep`), the `URL` class (join URLs with `util.resolveUrl`), `TextEncoder`, `Intl` (`localeCompare` works but is not language aware), `structuredClone`, `require`, and you **cannot `import` other files**: a plugin is a single file.
 
-## 调用模型
+## Call model
 
-- 宿主调用插件导出的函数，参数依次传入（JSON 值），等返回值；`async` 函数等它的 Promise 完成。
-- 返回值转成 JSON：`undefined` 当作 `null`，函数、`Symbol` 这类 JSON 表示不了的丢掉。返回值随后按扩展点的约定整理（见各扩展点文档）。
-- **每次调用都是新环境**：模块顶层每次都会执行一遍；顶层变量、闭包里的缓存都留不到下一次。要留的放 `storage`。顶层别做费事的事。
-- 同一个插件可能被同时调用多次（首页十几个榜单并发加载），各次调用互不影响。
+- The host calls the function the plugin exports, passing the arguments in order (JSON values) and waiting for the return value; for an `async` function it waits for the promise to settle.
+- The return value is turned into JSON: `undefined` becomes `null`, values JSON cannot represent such as functions and `Symbol` are dropped. The return value is then normalized according to the extension point (see the docs of each extension point).
+- **Every call is a fresh environment**: the module top level runs every time; top-level variables and caches in closures do not survive to the next call. Data that must survive goes into `storage`. Keep the top level cheap.
+- The same plugin may be called several times at once (a dozen home lists loading concurrently) without affecting each other.
 
-## 限制
+## Limits
 
-| 项 | 上限 | 超出时 |
+| Item | Limit | When exceeded |
 |---|---|---|
-| 内存 | 每次调用 64 MB；同时运行的插件调用合计 256 MB | 调用失败：“插件的 catalog.list 出错：内存不够用（一次调用最多 64 MB，同时运行的插件合计最多 256 MB）” |
-| 栈 | 1 MB | `RangeError`（过深的递归），可以 catch |
-| 执行量 | 约 4 亿条指令（等待网络的时间不算） | 调用被中断：“插件的 catalog.list 出错：执行太久（可能是死循环），已中断” |
-| 单个请求 | 15 秒超时；重定向最多 5 次 | 抛错：“请求超时” / “重定向次数过多” |
-| 同一站点同时的请求 | 所有插件合计 6 个 | 多出的排队，前面的完成一个放一个（排队的时间算在调用的 30 秒内） |
-| 一次调用 | 30 秒（网络等待算在内） | 调用被中断：“插件的 catalog.list 出错：超过 30 秒没有完成，已中断” |
-| 插件存储 | 每个插件 256 KB | `storage.set` 抛错 |
-| `util.sleep` | 一次最长 10 秒 | 按 10 秒等 |
-| 插件文件 | 512 KB（订阅时下载） | 拒绝添加 |
+| Memory | 64 MB per call; 256 MB across all plugin calls running at once | The call fails: "plugin catalog.list failed: out of memory (64 MB per call, 256 MB across all plugins running at once)" |
+| Stack | 1 MB | `RangeError` (recursion too deep), which can be caught |
+| Work | About 400 million instructions (time spent waiting on the network is not counted) | The call is interrupted: "plugin catalog.list failed: ran too long (possibly an infinite loop), interrupted" |
+| A single request | 15 second timeout; at most 5 redirects | Throws: "request timed out" / "too many redirects" |
+| Concurrent requests to one site | 6 across all plugins | The rest are queued, one starts as another finishes (queue time counts against the call's 30 seconds) |
+| A single call | 30 seconds (network waiting included) | The call is interrupted: "plugin catalog.list failed: did not finish within 30 seconds, interrupted" |
+| Plugin storage | 256 KB per plugin | `storage.set` throws |
+| `util.sleep` | 10 seconds at most per call | Sleeps 10 seconds |
+| Plugin file | 512 KB (downloaded on subscribe) | The plugin is refused |
 
-解析一页接口数据通常只要一两毫秒（桌面实测：解析一页 83 KB 的豆瓣榜单约 0.7 ms），离上限很远。插件在专用的插件线程上执行（2～4 个线程并行），不会让界面卡顿；同一份源码只编译一次。
+Parsing a page of API data usually takes one or two milliseconds (measured on the desktop: about 0.7 ms to parse an 83 KB Douban list), far below the limits. Plugins run on dedicated plugin threads (2 to 4 in parallel) and never stall the UI; the same source is compiled only once.
 
-**取消**：界面不再需要结果时（离开页面、换了关键词），应用会取消这次调用：等待中的请求与 `util.sleep` 立即抛出“已取消”，之后的脚本也不再执行。插件不用为此做任何事，但不要指望 `catch` 住它之后还能继续干活。
+**Cancellation**: when the UI no longer needs the result (the page was left, the keyword changed) the app cancels the call: pending requests and `util.sleep` immediately throw "cancelled" and the rest of the script no longer runs. Plugins need not do anything for this, but do not count on catching it and continuing.
 
-## 错误
+## Errors
 
-- 插件里 `throw new Error("中文原因")`，用户看到“插件的 list 出错：中文原因”。`TypeError` 等其他类型会带上类型名（“TypeError: …”），便于排查。
-- 完整信息（含脚本里的调用栈）写进应用日志（见[调试](debugging.md#看日志)）。
-- 宿主函数的失败（网络错误、域名不允许、非 2xx）都是普通的 `Error`，可以 `try/catch` 后降级处理，比如演职员请求失败时只返回基本资料。
+- `throw new Error("Chinese reason")` inside the plugin, and the user sees "plugin list failed: Chinese reason". Other kinds such as `TypeError` carry their type name ("TypeError: ...") for diagnosis.
+- The full information (including the call stack inside the script) goes to the app log (see [debugging](debugging.md#read-the-log)).
+- Failures of the host functions (network errors, a host that is not allowed, a non-2xx status) are ordinary `Error`s and can be handled with `try/catch` and degraded, e.g. returning only the basic facts when the cast request fails.
 
 ---
 
-## `config`：配置项
+## `config`: config items
 
-清单 `@setting` 与 `@field` 声明的配置项，合在一个只读对象里，按类型给出：
+The config items declared by `@setting` and `@field` in the manifest, merged into one read-only object and given by type:
 
 ```js
-// @setting TOKEN  secret 访问令牌
-// @setting HD     bool   只要高清
-// @setting REGION select 地区
-// @option  REGION cn 中国大陆
-// @option  REGION us 美国
-// @field   url    url    站点地址
+// @setting TOKEN  secret Access token
+// @setting HD     bool   HD only
+// @setting REGION select Region
+// @option  REGION cn Mainland China
+// @option  REGION us United States
+// @field   url    url    Site URL
 
 const headers = { Authorization: `Bearer ${config.TOKEN}` };
 const base = config.url;
 if (config.HD) { /* true / false */ }
-const region = config.REGION; // "cn" 或 "us"，没选时是第一项 "cn"
+const region = config.REGION; // "cn" or "us", the first option "cn" when nothing was picked
 ```
 
-- 只有**声明过**的名称。文本类（`text` / `secret` / `url`）是去掉首尾空白的字符串，用户没填的**不存在**（`config.TOKEN === undefined`）；`bool` 总是 `true` / `false`（没动过为 `false`）；`select` 总是某个选项的值（没选过为第一项）。
-- 播放源插件被调用时，`config` 里是插件级配置项加上**这一个实例**的配置项。
-- 对象已冻结，改它在模块（严格模式）里抛 `TypeError`。
-- 没填时最好给出明确的提示，而不是发一个必然失败的请求：
+- Only the names that were **declared**. Text-like items (`text` / `secret` / `url`) are trimmed strings and a value the user did not fill in **does not exist** (`config.TOKEN === undefined`); `bool` is always `true` / `false` (`false` when untouched); `select` is always the value of one option (the first when nothing was picked).
+- When a playback source plugin is called, `config` holds the plugin-level config items plus the config items of **that one instance**.
+- The object is frozen; modifying it throws `TypeError` in the module (strict mode).
+- When something is missing, give a clear message rather than sending a request that is bound to fail:
 
 ```js
 function token() {
-  if (!config.TOKEN) throw new Error("请先在“我的 → 插件 → 示例”中填写访问令牌");
+  if (!config.TOKEN) throw new Error("Please fill in the access token under Mine → Plugins → Example first");
   return config.TOKEN;
 }
 ```
 
 ---
 
-## `http`：联网
+## `http`: the network
 
-只能访问清单 `@hosts` 声明的域名（含子域名，`*` 为任意），只允许 http / https，重定向每一跳都检查。不在声明内时抛错“不允许访问 …：不在插件声明的域名内”，请求根本不会发出。
+Only the hosts declared by `@hosts` in the manifest (including subdomains, `*` for any) can be reached, only http / https, and every redirect hop is checked. Otherwise it throws "not allowed to access ...: not among the hosts declared by the plugin" and the request is never sent.
 
-没给 `User-Agent` 时带应用默认的（`Mozilla/5.0 (Linux; Android 15) NTV/0.1`）。
+When no `User-Agent` is given the app default is sent (`Mozilla/5.0 (Linux; Android 15) NTV/0.1`).
 
 ### `http.get(url, headers?, options?)` → `Promise<string>`
 
-最常用的写法：GET，自动跟随重定向，返回响应文本（按编码解码：BOM → `Content-Type` 的 charset → XML 声明 → 合法 UTF-8 → GB18030，GBK 的老站点也能直接拿到正确的文字）。**非 2xx 抛错**，消息形如“服务器返回 HTTP 404”。
+The most common form: GET, following redirects, returning the response text (decoded by: BOM → the `Content-Type` charset → the XML declaration → valid UTF-8 → GB18030, so old GBK sites come out right too). **A non-2xx status throws**, with a message like "the server returned HTTP 404".
 
 ```js
 const data = JSON.parse(await http.get(`${API}/movie/${id}`, { Referer: "https://m.douban.com/" }));
 ```
 
-`options.cache`：缓存秒数，见下文“缓存”。
+`options.cache`: cache seconds, see "Caching" below.
 
-区分“没有这一条”与真正的错误：
+Telling "there is no such entry" from a real error:
 
 ```js
 try {
@@ -113,41 +113,41 @@ try {
 
 ### `http.request(options)` → `Promise<Response>`
 
-任意方法、带请求体、看响应头。**不因状态码抛错**（网络错误、域名不允许仍然抛）。
+Any method, with a request body, reading response headers. It **does not throw on the status code** (network errors and hosts that are not allowed still throw).
 
-| 选项 | 默认 | 说明 |
+| Option | Default | Description |
 |---|---|---|
-| `url` | 必填 | 地址 |
-| `method` | `"GET"` | 任意方法名（字母），如 `POST`、`PUT`、`PROPFIND`、`DELETE`、`HEAD`；大小写不敏感 |
-| `headers` | `{}` | 请求头，值须为字符串 |
-| `body` | 无 | 请求体，字符串（按 UTF-8 发出）。JSON 请自己 `JSON.stringify` 并设 `Content-Type` |
-| `redirect` | `"follow"` | `"manual"` 时不跟随：3xx 原样交回，目标在 `headers.location` |
-| `responseType` | `"text"` | `"base64"` 时正文为 Base64（图片、二进制） |
-| `cache` | 不缓存 | 缓存秒数，见下文“缓存” |
+| `url` | required | The URL |
+| `method` | `"GET"` | Any method name (letters), e.g. `POST`, `PUT`, `PROPFIND`, `DELETE`, `HEAD`; case insensitive |
+| `headers` | `{}` | Request headers, values must be strings |
+| `body` | none | The request body, a string (sent as UTF-8). `JSON.stringify` it yourself and set `Content-Type` |
+| `redirect` | `"follow"` | With `"manual"` redirects are not followed: 3xx comes back as is with the target in `headers.location` |
+| `responseType` | `"text"` | With `"base64"` the body is Base64 (images, binary) |
+| `cache` | no caching | Cache seconds, see "Caching" below |
 
-| 响应字段 | 说明 |
+| Response field | Description |
 |---|---|
-| `status` | 状态码 |
-| `url` | 最后一跳的地址（跟随了重定向时与请求的不同） |
-| `headers` | 响应头，名称**小写**；同名的按标准用“, ”合并 |
-| `setCookie` | 所有 `Set-Cookie` 的值（数组；它们不能合并） |
-| `body` | 正文：文本（编码规则同 `http.get`），或 Base64 |
+| `status` | Status code |
+| `url` | The URL of the last hop (different from the requested one when redirects were followed) |
+| `headers` | Response headers with **lowercase** names; repeats are joined with ", " as the standard says |
+| `setCookie` | The values of all `Set-Cookie` headers (an array; they cannot be merged) |
+| `body` | The body: text (decoded like `http.get`) or Base64 |
 
-重定向按 Fetch 规范处理：303 一律改成不带正文的 GET；301、302 的 POST 改成 GET；307、308 原样重发。跳到别的源（协议、主机或端口与上一跳不同，比如网盘把下载跳到 CDN）时，去掉 `Authorization`、`Cookie`、`Proxy-Authorization` 请求头：只对最初那个站有效的凭据不会被带到别处。别的源也要凭据时，用 `redirect: "manual"` 取出 `headers.location`，自己再发一次。
+Redirects follow the Fetch standard: 303 always becomes a GET without a body; a POST on 301 and 302 becomes a GET; 307 and 308 are resent unchanged. When a redirect goes to another origin (a different scheme, host or port than the previous hop, e.g. a cloud drive redirecting the download to a CDN) the `Authorization`, `Cookie` and `Proxy-Authorization` headers are dropped: credentials meant for the first site are not carried elsewhere. When another origin needs credentials too, use `redirect: "manual"`, take `headers.location` and send the request yourself.
 
 ```js
-// 登录，记下 Cookie
+// Log in and remember the cookie
 const r = await http.request({
   method: "POST",
   url: "https://api.example.com/login",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ user: config.USER, password: config.PASSWORD }),
 });
-if (r.status !== 200) throw new Error(`登录失败（HTTP ${r.status}）`);
+if (r.status !== 200) throw new Error(`login failed (HTTP ${r.status})`);
 const cookie = r.setCookie.map((c) => c.split(";")[0]).join("; ");
 storage.set("cookie", cookie);
 
-// WebDAV 列目录
+// List a WebDAV directory
 const list = await http.request({
   method: "PROPFIND",
   url: root,
@@ -159,47 +159,47 @@ const tree = util.parseXml(list.body);
 ---
 
 
-### 缓存
+### Caching
 
-请求写了 `cache: 秒数`，有效期内**完全相同**的请求（方法、地址、请求头、请求体、是否跟随重定向都相同）直接用上次的响应，不再联网：
+When a request sets `cache: seconds`, a **completely identical** request (same method, URL, headers, body and redirect handling) within that window reuses the previous response without going online:
 
 ```js
-// 分类目录十分钟内不重取
+// The category tree is not fetched again within ten minutes
 const tree = JSON.parse(await http.get(`${API}/categories`, {}, { cache: 600 }));
-// http.request 也一样
+// The same for http.request
 const r = await http.request({ method: "PROPFIND", url: base, headers: { Depth: "1" }, cache: 600 });
 ```
 
-- 只缓存 2xx 响应；单个响应超过 2 MB 不缓存；有效期最长一天（写得更长按一天算；0、负数或不是数字时不缓存）；
-- 按插件隔开：别的插件看不到你的缓存；
-- 同一时刻同样的请求只发一次：几次调用（或 `Promise.all` 里几处）同时请求同一个可缓存的地址时，第一个去请求，其余等它的结果；它失败或被取消时，等着的各自重新请求；
-- 放在内存里，所有插件合计 16 MB，最久没用的先丢；应用重启后清空。要跨重启保留的数据（登录令牌）放 `storage`；
-- 会变的数据（搜索结果、播放地址、带签名的直链）别缓存，或者缓存很短。
+- Only 2xx responses are cached; a single response over 2 MB is not cached; the time to live is at most one day (anything longer counts as a day; zero, negative or non-numeric means no caching);
+- Isolated per plugin: other plugins cannot see your cache;
+- The same request is issued only once at a time: when several calls (or several places in a `Promise.all`) request the same cacheable URL at once, the first one goes out and the others wait for its result; if it fails or is cancelled, the waiting ones request again on their own;
+- It lives in memory, 16 MB across all plugins, least recently used evicted first, and is cleared when the app restarts. Data that must survive a restart (login tokens) goes into `storage`;
+- Do not cache data that changes (search results, playback URLs, signed direct links), or cache it only briefly.
 
-## `util`：工具
+## `util`: utilities
 
-在 Rust 里实现，比在脚本里自己写快得多。参数按 JS 规则转成字符串。
+Implemented in Rust, far faster than doing the same in the script. Arguments are converted to strings by the JS rules.
 
-| 函数 | 返回 | 说明 |
+| Function | Returns | Description |
 |---|---|---|
-| `util.base64Encode(text)` | 字符串 | 按 UTF-8 编码后转 Base64 |
-| `util.base64Decode(text)` | 字符串 | Base64 → 按 UTF-8 解码的文本；兼容 URL 安全字母表（`-_`）与缺少的 `=` 填充；不是 UTF-8 的字节换成替换字符 |
-| `util.hash(algorithm, text, options?)` | 小写十六进制 | `"md5"`、`"sha1"`、`"sha256"`、`"sha384"`、`"sha512"`；默认按 UTF-8 计算。`options.input` / `options.output` 改输入、输出的编码（见下文 `crypto` 的编码），如 `{ output: "base64" }` |
-| `util.hmac(algorithm, key, text, options?)` | 小写十六进制 | 同上五种算法的 HMAC；`options.key` / `input` / `output` 指定编码 |
-| `util.parseJson(text)` | 值 | 与 `JSON.parse` 相同，但超出 JS 安全整数（±2^53）的整数交成字符串，不丢精度（资源站的雪花 id 常有 18 位）；开头的 BOM 忽略。没有 16 位以上的数字时与 `JSON.parse` 一样快 |
-| `util.parseXml(text)` | 元素树 | 见下 |
-| `util.resolveUrl(base, ref)` | 字符串 | 按 WHATWG URL 规范拼接：`resolveUrl("https://a.com/x/index.m3u8", "../seg/1.ts")` → `https://a.com/seg/1.ts`；也可用来规范化地址（`resolveUrl(url, "")`，中文会被百分号编码） |
-| `util.sleep(ms)` | `Promise` | 等待（最长 10 秒），如轮询转码状态 |
+| `util.base64Encode(text)` | string | Encodes as UTF-8, then Base64 |
+| `util.base64Decode(text)` | string | Base64 → text decoded as UTF-8; accepts the URL-safe alphabet (`-_`) and missing `=` padding; bytes that are not UTF-8 become replacement characters |
+| `util.hash(algorithm, text, options?)` | lowercase hex | `"md5"`, `"sha1"`, `"sha256"`, `"sha384"`, `"sha512"`; UTF-8 by default. `options.input` / `options.output` change the input and output encoding (see the encodings under `crypto` below), e.g. `{ output: "base64" }` |
+| `util.hmac(algorithm, key, text, options?)` | lowercase hex | HMAC with the same five algorithms; `options.key` / `input` / `output` select the encodings |
+| `util.parseJson(text)` | value | The same as `JSON.parse`, except integers beyond the JS safe range (±2^53) come back as strings without losing precision (resource sites often use 18-digit snowflake ids); a leading BOM is ignored. As fast as `JSON.parse` when there are no numbers of 16 digits or more |
+| `util.parseXml(text)` | element tree | See below |
+| `util.resolveUrl(base, ref)` | string | Joins according to the WHATWG URL standard: `resolveUrl("https://a.com/x/index.m3u8", "../seg/1.ts")` → `https://a.com/seg/1.ts`; it also normalizes a URL (`resolveUrl(url, "")`, Chinese characters get percent-encoded) |
+| `util.sleep(ms)` | `Promise` | Waits (at most 10 seconds), e.g. polling a transcoding status |
 
-`util.parseXml` 的元素：
+The elements of `util.parseXml`:
 
 ```js
-{ tag: "response", attrs: { id: "1" }, text: "直接文本（已去首尾空白，CDATA 亦可）", children: [/* 子元素 */] }
+{ tag: "response", attrs: { id: "1" }, text: "direct text (trimmed, CDATA too)", children: [/* child elements */] }
 ```
 
-- `tag` 不含命名空间前缀：`<d:href>` 的 `tag` 是 `"href"`；
-- `text` 只是这个元素自己的直接文本，不含子元素的；
-- 格式错误抛错“XML 格式错误：…”。
+- `tag` has no namespace prefix: `<d:href>` gives the `tag` `"href"`;
+- `text` is only this element's own direct text, not that of its children;
+- Malformed input throws "XML format error: ...".
 
 ```js
 const hrefs = util
@@ -208,7 +208,7 @@ const hrefs = util
   .map((n) => n.children.find((c) => c.tag === "href").text);
 ```
 
-签名的例子：
+A signing example:
 
 ```js
 const ts = String(Math.floor(Date.now() / 1000));
@@ -217,9 +217,9 @@ const sign = util.hmac("sha256", config.SECRET, `${path}\n${ts}`);
 
 ---
 
-## `html`：解析网页
+## `html`: parse web pages
 
-刮削网页的播放源、解析插件用它代替正则：按浏览器的规则解析（html5ever，残缺的标签、没闭合的段落都能容忍），用 CSS 选择器查找元素。
+Playback sources that scrape web pages and resolvers use it instead of regular expressions: it parses by the browser rules (html5ever, tolerating broken tags and unclosed paragraphs) and finds elements with CSS selectors.
 
 ```js
 const doc = html.parse(await http.get(`${base}/search?wd=${encodeURIComponent(keyword)}`));
@@ -227,95 +227,95 @@ const items = doc.select("ul.list > li").map((li) => {
   const a = li.selectOne("a");
   return { id: a.attr("href"), title: a.attr("title") || a.text, cover: li.selectOne("img")?.attr("data-src") };
 });
-// 播放页里的 var player_aaaa = {...}
+// var player_aaaa = {...} inside a play page
 const script = doc.select("script").find((s) => s.rawText.includes("player_aaaa"));
 const player = JSON.parse(script.rawText.match(/player_aaaa\s*=\s*(\{.*?\})\s*</s)?.[1] ?? "{}");
 ```
 
-`html.parse(text)` 得到文档。文档与元素是同一种节点：
+`html.parse(text)` returns the document. The document and the elements are the same kind of node:
 
-| 成员 | 说明 |
+| Member | Description |
 |---|---|
-| `select(css)` | 后代里匹配选择器的元素，按文档顺序的数组；选择器无效时抛错“CSS 选择器无效：…” |
-| `selectOne(css)` | 第一个匹配的元素，没有时为 `null` |
-| `attr(name)` | 属性值，没有时为 `null` |
-| `tag` | 小写标签名（文档为 `null`） |
-| `attrs` | 全部属性（对象） |
-| `text` | 全部文字，连续空白合成一个空格、去掉首尾空白：取标题、简介用它 |
-| `rawText` | 全部文字原样：取 `<script>` 里的代码用它 |
-| `html` / `outerHtml` | 内部 / 连同自身的 HTML |
-| `children` | 子元素数组 |
-| `parent` | 父节点：根元素 `<html>` 的父节点是文档，文档为 `null` |
+| `select(css)` | The descendants matching the selector, in document order; an invalid selector throws "invalid CSS selector: ..." |
+| `selectOne(css)` | The first matching element, `null` when there is none |
+| `attr(name)` | The attribute value, `null` when absent |
+| `tag` | The lowercase tag name (`null` for the document) |
+| `attrs` | All attributes (an object) |
+| `text` | All text with runs of whitespace collapsed to one space and trimmed: use it for titles and synopses |
+| `rawText` | All text as it is: use it for the code inside `<script>` |
+| `html` / `outerHtml` | The inner / including-itself HTML |
+| `children` | The child elements |
+| `parent` | The parent node: the parent of the root element `<html>` is the document, and the document's is `null` |
 
-- 选择器是 CSS Selectors Level 4 的常用部分：标签、类、id、属性（`[href^="/v/"]`、`[data-id]`）、组合（空格、`>`、`+`、`~`）、`:first-child`、`:nth-child(2n)`、`:not(...)`、`:has(...)`、`:scope`（元素上调用时指它自己：`li.select(":scope > a")`）等；
-- 节点只是句柄（树在宿主里），每次取成员都现算：循环里反复用的值先存到变量里；`JSON.stringify(节点)` 是 `{}`，要输出请取出需要的字段；
-- 一次最多解析 8 MB；相对地址用 `util.resolveUrl(页面地址, href)` 补全。
+- The selector is the common part of CSS Selectors Level 4: tags, classes, ids, attributes (`[href^="/v/"]`, `[data-id]`), combinators (space, `>`, `+`, `~`), `:first-child`, `:nth-child(2n)`, `:not(...)`, `:has(...)`, `:scope` (when called on an element it means the element itself: `li.select(":scope > a")`) and so on;
+- A node is only a handle (the tree lives in the host) and every member access is computed then: store values used repeatedly in a loop in a variable; `JSON.stringify(node)` is `{}`, so pull out the fields you need to output;
+- At most 8 MB are parsed at once; complete relative URLs with `util.resolveUrl(pageUrl, href)`.
 
-## `crypto`：加解密
+## `crypto`: ciphers
 
-解析站常把播放地址加密，登录页常用 RSA 公钥加密密码。这些都在 Rust 里做（快，也不会写错），插件不必自带 crypto-js。
+Sites often encrypt playback URLs, and login pages often encrypt the password with an RSA public key. This all happens in Rust (fast and hard to get wrong), so plugins do not have to ship crypto-js.
 
-二进制都写成字符串，编码由 `encoding` 指定：
+Binary is always written as a string, with the encoding chosen by `encoding`:
 
-| 编码 | 说明 |
+| Encoding | Description |
 |---|---|
-| `utf8` | 文本 |
-| `hex` | 十六进制 |
-| `base64` | Base64；解码时兼容 URL 安全字母表（`-_`）与缺少的 `=` |
-| `latin1` | 一个字符一个字节（crypto-js 的 `Latin1`） |
+| `utf8` | Text |
+| `hex` | Hexadecimal |
+| `base64` | Base64; decoding accepts the URL-safe alphabet (`-_`) and missing `=` |
+| `latin1` | One character per byte (crypto-js's `Latin1`) |
 
-### `crypto.encrypt(options)` / `crypto.decrypt(options)` → 字符串
+### `crypto.encrypt(options)` / `crypto.decrypt(options)` → string
 
-| 选项 | 默认 | 说明 |
+| Option | Default | Description |
 |---|---|---|
-| `cipher` | 必填 | `aes-ecb`、`aes-cbc`、`aes-ctr`、`aes-gcm`、`des-ecb`、`des-cbc`、`3des-ecb`、`3des-cbc`。AES-128/192/256 按密钥长度（16/24/32 字节），DES 8 字节，3DES 16 或 24 字节 |
-| `key` | 必填 | 密钥 |
-| `iv` | 无 | 初始向量：CBC / CTR 与块长相同（AES 16、DES 8 字节）；GCM 为 12 字节的 nonce；ECB 不用 |
-| `data` | 必填 | 加密时是明文，解密时是密文 |
-| `padding` | `pkcs7` | ECB / CBC 的填充：`pkcs7`（crypto-js 默认）、`zero`（补零）、`none`（长度须为块长的整数倍） |
-| `encoding` | 见说明 | `{ key, iv, data, output }`：密钥与 iv 默认 `utf8`；加密时 `data` 默认 `utf8`、输出 `base64`，解密反过来 |
+| `cipher` | required | `aes-ecb`, `aes-cbc`, `aes-ctr`, `aes-gcm`, `des-ecb`, `des-cbc`, `3des-ecb`, `3des-cbc`. AES-128/192/256 by the key length (16/24/32 bytes), DES 8 bytes, 3DES 16 or 24 bytes |
+| `key` | required | The key |
+| `iv` | none | The initialization vector: the block size for CBC / CTR (16 for AES, 8 for DES); a 12-byte nonce for GCM; unused for ECB |
+| `data` | required | The plaintext when encrypting, the ciphertext when decrypting |
+| `padding` | `pkcs7` | Padding for ECB / CBC: `pkcs7` (the crypto-js default), `zero` (zero padding), `none` (the length must be a multiple of the block size) |
+| `encoding` | see below | `{ key, iv, data, output }`: the key and iv default to `utf8`; when encrypting `data` defaults to `utf8` and the output to `base64`, the other way round when decrypting |
 
-GCM 的认证标签附在密文末尾（与 WebCrypto 相同）。解密失败（密钥、iv、填充不对）时抛出中文原因。
+The GCM authentication tag is appended to the ciphertext (the same as WebCrypto). A failed decryption (wrong key, iv or padding) throws a Chinese reason.
 
 ```js
-// 页面里：var key = "0123456789abcdef", iv = "fedcba9876543210"; play(decrypt(data))
+// In the page: var key = "0123456789abcdef", iv = "fedcba9876543210"; play(decrypt(data))
 const url = crypto.decrypt({ cipher: "aes-cbc", key, iv, data: encrypted });
-// 密钥是十六进制、密文是十六进制
+// The key is hex and so is the ciphertext
 const url2 = crypto.decrypt({ cipher: "aes-ecb", key: keyHex, data: hexData, encoding: { key: "hex", data: "hex" } });
 ```
 
-### `crypto.rsaEncrypt(options)` → 字符串
+### `crypto.rsaEncrypt(options)` → string
 
-| 选项 | 默认 | 说明 |
+| Option | Default | Description |
 |---|---|---|
-| `publicKey` | 必填 | 公钥：PEM（`BEGIN PUBLIC KEY` 或 `BEGIN RSA PUBLIC KEY`，写成一行也行），或只有 Base64 的密钥体 |
-| `data` | 必填 | 明文 |
-| `padding` | `pkcs1` | `pkcs1`（JSEncrypt 用的）、`oaep-sha1`、`oaep-sha256` |
-| `encoding` | `{ data: "utf8", output: "base64" }` | 同上 |
+| `publicKey` | required | The public key: PEM (`BEGIN PUBLIC KEY` or `BEGIN RSA PUBLIC KEY`, one line is fine too), or only the Base64 key body |
+| `data` | required | The plaintext |
+| `padding` | `pkcs1` | `pkcs1` (what JSEncrypt uses), `oaep-sha1`, `oaep-sha256` |
+| `encoding` | `{ data: "utf8", output: "base64" }` | As above |
 
-带随机填充：同样的输入每次结果都不同，这是正常的。
+It uses random padding: the same input gives a different result every time, which is normal.
 
-### 其他
+### Others
 
-| 函数 | 说明 |
+| Function | Description |
 |---|---|
-| `crypto.randomBytes(n, encoding?)` | `n`（1～1024）个随机字节，默认十六进制：做 nonce、设备 id |
-| `crypto.convert(text, from, to)` | 编码转换：`crypto.convert(hexText, "hex", "base64")` |
+| `crypto.randomBytes(n, encoding?)` | `n` (1 to 1024) random bytes, hex by default: for nonces and device ids |
+| `crypto.convert(text, from, to)` | Encoding conversion: `crypto.convert(hexText, "hex", "base64")` |
 
-## `storage`：插件存储
+## `storage`: plugin storage
 
-插件自己的持久化键值，按插件 id 隔开（插件之间互相看不到），重启应用、更新插件都还在，**卸载插件时删除**。用来保存登录状态、刷新后的令牌、目录缓存。
+The plugin's own persistent key-values, isolated by plugin id (plugins cannot see each other's), kept across app restarts and plugin updates and **deleted when the plugin is removed**. Use it for login state, refreshed tokens and directory caches.
 
-| 函数 | 说明 |
+| Function | Description |
 |---|---|
-| `storage.get(key)` | 字符串，没有时 `null` |
-| `storage.set(key, value)` | 值**必须是字符串**（对象先 `JSON.stringify`，否则抛 `TypeError`）；写入立即生效（之后的 `get`、别的调用都能读到），这次调用结束时写盘（一次调用里写多少次都只写一次文件） |
-| `storage.remove(key)` | 删除一项 |
-| `storage.keys()` | 全部键的数组 |
+| `storage.get(key)` | A string, `null` when absent |
+| `storage.set(key, value)` | The value **must be a string** (`JSON.stringify` objects first, otherwise it throws `TypeError`); the write takes effect immediately (later `get`s and other calls see it) and is flushed to disk when the call ends (any number of writes in one call write the file once) |
+| `storage.remove(key)` | Removes one entry |
+| `storage.keys()` | An array of all keys |
 
-每个插件键与值合计最多 256 KB，超出时 `set` 抛错“插件存储已满”。存储是同步的。
+Keys and values together are limited to 256 KB per plugin, and `set` throws "plugin storage is full" beyond that. Storage is synchronous.
 
-带过期时间的缓存：
+A cache with a time to live:
 
 ```js
 async function cached(key, ttlMs, load) {
@@ -332,103 +332,105 @@ async function cached(key, ttlMs, load) {
 const token = await cached("token", 50 * 60 * 1000, refreshToken);
 ```
 
-注意：同一个插件的几次调用可能同时在跑，它们读写的是同一份存储，后写的覆盖先写的。不要指望“读-改-写”之间没有别人插进来；缓存这种覆盖了也没关系的数据最合适。
+Note: several calls of the same plugin may run at once and they read and write the same storage, so a later write overwrites an earlier one. Do not count on nobody stepping in between a read and a write; data where overwriting does not matter, such as caches, is the best fit.
 
 ---
 
-## `cache`：内存缓存
+## `cache`: in-memory cache
 
-“刚算过的结果”放这里，下一次调用直接用：带有效期，跨调用、跨插件线程共享，只在内存里（读写不碰磁盘），应用重启后清空。
+Put "results just computed" here and the next call uses them directly: with a time to live, shared across calls and plugin threads, in memory only (no disk on read or write), cleared when the app restarts.
 
-| 函数 | 说明 |
+| Function | Description |
 |---|---|
-| `cache.get(key)` | 有效期内的值（字符串），没有或过期时为 `null` |
-| `cache.set(key, value, seconds)` | 存一个字符串 `seconds` 秒（最长一天）；值不是字符串时抛 `TypeError`，有效期不是正数时抛错；单项超过 1 MB 时不存 |
-| `cache.remove(key)` | 删掉 |
+| `cache.get(key)` | The value (a string) while it is valid, `null` when absent or expired |
+| `cache.set(key, value, seconds)` | Stores a string for `seconds` seconds (at most one day); a value that is not a string throws `TypeError`, a time to live that is not positive throws; an entry over 1 MB is not stored |
+| `cache.remove(key)` | Removes it |
 
 ```js
-// 苹果 CMS：搜索结果里已经带着每部影片的线路，留十分钟给紧接着的 detail 用（点播放时每个候选省一次请求）
+// Apple CMS: search results already carry each video's lines, keep them for ten minutes for the detail call that follows
+// (saving one request per candidate when the user taps play)
 for (const v of items) cache.set(`detail ${api} ${v.id}`, JSON.stringify(v), 600);
-// detail 里先看缓存
+// Look in the cache first in detail
 const hit = cache.get(`detail ${api} ${id}`);
 if (hit) return JSON.parse(hit);
 ```
 
-- 按插件隔开：别的插件看不到；同一个插件的多个实例（多个资源站）共用，键里带上实例的地址；同一个地址的内容因账号而不同的（WebDAV、SMB 的目录列表），还要带上账号的摘要（不把密码写进键里）；
-- 所有插件合计 8 MB，最久没用的先丢：**随时可能取不到**，没命中时照常去取数据；
-- 与 `storage` 的分工：要跨重启保留的（登录令牌）放 `storage`；能重新算出来、只是想省一次请求的放 `cache`；
-  整个 HTTP 响应能直接复用的，用请求上的 `cache: 秒数`（见上文“缓存”）更省事。
+- Isolated per plugin: other plugins cannot see it; several instances of the same plugin (several resource sites) share it, so put the instance URL in the key; when the same URL gives different content per account (WebDAV and SMB directory listings) also put a digest of the account in the key (never the password itself);
+- 8 MB across all plugins, least recently used evicted first: **a miss is always possible**, fetch the data as usual then;
+- The division of labour with `storage`: what must survive a restart (login tokens) goes into `storage`; what can be recomputed and only saves a request goes into `cache`;
+  when a whole HTTP response can be reused as is, a `cache: seconds` on the request (see "Caching" above) is less work.
 
-## `smb`：SMB 共享
+## `smb`: SMB shares
 
-局域网里的 Windows 共享文件夹、NAS（SMB 2/3，不支持 SMB1）。地址写成 `smb://主机[:端口]/共享名/路径`，中文等按 URL 规则编码（`encodeURIComponent` 每一级）；主机要在 `@hosts` 里（地址由用户填写时写 `*`）。
+Windows shared folders and NAS boxes on the LAN (SMB 2/3, no SMB1). Write the URL as `smb://host[:port]/share/path`, percent-encoding Chinese and the like by the URL rules (`encodeURIComponent` each level); the host must be in `@hosts` (use `*` when the user fills the address in).
 
-| 函数 | 说明 |
+| Function | Description |
 |---|---|
-| `smb.list(url, { username?, password? }?)` | 列出目录：`[{ name, dir, size }]`，按名字排好，不含 `.` 与 `..`，最多一万项；没给用户名时以访客登录。出错时抛中文原因（“SMB 登录失败：用户名或密码不对”“SMB 共享里找不到这个文件或目录”“连不上 SMB 服务器：…”） |
+| `smb.list(url, { username?, password? }?)` | Lists a directory: `[{ name, dir, size }]`, sorted by name, without `.` and `..`, at most ten thousand entries; without a user name it logs in as a guest. Failures throw a Chinese reason ("SMB login failed: wrong user name or password", "the file or directory was not found in the SMB share", "cannot reach the SMB server: ...") |
 
 ```js
 const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { username: config.username, password: config.password });
-// [{ name: "肖申克的救赎 (1994).mkv", dir: false, size: 8589934592 }, { name: "请回答1988", dir: true, size: 0 }]
+// [{ name: "The Shawshank Redemption (1994).mkv", dir: false, size: 8589934592 }, { name: "Reply 1988", dir: true, size: 0 }]
 ```
 
-读文件不在这里：选集写 `smb://` 地址，账号放在 `headers` 的 `Authorization: "Basic " + util.base64Encode(用户 + ":" + 密码)` 里（与 WebDAV 一样，不要写进地址：地址会存进播放历史与下载记录），播放、下载与投屏由宿主自己读。外挂字幕的地址也可以是 `smb://`。每次调用会连到服务器（同一个服务器与用户共用一条连接），列表放进 `cache` 几分钟。完整的例子是内置的 SMB 插件 `ext/ntv-native/plugins/smb.js`。
+Reading files does not happen here: an episode carries an `smb://` URL and the account goes into the `headers` as `Authorization: "Basic " + util.base64Encode(user + ":" + password)` (as with WebDAV, never in the URL: URLs end up in playback history and download records), and the host reads it for playback, downloads and casting. External subtitle URLs may be `smb://` too. Every call connects to the server (one connection shared by the same server and user) and the listing is put into `cache` for a few minutes. The complete example is the built-in SMB plugin `ext/ntv-native/plugins/smb.js`.
 
-## `media`：认片
+## `media`: media recognition
 
-网盘、WebDAV、SMB 这类存储播放源只有文件名。认片的规则由宿主做（Rust，`domain/naming`），各插件共用一份、一起改进；插件只负责列目录。
+Storage-like playback sources such as cloud drives, WebDAV and SMB only have file names. The recognition rules live in the host (Rust, `domain/naming`) so every plugin shares one implementation that improves together; plugins only list directories.
 
-| 函数 | 说明 |
+| Function | Description |
 |---|---|
-| `media.parseName(name)` | 一个文件名或文件夹名 → `{ title, aliases, year, season, episode, part, version, extra, video }`；认不出片名时 `title` 为空串 |
-| `media.classify(folder, entries)` | 一层目录 → `{ works, folders, subtitleFolders }`：`folder` 是这个目录的名字（根目录为空串），`entries` 是 `[{ name, dir?, size?, folder? }]`（可以带别的字段，原样不用）；`folders` 是要往下走的子目录、`subtitleFolders` 是字幕文件夹（`Subs`、`字幕`）在 `entries` 里的下标；字幕文件夹里的文件写上 `folder`（那个字幕文件夹的下标），见下文“外挂字幕” |
+| `media.parseName(name)` | One file or folder name → `{ title, aliases, year, season, episode, part, version, extra, video }`; `title` is an empty string when no title can be recognized |
+| `media.classify(folder, entries)` | One directory level → `{ works, folders, subtitleFolders }`: `folder` is the name of this directory (an empty string at the root), `entries` is `[{ name, dir?, size?, folder? }]` (other fields are allowed and passed through untouched); `folders` are the subdirectories to descend into and `subtitleFolders` are the indexes in `entries` of subtitle folders (`Subs`, `字幕`); files inside a subtitle folder carry `folder` (the index of that subtitle folder), see "External subtitles" below |
 
-`parseName` 认得出的写法：
+Forms `parseName` recognizes:
 
-- 发布名：`生化危机：爆发夜.Resident.Evil.2026.2160p.WEB-DL.HDR.DV.mkv` → 片名“生化危机：爆发夜”、别名“Resident Evil”、2026、版本“4K 杜比视界”；片名到第一个季集、发布标注（分辨率、片源、编码、音频、HDR）或中文标注（中英双字、国语、高码率、蓝光原盘、全16集……）为止；
-- 年份：独立的、括号里的；片名里的数字不算（“请回答1988”“流浪地球2”），有两个时取后一个（“Blade Runner 2049 2017”）；
-- 季集：`S01E02`、`1x02`、`E02` / `EP 02`、第二季 / 第3集 / 第五期、`Season 2`、字幕组的 `[120]`、`Show - 01`，只有一个小数字的文件名（`05.mp4`）；分段：`CD1`、`Part 2`、（上）/（下）；
-- 网站广告（`【xx网 www.xx.com】`、`[电影天堂www…]`）、字幕组与分类标签（`[GM-Team][国漫]`）去掉；《书名号》里的就是片名；防屏蔽的“【标.准.人】”拼回“标准人”；“H 好搭档”的首字母归档前缀去掉；
-- 中英混写拆开：中文是片名，英文进 `aliases`（刮削时片名搜不到再用它搜）；
-- `extra`：预告、花絮、样片；`video`：扩展名是视频（含 m2ts、iso）。
+- Release names: `生化危机：爆发夜.Resident.Evil.2026.2160p.WEB-DL.HDR.DV.mkv` → title "生化危机：爆发夜", alias "Resident Evil", 2026, version "4K 杜比视界"; the title runs up to the first season/episode marker, release tag (resolution, source, codec, audio, HDR) or Chinese tag (中英双字, 国语, 高码率, 蓝光原盘, 全16集, ...);
+- Years: standalone or in brackets; digits inside a title do not count ("请回答1988", "流浪地球2"), and with two years the later one wins ("Blade Runner 2049 2017");
+- Seasons and episodes: `S01E02`, `1x02`, `E02` / `EP 02`, 第二季 / 第3集 / 第五期, `Season 2`, a fansub group's `[120]`, `Show - 01`, a file name that is only a small number (`05.mp4`); parts: `CD1`, `Part 2`, （上）/（下）;
+- Site adverts (`【xx网 www.xx.com】`, `[电影天堂www…]`), fansub group and category tags (`[GM-Team][国漫]`) are removed; whatever is inside 《》 is the title; a split anti-censorship form such as "【标.准.人】" is joined back into "标准人"; a leading alphabetical filing prefix such as "H 好搭档" is removed;
+- Mixed Chinese and English is split: the Chinese part is the title and the English part goes into `aliases` (used for scraping when the title finds nothing);
+- `extra`: trailers, bloopers, samples; `video`: the extension is a video one (including m2ts and iso).
 
-`classify` 的 `works` 是认出的影片：
+The `works` of `classify` are the recognized videos:
 
 ```js
 {
-  key: "m:生化危机爆发夜:2026",  // 在这个目录里的标识：写进影片 id，详情时用同样的目录名再归类一次、按它找回来
+  key: "m:生化危机爆发夜:2026",  // the identity within this directory: written into the video id, found again by
+                                 // classifying the same directory when the detail is opened
   kind: "movie",                 // "movie" | "tv"
-  title: "生化危机：爆发夜",     // 剧集带“第N季”（刮削按它认季）
+  title: "生化危机：爆发夜",     // series carry "第N季" (scraping reads the season from it)
   aliases: ["Resident Evil"],
   year: "2026",
   season: null,
-  lines: [                       // 一个版本一条线路，画质高的在前（同样分辨率 HDR10、SDR、杜比视界）
+  lines: [                       // one line per version, higher quality first (within the same resolution HDR10, SDR, Dolby Vision)
     { name: "4K 杜比视界", files: [{ index: 0, name: "正片", subtitles: [{ index: 2, format: "ass", name: "简体中文", language: "zh-Hans" }] }] },
     { name: "1080P", files: [{ index: 1, name: "正片", subtitles: [] }] },
   ],
 }
 ```
 
-- 文件名认不出片名（`2026.2160p.WEB-DL.mkv`、`第05集.mp4`）用所在文件夹的名字；目录里只认出一部、文件夹名又更像片名（带年份或发布标注、是中文而文件名不是、两者互相包含）时，片名用文件夹的、文件里的作别名。“电影”“影视”“来自：分享”这类收纳用的文件夹名不当片名；
-- 剧集：带集号的视频按“片名 + 季”合成一部，线路里按集排（集名“第N集”），几个版本各一条线路；电影：分段合成一条线路（“第N部分”）；样片、花絮不算；
-- 只有一个版本、没写画质时线路名是空串，插件用自己的名字（“原画”“SMB”）；
-- 季文件夹（`Season 1`、“第2季（2026）【共16集】”）是一部：带 `folder`（它的下标）与 `context`（列那个目录时作为 `folder` 交给 `classify` 的名字，如“好搭档 第1季 (2024)”），`lines` 为空；
-- 有 `BDMV` 的目录本身是一部原盘：`disc: true`、`lines` 为空，正片由插件在 `BDMV/STREAM` 里找（最大的 m2ts）；
-- 花絮、字幕、系统文件夹（`Extras`、`@eaDir`）跳过。
+- When the file name has no recognizable title (`2026.2160p.WEB-DL.mkv`, `第05集.mp4`) the folder name is used; when only one video is recognized in a directory and the folder name looks more like a title (it has a year or a release tag, it is Chinese while the file name is not, or one contains the other) the folder's name becomes the title and the file's goes into the aliases. Filing folder names such as "电影", "影视" or "来自：分享" are not taken as titles;
+- Series: videos with an episode number are merged into one per "title + season", ordered by episode in the line (episode names "第N集"), several versions become separate lines; movies: parts merge into one line ("第N部分"); samples and bloopers do not count;
+- With a single version and no quality tag the line name is an empty string and the plugin uses its own name ("原画", "SMB");
+- A season folder (`Season 1`, "第2季（2026）【共16集】") is one work: it carries `folder` (its index) and `context` (the name to pass to `classify` as `folder` when listing that directory, e.g. "好搭档 第1季 (2024)") and an empty `lines`;
+- A directory containing `BDMV` is a disc itself: `disc: true` and an empty `lines`, the main feature is found by the plugin in `BDMV/STREAM` (the largest m2ts);
+- Bloopers, subtitles and system folders (`Extras`, `@eaDir`) are skipped.
 
-### 外挂字幕
+### External subtitles
 
-`classify` 把目录里的字幕文件（`.srt`、`.ass` / `.ssa`、`.vtt`；`.sub` / `.idx` / `.sup` 播放器不能外挂，不配）配给各个视频，写在线路里每个文件的 `subtitles`：`{ index, format, name?, language? }`，中文在前。插件把 `index` 换成字幕文件的地址，放进选集的 [`subtitles`](source.md#详情-sourcedetail)（`format` 照抄：网盘直链没有扩展名时靠它）。
+`classify` pairs the subtitle files in a directory (`.srt`, `.ass` / `.ssa`, `.vtt`; `.sub` / `.idx` / `.sup` cannot be used as external subtitles by the player and are not paired) with the videos and writes them into each file's `subtitles` in the lines: `{ index, format, name?, language? }`, Chinese first. The plugin turns `index` into the subtitle file's URL and puts it into the episode's [`subtitles`](source.md#detail-sourcedetail) (copy `format` as is: a cloud drive direct link has no extension to tell it from).
 
-一条字幕依次按下面的规则找视频，前一条配上了就不看后面的：
+A subtitle finds its video by the following rules in order, and stops at the first that pairs it:
 
-1. **同名开头**：字幕名以视频名（去掉扩展名）开头、后面是分隔符或什么都没有（`电影.mkv` 配 `电影.chs.ass`、`电影.srt`）；几个视频都对得上时取名字最长的（`S01E01.Extended`）；
-2. **集号**：字幕名里认出集号（`Show.S01E02.chs.srt`、`第02集.ass`、`02.chs.srt`），配给同一季同一集，几个版本的同一集都配；目录里有几部剧时片名还要对得上（片名或别名）；
-3. **唯一一部电影**：目录里只认出一部电影（不分段）时，其余的字幕都归它的每个版本（`Subs/2_English.srt`）。
+1. **Same name prefix**: the subtitle name starts with the video name (without its extension) and is followed by a separator or nothing (`电影.mkv` pairs with `电影.chs.ass` and `电影.srt`); when several videos match, the longest name wins (`S01E01.Extended`);
+2. **Episode number**: an episode number is recognized in the subtitle name (`Show.S01E02.chs.srt`, `第02集.ass`, `02.chs.srt`) and it is paired with the same season and episode, all versions of it; with several shows in the directory the title (or an alias) must match too;
+3. **The only movie**: when exactly one movie (not split into parts) is recognized in the directory, all remaining subtitles go to each of its versions (`Subs/2_English.srt`).
 
-字幕名末尾的标注认成语言与显示名：`chs` / `sc` / `简体` / `zh-CN` → 简体中文（`zh-Hans`），`cht` / `tc` / `繁中` / `zh-TW` → 繁体中文（`zh-Hant`），`chi` / `中文` → 中文（`zh`），`eng` / `英文` → 英语，`jpn` → 日语，`kor` → 韩语；`简英`、`chs&eng` 这类双语写作“简体中文 / 英语”、语言按中文；认不出的说明词跟在后面（“英语 SDH”）；开头的序号（`2_English` 的 2）去掉；什么都没写的没有名字（播放器叫它“字幕 N”）。
+A tag at the end of the subtitle name becomes the language and display name: `chs` / `sc` / `简体` / `zh-CN` → 简体中文 (`zh-Hans`), `cht` / `tc` / `繁中` / `zh-TW` → 繁体中文 (`zh-Hant`), `chi` / `中文` → 中文 (`zh`), `eng` / `英文` → 英语, `jpn` → 日语, `kor` → 韩语; a bilingual tag such as `简英` or `chs&eng` is written as "简体中文 / 英语" and the language follows the Chinese one; an unrecognized note follows ("英语 SDH"); a leading number (`2_English`'s 2) is dropped; a subtitle with nothing written has no name (the player calls it "字幕 N").
 
-**字幕文件夹**：`subtitleFolders` 里的子目录（`Subs`、`Sub`、`Subtitles`、`字幕`）不往下走。详情时把它也列出来，里面的文件带上 `folder`（字幕文件夹的下标）追加到 `entries` 后面，再归类一次；带 `folder` 的只拿来配字幕，不算视频。只看字幕文件夹里直接放着的文件（不再往下一层）：
+**Subtitle folders**: the subdirectories in `subtitleFolders` (`Subs`, `Sub`, `Subtitles`, `字幕`) are not descended into. On detail, list them as well, append their files with `folder` (the index of the subtitle folder) set to `entries` and classify again; entries with `folder` are only used for pairing and do not count as videos. Only files directly inside a subtitle folder are used (no further levels):
 
 ```js
 async function shelveWithSubtitles(dir, name) {
@@ -443,17 +445,17 @@ async function shelveWithSubtitles(dir, name) {
 }
 ```
 
-`search`、`browse` 用不到字幕，不用列字幕文件夹。
+`search` and `browse` do not need subtitles and need not list the subtitle folders.
 
-只做计算、不联网，一次最多 20000 项。内置的 WebDAV、SMB 插件（`ext/ntv-native/plugins/webdav.js`、`smb.js`）与示例 [quark.js](examples/quark.js) 的 `search`、`detail`、`browse` 都用它。
+It only computes and never goes online, at most 20000 entries at once. The built-in WebDAV and SMB plugins (`ext/ntv-native/plugins/webdav.js`, `smb.js`) and the `search`, `detail` and `browse` of the example [quark.js](../../plugin-sdk/examples/quark.js) all use it.
 
-## `console`：日志
+## `console`: logging
 
-`console.log` / `info` / `debug`（信息）、`console.warn`（警告）、`console.error`（错误），写进应用日志，前缀 `ntv.plugin[插件 id]`。参数用空格连接，对象写成 JSON。
+`console.log` / `info` / `debug` (information), `console.warn` (warning), `console.error` (error) write to the app log with the prefix `ntv.plugin[plugin id]`. Arguments are joined with spaces and objects are written as JSON.
 
 ```js
-console.log("列表", id, { page, count: items.length });
-// ntv.plugin[douban]: 列表 movie_top250 {"page":1,"count":20}
+console.log("list", id, { page, count: items.length });
+// ntv.plugin[douban]: list movie_top250 {"page":1,"count":20}
 ```
 
-用户看不到日志；它是给开发者调试用的（看法见[调试](debugging.md#看日志)）。不要打印配置项里的密钥。
+Users never see the log; it is for developers (see [debugging](debugging.md#read-the-log)). Never print secrets from config items.

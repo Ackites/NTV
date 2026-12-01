@@ -1,0 +1,390 @@
+# 架构
+
+NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统、播放器、播放历史与收藏、插件的安装与运行；媒体库（榜单、资料、搜索）、播放源、播放网页解析、界面主题都由插件提供。内置的豆瓣、TMDB、苹果 CMS、WebDAV、SMB 共享、液态玻璃也是插件，与第三方插件遵守同一份约定。插件的写法见 [plugins/README.md](plugins/README.md)。
+
+## 总览
+
+```
+┌──────────────────────── TSX（QuickJS，nsh 运行）────────────────────────┐
+│ pages/      页面与交互           components/ 懂业务数据的组件            │
+│ ui/         设计系统（只认 token；深浅、圆角、玻璃材质可由主题换）       │
+│ store/      持久化状态：插件订阅、配置项、播放源实例、首页来源、主题、   │
+│             绑定、历史、收藏、插件仓库                                   │
+│ lib/        不持久化的逻辑：插件下载与更新判定、播放源匹配、能否播放与解析、│
+│             套用主题、片名解析与匹配打分、分页、图片加载、错误文案       │
+└───────┬───────────────────────────────────────────────┬─────────────────┘
+        │ Plugins / Catalog / Sources / Resolvers / Themes│ nativeComponent("ntv.player")、Downloads、Cast
+┌───────▼────────────────────────────────┐      ┌───────▼─────────────────────┐
+│ ntv-native（Rust）                      │      │ ntv-player（Rust + Java）   │
+│ 插件运行时：清单、按扩展点调用、整理返回值│      │ Media3 ExoPlayer、去广告    │
+│ └ 插件：QuickJS 沙箱 + 宿主能力          │      │ 离线下载（前台服务）        │
+│   （内置与订阅的都是脚本）               │      │ 投屏（DLNA + 代理）         │
+└─────────────────────────────────────────┘      └─────────────────────────────┘
+```
+
+- **Rust 无状态**：插件源码、配置项随每次调用传入（`PluginRef`）；状态全在 TSX 的 `Storage`（上限 5 MB）。唯一的例外是插件自己的存储（`storage`），存在应用数据目录下的文件里。
+- **插件只给数据**：插件不画界面。首页与详情页由哪些区块组成、每块用哪种排布（`domain/section.rs`，排布是封闭的清单）、主题（颜色 token、玻璃着色器）都是描述，由框架用自己的组件画出来。
+- **页面只用 `ui/`**：颜色、圆角、字号只来自主题 token；`ui/` 组件只接受 variant、size、状态和插槽，`class` 只调布局。
+- **导航**（`nav.ts`）：一个根导航栈（`rootStack`，`App.tsx`），根页面在手机上是三个 Tab（`pages/Main.tsx` + `ui/tab-layout.tsx`，未选中的 Tab 只隐藏不卸载），平板上是首页加顶栏（`pages/main/TabletHome.tsx`）；详情、播放等页面压在上面。平板的“我的”（`pages/Settings.tsx`）是左右分栏，右栏是第二个导航栈（`paneStack`）。页面只调 `nav.push / pop / replace`：“我的”在根栈顶上时属于它的页面进右栏，其余压在根栈上铺满整屏；平板上从别处打开左栏的项（下载钮、“继续观看 → 全部”）时打开“我的”并选中它；`pop` 退用户正看着的那一页所在的栈。Android 返回键由 nsh 交给最里层还能退的栈（右栏只剩一页时退根栈）。路由到页面的表在 `pages/routes.tsx`，两个栈共用。
+
+## 扩展点
+
+| 扩展点 | 插件导出 | 框架怎么用 | 内置 |
+|---|---|---|---|
+| `catalog` | `catalog.{home, list, detail, search, related?}` | 首页的区块（用户选的首页来源）、榜单页、搜索、影视详情与详情页正文的区块、相关推荐与猜你喜欢 | 豆瓣（默认）、TMDB |
+| `source` | `source.{search, detail, validate?, resolve?, browse?}` | 播放源**实例**（插件 + 实例配置项，如资源站接口地址）；点“播放”时按片名在所有实例中匹配；写了 `resolve: true` 的选集播放前由它自己的 `source.resolve` 换地址（网盘的签名直链）；导出 `browse` 的可以加进片库 | 苹果 CMS、WebDAV、SMB 共享 |
+| （登录，不是扩展点） | `login.{start, poll}` | 清单声明 `@login qrcode 配置项` 的插件：凭据是 `@setting` 时插件页“扫码登录”，是 `@field` 时添加、编辑播放源页“扫码登录”（每个播放源各登各的，调用带着这个播放源已填的配置项）；面板是 `components/QrLogin.tsx`，二维码由 Rust 编码（`Plugins.qrcode`，`qrcode` crate）、界面 Canvas 画（`ui/qr-code.tsx`）；每 2 秒查一次，确认后交回的插件级配置项按 `validate` 的规则采用、写入并测试连接 | — |
+| `resolver`（网页解析） | `resolver.resolve` | 跨播放源通用：选集是网页播放页（分享页、官方平台的播放页）且域名在 `@match` 内时，播放前换成媒体地址与请求头；用户选装、排优先级，没装时「我的」里没有这个入口 | — |
+| `theme` | `theme.get` | 深浅交给 nsh `setColorScheme`（播放页强制深色）；颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 `radius` / `radius-artwork`，交给 nsh `setTheme`；玻璃材质交给 `ui/glass` | 液态玻璃 |
+
+每个扩展点的函数在与扩展点同名的导出对象里，运行时按「扩展点.函数名」调用，所以一个插件可以同时提供几个扩展点、同名函数互不冲突；插件级配置项的测试是顶层的 `validate?`。
+
+清单（`// ==NTVPlugin==` 声明块）声明 id、版本、插件 API 版本（`@api`，目前 2，必须与应用一致，不兼容旧版本）、扩展点（`@provides`）、可访问域名（`@hosts`）、配置项（`@setting` 插件级、`@field` 实例级，类型 `text` / `secret` / `url` / `bool` / `select`，`@option` 是 `select` 的选项）与解析范围（`@match`）。详见 [plugins/manifest.md](plugins/manifest.md)。
+
+## ntv-native（`ext/ntv-native`，领域驱动分层）
+
+| 层 | 内容 |
+|---|---|
+| `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`subtitle.rs` 外挂字幕（选集与换来的地址带的 `subtitles`：只认 http(s) 与 smb、按扩展名推断格式、去重、最多 20 条）；`resolve.rs`；`theme.rs`；`naming/` 片名识别（`parse_name`：文件名、文件夹名 → 片名、别名、年份、季集、分段、版本、是否花絮；`classify`：一层目录 → 影片（几个版本各一条线路、分集、季文件夹、原盘）、要往下走的子目录与字幕文件夹；`subtitles.rs` 把目录里的字幕配给视频（同名开头、集号、唯一一部电影，字幕文件夹里的文件由插件带上 `folder` 交回），`subtitle_label.rs` 从字幕名末尾的标注认语言与显示名；`words.rs` 是词表），经宿主全局 `media` 给存储类播放源插件用。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
+| `application/` | `runtime.rs` 插件运行时：读 `PluginRef` 里源码的清单，检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`），以及各用例共用的返回值读取（`decode`、`array`、`page_parts`：形状不对时报“插件返回的数据无效”）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
+| `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 执行与限制，`bytecode.rs` 字节码缓存，`cancel.rs` 取消，`host/` 宿主能力（`http`、`util`、`html`、`crypto`、`storage`、`cache`、`console`、`config`、`smb`：列 SMB 目录，经 `Services.shares`，另开线程调 ntv-smb，主机按 `@hosts` 检查；`media`：认片，转调 `domain/naming`，只做计算） |
+| `infrastructure/worker.rs`、`net.rs`、`host_limit.rs` | 插件线程池：调用在 2～4 个专用线程上并行执行，网络与计时经通道回到引擎线程（`net.rs`：nsh 的 `fetch`、`timer`；`host_limit.rs`：同一站点同时最多 6 个请求，多出的排队，排队的不等了就让给下一个） |
+| `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
+| `library_files.rs` | `LibraryFiles`：片库索引文件的读出与整个写入（`<应用数据目录>/library/index.json`，先写临时文件再改名；没有应用数据目录时只在内存里）。应用数据目录由 TSX 传入（`process.dataDir`）：nsh 的 `data_dir()` 只在引擎进入了反应式运行时时能取，片库在定时器回调里合并写盘时取不到 |
+| `cli.rs`、`infrastructure/cli_net.rs`、`bin/ntv-plugin.rs` | 命令行插件运行器（`--features cli`，应用不打开）：与应用相同的用例与沙箱，网络换成 `ureq`（每个请求一个线程）与按地址指定的本地样本，结果按 TSX 看到的字段名输出 JSON（领域类型为此带 `Serialize`） |
+| `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
+
+插件作者用的类型定义是 `plugin-sdk/ntv-plugin.d.ts`（手写，与宿主一起维护）：应用的 `tsconfig.json` 排除了 `plugin-sdk`（插件的全局对象不能混进应用），`plugin-sdk/tsconfig.json` 单独检查示例与内置插件（`tools/check-plugins.ps1`）。
+
+`tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（量子、非凡、暴风、红牛、看看、光速）。内置插件各有测试（`application/catalog/`、`application/source/` 的 `maccms_tests.rs`、`webdav_tests.rs`、`smb_tests.rs`，`builtins.rs`）；`plugin-sdk/examples/quark.js`（唯一的示例插件，夸克网盘）由 `application/doc_examples.rs` 跑着。
+
+### 插件运行时
+
+- **引擎**：`quickjs-jit`（nsh 运行 TSX 用的 QuickJS，版本与 nsh 锁定一致），整个应用只有一份引擎代码。原先用 Boa，换掉后一次豆瓣榜单调用 4.1 ms → 1.1 ms（桌面 release），APK 83.0 MB → 65.2 MB。
+- **每次调用一个新运行时**：内存 64 MB（QuickJS 自己记账）；同时运行的调用合计 256 MB（`script/memory.rs`：插件的运行时用一个记全局账的分配器，在 Rust 全局分配器之上先记账、超出总额就拒绝这次分配，只有那次调用失败；打开了 `quickjs-jit` 的 `allocator` 特性，没有打开会改掉所有运行时默认分配器的 `rust-alloc`，nsh 运行界面的运行时不受影响）；栈 1 MB、执行量按 QuickJS 的中断计数限制（约 4 亿条指令，等待网络不计），死循环报“执行太久，已中断”。模块顶层每次都执行，插件之间、调用之间互不影响。
+- **字节码缓存**（`bytecode.rs`）：同一份源码只编译一次（按源码全文作键，最多 32 份，最久没用的先丢），之后每次调用直接读字节码。豆瓣 `catalog.home()` 0.35 → 0.15 ms，苹果 CMS 搜索 2.8 → 2.2 ms。
+- **时限与取消**：一次调用最多 30 秒（网络等待算在内，按真实时间：不用 nsh 的计时器，无头测试的手动时钟也跳不过去）。TSX 给调用带上取消凭据（`PluginRef.cancel`，`lib/cancel.ts`：resource 的 `signal`、分页与播放源搜索的“只有最新一次算数”），中止时 `Plugins.cancel`：等待中的网络与 `util.sleep` 立即放弃，正在执行的脚本在下一次中断检查时停下，调用以“已取消”结束——即使脚本接住了异常照常返回也一样。
+- **JSON 桥**：参数、宿主函数的复杂参数与返回值都在 JS 与 Rust 之间按 JSON 转换（`ctx.json_parse` / `json_stringify`，QuickJS 原生实现）。
+- **宿主能力**（[plugins/host-api.md](plugins/host-api.md)）：
+  - `http.get` / `http.request`：只能访问 `@hosts` 内的域名（WHATWG URL 解析后比对，检查与请求用同一个结果），重定向由运行时逐跳跟随、每跳重新检查，最多 5 次，Fetch 规范的 303 / POST 降级，跳到别的源（协议、主机或端口不同）时去掉 `Authorization`、`Cookie`、`Proxy-Authorization`；`request` 支持任意方法、请求体、响应头与 `Set-Cookie`、手动重定向、Base64 正文；
+  - 写了 `cache: 秒数` 的请求在有效期内直接用缓存的响应（`host/http_cache.rs`：所有插件线程共用的内存缓存，按插件隔开，只缓存 2xx，合计 16 MB，最久没用的先丢；同一时刻同样的可缓存请求只发一次，其余等它的结果）；
+  - 文本正文按编码解码（`charset.rs`：BOM → `Content-Type` 的 charset → XML 声明 → 合法 UTF-8 → GB18030），GBK 的老站点也能直接拿到文字；
+  - `util`：Base64、md5/sha1/sha256 与 HMAC、不丢大整数精度的 JSON 解析（`parseJson`：没有 16 位以上的数字时直接走原生 `JSON.parse`）、XML → 元素树（roxmltree，直接建成 JS 对象，不经 JSON 文本中转）、拼接地址、`sleep`；
+  - `html`（`host/html.rs`，scraper / html5ever）：按浏览器规则解析网页、CSS 选择器查找；树在 Rust 里，JS 节点是共用原型上取值成员的句柄（只存一个隐藏编号，原型的闭包只持有 Rust 数据，不与 JS 对象成环）；
+  - `crypto`（`host/crypto.rs`）：AES（ECB / CBC / CTR / GCM）、DES、3DES 加解密（RustCrypto），RSA 公钥加密（PKCS#1 v1.5、OAEP；密钥用 `spki` / `pkcs1` 读，运算用 `num-bigint` 自己做：RustCrypto 的 `rsa` 0.10 的依赖与 nsh 生成的工作区解析冲突，而公钥运算没有需保密的数据，不需要常数时间实现），随机字节，utf8 / hex / base64 / latin1 编码转换；`util.hash` / `hmac` 另有 sha384、sha512 与编码选项；
+  - `cache`（`host/memo.rs`）：插件的内存缓存，带有效期，按插件隔开，所有插件合计 8 MB、最久没用的先丢；存放处经宿主服务传入（插件线程池共用一份，测试里各自新建）；
+  - `storage`：按插件 id 隔开的持久化键值，256 KB，`<应用数据目录>/plugin-storage/<id>.json`，所有插件线程共用一份内存数据（读写只锁一下），一次调用里的写入在调用结束时合并写盘一次（先写临时文件再改名），卸载插件时删除；
+  - `console`：写应用日志，前缀 `ntv.plugin[id]`；
+  - `config`：冻结的只读对象，按类型给出（开关为布尔值）。
+- **错误**：给用户的只有异常消息（“插件的 catalog.list 出错：…”），完整信息与脚本调用栈写日志。
+- **线程**（`worker.rs`）：插件在专用的插件线程池上执行，不占用 TSX 界面所在的引擎线程：插件再重的计算（解析大页面、被中断前一两秒的死循环）也不会让界面卡。线程数为 CPU 核数减一、限制在 2～4 个；每个线程是一个 `futures` 的 `LocalPool`，上面的多个调用在等网络时互相让出；新调用交给手上调用最少的线程（QuickJS 运行时不能跨线程，一次调用从头到尾在同一个线程上）。几个播放源的响应同时到达时解析真正并行（8 个苹果 CMS 搜索：1 个线程 21 ms，4 个线程 5.6 ms），一个算得慢的插件也只挡住同一个线程上的调用。线程之间共用插件存储、字节码缓存与 HTTP 响应缓存，各自加锁、只在内存操作时持锁。每次调用记下排队时间、计算时间（占用插件线程、不含等网络）与总时间，写进调试日志，排队或计算超过 100 ms 的写成警告（`ntv.plugin: <插件> <调用> 排队 … ms，计算 … ms，共 … ms`）。nsh 的 `fetch` 与 `timer` 只能在引擎任务里用，所以每次调用在引擎这一侧有一个对应的 future：把作业交给插件线程，替它做网络与计时（经通道往返），直到结果交回；插件那边放弃的请求，引擎这边也随之丢弃。一个调用 panic 只丢这一次。
+
+### 内置的 WebDAV、SMB 插件
+
+`plugins/webdav.js`、`plugins/smb.js`：协议的接入，不针对哪一家服务，所以内置（夸克这类私有接口随时会变，只作为示例）。每个目录（共享）是一个实例，账号各填各的，几台 NAS、几个账号可以同时用（SMB 的连接池按“服务器 + 用户名”各开一条）。两个插件结构相同，只是列目录（PROPFIND / `smb.list`）与选集的请求头不同：
+
+- 认片、配字幕交给 `media.classify`；字幕文件夹在 `detail` 时列出来再归类一次；
+- 找片：存储没有搜索接口，从根目录往下一层层列（最多 3 层、24 个目录，同一层并发），名字对得上的文件夹展开归类（最多 5 个），列表在 `cache` 里留 5 分钟；
+- 用户名可不填（公开的 WebDAV、SMB 访客），不带认证头；WebDAV 只接受 Digest 的服务器报明原因；SMB 的 Windows 写法（`\\主机\共享`）在测试连接时整理成 `smb://`；
+- 测试在 `application/source/webdav_tests.rs`（假的 WebDAV 服务器）与 `smb_tests.rs`（假的共享）。
+
+### 内置的苹果 CMS 插件
+
+`plugins/maccms.js`：和第三方插件一样的脚本（`@hosts *`、`@field api url 接口地址`），导出 `source.validate`、`source.search`、`source.detail`。它原先是 Rust 实现的“原生插件”，改写成脚本后在同一批真实样本上跑同一套测试（`application/source/maccms_tests.rs`），原生路径随之删掉：应用里只有一种插件，内置插件能做的第三方插件也能做。一次搜索（解析一页 87 KB 的 JSON 并拆开全部播放串）约 3 ms，相对几百毫秒的网络可以忽略。
+
+兼容性（实测影视站长圈列出的 15 个资源站、41 个接口地址的 `ac=list` / `detail` / `videolist` 全部能解析）：
+
+- **地址**：`at/xml`、`at/xmlsea`、`at/seaxml`、`at/josn` 等格式声明一律去掉（响应格式按内容识别），保留 `from/<线路>`；`api.php/provide/vod`、`provide/vod`、`api/provide/vod`、`xinlangapi.php/provide/vod`、`api.php/seacms/vod` 等路径原样保留。
+- **编码**：宿主的 `http` 按 `charset.rs` 解码（老站点的 GBK / GB2312 也是正确的文字）；雪花 id 用 `util.parseJson` 解析，不丢精度。
+- **响应**：JSON（字段可能是数字或字符串、雪花 id 不丢精度）、XML（含海洋 CMS 的 `集名$地址$线路`、CDATA）；网页（首页、防火墙页、404 页）报“不是苹果 CMS 接口的响应”，不当成格式损坏的 XML。
+- **查询**：详情与搜索先用 V10 的 `ac=detail`；返回网页、非接口内容或 HTTP 错误时改用 `ac=videolist`（V8、马克斯）再试一次；超时、网络错误与接口明确返回的错误不重试。
+- **测试连接**：分类列表能解析，并试一次按片名搜索；禁止关键字搜索的站（茅台、影剧：`code 1002`）找不到片子，添加时就拒绝并说明原因。
+- **播放地址**：省略协议的 `//host/…` 补成 https。详情接口忽略 `ids` 返回一整页时只认 id 相同的那一部，没有就当作没有，不拿别的片子充数。
+
+播放串：线路间 `$$$`、集间 `#`、集内取**最后一个含 `://` 的段**为地址（兼容 `集名$地址$线路名` 与集名含 `$`）。`/share/`、`/play/`、`.html` 等网页播放页线路标为不可直接播放（装了能解析它的 `resolver` 插件时仍可播放）。
+
+## TSX 侧
+
+### 插件的状态（`store/`）
+
+| 模块 | 存储键 | 内容 |
+|---|---|---|
+| `plugins.ts` | — | 注册表：内置插件（`Plugins.builtins()`）+ 订阅的插件；`pluginById`、`pluginsProviding(扩展点)` |
+| `subscriptions.ts` | `ntv.plugins.v1` | 第三方插件（按插件 id 认）：地址（粘贴脚本添加的为 null）、源码、检查时间、待确认的版本；按地址订阅的每天自动检查更新，粘贴的不检查 |
+| `settings.ts` | `ntv.plugin-settings.v1` | 插件级配置项；`refOf(插件, 实例配置项)` 拼出调用用的 `PluginRef` |
+| `instances.ts` | `ntv.instances.v1` | 播放源实例（id、插件、名称、实例配置项、是否启用），按列表顺序（用户可调整）；`activeInstances()` 只含启用且可用的；没有 `@field` 的播放源插件只有一个实例，装上时自动建好（`addDefaultInstance`，删了之后在插件页的“播放源”一行再建回来） |
+| `resolvers.ts` | `ntv.resolvers.v1` | 网页解析插件的优先级与停用的插件（只记调整过的，新装的按安装顺序在后、默认启用）；`activeResolvers()` 为启用且配置项填全的，按优先级 |
+| `catalog.ts` | `ntv.catalog.v1` | 首页来源；取首页区块、榜单、详情、搜索、相关推荐 |
+| `theme.ts` | `ntv.theme.v1` | 当前主题插件 |
+| `indexes.ts` | `ntv.plugin-indexes.v1` | 已添加的插件仓库 |
+| `uninstall.ts` | — | 卸载：订阅、配置项、实例、网页解析的启用与顺序、存储一并删除，首页来源 / 主题退回默认 |
+| `bindings.ts` | `ntv.bindings.v2` | 影视（媒体库插件 + 条目 id，多季的剧加季号）→ 播放源影片（实例 + 影片 id） |
+| `history.ts`、`favorites.ts` | `ntv.history.v3`、`ntv.favorites.v3` | 按影视记录（条目是 `snapshot.ts` 的影视快照，`catalog` + `id`）；多季的剧整部一条：历史的快照带最后看的季号，收藏不带 |
+| `library.ts` | `ntv.library.v1` | 片库目录（播放源实例 + 插件给的目录 path + 显示名 + 包含它的片库目录 `within`）与上次全部扫完的时间；删目录时连同它扫到的影片一起删，在别的片库目录里面的把影片交给那个目录 |
+| `library-index.ts` | 文件 `<应用数据目录>/library/index.json`（ntv-native 的 `LibraryFiles`） | 片库的索引：扫描到的影片（播放源实例 + 影片 id、片名、年份、类型、所在目录、第一次扫到的时间、手动选的匹配）与刮削结果。可能上千条，不放 Storage；启动时读一次，改动后 1 秒内合并写一次（先写临时文件再改名）；读完前已改过时合并 |
+| `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例、清晰度偏好、字幕大小与底色（全局）；跳过片头片尾（按影视，多季的剧各季共用，最多 300 部） |
+| `downloads.ts` | —（下载列表在原生的下载数据库里） | 离线下载：一集一个，id 为“影视 + 线路名 + 选集下标”，下载的这一集（`PlayMedia`）与元数据（影视快照、播放源实例与影片、下载时的播放源名、线路、选集、原选集）存在下载里；分组标题与离线播放写播放源名：播放源还在用它现在的名字，删了用下载时记下的；读不了的下载（旧格式、数据坏了：原生那边启动时认不出这一集，或这里认不出元数据）连同已下载的数据一起删掉；按影视分组、离线播放的线路（按文件标识读本地缓存）；链接过期的（`renew`）用原选集再解析、`Downloads.renew` 交回新地址。有进行中的下载时，没有页面在看也每 5 秒轮询一次（续期要用） |
+
+存储键带版本号；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
+
+**季**：媒体库把多季的剧作为一个条目时（TMDB，详情的 `seasons`；只有一季的不分季），每一季是单独的“一部”：`MediaKey` 带 `season`，`sameMedia` / `mediaKeyOf` 区分季（播放源绑定、下载、这一季的续播位置），`sameShow` / `showKeyOf` 不区分（收藏、跳过片头片尾、历史的条数）。这一季的快照片名后加季名（“权力的游戏 第 2 季”），海报与年份用这一季的。豆瓣每季本来就是单独的条目，没有季号。
+
+### 插件相关的逻辑（`lib/`）
+
+| 模块 | 内容 |
+|---|---|
+| `plugin-source.ts` | 订阅地址整理（GitHub 文件页转原始地址）、下载（≤ 512 KB，20 秒）、粘贴的脚本的识别（`==NTVPlugin==`）与校验、清单校验、更新判定（新增域名要确认）、权限说明文案 |
+| `plugin-install.ts` | 安装：id 冲突检查 → 确认框 → 订阅（添加插件页与仓库页共用）；粘贴的脚本（`installScript`）与已粘贴的插件 id 相同时是更新（新增域名在确认框里列出） |
+| `plugin-index.ts` | 插件仓库（`ntvPluginIndex: 2`）解析：相对地址换成绝对地址，每个插件的 `provides` 只认识的（用于按功能筛选） |
+| `config-fields.ts` | 配置项的取值规则（与 Rust `domain/config.rs` 一致）：必填与可选、开关与选项的默认值、要存下的完整配置 |
+| `order.ts` | 列表排序（移到最前、上移、下移），播放源与网页解析的优先级共用 |
+| `playability.ts` | 能否播放：可直接播放，或由播放源自己换地址（`resolve`），或有 `resolver` 的 `@match` 匹配（按协议 + 域名缓存匹配结果）；`playUrlOf` 播放前换出地址与请求头（`resolve` 的交给这个播放源实例的 `Sources.resolve`，其余交给网页解析），换来的带上过期时间（`expiresAt`）；`renewDue` 判断快到期（提前 1 分钟） |
+| `playback-source.ts` | 播放源匹配（见下） |
+| `match/` | 匹配的纯函数：`target.ts` 从影视详情取匹配目标；`title.ts` 片名解析；`score.ts` 打分与分档；`keywords.ts` 搜索关键词（见下） |
+| `source-search.ts` | 在所有实例上并发搜索一组关键词，每个实例的结果合并去重（“选择播放源”页） |
+| `library/scan.ts`、`library/walk.ts` | 片库扫描：从选定的目录往下一层层 `Sources.browse`（广度优先，最多 8 层、2000 个目录，同一个目录只列一次），认出的影片并进片库索引（保留第一次扫到的时间与手动选的匹配；列全时以这次为准，有子目录列不出时这次没见到的旧影片保留；目录本身列不出时这个目录记为失败、影片不动），再刮削没刮过的。停用的播放源不扫，已删除的连目录带影片清掉。添加目录后扫它，启动时距上次扫完超过一天全部扫一遍（否则只补刮），片库页的刷新钮手动扫。嵌套的目录：同一个播放源的别的片库目录扫描时跳过（由它自己扫），记下它在谁里面（`within`）；删掉这样的子目录时影片交给上面的目录（保留添加时间与手动选的影视）并重扫它（`removeLibraryRoot`）。目录 path 是插件的写法（夸克是文件夹 id），看不出上下级，所以上下级只靠扫描时遇到、选目录时一路点进来的路径认。纯逻辑（`walk`、`merged`）在 `walk.ts`，单独测 |
+| `library/wall.ts` | 海报墙：片库里的影片按匹配到的影视（媒体库插件 + 条目 id + 季）聚成一张海报，几个播放源上的同一部只有一张；没匹配到的按“规范化片名 + 年份 + 类型”聚，用播放源给的海报（没有时画文字海报）；同一个播放源的同一部只算一次；按最近添加排 |
+| `library/scrape.ts` | 刮削：播放源上的一部片（片名、年份、类型）→ 首页来源里的条目（海报、评分等）。在媒体库里搜片名（不行再搜主名），候选反过来用播放源匹配的打分比对（候选当目标、这部片当播放源影片），强匹配直接用、否则最好的弱匹配；片名里写着季号时按那一季比、记下季号。结果（找不到的也记）存在片库索引里，按“媒体库插件 + 规范化片名 + 年份 + 类型”认；同时最多 2 个在刮，同一部只刮一次。一次刮削从头到尾用入队时的首页来源；排队期间换了来源的，轮到时直接放弃（不记），由换来源后的 `scrapePending` 按新来源重刮，搜到的条目不会记到别的来源名下。“选择播放源”页给没有海报的片子补海报、片库的海报墙都用它 |
+| `recommend.ts` | 猜你喜欢：几份相关推荐轮流取、去重、去掉看过与收藏的 |
+| `theme.ts` | 套用主题：颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 token，`setTheme`；深浅 `setColorScheme`（`darkWhile()` 让播放页在时保持深色）；玻璃交给 `ui/glass`；失败回到默认 |
+
+### 页面
+
+| 页面 | 内容 |
+|---|---|
+| `Main.tsx` | 手机：四个 Tab（首页、片库、搜索、我的）；平板：`main/TabletHome.tsx`（首页铺满，顶上浮着搜索框、片库、下载与“我的”；搜索框原地展开、首页淡出，结果在下面，取消或返回键收回）。首页来源、配置项与订阅都读完后才加载首页与搜索（换来源或改配置项时整页重建）；后台检查订阅更新；套用当前主题 |
+| `Home.tsx` | 按 `catalog.home()` 的区块画（`components/sections/`）：第一排“继续观看”或第一个 `hero` 区块的大横版卡；有历史或收藏时接着“猜你喜欢”（`lib/recommend.ts` 合成）；其余区块按顺序（海报行、横版行、分类方块的图标不认识时轮换通用图标、人物、图片、资料、文字），有榜单的区块“查看全部”进榜单页 |
+| `MediaList.tsx` | 一个榜单的海报网格（`components/PosterGrid.tsx`：手机 3 列，平板按网格宽度约 3～8 列），分页加载 |
+| `Search.tsx` | 搜索 Tab（手机）：在首页来源中搜索，海报网格。搜索的状态（停顿自动搜、分页结果）在 `components/search-feed.ts`，平板首页的搜索框共用 |
+| `MediaDetail.tsx` | 大背景图、片名（Logo）、元信息与评分、播放区（`components/playback/`：`controller.ts` 是查找播放源、续播与下载的状态和操作，`PlayActions.tsx` 播放按钮与操作钮，`EpisodeRows.tsx` 选季与选集；多季的剧在“选集”上方选季，打开时为指定的季、否则最后看的季、否则第一季；换季时播放区按新的季重来）。两种版式：竖排（手机、平板竖放）背景图在上、信息居中压在图底；侧栏（平板横放）背景图铺满整屏并从左、下渐隐，左侧一栏靠左排片名、元信息、简介（折叠 3 行，正文里不再画简介）与播放按钮，选集与正文从第一屏下部开始。状态在页面上，旋转时只换版式；正文按详情的 `sections` 排：内置区块（简介、演职员、剧照、相关推荐）用详情本身的数据，插件的区块与首页共用 `components/sections/`，按需加载失败或为空时收起 |
+| `Library.tsx` | 片库的海报墙（`lib/library/wall`）：全部 / 电影 / 剧集，刷新（重新扫描）与片库目录钮。点海报：匹配到影视的进它的详情，并把那个播放源上的这部片作为 `prefer` 带过去（`MediaDetail` 资料加载完后记为这一季的绑定）；几个来源时先从底部面板选从哪个播（当前绑定的打勾）；没匹配到的去手动选影视。长按：选择播放源、更正匹配 |
+| `LibraryFolders.tsx`、`LibraryPick.tsx` | 片库目录：按播放源分组，每行写扫到几部、扫描中转圈、失败原因，可移除（连同影片）。添加：先列出支持片库的播放源（列一次根目录，`browse` 为 null 的不列，如苹果 CMS），再一层层点进目录（每层列出子目录与这一层认出的影片；不显示部数：只算得出这一层的，子目录里的要扫描才知道），点右上角“添加这个目录”后退回进来前的那页并开始扫描；一路点进来的上层目录（含根目录）已添加时，这一层显示“已包含”、不能再添加（路由带着一路点进来的 `{ path, name }`） |
+| `LibraryMatch.tsx` | 片库里的一部片手动选影视：在首页来源里搜（默认片名，可改），选中的写进这部片在各播放源上每一份的 `manual`（优先于刮削，只在同一个首页来源时有效） |
+| `Match.tsx` | 手动选择播放源：用匹配的关键词搜索，结果按实例分组（`components/SourceResults.tsx`），默认只列对得上的（按把握排序），可切到全部结果 |
+| `Player.tsx` | 播放（见下） |
+| `History.tsx`、`Favorites.tsx` | 海报网格，可编辑删除 |
+| `Downloads.tsx`、`DownloadDetail.tsx` | 下载：按影视分组的海报网格（“已下载 3 集 · 下载中 2”），可编辑删除；一部影视的下载按线路列出选集，已下载的点按离线播放（线路只含下载完的集，从历史续播），下载中可暂停、暂停或失败的可继续（失败的是 Media3 的终态，清掉停止原因不会重新开始，`Downloads.setPaused` 对它重新加一次请求，已下的部分按缓存标识接着用），每集可删除，删光后返回 |
+| `Plugins.tsx` | 插件列表：一个插件一行（副标题写提供的功能、来源与播放源数量，徽章：使用中 / 需要配置 / 有更新），按功能筛选（一体插件在每个对应的筛选里都出现）；插件仓库、添加插件 |
+| `PluginDetail.tsx` | 说明与可访问域名；插件级配置项（`components/ConfigForm.tsx` 按清单生成：文本类输入框，开关与选项行；保存时调顶层 `validate` 测试）；“功能”一组列出每种功能和用到了没有，点按进对应的选用页；“播放源”一行：还没有播放源时点按直接添加这个插件的播放源（配置项没填全时标“需要配置”、点不了），有了进播放源页；订阅的：地址、检查更新（新增域名要确认）、删除；粘贴的（标“本地”）：粘贴新版本（同一个 id 才更新）、删除 |
+| `Catalogs.tsx`、`Themes.tsx` | 首页来源、主题的选择：当前的打勾，点按即换（主题先套用，成功才记下，失败写出原因）；必填配置项没填全的标“需要配置”，点按进插件页（`components/ChoiceMark.tsx`） |
+| `Resolvers.tsx` | 网页解析插件：按优先级列出，开关启用，长按调整顺序（`ui/menu.tsx` 的 `HoldMenu`，`lib/order.ts`） |
+| `PluginAdd.tsx` | 一个输入框：插件地址、插件仓库地址或直接粘贴的脚本（自动识别），“粘贴”钮从剪贴板取 |
+| `PluginIndex.tsx` | 插件仓库：列出插件，已装的标出，其余逐个添加；删除仓库 |
+| `Sources.tsx`、`SourceAdd.tsx`、`SourceEdit.tsx` | 播放源实例：列表（不可用的标出，缺插件级登录凭据的标“需要登录”，开关启用，长按调整顺序）；添加（先选插件，只有一个能添加的时直接用它，只能有一个播放源、已经有了的标“已添加”、点不了；表单按 `@field` 生成，加名称（没有实例配置项的插件默认用插件名，第一个配置项是选项时默认用选中项的显示名，`lib/config-fields.ts` 的 `defaultInstanceName`），`source.validate` 测试并整理配置项，重复的不加；凭据是实例级的可扫码登录，登录后接着测试并保存）；改名、改开关与选项、重新扫码换凭据（测试通过才换）、删除 |
+| `Mine.tsx`、`Settings.tsx` | “我的”：播放历史、收藏、下载；“功能”：首页来源（写名称）、播放源与网页解析（写启用数；网页解析只在装了这类插件时列出）、主题（写名称）、插件（写数量）；关于（写版本）；组件展示只在开发构建（`appInfo().development`）里有入口。入口清单在 `mine/entries.ts`：手机的 `Mine.tsx` 画成分组列表；平板的 `Settings.tsx` 是左右分栏（左栏 `ui/sidebar.tsx`：粗标题的分组列表，选中项衬底；右栏是 `paneStack`，第一页是左栏选中的项、不显示返回钮——`ui/pane.ts` 提供在右栏导航栈外，`Page` 按创建时右栏的页数判断） |
+| `About.tsx` | 关于：logo、名称、版本（取自构建时的 `nsh.json`） |
+
+### 播放源匹配（找片与播放的衔接）
+
+打开详情时不查找；点「播放」时 `components/playback/controller.ts` 才找（`lib/playback-source.ts`），找到后直接播放。已记住播放源的影视打开时就加载那一个源（列出选集、显示「继续播放」）；没有可用的播放源时立即给出「添加播放源」：
+
+1. 有记住的绑定且那部片仍有能播的线路 → 直接用；
+2. 否则在所有启用且可用的实例上同时查找（下面的 2a～2c），按实例的列表顺序（用户可调整）定：排在前面的找到**强匹配**就用它，不等后面的；都没有强匹配时用排在最前的**弱匹配**；
+3. 找到后写入绑定；找不到时按钮变为“选择播放源”，所有实例都失败时为“重新查找播放源”。
+
+一个实例上的查找：
+
+- **2a 关键词**（`lib/match/keywords.ts`）：片名原样 → 去掉季号、括号与版本标注 → 冒号前的主标题 → 带汉字的又名；包含前一个的不搜，最多 3 个。依次搜，找到强匹配就停；第一个关键词就失败时这个实例算失败。
+- **2b 打分**（`lib/match/score.ts`）：媒体库详情给出匹配目标（`lib/match/target.ts`：片名、原名、又名、年份、电影或剧集、外部 id、导演与前 15 位主演），与每部影片比：外部 id（豆瓣 id 等）相同 +100、不同 −30；片名（`lib/match/title.ts` 解析：`exact` 只抹平写法与季号写法，`loose` 再去掉括号、版本标注与末尾年份）一致 60 / 50、写法不同 40 / 30、一方是另一方的开头 15，季号不同不算；年份相同 +20、差一年 +5、不知道 +10、差两年以上 −40；演职员重合两位 +20、一位 +10。片名对不上、年份差两年以上（都在没有相同 id 时）、电影与剧集对不上、不是正片（`extra`）的排除。≥ 70 为强匹配，50～69 为弱匹配；年份差两年以上或 id 不同的最多算弱。
+- **2c 详情**：对得上的按分数排序，前 3 部的 `detail` 同时取，用第一部有能播放线路的。
+
+多季的剧按选中的季匹配（`matchTargetOf(detail, season)`）：片名里没写季号的当作这一季，年份用这一季的，外部 id 是整部剧的、认不出季，不用；第 2 季以后先搜“片名第N季”（中文数字）。
+
+媒体库不同，能给的信息不同：豆瓣有中文片名、又名与豆瓣 id（资源站多带着豆瓣 id，最准）；TMDB 有原名、各地区中文译名与 tmdb / imdb id；第三方媒体库可能只有片名。有什么比什么，缺的项不扣分；只有片名、没有年份时片名一致仍是强匹配（与按片名找的老行为一致）。
+
+“选择播放源”页（`pages/Match.tsx`）用同样的关键词搜（每个实例几个关键词同时搜、结果合并去重），“匹配”里只列对得上的、按把握排序；总是列出当前绑定的那部（即使对不上，排在最前，海报右上角对勾），“自动匹配”删掉绑定（`removeBinding`），回详情后点播放重新自动匹配：手动选错了也能撤回。
+
+“能播放”见 `lib/playability.ts`：可直接播放，或由播放源自己换地址（`resolve: true`），或地址在某个 `resolver` 插件的 `@match` 内。
+
+### 播放页要点（`pages/Player.tsx`）
+
+- 选集交给播放器前经 `playUrlOf`，得到这一集的 `PlayMedia`（地址、请求头、文件标识 `key`、连接数、能否续期）：可直接播放的原样用（带选集的 `headers`）；否则交给第一个匹配的 `resolver`，请求头合并（解析结果优先），解析出的能续期；解析失败与播放出错一样显示在错误层，可重试（重新解析）。播放器报 `expired`（分段传输的直链过期）时再解析一次（`resource.refetch`），新地址交回同一个 `key`，播放器原处接着拉、不重新加载（见 [transfer.md](transfer.md)）。
+- 播放页的组件在 `components/player/`：
+  - `session.ts` “正在播放”的状态与规则（不画界面，与详情页的 `components/playback/controller.ts` 同一种分工）：当前线路与选集、解析出的地址与请求头、进度与时长、缓冲与加载圈、错误与重试、续播与跳过片头片尾、记历史、播完换下一集、换线路停在同一集；原生播放器的事件（`onLoad`、`onProgress`、`onBuffer`、`onError`、`onEnd`、`onTracks`）与投屏时电视的进度（`castProgress`、结束投屏后的 `resumeAt`）都交给它。`Player.tsx` 只管版式、控制层的显示与各部分的接线。
+  - `PlayerControls.tsx` 控制层：上下渐变遮罩；返回、片名与“播放源名 · 集名”（资源站的线路名多是 lzm3u8 这类代号，只在几条能播的线路时才加上）、下一集、选集（全屏时）、播放设置；左侧居中锁屏（全屏时）；后退 10 秒、播放/暂停（缓冲时为加载圈）、前进 10 秒；进度条与剩余时间，最右是全屏 / 退出全屏。3 秒无操作自动隐藏；拖动、暂停、出错、面板打开时保持显示。锁屏后只剩解锁钮。
+  - `PlayerGestures.tsx` 手势层（`PanResponder`，铺在视频上、控制层之下，控制层是 `box-none`，空白处的触摸落到它）：轻点显示/隐藏控制层；双击播放/暂停；长按 0.5 秒临时加速（不到 2 倍时 2 倍，否则 3 倍），松手恢复；移动超过 12 点后按方向锁定：横滑拖进度（整屏宽 = 本集时长与 3 分钟中较短的），左半屏竖滑亮度、右半屏竖滑音量（整屏高 = 0～1）。锁屏时只认轻点。
+  - `gesture-state.ts` 把相对变化换成目标值（起点在手势开始时取一次）并驱动 `GestureHud.tsx`（进度“目标 / 时长”与增量、亮度 / 音量条、加速倍数）；手势中控制层收起，只留提示，松手后提示再留 0.6 秒。
+  - `PlayerSettings.tsx` 播放设置：倍速（0.5～3）、画面（适应 / 填充 / 16:9 / 4:3）、跳过片头片尾（“设为当前”取当前位置，片尾取剩余时长）、清晰度（片源有几档时：“自动”后面写正在播的那一档，其余按档名列出，`components/player/quality.ts`）、音轨（多于一条时）、字幕（有时，可关闭）与字幕大小（小 / 标准 / 大 / 特大）、字幕底色（描边 / 半透明底）、字幕延迟，音轨下面是音频延迟，最后是“信息”（`components/player/stream-info.ts`：画面尺寸与帧率，视频编码、动态范围、位深、码率，视频解码器，音频编码、声道、采样率，音频解码器，丢帧，屏幕支持的 HDR）。
+  - `EpisodePanel.tsx` 线路与选集：非全屏时在视频下方（`variant="page"`，页面的分区标题），全屏时在右侧面板里（`variant="panel"`，面板的小标题）。
+  - `NowPlaying.tsx` 视频下方的影视封面（海报）、片名、“播放源名 · 集名”与资料行（有详情时年份、地区、类型、评分）；`AmbientBackdrop` 是铺在页面后面的氛围背景（剧照模糊 40、半透明，往下渐隐到底色；`Artwork` 的 `blur`）。
+  - `DownloadPanel.tsx` 下载（播放页与详情页共用）：当前线路的选集芯片写下载状态，点按加入（失败的重新下载），分区标题右侧“全部下载”。
+  - `CastPanel.tsx` 投屏：“设备”分区右侧搜索中为加载圈、搜完为重新搜索钮，设备是整宽行。
+  - `player-keys.ts` 实体键盘（`keymap.bind`）：空格 / K 播放暂停、← / → 进退 10 秒与 ↑ / ↓ 音量（按住连续）、F 全屏；只在没有面板、没在投屏、没出错时绑定，面板里的方向键与空格留给面板。
+  - `media-actions.ts` 通知栏、锁屏、耳机按键上的操作（播放器的 `media` 事件）：播放页按是否在投屏给出对象（本地播放器或电视），这里换成对它的调用，跳转限定在本集范围内。
+  - 面板用 `ui/sheet.tsx` 的 `Panel`：全屏时与平板上从右侧滑出（不挡视频），手机竖屏时从底部（顶端拖动条，可下滑关闭）；点背景、返回键关闭，不放关闭钮。
+- 字幕延迟与音频延迟（`Delays.java`，`components/player/delay.ts`）：给渲染器包一层 `ForwardingRenderer`，只挪交给它的播放位置，不改片源与时钟。字幕延迟 d：字幕渲染器（TextRenderer，以及 ass-media 按位置画 ASS 的 `AssRenderer`）按“位置 − d”取字幕，文字、图片、ASS 字幕都管用；d 变大时字幕渲染器要回头取已丢掉的字幕，所以跳转一次（原地）。音频延迟 d：声音是播放器的主时钟、不能挪，改让视频渲染器按“位置 + d”出帧（往前赶就丢几帧追上，往后退就停几帧）。按 0.1 / 0.5 秒调、±10 秒；只在播放页里保留（换集后保持，离开清零），不记住：字幕不同步多是那一份片源的问题。
+- 清晰度记的是偏好而不是某一档：选最高一档记 `highest`（以后有更高的档也取最高），选其余一档记它的高度（以后取不超过它的最高一档，都更高时取最低一档），“自动”为自适应。原生层全用 Media3 的轨道选择约束实现（`Quality.java`：最大尺寸、强制最高码率；自动时不超过屏幕物理分辨率，选了某一档时去掉这个限制），换集后照样生效，不用指定轨道的 override。
+- 倍速、画面比例、清晰度与字幕样式全局记住，跳过片头片尾按影视记住（`store/player-prefs.ts`）：设了片头的从片头之后开始（续播位置在片头之后时照常续播）；播到“剩余 ≤ 片尾”时直接进下一集（只跳一次，最后一集不跳）。
+- 字幕由原生层画（`Subtitles.java`：Media3 的 `SubtitleView`，与画面同一个矩形），TSX 只给出要避让的高度（`subtitleInset`：控制层显示时 56 点，让出进度条）。原生画是因为图片字幕（PGS、VobSub、DVB）是位图，要按画面里的位置与比例摆放，文字字幕也保留片源里的样式（粗斜体、颜色、位置）。样式：白字黑描边、无底色；字号为画面高度的 5%、不小于 16dp，乘以系统“字幕”设置里的字号倍数。ASS / SSA 由 libass 画（ass-media 的 `AssHandler`，`OVERLAY_OPEN_GL`：在 `SubtitleView` 里叠一层 OpenGL 画布，特效、动画、字体、位置都照脚本，支持 HDR 画面，不占界面线程；渲染分辨率限制在 1080p）；MKV 里的 ASS 轨道由它的 `AssMatroskaExtractor` 交给 libass。ass-media 的 `buildWithAssSupport` 会给播放器设统一的媒体源工厂，而每一集要按自己的请求头建数据源、HLS 要去广告，所以拆开用它的部件（`MediaSources.java`）。外挂字幕（插件在选集或 `resolve` / `resolver` 的结果里给的 `subtitles`，`domain/subtitle.rs` 整理：只认 http(s) 与 smb，格式按扩展名推断，认不出的丢掉，最多 20 条；换来的给了就以换来的为准）由 `playUrlOf` 放进 `PlayMedia.subtitles`，`MediaSources` 给每条建一个只含这条字幕的媒体源并与这一集合并（HLS 与单文件一样），用普通 HTTP 带这一集的请求头去取。字幕源照 `DefaultMediaSourceFactory` 处理 `SubtitleConfiguration` 的做法“只有一条已知轨道、选中才加载”：Media3 才会在取不到、解析不了时只丢掉这条字幕、播放照常；这个开关是 Media3 包内可见的，由同包的 `androidx/media3/exoplayer/source/LazySubtitleSources.java` 转调（Media3 版本锁定，签名变了编译胶水时就报错）。下载不缓存字幕文件，投屏不带。HLS 用 `DefaultHlsExtractorFactory(0, false)`：主列表没声明 `CLOSED-CAPTIONS` 时不假定 TS 里有 CEA-608（Media3 默认会列出一条无名的空字幕轨）；声明了的照常列出，无名的隐藏字幕叫“CC”。
+- 本集加载出时长之前，控制层只有上面一条、中间的加载圈与右下角的全屏钮；开播后缓冲持续 0.6 秒才显示加载圈。
+- 手机上非全屏锁竖屏、全屏锁横屏；平板不限制方向。非全屏时都是上下排，不分左右栏：视频、封面与片名（资料行写年份、地区、类型、评分；文字与封面垂直居中）、简介、线路与选集、演职员（简介与演职员取媒体库插件的详情，加载失败时不显示）。整页是一个滚动视图，视频是它的第一块：竖排时视频贴顶整宽、整页不滚（`scrollable` 只在平板横放时打开），下面的内容放在自己的滚动视图里填满视频下方（不用 `position: sticky`：nsh 的内容裁剪按没钉住时的位置判断 sticky 里面的视图，页面滚远后新出现的控制层建不出来；视频与内容重叠时手势层也挡不住底下选集的原生按压）；平板横放时视频是页边距之间的大圆角块（宽度占满页边距之间，高度按 16:9、不超过第一屏扣掉状态栏、顶上间距与露出的一截），随页面滚动；全屏时这一块铺满整屏、页面回到顶上且 `scrollable` 关掉。几种版式只改尺寸、类名与样式，视频始终是同一个节点，旋转、进出全屏不重新加载。返回钮：平板非全屏时一直显示，竖放、横放都钉在视频左上角（控制层在那里留空位），不用先点视频；手机上与全屏时在控制层里，点视频显示控制层时才出现（不挡画面）。平板横放、非全屏时视频占了第一屏的大半，在视频上竖滑是滚动页面：手势层不拦原生滚动（`onShouldBlockNativeResponder` 返回 false），竖向拖动由页面接走，亮度与音量只在全屏时竖滑调；其余版式手势层一旦开始就不让给页面的滚动（`onPanResponderTerminationRequest`），亮度与音量按按下的位置在视频里的左右半边分。
+- 续播与重试都用「本集加载完成后跳转一次」（`pendingSeek`）；本集加载前不记录历史。剩余不到 15 秒视为看完，续播从下一集开头开始。换线路时尽量停在同一集。
+
+## ntv-smb（`ext/ntv-smb`）
+
+SMB 客户端，ntv-native（插件的 `smb.list`）与 ntv-player（播放器读文件）都依赖它，链接进应用的只有一份、连接池也只有一个。协议由纯 Rust 的 [smb2](https://crates.io/crates/smb2) 实现（SMB 2/3、签名与加密、NTLM，不支持 SMB1），跑在 smol 运行时上，对外是同步函数（`futures::executor::block_on`），调用方放在自己的线程上。
+
+| 文件 | 内容 |
+|---|---|
+| `address.rs` | `smb://主机[:端口]/共享名/路径`：百分号解码、主机小写，地址里写账号密码的不收（会进历史与下载记录） |
+| `credentials.rs` | 账号：选集的 `Authorization: Basic` 请求头或插件给的用户名密码，没有时为访客；`Debug` 不打密码 |
+| `client.rs` | 连接池：每个“服务器 + 用户”一个 `SmbClient` 与连上的共享；列目录、打开文件在连接的锁里做，打开得到的 `FileReader` 读的时候不持锁，几个读者在同一个会话上同时读；smb2 自己重连（只重放读、列目录），断线超时仍失败时扔掉连接再试一次 |
+| `error.rs` | 出错原因（中文）：登录失败、没有权限、找不到、文件 / 目录不对、连不上（可重连再试）、其他 |
+| `live_tests.rs` | 对着真服务器的测试（设了 `NTV_SMB_TEST` 才跑，见 testing.md） |
+
+## ntv-player（`ext/ntv-player`）
+
+Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java 视图 `com.ntv.player.NtvPlayerView` 并把属性、命令转成 JNI 调用；Java 发来的事件（JSON）原样交给 NSH。所有调用都在 Android UI 线程。`src` 与 `headers` 常在同一批属性里先后到达，合并到下一帧统一生效。
+
+| 属性 | 类型 | 说明 |
+|---|---|---|
+| `media` | object \| null | 这一集（`PlayMedia`，`src/media.rs`）：`{ url, headers, key, connections, renewable, expiresAt, subtitles }`，null 停止。请求头作用于播放列表与全部分片；HLS（地址含 `.m3u8`）与 DASH（含 `.mpd`，`media3-exoplayer-dash`，由 `DefaultMediaSourceFactory` 交给它）显式标注类型，分片按各自的地址缓存；单个文件按 `key` 缓存（`customCacheKey`），要多条连接或能续期的走分段并发传输（只对单个文件，HLS、DASH 本来就是一段段短请求）。同一个 `key` 只换了地址或请求头时是续期：交给传输引擎，不重新加载 |
+| `paused` | boolean | 默认 `false` |
+| `rate` | number | 播放速度，默认 1；换集后保持 |
+| `subtitleDelay`、`audioDelay` | number | 字幕延迟、音频延迟（秒，正数为晚出现，±10），默认 0，换集后保持；见下 |
+| `quality` | string \| number | 清晰度偏好：`auto`（默认）、`highest` 或高度（如 720），见上 |
+| `subtitleStyle` | object | `{ scale, box }`：文字字幕的字号倍数（0.5～2）与半透明底（否则黑描边）；图片字幕、ASS 不受影响 |
+| `subtitleInset` | number | 字幕距组件底边要让出的高度（点），默认 0；画面下方的黑边已让出的部分不再重复让 |
+| `resizeMode` | string | `fit`（完整显示）、`fill`（铺满裁切）、`16:9`、`4:3`（按该比例完整显示）：完整显示的几种把画面层缩成该比例、居中；`fill` 让画面层铺满组件，由解码器保持比例放大、裁掉超出的部分（`VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING`；只认解码出的像素，非方形像素的片源在 `fill` 下略有变形） |
+| `session` | object \| null | 正在播放的信息 `{ title, subtitle, hasNext }`：给了就接系统的媒体会话与后台播放服务（见下面“后台播放”），null 收起 |
+| `cast` | object \| null | 投屏中电视的状态 `{ state, position, duration, deviceName }`：媒体会话改为显示、控制电视；null 为本地播放 |
+
+命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即关闭）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status?, reason? }`：`code` 为 ExoPlayer 错误码名，`status` 为 HTTP 状态码，`reason` 为能直接给用户看的原因（SMB、DVD 的 ISO 与加密的原盘等光盘格式读不了的原因））、`end`、`tracks`（`{ audio, text, textOff }`，轨道 id 为“组:轨”，只在本集内有效；`video` 为能选的各档高度，从高到低，只有一档时为空）、`info`（视频信息，见 `StreamInfo`：送进解码器的格式、解码器名、丢帧、屏幕的 HDR 能力；换集时先报一次空的，自适应切档时跟着变）、`levels`（`{ brightness, volume }`，创建时与每次调节后）、`media`（通知栏、锁屏、耳机按键上的操作与系统让播放器停下：`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）、`expired`（这一集分段传输的链接过期，等 TSX 交回新地址）。播放中保持亮屏。
+
+画面输出到 `SurfaceView`（Media3 推荐）：HDR10 / HLG / 杜比视界要经 SurfaceView 才按 HDR 显示（`TextureView` 只有 Android 13 起的有限支持），也更省电，并按片源帧率切换屏幕刷新率（Media3 默认只在能无缝切换时切）。代价：画面不在应用的绘制树里，压在视频上的玻璃控件取不到背后的画面，只剩半透明底；SurfaceView 也不受父布局裁切，所以“填充”不能靠把画面层放大后裁掉，改由解码器在画面层范围内裁切。解码器打开回退（`setEnableDecoderFallback`）：首选的硬件解码器初始化失败时换下一个能解的。杜比视界配置档 7（UHD 原盘、REMUX 几乎都是：双层，基础层是 HEVC Main10 HDR10）Media3 不会退到普通 HEVC 解码器，设备没有声明支持它的杜比视界解码器时（绝大多数手机）只剩声音；`DolbyVisionFallback.java` 包在解析器工厂外，解析出这种轨道时把格式改成 HEVC（编码串写 Main10、补上 BT.2020 / PQ），样本原样交出，按 HDR10 播放（增强层与动态元数据在 HEVC 解码器忽略的 NAL 里）。解码器解不了片源的规格（如只支持 8-bit 的 HEVC 解码器遇到 4K 10-bit）时，`error` 事件的 `reason` 写明编码、分辨率与位深（`Codecs.unsupportedVideo`）。视频轨道设备一条都解不了时 Media3 不报错，而是丢下视频只放声音（杜比视界配置档 5 最常见：单层、没有 HDR10 兼容层，没有杜比视界解码器就放不出画面）；`onTracksChanged` 里认出来（`Codecs.unplayableVideo`）就停下并发 `error`，配置档 5 写“这台设备不支持杜比视界配置档 5，请换 HDR 线路”。有杜比视界解码器的设备（如骁龙 8 系的 `c2.qti.dv.decoder`）照常播。
+
+音频解码：系统解码器优先，系统解不了的交给 FFmpeg 扩展（`android/ffmpeg`，`EXTENSION_RENDERER_MODE_ON`：`FfmpegAudioRenderer` 排在 `MediaCodecAudioRenderer` 之后，由 `DefaultRenderersFactory` 按类名反射加载）。扩展编进了 AC-3、E-AC-3（含全景声的床层）、DTS（含 DTS-HD 的核心层）、TrueHD / MLP、ALAC，以及兜底的 FLAC、MP3、AAC、PCM；手机普遍没有前几种的系统解码器，原盘 / Remux 的音轨以前只有画面没有声音（不支持的音轨不列在音轨里）。视频只用系统解码器（硬解覆盖 H.264 / HEVC / VP9 / AV1，手机软解 4K 不现实），没有编 Media3 的实验性 FFmpeg 视频渲染器。音轨名后面带编码与声道（`TrackMenu`：“英语 · TrueHD 7.1”），原盘常有同一语言的几条音轨。
+
+Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`Subtitles`（字幕层与字幕样式）、`Quality`（清晰度：各档高度与偏好）、`Delays`（字幕与音频延迟）、`MediaInfo`（视频信息）、`Codecs`（编码、声道、动态范围的写法，音轨名与视频信息共用）、`disc/`（蓝光 M2TS 与 ISO，见下）、`MediaSources`（给一集建媒体源：数据源、HLS 去广告、ASS 交给 libass、合并外挂字幕）、`PlaybackSession` / `NtvPlaybackService`（媒体会话与后台播放）、`TrackMenu`（音轨与字幕的列表与切换，音轨名带编码与声道）、`Levels`（亮度与音量）、`AdFilter`（去广告）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（下载）、`CastProxy`（投屏代理与组播锁）、`Http`（带请求头的数据源、先查下载缓存的只读包装）、`Smb` / `SmbDataSource`（SMB 共享里的文件，见下）、`NtvInit`（启动时取应用 Context、记下应用是否可见）。播放经 `CacheDataSource` 先查下载缓存（只读不写）：下载过的集直接读本地。
+
+HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代理共用一个客户端和连接池）：重定向跳到别的源（协议、主机或端口与最初的地址不同）时，网络拦截器去掉 `Authorization`、`Cookie`、`Proxy-Authorization`，网盘的凭据不会随重定向带到 CDN 或别的站；同源的照常带，http 与 https 之间的重定向照常跟随。不用 Media3 自带的 `DefaultHttpDataSource`：它每一跳都原样带上全部请求头，又没有按跳改请求头的地方。没给 User-Agent 时用系统的（`http.agent`，与原来的 HttpURLConnection 一样）；TLS 先用现代套件，握不上时退到兼容套件（老资源站）。
+
+**SMB**：一集的地址是 `smb://` 时，`Http.network` 把网络这一层换成 `SmbDataSource`（凭据取选集的 `Authorization: Basic`，没有时为访客），于是播放、下载与投屏中转（`smb://` 一律经代理，电视不认）都读得到，蓝光 M2TS / ISO 那一层照常套在外面；外挂字幕按地址分开（`Smb.or`）。数据经 JNI 从 Rust（`src/smb.rs`，句柄表；协议在 ntv-smb）读：ExoPlayer 每次只读几十 KB，所以按 1 MiB 一块向 Rust 要、块里的再一点点交出去。出错时 Rust 抛 `Smb.SmbException`（中文原因），`error` 事件带上 `reason`，播放页直接显示它（不按错误码猜成“网络异常”）。
+
+**分段并发传输**（[transfer.md](transfer.md)，`com.ntv.player.transfer`）：网盘按单条连接限速，单个文件要多条连接（`connections > 1`）或能续期时，`Http.network` 把网络这一层换成 `TransferDataSource` → `TransferHub`：文件切成 2 MiB 的块，几条连接（只用 HTTP/1.1）同时拉相邻区间、按顺序交出，慢启动、跳转后让出连接、读者走开后暂留 10 秒、断线续传、限流时少用一条连接，内存按 Java 堆上限定预算（1/4，32～64 MiB；播放器缓冲另占 1/4）；同一个文件的播放、下载与投屏中转共用拉回的块。不支持分段的站退回普通读取。直链过期时停下等续期（最多 30 秒）。不依赖 Android，桌面 JVM 上有测试（`android/test-transfer.ps1`）。
+
+### 蓝光（`android/java/com/ntv/player/disc/`）
+
+蓝光原盘有三种样子：散放的 `.m2ts`、BDMV 文件夹（正片是 `BDMV/STREAM` 里的 m2ts）、ISO 镜像。都在播放器的数据源与解析器这一层处理，对插件、缓存、下载、续期透明：
+
+- **M2TS**（`M2ts`）：每个 192 字节的源包是 4 字节的到达时间戳加一个 188 字节的 TS 包，Media3 的 TS 解析器只认 188 字节。`DiscDataSource` 包在一集的数据源（先查下载缓存、分段传输）外面，按包号换算位置、跳过源包头，对播放器呈现成标准 TS；里面的数据源看到的始终是原始文件的区间。
+- **ISO**（`Udf`、`DiscLayout`）：自己写的只读 UDF（ECMA-167 / OSTA UDF，含蓝光 2.50 的元数据分区、普通与扩展文件条目、短 / 长 / 扩展分配描述符、内嵌数据、续接描述符），按区间读几十 KB 找到 `BDMV/STREAM`，正片取最大的 m2ts，把它在镜像里的区段拼成一条逻辑流再按 M2TS 读。无缝分支的原盘（一部片按 .mpls 播放列表拼很多段）只播最大的一段；DVD 的 ISO 与加密（AACS，解密前源包里的 TS 不以同步字节开头）报不支持。镜像是不可信的输入：描述符里的长度与块号按无符号读出再核对，损坏的只报 `DiscException`。读不了的光盘格式不重试（`MediaSources` 的加载错误策略：再试也一样，Media3 默认会当网络错误重试 3 次、每次重新解析 UDF），原因经 `error` 事件的 `reason` 直接显示。没有用 oxideav-bluray 这类现成库：它们按本地路径读、还很早期，这里要按 HTTP 区间远程读。
+- **认格式**：地址或文件标识的扩展名是常见的普通格式（mp4、mkv、ts、m3u8……）时不探测；是 m2ts / mts / iso 或认不出（网盘的 `fid:`）时，第一次打开读开头 40 KB 判断（同一集的数据源共用结果，`DiscDataSource.Probe`）。
+- **流类型**（`BdPayloadReaders`，`BluRayExtractors` 在探测出是光盘时换上带它的 TS 解析）：蓝光用 HDMV 的编号，Media3 认得的不全，有的还认错。0x84 E-AC-3、0x85 / 0x86 DTS-HD（0x86 在普通 TS 里是 SCTE-35）、0xA1 / 0xA2 次要音轨映射到 Media3 现有的解析器，打开 HDMV DTS（0x82）；0x80 LPCM（`BdLpcmReader`：大端转小端，去掉奇数声道的填充声道，5.1 / 7.1 重排成 Android 的顺序，7.0 补静音的低音声道按 7.1 出，与 FFmpeg 的 pcm-bluray 一致）；0x83 TrueHD（`BdTrueHdReader`：同一路里夹着 AC-3 兼容帧，跳过；按主同步取采样率与声道，见到主同步之前的单元丢掉，16 个单元一个样本，交给 FFmpeg 扩展解）；0x90 PGS（`BdPgsReader`：一个 PES 一个分段，攒到 END 成一个显示集交给 Media3 的 PGS 解析器）；0x91 IG 菜单、0x92 文本字幕不要。VC-1 视频 Media3 不认。蓝光 TS 里没有语言，音轨叫“音轨 1”等（语言在 .clpi / .mpls 里，没读）。
+- BDMV 文件夹由插件处理（内置的 WebDAV、SMB 与夸克示例：文件夹里没有视频但有 `BDMV/STREAM` 时取最大的 m2ts）。投屏：ISO 报不能投屏（电视不认），看不出扩展名的网盘地址投过去电视会播不了；m2ts 交给电视自己认。
+
+测试：`test-disc.ps1`（桌面 JVM，样本在 `tests/fixtures/disc`：ffmpeg 的 m2ts、Windows IMAPI2 刻的 UDF 2.50 ISO）；流类型与数据源在真机上测（testing.md「蓝光」）。
+
+### Android 库清单（`ext/ntv-player/android/AndroidManifest.xml`）
+
+nsh.json 只能配权限，声明不了服务；但 nsh 打包时会把 AAR 里清单的 `<service>`、`<provider>`、权限合并进应用清单。所以 Java 胶水打成 AAR（`android/build-glue.ps1` 生成 `glue/ntv-player-glue.aar`），清单里有：
+
+- `NtvInit`（ContentProvider，`${applicationId}.ntv-init`）：NSH 应用不跑库的 Application 类，库在进程启动时靠它拿 Context；顺带在后台打开下载缓存，并登记 Activity 生命周期记下应用是否可见（前台服务、用户发起的作业只能在可见时启动）；
+- `NtvPlaybackService`（`foregroundServiceType="mediaPlayback"`、`stopWithTask`）与 `FOREGROUND_SERVICE_MEDIA_PLAYBACK`、`WAKE_LOCK` 权限：后台播放与投屏；
+- `NtvDownloadJob`（`BIND_JOB_SERVICE`）与 `RUN_USER_INITIATED_JOBS` 权限：Android 14 起的下载；
+- `NtvDownloadService`（`foregroundServiceType="dataSync"`）与 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC` 权限：Android 13 及以下的下载。
+
+改不了的：nsh 的 `AppActivity` 的属性（如画中画的 `supportsPictureInPicture`）。nsh 自己合并清单，只收权限与 `<service>`、`<provider>` 等组件，不改已有 Activity 的属性，所以画中画做不了（系统要求 Activity 在清单里声明支持），要等 nsh 能在 `nsh.json` 里配置。
+
+### 后台播放（`PlaybackSession` + `NtvPlaybackService`）
+
+- **媒体会话**：每个播放视图一个系统的 `MediaSession`（平台 API，不引入 media3-session：它带资源文件，nsh 打包不编译 AAR 资源）。TSX 给了 `session` 就激活，通知栏、锁屏、耳机按键可控制；Android 13 起媒体控制的按钮取自会话的 `PlaybackState`（播放 / 暂停、拖动进度、下一集，后退 / 前进 10 秒是自定义动作），之前的版本用通知上的按钮。媒体通知不需要通知权限。
+- **前台服务**：会话激活时启动 `mediaPlayback` 前台服务（那时用户刚打开播放页，应用可见），挂媒体通知，让进程在后台、息屏时不被冻结；引擎线程照常跑，播完自动下一集、记历史、投屏轮询都继续。暂停时也保持前台（之后从通知恢复不必从后台再启动前台服务，Android 12 起不允许），离开播放页才停；划掉任务时随之停止，本地播放暂停。
+- **唯一来源**：通知与会话上的操作、以及播放器因音频焦点被长期拿走或拔耳机而自己停下，都作为 `media` 事件交给 TSX，播放页按本地或投屏去做（`components/player/media-actions.ts`），播放状态只由 TSX 的 `paused` 决定。
+- **播放器**：处理音频焦点（别的应用出声时暂停、来电等短暂失去时自动恢复）、拔耳机暂停，`WAKE_MODE_NETWORK` 在播放中持有唤醒锁与 Wi-Fi 锁。
+- **投屏**：本地播放器暂停着，会话改为显示与控制电视；电视在连接、加载、播放时持有唤醒锁与 Wi-Fi 锁（息屏时轮询电视、播完续投、需要中转的分片都靠它们；电视暂停或停下时放开）。
+
+### 下载（`Downloads` 模块，`src/downloads.rs` + Java `Downloads`）
+
+- **框架**：Media3 的 `DownloadManager` + `HlsDownloader` / `DashDownloader` / `ProgressiveDownloader`（断点续传、分片并发 4、同时 2 个下载）。管理器由 `Downloads` 自己持有（进程内唯一，建好即恢复下载），加入、暂停、删除都在主线程直接操作它。
+- **保活**（`Downloads.keepAlive`）：有排队或下载中的下载、且应用可见时启动：Android 14 起安排**用户发起的数据传输作业**（`NtvDownloadJob`，`setUserInitiated`，要求有网络），之前用 dataSync 前台服务（`NtvDownloadService`）。不用 dataSync 前台服务的原因：Android 15 起它在后台 24 小时内最多跑 6 小时，大批量下载会被叫停；作业没有这个限制。作业只管保活与通知（`DownloadNotice`，进度每秒刷新），连续 3 秒没有要下的就结束；断网时系统停掉作业并在网络恢复后重排；进程被系统回收后作业还在，系统重新拉起进程，管理器建好后接着下。删除不保活（很快；没删完进程就没了时管理器下次启动接着删）。
+- **重启后接着下**：`NtvInit` 在应用每次回到可见时建好管理器（读出上次的下载，没下完的接着下）并保活。
+- **缓存**：`getExternalFilesDir()/downloads` 的 `SimpleCache`（不需要存储权限，卸载随应用删除），`NoOpCacheEvictor` 不自动清理；下载与播放共用这一个实例。
+- **去广告**：Media3 下载器只认它自己那个 final 的列表解析器，所以在数据源这一层做：`AdFreeDataSource` 识别播放列表（Content-Type 含 mpegurl、`.m3u8`、或开头是 `#EXTM3U`），整份读出经 `ads::strip` 过滤再交出。缓存里存的是去过广告的列表，下载器不取广告分片，离线播放也干净（实测量子一集 706 片 → 692 片）。
+- **这一集**：TSX 先经 `playUrlOf` 解析出 `PlayMedia`（网页播放页线路也能下），连同元数据（JSON）存在 `DownloadRequest.data`；下载器按它建数据源（要多条连接或能续期的经分段并发传输）。单个文件的 `customCacheKey` 是 `key`：直链换了，下了一半的接着下、在线播放也读本地。
+- **续期**：链接过期时传输引擎通知 `Downloads`，快照里这一项 `renew` 为真；TSX 用原选集再解析，`Downloads.renew` 交回新地址：正在下的从断开处接着下，没在下的换上新地址重新排队。
+- **TSX ↔ Java**：Rust 模块经 `src/jvm.rs` 调 Java 静态方法（引擎线程上 `FindClass` 找不到应用的类，用主线程的上下文 ClassLoader 加载并缓存）。`add` 先请求通知权限（拒绝也照常下载）。进度由 Java 在主线程维护快照，有下载进行时每秒刷新；TSX 轮询 `list`（`store/downloads.ts`：有页面在看时，进行中每秒、否则每 5 秒）。
+- 其他平台没有下载：`list` 为空，其余报错。
+
+### 投屏（`Cast` 模块，`src/cast/` + Java `CastProxy`）
+
+DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Play 服务，国内用不了，不做）。
+
+- **发现**（`ssdp.rs`、`device.rs`）：向 `239.255.255.250:1900` 发 M-SEARCH（媒体渲染器与 AVTransport 各两次），4 秒内收应答，并发取描述文档，留下有 AVTransport 的设备（内嵌设备里的服务也找）；搜索期间持有 Wi-Fi 组播锁（`CHANGE_WIFI_MULTICAST_STATE`）。
+- **控制**（`soap.rs`、`http.rs`）：局域网里只有 http，用一个最小的 HTTP/1.1 客户端（Content-Length / chunked）。`SetAVTransportURI` 带 DIDL-Lite 元数据（有的电视没有元数据不播），之后 `Play`；开播后才 `Seek` 到起播位置（很多电视加载中不接受跳转）。应答 XML 不规范（前缀没声明）时按文本取字段。
+- **会话**（`session.rs`）：一个线程，每秒取 `GetTransportInfo` + `GetPositionInfo`，命令（播放、暂停、跳转、音量、结束）经通道发来；连续 5 次取不到状态视为电视失联。模块函数只发命令、读快照，不阻塞引擎线程。换集时新的一集与上一集共用同一个代理服务（只换代理会话）：代理只在投屏真正结束时关，上一集的会话线程退出时若已被新的一集接替就不关；打开代理、接替与关代理都在同一把锁里。同一台电视换集时上一集的会话只退出（`Leave`），不再给电视发 `Stop`：新会话自己先停再设地址，上一集那次 `Stop` 若卡在一次慢请求（最长 5 秒）后才到，会把刚开播的新一集停掉；换了电视时才让上一台停（`Stop`）。新的一集投不了（设备已不在、ISO、要中转的 DASH）时上一集照样停下，不让电视接着放上一集、手机却把它的进度记成新一集。
+- **高性能代理**：HLS 交给电视的是手机上 `CastProxy`（Java，`ServerSocket` + 线程池）的地址，会话 id 随机。代理取原列表（与播放器同一套数据源：带请求头、先查下载缓存），经 JNI 调 `cast::rewrite`：主列表的子列表换成代理地址；媒体列表先去广告，再把分片、密钥、初始化分段换成**绝对地址（电视直连 CDN）**——手机只交一份几十 KB 的列表。单个文件要带请求头、在本地、或要分段并发 / 能续期（网盘）时经代理中转，代理与本地播放用同一个传输引擎（电视只开一条连接也能满速，续期后旧地址自动换成新的）。HLS 要带请求头（Referer 等）或这一集已下载在本地时，分片才经代理中转（`/s`，支持 Range）。不需要请求头的 MP4 直接把原地址交给电视。DASH 只能让电视直接拉（`application/dash+xml`）：代理只改写 HLS 播放列表，中转一个 DASH 清单后电视取不到里面的分片，所以要带请求头或已下载的 DASH 报“不能投屏”。**只放行自己交出去的地址**：会话有一份放行清单，开头是这一集的地址，之后是改写列表时写进去的代理地址（`cast::rewrite` 交回的 `targets`：子列表，以及中转时的分片、密钥）；别的地址一律 403。所以拿到会话地址的设备（包括冒充电视的）也不能借手机带着这一集的请求头去访问别处。
+- **播放页**（`components/player/cast-control.ts`、`CastPanel.tsx`、`CastOverlay.tsx`）：投屏时本地播放器暂停（保留地址），画面换成投屏控制；投放只在一处发生——当前这一集解析出的地址与上次投出去的不同就投（开始投屏、手动换集、自动下一集都走这里）；电视的进度照常记历史；电视停下时位置离结尾不到 20 秒算播完，投下一集；结束投屏后在手机上从电视的位置接着播；离开播放页即结束投屏（没有别处能控制它）。投不了（`Cast.start` 报错）时 `store/cast.ts` 把状态记成 `error`、原因写进 `error`，投屏层直接显示，不抛给调用方（调用处都是 `void startCast(...)`）。退到后台、息屏时由后台播放服务保住进程（见“后台播放”），通知栏与锁屏控制的是电视。
+
+**错误文案在 TSX**：`lib/playback-error.ts` 把 `code` / `status` 转成中文；原始信息只写日志。
+
+### 去广告（`ext/ntv-player/src/ads/`）
+
+资源站常在 HLS 点播列表里插一段固定广告（实测量子、暴风、非凡每集 1～3 处，每处 17～40 秒），特征各不相同：量子、暴风把广告放在别的目录；非凡与正片同目录同名，但按 30 帧切片（正片 25 帧）；量子的部分片源与正片同目录同名、编号却是另一套；也有不写分隔直接混进来、或用 SCTE-35 `CUE-OUT/IN` 标出的。
+
+- **接入点**：`HlsMediaSource.Factory.setPlaylistParserFactory(new AdFilter())`；`AdFilter`（Java）读出播放列表文本，经 JNI 调 `ads::strip`，再交给 Media3 默认解析器。非 HLS 地址不经过它；任何异常都按原样播放。下载与投屏用同一个入口。
+- **切单元**（`playlist.rs`）：只处理带 `#EXT-X-ENDLIST` 的点播列表。遇到 `#EXT-X-DISCONTINUITY`、同组内分片目录变化、CUE 标记就开新单元，统计时长、目录、域名、文件名格式（数字记 `#`、长哈希记 `H<长度>`）、末尾编号、各分片时长、路径关键字。
+- **判定**（`rules.rs`）：时长最长的单元代表正片、一定保留。其余单元比较：短（≤ 60 秒且不到其余内容的 1/4）、异目录 / 异域名、异名、编号错位（与其他单元重复或远离其编号范围）、异帧率（正片时长都在某帧率整帧上，它过半不在）、夹在中间（且短于单元时长中位数的一半、编号不接续）、关键字（`ad`、`adjump`、`guanggao` 等目录）、CUE。有分隔时「短 + 任一异常」即删；没有分隔时要「短 + 异目录 + 异域名或异名 + 夹在中间或异帧率」。规则表见 `rules.rs` 的模块注释。
+- **重建**（`rebuild.rs`）：保留全局标签；被删单元里的 `#EXT-X-KEY` / `#EXT-X-MAP` 补到下一个保留的分片前；删除处补分隔。
+- **兜底**：要删的超过全片 20% 时视为误判，原样播放（如意等每 5～10 个分片一个分隔的列表，靠这条与「编号接续」保护）。
+- 样本在 `tests/fixtures/ads/`：量子（独立目录、编号跳开）、暴风、非凡、如意（频繁分隔、无广告）。
+- 已知局限：与正片同目录、同名格式、同帧率、无编号（哈希名）且在片头或片尾的广告，仍识别不出。
+- 去广告在播放器线程上同步执行，属于性能敏感路径，不开放给插件。
+
+## 界面
+
+- **默认深色**：`nsh.json` 的 `appearance: "dark"`；`theme.json` 另有一套浅色色板（iOS 浅色模式的系统色），主题插件 `appearance: "light"` 时用它打底，播放页始终深色。圆角两个 token：`radius`（卡片、输入框、横版卡、分类方块，12）与 `radius-artwork`（海报、剧照，10）。深色色板：深石墨底（`#0E0F13`，带一点冷调，比纯黑柔和；播放器背后仍是纯黑）、`#1B1C21` 分组卡片、浅灰胶囊主按钮配黑字；柔和蓝 `#4C8DFF`（`highlight`）是唯一强调色。主题插件可以改任意颜色 token 与两个圆角。
+- **玻璃材质**（`ui/glass.tsx`）：浮层控件（底部导航、返回钮、播放钮、工具组）第一个子元素放 `GlassBackdrop`。默认毛玻璃：`backdropFilter: blur(24px)` + `glass` 底色 + `glass-border` 细边（Android 12+ 由 nsh 用 `RenderEffect` 模糊，更早的系统只剩半透明底）。主题插件给了着色器时改用 nsh 的 `Shader`（WGSL，`sample_backdrop` 读背后的画面），下面垫一层不模糊的 `glass` 底色：nsh 取到背后画面之前（刚挂上、切回 Tab 的头几帧）`sample_backdrop` 是透明的，着色器按它的透明度输出，就露出底色而不是黑块。设备不支持着色器时仍是毛玻璃；着色器在取主题时先编译检查，编译不过就丢掉。卡片上的播放钮用 `GlassBackdrop frosted`，着色器主题下也只用毛玻璃：着色器每个看得见的控件每帧都要取一次背后画面（UI 线程上录制、渲染线程画、读回），一屏十来个播放钮横向滑动时 120 Hz 屏会掉帧，毛玻璃由渲染线程直接模糊。底部导航的选中底块用 `glass-active`（默认不透明深灰，主题可改）。
+- **文字层级**：分区标题 22 粗体加强调色“全部”（`SectionHeader`）、正文 17、卡片标题 15、说明 13。Tab 根页面不放页面大标题。
+- **面板**（`ui/sheet.tsx`）：底部面板上沿 20 圆角、顶端拖动条、17 号粗体标题；面板里的分区用 `PanelSection`（13 号灰色小标题，右侧可放一个操作），内容与标题同一条 16 点左边距。多选一的选项列表、长按菜单共用 `BOTTOM_SHEET` / `SHEET_BACKDROP`。
+- **选择类控件**：开关（`ui/choice.tsx` 的 `Toggle`，iOS 式，开时为强调色）、“多选一”行（`SelectRow`，点按从底部弹出选项）、长按菜单（`ui/menu.tsx` 的 `HoldMenu`，排序等）。配置项表单、播放源与网页解析的启用都用它们。
+- **区块**（`components/sections/`）：首页与详情页按插件给的排布画：`SectionBlock` 按排布分派，影视排布给了榜单时按需加载并有“查看全部”；横版行（`media-rows.tsx`）、分类方块 / 人物 / 图片（`rows.tsx`）、资料与文字（`text.tsx`）。
+- **页面骨架**（`ui/page.tsx`）：隐藏系统标题栏，自绘透明顶栏；`bar="overlay"` 时内容铺到状态栏下；`bar="bare"` 什么都不加，内容自己避开状态栏（“我的”分栏页：Android 上每个导航栈页面都按整屏报告状态栏的高度，右栏里的页面会自己留，外层再留就重复了）。列表、表单、说明类页面的正文用 `PageBody`（可滚动，平板上居中成最宽 720 的一栏）。
+- **平板适配**（`ui/layout.ts`，页面与组件只从这里取，不各自判断设备）：
+  - `TABLET`：`platform.idiom === "pad"`（Android 上最短边 ≥ 600dp），运行期间不变；`wideLayout()`：平板横放，随旋转变化（`windowSize` 订阅）。
+  - 页边距 `GUTTER_X` / `GUTTER_MX`：手机 16、平板 48。分区标题、横向滚动行的 `contentClass`、正文、海报网格（`PosterGrid` 的内边距加格子间距）都用它，内容左缘对齐成一条线；`BLEED_X` 抵消外层边距。
+  - 可读宽度 `READABLE`（最宽 720、居中）：`PageBody`、正文与资料卡片的最大行宽；底部面板（`BOTTOM_SHEET`）最宽 600 居中（`mx-auto`：nsh 的底部面板忽略 `self-center`）。
+  - 尺寸大一档：海报行 w-36、小横版卡 w-72、分类方块 w-44 × h-24、头像 w-24、剧照 w-80；首页大横版卡按屏宽扣掉页边距横放排 2.2 张、竖放 1.25 张。
+  - 海报网格的列数（`posterColumns`）按网格量出来的宽度（`onLayout`），每列至少 128、至少 3 列；窄于 600 的网格（竖放的“我的”右栏）边距按手机（`compactGrid`）；旋转后列数变了重建列表。
+  - “我的”左栏宽度（`sidebarWidth()`）：屏宽的 36%，在 300～340 之间。
+  - 宽屏版式：详情页侧栏。版式只是不同的摆放，状态（播放区、播放器）在页面上，旋转不丢。
+- **平板顶栏与搜索**（`pages/main/TabletHome.tsx`、`ui/search-field.tsx`）：顶栏浮在首页上（背后从底色到透明的渐变），首页的第一排从它下面开始。搜索框一直是同一个输入框：获得焦点（或直接打字）时展开，宽度变化用 `ViewRef.animateLayout` 的弹簧（原生布局动画，被推开的按钮随之移动；减少动效时直接到位），宽度不是 CSS 过渡能动的属性。首页淡出 / 淡回与 Tab 一样是盖一层底色改它的透明度；首页一直挂着，收回后滚动位置不变。返回键在搜索展开且首页在最上面时收起搜索（`BackHandler`）。
+- **Tab 导航**（`ui/tab-layout.tsx`，手机）：悬浮的玻璃胶囊，只有图标。选中底块由原生弹簧动画滑过去，新 Tab 内容淡入（盖一层页面底色再淡出，不改内容的透明度：玻璃采样背后画面时会算上祖先的透明度，整页透明淡入会让页内的玻璃钮先黑一下）。
+- **页面末尾留白**（`ui/layout.ts` 的 `PAGE_END`）：可滚动页面的最后一块在安全区之上再留 24 点（`PageBody`、海报网格、详情页、播放页、选择播放源页、平板“我的”左栏都用它）；只写安全区不够，三键导航与没有手势条的设备上它是 0。底部面板在安全区之上留 12 点。
+- **操作进行中不闪**：按钮的 `busy` 不响应点击，立即显示加载圈与 `busyLabel`（“正在保存”），至少显示 0.6 秒（很快完成的操作也不一闪就没）；表单保存中输入框只是暂时不能改（`readonly`，不变暗）；保存成功在按钮上写“已保存”两秒，不插一行字把下面的内容推开，出错才在下面写原因。
+- **不显示滚动条**：所有竖向 `Scroll` / `List` 都写 `scrollbar={false}`。
+- **观看进度**（`ui/progress-ring.tsx`）：环形进度画在圆形玻璃播放钮的外圈。
+- **启动画面**：系统启动屏只有深石墨底色（`android.launchScreen.image` 是透明的 `assets/launch/blank.png`；不放图片时 Android 12+ 会显示启动器图标）。应用挂上后由启动遮罩（`ui/launch-cover.tsx`）在同样的底色上淡入正中 96dp 的应用 logo（`assets/launch/logo@3x.png`，由 `tools/gen-icon.mjs` 生成），首页第一屏就绪时 logo 微微放大、遮罩淡出（插件太慢时 1.5 秒后也退场）。系统启动屏不画 logo 是因为它在应用第一帧就撤掉，而遮罩要等 JS 挂上，中间会空几帧，logo 会消失再出现；nsh 没有拖住系统启动屏的办法。
+- **影视图片**（`ui/artwork.tsx` + `lib/remote-image.ts`）：插件声明了 `@imageReferer` 时用 `fetch` 带 Referer 下载成 blob URL；同时最多下载 6 张，失败重试一次，LRU 缓存 300 张。
+
+## 关键决定
+
+| 决定 | 原因 |
+|---|---|
+| 一切业务都走插件，内置的也是 | 框架只留通用部分；内置插件走同一份约定，等于随时在验证约定够不够用 |
+| 插件不画界面，只给描述（区块与排布、主题 token 与着色器） | release 构建禁止执行字符串代码，TSX 侧跑不了插件的界面；签名包要我们签名、还得自己嵌原生视图，第三方用不了。描述式既能定制，又保证外观统一 |
+| 插件引擎用 nsh 自带的 QuickJS（`quickjs-jit` 同版本） | 同一个 crate 在构建图里只有一份，不重复链接 C 库；比 Boa 快 3～5 倍，APK 小 17.8 MB |
+| 每次调用一个新运行时，状态放 `storage` | 插件之间、调用之间完全隔离，限制按调用计；创建一次约 0.1 ms |
+| 只有脚本插件，没有原生插件 | 第三方插件不可能是原生代码（运行时不能加载别人的原生代码），内置插件也用脚本，才能证明插件机制本身够用、并让内置插件随订阅单独更新。重活（编码、JSON、XML、哈希）由宿主做成原生能力交给脚本调用 |
+| 分段并发在播放器里做，插件只声明 `connections` | 插件沙箱没有流式通道（单个请求 15 秒、正文是文本或 Base64、一次调用 64 MB），视频数据不该从插件里过；放在数据源这一层，播放、下载、投屏都受益，插件写一个数字就够 |
+| 插件可以直接粘贴脚本添加 | 一个插件就是一个文件；不放到网上也能装，写插件时改完粘贴新版本即可。没有地址的不自动更新，按 id 认同一个插件 |
+| WebDAV、SMB 是内置插件，夸克只是示例；示例插件只留夸克这一个 | WebDAV、SMB 是协议，不依赖哪一家服务、几乎不变，用户最常用（NAS、OpenList 挂载），内置后不用订阅；夸克是抓包得来的私有接口，随时会变、也有合规风险，只作为“网盘插件怎么写”的示例。别的扩展点的真实例子就是内置插件（豆瓣、TMDB、苹果 CMS、液态玻璃），再留一份玩具示例只会两份代码各改各的；文档里的片段直接可用 |
+| 嵌套的片库目录：选目录时不让在已添加的目录下面再加；先加子目录再加上层的，上层扫描时跳过子目录，删子目录时影片交给上层 | 重复扫同一批目录会让网盘请求翻倍（两个目录同时扫，缓存也帮不上），部数也对不上；目录 path 是插件的写法，看不出上下级，只能靠选目录时一路点进来的路径与扫描时遇到。子目录保留为独立的目录（不自动并进上层），手动选过的影视不丢 |
+| 播放源是“插件 + 实例” | 资源站只差接口地址；一个插件多个实例，表单由 `@field` 生成，不用为每种播放源写页面 |
+| 解析插件用 `@match` 声明范围，与 `@hosts` 分开 | “哪些地址交给我”与“我能访问哪里”是两回事；按域名匹配，结果可缓存 |
+| 播放源自己的地址由它自己换（`source.resolve`），网页解析只做跨播放源的网页 | 网盘的签名直链、要登录状态的地址只有那个播放源懂：交给它自己，不出现在用户的设置里、也不会被误停用，地址可以是插件自己定的写法；网页播放页（官方平台、分享页）与播放源无关、解析服务常换，才做成用户选装、排序的独立插件 |
+| 压在视频上的按钮与手势提示不用玻璃（`variant="video"`、`GlassTint`：同样的半透明底与细边，不取背后的画面） | 玻璃取背后的画面时会把视频的 SurfaceView 画进自己的图层，Android 按那个图层的变换重新摆放视频：按钮按下一缩放、拖动时手势提示一出现，整个视频就缩一下。玻璃本来也取不到 SurfaceView 里的视频（只剩半透明底），换掉看不出差别 |
+| 杜比视界配置档 7 在没有对应解码器时改成 HEVC HDR10 播放（解析器那一层改格式），不在渲染器里补退路 | Media3 选解码器时退路是写死的（`MediaCodecUtil.getAlternativeCodecMimeType` 只认配置档 4、8 等），渲染器里补要同时改能力判断、解码器列表与配置，改格式一处就让后面全按 HEVC 走；Kodi、Jellyfin 也这样播配置档 7。代价是丢掉杜比视界的动态元数据，信息面板显示 HDR10 |
+| 外挂字幕的配对（同名、集号、字幕文件夹、语言标注）也放在宿主（`domain/naming/subtitles.rs`），结果随 `classify` 给出，不另开函数 | 原来只有 SMB 插件自己写了“同名开头”，夸克、WebDAV 没有；规则与认片一样各插件共用。配对要看整层目录（哪部是唯一的电影、几部剧时比片名），与 `classify` 的输入相同，一起算最省事。字幕文件夹要多列一个目录，只在 `detail` 时由插件列（`search` 与片库扫描不需要字幕） |
+| 认片（文件名、文件夹名 → 影片）放在宿主（`domain/naming`，插件经 `media.parseName` / `media.classify` 调用），不写在插件里；自己写，不用 hunch（guessit 的 Rust 移植） | 夸克、WebDAV、SMB 三个插件原来各抄一份正则，遇到新写法要改三处，第三方插件还得自己再写。hunch 认英文发布名很好，但试了国内网盘常见的写法：网站广告前缀（“[电影天堂www…]沙丘2”认成“电影天堂”）、字幕组方括号（认成“国漫”）、“请回答1988”（1988 当年份）、中英混写都认错，还是要自己再包一层中文规则；它已进入维护模式。自己写的按“切词 + 词表”，规则与测试都在一处 |
+| SMB 用纯 Rust 的 smb2，不用 smbj、不用 `smb` crate | smbj（Java）依赖的 BouncyCastle 一个 jar 就 10 MB，nsh 打包不裁剪；`smb` crate 依赖的 sspi 锁死了一串预发布版加密库（pkcs1、p256……），与 nsh 自带的 QuickJS 标准库要的正式版冲突，应用链接不起来。smb2 的 NTLM 自己实现、依赖都是正式版，按位置读支持并发、自动重连，每个 ABI 约 1.4 MB |
+| SMB 列目录给插件、读文件在播放器里 | 与 HTTP 的分工一样：插件只找片、给地址与凭据，视频数据不从插件沙箱过；凭据放请求头不进地址，历史与下载记录里没有密码 |
+| 去广告不开放给插件 | 在播放器线程上同步执行，起播延迟敏感 |
+| 存储键换新、不做迁移 | 约定：不保留向后兼容 |
+| Tab 导航自绘，不用系统 `TabBar` | 图标是 Canvas 画的；悬浮玻璃胶囊只能自绘 |
+| 选择播放源的结果按实例分组、不按片名合并 | 同名不同片、译名不同时合并容易出错 |
+| 播放历史与收藏按影视记录，不按播放源影片 | 换播放源后进度与收藏不丢 |
+| 平板判断用 `platform.idiom` | 手机横屏宽度也有 640dp |
+| 平板不用 Tab，“我的”做成分栏页 | 大屏上底栏或侧栏为三个入口占一条边不划算；搜索只是首页上的一个动作，原地展开比切页连贯；“我的”全是设置与列表，iPad 设置的分栏让左栏常驻、右栏切换，少一层进出 |
+| “我的”分栏用两个导航栈，不用 nsh 的 `SplitView` | Android 上 `SplitView` 是可拖动宽度的停靠区，外观与行为都不是要的；两个 `NavStack` 并排，返回键由 nsh 交给最里层能退的栈，正好是分栏的行为 |
+| 平板的宽屏版式按方向（横放）切换，不按宽度断点 | 平板竖放也有 600～800dp，按宽度会在大平板竖放时也切到侧栏，左栏太窄；方向与“横放才有富余的横向空间”一致 |

@@ -1,9 +1,9 @@
-# 清单
+# Manifest
 
-插件文件开头的声明块：插件是谁、提供哪些扩展点、能访问什么、需要用户填写什么。应用在安装、更新与**每次调用**时都会读它（调用时据此决定能调用哪些函数、能访问哪些域名、交出哪些配置项）。
+The declaration block at the top of the plugin file: who the plugin is, which extension points it provides, what it may access and what the user has to fill in. The app reads it when installing and updating and on **every call** (the call then decides which functions may be called, which hosts may be reached and which config items are handed over).
 
 ```js
-// 声明块前可以有其他注释（版权说明等）
+// Other comments may precede the declaration block (copyright notes and so on)
 // ==NTVPlugin==
 // @id           my-dav
 // @name         我的网盘
@@ -19,126 +19,126 @@
 // ==/NTVPlugin==
 ```
 
-格式规则：
+Format rules:
 
-- 从 `// ==NTVPlugin==` 到 `// ==/NTVPlugin==`，中间**每一行都必须是 `//` 注释**，否则报“声明块只能由 // 注释行组成”；
-- 每个字段一行：`// @字段 值`，字段名与值之间至少一个空白；
-- 可以重复的字段（`@provides`、`@hosts`、`@match`、`@setting`、`@field`、`@option`）写多行会累加；
-- 不认识的字段忽略（留给以后的 API 版本）；不以 `@` 开头的注释行忽略，可以当说明写。
+- From `// ==NTVPlugin==` to `// ==/NTVPlugin==`, **every line in between must be a `//` comment**, otherwise "the declaration block may only consist of // comment lines" is reported;
+- One field per line: `// @field value`, with at least one blank between the field name and the value;
+- Repeatable fields (`@provides`, `@hosts`, `@match`, `@setting`, `@field`, `@option`) accumulate when written on several lines;
+- Unknown fields are ignored (reserved for later API versions); comment lines that do not start with `@` are ignored and may be used as notes.
 
-## 字段
+## Fields
 
-| 字段 | 必填 | 说明 |
+| Field | Required | Description |
 |---|---|---|
-| `@id` | 是 | 小写字母、数字、`-`、`_`、`.`。同 id 视为同一个插件：更新靠它认，存储与配置项按它存。不能与内置插件（`douban`、`tmdb`、`liquid-glass`、`maccms`）或已订阅的插件重名。发布后不要改 |
-| `@name` | 是 | 显示名 |
-| `@version` | 是 | 正整数。订阅更新时比较，**发新版本必须增大** |
-| `@api` | 是 | 插件 API 版本，目前为 `2`，必须与应用的相同：比应用的大时提示更新应用，比应用的小时提示更新插件（旧版本的插件不再支持） |
-| `@provides` | 是 | 提供的扩展点：`catalog`、`source`、`resolver`、`theme`，空格分隔，至少一个；写了不认识的报错 |
-| `@description` | 否 | 一段说明，显示在插件页与添加确认框里 |
-| `@hosts` | 否 | 脚本可访问的域名，空格分隔。见下文“域名” |
-| `@imageReferer` | 否 | 加载插件给出的图片（海报、剧照、头像）时带的 Referer，须为 http(s) 地址。豆瓣图片不带会返回 418 |
-| `@setting` | 否 | 插件级配置项：`@setting 名称 类型 说明`。见下文“配置项” |
-| `@field` | 否 | 实例级配置项（**只用于 `source`**）：`@field 名称 类型 说明` |
-| `@option` | `select` 配置项必填 | `select` 配置项的一个选项：`@option 配置项名称 值 显示名` |
-| `@match` | `resolver` 必填 | 能解析的地址的域名，写法同 `@hosts` |
-| `@login` | 否 | 扫码登录：`@login qrcode 配置项`，配置项是登录得到的凭据存进的那一项（声明过的文本类配置项）。它是 `@setting` 时在插件页登录，是 `@field` 时在添加、编辑播放源时登录。见[扫码登录](login.md) |
+| `@id` | yes | Lowercase letters, digits, `-`, `_`, `.`. The same id means the same plugin: updates are recognized by it and storage and config items are kept under it. It must not collide with a built-in plugin (`douban`, `tmdb`, `liquid-glass`, `maccms`) or an already subscribed plugin. Do not change it after publishing |
+| `@name` | yes | Display name |
+| `@version` | yes | Positive integer. Compared when updating a subscription, **a new release must increase it** |
+| `@api` | yes | Plugin API version, currently `2`, which must match the app's: a larger one asks the user to update the app, a smaller one asks to update the plugin (old API versions are no longer supported) |
+| `@provides` | yes | The extension points provided: `catalog`, `source`, `resolver`, `theme`, space separated, at least one; an unknown one is an error |
+| `@description` | no | A paragraph shown on the plugin page and in the add confirmation |
+| `@hosts` | no | Hosts the script may reach, space separated. See "Hosts" below |
+| `@imageReferer` | no | The Referer sent when loading images the plugin provides (posters, stills, avatars), must be an http(s) URL. Douban images return 418 without it |
+| `@setting` | no | Plugin-level config item: `@setting name type description`. See "Config items" below |
+| `@field` | no | Instance-level config item (**only for `source`**): `@field name type description` |
+| `@option` | required for `select` items | One option of a `select` config item: `@option item value display name` |
+| `@match` | required for `resolver` | Hosts of the URLs it can resolve, written like `@hosts` |
+| `@login` | no | QR code login: `@login qrcode item`, where the item is the one the credentials are stored in (a declared text-like config item). With `@setting` the login happens on the plugin page, with `@field` when adding or editing a playback source. See [QR code login](login.md) |
 
-一个插件可以同时提供几个扩展点，比如一个站点既有影视资料又能播放，还带一套配色：`@provides catalog source theme`。
+A plugin can provide several extension points at once, e.g. a site that has metadata, plays video and ships a color scheme: `@provides catalog source theme`.
 
-每个扩展点的函数放在**与扩展点同名的导出对象**里，宿主按「扩展点.函数名」调用（以这个对象为 `this`）；插件级的 `validate` 导出在顶层。几个扩展点的同名函数（媒体库与播放源都有 `search`、`detail`）因此互不冲突：
+The functions of each extension point live in **an exported object of the same name**, the host calls them as "extension point.function name" (with that object as `this`); the plugin-level `validate` is exported at the top level. Same-named functions of several extension points (both the media library and playback sources have `search` and `detail`) therefore do not collide:
 
 ```js
-export function validate() {}                         // 插件级：测试 @setting（可选）
+export function validate() {}                         // plugin level: tests @setting (optional)
 export const catalog  = { lists, list, detail, search, related };
 export const source   = { search: findPlayable, detail: playableDetail, validate: checkSite };
 export const theme    = { get };
 ```
 
-框架只在插件声明了对应扩展点时才调用；声明了却没导出要调用的函数时报“插件没有导出函数 catalog.list”。几个扩展点的同名函数（媒体库与播放源都有 `search`、`detail`）互不干扰，`ext/ntv-native/src/application/runtime.rs` 的测试“一个插件几个扩展点”就是这样一个插件。
+The framework only calls a plugin when it declares the matching extension point; declaring one but not exporting the function it wants to call reports "the plugin does not export catalog.list". Same-named functions of several extension points (both the media library and playback sources have `search` and `detail`) stay apart, and the "one plugin, several extension points" test in `ext/ntv-native/src/application/runtime.rs` is exactly such a plugin.
 
-提供几个扩展点的插件在「我的 → 插件」里只占一行（副标题列出它提供的功能），按功能筛选时在每个对应的筛选里都出现；插件仓库的索引里用 `provides` 写明（见[发布](publishing.md#插件仓库索引)）。
+A plugin providing several extension points takes one row in "Mine → Plugins" (the subtitle lists the capabilities it provides) and appears under each matching capability filter; a plugin repository index states them with `provides` (see [publishing](publishing.md#plugin-repository-index)).
 
-## 域名（`@hosts`、`@match`）
+## Hosts (`@hosts`, `@match`)
 
-| 写法 | 匹配 |
+| Written as | Matches |
 |---|---|
-| `example.com` | `example.com` 本身与它的所有子域名（`api.example.com`、`a.b.example.com`） |
-| `*.example.com` | 同上（与不写 `*.` 等价） |
-| `*` | 任意域名 |
+| `example.com` | `example.com` itself and all of its subdomains (`api.example.com`, `a.b.example.com`) |
+| `*.example.com` | The same (equivalent to omitting `*.`) |
+| `*` | Any host |
 
-- 大小写不敏感；端口、路径不参与比较；只允许 http / https。
-- 地址按 WHATWG URL 规范解析后再比对（与真正发请求用的是同一个解析结果），`https://evil.com\@example.com/` 这类写法绕不过去。
-- 重定向的每一跳都重新检查：声明域名上的开放重定向不能把请求带到别处。
-- 不写 `@hosts` 就不能联网。
+- Case insensitive; ports and paths take no part in the comparison; only http / https are allowed.
+- URLs are parsed according to the WHATWG URL standard before comparing (the same parse result is used for the actual request), so tricks like `https://evil.com\@example.com/` do not get through.
+- Every redirect hop is checked again: an open redirect on a declared host cannot carry the request elsewhere.
+- Without `@hosts` the plugin cannot go online at all.
 
-**谨慎用 `*`**：添加和更新时，用户看到的是“可访问：任意域名”。只有地址本来就由用户填写的插件（WebDAV、自建服务）才需要它。
+**Use `*` with care**: when adding or updating, the user sees "can access: any host". Only plugins whose URL the user fills in anyway (WebDAV, self-hosted services) need it.
 
-## 配置项（`@setting`、`@field`、`@option`）
+## Config items (`@setting`, `@field`, `@option`)
 
 ```js
-// @setting  TMDB_TOKEN  secret   API 读访问令牌
-// @setting  PROXY       url?     代理地址
-// @setting  ADULT       bool     显示限制级内容
-// @setting  REGION      select   地区
-// @option   REGION      cn       中国大陆
-// @option   REGION      us       美国
-// @field    api         url      接口地址
+// @setting  TMDB_TOKEN  secret   API read access token
+// @setting  PROXY       url?     Proxy URL
+// @setting  ADULT       bool     Show adult content
+// @setting  REGION      select   Region
+// @option   REGION      cn       Mainland China
+// @option   REGION      us       United States
+// @field    api         url      API URL
 ```
 
-| 部分 | 规则 |
+| Part | Rule |
 |---|---|
-| 名称 | 字母开头，字母、数字、`_`。`@setting` 与 `@field` 合在一起不能重名。脚本里是 `config.名称` |
-| 类型 | 见下表；文本类（`text`、`secret`、`url`）后面加 `?` 为可选 |
-| 说明 | 输入框或开关、选项行的标题；不写时用名称 |
+| Name | Starts with a letter, then letters, digits, `_`. `@setting` and `@field` together must not repeat a name. In the script it is `config.name` |
+| Type | See the table below; text-like types (`text`, `secret`, `url`) are optional when followed by `?` |
+| Description | The label of the input, switch or option row; the name is used when omitted |
 
-| 类型 | 界面 | 没填时 | 插件拿到的值 |
+| Type | UI | When empty | The value the plugin gets |
 |---|---|---|---|
-| `text` | 输入框 | 必填（`text?` 可不填） | 字符串（去掉首尾空白）；可选项没填时不出现 |
-| `secret` | 隐藏输入，编辑页不回显 | 同上 | 同上 |
-| `url` | 网址键盘 | 同上 | 同上 |
-| `bool` | 开关 | 关 | `true` / `false` |
-| `select` | “多选一”行，点按弹出选项 | 第一个选项 | 选中项的值（字符串） |
+| `text` | Input field | Required (`text?` may be empty) | A string (trimmed); an empty optional item is absent |
+| `secret` | Hidden input, not echoed on the edit page | Same as above | Same as above |
+| `url` | URL keyboard | Same as above | Same as above |
+| `bool` | Switch | Off | `true` / `false` |
+| `select` | A "choose one" row that opens the options on tap | The first option | The value of the selected option (a string) |
 
-`select` 的选项用 `@option 配置项名称 值 显示名` 声明，按书写顺序排列；值是存下、交给插件的，显示名是给用户看的（不写时用值）。改显示名不影响用户已经选的值，改值则会让老用户的选择退回第一项。`bool` 与 `select` 总有值，所以不能加 `?`，也不会让插件变成“需要配置”。
+The options of a `select` are declared with `@option item value display name`, in the order written; the value is stored and handed to the plugin, the display name is for the user (the value when omitted). Changing a display name does not affect values users already picked, changing a value sends existing users back to the first option. `bool` and `select` always have a value, so they cannot take `?` and never make the plugin "needs configuration".
 
-两种配置项的区别：
+The difference between the two kinds of config item:
 
-| | `@setting` 插件级 | `@field` 实例级 |
+| | `@setting` plugin level | `@field` instance level |
 |---|---|---|
-| 填几份 | 每个插件一份 | 每个播放源实例一份 |
-| 在哪填 | 「我的 → 插件 → 插件页」 | 「我的 → 播放源 → 添加播放源」 |
-| 典型用途 | API 令牌、账号、内容偏好、主题配色 | 资源站接口地址、WebDAV 目录、线路偏好 |
-| 测试 | 顶层 `validate()`（可选），插件页“保存”时调用 | `source.validate()`（可选），“测试并保存”时调用 |
-| 可用于 | 所有扩展点 | 只有 `source` |
+| How many | One per plugin | One per playback source instance |
+| Filled in at | "Mine → Plugins → plugin page" | "Mine → Playback sources → Add playback source" |
+| Typical use | API tokens, accounts, content preferences, theme colors | Site API URLs, WebDAV directories, line preferences |
+| Testing | The top-level `validate()` (optional), called when saving on the plugin page | `source.validate()` (optional), called by "Test and save" |
+| Available to | All extension points | `source` only |
 
-- 必填的插件级配置项没填全时，插件不能用作首页来源、不能选为主题、不参与网页解析，用它添加的播放源标“不可用”。
-- 值只存在用户设备上，不进插件文件、不进安装包。脚本只拿得到**清单声明过**的项，见[宿主能力 · config](host-api.md#config配置项)。
-- 两个 `validate` 都可以返回整理过的值（如规范化后的地址）：宿主只采用这一层声明过、类型对得上的项（`bool` 要布尔值，`select` 要是声明过的选项），见[播放源 · validate](source.md#validate测试连接并整理配置项)与[媒体库 · validate](catalog.md#validate可选)。
-- 播放源实例的开关与选项可以在“编辑播放源”里直接改，不重新测试；文本类实例配置项要删掉实例重新添加。
+- When a required plugin-level config item is incomplete the plugin cannot be used as the home source, chosen as the theme or used for web resolution, and playback sources added with it are marked "unavailable".
+- Values are stored only on the user's device and never enter the plugin file or the package. The script only sees the items **declared in the manifest**, see [host capabilities · config](host-api.md#configconfig-items).
+- Both kinds of `validate` may return normalized values (a normalized URL, say): the host only adopts items declared at that level with a matching type (`bool` needs a boolean, `select` must be a declared option), see [playback source · validate](source.md#validate-test-the-connection-and-normalize-config-items) and [media library · validate](catalog.md#validate-optional).
+- The switches and choices of a playback source instance can be changed directly under "Edit playback source" without testing again; text-like instance config items require deleting the instance and adding it again.
 
-## 校验失败时的提示
+## Messages when validation fails
 
-| 情况 | 提示（“插件清单无效：”之后） |
+| Case | Message (after "invalid plugin manifest: ") |
 |---|---|
-| 没有声明块 | 缺少 // ==NTVPlugin== 声明块 |
-| 没有结束行 | 缺少 // ==/NTVPlugin== 结束行 |
-| 声明块里有代码 | 声明块只能由 // 注释行组成 |
-| id 不合规 | @id 应由小写字母、数字、-、_、. 组成 |
-| 缺名称 | 缺少 @name |
-| 版本不是正整数 | @version 应为正整数 / 缺少 @version（正整数） |
-| 缺 API 版本 | 缺少 @api（插件 API 版本） |
-| API 版本太新 | 插件需要 API 版本 N，应用只支持到 2，请更新应用 |
-| API 版本太旧 | 插件用的是旧的 API 版本 N，应用需要 2，请更新插件 |
-| 没写扩展点 | 缺少 @provides（catalog、source、resolver 或 theme） |
-| 扩展点拼错 | @provides 不认识「xxx」 |
-| 配置项名称或类型不对 | @setting 的名称应为字母开头的字母、数字、_ / @field api 的类型应为 text、secret、url、bool 或 select |
-| 开关、选项加了 ? | @setting ADULT：bool 与 select 总有默认值，不能加 ? |
-| 选项写法不对 | @option 应写成「配置项名称 值 显示名」 |
-| 选项没有对应的配置项 | @option REGION：没有这个配置项 / @option REGION：只有 select 配置项有选项 |
-| 选项重复 | @option REGION：选项「cn」重复 |
-| select 没有选项 | select 配置项 REGION 要用 @option 声明选项 |
-| 配置项重名 | 配置项「api」重名 |
-| 非播放源插件写了 @field | @field 只用于提供 source 的插件 |
-| 解析插件没写 @match | 提供 resolver 的插件要用 @match 声明能解析的地址 |
-| Referer 不是网址 | @imageReferer 应为 http(s) 地址 |
+| No declaration block | missing the // ==NTVPlugin== declaration block |
+| No closing line | missing the // ==/NTVPlugin== closing line |
+| Code inside the block | the declaration block may only consist of // comment lines |
+| Invalid id | @id must consist of lowercase letters, digits, -, _ and . |
+| Missing name | missing @name |
+| Version not a positive integer | @version must be a positive integer / missing @version (a positive integer) |
+| Missing API version | missing @api (plugin API version) |
+| API version too new | the plugin needs API version N while the app supports up to 2, please update the app |
+| API version too old | the plugin uses the old API version N while the app needs 2, please update the plugin |
+| No extension point | missing @provides (catalog, source, resolver or theme) |
+| Misspelled extension point | @provides does not know "xxx" |
+| Bad config item name or type | @setting name must start with a letter and contain only letters, digits and _ / @field api type must be text, secret, url, bool or select |
+| `?` on a switch or choice | @setting ADULT: bool and select always have a default, so ? is not allowed |
+| Bad option line | @option must be written as "config item value display name" |
+| Option without its config item | @option REGION: no such config item / @option REGION: only select config items have options |
+| Duplicate option | @option REGION: duplicate option "cn" |
+| select without options | the select config item REGION needs its options declared with @option |
+| Duplicate config item | duplicate config item "api" |
+| `@field` on a non-source plugin | @field is only for plugins providing source |
+| Resolver without `@match` | a plugin providing resolver must declare the URLs it can resolve with @match |
+| Referer is not a URL | @imageReferer must be an http(s) URL |

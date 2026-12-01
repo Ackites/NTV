@@ -1,93 +1,93 @@
-# 分段并发传输
+# Parallel ranged transfer
 
-网盘（夸克等）按**单条连接**的持续吞吐限速，不按账号限速：短请求满速，长连接被掐。quarkdrive-webdav 的实测（同一个 20 GB 文件、同一条直链）：
+Cloud drives (Quark and others) throttle the sustained throughput of a **single connection**, not the account: short requests run at full speed, long-lived connections get cut. Measured with quarkdrive-webdav (the same 20 GB file over the same direct link):
 
-| 方式 | 吞吐 |
+| Method | Throughput |
 |---|---|
-| 单条连接 | 约 10 Mbps |
-| 4 条连接同时拉相邻区间 | 约 300 Mbps |
-| 8 条连接 | 约 62 Mbps（被限流） |
+| One connection | About 10 Mbps |
+| 4 connections fetching adjacent ranges at once | About 300 Mbps |
+| 8 connections | About 62 Mbps (throttled) |
 
-播放器（ExoPlayer）、下载器（Media3）和电视拉单个文件时都只用一条连接，4K 原盘（40～80 Mbps）会一直卡。所以 `ntv-player` 里有一个传输引擎：把文件切成块，用几条连接同时拉，按顺序交给读的人。播放、下载与投屏中转都用它。
+The player (ExoPlayer), the downloader (Media3) and a TV fetching a single file all use one connection only, so 4K discs (40 to 80 Mbps) stall forever. `ntv-player` therefore contains a transfer engine: it cuts the file into blocks, fetches them over several connections at once and hands them to the reader in order. Playback, downloads and the casting relay all use it.
 
-## 插件怎么用
+## How a plugin uses it
 
-插件只声明，不碰数据（沙箱里没有流式通道，也不该有）：
+A plugin only declares, it never touches the data (the sandbox has no streaming channel, and should not):
 
-| 字段 | 写在哪 | 说明 |
+| Field | Written where | Description |
 |---|---|---|
-| `connections` | 选集、解析结果 | 同时用几条连接（1～8，不写为 1）。只对单个文件（mp4、mkv 等）有效，HLS 本来就是一段段的短请求。解析结果写了就用它，否则沿用选集的 |
-| `key` | 选集 | 文件的稳定标识（如网盘文件 id）。不写时为选集地址：多数情况下选集地址本身就是稳定的（插件自己的播放地址、交给 resolver 的页面地址），只有选集直接给签名直链时才要写 |
+| `connections` | Episodes, resolved results | How many connections at once (1 to 8, 1 when omitted). Only effective for single files (mp4, mkv and so on); HLS is short requests by nature. When a resolved result sets it that wins, otherwise the episode's value is used |
+| `key` | Episodes | A stable identity of the file (the cloud drive file id, say). When omitted it is the episode URL: in most cases that URL is already stable (the plugin's own playback URL, a page URL handed to a resolver), so it is only needed when the episode gives a signed direct link |
 
-换来的地址写了 `expiresAt`（过期时间，毫秒时间戳）的，宿主**在到期前 1 分钟就换好**：播放页悄悄再换一次（换不来 30 秒后再试），下载轮询看到快到期就换；新地址交回同一个文件标识，传输引擎原处接着拉，不会撞上过期。
+When a resolved URL carries `expiresAt` (the expiry time as a millisecond timestamp) the host **swaps in a new one a minute before it expires**: the playback page renews it quietly (retrying 30 seconds later if it fails) and the download poll renews when a download is about to expire; the new URL goes back to the same file identity and the transfer engine continues in place instead of hitting the expiry.
 
-另外，**换来的地址能续期**（选集写了 `resolve: true`、由播放源自己的 `source.resolve` 换的，或经网页解析换的）：播放、下载、投屏中直链过期（401 / 403 / 410）时，宿主再换一次新地址，从断开处接着拉。插件不用为此做任何事。
+In addition, **resolved URLs can be renewed** (the episode is marked `resolve: true` and resolved by the playback source's own `source.resolve`, or it went through a web resolver): when the direct link expires during playback, download or casting (401 / 403 / 410) the host resolves a new one and continues from where it broke off. Plugins need do nothing for this.
 
-完整的例子是 [plugin-sdk/examples/quark.js](../plugin-sdk/examples/quark.js)（夸克网盘：选集写 `resolve: true`，播放前由它自己的 `source.resolve` 换签名直链，4 条连接）。
+The complete example is [quark.js](../plugin-sdk/examples/quark.js) (the Quark cloud drive: episodes are marked `resolve: true` and its own `source.resolve` turns out the signed direct link before playback, with 4 connections).
 
-## 数据流
+## Data flow
 
 ```
-插件：选集 { url, resolve?, key?, connections? } ──source.resolve 或网页解析──▶ { url（签名直链）, headers, connections? }
+Plugin: episode { url, resolve?, key?, connections? } ──source.resolve or web resolver──▶ { url (signed direct link), headers, connections? }
   │
 TSX lib/playability.ts playUrlOf ──▶ PlayMedia { url, headers, key, connections, renewable }
-  │                                    （ext/ntv-player/src/media.rs，Java com.ntv.player.Media 读同一份 JSON）
-  ├─ 播放：<VideoPlayer media>              NtvPlayerView
-  ├─ 下载：Downloads.add({ media })         Downloads（DownloadRequest.data 里存着 media）
-  └─ 投屏：Cast.start({ media })            CastProxy（会话里存着 media）
+  │                                    (ext/ntv-player/src/media.rs, Java com.ntv.player.Media reads the same JSON)
+  ├─ Playback: <VideoPlayer media>          NtvPlayerView
+  ├─ Download: Downloads.add({ media })     Downloads (the media is stored in DownloadRequest.data)
+  └─ Casting: Cast.start({ media })         CastProxy (the media is stored in the session)
                       │
-          Http.network(media)：单个文件且 connections > 1 或 renewable 时
+          Http.network(media): a single file with connections > 1 or renewable
                       ▼
-          TransferDataSource（Media3 数据源）──▶ TransferHub（进程内唯一）──▶ OkHttp（只用 HTTP/1.1）
+          TransferDataSource (a Media3 data source) ──▶ TransferHub (one per process) ──▶ OkHttp (HTTP/1.1 only)
 ```
 
-- **缓存标识**：单个文件的 `MediaItem.customCacheKey` / `DownloadRequest.customCacheKey` 设成 `key`。下载缓存按它存取：直链换了，下载过的照样读本地、下了一半的接着下。HLS 不设（分片各有各的地址）。
-- **HTTP/1.1**：传输引擎的 OkHttp 客户端只用 HTTP/1.1。HTTP/2 会把几个请求合进同一条 TCP 连接，按连接限速的站上并发就白做了。
-- **不支持分段的站**：响应是 200（无视 Range）或没有 `Content-Range` 时，记下这个站（协议 + 主机 + 端口），这次与以后都改用普通的单连接读取。
+- **Cache identity**: for a single file `MediaItem.customCacheKey` / `DownloadRequest.customCacheKey` is set to `key`. The download cache is keyed by it: when the direct link changes, what was downloaded is still read locally and what was half downloaded continues. HLS is not set (its segments have their own URLs).
+- **HTTP/1.1**: the transfer engine's OkHttp client only speaks HTTP/1.1. HTTP/2 would fold several requests into one TCP connection, making concurrency pointless on a site that throttles per connection.
+- **Sites without range support**: when the response is a 200 (ignoring Range) or has no `Content-Range`, the site (scheme + host + port) is remembered and this and every later read falls back to a plain single connection.
 
-## 引擎（`ext/ntv-player/android/java/com/ntv/player/transfer/`）
+## The engine (`ext/ntv-player/android/java/com/ntv/player/transfer/`)
 
-不依赖 Android，只用 OkHttp 与 JDK，能在桌面 JVM 上测试。
+It does not depend on Android, only on OkHttp and the JDK, so it can be tested on a desktop JVM.
 
-| 类 | 内容 |
+| Class | Contents |
 |---|---|
-| `TransferHub` | 入口：`open(spec)` 交出一个 `Reader`；同一个 `key` 的读取共用一个 `Stream`；不支持分段的站；续期（`renew`、`RenewListener`）；续期换掉的旧地址表 |
-| `Stream` | 一个文件的状态：已拉回的块、在途请求、读者、影子；调度（`plan`） |
-| `Fetch` | 一个分段请求：一条连接拉一段区间，边收边写进块里；断线、超时、5xx / 429 从断开处接着重试（指数退避 250 ms 起、最多 4 秒、连续失败 6 次放弃） |
-| `Reader` | 一次读取：顺序读 [起点, 终点)，数据没到时阻塞等（线程被打断时抛 `InterruptedIOException`，播放器取消加载用它） |
-| `BlockPool` | 块的内存：堆外缓冲区，按预算记账、复用；没有流时放掉 |
-| `TransferConfig` | 参数（下表） |
+| `TransferHub` | The entry point: `open(spec)` hands out a `Reader`; reads of the same `key` share one `Stream`; sites without range support; renewal (`renew`, `RenewListener`); the table of URLs replaced by renewal |
+| `Stream` | The state of one file: the blocks fetched, the requests in flight, the readers, the shadows; scheduling (`plan`) |
+| `Fetch` | One ranged request: one connection fetches one range and writes into the blocks as it arrives; a drop, a timeout, 5xx / 429 retry from where they broke off (exponential backoff from 250 ms up to 4 seconds, giving up after 6 failures in a row) |
+| `Reader` | One read: sequential reading of [start, end), blocking while the data has not arrived (throwing `InterruptedIOException` when the thread is interrupted, which is how the player cancels a load) |
+| `BlockPool` | The block memory: off-heap buffers, accounted against a budget and reused; released when there are no streams |
+| `TransferConfig` | The parameters (the table below) |
 
-参数（`TransferConfig.forBudget`）：
+The parameters (`TransferConfig.forBudget`):
 
-| 参数 | 值 | 由来 |
+| Parameter | Value | Why |
 |---|---|---|
-| 块 | 2 MiB | 缓存、读取与记账的单位 |
-| 一个请求最多 | 8 块（16 MiB） | 再小则请求数与首字节等待的占比上去（夸克实测 16 MiB，OpenList 10 MiB） |
-| 内存预算 | Java 堆上限的 1/4，32～64 MiB | 所有流合计；一个读者最多预读预算的一半。ART 上 direct 缓冲区也算在 Java 堆里（多数手机 256 MiB，与设备内存无关），播放器自己的缓冲另占 1/4（`Http.playerBufferBytes`，Media3 默认的 130 MB 放不下）。原先按设备内存的 1/64 算，16 GB 的手机上 128 MiB，4K 片源连点前进时 OutOfMemoryError 闪退 |
-| 读者走开后保留 | 10 秒 | 播放器跳转、电视换连接时常常马上回来接着读 |
-| 等续期 | 30 秒 | 超过仍没有新地址，读者收到过期的状态码 |
+| Block | 2 MiB | The unit of caching, reading and accounting |
+| Per request | At most 8 blocks (16 MiB) | Smaller makes the request count and the first-byte wait dominate (16 MiB measured on Quark, 10 MiB on OpenList) |
+| Memory budget | 1/4 of the Java heap limit, 32 to 64 MiB | Across all streams; one reader prefetches at most half the budget. On ART direct buffers count against the Java heap too (256 MiB on most phones, unrelated to device memory) and the player's own buffer takes another 1/4 (`Http.playerBufferBytes`; Media3's default of 130 MB does not fit). It used to be 1/64 of device memory, 128 MiB on a 16 GB phone, which crashed with an OutOfMemoryError when seeking repeatedly in a 4K source |
+| Keep after the reader leaves | 10 seconds | The player seeking or a TV reconnecting usually comes back right away |
+| Waiting for renewal | 30 seconds | Without a new URL by then the reader gets the expired status code |
 
-### 调度
+### Scheduling
 
-- **窗口**：每个读者从它所在的块往前预读。预读量随它顺序读过的字节数翻倍增长（慢启动）：刚打开时只拉当前这一块，播放器打开文件时的探测（读文件头、跳到末尾读索引）不会白拉几十 MB；顺序读满 256 KiB 后开始预读，之后每翻一倍，单个请求的块数也翻一倍，直到每个请求 8 块、窗口铺满全部连接。预算不够铺满时把请求切小，保证几条连接都用上。
-- **请求**：按离读者的远近，给窗口里还没拉、也没有请求在拉的连续块发请求，同时最多“连接数”个。文件长度不知道时只发一个（第一个响应带回总长）。
-- **取消与回收**：请求正在收的块不在任何窗口里（读者跳走了）就取消；窗口之外的块（每个读者身后留一块，给小幅回退）放回内存池。
-- **影子**：读者关闭后，它的位置与预读量保留 10 秒：期间附近的块与在途请求照留（不再为它发新请求），新读者在附近打开时接着用、继承它的预读量。新读者要连接而连接都被影子占着时，取消影子的请求让给它。
-- **限流**：429 / 5xx 时退避重试，并少用一条连接（不少于一条）。
+- **Window**: each reader prefetches ahead from the block it is on. The amount grows by doubling with the bytes it has read sequentially (slow start): when it opens, only the current block is fetched, so the player's probing (reading the file header, seeking to the end for the index) does not waste tens of MB; prefetching starts after 256 KiB of sequential reads and then doubles, together with the blocks per request, until each request takes 8 blocks and the window fills every connection. When the budget cannot fill them all, requests are cut smaller so that every connection is still used.
+- **Requests**: by distance from the reader, requests are issued for contiguous blocks in the window that are neither fetched nor in flight, at most "connections" at a time. When the file length is unknown only one is issued (the first response brings the total length).
+- **Cancellation and reclamation**: a block a request is receiving that is no longer in any window (the reader jumped away) is cancelled; blocks outside the windows (each reader keeps one block behind it for small rewinds) go back to the pool.
+- **Shadows**: after a reader closes, its position and prefetch amount are kept for 10 seconds: nearby blocks and requests in flight are kept (no new requests are issued for it) and a new reader opening nearby continues with them and inherits the prefetch amount. When a new reader needs a connection that shadows are holding, their requests are cancelled to make room.
+- **Throttling**: on 429 / 5xx it backs off and uses one connection fewer (never fewer than one).
 
-### 续期
+### Renewal
 
-1. 能续期的流（`renewable`，地址是换来的：播放源自己的 `source.resolve`，或网页解析）收到 401 / 403 / 410：停下所有请求，通知 `RenewListener`。
-2. 播放器（`NtvPlayerView`，这一集的 `key` 对上时）发 `expired` 事件；TSX 的播放页再换一次地址（`resource.refetch`），把新地址交回同一个 `key` 的 `media`；`NtvPlayerView` 看到只换了地址（`Media.renews`）就交给 `TransferHub.renew`，**不重新加载**，已缓冲的照常播。
-3. 下载（`Downloads`）把这一项标上 `renew`；TSX 的下载轮询（有进行中的下载时，没有页面在看也每 5 秒一次）用下载时存下的原选集（与播放源实例）再换一次地址，`Downloads.renew` 交回新地址：正在下的从断开处接着下，没在下的（失败、暂停、排队）换上新地址；暂停着的仍是暂停（换地址时带上原来的停止原因，不然 Media3 合并请求后会当成开始下载）。
-4. 提前换：地址写了 `expiresAt` 的，播放页（`components/player/session.ts` 的 `renewEarly`：到期前 1 分钟调 `playUrlOf`，结果用 `resource.mutate` 交回，失败不进错误层、30 秒后再试）与下载轮询（`store/downloads.ts`：进行中的下载快到期就换，每个下载 30 秒最多一次；真的过期的不受这个限制）在过期之前就换好，走的是同一条续期路径。正在下的任务续期时 Java 不改它存着的请求，新地址的过期时间记在 `Downloads.latestExpiry`、按它报给 TSX。
-5. 投屏不用另外处理：电视经代理取这一集，代理用同一个传输引擎；续期由播放页（本地播放器暂停着，`media` 还在）触发。
+1. A renewable stream (`renewable`, the URL was resolved: by the playback source's own `source.resolve` or by a web resolver) receives a 401 / 403 / 410: it stops all requests and notifies the `RenewListener`.
+2. The player (`NtvPlayerView`, when this episode's `key` matches) emits an `expired` event; the TSX playback page resolves a new URL (`resource.refetch`) and hands it back as the `media` of the same `key`; seeing that only the URL changed (`Media.renews`), `NtvPlayerView` passes it to `TransferHub.renew` and **does not reload**, so what is already buffered keeps playing.
+3. Downloads (`Downloads`) mark the item `renew`; the TSX download poll (every 5 seconds while downloads are active, even with no page open) resolves a new URL from the original episode stored at download time (and its playback source instance) and `Downloads.renew` takes it: those in progress continue from where they broke off, those not in progress (failed, paused, queued) get the new URL, and paused ones stay paused (the original stop reason is carried over, otherwise Media3 would treat the merged request as a start).
+4. Renewing early: for URLs with `expiresAt`, the playback page (`renewEarly` in `components/player/session.ts`: calls `playUrlOf` one minute before expiry and hands the result back with `resource.mutate`, without entering the error layer, retrying 30 seconds later on failure) and the download poll (`store/downloads.ts`: renews a download about to expire, at most once per 30 seconds per download, expired ones not subject to that limit) renew before the expiry, going through the same renewal path. When a running task is renewed Java does not touch the stored request; the new URL's expiry is recorded in `Downloads.latestExpiry` and reported to TSX from there.
+5. Casting needs no extra handling: the TV fetches the episode through the proxy and the proxy uses the same transfer engine; the renewal is triggered by the playback page (the local player is paused while `media` is still there).
 
-续期之后，别处可能还拿着旧地址（投屏代理的会话、下载器手里的请求）。`TransferHub` 记着每个文件被换掉的旧地址（最近 32 个文件、每个 16 个）：拿着旧地址打开的换成最新的，过期的地址不会把续期过的流改回去。拿着一个新地址打开同一个文件，也算一次续期。
+After a renewal the old URL may still be held elsewhere (the casting proxy's session, the request the downloader holds). `TransferHub` remembers the URLs each file was renewed away from (the last 32 files, 16 each): opening one of those old URLs maps to the newest, and an expired URL cannot turn a renewed stream back. Opening the same file with a new URL also counts as a renewal.
 
-## 测试
+## Tests
 
-`pwsh ext/ntv-player/android/test-transfer.ps1`（桌面 JVM，不在 `nsh test` 里）：对着本机的假网盘（`android/test/…/FakeDrive.java`：按单条连接限速的 Range 服务，可以注入掐断、无视 Range、首字节延迟、令牌过期）验证字节逐个正确、按连接限速时并发提速（单连接 2 MiB/s 的假网盘上 4 条连接约 3.5～3.8 倍）、慢启动、随机区间与越界、两个读者同时读、关闭后附近重开不重复拉取、断线续传、不支持分段、过期（不能续期立即报错、读到一半续期、续期超时、续期后旧地址换成新的）、打断等待、内存预算、跳转后连接让给新位置。
+`pwsh ext/ntv-player/android/test-transfer.ps1` (desktop JVM, not part of `nsh test`): against a local fake drive (`android/test/.../FakeDrive.java`: a range server throttled per connection that can inject drops, ignore Range, delay the first byte and expire tokens) it verifies byte-exact results, concurrency gains when throttled per connection (about 3.5 to 3.8 times with 4 connections on a fake drive limited to 2 MiB/s each), slow start, random ranges and out-of-range requests, two readers at once, reopening nearby after closing without refetching, resuming after a drop, no range support, expiry (an error immediately when not renewable, renewal mid-read, renewal timing out, the old URL mapping to the new after renewal), interrupting a wait, the memory budget, and connections yielding to a new position after a seek.
 
-真机上看吞吐：播放夸克的大文件时 `adb shell cat /proc/net/dev` 隔几秒取两次，比较接收字节；`dumpsys` 看不到连接数时，在假网盘上跑测试里的提速用例。
+To see throughput on a device: while playing a large Quark file, run `adb shell cat /proc/net/dev` twice a few seconds apart and compare the received bytes; when `dumpsys` cannot show the connection count, run the speed-up case of the tests against the fake drive.

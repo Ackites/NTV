@@ -1,83 +1,83 @@
-# 开发
+# Development
 
-## 环境
+## Environment
 
-| 工具 | 说明 |
+| Tool | Notes |
 |---|---|
-| nsh 0.7.2 | `$env:NSH_VERSION='v0.7.2'; irm https://nsh.dev/install.ps1 \| iex`；之后 `nsh component add android` |
-| Rust | 含 `aarch64-linux-android`、`armv7-linux-androideabi`、`x86_64-linux-android` 目标 |
-| Android SDK | `platforms;android-36`、build-tools 36、platform-tools、NDK；`ANDROID_HOME` 指向 SDK |
-| JDK 17 | `keytool`、`javac`、`jar`（编译播放器胶水、签名） |
-| LLVM | 提供 `libclang.dll`（QuickJS 的 bindgen 需要：nsh 的界面运行时与插件运行时共用这份 QuickJS，Android 目标没有预生成的绑定）；`LIBCLANG_PATH=C:/Program Files/LLVM/bin` |
-| Node | 运行 `tools/*.mjs` |
-| nsh-maven | 仅更换 Android 依赖时需要：`cargo install nsh-maven` |
-| MSYS2 | 仅重编 FFmpeg 音频解码扩展时需要：`scoop install msys2`，再在 MSYS2 里 `pacman -S make diffutils`；另要 SDK 自带的 CMake（`cmake;3.22.1`，带 ninja） |
+| nsh 0.7.2 | `$env:NSH_VERSION='v0.7.2'; irm https://nsh.dev/install.ps1 \| iex`, then `nsh component add android` |
+| Rust | With the `aarch64-linux-android`, `armv7-linux-androideabi` and `x86_64-linux-android` targets |
+| Android SDK | `platforms;android-36`, build-tools 36, platform-tools, NDK; `ANDROID_HOME` pointing at the SDK |
+| JDK 17 | `keytool`, `javac`, `jar` (building the player glue, signing) |
+| LLVM | Provides `libclang.dll` (needed by QuickJS's bindgen: nsh's UI runtime and the plugin runtime share this QuickJS and there are no pregenerated bindings for the Android targets); `LIBCLANG_PATH=C:/Program Files/LLVM/bin` |
+| Node | To run `tools/*.mjs` |
+| nsh-maven | Only when changing Android dependencies: `cargo install nsh-maven` |
+| MSYS2 | Only when rebuilding the FFmpeg audio decoding extension: `scoop install msys2`, then `pacman -S make diffutils` inside MSYS2; plus the SDK's own CMake (`cmake;3.22.1`, with ninja) |
 
-## 常用命令
+## Common commands
 
 ```powershell
-nsh check                               # cargo check + tsc，导出给 TSX 的类型生成在 .nsh/types
-nsh build                               # 打 JS bundle：会报 tsc 看不到的问题（未知类名、View 里的裸文本）
-nsh test                                # cargo test + *.test.tsx 无头测试
-pwsh tools/check-plugins.ps1            # 内置插件与夸克示例按 docs/plugins/ntv-plugin.d.ts 做类型检查
-cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plugin -- <插件.js> <调用> [参数...]   # 在电脑上跑插件（docs/plugins/debugging.md）
-nsh package --target android --run      # 调试签名打包、安装、启动
+nsh check                               # cargo check + tsc, the types exported to TSX are generated in .nsh/types
+nsh build                               # build the JS bundle: reports what tsc cannot see (unknown class names, bare text inside a View)
+nsh test                                # cargo test + *.test.tsx headless tests
+pwsh tools/check-plugins.ps1            # type-check the built-in plugins and the Quark example against plugin-sdk/ntv-plugin.d.ts
+cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plugin -- <plugin.js> <call> [args...]   # run a plugin on the computer (docs/plugins/debugging.md)
+nsh package --target android --run      # debug-signed package, install, launch
 ```
 
-`nsh check` 与 `nsh build` 互补，两个都要过。`.nsh/` 是生成目录，可随时删除重建。
+`nsh check` and `nsh build` complement each other and both must pass. `.nsh/` is a generated directory that can be deleted and rebuilt at any time.
 
-## nsh 版本
+## nsh versions
 
-CLI、宿主与 crate 必须是同一版本：
+The CLI, the host and the crates must be the same version:
 
-- `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.7.2` 严格锁定；
-- `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.7.2 对应 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
-- 升级时先装新 CLI（`nsh update stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，`cargo update` 后跑一遍检查、测试（含 `cargo test --release bench -- --ignored --nocapture` 对比插件运行时的耗时）和真机回归（见 testing.md）。
-- 0.6.x 正式版的 `#[native_components]` 不支持 `android`，所以最低 0.7.0。
+- In `ext/*/Cargo.toml`, `nsh-core` and `nsh-platform-android` are pinned exactly with `=0.7.2`;
+- The `rquickjs` (that is, `quickjs-jit`) the plugin runtime of `ext/ntv-native` uses must be **exactly the same version** as the one nsh's `nsh-js` depends on (0.7.2 corresponds to `=0.14.2`): with matching versions the build graph contains one QuickJS; otherwise two copies of the C library get linked. When upgrading, look up the `quickjs-jit` version in `~/.cargo/registry/src/*/nsh-js-<version>/Cargo.toml` and change it along;
+- To upgrade, install the new CLI first (`nsh update stable`, or the install script with `NSH_VERSION`), then change these versions together, run `cargo update` and go through the checks, the tests (including `cargo test --release bench -- --ignored --nocapture` to compare the plugin runtime timings) and the on-device regression (see testing.md).
+- `#[native_components]` in the 0.6.x releases does not support `android`, hence the 0.7.0 minimum.
 
-## nsh 补丁
+## nsh patches
 
-nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 `%LOCALAPPDATA%/nsh/runtime/android/{release,dev}`。等不及上游发版的修复放在 `tools/nsh-patches/`（按 nsh 仓库的路径写的 diff，开头是提给上游的说明），由 `tools/nsh-runtime.ps1` 打进去：
+The Java part of nsh's Android runtime is a precompiled `classes.dex` in `%LOCALAPPDATA%/nsh/runtime/android/{release,dev}`. Fixes that cannot wait for an upstream release live in `tools/nsh-patches/` (diffs written against the nsh repository paths, each starting with a note for upstream) and are applied by `tools/nsh-runtime.ps1`:
 
-- 取 cargo 缓存里同版本 `nsh-platform-android` 的 Java 源码（与预编译的 `classes.dex` 是同一份：0.7.2 逐个比过方法签名，完全相同），打上补丁，`javac` + `d8`（min-api 26）编成 `classes.dex`；`libnsh.so` 原样复制。补丁不能改 JNI 调用的类名与方法签名。
-- 输出 `.nsh/nsh-runtime`，打包时设成 `NSH_RUNTIME`：`$env:NSH_RUNTIME = (pwsh tools/nsh-runtime.ps1)`。`tools/release-android.ps1` 已经这样做；自己打调试包时也要设，否则装上去的是没打补丁的运行时。nsh 版本与补丁没变时直接用上次的结果。
-- 升级 nsh 时脚本按新版本的源码打补丁，打不上就报错：上游已经修了就删掉那个补丁，没修就按新源码重做。全部补丁都删了以后，删掉 `tools/nsh-runtime.ps1` 与打包脚本里设 `NSH_RUNTIME` 的几行。
-- 现有补丁：`0001-box-backdrop-only-on-screen.patch`：着色器读背后画面（`sample_backdrop`，液态玻璃主题）的控件在屏幕外时也逐帧取画面（`Box.takePictures`），首页每张横版卡上的玻璃播放钮滑出屏幕后照样在算；改成与毛玻璃（`Backdrop`）一样只在看得见时取。
-- `0002-backdrop-off-ui-thread-half-resolution.patch`：看得见的控件原先在 UI 线程上同步等背后画面画完、读回（`Pictures.take` 的 `setWaitForPresent(true)`），每帧都等渲染线程与 GPU；改成交给渲染线程去画（`Pictures.takeLater`），画好后由 `ImageReader` 的回调交给 libnsh，通常在下一帧渲染着色器之前就到（手机上每秒 150～230 次里只有 2～7 次遇上上一张还没画完）。同时按控件一半的分辨率取（不低于每点一像素），着色器按比例坐标线性采样，读回与上传的像素只剩 1/4。
-- `0003-backdrop-after-window-sync.patch`：取背后画面的 `HardwareRenderer` 也要画背后那些视图的渲染节点，谁先同步节点谁拿走它的改动；原先在窗口这一帧之前取，窗口那边看不到改动、不标脏区，屏幕只局部重画（Adreno 等的 EGL partial update）时，只在那里动的东西（搜索页的加载圈）就停住了。改成这一帧交给渲染线程之后再取（`post`）。
+- It takes the Java sources of the same `nsh-platform-android` version from the cargo cache (the same sources the precompiled `classes.dex` was built from: for 0.7.2 every method signature was compared and they are identical), applies the patches, compiles them with `javac` + `d8` (min-api 26) into `classes.dex` and copies `libnsh.so` unchanged. A patch must not change class names or method signatures called over JNI.
+- It writes `.nsh/nsh-runtime` and the build sets `NSH_RUNTIME` to it: `$env:NSH_RUNTIME = (pwsh tools/nsh-runtime.ps1)`. `tools/release-android.ps1` already does this; set it for your own debug builds too, otherwise the installed app uses the unpatched runtime. When the nsh version and the patches are unchanged the previous result is reused.
+- When upgrading nsh the script applies the patches to the new sources and fails if one no longer applies: if upstream already fixed it, delete that patch, otherwise redo it against the new sources. Once all patches are gone, delete `tools/nsh-runtime.ps1` and the lines setting `NSH_RUNTIME` in the build script.
+- The existing patches: `0001-box-backdrop-only-on-screen.patch`: controls whose shader reads the backdrop (`sample_backdrop`, as in the Liquid Glass theme) grabbed a picture every frame even off screen (`Box.takePictures`), so the glass play button on every landscape card on home kept computing after scrolling away; it now only takes one while visible, like frosted glass (`Backdrop`).
+- `0002-backdrop-off-ui-thread-half-resolution.patch`: a visible control used to wait synchronously on the UI thread for the backdrop to be drawn and read back (`Pictures.take`'s `setWaitForPresent(true)`), waiting for the render thread and the GPU every frame; the backdrop is now drawn on the render thread (`Pictures.takeLater`) and handed to libnsh by an `ImageReader` callback, usually before the next frame renders the shader (of 150 to 230 grabs per second on a phone only 2 to 7 hit a previous one that was not finished). It is also taken at half the control's resolution (no less than one pixel per point) with shaders sampling linearly in normalized coordinates, so only a quarter of the pixels are read back and uploaded.
+- `0003-backdrop-after-window-sync.patch`: the `HardwareRenderer` that grabs the backdrop also draws the backdrop views' render nodes, and whoever syncs the nodes first takes its changes; it used to grab before the window's frame, so the window side saw no changes and marked no dirty region, and when the screen only partially redraws (EGL partial update on Adreno and others) things that only move there (the search page spinner) froze. It now grabs after this frame is handed to the render thread (`post`).
 
-## 播放器（Java 胶水与 Android 依赖）
+## The player (Java glue and Android dependencies)
 
-- **nsh 打包不编译 Java**。改了 `ext/ntv-player/android/java/` 或 `android/AndroidManifest.xml` 后运行 `ext/ntv-player/android/build-glue.ps1`，并提交生成的 `android/glue/ntv-player-glue.aar`；否则装上去的还是旧代码。发布脚本会自动先跑它。
-- 胶水打成 AAR 而不是 jar：nsh 会把 AAR 清单里的 `<service>`、`<provider>`、权限合并进应用清单（下载的前台服务、启动初始化）；清单里可用 `${applicationId}`。nsh.json 本身只能配权限。
-- Media3 等 AAR/JAR 在 `ext/ntv-player/android/maven/`，由 nsh-maven 维护并列在 `Cargo.toml` 的 `[package.metadata.nsh.android] libraries`；前两项是本 crate 自己编的胶水与 FFmpeg 扩展（`nsh-maven add` 会删掉库清单上方的说明注释，记得补回，也要确认这两项还在）。直接添加的是 `media3-exoplayer`、`media3-exoplayer-hls`、`media3-exoplayer-dash`、`media3-datasource-okhttp`（HTTP 用 OkHttp，见 architecture.md）、`media3-ui`（只用它的 `SubtitleView` 画字幕）与 `io.github.peerless2012:ass-media`（libass，画 ASS 字幕；MIT），其余是它们的依赖。ass-media 的版本要对应 Media3 的版本（0.6.0-beta01 对应 1.11.1，稳定版 0.5.1 对应 1.8.0），升级 Media3 时一并换。
-- 改了 `ext/ntv-smb` 在它的目录下跑 `cargo test`（有能登录的共享时设上 `NTV_SMB_TEST` 等环境变量，见 testing.md）；它不是 nsh 模块，只是 ntv-native 与 ntv-player 的路径依赖。
-- 改了 `android/java/com/ntv/player/disc/` 跑 `pwsh ext/ntv-player/android/test-disc.ps1`（只编不依赖 Android 与 Media3 的几个类：M2TS、UDF、格式探测）；`transfer/` 同理跑 `test-transfer.ps1`。
-- `build-glue.ps1` 要用 PowerShell 7（`pwsh`）跑：Windows 自带的 5.1 传不对 `jar --date` 的参数。编译与打 AAR 的共用函数在 `android/aar.ps1`。
-- **FFmpeg 音频解码扩展**（`android/ffmpeg/media3-decoder-ffmpeg-<Media3 版本>.aar`）：Media3 的 `decoder_ffmpeg` 模块 + FFmpeg，由 `pwsh ext/ntv-player/android/ffmpeg/build.ps1` 生成并提交（约 3 分钟；源码缓存在 `.nsh/ffmpeg`）。Google 不发布这个模块，Jellyfin 的预编译包是 GPL-3.0 且版本落后，所以自己编：版本与应用的 Media3 锁定（脚本开头的 `$Media3Version`，对不上 `android/maven` 时报错），FFmpeg 锁在 `n6.0.1`（Media3 推荐 6.0），只开音频解码器（清单在脚本里，都是 LGPL-2.1，不开 `--enable-gpl`）。FFmpeg 的 configure / make 在 MSYS2 里跑（`build-ffmpeg.sh`：Windows 版 NDK 没有 `<目标><API>-clang` 这样的可执行文件，换成调 `clang.exe --target=…` 的小脚本），JNI 封装用 SDK 的 CMake + NDK 编（Media3 原样的 `CMakeLists.txt`，16 KB 页对齐），Java 类用 javac 编（编译期要 `checker-qual` 的空值注解，按版本与 SHA-256 下载，不打进 AAR）。AAR 含 `arm64-v8a`、`armeabi-v7a`、`x86_64` 三种 ABI（nsh 要求库覆盖包里的每种 ABI），每种约 1.4 MB。**升级 Media3 时一并改 `$Media3Version`、`Cargo.toml` 里的文件名，重编并真机验证**（testing.md「音频解码」）。`libffmpegJNI.so` 静态链接了 FFmpeg（LGPL-2.1）：对外分发时要附上 FFmpeg 的许可声明，并提供 FFmpeg 源码与重新链接所需的材料（Media3 的 JNI 源码与本仓库的编译脚本）。
-- Media3 1.11.1 要求 compileSdk ≥ 36，所以 `nsh.json` 的 `android.targetSdk` 为 36。
-- 资源站接口与 CDN 多为 http，`android.usesCleartextTraffic` 已开启。
+- **nsh does not compile Java when packaging.** After changing `ext/ntv-player/android/java/` or `android/AndroidManifest.xml` run `ext/ntv-player/android/build-glue.ps1` and commit the generated `android/glue/ntv-player-glue.aar`; otherwise the installed app still runs the old code. The release script runs it first automatically.
+- The glue is packaged as an AAR rather than a jar: nsh merges the `<service>`, `<provider>` and permission entries of an AAR manifest into the app manifest (the download foreground service, startup initialization); `${applicationId}` may be used in that manifest. `nsh.json` itself can only configure permissions.
+- Media3 and other AARs/JARs live in `ext/ntv-player/android/maven/`, are maintained by nsh-maven and are listed in `Cargo.toml` under `[package.metadata.nsh.android] libraries`; the first two entries are this crate's own glue and FFmpeg extension (`nsh-maven add` deletes the comment above the library list, so put it back, and check that these two entries are still there). Added directly are `media3-exoplayer`, `media3-exoplayer-hls`, `media3-exoplayer-dash`, `media3-datasource-okhttp` (HTTP goes through OkHttp, see architecture.md), `media3-ui` (only its `SubtitleView` to draw subtitles) and `io.github.peerless2012:ass-media` (libass, to draw ASS subtitles; MIT), the rest are their dependencies. The ass-media version must match the Media3 version (0.6.0-beta01 for 1.11.1, the stable 0.5.1 for 1.8.0), so change it together when upgrading Media3.
+- After changing `ext/ntv-smb` run `cargo test` in its directory (set `NTV_SMB_TEST` and the other environment variables when a share you can log in to is available, see testing.md); it is not an nsh module, only a path dependency of ntv-native and ntv-player.
+- After changing `android/java/com/ntv/player/disc/` run `pwsh ext/ntv-player/android/test-disc.ps1` (it only compiles the few classes that do not depend on Android or Media3: M2TS, UDF, format detection); `transfer/` likewise with `test-transfer.ps1`.
+- `build-glue.ps1` must run under PowerShell 7 (`pwsh`): the Windows built-in 5.1 passes `jar --date`'s arguments wrongly. The shared compile and AAR functions are in `android/aar.ps1`.
+- **The FFmpeg audio decoding extension** (`android/ffmpeg/media3-decoder-ffmpeg-<Media3 version>.aar`): Media3's `decoder_ffmpeg` module plus FFmpeg, generated by `pwsh ext/ntv-player/android/ffmpeg/build.ps1` and committed (about 3 minutes; the sources are cached in `.nsh/ffmpeg`). Google does not publish this module and Jellyfin's prebuilt package is GPL-3.0 and behind, so it is built here: the version is pinned to the app's Media3 (the script's `$Media3Version`, which fails when it does not match `android/maven`) and FFmpeg is pinned at `n6.0.1` (Media3 recommends 6.0) with only audio decoders enabled (listed in the script, all LGPL-2.1, no `--enable-gpl`). FFmpeg's configure / make run inside MSYS2 (`build-ffmpeg.sh`: the Windows NDK has no `<target><api>-clang` executable, so it calls a small script wrapping `clang.exe --target=...`), the JNI wrapper is built with the SDK's CMake + NDK (Media3's unmodified `CMakeLists.txt`, 16 KB page alignment) and the Java classes with javac (they need `checker-qual`'s nullability annotations at compile time, downloaded by version and SHA-256 and not packaged into the AAR). The AAR contains `arm64-v8a`, `armeabi-v7a` and `x86_64` (nsh requires the libraries to cover every ABI in the package), about 1.4 MB each. **When upgrading Media3, change `$Media3Version` and the file name in `Cargo.toml`, rebuild and verify on a device** (testing.md "audio decoding"). `libffmpegJNI.so` statically links FFmpeg (LGPL-2.1): when distributing, include FFmpeg's license notice and provide the FFmpeg sources and what is needed to relink (Media3's JNI sources and this repository's build scripts).
+- Media3 1.11.1 requires compileSdk ≥ 36, hence `android.targetSdk` 36 in `nsh.json`.
+- Resource site APIs and CDNs are mostly plain http, so `android.usesCleartextTraffic` is enabled.
 
-## 插件
+## Plugins
 
-- 插件的写法、约定与示例见 [plugins/README.md](plugins/README.md)。
-- 内置脚本插件在 `ext/ntv-native/plugins/`（`douban.js`、`tmdb.js`、`liquid-glass.js`、`maccms.js`），由 `application/builtins.rs` 的 `include_str!` 编进应用；新增内置插件时加到那里的 `SCRIPTS`，并补测试（参考 `application/catalog/tests.rs`、`application/source/maccms_tests.rs`）。
-- 内置插件的 id 不能被订阅的插件占用；改内置插件时同样要增大 `@version`（订阅判断、主题重新套用都看它）。
-- 内置插件（`ext/ntv-native/plugins/`）的测试在 `application/catalog/`、`application/source/`、`builtins.rs`；唯一的示例插件 `plugin-sdk/examples/quark.js` 由 `application/doc_examples.rs` 测试。改了宿主能力或约定，内置插件、示例与文档要一起改。
-- 宿主新增能力或改了约定：改 `@api` 版本要慎重（`@api` 必须与应用一致，旧插件会被拒绝安装）；只新增可选的能力时不改版本。
+- How plugins are written, the conventions and examples are in [plugins/README.md](plugins/README.md).
+- Built-in script plugins live in `ext/ntv-native/plugins/` (`douban.js`, `tmdb.js`, `liquid-glass.js`, `maccms.js`) and are compiled into the app by `include_str!` in `application/builtins.rs`; add a new built-in to `SCRIPTS` there and add tests (see `application/catalog/tests.rs` and `application/source/maccms_tests.rs`).
+- The ids of built-in plugins cannot be taken by a subscribed plugin; when changing a built-in plugin, increase its `@version` too (subscription decisions and re-applying the theme both look at it).
+- The tests of the built-in plugins (`ext/ntv-native/plugins/`) are in `application/catalog/`, `application/source/` and `builtins.rs`; the only example plugin, `plugin-sdk/examples/quark.js`, is tested by `application/doc_examples.rs`. When a host capability or a convention changes, the built-in plugins, the example and the docs change together.
+- When the host gains a capability or a convention changes: changing the `@api` version needs care (`@api` must match the app and old plugins are refused at install); adding only optional capabilities does not change the version.
 
-## 主题与图标
+## Theme and icon
 
-- 颜色只写在 `theme.json`（`light` / `dark` 两套，色值相同、只有深色；额外 token：`highlight`（唯一强调色）、`success`、`warning`、`scrim`、`scrim-foreground`、`glass`、`glass-border`、`glass-active`（玻璃上的选中块）、`player`、分类方块的 `tile-*`），格式为 `#rrggbb` / `#rrggbbaa`。主题插件在它之上覆盖颜色（`lib/theme.ts`），新增 token 时同步更新 [plugins/theme.md](plugins/theme.md) 的 token 表。
-- 应用图标是 Android 自适应图标（绿色渐变底，前面是一枚左下角翻起的白色圆角播放键，后面斜开一叠绿色卡片）。SVG 按设计稿逐像素对齐重绘：组内坐标就是设计稿（1254px，圆角方块约 945px 见方）的像素，缩放到启动器显示的中间 72dp。设计源文件是 `assets/icon/` 下的三个 SVG（108×108dp 画布，主体在中心半径 33dp 的安全圆内）：`foreground.svg`、`background.svg`、`monochrome.svg`（Android 13+ 主题图标，只取透明度）。改了 SVG 后运行 `node tools/gen-icon.mjs`：用 Microsoft Edge 无头模式渲染成同名 864×864 PNG（`nsh.json` 引用的就是这三张），同时生成启动画面的 logo `assets/launch/logo@3x.png`（288×288，圆角方形的图标，由应用的启动遮罩 `ui/launch-cover.tsx` 显示；系统启动屏只有底色，改了底色要同时改 `nsh.json` 的 `android.launchScreen.background` 与 `theme.json` 的 `background`），并输出合成预览 `.nsh/icon-preview.png`；找不到 Edge 时用环境变量 `NTV_EDGE` 指定浏览器路径。图标配色独立于应用主题，不读 `theme.json`。
+- Colors live only in `theme.json` (the `light` / `dark` palettes with the same color values, dark only; extra tokens: `highlight` (the only accent color), `success`, `warning`, `scrim`, `scrim-foreground`, `glass`, `glass-border`, `glass-active` (the selected block on glass), `player`, and the `tile-*` gradients of the category tiles), in the `#rrggbb` / `#rrggbbaa` format. Theme plugins override colors on top of it (`lib/theme.ts`); when adding a token update the token table in [plugins/theme.md](plugins/theme.md) as well.
+- The app icon is an Android adaptive icon (a green gradient background with a white rounded play button whose lower left corner is turned up, over a fanned stack of green cards). The SVG is redrawn pixel by pixel from the design: coordinates inside a group are design pixels (1254px, the rounded square about 945px on a side) scaled to the middle 72dp the launcher shows. The design sources are the three SVGs under `assets/icon/` (a 108×108dp canvas with the body inside the central 33dp safe circle): `foreground.svg`, `background.svg` and `monochrome.svg` (the Android 13+ themed icon, which only takes the alpha). After changing an SVG run `node tools/gen-icon.mjs`: it renders each to a 864×864 PNG of the same name with headless Microsoft Edge (the three `nsh.json` references), generates the launch logo `assets/launch/logo@3x.png` (288×288, the rounded square icon shown by the app's startup overlay `ui/launch-cover.tsx`; the system splash screen is only a background color, so changing that color means changing `android.launchScreen.background` in `nsh.json` and `background` in `theme.json` together) and writes a composite preview to `.nsh/icon-preview.png`; when Edge cannot be found, point the `NTV_EDGE` environment variable at the browser. The icon's colors are independent of the app theme and do not read `theme.json`.
 
-## 约定
+## Conventions
 
-- `"rust"` 里的每个 crate 都要有 `#[native_module]`；`ntv-player` 只注册原生组件，导出一个空的 UI 集。
-- 页面只从 `ui/` 引入控件；新控件先在 `ui/` 实现，并加到 `pages/UiGallery.tsx`（「我的 → 组件展示」，只在 `nsh run` / `nsh dev` 等开发构建里有入口，正式包没有）。浮在画面上的控件用 `GlassBackdrop` 做背后的玻璃，不要自己写模糊与底色（主题插件要能换）。
-- **平板适配**：边距、可读宽度、宽屏判断与网格列数只从 `ui/layout.ts` 取（`GUTTER_X`、`READABLE`、`wideLayout()`、`posterColumns` 等，见 [architecture.md](architecture.md#界面)），不在页面里判断设备或写死 `px-4`；列表、表单类页面的正文用 `PageBody`。
-- **导航**：页面只用 `nav.push / pop / replace`（`nav.ts`），不直接碰 `rootStack` / `paneStack`；新增“我的”里的页面时把路由名加进 `nav.ts` 的 `PANE_ROUTE_NAMES`（左栏的项还要加进 `SIDEBAR_ROUTES` 与 `pages/mine/entries.ts`），并在 `pages/routes.tsx` 里接上页面。页面的最外层必须是 `Page`（`NavStack` 要求每个路由渲染出来的最外层就是 `NavPage`）。
-- **键盘与点按**：装着输入框、或与输入框同屏的滚动视图设 `keyboardShouldPersistTaps={TAP_THROUGH}`（`ui/keyboard.ts`；`PageBody`、`Panel`、海报网格已设）。nsh 默认的 `"never"` 让键盘弹出时第一下点按只收起键盘，表单要点两次“保存”。`Button`、`Pressable` 按下时先收起键盘。
-- **页面不加说明文字**：不写分组下的解释、输入框下的提示、空状态里的操作指引、功能介绍段落。界面靠标题、图标、徽章和控件状态（禁用等）自己说明白；只显示信息与状态（版本、数量、出错原因、“正在使用”）。所以 `ListSection` 没有 footer、`Field` 没有 hint。
-- 存储键带版本号（如 `ntv.history.v3`，全部键见 [architecture.md](architecture.md#插件的状态store)）；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
-- 提交信息中文，前缀 `feat:` / `fix:` / `refactor:` / `perf:` / `chore:` / `docs:`。
+- Every crate in `"rust"` needs `#[native_module]`; `ntv-player` only registers native components and exports an empty UI set.
+- Pages only import controls from `ui/`; a new control is implemented in `ui/` first and added to `pages/UiGallery.tsx` ("Mine → Component showcase", which only exists in development builds such as `nsh run` and `nsh dev`, not in release packages). Controls that float over the picture use `GlassBackdrop` for the glass behind them and never write their own blur and base color (a theme plugin must be able to change it).
+- **Tablet adaptation**: margins, readable width, the wide-layout check and grid columns come only from `ui/layout.ts` (`GUTTER_X`, `READABLE`, `wideLayout()`, `posterColumns` and so on, see [architecture.md](architecture.md#ui)), never a device check or a hardcoded `px-4` in a page; the body of list and form pages uses `PageBody`.
+- **Navigation**: pages only use `nav.push / pop / replace` (`nav.ts`) and never touch `rootStack` / `paneStack` directly; when adding a page under "Mine", add its route name to `PANE_ROUTE_NAMES` in `nav.ts` (for a left-pane entry also add it to `SIDEBAR_ROUTES` and `pages/mine/entries.ts`) and wire the page up in `pages/routes.tsx`. The outermost element of a page must be `Page` (`NavStack` requires the outermost element rendered for each route to be a `NavPage`).
+- **Keyboard and taps**: scroll views containing an input field, or on the same screen as one, set `keyboardShouldPersistTaps={TAP_THROUGH}` (`ui/keyboard.ts`; `PageBody`, `Panel` and the poster grid already do). nsh's default `"never"` makes the first tap only dismiss the keyboard while it is up, so saving a form takes two taps. `Button` and `Pressable` dismiss the keyboard on press.
+- **No explanatory text on pages**: no captions under a group, no hints under an input, no guidance in empty states, no feature description paragraphs. The UI explains itself through titles, icons, badges and control states (disabled and so on) and only shows information and status (version, count, error reason, "in use"). That is why `ListSection` has no footer and `Field` has no hint.
+- Storage keys carry a version (e.g. `ntv.history.v3`, all keys are in [architecture.md](architecture.md#plugin-state-store)); when the structure changes a new key is used, the old one is no longer read, corrupt data falls back to the default and no migration is done.
+- Commit messages are English with the prefixes `feat:` / `fix:` / `refactor:` / `perf:` / `chore:` / `docs:`.

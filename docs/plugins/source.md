@@ -1,203 +1,203 @@
-# 播放源 `source`
+# Playback source `source`
 
-播放源插件回答两个问题：**这部片在你这儿有没有**（`search`），**有的话怎么播**（`detail` 给出线路与选集）。媒体库给出“看什么”，播放源给出“去哪儿看”。
+A playback source plugin answers two questions: **do you have this media** (`search`), and **if so, how does it play** (`detail` gives the lines and episodes). The media library says "what to watch", the playback source says "where to watch it".
 
-真实的例子是内置插件：WebDAV（`ext/ntv-native/plugins/webdav.js`：认证、缓存、播放请求头、连接数选项、片库）、SMB 共享（`ext/ntv-native/plugins/smb.js`），以及苹果 CMS（`ext/ntv-native/plugins/maccms.js`）：GBK 与 XML 的站、雪花 id、`ac=detail` 不认时退回 `ac=videolist`、各种播放串写法、搜索结果放进 `cache` 让紧接着的 `detail` 不再请求。
+The real examples are the built-in plugins: WebDAV (`ext/ntv-native/plugins/webdav.js`: authentication, caching, playback request headers, the connection count option, the library), SMB shares (`ext/ntv-native/plugins/smb.js`) and Apple CMS (`ext/ntv-native/plugins/maccms.js`): GBK and XML sites, snowflake ids, falling back to `ac=videolist` when `ac=detail` is not supported, the various play string forms, and putting search results into `cache` so the `detail` that follows makes no request.
 
-## 插件与实例
+## Plugins and instances
 
-一个播放源插件可以添加成**多个播放源实例**：苹果 CMS 是一个插件，每个资源站是它的一个实例；WebDAV 插件的每个目录是一个实例。
+One playback source plugin can be added as **several playback source instances**: Apple CMS is one plugin and each resource site is one of its instances; each directory of the WebDAV plugin is one instance.
 
-- 实例的配置项用 `@field` 声明（如 `@field api url 接口地址`），用户在「我的 → 播放源 → 添加播放源」填写，再给它起个名字（详情页的“播放源”按钮写这个名字）。第一个 `@field` 是选项（`select`）时，名称没填就用选中项的显示名：一个插件接几家网盘时，把“哪一家”写成第一个配置项（`@field DRIVE select 网盘`），用户选“阿里云盘”就叫“阿里云盘”。
-- 插件级的 `@setting`（如账号令牌）所有实例共用，在插件页填一次。
-- 账号凭据可以扫码登录（`@login qrcode 配置项`，见[扫码登录](login.md)）：凭据是 `@setting` 时一个插件一个账号；是 `@field` 时每个实例各登各的，一个插件接几家网盘、同一家几个账号都行。
-- 没有 `@field` 的插件（添加时什么都不用填，如夸克网盘：账号在 `@setting` 里）只有一个实例：装上时自动建好，名字用插件名。插件级配置项没填全时它先标“不可用”，填好就能用；用户在「我的 → 播放源」删了它之后，可以在插件页的“播放源”一行（写着“未添加播放源”）或「我的 → 播放源 → 添加播放源」再建回来：名称默认是插件名，直接“测试并保存”。已经有了时，添加播放源的插件列表里它标“已添加”、点不了。
-- 调用时，`config` 里是插件级配置项加上**这一个实例**的配置项。
+- An instance's config items are declared with `@field` (e.g. `@field api url API URL`), filled in by the user under "Mine → Playback sources → Add playback source", and then named (the "source" button on the detail page shows that name). When the first `@field` is a choice (`select`) and no name is given, the display name of the selected option is used: for a plugin serving several cloud drives, make "which one" the first config item (`@field DRIVE select Cloud drive`) and picking "Aliyun Drive" names it "Aliyun Drive".
+- The plugin-level `@setting` items (an account token, say) are shared by all instances and filled in once on the plugin page.
+- Account credentials can come from QR code login (`@login qrcode item`, see [QR code login](login.md)): when the credential is a `@setting` item there is one account per plugin; when it is a `@field` item each instance signs in on its own, so one plugin can serve several cloud drives and several accounts of the same one.
+- A plugin without `@field` (nothing to fill in when adding, such as the Quark cloud drive whose account is a `@setting`) has exactly one instance: it is created automatically on install and named after the plugin. It is marked "unavailable" while plugin-level config items are incomplete and becomes usable once they are filled in; after the user deletes it under "Mine → Playback sources" it can be created again from the "playback source" row on the plugin page (which says "no playback source added") or under "Mine → Playback sources → Add playback source": the name defaults to the plugin name and "Test and save" goes straight through. Once it exists, it is marked "added" in the add list and cannot be tapped.
+- During a call, `config` holds the plugin-level config items plus the config items of **this one instance**.
 
-实例按列表顺序排列（新加的在最后，用户长按一行可调整），自动匹配时排在前面的先用。用户可以停用某个实例：保留配置、不参与匹配，之前记在它上面的影片视为没记住，重新匹配。插件被删除或必填的插件级配置项没填全时，它的实例标“不可用”，匹配时跳过。
+Instances are ordered by their position in the list (a new one goes last, the user reorders rows by long press) and the earlier ones are preferred when matching automatically. The user can disable an instance: its settings are kept, it takes no part in matching and media remembered on it count as not remembered, so matching starts over. When the plugin is deleted or required plugin-level config items are incomplete, its instances are marked "unavailable" and skipped when matching.
 
-## 导出函数
+## Exported functions
 
-都放在导出对象 `source` 里（与媒体库的 `catalog.search`、`catalog.detail` 互不冲突）：
+All inside the exported object `source` (they do not collide with the media library's `catalog.search` and `catalog.detail`):
 
 ```js
 export const source = { search, detail, validate };
 ```
 
-| 函数 | 返回 | 何时调用 |
+| Function | Returns | Called when |
 |---|---|---|
-| `search(keyword, page)` | `{ items: SourceItem[], hasMore }` | 匹配播放源、“选择播放源”页。`keyword` 是影视的片名，或换的别的写法（去掉季号的主名、主标题、又名，见下文），已去首尾空白；`page` 目前总是 1 |
-| `detail(id)` | `SourceDetail \| null` | 候选影片的详情；之前记住的影片每次打开详情页时也会取一次（列出选集、“继续播放”）。没有这部时返回 `null` |
-| `validate()` | 整理过的实例配置项，或什么都不返回 | 添加播放源时“测试并保存”。见下文 |
-| `browse(path)` | `{ folders?, items? } \| null` | 可选。片库：列出一层目录，见下文“片库”。导出了它，这个播放源才进片库 |
-| `resolve(url)` | `{ url, headers?, connections?, expiresAt?, subtitles? } \| null` | 可选。播放（下载、投屏）一集写了 `resolve: true` 的选集之前，把它的 `url` 换成媒体地址。见下文“自己换播放地址” |
+| `search(keyword, page)` | `{ items: SourceItem[], hasMore }` | Matching a playback source and the "Choose playback source" page. `keyword` is the media's title or another spelling (the main title without the season, the original title, an alias, see below), already trimmed; `page` is always 1 for now |
+| `detail(id)` | `SourceDetail \| null` | The detail of a candidate video; a previously remembered video is also fetched every time the detail page is opened (to list episodes and "Resume"). Return `null` when it is gone |
+| `validate()` | The normalized instance config items, or nothing | "Test and save" when adding a playback source. See below |
+| `browse(path)` | `{ folders?, items? } \| null` | Optional. The library: list one directory level, see "Library" below. Only a playback source exporting it can be added to the library |
+| `resolve(url)` | `{ url, headers?, connections?, expiresAt?, subtitles? } \| null` | Optional. Before playing (downloading, casting) an episode marked `resolve: true`, turn its `url` into a media URL. See "Resolving your own playback URLs" below |
 
-### validate：测试连接并整理配置项
+### validate: test the connection and normalize config items
 
-添加实例时，宿主用用户填的配置项调用 `source.validate()`：
+When an instance is added the host calls `source.validate()` with the config items the user filled in:
 
-- **抛错** → 表单显示“连接失败：原因”，不保存；
-- **返回对象** → 其中声明过的**实例级**配置项按返回的值保存（类型要对得上：`bool` 要布尔值、`select` 要是声明过的选项），没返回的项保持用户填的。用来规范化用户的写法，比如苹果 CMS 去掉查询串与 `/at/xml/`，WebDAV 补上末尾的 `/`；
-- **什么都不返回**（或没导出 `validate`）→ 原样保存。
+- **Throwing** → the form shows "connection failed: reason" and nothing is saved;
+- **Returning an object** → the **instance-level** config items declared in it are saved with the returned values (types must match: `bool` needs a boolean, `select` must be a declared option), items not returned keep what the user filled in. Use it to normalize what the user wrote, e.g. Apple CMS dropping the query string and `/at/xml/`, WebDAV adding the trailing `/`;
+- **Returning nothing** (or not exporting `validate`) → saved as is.
 
-同一个插件里配置项完全相同的实例不能重复添加（“这个播放源已经添加过了”），比较的是整理之后的值，所以把等价的写法规范成同一种很重要。
+Two instances of the same plugin with completely identical config items cannot both be added ("this playback source has already been added"); the comparison uses the normalized values, so normalizing equivalent spellings into one is important.
 
-插件级配置项（`@setting`，如账号令牌）由顶层的 `validate()` 在插件页“保存”时测试，与实例无关；两个 `validate` 各管各的配置项。实例的开关与选项在“编辑播放源”里改，不重新测试。
+Plugin-level config items (`@setting`, an account token say) are tested by the top-level `validate()` when "Save" is tapped on the plugin page and have nothing to do with instances; the two kinds of `validate` each handle their own config items. The switches and choices of an instance are changed under "Edit playback source" without testing again.
 
 ```js
 async function validate() {
   const base = config.url.replace(/\/*$/, "/");
   const r = await http.request({ method: "PROPFIND", url: base, headers: { ...auth(), Depth: "0" } });
-  if (r.status === 401) throw new Error("用户名或密码不对");
-  if (r.status !== 207) throw new Error(`WebDAV 返回 HTTP ${r.status}`);
+  if (r.status === 401) throw new Error("wrong user name or password");
+  if (r.status !== 207) throw new Error(`WebDAV returned HTTP ${r.status}`);
   return { url: base };
 }
 ```
 
-## 影片 `SourceItem`
+## Videos `SourceItem`
 
-| 字段 | 必填 | 说明 |
+| Field | Required | Description |
 |---|---|---|
-| `id` | 是 | 实例内唯一，字符串或数字，原样交回 `detail(id)`。会被记住（绑定、播放历史），同一部片要保持不变 |
-| `title` | 是 | 片名。尽量只写片名本身；“第二季”“2”“(国语)”“[HD]”“剧版”这类写法宿主认得，但片名越干净越准 |
-| `year` | | 年份（字符串或数字）。相同最好，差一年还算（把握低一些），差两年以上不算同一部（除非外部 id 相同） |
-| `poster` | | 海报地址，“选择播放源”页显示 |
-| `remarks` | | 备注，如“更新至第8集”“HD”，显示在海报下 |
-| `kind` | | `"movie"`、`"tv"`（剧集、综艺、动画系列）或 `"extra"`（不是正片：解说、预告、花絮）；拿不准就不写。与媒体库的类型不符的、`extra` 的不会被自动选用 |
-| `aliases` | | 又名：字符串数组（译名、繁体名、英文名等），与片名一样拿来比对 |
-| `ids` | | 外部 id：`{ douban: "35235320" }`，键与媒体库详情的 `ids` 相同（`douban`、`tmdb`、`imdb`）。**最准的证据**：有就给 |
-| `people` | | 导演与主演的姓名，字符串数组；与媒体库的演职员有重合时更有把握 |
+| `id` | yes | Unique within the instance, a string or a number, handed back to `detail(id)` unchanged. It gets remembered (bindings, playback history), so it must stay the same for the same media |
+| `title` | yes | The title. Keep it to the title itself where possible; the host understands forms like "第二季", "2", "(国语)", "[HD]" and "剧版", but the cleaner the title the more accurate the match |
+| `year` | | The year (a string or a number). Equal is best, one year off still counts (with lower confidence), two or more years apart is not the same media (unless the external id matches) |
+| `poster` | | The poster URL, shown on the "Choose playback source" page |
+| `remarks` | | A note such as "8 episodes available" or "HD", shown under the poster |
+| `kind` | | `"movie"`, `"tv"` (series, variety, animated series) or `"extra"` (not the main feature: commentary, trailer, bloopers); leave it out when unsure. Those that disagree with the media library's kind and `extra` ones are never chosen automatically |
+| `aliases` | | Alternative titles: an array of strings (translations, Traditional Chinese titles, English titles and so on), compared just like the title |
+| `ids` | | External ids: `{ douban: "35235320" }` with the same keys as the media library detail's `ids` (`douban`, `tmdb`, `imdb`). **The strongest evidence**: provide it when you can |
+| `people` | | The names of directors and main actors, an array of strings; overlapping with the media library's cast raises the confidence |
 
-`kind`、`aliases`、`ids`、`people` 只用来匹配，不显示。写得不规范的项（数组里的 `null`、对象）丢掉，不影响这部影片；不认识的 `kind` 当作没写。
+`kind`, `aliases`, `ids` and `people` are only used for matching and never shown. Malformed entries (`null` or objects inside arrays) are dropped without affecting the video; an unknown `kind` counts as absent.
 
-## 详情 `SourceDetail`
+## Detail `SourceDetail`
 
-`SourceItem` 的字段，加上：
+The fields of `SourceItem`, plus:
 
 ```js
 {
   id, title, year,
   lines: [
     {
-      name: "量子线路",
+      name: "Liangzi line",
       episodes: [
-        { name: "第01集", url: "https://…/index.m3u8" },
-        { name: "第02集", url: "https://…/share/abc", playable: false },
-        { name: "原画", url: "https://dav…/a.mkv", playable: true, headers: { Authorization: "Basic …" } },
+        { name: "Episode 01", url: "https://…/index.m3u8" },
+        { name: "Episode 02", url: "https://…/share/abc", playable: false },
+        { name: "Original", url: "https://dav…/a.mkv", playable: true, headers: { Authorization: "Basic …" } },
       ],
     },
   ],
 }
 ```
 
-| 选集字段 | 说明 |
+| Episode field | Description |
 |---|---|
-| `name` | 集名，如“第01集”“HD”；空的补成“第N集” |
-| `url` | 播放地址：媒体地址，或要经[网页解析](resolver.md)的网页播放页等 |
-| `resolve` | 写 `true` 时，播放前交给本插件的 `source.resolve(url)` 换地址（见下文“自己换播放地址”）；这时 `url` 是插件自己定的写法（如 `fid:123`），不按地址判断能不能播 |
-| `playable` | 能不能直接交给播放器。**不写时按地址判断**：http(s) 且路径以 `.m3u8`、`.mpd`（DASH）、`.mp4`、`.flv`、`.mkv`、`.webm`、`.mov`、`.m4v`、`.ts`、`.avi`、`.m2ts` / `.mts`（蓝光）、`.iso`（蓝光原盘镜像）结尾。地址没有扩展名但确实是视频（网盘直链常这样）时写 `true` |
-| `headers` | 播放时带的请求头（`Referer`、`User-Agent`、`Authorization`、`Cookie`），作用于播放列表与全部分片。名称含空白或冒号、值含换行的会被丢掉。重定向跳到别的站（协议、主机或端口不同）时不再带 `Authorization`、`Cookie`、`Proxy-Authorization` |
-| `connections` | 同时用几条连接分段拉取（1～8，不写为 1）。只对单个文件（mp4、mkv 等）有效。网盘按单条连接限速时写 4（夸克实测：单连接约 10 Mbps，4 条约 300 Mbps，8 条反而被限流）。见 [分段并发传输](../transfer.md) |
-| `key` | 文件的稳定标识（如网盘文件 id）。选集直接给每次不同的签名直链时写上：下载缓存、断点续传与续期按它认同一个文件。不写为选集地址，经 `resolver` 解析的选集地址本身就是稳定的，一般不用写 |
-| `subtitles` | 外挂字幕：`[{ url, name?, language?, format? }]`，与片源里的字幕一起列在播放器的“字幕”里。`url` 须为 http(s)，或 SMB 共享里的 `smb://`，用这一集的 `headers` 去取；`name` 是显示的名称（不写时按语言起名）；`language` 是 BCP 47 语言代码（`zh-Hans`、`en`，可简写为 `lang`）；`format` 为 `srt`、`ass`（含 `ssa`）或 `vtt`，不写时按地址的扩展名判断。认不出格式、地址不对的那一条丢掉；按地址去重，最多 20 条。ASS 按脚本渲染（libass）。取不到或解析不了时只是没有这条字幕，不影响播放；下载不缓存字幕文件。`resolve` 的选集也可以在 `resolve` 的返回值里给（签名地址常与视频一起换），给了就以那边的为准 |
+| `name` | The episode name, e.g. "Episode 01" or "HD"; empty ones become "Episode N" |
+| `url` | The playback URL: a media URL, or a web play page that has to go through the [web resolver](resolver.md) |
+| `resolve` | With `true`, the URL is handed to this plugin's `source.resolve(url)` before playback (see "Resolving your own playback URLs" below); the `url` is then a form of your own (such as `fid:123`) and playability is not decided from the URL |
+| `playable` | Whether it can be handed to the player directly. **When omitted it is decided from the URL**: http(s) with a path ending in `.m3u8`, `.mpd` (DASH), `.mp4`, `.flv`, `.mkv`, `.webm`, `.mov`, `.m4v`, `.ts`, `.avi`, `.m2ts` / `.mts` (Blu-ray) or `.iso` (Blu-ray disc image). Write `true` for a URL without an extension that is really a video (common with cloud drive direct links) |
+| `headers` | Request headers sent during playback (`Referer`, `User-Agent`, `Authorization`, `Cookie`), applied to the playlist and all segments. Names containing whitespace or colons and values containing newlines are dropped. On a redirect to another site (a different scheme, host or port) `Authorization`, `Cookie` and `Proxy-Authorization` are no longer sent |
+| `connections` | How many connections to use for parallel ranges (1 to 8, 1 when omitted). Only effective for single files (mp4, mkv and so on). Write 4 for a cloud drive that throttles per connection (measured on Quark: about 10 Mbps per connection, about 300 Mbps with 4, and 8 get throttled instead). See [parallel ranged transfer](../transfer.md) |
+| `key` | A stable identity of the file (the cloud drive file id, say). Write it when the episode gives a different signed direct link every time: the download cache, resuming and renewal recognize the same file by it. When omitted it is the episode URL, and an episode URL resolved through a `resolver` is already stable, so it is usually unnecessary |
+| `subtitles` | External subtitles: `[{ url, name?, language?, format? }]`, listed with the embedded subtitles under the player's "Subtitles". `url` must be http(s) or an `smb://` URL in an SMB share and is fetched with this episode's `headers`; `name` is the displayed name (named after the language when omitted); `language` is a BCP 47 language code (`zh-Hans`, `en`, `lang` is accepted as a shorthand); `format` is `srt`, `ass` (including `ssa`) or `vtt` and is guessed from the URL's extension when omitted. Entries with an unrecognized format or a bad URL are dropped; duplicates are removed by URL, at most 20. ASS is rendered from the script (libass). When a subtitle cannot be fetched or parsed it is simply absent and playback is unaffected; subtitle files are never cached by downloads. Episodes marked `resolve` may also provide them in the return value of `resolve` (signed URLs are often renewed together with the video), which takes precedence |
 
-宿主整理：
+Normalization by the host:
 
-- 没有地址的选集去掉；没有选集的线路去掉；空的线路名补成“线路N”；
-- 线路的 `playable` 由宿主按选集算出（插件不用写）；
-- **能直接播放的线路排在前面**，其余保持插件给的顺序；
-- 详情缺 `id` 或 `title` 时报错。
+- Episodes without a URL are dropped; lines without episodes are dropped; empty line names become "Line N";
+- A line's `playable` is computed by the host from its episodes (plugins need not write it);
+- **Lines that can play directly come first**, the rest keep the plugin's order;
+- A detail without `id` or `title` is an error.
 
-## 框架怎么用它：匹配与播放
+## How the framework uses it: matching and playback
 
-用户在影视详情点“播放”时：
+When the user taps "Play" on a media detail page:
 
-1. 有**记住的播放源**（之前自动匹配或手动选过：实例 id + 影片 id）且那部片还有能播的线路 → 直接用；
-2. 否则在**所有启用且可用的实例上同时**查找。每个实例上：
-   - **搜索**：依次用几个关键词调 `search(关键词, 1)`：片名原样 → 去掉季号、括号与版本标注的主名（“庆余年 第二季” → “庆余年”）→ 冒号前的主标题（“碟中谍7：致命清算” → “碟中谍7”）→ 媒体库给的带汉字的又名；包含前一个关键词的不搜，最多 3 次。找到强匹配就不再往下搜；第一个关键词就抛错时这个实例算失败；
-   - **打分**：每部影片与媒体库的这部片比对：外部 id（`ids`）、片名与又名（抹平空白、标点、全半角、零宽字符，认得季号的各种写法、版本与画质标注、末尾年份）、年份、类型（`kind`）、演职员（`people`）。季号不同、年份差两年以上（且 id 不同）、电影与剧集对不上、`extra` 的排除。分成**强匹配**（片名一致且年份相同，或 id 相同，等）与**弱匹配**（年份差一年、片名只是写法不同等）；
-   - **详情**：对得上的按把握排序，前 **3 部**的 `detail` 同时取，第一部**有能播放线路**的算这个实例找到了；
-   - 按实例的**列表顺序**定胜负：排在前面的实例找到强匹配就用它，**不等后面的**（慢站、超时的站拖不住播放）；排在前面的还没查完时等它。都没有强匹配时，用排在最前的弱匹配。定下来之后，其余还在进行的查找全部取消；
-3. 找到 → 记住并直接播放；找不到 → 按钮变成“选择播放源”，用户在“选择播放源”页看到各实例的结果（同样的关键词搜，默认只列对得上的、按把握排序，可切到全部结果），点选后记住；所有实例都失败 → “重新查找播放源”。
+1. With a **remembered playback source** (chosen automatically or manually before: instance id + video id) whose media still has a playable line → use it directly;
+2. Otherwise look **on all enabled and available instances at the same time**. On each instance:
+   - **Search**: call `search(keyword, 1)` with a few keywords in order: the title as is → the main title without the season, brackets and release tags ("庆余年 第二季" → "庆余年") → the main title before the colon ("碟中谍7：致命清算" → "碟中谍7") → a Chinese alias from the media library; one that contains a previous keyword is skipped, at most 3 calls. A strong match stops further searching; if the first keyword throws, this instance counts as failed;
+   - **Scoring**: each video is compared with the media library's: external ids (`ids`), title and aliases (ignoring whitespace, punctuation, full-width versus half-width and zero-width characters, understanding the various season notations, release and quality tags and a trailing year), year, kind (`kind`) and people (`people`). A different season, a year two or more apart (with different ids), a movie versus a series mismatch and `extra` ones are excluded. It is split into **strong matches** (same title and year, or the same id, and so on) and **weak matches** (a year off by one, the title only spelled differently, and so on);
+   - **Detail**: the matching ones are sorted by confidence and the `detail` of the first **3** is fetched at the same time; the first one with a **playable line** means this instance found it;
+   - The **list order** of instances decides: an instance earlier in the list that finds a strong match wins **without waiting for the later ones** (slow or timing-out sites cannot hold up playback); when the earlier one has not finished yet it is waited for. Without any strong match the earliest weak match is used. Once it is decided all remaining lookups are cancelled;
+3. Found → remembered and played directly; not found → the button becomes "Choose playback source" and the user sees each instance's results on that page (searched with the same keywords, by default only the matching ones sorted by confidence, with a switch to all results) and picks one, which is remembered; all instances failing → "Search for a playback source again".
 
-“能播放”不只看 `playable`：选集地址在某个已装的[网页解析](resolver.md)插件 `@match` 之内也算能播。
+"Can play" does not only look at `playable`: an episode URL inside the `@match` of an installed [web resolver](resolver.md) plugin also counts as playable.
 
-播放页按线路列出选集；换线路时尽量停在同一集。播放历史按影视记录（换了播放源也是同一条），续播时线路按**名字**、选集按**名字或下标**在新的源上找回。所以线路名、集名尽量稳定。
+The playback page lists the episodes of the selected line; switching lines stays on the same episode where possible. Playback history is recorded per media (the same entry even after switching the playback source), and on resume the line is found by **name** and the episode by **name or index** on the new source. Keep line and episode names stable.
 
-## 自己换播放地址 `resolve`
+## Resolving your own playback URLs `resolve`
 
-有的地址不能提前给：网盘的下载直链带签名、几个小时就过期，每次请求都不一样；有的要登录状态才取得到。这时选集写 `resolve: true`，`url` 写一个**稳定**、能让你认出是哪个文件的写法（如 `fid:文件id`），再导出 `source.resolve`：
+Some URLs cannot be given in advance: a cloud drive's download direct link is signed and expires within hours and is different on every request; some need a login state to obtain. In that case an episode is marked `resolve: true` and its `url` is a **stable** form that lets you recognize the file (such as `fid:file id`), and you export `source.resolve`:
 
 ```js
-// detail 里
+// In detail
 episodes: files.map((f) => ({ name: f.name, url: `fid:${f.fid}`, resolve: true, connections: 4 }))
 
 async function resolve(url) {
   const fid = url.slice(4);
-  const link = await getDownloadLink(fid); // 带登录状态请求网盘接口
+  const link = await getDownloadLink(fid); // asks the cloud drive API with the login state
   return { url: link, headers: { Cookie: cookie(), Referer: "https://pan.example.com/" } };
 }
 export const source = { search, detail, resolve };
 ```
 
-- 只在真正播放（下载、投屏）这一集时调用，不会在列选集时替每一集都去取；
-- 调用时 `config` 是插件级配置项加上**这个实例**的配置项，与 `search`、`detail` 一样；
-- 返回 `null` 或抛错：播放页显示“播放失败：…”，用户可以重试（再调一次）；
-- **续期**：换来的地址在播放、下载、投屏中过期（401 / 403 / 410）时，宿主再调一次 `resolve`，从断开处接着拉，播放不中断；
-- **提前换**：知道地址什么时候过期的（签名直链里常有 `Expires`），返回时写上 `expiresAt`（毫秒时间戳），宿主在到期前 1 分钟就换好新地址，播放不会卡一下：`return { url: link, headers, expiresAt: Number(expires) * 1000 }`；
-- `url` 是这个文件的标识：下载缓存、断点续传与续期都认它（与每次不同的直链无关），所以要稳定；
-- 与[网页解析](resolver.md)的分工：`resolve` 换的是**自己**的地址（只有你懂、要你的登录状态）；网页解析按网站域名处理**任何播放源**给出的网页播放页（如官方平台的播放页），由用户选装、排序。
+- It is only called when this episode is really played (downloaded, cast), not for every episode while listing them;
+- During the call `config` holds the plugin-level config items plus the config items of **this one instance**, just as with `search` and `detail`;
+- Returning `null` or throwing: the playback page shows "playback failed: ..." and the user can retry (which calls it again);
+- **Renewal**: when the resolved URL expires during playback, download or casting (401 / 403 / 410) the host calls `resolve` again and continues from where it broke off, without interrupting playback;
+- **Renewing early**: when you know when the URL expires (signed direct links usually carry `Expires`), return `expiresAt` (a millisecond timestamp) and the host swaps in a new URL one minute before it expires so playback never stutters: `return { url: link, headers, expiresAt: Number(expires) * 1000 }`;
+- The `url` is the identity of the file: the download cache, resuming and renewal all recognize it (independently of the ever-changing direct link), so it must be stable;
+- The division of labour with the [web resolver](resolver.md): `resolve` turns out **your own** URLs (only you understand them and they need your login state); the web resolver handles web play pages from **any playback source** by site host, installed and ordered by the user.
 
-## 网盘、WebDAV 与 SMB
+## Cloud drives, WebDAV and SMB
 
-内置的 WebDAV 插件（`ext/ntv-native/plugins/webdav.js`）与 SMB 插件（`ext/ntv-native/plugins/smb.js`）是这类播放源的完整例子，要点：
+The built-in WebDAV plugin (`ext/ntv-native/plugins/webdav.js`) and SMB plugin (`ext/ntv-native/plugins/smb.js`) are complete examples of this kind of playback source, the key points being:
 
-- 地址由用户填写，所以 `@hosts *`；用户添加时看到“可访问：任意域名”。每个目录（共享）添加为一个实例，账号各填各的：几台 NAS、几个账号可以同时用。
-- 认证：`Authorization: "Basic " + util.base64Encode(user + ":" + pass)`，账号密码用 `@field`（每个目录一份）或 `@setting`（所有目录共用）声明，类型 `secret` 的不回显；用户名可以不填（公开的目录、SMB 访客），这时不带认证头。只接受 Digest 认证的 WebDAV 服务器要说清楚原因（宿主只发 Basic），别报成“密码不对”。
-- 列目录：`http.request({ method: "PROPFIND", headers: { Depth: "1" } })`，状态 207，用 `util.parseXml` 读 `response` / `href` / `collection`。目录自己也在列表里，各家服务器给的 `href` 编码不一样（中文编码或不编码、大小写不一），按**解码后的路径**认出它；`decodeURIComponent` 遇到文件名里裸的 `%` 会抛错，要接住。
-- 选集要带同样的 `headers`：播放器取视频时也要认证。
-- 目录列表放 `cache` 缓存几分钟：匹配时会并发查很多部片。键里带上地址与账号的摘要：同一个插件的实例共用 `cache`，同一个地址可能用几个账号各添加一次（权限不同），没登录或密码不对的实例不能拿到别的账号列过的目录。
-- **找片**：存储没有搜索接口，只能列目录找。只看根目录找不到放在分类文件夹（“电影/肖申克的救赎/”）里的片子；内置插件从根目录往下一层层列（最多 3 层、24 个目录，同一层并发），名字对得上的文件夹展开归类（最多 5 个），这一层认出的影片片名对得上的也算。
-- **认片交给宿主的 [`media.classify`](host-api.md#media认片)**：列出一层目录，连同目录的名字交给它，得到认出的影片（片名、别名、年份、季，几个版本各一条线路、分集按集排）与要往下走的子目录。别自己写片名正则：中英混写、只有年份与画质的文件名、季文件夹、原盘这些写法都在那里认，各插件共用、一起改进。影片 `id` 记下所在目录、影片的 `key` 与归类时用的目录名，`detail` 时列同一个目录、用同样的名字再归类一次，按 `key` 找回那部片；季文件夹（`folder`）的 `id` 记下那个子目录与 `context`。
-- **外挂字幕也交给 `media.classify`**：它把目录里的字幕配给各个视频（同名开头、按集号、Subs / 字幕文件夹、只有一部电影时都归它，认出语言与显示名），插件在 `detail` 里把 `subtitles` 的下标换成地址放进选集；字幕文件夹要在 `detail` 时列出来再归类一次（见[外挂字幕](host-api.md#外挂字幕)）。WebDAV 与 SMB 的字幕地址直接可取（用选集的认证头）；网盘要签名直链的，`detail` 把配上的字幕记进 `cache`，`resolve` 换视频地址时一并换好、放进返回值的 `subtitles`（夸克示例的做法）。
-- 夸克、阿里等网盘本身不提供 WebDAV，可以用 AList / OpenList 挂载后得到 WebDAV 地址；更好的是直接对接网盘自己的接口（`http.request` 发 POST、读 `setCookie`、`util.hmac` 签名），登录状态放 `storage`。完整的例子是 [examples/quark.js](examples/quark.js)（夸克网盘）：
-  - 搜索用夸克自己的全盘搜索，文件放在第几层目录都找得到（按 `_page` 翻页，最多看前 500 条：同名的字幕、截图多时视频可能排在第一页后面）：名字对得上的文件夹列出来交给 `media.classify`（剧集文件夹里的几季、电影文件夹里的几个版本都认得出），散放的视频按所在文件夹归类（“韩剧/机智的医生生活.S01E01.mkv”合成一部剧）；
-  - 选集地址是 `fid:文件id`、写 `resolve: true`，播放前由同一个插件的 `source.resolve` 换签名直链（见上文“自己换播放地址”）；直链过期时宿主再换一次，播放不中断；
-  - 没有 `@field`：装上就建好它的播放源，填好 Cookie 就能用；
-  - `connections: 4`：按单条连接限速的网盘必写，4K 原盘才流畅；
-  - 一部片有几个版本（4K HDR、4K、杜比视界、1080P）时每个版本一条线路，转码线路按第一个版本给；
-  - 清晰度做成几条线路：“原画”在前（选播放源、续播都按第一条能播的线路），后面“超清”“高清”“标清”是夸克网页版播放器的云端转码（`drive-pc.quark.cn` 的 `/file/v2/play`；客户端的 `/file/v2/play/project` 现在报 `plf_invalid`），选集地址 `play:清晰度:fid` 同样写 `resolve: true`，换来的是 HLS，m3u8 与分片都要带登录 Cookie（不带 412），`auth_key` 里写着过期时间（3 小时）；第一次播放夸克要先转码（`21002`），插件等十几秒再问；档位按会员等级给，拿不到的（`accessable: false`）跳过，要的那一档没有时退一档，都没有时报“请用原画”；原盘与 ISO 不转码，不给这几条。播放器的“清晰度”设置只管一个片源里的几档（HLS 主列表、DASH），网盘这种一档一个地址的，用线路表达；
-  - Cookie 在 `@setting`，可以扫码登录（`@login qrcode COOKIE`，见[扫码登录](login.md)）也可以手动粘贴；接口换发 `__puus` 时更新进 `storage`（用户改了 Cookie 就从新的开始）；
-  - 直链里的 `Expires` 交给宿主（`expiresAt`），到期前换新；接口请求遇到网络错误、429、5xx 时退避重试，带上网页版的 `Origin`、`Referer` 与 PC 客户端的 UA。
-- SMB 共享（Windows 共享文件夹、NAS）：内置的 `smb.js`，结构与 WebDAV 相同，列目录用宿主的 `smb.list`（见[宿主能力](host-api.md#smbsmb-共享)）；用户写的 Windows 地址（`\\主机\共享\目录`）在 `validate` 里整理成 `smb://`；选集地址是 `smb://主机/共享/路径`、账号在 `Authorization: Basic` 请求头里（访客不带），带视频扩展名的不用写 `playable`；外挂字幕的地址也是 `smb://`。
-- 蓝光原盘：ISO 镜像、散放的 `.m2ts` 直接作为一集给出（地址没有扩展名也行，播放器开播时自己认）；BDMV 文件夹由插件找正片，一般是 `BDMV/STREAM` 里最大的 `.m2ts`（`media.classify` 遇到有 `BDMV` 的目录给出 `disc: true`，WebDAV、SMB 与夸克都这样找正片）。
+- The URL is filled in by the user, so `@hosts *`; when adding, the user sees "can access: any host". Each directory (share) is added as one instance with its own account, so several NAS boxes and several accounts can be used at once.
+- Authentication: `Authorization: "Basic " + util.base64Encode(user + ":" + pass)`, the account and password declared as `@field` (one per directory) or `@setting` (shared by all directories), `secret` ones never echoed; the user name may be empty (public directories, SMB guests) and no auth header is sent then. WebDAV servers that only accept Digest must be told apart with a clear reason (the host only sends Basic) rather than reported as "wrong password".
+- Listing: `http.request({ method: "PROPFIND", headers: { Depth: "1" } })`, status 207, reading `response` / `href` / `collection` with `util.parseXml`. The directory itself is in the listing too and every server encodes `href` differently (Chinese encoded or not, different case), so recognize it by the **decoded path**; `decodeURIComponent` throws on a bare `%` in a file name, so catch that.
+- Episodes must carry the same `headers`: the player needs to authenticate when fetching the video too.
+- Put directory listings into `cache` for a few minutes: matching looks up many videos concurrently. Put the URL and a digest of the account in the key: instances of the same plugin share the `cache` and the same URL may be added several times with different accounts (different permissions), so an instance that is not logged in or has a wrong password must not get a listing made by another account.
+- **Finding videos**: storage has no search API, so directories have to be listed. The root directory alone misses videos inside category folders ("电影/肖申克的救赎/"); the built-in plugins list level by level from the root (at most 3 levels and 24 directories, concurrent within a level), expand the folders whose names match and classify them (at most 5), and videos recognized in that level whose title matches count too.
+- **Recognition is the host's [`media.classify`](host-api.md#mediamedia-recognition)**: list one directory level and hand it over together with the directory's name to get the recognized videos (title, aliases, year, season, one line per version, episodes ordered) and the subdirectories to descend into. Do not write your own title regexes: mixed Chinese and English, file names with only a year and a quality tag, season folders and discs are all recognized there, shared by every plugin and improved together. A video `id` records its directory, the video's `key` and the directory name used for classification, and `detail` lists the same directory and classifies it again with the same name to find that video by `key`; a season folder's (`folder`) `id` records that subdirectory and its `context`.
+- **External subtitles are `media.classify`'s job too**: it pairs the subtitles in a directory with the videos (same name prefix, by episode number, Subs / subtitle folders, everything goes to the only movie, recognizing language and display name) and the plugin turns the `subtitles` indexes into URLs in `detail`; subtitle folders have to be listed and classified once more in `detail` (see [external subtitles](host-api.md#external-subtitles)). WebDAV and SMB subtitle URLs can be used directly (with the episode's auth headers); for a cloud drive that needs signed direct links, `detail` records the paired subtitles in `cache` and `resolve` renews them together with the video URL and returns them in `subtitles` (what the Quark example does).
+- Quark, Aliyun and other cloud drives do not offer WebDAV themselves; they can be mounted through AList / OpenList to get a WebDAV URL, but talking to the cloud drive's own API is better (`http.request` with POST, reading `setCookie`, signing with `util.hmac`), keeping the login state in `storage`. The complete example is [examples/quark.js](../../plugin-sdk/examples/quark.js) (the Quark cloud drive):
+  - Search uses Quark's own full-drive search, so files are found no matter how deep they are (paging with `_page`, inspecting at most the first 500 entries: with many same-named subtitles and screenshots the video may sort behind the first page): folders whose names match are listed and handed to `media.classify` (several seasons inside a series folder and several versions inside a movie folder are all recognized), and scattered videos are grouped by their folder ("韩剧/机智的医生生活.S01E01.mkv" becomes one show);
+  - The episode URL is `fid:file id` with `resolve: true` and the same plugin's `source.resolve` turns out the signed direct link before playback (see "Resolving your own playback URLs" above); when the link expires the host resolves it again without interrupting playback;
+  - No `@field`: the playback source is created on install and works once the cookie is filled in;
+  - `connections: 4`: mandatory for a cloud drive that throttles per connection, so that 4K discs play smoothly;
+  - When a movie has several versions (4K HDR, 4K, Dolby Vision, 1080P) each version is one line, and the transcoded lines follow the first version;
+  - Quality is expressed as lines: "Original" comes first (choosing a source and resuming both take the first playable line), followed by "Super HD", "HD" and "SD" which are the cloud transcoding of the Quark web player (`/file/v2/play` on `drive-pc.quark.cn`; the client's `/file/v2/play/project` currently answers `plf_invalid`); their episode URLs are `play:quality:fid` also marked `resolve: true` and resolve to HLS whose m3u8 and segments both need the login cookie (412 without it), with the expiry time written in `auth_key` (3 hours); the first playback on Quark needs transcoding first (`21002`) and the plugin waits a dozen seconds and asks again; the levels depend on the membership tier, unavailable ones (`accessable: false`) are skipped, a missing level falls back one level and with none at all it says "please use the original"; discs and ISOs are not transcoded and get none of these lines. The player's "Quality" setting only covers the levels inside one source (an HLS master playlist, DASH); for a cloud drive where each level is its own URL, lines are how you express it;
+  - The cookie is a `@setting`, obtainable by QR code login (`@login qrcode COOKIE`, see [QR code login](login.md)) or pasted by hand; when the API rotates `__puus` it is updated in `storage` (and starts over from the new value when the user changes the cookie);
+  - The `Expires` in the direct link is handed to the host (`expiresAt`) so it is renewed before it expires; API requests retry with backoff on network errors, 429 and 5xx, carrying the web player's `Origin`, `Referer` and the PC client's UA.
+- SMB shares (Windows shared folders, NAS): the built-in `smb.js`, structured like the WebDAV one, listing directories with the host's `smb.list` (see [host capabilities](host-api.md#smbsmb-shares)); a Windows path the user writes (`\\host\share\dir`) is normalized into `smb://` in `validate`; episode URLs are `smb://host/share/path` with the account in an `Authorization: Basic` header (none for guests) and `playable` need not be written for video extensions; external subtitle URLs are `smb://` too.
+- Blu-ray discs: an ISO image or a loose `.m2ts` is given as one episode directly (a URL without an extension is fine, the player recognizes it when playback starts); for a BDMV folder the plugin finds the main feature, usually the largest `.m2ts` in `BDMV/STREAM` (`media.classify` gives `disc: true` for a directory containing `BDMV`, and WebDAV, SMB and Quark all find the main feature this way).
 
-## 片库 `browse`
+## Library `browse`
 
-片库把用户选的几个目录里的影片扫出来、按片名到首页来源（TMDB / 豆瓣）刮削海报与资料，聚合成一面海报墙。播放源要导出 `source.browse(path)` 才进片库：资源站（苹果 CMS）这类只能搜索、列不出“我有什么”的不导出。
+The library scans the videos in a few directories the user picked, scrapes posters and facts by title from the home source (TMDB / Douban) and assembles a poster wall. A playback source must export `source.browse(path)` to be added to the library: resource sites (Apple CMS) that can only be searched and cannot list "what I have" do not export it.
 
 ```js
 async function browse(path) {
-  // path：空串是根目录，其余是你自己给出的子目录 path
+  // path: an empty string is the root directory, otherwise a subdirectory path you produced yourself
   return {
-    folders: [{ path: "d/123/电影", name: "电影" }],      // 往下走的子目录
+    folders: [{ path: "d/123/电影", name: "电影" }],      // subdirectories to descend into
     items: [{ id: "w/123/m:肖申克的救赎:1994/电影", title: "肖申克的救赎", aliases: ["The Shawshank Redemption"], year: "1994", kind: "movie" }],
   };
 }
 ```
 
-- **一次只列一层**。宿主用它做两件事：选目录的界面一层层点进去；扫描时从选定的目录往下走（最多 8 层、每个播放源 2000 个目录）。
-- **在这一层认出影片**：视频文件是一部电影；剧集文件夹（里面是分集）、蓝光原盘文件夹（里面是 `BDMV`）本身算一部，作为 `items` 给出，不要再放进 `folders`。判断只看这一层的内容（被列出的目录自己），不要为了判断去列每个子目录：列“剧集/请回答1988/”时发现里面全是分集，就把它自己作为一部剧给出、`folders` 为空。
-- 影片与搜索结果的格式相同：`id` 交回 `detail`，`title` 只写片名本身，能看出年份、类型的写上（刮削时用来比对）；`aliases` 写上英文名、文件夹名等（片名在媒体库里搜不到时再用它们搜）。
-- `path` 是你自己定的写法（网盘的文件夹 id、WebDAV 的地址），要稳定：片库按它记住用户选的目录，扫描时也按它认出“这是另一个已添加的片库目录”（嵌套的目录见下）。目录没了返回 `null`。
-- 列表放进 `cache` 几分钟：扫描会一个个目录列下去。
-- 认影片用 [`media.classify`](host-api.md#media认片)：它给出的 `works` 就是这一层的影片、`folders` 就是要往下走的子目录（季文件夹、原盘文件夹已经认成影片，不在里面）。完整的例子：[examples/quark.js](examples/quark.js) 与内置的 `webdav.js`、`smb.js` 的 `browse`。
-- **嵌套的片库目录**由宿主处理，插件不用管：选目录时，已添加的目录下面显示“已包含”、不能再添加；先加了子目录、后加它上面的目录时，上面的目录扫描到子目录就跳过（由子目录自己扫，部数也各算各的）；删掉这样的子目录时，它的影片交给上面的目录（保留添加时间与手动选的影视），再重扫上面的目录。
+- **List one level at a time.** The host uses it for two things: the directory picker descends level by level, and scanning descends from the selected directory (at most 8 levels and 2000 directories per playback source).
+- **Recognize the videos in this level**: a video file is a movie; an episode folder (holding episodes) and a Blu-ray disc folder (holding `BDMV`) are a work themselves and go into `items` rather than `folders`. Judge from the contents of this level only (the directory being listed) and do not list every subdirectory to decide: listing "剧集/请回答1988/" and finding only episodes there makes it a series in `items` with an empty `folders`.
+- Videos use the same format as search results: `id` goes back to `detail`, `title` holds only the title itself, with the year and kind when they can be told (used for comparison when scraping); `aliases` holds the English title, the folder name and so on (used to search again when the title finds nothing in the media library).
+- `path` is a form of your own (a cloud drive folder id, a WebDAV URL) and must be stable: the library remembers the directories the user picked by it and, when scanning, recognizes "this is another directory already added to the library" by it (nested directories, see below). Return `null` when the directory is gone.
+- Put listings into `cache` for a few minutes: scanning lists one directory after another.
+- Recognize videos with [`media.classify`](host-api.md#mediamedia-recognition): the `works` it returns are this level's videos and `folders` are the subdirectories to descend into (season folders and disc folders are already recognized as works and are not among them). Complete examples: [examples/quark.js](../../plugin-sdk/examples/quark.js) and the `browse` of the built-in `webdav.js` and `smb.js`.
+- **Nested library directories** are handled by the host and need no work from the plugin: in the directory picker an already added directory shows "included" under it and cannot be added again; when a subdirectory was added first and a parent is added later, the parent's scan skips the subdirectory (it scans itself and counts its own videos); deleting such a subdirectory hands its videos to the parent (keeping the time added and the manually chosen media) and rescans the parent.
 
-## 建议
+## Advice
 
-- `search` 要快：每次点播放会在所有实例上并发调用。搜索接口顺带返回了线路的，把完整影片放进 `cache` 几分钟，紧接着的 `detail`（匹配时每个同名候选都会调一次）就不用再请求。能用接口的搜索就别全量拉列表；只能拉列表的（WebDAV、SMB）就缓存，并限制往下列的层数与目录数。
-- 搜不到返回 `{ items: [], hasMore: false }`，不要抛错（抛错会显示为“失败”）。
-- 站上有豆瓣 id、又名、演职员、分类的，都交出来（`ids`、`aliases`、`people`、`kind`）：同名不同版本（翻拍、剧版与动画版、短剧）靠它们分开，片名写法差得多时（只有译名）靠 id 认出来。苹果 CMS 插件的做法：`vod_douban_id`（0 为没有）、`vod_sub` 按 `/`、逗号与连续空白拆开、`vod_director` 与 `vod_actor`、`type_name`（“xx片”为电影、“xx剧”与综艺为剧集、解说与预告为 `extra`、动漫说不准不写）。
-- 一部剧集多季时，每季作为单独的一部（片名与年份按那一季），比一个 `detail` 里塞好几季更容易匹配。媒体库把多季作为一个条目时（TMDB），用户在详情页选季，框架按选中的季号与这一季的年份比对，第 2 季以后先搜“片名第N季”。
-- 地址会过期的（签名直链），在 `detail` 里现取，或者交给 `resolver` 在播放前取。
+- `search` must be fast: every "Play" calls it concurrently on all instances. When the search API already returns the lines, put the complete videos into `cache` for a few minutes so the `detail` that follows (called once per same-named candidate while matching) needs no request. Prefer an API search over fetching the whole list; when only a list is available (WebDAV, SMB), cache it and limit the levels and directories descended into.
+- When nothing is found return `{ items: [], hasMore: false }` instead of throwing (a throw shows as "failed").
+- When the site has a Douban id, aliases, cast or categories, hand them all over (`ids`, `aliases`, `people`, `kind`): same-named different versions (remakes, the series and the animated version, short dramas) are told apart by them, and very different spellings (only a translation) are recognized by the id. What the Apple CMS plugin does: `vod_douban_id` (0 meaning none), `vod_sub` split on `/`, commas and runs of whitespace, `vod_director` and `vod_actor`, `type_name` ("xx片" is a movie, "xx剧" and variety are series, commentary and trailers are `extra`, and animation is left out when unsure).
+- When a series has several seasons, give each season as its own video (title and year of that season), which matches more easily than stuffing several seasons into one `detail`. When the media library has the whole show as one entry (TMDB) the user picks a season on the detail page and the framework compares the selected season's number and that season's year, searching "title season N" from season 2 on.
+- For URLs that expire (signed direct links), fetch them in `detail`, or let a `resolver` fetch them before playback.

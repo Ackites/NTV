@@ -1,177 +1,177 @@
-# 媒体库 `catalog`
+# Media library `catalog`
 
-媒体库插件提供“找片”的一切：首页、榜单页、搜索、影视详情。首页与详情页的正文由**区块**组成：插件给出排布与数据，框架用自己的组件画。用户在「我的 → 首页来源」选一个媒体库插件（默认豆瓣），首页与搜索都用它；播放历史与收藏记着每部影视来自哪个插件，打开时找回那个插件取详情。
+A media library plugin provides everything about finding media: the home page, list pages, search and media detail. The home page and the body of the detail page consist of **sections**: the plugin gives the arrangement and the data and the framework draws them with its own components. The user picks one media library plugin under "Mine → Home source" (Douban by default) and both the home page and search use it; playback history and favorites remember which plugin each media came from and go back to that plugin for the detail.
 
-播放不归媒体库管：点“播放”时，框架拿详情里的**片名、年份、又名、外部 id 与演职员**去各个[播放源](source.md)里找这部片。所以片名要尽量给中文、年份单独给；有又名（`aliases`）、豆瓣等外部 id（`ids`）的也给上，同名不同版本、写法差得多时靠它们认。
+Playback is not the media library's business: when "Play" is tapped the framework takes the **title, year, aliases, external ids and cast** from the detail and looks for this media in the [playback sources](source.md). So give the title in the language used for matching where possible, give the year separately, and provide aliases (`aliases`) and external ids such as the Douban id (`ids`) when you have them, since same-named different versions and very different spellings are recognized by them.
 
-最小的例子见[插件开发指南](README.md#十分钟写出第一个插件)；真实的例子是内置的 `ext/ntv-native/plugins/douban.js`、`ext/ntv-native/plugins/tmdb.js`。
+The smallest example is in the [plugin development guide](README.md#write-your-first-plugin-in-ten-minutes); the real examples are the built-in `ext/ntv-native/plugins/douban.js` and `ext/ntv-native/plugins/tmdb.js`.
 
-## 导出函数
+## Exported functions
 
-都放在导出对象 `catalog` 里：
+All inside the exported object `catalog`:
 
 ```js
 export const catalog = { home, list, detail, search, related };
 ```
 
-| 函数 | 返回 | 何时调用 |
+| Function | Returns | Called when |
 |---|---|---|
-| `home()` | `Section[]` | 首页加载时（换首页来源、改配置项后重新加载）。见下文“区块” |
-| `list(id, page)` | `{ items: Media[], hasMore }` | 区块与分类方块给的榜单 id：区块取第 1 页；榜单页滑到底加载下一页。`page` 从 1 开始 |
-| `detail(id)` | `MediaDetail \| null` | 打开影视详情；没有这一条时返回 `null`（显示“没有找到这部影视的资料”） |
-| `search(keyword, page)` | `{ items: Media[], hasMore }` | 搜索 Tab：停止输入 0.5 秒后。`keyword` 已去首尾空白，空关键词不会调用 |
-| `related(id)` | `Media[]` | 可选。详情页的“相关推荐”与首页的“猜你喜欢”（最近看过、其次收藏的 3 部各自的推荐轮流合成一排，去掉看过与收藏的）。没导出、返回空数组或出错时那一排不显示；与 `id` 相同的条目自动去掉，最多取 30 条 |
+| `home()` | `Section[]` | The home page loads (reloaded after switching the home source or changing config items). See "Sections" below |
+| `list(id, page)` | `{ items: Media[], hasMore }` | The list id given by a section or a category tile: a section takes page 1; the list page loads the next page when scrolled to the bottom. `page` starts at 1 |
+| `detail(id)` | `MediaDetail \| null` | Opening a media detail; return `null` when there is no such entry (the page shows "no information found for this media") |
+| `search(keyword, page)` | `{ items: Media[], hasMore }` | The Search tab: 0.5 seconds after typing stops. `keyword` is already trimmed and an empty keyword is never passed |
+| `related(id)` | `Media[]` | Optional. The "Related" section of the detail page and "You may also like" on the home page (the recommendations of the 3 most recently watched and then favorited media, interleaved into one row, with watched and favorited ones removed). The row is hidden when it is not exported, returns an empty array or fails; entries with the same `id` are removed automatically, at most 30 are taken |
 
-都可以是 `async`。整体形状不对会报错（如 `list` 返回数组：“插件返回的数据无效：list 应返回 { items, hasMore }”）；单个条目无效只丢掉它自己。
+Any of them may be `async`. A wrong overall shape is an error (e.g. `list` returning an array: "the plugin returned invalid data: list should return { items, hasMore }"); a single invalid entry is only dropped.
 
-插件有 `@setting`（如 API 令牌）时，测试连接用**顶层**导出的 `validate()`，不在 `catalog` 里，见下文。
+When the plugin has `@setting` items (an API token, say), testing the connection uses the **top-level** exported `validate()`, not one inside `catalog`, see below.
 
-## 区块 `Section`
+## Sections `Section`
 
-首页（`home()` 的返回值）与详情页正文（详情的 `sections`）都是一串区块，按数组顺序从上往下排：
+The home page (the return value of `home()`) and the detail body (the detail's `sections`) are both an array of sections, laid out top to bottom in array order:
 
 ```js
-{ id: "hot",    title: "热门",     layout: "hero",    list: "hot" }              // 条目按需从 list("hot", 1) 取
-{ id: "series", title: "系列作品", layout: "posters", items: [Media, Media] }    // 条目直接给出
-{ id: "cats",   title: "分类",     layout: "tiles",   items: [{ title: "动作", icon: "bolt", list: "action" }] }
-{ id: "awards", title: "获奖",     layout: "facts",   items: [{ label: "奥斯卡", value: "最佳影片提名" }] }
-{ id: "notes",  title: "幕后",     layout: "text",    text: "……" }
+{ id: "hot",    title: "Trending",   layout: "hero",    list: "hot" }              // entries taken from list("hot", 1) on demand
+{ id: "series", title: "Series",     layout: "posters", items: [Media, Media] }    // entries given directly
+{ id: "cats",   title: "Categories", layout: "tiles",   items: [{ title: "Action", icon: "bolt", list: "action" }] }
+{ id: "awards", title: "Awards",     layout: "facts",   items: [{ label: "Oscar", value: "Best Picture nominee" }] }
+{ id: "notes",  title: "Trivia",     layout: "text",    text: "..." }
 ```
 
-| 字段 | 说明 |
+| Field | Description |
 |---|---|
-| `id` | 必填，同一页里唯一（重复的只留第一个）。字符串或数字 |
-| `title` | 必填，区块标题 |
-| `layout` | 排布，见下表；没写或不认识时为 `posters` |
-| `items` | 区块的数据，格式随排布 |
-| `list` | 只用于影视排布：榜单 id。宿主按需调 `list(id, 1)` 取条目，区块右侧有“查看全部”进入榜单页（海报网格，滑到底加载更多） |
-| `text` | 只用于 `text`：一段文字（最多 5000 字） |
+| `id` | Required and unique on the page (only the first of duplicates is kept). A string or a number |
+| `title` | Required, the section title |
+| `layout` | The arrangement, see the table below; `posters` when omitted or unknown |
+| `items` | The section's data, in the format of the layout |
+| `list` | Only for media layouts: the list id. The host calls `list(id, 1)` for the entries on demand and the section has a "See all" on the right that opens the list page (a poster grid that loads more when scrolled to the bottom) |
+| `text` | Only for `text`: one paragraph (at most 5000 characters) |
 
-| `layout` | 画成 | `items` 的每一项 |
+| `layout` | Drawn as | Each item of `items` |
 |---|---|---|
-| `hero` | 首页第一排的大横版剧照卡（约占屏宽八成）；用作第一排之外时画成 `backdrops` | `Media`（或给 `list`） |
-| `posters` | 一排竖版海报（默认） | `Media`（或给 `list`） |
-| `backdrops` | 一排横版剧照卡（用 `backdrop`，没有时用 `poster`） | `Media`（或给 `list`） |
-| `tiles` | 一排彩色渐变方块，方块上是图标与名称，配色按位置轮换；点按进入榜单页 | `{ title, icon?, list }`：`list` 是榜单 id，`title` 也是榜单页的标题 |
-| `people` | 一排人物：圆形头像、姓名与角色 | `{ name, role?, avatar? }` |
-| `images` | 一排横版图片（16:9） | 图片地址字符串 |
-| `facts` | 一张卡片，一行一项“名称：值” | `{ label, value }`，值可以是数字 |
-| `text` | 一段文字，超过 90 字折叠、点按展开 | —（用 `text` 字段） |
+| `hero` | The large landscape still cards in the first home row (about 80% of the screen width); drawn as `backdrops` outside the first row | `Media` (or give `list`) |
+| `posters` | A row of portrait posters (the default) | `Media` (or give `list`) |
+| `backdrops` | A row of landscape still cards (`backdrop`, falling back to `poster`) | `Media` (or give `list`) |
+| `tiles` | A row of colorful gradient tiles with an icon and a name, colors rotating by position; tapping one opens its list page | `{ title, icon?, list }`: `list` is the list id, `title` is also the list page's title |
+| `people` | A row of people: round avatar, name and role | `{ name, role?, avatar? }` |
+| `images` | A row of landscape images (16:9) | Image URL strings |
+| `facts` | One card, one "label: value" per row | `{ label, value }`, the value may be a number |
+| `text` | A paragraph, collapsed beyond 90 characters and expanded on tap | — (use the `text` field) |
 
-整理规则：缺 `id` 或 `title`、没有内容（影视排布既没有条目也没有 `list`，其余排布条目全无效）的区块单独丢掉；条目逐个整理，无效的丢掉；每页最多 40 个区块，每个区块最多 50 项。
+Normalization: a section without `id` or `title` or without content (a media layout with neither entries nor `list`, any other layout whose entries are all invalid) is dropped; entries are normalized one by one and invalid ones dropped; at most 40 sections per page and 50 items per section.
 
-**点了去哪**：影视条目打开它的详情（同一个插件），分类方块与“查看全部”打开榜单页。人物、图片、资料不能点。区块不能把用户带出应用（没有外部链接）。
+**Where a tap goes**: a media entry opens its detail (in the same plugin), a category tile and "See all" open the list page. People, images and facts are not tappable. A section cannot take the user out of the app (no external links).
 
-### 首页怎么排
+### How the home page is laid out
 
-1. **第一排**：有播放历史时是“继续观看”；没有时是**第一个 `hero` 区块**（大横版卡）。有历史时它画成一排小横版卡，留在原来的位置。
-2. 有播放历史或收藏时接着一排“猜你喜欢”（由 `related` 合成，见下文）。
-3. 其余区块按 `home()` 的顺序。按需加载失败的影视区块显示“这一排加载失败”与“重试”。
+1. **The first row**: "Continue watching" when there is playback history; otherwise the **first `hero` section** (large landscape cards). With history it is drawn as a row of small landscape cards, in the same position.
+2. With playback history or favorites, a "You may also like" row follows (assembled from `related`, see below).
+3. The remaining sections in the order of `home()`. A media section that fails to load on demand shows "this row failed to load" with a "Retry".
 
-`home()` 只描述排布，**不要在里面联网**：首页要等它返回才开始画，条目交给 `list` 按需取。分类方块建议 4～12 个。
+`home()` only describes the arrangement, **do not go online in it**: the home page only starts drawing once it returns, entries are fetched by `list` on demand. Four to twelve category tiles are a good number.
 
-### 图标名
+### Icon names
 
 `home` `search` `user` `play` `pause` `star` `history` `refresh` `grid` `list` `server` `gear` `alert` `more`
 `tv` `film` `clapper` `sparkles` `mic` `heart` `sun` `bolt` `rocket` `smile` `ghost` `globe`
 
-分类常用：`tv`（电视剧）、`film` / `clapper`（电影）、`sparkles`（动画）、`mic`（综艺）、`heart`（爱情、韩剧）、`sun`（日剧）、`bolt`（动作）、`rocket`（科幻）、`smile`（喜剧）、`ghost`（恐怖）、`globe`（纪录片、地区）。
+Common for categories: `tv` (series), `film` / `clapper` (movies), `sparkles` (animation), `mic` (variety), `heart` (romance, K-drama), `sun` (J-drama), `bolt` (action), `rocket` (sci-fi), `smile` (comedy), `ghost` (horror), `globe` (documentary, regions).
 
-## 条目 `Media`
+## Entries `Media`
 
-| 字段 | 必填 | 说明 |
+| Field | Required | Description |
 |---|---|---|
-| `id` | 是 | 插件内唯一，字符串或数字，原样交回 `detail(id)`。可以带类型前缀（豆瓣用 `movie/1292052`） |
-| `kind` | 是 | `"movie"` 或 `"tv"`（剧集、综艺、动画都算 `tv`）；大小写不敏感 |
-| `title` | 是 | 片名。**尽量给中文**：要拿去播放源搜索、比对。剧集分季的，片名带上季号（“庆余年 第二季”） |
-| `originalTitle` | | 原名；与片名相同时宿主去掉 |
-| `year` | | 年份，字符串或数字。匹配播放源时比对 |
-| `rating` | | 评分，0～10；不在 (0, 10] 的去掉。详情页显示为“插件名 9.7” |
-| `poster` | | 竖版海报地址（2:3） |
-| `backdrop` | | 横版背景图地址（16:9），详情页大图与横版卡用 |
-| `logo` | | 透明底的片名 Logo，详情页有它时代替大字片名 |
-| `subtitle` | | 卡片副标题，如“更新至12集” |
-| `overview` | | 简介 |
+| `id` | yes | Unique within the plugin, a string or a number, handed back to `detail(id)` unchanged. May carry a type prefix (Douban uses `movie/1292052`) |
+| `kind` | yes | `"movie"` or `"tv"` (series, variety and animation all count as `tv`); case insensitive |
+| `title` | yes | The title. **Prefer the language used for matching**: it is searched for and compared in the playback sources. For series with seasons, include the season ("庆余年 第二季") |
+| `originalTitle` | | The original title; the host drops it when it equals the title |
+| `year` | | The year, a string or a number. Compared when matching playback sources |
+| `rating` | | The rating, 0 to 10; values outside (0, 10] are dropped. The detail page shows it as "plugin name 9.7" |
+| `poster` | | Portrait poster URL (2:3) |
+| `backdrop` | | Landscape backdrop URL (16:9), used by the detail hero and landscape cards |
+| `logo` | | A title logo on a transparent background; the detail page shows it instead of the large title when present |
+| `subtitle` | | The card subtitle, e.g. "12 episodes available" |
+| `overview` | | Synopsis |
 
-## 详情 `MediaDetail`
+## Detail `MediaDetail`
 
-`Media` 的全部字段（写在同一层），再加：
+All the fields of `Media` (on the same level), plus:
 
-| 字段 | 说明 |
+| Field | Description |
 |---|---|
-| `genres` | 类型，字符串数组，如 `["剧情", "犯罪"]`；详情页显示前 4 个 |
-| `countries` | 制片国家/地区，字符串数组 |
-| `runtime` | 片长，如 `"142分钟"` |
-| `episodeCount` | 剧集总集数（正整数） |
-| `directors` | 导演：`[{ name, role?, avatar? }]` |
-| `cast` | 演员：`[{ name, role?, avatar? }]`，`role` 是角色名 |
-| `backdrops` | 更多横版剧照地址 |
-| `aliases` | 又名：字符串数组（别的译名、各地区译名、繁体名等）；与片名、原名相同的去掉。匹配播放源时与片名一样比对，带汉字的还会拿去搜索 |
-| `seasons` | 剧集的各季（只在一部剧一个条目、季在详情里列出时给，如 TMDB；豆瓣这种每季单独一个条目的不用）：`[{ number, title?, year?, episodeCount?, poster? }]`。`number` 从 1 开始，第 0 季（特别篇）与重复的季号去掉，按季号排；电影的忽略。多于一季时详情页可选季，按选中的季（季号、这一季的年份）去播放源匹配，播放历史、下载、播放源的选择都按季分开 |
-| `ids` | 外部 id：`{ douban: "1292052", tmdb: "278", imdb: "tt0111161" }`，键为小写的站点名。播放源影片带着同一种 id 时据此认出同一部（资源站多带豆瓣 id），是最准的证据 |
-| `sections` | 详情页正文的区块（播放区下方），见下文；不写时为内置区块的默认顺序 |
+| `genres` | Genres, an array of strings such as `["Drama", "Crime"]`; the detail page shows the first 4 |
+| `countries` | Production countries / regions, an array of strings |
+| `runtime` | The running time, e.g. `"142 min"` |
+| `episodeCount` | The total number of episodes (a positive integer) |
+| `directors` | Directors: `[{ name, role?, avatar? }]` |
+| `cast` | Actors: `[{ name, role?, avatar? }]`, where `role` is the character name |
+| `backdrops` | More landscape stills |
+| `aliases` | Alternative titles: an array of strings (other translations, regional titles, Traditional Chinese titles and so on); those equal to the title or the original title are dropped. They are compared like the title when matching playback sources, and those with Chinese characters are searched for too |
+| `seasons` | The seasons of a series (only when one entry covers the whole show and the seasons are listed in the detail, as with TMDB; Douban has one entry per season and does not need it): `[{ number, title?, year?, episodeCount?, poster? }]`. `number` starts at 1, season 0 (specials) and duplicate numbers are dropped, they are sorted by number; ignored for movies. With more than one season the detail page can select a season and matches playback sources by the selected season (its number and year), with playback history, downloads and the playback source choice kept per season |
+| `ids` | External ids: `{ douban: "1292052", tmdb: "278", imdb: "tt0111161" }`, keys being lowercase site names. When a playback source video carries the same kind of id it is recognized as the same media (resource sites often carry the Douban id), which is the strongest evidence |
+| `sections` | The sections of the detail body (below the playback area), see below; the default order of the built-in sections when omitted |
 
-详情缺 `id`、`title` 或 `kind` 时报错（“detail 缺少 id、title 或 kind”）。详情加载出来之前，页面先显示卡片上已有的片名、海报与背景图。
+A detail without `id`, `title` or `kind` is an error ("detail is missing id, title or kind"). Before the detail loads the page shows the title, poster and backdrop already known from the card.
 
-### 详情页正文 `sections`
+### The detail body `sections`
 
-详情页顶部（大背景图、片名、元信息、类型）与播放区（播放、播放源、收藏、选集）是框架固定的；下面的正文是一串区块，格式与首页相同，另有四个**内置区块**，用保留的 `id` 引用：
+The top of the detail page (the large backdrop, title, metadata and genres) and the playback area (play, source, favorite, episodes) are fixed by the framework; the body below is an array of sections in the same format as the home page, with four **built-in sections** referenced by reserved `id`s:
 
-| `id` | 画什么 | 默认标题 |
+| `id` | What it draws | Default title |
 |---|---|---|
-| `overview` | 简介（`overview`），超过 90 字折叠 | 无 |
-| `people` | 演职员（`directors` 在前，再是 `cast`） | 演职员 |
-| `stills` | 剧照（`backdrops` 前 12 张） | 剧照 |
-| `related` | 相关推荐（`related(id)`，单独加载） | 相关推荐 |
+| `overview` | The synopsis (`overview`), collapsed beyond 90 characters | none |
+| `people` | Cast and crew (`directors` first, then `cast`) | Cast & crew |
+| `stills` | Stills (the first 12 of `backdrops`) | Stills |
+| `related` | Related recommendations (`related(id)`, loaded separately) | Related |
 
 ```js
 sections: [
   { id: "overview" },
-  { id: "people", title: "主创" },                                       // 内置区块可以改标题
-  { id: "collection", title: "系列作品", layout: "posters", list: "collection/10" },
-  { id: "facts", title: "资料", layout: "facts", items: [{ label: "上映日期", value: "1994-09-23" }] },
+  { id: "people", title: "Main crew" },                                  // a built-in section may rename its title
+  { id: "collection", title: "Series", layout: "posters", list: "collection/10" },
+  { id: "facts", title: "Facts", layout: "facts", items: [{ label: "Release date", value: "1994-09-23" }] },
   { id: "stills" },
   { id: "related" },
 ]
 ```
 
-- **不写 `sections`**（或不是数组）：`overview`、`people`、`stills`、`related` 按这个顺序；
-- **写了**：以它为准，**没列出的内置区块不显示**；写空数组则正文什么都没有；
-- 内置区块的数据来自详情本身：没有简介、没有演职员时那一块不显示；保留 `id` 的区块只认 `title`，别的字段忽略；
-- 按需加载（给了 `list`）的区块先在原位显示骨架，失败或为空时整块收起（不像首页那样显示重试）；
-- 顺序随详情一起返回，页面一次排好，不会因为某个区块后到而跳动；
-- 详情页的 `hero` 画成 `backdrops`。
+- **Without `sections`** (or when it is not an array): `overview`, `people`, `stills`, `related` in that order;
+- **With it**: it is authoritative and **built-in sections not listed are not shown**; an empty array leaves the body empty;
+- A built-in section takes its data from the detail itself: with no synopsis or no cast that block is not shown; a reserved `id` section only honours `title` and ignores the other fields;
+- A section loaded on demand (given a `list`) shows a skeleton in place first and collapses entirely when it fails or is empty (unlike the home page it shows no retry);
+- The order comes back with the detail and the page is laid out once, so nothing jumps when a section arrives later;
+- `hero` is drawn as `backdrops` on the detail page.
 
-## 整理规则
+## Normalization rules
 
-宿主收到返回值后：
+After receiving the return value the host:
 
-- 字符串去首尾空白，空串当作没有；
-- `id`、`year` 写成数字也接受；
-- 评分不在 (0, 10] 的去掉；
-- 缺 `id` / `title`、`kind` 不认识的条目**单独丢掉**；
-- 人物缺姓名的丢掉；`genres` 等数组里的空串丢掉；
-- `hasMore` 没写当作 `false`；分页结果按 `id` 去重（接口翻页常有重复）。
+- trims strings and treats an empty string as absent;
+- accepts `id` and `year` written as numbers;
+- drops ratings outside (0, 10];
+- **drops entries individually** that lack `id` / `title` or have an unknown `kind`;
+- drops people without a name and empty strings inside arrays such as `genres`;
+- treats a missing `hasMore` as `false`; paged results are deduplicated by `id` (APIs often repeat entries across pages).
 
-## 图片
+## Images
 
-图片地址要能直接访问。站点要求 Referer 才给图片时（豆瓣不带会返回 418），在清单写 `@imageReferer https://m.douban.com/`：框架下载这个插件给出的所有图片时都带上它（同时最多 6 张，失败重试一次，缓存最近 300 张）。
+Image URLs must be directly accessible. When a site only serves images with a Referer (Douban returns 418 without one) write `@imageReferer https://m.douban.com/` in the manifest: the framework sends it for every image this plugin provides (at most 6 at a time, one retry on failure, the most recent 300 cached).
 
-## validate（可选）
+## validate (optional)
 
-插件页“保存”时先存下插件级配置项，再调顶层导出的 `validate()`：抛错即“连接失败：原因”；返回对象时，其中声明过的插件级配置项按整理后的值存下（如去掉令牌两端的空白）。没导出 `validate` 时只保存。建议请求一个最便宜的接口，把令牌无效这类错误转成清楚的中文：
+When "Save" is tapped on the plugin page the plugin-level config items are stored first and then the top-level exported `validate()` is called: throwing means "connection failed: reason"; when it returns an object, the plugin-level config items declared there are stored with the normalized values (a token trimmed at both ends, say). Without an exported `validate` the settings are simply saved. Request the cheapest endpoint you have and turn errors such as an invalid token into clear messages:
 
 ```js
 export async function validate() {
-  await get("/trending/all/day?page=1"); // 401 时 get 里已转成“读访问令牌无效”
+  await get("/trending/all/day?page=1"); // get already turns a 401 into "the read access token is invalid"
 }
 ```
 
-必填配置项没填全的媒体库插件不能选为首页来源（列表里标“需要配置”）；用户删掉令牌后，首页自动退回默认来源。
+A media library plugin with incomplete required config items cannot be chosen as the home source (it is marked "needs configuration" in the list); when the user deletes the token the home page falls back to the default source.
 
-## related（可选）
+## related (optional)
 
-给一部影视的相关推荐，条目格式与榜单相同。详情页的 `related` 内置区块与首页的“猜你喜欢”都用它。没有推荐时返回 `[]`，不要抛错（比如接口对这部片 404）：
+Recommendations for one media, entries in the same format as a list. Both the `related` built-in section of the detail page and "You may also like" on the home page use it. Return `[]` rather than throwing when there is nothing (a 404 for this title, say):
 
 ```js
 async function related(id) {
@@ -186,12 +186,12 @@ async function related(id) {
 }
 ```
 
-内置豆瓣用 `/{kind}/{id}/recommendations`，TMDB 用 `/recommendations`、为空时退回 `/similar`。
+The built-in Douban uses `/{kind}/{id}/recommendations`, TMDB uses `/recommendations` and falls back to `/similar` when it is empty.
 
-## 建议
+## Advice
 
-- `list` 每页 20 条左右；`hasMore` 要准，否则榜单页会一直加载。
-- `detail` 里锦上添花的请求（演职员、剧照）失败时不要让整个详情失败：`.catch(() => null)` 降级。
-- 不要在 `home()` 里联网，除非目录本身来自接口：首页要等它返回才开始画。
-- 详情的区块里，数据要额外请求的（系列作品、同导演作品）给 `list`，让宿主按需加载，`detail` 本身保持快；锦上添花的资料（`facts`）直接放在详情里。
-- 同一部影视在 `list`、`search`、`detail` 里给同一个 `id`，否则播放历史与收藏对不上。
+- About 20 entries per `list` page; `hasMore` must be accurate or the list page keeps loading forever.
+- In `detail`, a request that is only a nice extra (cast, stills) should not fail the whole detail: degrade with `.catch(() => null)`.
+- Do not go online in `home()` unless the catalogue itself comes from an API: the home page only starts drawing once it returns.
+- In detail sections, data that needs an extra request (a series, other works by the director) should use `list` so the host loads it on demand and `detail` itself stays fast; extra facts (`facts`) can go straight into the detail.
+- Give the same `id` for the same media in `list`, `search` and `detail`, otherwise playback history and favorites do not line up.

@@ -1,89 +1,89 @@
-# 发布、订阅与更新
+# Publishing, subscribing and updates
 
-## 发布
+## Publishing
 
-插件就是一个 `.js` 文件，放在任何能用 http(s) 访问的地方：
+A plugin is one `.js` file hosted anywhere reachable over http(s):
 
-- GitHub 仓库：用户粘贴文件页面的地址（`github.com/用户/仓库/blob/分支/路径`）也行，应用自动换成 `raw.githubusercontent.com` 的原始文件地址；
-- 对象存储、CDN、自己的服务器。
+- A GitHub repository: the user may paste the file page's URL (`github.com/user/repo/blob/branch/path`) and the app turns it into the `raw.githubusercontent.com` raw file URL;
+- Object storage, a CDN, your own server.
 
-文件不超过 512 KB，下载超时 20 秒。文件按 UTF-8 保存。
+The file must not exceed 512 KB and the download times out after 20 seconds. Save the file as UTF-8.
 
-## 用户怎么添加
+## How a user adds one
 
-「我的 → 插件 → 添加插件」，填地址（或直接粘贴脚本，见下文“粘贴脚本”）→ 下载并读清单 → 确认框列出：
+"Mine → Plugins → Add plugin", enter the URL (or paste the script, see "Pasting a script" below) → it downloads the file and reads the manifest → the confirmation lists:
 
 ```
-添加「我的网盘」？
-版本 1 · 提供：播放源
-可访问：任意域名
-插件的脚本在本机沙箱中运行，只能访问以上域名。请只添加你信任的插件。
+Add "My Cloud Drive"?
+Version 1 · Provides: playback source
+Can access: any host
+The plugin's script runs in a sandbox on this device and can only reach the hosts above. Only add plugins you trust.
 ```
 
-确认后订阅（源码存在设备上，离线也能用），进入插件页：填配置项；播放源插件在“功能 → 播放源”一行添加播放源（添加时什么都不用填的播放源插件装上就建好了播放源）；首页来源、主题在「我的」里对应的页面选用，网页解析插件装上即启用（「我的 → 网页解析」可停用、调整优先级）。
+After confirming it is subscribed (the source is stored on the device, so it works offline) and the plugin page opens: fill in the config items; a playback source plugin adds its playback source from the "capabilities → playback source" row (a playback source plugin with nothing to fill in has its playback source created on install); the home source and the theme are chosen on their pages under "Mine", and a web resolver plugin is enabled as soon as it is installed ("Mine → Web resolver" can disable it and reorder priorities).
 
-拒绝添加的情况：不是 http(s) 地址、下载失败（“下载失败：服务器返回 HTTP 404”）、文件过大、清单无效（“不是有效的 NTV 插件：插件清单无效：…”）、`@id` 与内置插件或已订阅的插件重名、这个地址已经订阅过。
+Adding is refused when: the URL is not http(s), the download fails ("download failed: the server returned HTTP 404"), the file is too large, the manifest is invalid ("not a valid NTV plugin: invalid plugin manifest: ..."), the `@id` collides with a built-in plugin or an already subscribed one, or the URL has already been subscribed.
 
-## 更新
+## Updates
 
-应用启动后，距上次检查超过一天的订阅会重新下载同一地址；插件页也可以随时“检查更新”。
+After startup, a subscription whose last check was more than a day ago is downloaded again from the same URL; the plugin page can also "Check for updates" at any time.
 
-### 粘贴脚本
+### Pasting a script
 
-一个插件就是一个文件，所以不放到网上也能装：在“添加插件”的输入框里直接粘贴整份脚本（或点“粘贴”从剪贴板取），认出 `// ==NTVPlugin==` 声明块后按钮变成“添加脚本”，确认框与按地址订阅的一样。粘贴的插件标“本地”：没有地址，**不会自动更新**；要更新就再粘贴同一个 `@id` 的新版本（添加插件页，或插件页的“粘贴新版本”），确认后替换源码，配置项、存储与播放源都保留，新版本新增了可访问的域名时确认框里列出来。与内置插件或按地址订阅的插件 `@id` 相同的不能粘贴。写插件时这样装最方便：改完复制、粘贴新版本即可。
+A plugin is one file, so it can be installed without hosting it: paste the whole script into the input on the "Add plugin" page (or tap "Paste" to take it from the clipboard), and once the `// ==NTVPlugin==` declaration block is recognized the button becomes "Add script" with the same confirmation as a subscription by URL. A pasted plugin is marked "local": it has no URL and **never updates automatically**; to update, paste a new version with the same `@id` again (on the add page, or through "Paste a new version" on the plugin page), confirm, and the source is replaced while the config items, storage and playback sources are kept, with any newly added hosts listed in the confirmation. A pasted plugin cannot share an `@id` with a built-in or a subscribed one. This is the most convenient way to install while writing a plugin: change it, copy it, paste the new version.
 
-| 远端版本 | 处理 |
+| Remote version | What happens |
 |---|---|
-| `@version` 不比已装的大 | 不更新 |
-| `@id` 变了 | 不更新（地址上已是另一个插件），手动检查时提示 |
-| 版本更大，`@hosts` 没有新增域名 | 直接替换 |
-| 版本更大，`@hosts` 新增了域名（包括改成 `*`） | 不替换，插件列表标“有更新”；插件页列出新增的域名，用户确认后才更新 |
+| `@version` is not larger than the installed one | Not updated |
+| `@id` changed | Not updated (the URL now holds a different plugin), reported on a manual check |
+| Larger version, no new hosts in `@hosts` | Replaced directly |
+| Larger version, new hosts in `@hosts` (including a change to `*`) | Not replaced, the plugin is marked "update available"; the plugin page lists the new hosts and only after the user confirms is it updated |
 
-所以：
+So:
 
-- **发新版本必须增大 `@version`**；
-- 新增可访问的域名会让用户多确认一次，能少加就少加；
-- `@id` 永远不要改：配置项、存储、播放源实例、首页来源、播放历史都按它关联；
-- 自动更新失败（网络不通）不记检查时间，下次启动再试。
+- **A new release must increase `@version`**;
+- New hosts make the user confirm once more, so add as few as possible;
+- Never change `@id`: config items, storage, playback source instances, the home source and playback history are all tied to it;
+- A failed automatic update (no network) does not record the check time and is tried again at the next startup.
 
-更新后，用户填的配置项保留（按名称），插件存储保留。新版本新增的必填配置项没填之前，插件显示“需要配置”。
+After an update the user's config items (by name) and the plugin storage are kept. Until the required config items a new version added are filled in the plugin shows "needs configuration".
 
-## 删除
+## Removal
 
-插件页“删除插件”：一并删除它的配置项、插件存储与用它添加的播放源；它是首页来源或当前主题时退回默认。播放历史、收藏里来自它的条目保留，打开时只显示已记下的片名与海报，仍可按片名匹配播放源。内置插件不能删除。
+"Remove plugin" on the plugin page also deletes its config items, its plugin storage and the playback sources added with it; when it is the home source or the current theme the app falls back to the default. Entries in playback history and favorites that came from it are kept and show the recorded title and poster when opened, and playback sources can still be matched by title. Built-in plugins cannot be removed.
 
-## 插件仓库（索引）
+## Plugin repository (index)
 
-一个 JSON 文件列出你的若干插件，用户添加一次就能按功能浏览、挑着装：
+One JSON file lists several of your plugins, so a user adds it once and then browses by capability and picks what to install:
 
 ```json
 {
   "ntvPluginIndex": 2,
-  "name": "示例插件库",
-  "description": "可选：仓库的说明",
+  "name": "Example plugin repository",
+  "description": "Optional: a note about the repository",
   "plugins": [
-    { "url": "drive.js", "name": "我的网盘", "provides": ["source"], "description": "网盘目录当播放源" },
-    { "url": "https://cdn.example.com/ntv/theme-orange.js", "name": "橙色主题", "provides": ["theme"] },
-    { "url": "site.js", "name": "某站", "provides": ["catalog", "source"] }
+    { "url": "drive.js", "name": "My Cloud Drive", "provides": ["source"], "description": "Cloud drive directories as playback sources" },
+    { "url": "https://cdn.example.com/ntv/theme-orange.js", "name": "Orange Theme", "provides": ["theme"] },
+    { "url": "site.js", "name": "Some Site", "provides": ["catalog", "source"] }
   ]
 }
 ```
 
-| 字段 | 说明 |
+| Field | Description |
 |---|---|
-| `ntvPluginIndex` | 必填，索引格式版本，目前为 `2`，必须与应用的相同：更新的提示更新应用，更旧的（`1`，没有写功能）提示联系仓库作者更新 |
-| `name` | 必填，仓库名 |
-| `description` | 可选 |
-| `plugins` | 必填，数组；每项 `url`（必填，可以是相对仓库文件的地址）、`name`（必填）、`provides`（必填，插件提供的功能，写法同清单的 `@provides`：`catalog`、`source`、`resolver`、`theme`，至少一个认识的）、`description`（可选）。无效与重复的条目单独跳过，最多读 200 条 |
+| `ntvPluginIndex` | Required, the index format version, currently `2`, which must match the app's: a newer one asks the user to update the app, an older one (`1`, without capabilities) asks them to contact the repository's author for an update |
+| `name` | Required, the repository name |
+| `description` | Optional |
+| `plugins` | Required, an array; each item has `url` (required, may be relative to the repository file), `name` (required), `provides` (required, the capabilities the plugin provides, written like the manifest's `@provides`: `catalog`, `source`, `resolver`, `theme`, at least one recognized), `description` (optional). Invalid and duplicate entries are skipped individually, at most 200 are read |
 
-用户在“添加插件”里填仓库地址，应用识别出是仓库（JSON 且有 `ntvPluginIndex`）后记下它并打开：列出里面的插件（副标题写提供的功能与简介，顶部可按功能筛选），已订阅的标“已安装”，其余点“添加”（同样的确认流程）。`provides` 只用来分类展示：添加时确认框里写的功能与可访问的域名以插件文件的清单为准，所以要和清单保持一致。「我的 → 插件」下方列出已添加的仓库，每次打开都重新下载索引，所以仓库里新增的插件用户马上能看到。删除仓库不影响已经装上的插件。
+The user enters the repository URL on the "Add plugin" page; the app recognizes it as a repository (JSON with `ntvPluginIndex`), records it and opens it: it lists the plugins inside (the subtitle naming the capabilities and the description, with a capability filter at the top), marks the subscribed ones "installed" and offers "Add" for the rest (the same confirmation flow). `provides` is only used for grouping and display: the capabilities and hosts in the confirmation come from the plugin file's own manifest, so keep the two in step. The added repositories are listed at the bottom of "Mine → Plugins" and the index is downloaded again every time it is opened, so plugins newly added to a repository show up immediately. Removing a repository does not affect the plugins already installed from it.
 
-仓库只是一份目录：每个插件仍然按自己的地址订阅、按自己的版本更新。
+A repository is only a catalogue: every plugin is still subscribed by its own URL and updated by its own version.
 
-## 发布前检查
+## Checklist before publishing
 
-- [ ] `@id` 确定不再改；`@version` 比上一版大；`@api 2`
-- [ ] `@hosts` 只列真正要访问的域名
-- [ ] 没有把密钥写进文件：要密钥的用 `@setting` / `@field`，类型 `secret`
-- [ ] 出错时给中文原因；没填配置项时提示去哪儿填
-- [ ] 在真机上从添加到使用走过一遍（见[调试与测试](debugging.md)）
+- [ ] `@id` is final and will not change; `@version` is larger than the previous one; `@api 2`
+- [ ] `@hosts` lists only the hosts actually needed
+- [ ] No secrets in the file: anything secret uses `@setting` / `@field` of type `secret`
+- [ ] Errors give a clear Chinese reason; a missing config item says where to fill it in
+- [ ] Walked through on a device from adding to using it (see [debugging and testing](debugging.md))

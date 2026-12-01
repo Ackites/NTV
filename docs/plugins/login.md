@@ -1,70 +1,70 @@
-# 扫码登录 `@login`
+# QR code login `@login`
 
-网盘这类要账号的插件，凭据（Cookie、令牌）放在配置项里。让用户去电脑浏览器复制 Cookie 很麻烦，过期了还得再复制一遍。声明 `@login qrcode 配置项` 后，界面上多一个“扫码登录”：弹出二维码，用手机上的 App 扫码确认，凭据自动写进那个配置项、保存并测试连接。手动填写照样可以。
+For plugins that need an account, such as cloud drives, the credentials (a cookie, a token) live in a config item. Asking the user to copy a cookie from a desktop browser is tedious, and they have to do it again once it expires. Declaring `@login qrcode item` adds a "Scan to sign in" button to the UI: it shows a QR code, the user scans it with the app on their phone and confirms, and the credentials are written into that config item, saved and tested. Filling them in by hand still works.
 
-完整的例子是 [examples/quark.js](examples/quark.js)（夸克网盘：用夸克 App 扫码，换出登录 Cookie）。
+The complete example is [examples/quark.js](../../plugin-sdk/examples/quark.js) (the Quark cloud drive: scan with the Quark app and get a login cookie).
 
-## 清单
+## Manifest
 
 ```js
-// @setting COOKIE secret Cookie      登录得到的凭据存在这里（也可以手动填）
+// @setting COOKIE secret Cookie      the credentials from signing in are stored here (may also be filled in by hand)
 // @login   qrcode COOKIE
-// @hosts   drive.example.com login.example.com   登录要访问的域名也要写上
+// @hosts   drive.example.com login.example.com   the hosts used for signing in must be declared too
 ```
 
-- `@login 方式 配置项`：方式目前只有 `qrcode`，写了别的报错；配置项是登录得到的凭据存进的那一项，要是声明过的文本类配置项（`text`、`secret`、`url`）。
-- **配置项在哪一层，就在哪一层登录**：
+- `@login method item`: the only method for now is `qrcode`, anything else is an error; the item is the one the credentials are stored in and must be a declared text-like config item (`text`, `secret`, `url`).
+- **The level of the config item decides where the sign-in happens**:
 
-| 凭据声明成 | “扫码登录”在 | 适合 |
+| The credential is declared as | "Scan to sign in" appears | Suits |
 |---|---|---|
-| `@setting`（插件级） | 插件页，配置项旁边 | 一个插件一个账号，如夸克网盘。没有 `@field` 的播放源插件装上就自动建好播放源，扫码后就能用 |
-| `@field`（实例级） | 添加播放源、编辑播放源页 | 一个插件接几家网盘，或同一家网盘登录几个账号：每个播放源各登各的 |
+| `@setting` (plugin level) | On the plugin page, next to the config item | One account per plugin, as with the Quark cloud drive. A playback source plugin without `@field` creates its playback source on install and works once the code is scanned |
+| `@field` (instance level) | On the add and edit playback source pages | One plugin serving several cloud drives, or several accounts of the same one: each playback source signs in on its own |
 
-凭据在插件级、还没有时，插件页的“播放源”一行与「我的 → 播放源」里它的播放源都标“需要登录”。
+When the credential is plugin level and still missing, the "playback source" row on the plugin page and its playback source under "Mine → Playback sources" are marked "needs login".
 
-### 一个插件接几家网盘
+### One plugin, several cloud drives
 
-几家网盘写成实例级的选项，凭据也写成实例级：
+Write the cloud drives as instance-level choices and the credential as instance level too:
 
 ```js
-// @field   DRIVE select 网盘
-// @option  DRIVE quark 夸克网盘
-// @option  DRIVE ali   阿里云盘
+// @field   DRIVE select Cloud drive
+// @option  DRIVE quark Quark
+// @option  DRIVE ali   Aliyun Drive
 // @field   COOKIE secret Cookie
 // @login   qrcode COOKIE
 ```
 
-用户添加播放源时先选网盘，再点“扫码登录”；`login.start()` / `login.poll()` 调用时 `config` 里有这个播放源已填的配置项（`config.DRIVE`），据此取哪一家的二维码。扫码确认后宿主接着测试（`source.validate`）并保存，名称没填时用选中项的显示名（“阿里云盘”，见[播放源 · 插件与实例](source.md#插件与实例)）。凭据失效时，在「我的 → 播放源」点进这个播放源，再扫一次；新凭据测试通过才换上。
+The user picks the cloud drive when adding the playback source and then taps "Scan to sign in"; while `login.start()` and `login.poll()` run, `config` holds the config items already filled in for this playback source (`config.DRIVE`) and the plugin takes that drive's QR code accordingly. After the scan is confirmed the host goes on to test (`source.validate`) and save, naming it after the display name of the selected option when no name was given ("Aliyun Drive", see [playback source · plugins and instances](source.md#plugins-and-instances)). When the credential goes stale, open the playback source under "Mine → Playback sources" and scan again; the new credential is only swapped in once it passes the test.
 
-## 导出函数
+## Exported functions
 
-放在导出对象 `login` 里：`export const login = { start, poll }`。
+Inside the exported object `login`: `export const login = { start, poll }`.
 
 ### `start()` → `{ qrcode, session, expiresIn? }`
 
-开始一次扫码登录：
+Starts one QR code sign-in:
 
-| 字段 | 说明 |
+| Field | Description |
 |---|---|
-| `qrcode` | 要编码成二维码的文字（一般是登录页网址）。二维码由宿主画，插件不用管图片 |
-| `session` | 这次登录的会话：原样交回 `poll(session)`，插件自己定的写法（如服务器给的令牌） |
-| `expiresIn` | 可选，二维码多少秒后过期；不写时等 `poll` 说 `expired` |
+| `qrcode` | The text to encode as a QR code (usually a login page URL). The host draws the code, the plugin never deals with images |
+| `session` | The session of this sign-in: handed back to `poll(session)` unchanged, in whatever form the plugin chose (a token from the server, say) |
+| `expiresIn` | Optional, how many seconds until the QR code expires; without it the plugin says `expired` through `poll` |
 
 ### `poll(session)` → `{ status, values? }`
 
-宿主每 2 秒调一次，直到登录成功、过期，或用户关掉面板（进行中的调用随之取消）：
+The host calls it every 2 seconds until the sign-in succeeds, expires or the user closes the panel (a call in flight is cancelled with it):
 
-| `status` | 界面 |
+| `status` | UI |
 |---|---|
-| `waiting` | 等待扫码 |
-| `scanned` | 已扫码，等待确认 |
-| `expired` | 二维码已过期，用户点“刷新”重新开始（再调 `start`） |
-| `done` | 登录成功：`values` 里是要写进的配置项，如 `{ COOKIE: "…" }` |
+| `waiting` | Waiting for the scan |
+| `scanned` | Scanned, waiting for confirmation |
+| `expired` | The QR code expired; the user taps "Refresh" to start over (calling `start` again) |
+| `done` | Signed in: `values` holds the config items to write, e.g. `{ COOKIE: "..." }` |
 
-- `values` 按 `validate` 同样的规则采用：只收与登录声明的配置项**同一层**、声明过、类型对得上的项；没有登录声明的那一项时报错；
-- 写进配置项后，宿主像用户点了“保存”（插件级）或“测试并保存”（实例级）一样测试连接；
-- 查询偶尔失败（网络抖一下）不打断，连续失败 3 次才显示原因，用户可以重试；
-- 不认识的 `status` 当作 `waiting`。
+- `values` are adopted by the same rules as `validate`: only items **at the same level** as the login declaration, declared and of a matching type are taken; when none of the declared items is there it is an error;
+- After writing the config items the host tests the connection as if the user had tapped "Save" (plugin level) or "Test and save" (instance level);
+- An occasional failed poll (a network hiccup) does not interrupt it; only three failures in a row show the reason and the user can retry;
+- An unknown `status` counts as `waiting`.
 
 ```js
 export const login = {
@@ -84,8 +84,8 @@ export const login = {
 };
 ```
 
-## 建议
+## Advice
 
-- 凭据会过期的（短期凭据随响应换发），按[宿主能力 · storage](host-api.md#storage插件存储)存下换发的新值；长期凭据失效时抛出明确的原因（“Cookie 已失效，请重新扫码登录”），用户再扫一次即可；
-- 登录用到的接口（取令牌、查询、换 Cookie）的域名都要写进 `@hosts`；
-- 换 Cookie 的接口常有重定向、每一跳都设 Cookie：用 `redirect: "manual"` 逐跳收集 `setCookie`（见夸克示例的 `cookieOfTicket`）。
+- For credentials that expire (short-lived ones rotated with responses), store the rotated value as described in [host capabilities · storage](host-api.md#storageplugin-storage); when a long-lived credential goes stale throw a clear reason ("the cookie is no longer valid, please scan again") and the user scans once more;
+- Every host used for signing in (fetching the token, polling, exchanging for the cookie) must be declared in `@hosts`;
+- The cookie exchange often redirects and sets a cookie on every hop: use `redirect: "manual"` and collect `setCookie` hop by hop (see `cookieOfTicket` in the Quark example).

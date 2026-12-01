@@ -24,7 +24,7 @@ param(
     [string]$Serial = $(if ($env:NTV_ADB_SERIAL) { $env:NTV_ADB_SERIAL } else { $env:ANDROID_SERIAL })
 )
 $ErrorActionPreference = 'Stop'
-foreach ($f in $Keystore, $PasswordFile) { if (-not (Test-Path $f)) { throw "找不到 $f（keys/ 不在 Git 里，从备份放回，见 docs/release.md）" } }
+foreach ($f in $Keystore, $PasswordFile) { if (-not (Test-Path $f)) { throw "找不到 $f（keys/ 不在 Git 里，从备份放回，见 docs_zh/release.md）" } }
 $Keystore = (Resolve-Path $Keystore).Path
 $PasswordFile = (Resolve-Path $PasswordFile).Path
 Set-Location (Join-Path $PSScriptRoot '..')

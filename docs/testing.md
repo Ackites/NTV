@@ -1,122 +1,123 @@
-# 测试
+# Testing
 
-## 自动测试
+## Automated tests
 
-`nsh test` 先跑两个 crate 的 `cargo test`，再跑 `*.test.tsx`：
+`nsh test` runs `cargo test` for the two crates first, then the `*.test.tsx` files:
 
-| 位置 | 覆盖 |
+| Location | Coverage |
 |---|---|
-| `ext/ntv-native/src/domain/` | 插件清单的解析与校验（必填项、API 版本、扩展点、配置项、`@match`）；媒体库、播放源（推断可播放、线路排序、请求头整理）、解析结果、主题数据的整理；片名识别（`naming/parse_tests.rs`：发布名的中英拆分、片名里的数字不当年份、只有年份与画质的文件名、各种季集写法、字幕组方括号、网站广告、首字母前缀、防屏蔽的点、书名号、粘在一起的标注、全角数字、分段与花絮；`naming/classify_tests.rs`：用户网盘里的真实目录——文件名没有片名用文件夹名、一部片几个版本各一条线路且 HDR10 在杜比视界前、文件夹名更像片名时用它、发布文件夹里写法不同的同一年电影并成一部（合集按年份分开）、收纳用的文件夹不当片名、季文件夹交给插件再列且英文分集归到中文片名下、光秃秃的集号、分段合成一条、样片按大小认、同样画质的版本加片源或序号区分、原盘目录、标识稳定、收纳几千部电影的目录归类不随条目数平方变慢；`naming/subtitles_tests.rs`：外挂字幕配对——同名开头要在分隔处断开且取最长的视频名、名字不同按季集号配且几个版本的同一集都配、别的季不配、光秃秃的集号、几部剧散放时片名要对得上、字幕文件夹不往下走且里面的字幕配给唯一一部电影、合集与分段电影不乱配、原盘不配，字幕名与语言（简繁、zh-CN / zh-TW、双语、说明词、序号）） |
-| `ext/ntv-native/src/infrastructure/script/` | QuickJS 沙箱：同步与 async 导出、域名白名单（按标准解析、不被特殊写法绕过、`*`）、重定向逐跳检查与上限、死循环中断、一次调用的内存上限（挡住的是它自己的 64 MB、报中文原因、之后照常）与全局总额的记账（`memory.rs`）、只读配置项、语法错误与缺少导出、取消（等待中的请求、接住了异常、死算的脚本、开始前）、超时、字节码缓存；`host_limit.rs`：同一站点超过上限的排队、完成一个放一个、排队的不等了时顺延、名额还清后不留记录；`worker.rs`：插件在插件线程上执行而网络在调用方线程上做、同时的调用交给不同的线程、调用结束时改过的存储写盘、跨线程取消、一次调用 panic 不影响之后的；宿主能力（`host_tests.rs`）：`http.request` 任意方法与请求体、响应头与 Set-Cookie、303 降级与手动重定向、跳到别的源时不带凭据（同源的照常带）、Base64 正文、GBK 正文按编码解码、响应缓存（有效期内只发一次、同时发出的同样请求只联网一次、领头的放弃时等着的重来、按插件隔开、只缓存 2xx、超出总量丢最久没用的）、`util`（含不丢精度的 `parseJson`）、`html`（残缺标签、子选择器与 `:scope`、`<script>` 原文、选择器无效与 `this` 不是节点时的原因）、`crypto`（各算法加密后能解回、与已知密文一致、参数不对的中文原因、几种写法的 RSA 公钥、PKCS#1 v1.5 与 OAEP 填充用测试私钥解回原文）、`storage` 跨调用保留且按插件隔开（`host/storage.rs`：写入在 flush 时才落盘、重新打开能读回、上限按字节合计、多个线程同时写不丢）、`cache` 跨调用保留、过期、按插件隔开、值与有效期不对时的原因（`host/ttl_cache.rs`：有效期只认有限的正数，过大的按一天、不会溢出）、`JSON.parse`、沙箱里有哪些全局；`bench.rs` 是耗时测量（默认不跑） |
-| `ext/ntv-native/src/application/` | 插件运行时（`@provides` 检查、按「扩展点.函数名」调用、只交出声明过的配置项并按类型转换、插件级与实例级 validate 分开）；内置苹果 CMS 插件（`source/maccms_tests.rs`：基于 `tests/fixtures/maccms` 真实样本的 JSON/XML/xmlsea 解析、GBK 与雪花 id、接口地址规范化、`ac=videolist` 回退、播放串容错、禁止搜索的站、搜索结果带着线路时紧接着的详情不再请求且与真的请求一致、多个资源站不混用、搜索结果带着匹配用的类型 / 豆瓣 id / 又名 / 演职员，花絮、预告、解说分类是 extra）；首页与详情页区块的整理；内置豆瓣、TMDB 插件跑在真实接口样本上；播放源、网页解析、主题用例（一个插件几个扩展点的同名函数各归各的、浅色与圆角按配置项选）；液态玻璃着色器用 nsh 编译器检查；内置 WebDAV 插件（`source/webdav_tests.rs`，假的 WebDAV 服务器：测试连接整理地址，密码不对、没填账号、目录不存在、地址不是 http、只接受 Digest 各有原因；目录自己的 href 没编码也认得出；从根目录往下几层找片（分类文件夹下面的剧集与原盘）、列表走缓存（按账号分开：没登录、密码不对的实例不用别的账号列过的目录）、找不到不报错；详情带认证头、连接数默认 1 条与选 4 条、同名字幕与字幕文件夹里按集号配的字幕、原盘正片；片库逐层、字幕文件夹不往下走；公开目录不带认证头）；`doc_examples.rs` 跑唯一的示例插件 `plugin-sdk/examples/quark.js`（夸克网盘：Cookie 测试与失效、接口 502 重试与试满报错、网盘接口带 Origin、直链的 Expires 交给宿主、扫码登录（取令牌、等待、确认后两跳的 Cookie 合在一起、过期、沿用 request_id；登录声明在插件级）、全盘搜索（片名去掉年份与画质标注而保留“请回答1988”、搜索结果走缓存、好几层下面散放的分集按所在文件夹合成一部剧、“WALL·E 2008”不当成分集）、剧集按集号排、选集是插件自己的播放地址且 4 条连接、解析出直链带换发的 Cookie / PC 客户端 UA / Referer、外挂字幕在 resolve 时一并换成直链（同名的、Subs 文件夹里按集号的，原画与转码线路都带，没配字幕的为空）） |
-| `ext/ntv-native/src/cli.rs` | 命令行插件运行器：参数解析，离线跑豆瓣插件在本地样本上（整理后与原始返回值、离线时缺样本的原因、缺参数、没声明的扩展点） |
-| `ext/ntv-player/android/test-transfer.ps1`（桌面 JVM，不在 `nsh test` 里，改了 `transfer/` 就跑） | 分段并发传输（见 [transfer.md](transfer.md#测试)）：对着本机按单条连接限速的假网盘，字节逐个正确、4 条连接提速（约 3.5～3.8 倍）、慢启动、随机区间与越界、两个读者共用一个流、关闭后附近重开不重复拉取、断线续传、不支持分段、过期与续期（不能续期、读到一半续期、续期超时、续期后旧地址换成新的）、打断等待、内存预算、跳转后让出连接 |
-| `ext/ntv-player/android/test-disc.ps1`（桌面 JVM，不在 `nsh test` 里，改了 `disc/` 就跑） | 蓝光：M2TS 认得出、位置换算（源包头、跨包、不完整的最后一包）；UDF 2.50（元数据分区）找得到 BDMV/STREAM 与播放列表、不分大小写、不存在为 null；ISO 正片取最大的 m2ts、逻辑流与原文件逐字节相同；DVD 与加密的原盘报不支持；镜像不完整时报错不崩溃；解析时读到的描述符字节随机改坏 3000 轮只报 `DiscException`（不漏出数组越界）；播放器的错误沿 cause 链取得出光盘格式的原因；普通数据不当成光盘格式 |
-| `tools/check-plugins.ps1`（不在 `nsh test` 里，单独跑） | 示例与内置插件按 `plugin-sdk/ntv-plugin.d.ts` 做类型检查：导出对象的形状、宿主函数的参数、可能为 `null` 的值 |
-| `tests/*.test.tsx`（手机形态的流程，按功能分文件：`home`、`history`、`sources`、`player`、`plugins`、`navigation`；共用的假数据与替身在 `tests/fixtures.ts`） | 媒体库首页（按插件的区块排布）与详情（插件的资料、文字、按需加载的海报行进榜单页、加载失败的区块收起）、搜索、播放源自动匹配与手动选择（多个实例，一个 500；排在前面的找到了不等后面的慢站；前面只有弱匹配时用后面的强匹配、都弱时用前面的；片名搜不到时换豆瓣又名再搜并按豆瓣 id 选中；多季的剧打开最后看的季、先搜“片名第二季”、绑定按季分开、收藏按整部剧；手动选的不同名影片标为已选中，“自动匹配”撤回）、停用的播放源不参与匹配、长按调整顺序后按新顺序匹配、播放中换线路、实体键盘切全屏（面板开着时不响应）、详情页下载（先查找再弹面板）、读不了的旧下载连同数据删掉、播放源删了以后下载页与离线播放仍写下载时的播放源名、网页解析插件解锁网页播放页线路与解析失败提示、解析出的地址能续期（下载的文件标识是原选集地址，链接过期后再解析一次、新地址交回原生下载）、停用解析插件后线路又不能播、播放历史与收藏、插件（在首页来源页填 TMDB 令牌后选用、订阅与确认、没有 `@field` 的播放源插件装上就建好播放源（删了以后在插件页的“播放源”一行再建回来）、播放源自己换地址（`resolve` 的选集能匹配、播放、下载，链接过期后由它再换；写了过期时间的下载在到期前就换、30 秒内不反复换）、扫码登录（插件级：二维码、等待与已扫码、登录前标“需要登录”、确认后令牌写进配置项并测试连接；实例级：按选的网盘扫码、名称默认用选中项、两个播放源各有凭据、编辑时重新扫码换凭据）、没装网页解析插件时“我的”里没有它的入口、粘贴脚本添加（本地、不检查更新、粘贴新版本即更新并列出新增域名、同一份脚本、无效脚本、与内置或订阅的重名）、重名/非插件/API 版本太新或太旧/下载失败、自动更新、新增域名需确认、删除后退回豆瓣）、按功能筛选插件（一体插件在每个筛选里都出现）、第三方播放源插件（插件级 validate 测令牌、开关与多选一的实例配置项、先填插件配置再按字段添加实例、删除插件时删掉实例、配置不全时不可用）、苹果 CMS 播放源管理（规范化后去重、改名、删除）、主题（在我的 → 主题选用液态玻璃与浅色主题、插件页改选项后重新套用、出错时不选用）、插件仓库（按功能筛选、逐个添加、删除仓库）、组件展示页 |
-| `lib/*.test.tsx` | 插件地址整理与更新判定、权限说明；插件仓库解析（格式 2、功能只认识的）；播放错误文案；猜你喜欢合成；下载状态文字 |
-| `tests/library.test.tsx`、`lib/library/wall.test.tsx` | 刮削：选择播放源页没有海报的片子按片名到豆瓣刮一张、写进片库索引、再进来不重复刮。片库流程：选播放源 → 点进目录 → 添加、扫描、刮成海报墙（刮到的有海报、没刮到的文字海报），再加另一个播放源的目录后同一部聚成“2 个来源”，选从哪个播后进豆瓣详情、绑定是选的那个；没刮到的手动选影视后并进同一张海报、写进索引。纯逻辑：海报墙的聚合（同一影视聚成一张、没刮到的按片名聚、同一来源不重复、按最近添加排、季）、逐层扫描（同一目录只列一次、子目录失败跳过并标为没列全、根目录失败报错、超过层数停下）、并进索引（保留添加时间与手动匹配、列全 / 没列全、别的目录不动）。夸克示例的清晰度线路（原画在前、超清 / 高清 / 标清选集一一对应、走 drive-pc 的 `/file/v2/play`、会员才有的档位跳过并退一档、转码中等一会儿再问、转码地址带登录 Cookie 与 `auth_key` 过期时间、不能在线播放的报“请用原画”、原盘不给转码线路）与剧集文件夹按季展开（“H 好搭档”的首字母前缀、季文件夹带年份与备注、英文分集作别名、片库里同样认季）也在 `doc_examples.rs`。刮削时片名搜不到再用插件给的又名搜（`tests/library.test.tsx`）。夸克示例的 `browse`（根目录、电影、剧集文件夹自己是一部、季文件夹、散放分集合成剧、原盘；没导出 `browse` 的为 null）在 `ext/ntv-native` 的 `doc_examples.rs`，内置 WebDAV、SMB 的在 `source/webdav_tests.rs`、`smb_tests.rs`。嵌套的片库目录（`tests/library.test.tsx`）：先加子目录再加根目录时根目录跳过它、各算各的部数、记下 `within`；根目录已添加时点进下面的目录显示“已包含”；删掉子目录后影片交给根目录、重扫后部数合在一起；`walk` 遇到别的片库目录时跳过、记在 `skipped`、不算没列全（`wall.test.tsx`） |
-| `store/*.test.tsx` | 影视键与快照（多季的剧每季单独、整部剧的键、季名与这一季的海报年份）；播放历史（多季的剧整部一条、最后看的季） |
-| `lib/match/*.test.tsx` | 片名解析（零宽字符、季号的各种写法与中文数字、括号与版本标注、末尾年份、不当季号的数字）；匹配打分（强弱分档、季号 / 年份 / 类型冲突、豆瓣 id、共用 id 的重制版排后、又名与译名、开头相同）；搜索关键词 |
-| `components/player/media-actions.test.tsx` | 通知栏、锁屏操作落到本地播放器或电视：播放、暂停、跳转限定在本集范围内，时长未知时不前后跳，没有下一集时不换集 |
-| `ext/ntv-smb`（`cargo test`） | SMB：地址解析（端口、中文与空格解码、主机小写、根目录、不收写了账号密码的与 `..`）、`Authorization: Basic` 取账号（密码里有冒号、没有为访客、调试输出不带密码）、出错原因。`live_tests.rs` 对着真服务器：设 `NTV_SMB_TEST=smb://主机[:端口]/共享/目录`（里面要有一个非空文件，只读）与 `NTV_SMB_TEST_USER`、`NTV_SMB_TEST_PASSWORD` 后跑，列目录、一次读满（跨好几个请求块）与分段读一致、读到末尾与越过末尾、同一条连接再列、文件当目录 / 目录当文件、找不到、密码错误；没设时跳过 |
-| `ext/ntv-native` 的 `host_tests.rs`、`source/smb_tests.rs` | `media.parseName` / `media.classify`：给插件的字段、条目缺字段与大小写成字符串也行、季文件夹带 `folder` 与 `context`、配上的字幕与字幕文件夹（`folder` 下标的条目只配字幕）、参数不对的原因。`smb.list`：凭据与访客、地址里的中文编码、端口不影响 `@hosts`、没声明的主机与写了账号密码的地址不联网、出错原因原样给插件；内置 SMB 插件在假共享上：测试连接并整理地址（含 Windows 写法 `\\主机\共享`）、找片（含分类文件夹下面的剧）、电影与剧集详情（地址编码、凭据进 `Authorization`、宿主配的字幕带语言、按集号排）、原盘正片、片库逐层、列表走缓存且按账号分开、访客不带凭据 |
-| `ext/ntv-player/src/downloads.rs`、`media.rs` | 下载状态按 Java 写出的名字读出，不认识的当作排队；这一集与续期标记；读不了的一项单独跳过；`PlayMedia` 的缺省值与是否走分段传输 |
-| `ext/ntv-player/src/cast/` | 投屏：SSDP 应答、描述文档（内嵌设备、URLBase、相对地址）、SOAP 请求与应答（转义、不规范 XML、时间格式）、HTTP 响应（长度 / 分块 / 读到关闭）、列表改写（主列表走代理、直连与中转、先去广告、地址编码）、本机假电视上的完整会话、换投下一集时上一集的会话只退出不让电视停。投不了时投屏层写明原因（`tests/player.test.tsx`） |
-| `ext/ntv-player/src/ads/` | 去广告：量子（独立目录、同目录编号跳开）/暴风/非凡/如意（频繁分隔不误删）真实列表；帧率指纹、文件名格式、编号重来、无分隔混入、正片换目录不误删、CUE 标记、关键字目录、删太多视为误判、直播不处理、密钥补回 |
+| `ext/ntv-native/src/domain/` | Plugin manifest parsing and validation (required fields, API version, extension points, config items, `@match`); normalization of media library, playback source (playability inference, line ordering, header normalization), resolved results and theme data; title recognition (`naming/parse_tests.rs`: splitting Chinese and English in release names, digits inside a title not taken as a year, file names with only a year and a quality tag, the various season and episode notations, fansub group brackets, site adverts, alphabetical prefixes, anti-censorship dots, 《》 book titles, glued-on tags, full-width digits, parts and bloopers; `naming/classify_tests.rs`: real directories from users' cloud drives — falling back to the folder name when the file name has no title, several versions of a movie as separate lines with HDR10 before Dolby Vision, using the folder name when it looks more like a title, differently written movies of the same year in a release folder merged into one (collections split by year), filing folders not taken as titles, season folders handed back to the plugin to be listed with English episodes under the Chinese title, bare episode numbers, parts merged into one line, samples recognized by size, versions of the same quality told apart by source or index, disc folders, stable identities, classifying a directory of thousands of movies not slowing down quadratically; `naming/subtitles_tests.rs`: external subtitle pairing — the same name prefix having to break at a separator with the longest video name winning, different names paired by season and episode number with all versions of an episode paired, other seasons not paired, bare episode numbers, titles having to match when several shows are scattered, subtitle folders not descended into with their subtitles going to the only movie, collections and split movies not mispaired, discs not paired, and subtitle names and languages (Simplified and Traditional Chinese, zh-CN / zh-TW, bilingual, notes, indices)) |
+| `ext/ntv-native/src/infrastructure/script/` | The QuickJS sandbox: synchronous and async exports, the host allowlist (parsed by the standard, not bypassable with special spellings, `*`), hop-by-hop redirect checking and its limit, interrupting infinite loops, the per-call memory limit (its own 64 MB blocked, a Chinese reason, working as usual afterwards) and the global total accounting (`memory.rs`), read-only config items, syntax errors and missing exports, cancellation (a pending request, a caught exception, a busy script, before it starts), timeouts, the bytecode cache; `host_limit.rs`: queuing beyond the per-site limit, one starting as another finishes, a queued request that is no longer awaited yielding, no leftovers once the slots are freed; `worker.rs`: plugins running on plugin threads with the network done on the caller's thread, concurrent calls going to different threads, modified storage flushed when a call ends, cross-thread cancellation, one call panicking without affecting later ones; host capabilities (`host_tests.rs`): `http.request` with any method and body, response headers and Set-Cookie, the 303 downgrade and manual redirects, no credentials on a redirect to another origin (kept for same-origin ones), Base64 bodies, GBK bodies decoded by encoding, the response cache (only one request within the window, identical concurrent requests going online once, the waiting ones retrying when the leader gives up, isolated per plugin, only 2xx cached, the least recently used dropped beyond the total), `util` (including `parseJson` without losing precision), `html` (broken tags, child selectors and `:scope`, raw `<script>` text, the reasons for an invalid selector and for `this` not being a node), `crypto` (every algorithm decrypting back, matching known ciphertexts, Chinese reasons for bad arguments, several forms of RSA public key, PKCS#1 v1.5 and OAEP padding decrypted back with a test private key), `storage` kept across calls and isolated per plugin (`host/storage.rs`: writes only hitting disk on flush, read back after reopening, the limit counting bytes, concurrent writes from several threads losing nothing), `cache` kept across calls, expiring, isolated per plugin, the reasons for a bad value and time to live (`host/ttl_cache.rs`: only finite positive times to live, oversized ones clamped to a day, no overflow), `JSON.parse`, which globals the sandbox has; `bench.rs` holds the timing measurements (not run by default) |
+| `ext/ntv-native/src/application/` | The plugin runtime (`@provides` checking, calls by "extension point.function name", only declared config items handed over and converted by type, plugin-level and instance-level validate kept apart); the built-in Apple CMS plugin (`source/maccms_tests.rs`: JSON/XML/xmlsea parsing on the real samples in `tests/fixtures/maccms`, GBK and snowflake ids, API URL normalization, the `ac=videolist` fallback, lenient play strings, sites forbidding search, the detail that follows search results carrying lines making no request and matching the real one, several resource sites not mixing, search results carrying the kind / Douban id / aliases / cast used for matching, with blooper, trailer and commentary categories being extra); normalization of home and detail sections; the built-in Douban and TMDB plugins on real API samples; the playback source, web resolver and theme use cases (same-named functions of several extension points staying apart, light appearance and radii chosen by config items); the Liquid Glass shader checked with nsh's compiler; the built-in WebDAV plugin (`source/webdav_tests.rs`, a fake WebDAV server: testing the connection normalizes the URL, with distinct reasons for a wrong password, a missing account, a missing directory, a non-http URL and a Digest-only server; the directory itself recognized even when its href is unencoded; finding videos a few levels down from the root (episodes and discs inside category folders), listings cached (isolated per account: an instance that is not logged in or has a wrong password does not use a listing made by another account), nothing found not being an error; details carrying auth headers, the connection count defaulting to 1 and 4 when chosen, same-named subtitles and subtitles paired by episode number inside a subtitle folder, the main feature of a disc; the library level by level with subtitle folders not descended into; public directories carrying no auth header); `doc_examples.rs` runs the only example plugin, `plugin-sdk/examples/quark.js` (the Quark cloud drive: cookie testing and invalidation, API 502 retries and failing after the limit, cloud drive API calls carrying Origin, the direct link's Expires handed to the host, QR code login (fetching the token, waiting, the cookies of the last two hops merged after confirmation, expiry, reusing the request_id; the login declared at plugin level), full-drive search (the title losing the year and quality tags while keeping "请回答1988", search results cached, episodes scattered several levels down grouped into one show by folder, "WALL·E 2008" not taken as an episode), episodes ordered by number, episodes being the plugin's own playback URLs with 4 connections, the resolved direct link carrying the rotated cookie, the PC client UA and the Referer, and external subtitles resolved into direct links at resolve time (same-named ones and those paired by episode number in a Subs folder, for both the original and the transcoded lines, empty when none are paired)) |
+| `ext/ntv-native/src/cli.rs` | The command line plugin runner: argument parsing, running the Douban plugin offline on local samples (the normalized versus the raw return value, the reason for a missing sample when offline, missing arguments, an undeclared extension point) |
+| `ext/ntv-player/android/test-transfer.ps1` (desktop JVM, not part of `nsh test`, run it after changing `transfer/`) | The parallel ranged transfer (see [transfer.md](transfer.md#tests)): against a local fake drive throttled per connection, byte-exact results, 4 connections speeding up (about 3.5 to 3.8 times), slow start, random ranges and out-of-range requests, two readers sharing one stream, reopening nearby after closing without refetching, resuming after a drop, no range support, expiry and renewal (not renewable, renewal mid-read, renewal timing out, the old URL mapping to the new after renewal), interrupting a wait, the memory budget, connections yielding after a seek |
+| `ext/ntv-player/android/test-disc.ps1` (desktop JVM, not part of `nsh test`, run it after changing `disc/`) | Blu-ray: M2TS recognized, position conversion (source packet headers, across packets, an incomplete last packet); UDF 2.50 (metadata partitions) finding BDMV/STREAM and playlists, case insensitive, null when absent; the ISO's main feature being the largest m2ts with the logical stream byte-identical to the original file; DVD and encrypted discs reported as unsupported; an incomplete image reporting an error without crashing; 3000 rounds of randomly corrupting the descriptor bytes read while parsing only ever reporting `DiscException` (never leaking an array index out of bounds); the player's error carrying the disc format's reason along the cause chain; ordinary data not being taken for a disc format |
+| `tools/check-plugins.ps1` (not part of `nsh test`, run it separately) | Type checking the example and built-in plugins against `plugin-sdk/ntv-plugin.d.ts`: the shape of the exported objects, the arguments of host functions, values that may be `null` |
+| `tests/*.test.tsx` (phone-shaped flows, split by feature into `home`, `history`, `sources`, `player`, `plugins`, `navigation`; shared fixtures and stubs in `tests/fixtures.ts`) | The media library home (from the plugin's section layout) and detail (plugin facts, text, a poster row loading on demand into its list page, a failed section collapsing), search, automatic and manual playback source matching (several instances, one answering 500; an earlier instance that finds something not waiting for a slow later one; a later strong match used when the earlier one only has a weak match, and the earlier one used when all are weak; searching again with the Douban alias when the title finds nothing and picking by the Douban id; a multi-season show opening the last watched season, searching "title season 2" first, bindings kept per season and favorites for the whole show; a manually chosen differently named video marked selected and "Match automatically" withdrawing it), disabled playback sources not taking part in matching, matching in the new order after a long-press reorder, switching lines during playback, the hardware keyboard toggling fullscreen (not while a panel is open), downloading from the detail page (searching first, then opening the panel), unreadable old downloads deleted with their data, the downloads page and offline playback still writing the source name after the source is deleted, the web resolver plugin unlocking web play page lines and reporting a resolution failure, a resolved URL being renewable (the downloaded file identity being the original episode URL, resolving once more after the link expires and the new URL handed to the native download), lines becoming unplayable again after disabling the resolver, playback history and favorites, plugins (choosing TMDB after filling in its token on the home source page, subscribing and confirming, a playback source plugin without `@field` having its playback source created on install (and recreated from the "playback source" row after deletion), a playback source resolving its own URLs (episodes marked `resolve` matching, playing and downloading, resolved again by the plugin after the link expires; a download with an expiry renewed before it expires and not repeatedly within 30 seconds), QR code login (plugin level: the QR code, waiting and scanned, "needs login" before signing in, the token written into the config item and the connection tested after confirmation; instance level: scanning by the chosen cloud drive, the name defaulting to the selection, two playback sources with their own credentials, scanning again to replace the credentials when editing), no entry for the web resolver in "Mine" when none is installed, adding by pasting a script (local, no update checks, pasting a new version updating it and listing the new hosts, the same script, an invalid script, a name clash with a built-in or subscribed one), a name clash / not a plugin / an API version too new or too old / a failed download, automatic updates, new hosts needing confirmation, falling back to Douban after removal), filtering plugins by capability (an all-in-one plugin appearing under each filter), third-party playback source plugins (plugin-level validate testing the token, switch and single-choice instance config items, filling in plugin settings before adding an instance by field, removing the instances when the plugin is removed, being unavailable with incomplete settings), Apple CMS playback source management (deduplicated after normalization, renamed, removed), themes (choosing Liquid Glass and a light theme under Mine → Theme, re-applying after changing an option on the plugin page, not choosing one that fails), plugin repositories (filtering by capability, adding one by one, removing the repository), the component showcase page |
+| `lib/*.test.tsx` | Plugin URL normalization and update decisions, the permission wording; plugin repository parsing (format 2, only recognized capabilities); playback error messages; assembling "you may also like"; download state text |
+| `tests/library.test.tsx`, `lib/library/wall.test.tsx` | Scraping: a video without a poster on the choose playback source page scraping one from Douban by title, written into the library index, and not scraped again when returning. The library flow: picking a playback source → clicking into a directory → adding, scanning and scraping into a poster wall (scraped ones with posters, unscraped ones as text posters), then adding another playback source's directory and the same video merging into "2 sources", choosing which one to play opening the Douban detail with that choice as the binding; a manually chosen media for an unscraped video merging into the same poster and written into the index. Pure logic: the poster wall grouping (the same media as one poster, unscraped ones grouped by title, no duplicates from one source, sorted by most recently added, seasons), the level-by-level scan (each directory listed once, a failed subdirectory skipped and marked incomplete, a failed root reported, stopping beyond the level limit), merging into the index (keeping the time added and the manual match, complete and incomplete listings, other directories untouched). The Quark example's quality lines (original first, Super HD / HD / SD episodes one to one, going through drive-pc's `/file/v2/play`, member-only levels skipped with a fallback one level down, waiting a while when transcoding and asking again, the transcoded URL carrying the login cookie and `auth_key`'s expiry, reporting "please use the original" when it cannot be streamed, no transcoded lines for discs) and series folders expanded by season (the alphabetical prefix of "H 好搭档", season folders with a year and a note, English episodes as aliases, seasons recognized in the library too) are also in `doc_examples.rs`. Scraping searches again with the alias a plugin gives when the title finds nothing (`tests/library.test.tsx`). The Quark example's `browse` (the root, movies, a series folder being a work itself, season folders, scattered episodes merged into a show, discs; null when `browse` is not exported) is in `doc_examples.rs` in `ext/ntv-native`, and those of the built-in WebDAV and SMB plugins in `source/webdav_tests.rs` and `smb_tests.rs`. Nested library directories (`tests/library.test.tsx`): adding a subdirectory first and then the root makes the root skip it, each counting its own videos and recording `within`; with the root already added, clicking into a directory below it shows "included"; deleting the subdirectory hands its videos to the root and the counts add up after the rescan; `walk` skipping another library directory, recording it in `skipped` and not counting it as incomplete (`wall.test.tsx`) |
+| `store/*.test.tsx` | Media keys and snapshots (each season of a multi-season show separate, the key of the whole show, the season name and that season's poster and year); playback history (one entry per multi-season show, the last watched season) |
+| `lib/match/*.test.tsx` | Title parsing (zero-width characters, the various season notations and Chinese numerals, brackets and release tags, a trailing year, digits that are not season numbers); matching scores (strong and weak tiers, season / year / kind conflicts, the Douban id, remakes sharing an id ranked later, aliases and translations, the same prefix); search keywords |
+| `components/player/media-actions.test.tsx` | Notification and lock screen actions reaching the local player or the TV: play, pause, seeking limited to the current episode, no skipping when the duration is unknown, no episode change without a next episode |
+| `ext/ntv-smb` (`cargo test`) | SMB: address parsing (port, Chinese and spaces decoded, lowercase host, root directory, refusing addresses with a user name and password and those with `..`), taking the account from `Authorization: Basic` (a colon inside the password, a guest when absent, no password in debug output), failure reasons. `live_tests.rs` against a real server: with `NTV_SMB_TEST=smb://host[:port]/share/dir` (containing a non-empty file, read only) plus `NTV_SMB_TEST_USER` and `NTV_SMB_TEST_PASSWORD` set it lists directories, reads a file whole (across several request blocks) matching a ranged read, reads to the end and past the end, lists again on the same connection, treats a file as a directory and a directory as a file, reports not found and a wrong password; it is skipped when unset |
+| `host_tests.rs` and `source/smb_tests.rs` in `ext/ntv-native` | `media.parseName` / `media.classify`: the fields given to plugins, entries with missing fields or sizes as strings accepted, season folders carrying `folder` and `context`, the paired subtitles and subtitle folders (entries under a `folder` index only pairing subtitles), the reasons for bad arguments. `smb.list`: credentials and guests, Chinese encoded in the URL, the port not affecting `@hosts`, undeclared hosts and addresses carrying a user name and password never going online, failure reasons handed to the plugin as they are; the built-in SMB plugin against a fake share: testing the connection and normalizing the address (including the Windows form `\\host\share`), finding videos (including shows inside category folders), movie and series details (URL encoding, credentials in `Authorization`, the host's paired subtitles carrying a language, ordered by episode number), the main feature of a disc, the library level by level, listings cached and isolated per account, guests carrying no credentials |
+| `ext/ntv-player/src/downloads.rs`, `media.rs` | Download states read by the names Java writes, unknown ones counting as queued; this episode and the renewal flag; an unreadable item skipped individually; the defaults of `PlayMedia` and whether it goes through the ranged transfer |
+| `ext/ntv-player/src/cast/` | Casting: SSDP answers, description documents (embedded devices, URLBase, relative URLs), SOAP requests and responses (escaping, non-conforming XML, time formats), HTTP responses (length / chunked / read to close), playlist rewriting (the master playlist through the proxy, direct and relayed, ads stripped first, URL encoding), a complete session against a local fake TV, and switching to the next episode only leaving the previous session without stopping the TV. When it cannot cast the casting layer states the reason (`tests/player.test.tsx`) |
+| `ext/ntv-player/src/ads/` | Ad stripping: real playlists from Liangzi (a separate directory, numbering skipped within the same directory) / Baofeng / Feifan / Ruyi (frequent separators not misdeleted); frame rate fingerprints, file name patterns, restarted numbering, ads mixed in without a separator, a feature changing directory not misdeleted, CUE markers, keyword directories, deleting too much counting as a false positive, live streams not processed, keys carried over |
 
-无头测试可用 `open({ storage, network })` 预置存储（插件订阅 `ntv.plugins.v1`、配置项 `ntv.plugin-settings.v1`、播放源实例 `ntv.instances.v1` 等，见 [architecture.md](architecture.md#插件的状态store)）和伪造网络响应（键为 `"POST https://…"`，裸地址是 GET）；原生播放器在无头环境中也能挂载。插件的测试写法见 [plugins/debugging.md](plugins/debugging.md#自动测试)。
+Headless tests can use `open({ storage, network })` to preset storage (plugin subscriptions `ntv.plugins.v1`, config items `ntv.plugin-settings.v1`, playback source instances `ntv.instances.v1` and so on, see [architecture.md](architecture.md#plugin-state-store)) and fake network responses (keys are `"POST https://..."`, a bare URL is a GET); the native player can be mounted in a headless environment too. How to write plugin tests is in [plugins/debugging.md](plugins/debugging.md#automated-tests).
 
-插件在插件线程上执行，结果比界面的其他更新晚几毫秒到：测试里点插件给出的内容（海报、区块）之前先 `waitFor` 它，等加载完成的状态用 `waitUntil`（如 `app.enabled("role:button[收藏]")`），不要假设 `open` 之后插件的数据已经在屏幕上。
+Plugins run on plugin threads, so their results arrive a few milliseconds after the rest of the UI updates: in tests, `waitFor` the content a plugin provides (a poster, a section) before tapping it, and wait for loaded states with `waitUntil` (such as `app.enabled("role:button[收藏]")`); do not assume a plugin's data is on screen right after `open`.
 
-## 真机验证（MuMu / 任意 adb 设备）
+## On-device verification (MuMu or any adb device)
 
-`tools/adb.ps1` 是一组 adb 辅助函数（默认设备 `127.0.0.1:16448`，截图存到 `.nsh/shots/`）：
+`tools/adb.ps1` is a set of adb helpers (device `127.0.0.1:16448` by default, screenshots saved to `.nsh/shots/`):
 
 ```powershell
 . tools/adb.ps1
-Restart                      # 重启应用
-TapLabel '我的'              # 按文字或读屏标签点击（uiautomator）
-Shot home                    # 截图到 .nsh/shots/home.png
-Posters (Dump)               # 读首页海报墙的片名
-AppCrash                     # 应用的崩溃记录
+Restart                      # restart the app
+TapLabel '我的'              # tap by text or screen reader label (uiautomator)
+Shot home                    # screenshot to .nsh/shots/home.png
+Posters (Dump)               # read the titles on the home poster wall
+AppCrash                     # the app's crash log
 ```
 
-注意：
+Notes:
 
-- 播放页控制层 3 秒自动隐藏，而一次 `uiautomator dump` 要一秒多：读进度前先点一下画面，读完立刻做下一步。
-- 日志里 `Shutdown thread` 的 `SIGSEGV` 是 `uiautomator` 退出时自己崩的，与应用无关；判断应用崩溃看 `AppCrash`。
-- adb 输不了中文，搜索关键词用数字（如「2026」）。
-- 手势中途的画面：`input swipe` 进行中截图拿到的是旧画面，看不到手势提示。要按住手指截图，用 `A shell "input motionevent DOWN x y; input motionevent MOVE …"`，截完再 `input motionevent UP x y`。
-- 两次 `input tap` 间隔不到 0.3 秒会被当成双击（播放 / 暂停）。
-- 设备上装的是正式签名的包时，调试签名的包装不上（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。不想卸载（会清数据）就用发布密钥打到别处：`nsh package --target android --abi x86_64 --out .nsh/devpkg --keystore keys/ntv-release.p12 --key-alias ntv`（密码经 `NSH_KEYSTORE_PASSWORD` 传入，见 `tools/release-android.ps1`），再 `adb install -r`。
-- 平板布局：`A shell wm size 1920x1200; A shell wm density 240`，测完 `wm size reset; wm density reset`（MuMu 默认的 1080×1920 @280 已是平板，约 617×1097dp）。转屏：`A shell settings put system accelerometer_rotation 0` 后 `A shell settings put system user_rotation 1`（横）/ `0`（竖），测完把 `accelerometer_rotation` 改回 1。
-- 无头测试默认是手机形态；`tests/tablet.test.tsx` 用 `modules: { nsh: { "platform.idiom": "pad" } }` 换成平板，测导航、搜索的展开收回与“我的”分栏的推进和返回（`TABLET` 在启动时定下，所以每次 `open` 都要给）。版式与动效只能真机看，每次改界面横竖各过一遍：首页（顶栏的搜索框与下载、我的两枚圆钮、大横版卡露出下一张的边）、搜索（点搜索框弹簧展开、首页淡出，取消收回；`screenrecord` 录下来用 ffmpeg 抽帧看过程）、详情页（横放：背景图铺满、左栏靠左、选集在第一屏底部露出；竖放：居中；旋转后“继续播放”等状态还在）、搜索与历史的网格（左右边缘与分区标题对齐）、“我的”（左右分栏：左栏分组列表、选中项衬底，右栏推进与返回；竖放时右栏的海报网格按手机的边距）、插件 / 播放源等列表页（居中一栏）、播放页（非全屏时上下排：视频、封面与片名、简介、选集、演职员，竖排视频不动、下面的内容自己滚（滚到底后点视频仍能叫出控制层、不会按到底下的选集），横放整页滚动，返回钮一直显示；在视频上竖滑调亮度音量、不带动页面；旋转、进出全屏后接着播；播放设置从右侧出来）、详情页下载面板（底部居中、最宽 600）。
+- The playback controls hide after 3 seconds while one `uiautomator dump` takes more than a second: tap the picture before reading the progress and do the next step immediately after reading.
+- The `SIGSEGV` in `Shutdown thread` in the log is `uiautomator` crashing on exit and has nothing to do with the app; judge app crashes by `AppCrash`.
+- adb cannot type Chinese, so use digits (such as "2026") as search keywords.
+- Pictures in the middle of a gesture: a screenshot taken while `input swipe` runs shows the old picture and no gesture hint. To screenshot with the finger down, use `A shell "input motionevent DOWN x y; input motionevent MOVE ..."` and `input motionevent UP x y` afterwards.
+- Two `input tap`s less than 0.3 seconds apart count as a double tap (play / pause).
+- When a release-signed package is installed on the device a debug-signed one cannot be installed over it (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). To avoid uninstalling (which clears data), build to another place with the release key: `nsh package --target android --abi x86_64 --out .nsh/devpkg --keystore keys/ntv-release.p12 --key-alias ntv` (the password comes in through `NSH_KEYSTORE_PASSWORD`, see `tools/release-android.ps1`), then `adb install -r`.
+- Tablet layout: `A shell wm size 1920x1200; A shell wm density 240`, and `wm size reset; wm density reset` afterwards (MuMu's default 1080×1920 @280 is already a tablet, about 617×1097dp). Rotation: `A shell settings put system accelerometer_rotation 0` then `A shell settings put system user_rotation 1` (landscape) / `0` (portrait), and set `accelerometer_rotation` back to 1 afterwards.
+- Headless tests are phone shaped by default; `tests/tablet.test.tsx` switches to a tablet with `modules: { nsh: { "platform.idiom": "pad" } }` and tests navigation, expanding and collapsing search and pushing and popping the "Mine" panes (`TABLET` is decided at startup, so every `open` has to pass it). Layouts and animations can only be judged on a device, so after any UI change walk through both orientations: the home page (the top bar's search field and download and mine buttons, the hero card showing the edge of the next one), search (tapping the field expanding it with a spring while the home page fades out, cancel collapsing it; record it with `screenrecord` and look at frames with ffmpeg), the detail page (landscape: backdrop filling the screen, the left column aligned left, episodes showing at the bottom of the first screen; portrait: centred; "Resume" and similar states surviving rotation), the search and history grids (left and right edges lining up with section headers), "Mine" (the two panes: the grouped list in the left one with the selection highlighted, pushing and popping in the right one; in portrait the right pane's poster grid using phone margins), list pages such as plugins and playback sources (one centred column), the playback page (outside fullscreen stacked vertically: video, cover and title, synopsis, episodes, cast, with the video in portrait staying put while the content below scrolls on its own (the controls still come up when tapping the video after scrolling to the bottom and the episodes underneath are not pressed), the whole page scrolling in landscape with the back button always visible; vertical drags on the video adjusting brightness and volume without scrolling the page; playback continuing after rotating and entering and leaving fullscreen; the playback settings sliding in from the right), the detail page's download panel (centred at the bottom, at most 600 wide).
 
-## 后台播放
+## Background playback
 
-- 播放中按 Home：`A shell dumpsys activity services com.ntv.app` 应有 `NtvPlaybackService`，`isForeground=true types=0x00000002`；`A shell dumpsys media_session` 里 `package=com.ntv.app` 的会话为 `PLAYING`，描述是“片名, 播放源名 · 集名”。
-- 在后台用系统的媒体控制驱动（走的是会话 → TSX → 播放器整条链）：`A shell cmd media_session dispatch pause | play | fast-forward | rewind | next`；暂停后会话里的 `position` 与上一次的差应约等于经过的时间（证明后台一直在播），`fast-forward` 前进约 10 秒，`next` 后描述换成下一集。
-- 息屏：MuMu 上电源键（26）不会真的息屏，用 `A shell input keyevent 223`（`dumpsys power` 的 `mWakefulness=Asleep`），唤醒用 224。MuMu 没有开 Doze（`deviceidle force-idle` 无效），深度休眠只能在真机上验证。
-- 离开播放页后服务、会话、通知都应消失。
+- Press Home during playback: `A shell dumpsys activity services com.ntv.app` should show `NtvPlaybackService` with `isForeground=true types=0x00000002`; `A shell dumpsys media_session` should show the session with `package=com.ntv.app` as `PLAYING`, its description being "title, source name · episode name".
+- Drive it in the background with the system media controls (going through the whole session → TSX → player chain): `A shell cmd media_session dispatch pause | play | fast-forward | rewind | next`; after a pause the session's `position` should differ from the previous one by about the elapsed time (proving it kept playing in the background), `fast-forward` should move about 10 seconds forward and `next` should change the description to the next episode.
+- Screen off: on MuMu the power key (26) does not really turn the screen off, so use `A shell input keyevent 223` (`dumpsys power` showing `mWakefulness=Asleep`) and 224 to wake it. MuMu has no Doze (`deviceidle force-idle` has no effect), so deep sleep can only be verified on a real device.
+- After leaving the playback page the service, session and notification should all be gone.
 
-## 下载
+## Downloads
 
-- Android 14 起下载由用户发起的数据传输作业保活：加入下载后 `A shell dumpsys jobscheduler com.ntv.app` 应有 `NtvDownloadJob`，`started as UIJ: true`；通知“正在下载 N 项”带进度；下完 3 秒内作业结束、通知收起。退到后台时 `du -sh` 应继续增长，`dumpsys activity processes com.ntv.app` 里 `isFrozen=false`。
-- 重启后接着下：下载中 `adb install -r` 覆盖安装（或进程被杀），再打开应用，没下完的应自己接着下、作业重新出现。
-- 下载在 `/sdcard/Android/data/com.ntv.app/files/downloads`（`A shell du -sh …` 看大小，删除后应回到几十 KB）。
-- 下载的列表去没去广告：缓存目录里开头是 `#EXTM3U` 的小 `.exo` 文件就是缓存的播放列表，与线上原列表比分片数与广告目录。
-- 离线播放是否走网络：MuMu 没有 root，不能单独断应用的网；比较播放 30 秒前后 `/proc/net/dev` 里 eth0 / wlan0 的接收字节（离线应只有零点几 MB，在线约 8 MB）。
-- 无头测试用 `open({ modules: { "ntv-player": { "Downloads.list": …, "Downloads.add": … } } })` 替身（替身的调用一律返回 Promise，`store/downloads.ts` 两种都接）。
+- From Android 14 on downloads are kept alive by a user-initiated data transfer job: after adding one, `A shell dumpsys jobscheduler com.ntv.app` should show `NtvDownloadJob` with `started as UIJ: true`; the notification "downloading N items" carries progress; the job ends and the notification collapses within 3 seconds of finishing. In the background `du -sh` should keep growing and `dumpsys activity processes com.ntv.app` should show `isFrozen=false`.
+- Continuing after a restart: while downloading, install over the app with `adb install -r` (or kill the process), open the app again and the unfinished downloads should continue on their own with the job reappearing.
+- Downloads live in `/sdcard/Android/data/com.ntv.app/files/downloads` (`A shell du -sh ...` for the size, which should be back to a few dozen KB after deleting).
+- Whether the downloaded playlist was stripped: a small `.exo` file starting with `#EXTM3U` in the cache directory is the cached playlist; compare its segment count and ad directories with the online original.
+- Whether offline playback goes online: MuMu is not rooted, so the app's network cannot be cut on its own; compare the received bytes on eth0 / wlan0 in `/proc/net/dev` over 30 seconds of playback (a fraction of a MB offline, about 8 MB online).
+- Headless tests use `open({ modules: { "ntv-player": { "Downloads.list": ..., "Downloads.add": ... } } })` stubs (stub calls always return promises and `store/downloads.ts` accepts both).
 
-## 投屏
+## Casting
 
-`node tools/fake-dlna.mjs` 在 PC 上起一台假电视：应答 SSDP（MuMu 的组播经 NAT 能到 PC），描述文档与 SOAP 在 8092；收到投放后像电视一样取列表（逐层跟进）与第一个分片，打印分片数、时长、分隔数，以及第一个分片是直连 CDN 还是经手机中转。手机代理的内网地址 PC 连不到，它会自动 `adb forward` 同一端口改连 127.0.0.1。
+`node tools/fake-dlna.mjs` starts a fake TV on the PC: it answers SSDP (MuMu's multicast reaches the PC through NAT) and serves its description document and SOAP on 8092; after receiving a cast it fetches the playlist like a TV (following it level by level) and the first segment, printing the segment count, duration and separator count, and whether the first segment came straight from the CDN or through the phone. The PC cannot reach the phone proxy's LAN address, so it automatically `adb forward`s the same port to 127.0.0.1.
 
-- 在播放页点“投屏”应列出“假电视（PC）”；投放后日志应有：投放（代理地址）→ 播放 → 主列表 → 子列表（去过广告的分片数）→ 跳到起播位置 → 第一个分片（直连 CDN）；
-- 中转路径（选集带请求头，或这一集已下载）：日志里第一个分片应“经手机中转”；经代理取一次子列表，用里面的 `…/s?u=<分片地址>` 带 `Range: bytes=1000-1999` 应得 206 与对应的 1000 字节；
-- 放行清单：同一个会话前缀请求不在列表里的地址（如 `…/s?u=https%3A%2F%2Fexample.com%2F`，或直连模式下某个分片的 `/s` 地址）应 403，日志 `ntv.cast: 不是代理交出去的地址，拒绝`；错的会话 id 应 404；
-- 息屏与自动下一集：`$env:FAKE_DLNA_DURATION='40'` 后再起假电视，每集 40 秒就“播完”；从某一集开头投放（起播位置超过 40 秒会立刻停下，不算播完），`input keyevent 223` 息屏，日志应每 10 秒“状态查询 10 次”不断，每 40 秒“播完了 → 停止 → 投放（下一集）”，每一集的列表与第一个分片都取得到（同一个代理端口）；`dumpsys power` 应持有 `ntv:cast` 唤醒锁，结束投屏后放开，代理端口不再监听（`A shell ss -ltn`）。
-- 测完 `A forward --remove-all`。
-- Rust 侧 `src/cast/tests.rs` 起一台本机假电视跑真正的会话线程（含不规范的应答 XML）。
+- Tapping "Cast" on the playback page should list "Fake TV (PC)"; after casting the log should show: cast (proxy URL) → play → master playlist → media playlist (segment count after ad stripping) → seek to the start position → first segment (straight from the CDN);
+- The relay path (an episode with headers, or one downloaded locally): the first segment should be "relayed through the phone" in the log; fetch a media playlist through the proxy once and request a segment from it as `.../s?u=<segment URL>` with `Range: bytes=1000-1999`, which should return 206 and the matching 1000 bytes;
+- The allowlist: requesting an address outside the list with the same session prefix (`.../s?u=https%3A%2F%2Fexample.com%2F`, or a segment's `/s` address in direct mode) should return 403 with `ntv.cast: not a URL handed out by the proxy, refused` in the log; a wrong session id should return 404;
+- Screen off and the next episode automatically: start the fake TV with `$env:FAKE_DLNA_DURATION='40'` so every episode "ends" after 40 seconds; cast from the beginning of an episode (starting beyond 40 seconds stops immediately and does not count as finished), turn the screen off with `input keyevent 223` and the log should keep showing "status query 10 times" every 10 seconds and "finished → stop → cast (next episode)" every 40 seconds, with every episode's playlist and first segment fetchable (on the same proxy port); `dumpsys power` should show the `ntv:cast` wake lock held, released after casting ends with the proxy port no longer listening (`A shell ss -ltn`).
+- Afterwards run `A forward --remove-all`.
 
-## 断流 / 出错重试
+- On the Rust side `src/cast/tests.rs` starts a local fake TV and runs the real session thread (including non-conforming response XML).
 
-不要用 `svc wifi disable` 断网：MuMu 的 adb 也走模拟器网络，会一起断掉。系统代理（`settings put global http_proxy`）对正在播放的 ExoPlayer 不生效。做法是用可控的假资源站：
+## Stream drops and error retries
+
+Do not cut the network with `svc wifi disable`: MuMu's adb also goes through the emulator's network and would drop too. A system proxy (`settings put global http_proxy`) has no effect on a playing ExoPlayer. Use a controllable fake resource site instead:
 
 ```powershell
-# 生成 3 分钟测试 HLS（只需一次）
+# Generate 3 minutes of test HLS (once)
 ffmpeg -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 180 `
   -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 50 -c:a aac -b:a 64k `
   -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename .nsh/hls/seg%03d.ts .nsh/hls/index.m3u8
 
-node tools/fake-cms.mjs                 # 8090：假苹果 CMS 接口 + HLS；8091：控制口
+node tools/fake-cms.mjs                 # 8090: fake Apple CMS API + HLS; 8091: the control port
 . tools/adb.ps1; A reverse tcp:8090 tcp:8090
 ```
 
-在应用里添加播放源（苹果 CMS）`http://127.0.0.1:8090/api.php/provide/vod/`，播放「重试测试片」，然后：
+Add the playback source (Apple CMS) `http://127.0.0.1:8090/api.php/provide/vod/` in the app, play "Retry test clip", then:
 
-- `Invoke-WebRequest http://127.0.0.1:8091/down`：HLS 请求返回 503 并断开现有连接；缓冲耗尽（约 40 秒）后应显示「播放失败：视频服务器出错（503）」；
-- `…/up` 恢复后点「重试」，应从出错位置续播（testsrc 画面角上的秒数可对照）。
+- `Invoke-WebRequest http://127.0.0.1:8091/down`: HLS requests return 503 and existing connections are dropped; once the buffer runs out (about 40 seconds) "playback failed: video server error (503)" should appear;
+- after `.../up` restores it, tapping "Retry" should resume from the error position (compare the seconds in the corner of the testsrc picture).
 
-测完删除这个播放源，`A reverse --remove tcp:8090`。
+Delete this playback source afterwards and run `A reverse --remove tcp:8090`.
 
-## 去广告
+## Ad stripping
 
-`tools/fake-cms.mjs` 可以把那部片的播放地址换成任意 m3u8，用来在真机上播放带广告的真实片源：
+`tools/fake-cms.mjs` can replace that clip's playback URL with any m3u8, to play a real source with ads on a device:
 
 ```powershell
 node tools/fake-cms.mjs https://v.fengbao14.com/video/shiwankuanghuarumenglai/83a54c6b1c74/index.m3u8
 . tools/adb.ps1; A reverse tcp:8090 tcp:8090
 ```
 
-添加播放源 `http://127.0.0.1:8090/api.php/provide/vod/` 后播放「重试测试片」：日志应有「去掉 2 段广告（18 个分片，51.5 秒）」，总时长为 45:24（带广告为 46:16）；拖到 4:50 左右，应能越过原广告位置（约 5:03）继续播放。片源地址会过期，失效时用 `ext/ntv-player/tests/fixtures/ads/` 的同类站点重新找一集。
+After adding the playback source `http://127.0.0.1:8090/api.php/provide/vod/` and playing "Retry test clip", the log should show "removed 2 ads (18 segments, 51.5 seconds)" with a total duration of 45:24 (46:16 with the ads); seeking to around 4:50 should get past the former ad position (about 5:03) and keep playing. The source URL expires; when it does, find another episode on a similar site from `ext/ntv-player/tests/fixtures/ads/`.
 
-调出控制层时点画面左侧（如 `120,450`）：画面中间一排是后退 10 秒、播放/暂停、前进 10 秒，点中会跳转或暂停。
+When bringing up the controls tap the left side of the picture (such as `120,450`): the row in the middle is back 10 seconds, play/pause and forward 10 seconds, and tapping it seeks or pauses.
 
-## 音频解码（FFmpeg 扩展）
+## Audio decoding (the FFmpeg extension)
 
-MuMu 的系统音频解码器只有 AAC 与 FLAC（`A shell "cat /vendor/etc/media_codecs*.xml /apex/com.android.media.swcodec/etc/media_codecs*.xml"` 可查），正好用来验证 AC-3 / E-AC-3 / DTS / TrueHD 都由 FFmpeg 解。生成一部 5 条音轨的测试片（语言各不相同，菜单里好认），用假资源站交给应用：
+MuMu's system audio decoders are only AAC and FLAC (`A shell "cat /vendor/etc/media_codecs*.xml /apex/com.android.media.swcodec/etc/media_codecs*.xml"` shows them), which makes it ideal for verifying that AC-3 / E-AC-3 / DTS / TrueHD are all decoded by FFmpeg. Generate a test clip with 5 audio tracks (each in a different language, so they are easy to tell apart in the menu) and give it to the app through the fake resource site:
 
 ```powershell
 $pan = 'pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0'
@@ -129,23 +130,23 @@ node tools/fake-cms.mjs http://127.0.0.1:8090/hls/codecs.mkv
 . tools/adb.ps1; A reverse tcp:8090 tcp:8090
 ```
 
-添加播放源 `http://127.0.0.1:8090/api.php/provide/vod/`，在任一部影视的“选择播放源”里切到“全部结果”选「重试测试片」并播放：
+Add the playback source `http://127.0.0.1:8090/api.php/provide/vod/`, switch any media's "choose playback source" to "all results", pick "Retry test clip" and play it:
 
-- 日志应有 `DefaultRenderersFactory: Loaded FfmpegAudioRenderer.`；
-- 播放设置的“音轨”列出 5 条：中文 · AAC 立体声、英语 · AC-3 5.1、日语 · E-AC-3 5.1、法语 · DTS 5.1、德语 · TrueHD 5.1（没有扩展时只有第一条）；
-- 逐个切换：画面接着走、不报错，`A shell dumpsys media.audio_flinger` 的输出线程 `Standby: no`（有 PCM 在写），日志里不再新建 `c2.android.*` 音频解码器。
+- The log should contain `DefaultRenderersFactory: Loaded FfmpegAudioRenderer.`;
+- The playback settings' "Audio tracks" should list 5: Chinese · AAC stereo, English · AC-3 5.1, Japanese · E-AC-3 5.1, French · DTS 5.1, German · TrueHD 5.1 (only the first without the extension);
+- Switch through them one by one: the picture keeps going and no error appears, `A shell dumpsys media.audio_flinger` shows the output thread with `Standby: no` (PCM being written) and the log shows no new `c2.android.*` audio decoder.
 
-测完把那部影视的播放源换回去，删除这个播放源，`A reverse --remove tcp:8090`。连着切轨道时关面板点背景，别连按返回键：面板没开时会退出播放页甚至应用。
+Afterwards switch that media's playback source back, delete this playback source and run `A reverse --remove tcp:8090`. When switching tracks repeatedly close the panel by tapping the background instead of pressing back twice: with no panel open it leaves the playback page and then the app.
 
-## 字幕
+## Subtitles
 
-Media3 的测试素材里有 PGS、VobSub 样片（各约 1.2 秒），用 `-stream_loop` 铺满一段测试画面，再加一条 SRT（斜体、颜色）与一条 ASS（顶部样式、行内颜色与粗体、\\move 动画），封成一部 4 条字幕的测试片：
+Media3's test assets include PGS and VobSub samples (about 1.2 seconds each), looped with `-stream_loop` over a stretch of test picture, plus one SRT (italic, colored) and one ASS (a style at the top, inline color and bold, a `\move` animation), muxed into one clip with 4 subtitles:
 
 ```powershell
 $m = 'https://raw.githubusercontent.com/androidx/media/1.11.1/libraries/test_data/src/test/assets/media/mkv'
 Invoke-WebRequest "$m/sample_with_pgs_subtitles.mkv" -OutFile .nsh/subs/pgs.mkv
 Invoke-WebRequest "$m/sample_with_vobsub.mkv" -OutFile .nsh/subs/vobsub.mkv
-# text.srt、styled.ass 自己写几十句，每 4 秒一句
+# write a few dozen lines into text.srt and styled.ass yourself, one every 4 seconds
 ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25:duration=118 -f lavfi -i sine=duration=118 `
   -stream_loop 94 -i .nsh/subs/pgs.mkv -stream_loop 94 -i .nsh/subs/vobsub.mkv -i .nsh/subs/text.srt -i .nsh/subs/styled.ass `
   -map 0:v -map 1:a -map 2:s -map 3:s -map 4:s -map 5:s -c:v libx264 -c:a aac -c:s:0 copy -c:s:1 copy -c:s:2 srt -c:s:3 ass `
@@ -153,24 +154,24 @@ ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25:duration=118 -f lavfi -i si
 node tools/fake-cms.mjs http://127.0.0.1:8090/hls/subs.mkv
 ```
 
-按「音频解码」一节的办法播放，“字幕”里有 PGS、VobSub、SRT、ASS 四条：PGS 与 VobSub 显示样片里的 “This is the first subtitle.”（位图）；SRT 的斜体与金色保留；ASS 由 libass 画：底部一句的“绿色”“粗体”生效，顶部是带蓝边的黄字，“移动动画 →”从左往右移动（日志 `AssHandler: subtitle track changed to … text/x-ssa`）；切回别的字幕时 ASS 的画面清掉；控制层出现时，默认位置的字幕抬到进度条上方（竖屏与全屏各看一次）。
+Play it the way "Audio decoding" describes and "Subtitles" lists PGS, VobSub, SRT and ASS: PGS and VobSub show the sample's "This is the first subtitle." (bitmaps); SRT keeps its italic and gold; ASS is drawn by libass, so the "green" and "bold" of the bottom line take effect, the top is yellow text with a blue edge and the "moving animation →" travels from left to right (log `AssHandler: subtitle track changed to ... text/x-ssa`); switching to another subtitle clears the ASS picture; while the controls are shown a subtitle in the default position moves above the progress bar (check once in portrait and once in fullscreen).
 
-## 外挂字幕
+## External subtitles
 
-苹果 CMS 没有字幕字段，用一个测试插件（放在 `.nsh/hls/subtest.js`，假资源站一起提供）：`source.detail` 给两条线路（`codecs.mkv`、`index.m3u8`），每集带三条 `subtitles`：`text.srt`（zh-Hans）、`styled.ass`，以及一条不存在的 `missing.srt`。「我的 → 插件 → 添加插件」填 `http://127.0.0.1:8090/hls/subtest.js`（没有配置项，装上就建好播放源），在一部影视的“选择播放源”里选「外挂字幕测试片」：
+Apple CMS has no subtitle field, so a test plugin is used (put it in `.nsh/hls/subtest.js`, served alongside the fake resource site): `source.detail` gives two lines (`codecs.mkv`, `index.m3u8`) with three `subtitles` per episode: `text.srt` (zh-Hans), `styled.ass` and a nonexistent `missing.srt`. Fill `http://127.0.0.1:8090/hls/subtest.js` into "Mine → Plugins → Add plugin" (no config items, so its playback source is created on install) and pick "External subtitles test clip" in some media's "choose playback source":
 
-- “字幕”里列出“外挂 SRT”“外挂 ASS”“不存在的字幕”；开播时假资源站的日志里**没有**字幕文件的请求（选中才取）；
-- 选“外挂 SRT”显示斜体与金色；选“外挂 ASS”由 libass 画（日志 `AssHandler: subtitle track changed to Format(2:1001, 外挂 ASS …`）；
-- 选“不存在的字幕”：日志里 `missing.srt` 404 几次，**播放照常**、不出错误层；
-- 切到 HLS 线路再选“外挂 SRT”，同样显示。
+- "Subtitles" lists "External SRT", "External ASS" and "Nonexistent subtitle"; when playback starts the fake resource site's log has **no** request for the subtitle files (they are fetched only when selected);
+- Selecting "External SRT" shows the italic and gold; selecting "External ASS" is drawn by libass (log `AssHandler: subtitle track changed to Format(2:1001, 外挂 ASS ...`);
+- Selecting "Nonexistent subtitle": `missing.srt` 404s a few times in the log and **playback goes on** without an error layer;
+- Switching to the HLS line and selecting "External SRT" shows it too.
 
-格式：同一个测试插件再加三条线路——DASH（`ffmpeg … -f dash -seg_duration 4 dash/manifest.mpd`）、TS（`-pix_fmt yuv420p -f mpegts sample.ts`）、AVI（`-c:v mpeg4 -c:a mp3 sample.avi`），逐条播放应都能出画面；DASH 线路“下载”这一集应显示“已下载”（假资源站日志里音视频两路 `chunk-stream*-*.m4s` 都取到最后一段）。生成测试片时视频要 `yuv420p`：`testsrc` 是 RGB，libx264 默认编成 High 4:4:4，手机的硬件解码器解不了（报“视频解码失败”，是片子的问题）。
+Formats: add three more lines to the same test plugin — DASH (`ffmpeg ... -f dash -seg_duration 4 dash/manifest.mpd`), TS (`-pix_fmt yuv420p -f mpegts sample.ts`) and AVI (`-c:v mpeg4 -c:a mp3 sample.avi`) — and each should play with a picture; "Download" of a DASH episode should show "downloaded" (the fake resource site's log showing both the audio and video `chunk-stream*-*.m4s` fetched to the last segment). Generate the test clips with `yuv420p` video: `testsrc` is RGB and libx264 encodes High 4:4:4 by default, which a phone's hardware decoder cannot decode (reporting "video decoding failed", a problem with the clip).
 
-测完在插件页删除这个插件（连同它的播放源），删掉测试下载，把那部影视的播放源换回去。
+Afterwards delete this plugin on the plugin page (together with its playback source), delete the test downloads and switch that media's playback source back.
 
-## 清晰度与视频信息
+## Quality and video info
 
-ffmpeg 做一部三档的 HLS（10 分钟，太短会整个缓冲完、切档后不再取分片，看不出变化）：
+Have ffmpeg make a three-level HLS (10 minutes; anything shorter gets buffered entirely and no segments are fetched after switching, so the change cannot be seen):
 
 ```powershell
 ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=25:duration=600 -f lavfi -i sine=duration=600 `
@@ -180,13 +181,13 @@ ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=25:duration=600 -f lavfi -i sine
   -var_stream_map "v:0,a:0 v:1,a:1 v:2,a:2" -hls_segment_filename "abr/v%v/seg%03d.ts" "abr/v%v/index.m3u8"
 ```
 
-放在 `.nsh/hls/abr/`，按「外挂字幕」一节的办法用测试插件给出 `abr/master.m3u8`。播放设置的“清晰度”列出 自动 · 1080p · 720p · 480p，“自动”后面写正在播的那一档；选 720p / 480p / 1080p 后假资源站日志里的分片换成 `v1` / `v2` / `v0`；选 480p 后重启应用再播，一开始就取 `v2`。“信息”里的画面尺寸跟着变。字幕样式：选一条文字字幕（SRT），字幕大小“特大”、底色“半透明底”，竖屏与全屏各看一次。
+Put it in `.nsh/hls/abr/` and give `abr/master.m3u8` through the test plugin as "External subtitles" describes. The playback settings' "Quality" lists Auto · 1080p · 720p · 480p with "Auto" followed by the level being played; after choosing 720p / 480p / 1080p the fake resource site's log switches its segments to `v1` / `v2` / `v0`; after choosing 480p, restart the app and play again and `v2` is fetched from the start. The picture size in "Info" follows. Subtitle style: select a text subtitle (SRT) with subtitle size "extra large" and background "translucent" and check once in portrait and once in fullscreen.
 
-延迟：在「字幕」一节的测试片上选 SRT（每 4 秒一句、显示 3 秒），字幕延迟调到 +2.0 秒后调出控制层看时间：某句应在原来的区间往后挪 2 秒才出现（如 00:37 时原本显示第 10 句，这时没有字幕）。音频延迟 +1.0 秒后“信息”里的丢帧数应跳一下（画面往前追），播放不出错；声画是否同步只能拿真片听。
+Delay: on the clip from the "Subtitles" section select SRT (one line every 4 seconds, shown for 3) and set the subtitle delay to +2.0 seconds, then bring up the controls and check the time: a line should appear 2 seconds later than its original interval (at 00:37, say, line 10 used to be shown and now nothing is). With an audio delay of +1.0 second the dropped frame count in "Info" should jump (the picture catching up) without a playback error; whether sound and picture really stay in sync can only be heard on a real clip.
 
-## 蓝光
+## Blu-ray
 
-做一部 2 分钟的测试片：1080p H.264，TrueHD 5.1、24 位 LPCM 立体声、AC-3、E-AC-3、DTS 五条音轨，再拷进 Media3 测试素材里的 PGS 字幕（「字幕」一节的样片），用 ffmpeg 的 m2ts 模式（192 字节源包、蓝光的流类型编号）封装：
+Make a 2-minute test clip: 1080p H.264 with five audio tracks — TrueHD 5.1, 24-bit LPCM stereo, AC-3, E-AC-3 and DTS — plus the PGS subtitle copied from Media3's test assets (the sample from the "Subtitles" section), muxed with ffmpeg's m2ts mode (192-byte source packets, Blu-ray stream type numbers):
 
 ```powershell
 $pan = 'pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0'
@@ -196,42 +197,42 @@ ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=24:duration=120 -f lavfi -i sine
   -c:a:0 truehd -c:a:1 pcm_bluray -sample_fmt:a:1 s32 -c:a:2 ac3 -c:a:3 eac3 -c:a:4 dca -c:s copy -strict -2 -t 120 -f mpegts -mpegts_m2ts_mode 1 .nsh/hls/bd.m2ts
 ```
 
-再拷一份不带扩展名的（`bdclip`，模拟网盘的 `fid:` 地址），放进 `BDMV/STREAM` 用 IMAPI2 刻一个 UDF 2.50 的 ISO（`FileSystemsToCreate = 4`、`UDFRevision = 0x250`，PowerShell 里经 COM 调，镜像流用一小段 C# 写到文件）。假资源站支持 Range，按「外挂字幕」一节的办法用测试插件给出三条线路（M2TS、无扩展名写 `playable: true`、ISO）：
+Copy one more without an extension (`bdclip`, simulating a cloud drive's `fid:` URL), put it in `BDMV/STREAM` and burn a UDF 2.50 ISO with IMAPI2 (`FileSystemsToCreate = 4`, `UDFRevision = 0x250`, called through COM from PowerShell with the image stream written to a file by a small piece of C#). The fake resource site supports Range; give three lines through the test plugin as "External subtitles" describes (M2TS, the extension-less one with `playable: true`, and the ISO):
 
-- 每条都能播、拖动进度能跳；“音轨”列出 PCM 立体声、TrueHD 5.1、AC-3 5.1、E-AC-3 5.1、DTS 5.1，逐个切都有声音（`dumpsys media.audio_flinger` 的 `Standby: no`），“信息”的“音频解码”分别是 FFmpeg 的 ac3 / eac3 / truehd / dca，PCM 没有这一行；
-- “字幕 1”是 PGS，显示样片里的 “This is the first subtitle.”；
-- 无扩展名的线路开播时假资源站日志里先有一次开头的读取（探测）；ISO 线路先有几十次小区间读取（UDF）。
+- Each one plays and seeking jumps; "Audio tracks" lists PCM stereo, TrueHD 5.1, AC-3 5.1, E-AC-3 5.1 and DTS 5.1, each of which has sound when switched to (`Standby: no` in `dumpsys media.audio_flinger`), and "Info"'s "audio decoder" reads FFmpeg's ac3 / eac3 / truehd / dca respectively, PCM having no such line;
+- "Subtitle 1" is PGS and shows the sample's "This is the first subtitle.";
+- The extension-less line makes the fake resource site log one read of the beginning (probing) when playback starts; the ISO line makes it log a few dozen small range reads first (UDF).
 
 ## SMB
 
-没有现成的 SMB 服务器时，Windows 本机的 SMB 服务可以验证连接与登录：模拟器上 `A reverse tcp:4450 tcp:445`，「我的 → 播放源 → 添加播放源」选内置的「SMB 共享」，地址 `smb://127.0.0.1:4450/Users`：
+With no SMB server at hand, Windows' own SMB service can verify connecting and signing in: on the emulator run `A reverse tcp:4450 tcp:445`, then in "Mine → Playback sources → Add playback source" pick the built-in "SMB share" with the URL `smb://127.0.0.1:4450/Users`:
 
-- 随便填一个账号：“测试并保存”报“SMB 登录失败：用户名或密码不对”（协商、NTLM 都走到了）；
-- 端口改成没有服务的 4451：几秒后报“连不上 SMB 服务器：连接失败或中断”，不卡住。
+- With any made-up account: "Test and save" reports "SMB login failed: wrong user name or password" (negotiation and NTLM both ran);
+- With the port changed to 4451 where nothing listens: a few seconds later it reports "cannot reach the SMB server: connection failed or interrupted" without hanging.
 
-能登录的共享（NAS，或 Windows 上新建共享文件夹与本地账号，要管理员权限）再验证播放这条路：共享里放一部电影与一个剧集文件夹（带同名 `.chs.srt` 字幕）、一个原盘文件夹，按真实地址添加播放源（模拟器连局域网的主机直接写它的地址；连本机用上面的 reverse 端口）：
+With a share you can sign in to (a NAS, or a shared folder plus a local account on Windows, needing administrator rights) verify playback too: put a movie, a series folder (with a same-named `.chs.srt` subtitle) and a disc folder in the share and add the playback source by its real URL (write a LAN host's address directly from the emulator; use the reverse port above for this machine):
 
-- 找片、详情、播放、拖动；外挂字幕列出并显示；“信息”里的码率正常，播放不卡；
-- 下载一集，下载页显示进度、下完离线播放；
-- 投屏（经代理中转）；
-- 把这个播放源的目录加进片库，扫出海报墙；
-- 改错密码后播放：播放页显示“SMB 登录失败：用户名或密码不对”。
+- Finding videos, detail, playback, seeking; the external subtitle listed and shown; the bitrate in "Info" normal and playback smooth;
+- Downloading an episode with the downloads page showing progress and offline playback after it finishes;
+- Casting (relayed through the proxy);
+- Adding this playback source's directory to the library and scanning a poster wall;
+- Playing after changing to a wrong password: the playback page shows "SMB login failed: wrong user name or password".
 
-## 请求头（Referer）
+## Request headers (Referer)
 
 ```powershell
-node tools/referer-proxy.mjs            # 只放行 Referer 为 https://ntv.test/ 的请求
+node tools/referer-proxy.mjs            # only allows requests with the Referer https://ntv.test/
 . tools/adb.ps1; A reverse tcp:8899 tcp:8899
 ```
 
-播放 `http://127.0.0.1:8899/x36xhzz/x36xhzz.m3u8`：不带请求头返回 403，带 `Referer: https://ntv.test/` 应正常播放。
+Play `http://127.0.0.1:8899/x36xhzz/x36xhzz.m3u8`: without the header it returns 403 and with `Referer: https://ntv.test/` it should play.
 
-## 回归清单（升级 nsh 或发布前）
+## Regression checklist (before upgrading nsh or releasing)
 
-1. 首页：有播放历史时第一排为「继续观看」（带进度），其后是分类方块与各榜单海报行；「全部」进入榜单页，滑到底加载更多。插件页把首页来源切到 TMDB（填令牌）后首页与搜索换成 TMDB。
-2. 详情 → 播放：自动播放、后退/前进 10 秒、拖动进度、全屏锁横屏、返回先退全屏、下一集、自动连播。
-3. 退出再进详情显示「继续播放」，杀进程重启后历史、收藏、插件、播放源都在。
-4. 打开一部影视：自动匹配到播放源后显示「播放」与选集；点「播放源」进入选择播放源，结果按播放源分组。
-5. 断流重试、去广告、音频解码（上面三节）。画面：适应 / 填充 / 16:9 / 4:3 在非全屏与全屏下各看一次（填充不应溢出到视频下方的内容），退到后台再回来画面接着出；HDR 片源只能在有 HDR 屏的真机上看。
-6. 播放一会儿后返回：详情按钮为「继续播放」，首页第一排为「继续观看」；详情页点「收藏」后出现在我的 → 收藏；历史、收藏页「编辑」后可删除。
-7. 插件：按地址订阅一个插件与一个插件仓库（见 [plugins/debugging.md](plugins/debugging.md#在真机上试)），检查更新；选用液态玻璃主题，看底部导航与返回钮的玻璃效果，再恢复默认。
+1. Home: with playback history the first row is "Continue watching" (with progress), followed by the category tiles and the poster rows of each list; "All" opens the list page and scrolling to the bottom loads more. After switching the home source to TMDB on the plugin page (filling in the token) the home page and search use TMDB.
+2. Detail → playback: autoplay, back / forward 10 seconds, seeking, fullscreen locking landscape, back leaving fullscreen first, the next episode, autoplay of the next episode.
+3. Leaving and reopening the detail shows "Resume"; after killing the process and restarting, history, favorites, plugins and playback sources are all still there.
+4. Opening a media: after matching a playback source automatically "Play" and the episodes appear; tapping "source" opens the choose playback source page with the results grouped by playback source.
+5. Stream drops and retries, ad stripping, audio decoding (the three sections above). Picture: fit / fill / 16:9 / 4:3 once outside fullscreen and once in fullscreen (fill must not spill onto the content below the video), and the picture comes back after going to the background and returning; HDR sources can only be checked on a real device with an HDR screen.
+6. After playing a while and going back: the detail button reads "Resume" and the first home row is "Continue watching"; favoriting on the detail page shows up in Mine → Favorites; the history and favorites pages can delete after "Edit".
+7. Plugins: subscribe to a plugin and a plugin repository by URL (see [plugins/debugging.md](plugins/debugging.md#trying-it-on-a-device)), check for updates; choose the Liquid Glass theme and look at the glass of the bottom navigation and the back button, then restore the default.

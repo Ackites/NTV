@@ -1,80 +1,87 @@
 # NTV
 
-适配 Android 手机与平板的影视点播聚合 App。应用本身是一个**极简的框架**（导航、播放器、播放历史与收藏、自有的设计系统、插件运行时），**媒体库、播放源、播放网页解析、界面主题都由插件提供**：内置豆瓣、TMDB（媒体库）、苹果 CMS、WebDAV、SMB 共享（播放源）与液态玻璃（主题），和第三方插件一样都是脚本，也可以按地址订阅第三方插件或插件仓库（也可以直接粘贴脚本），不用改应用。
+English · [中文](README.zh-CN.md)
 
-基于 [Native Shell（NSH）](https://github.com/longbridge/nsh) **0.7.2 正式版**的 TSX + nshm（mixed）模式：界面用 TSX，插件运行时与播放器用 Rust nshm。插件是 JavaScript 文件，在 QuickJS 沙箱里执行（与 nsh 运行界面的是同一份引擎）。
+A video-on-demand aggregator for Android phones and tablets. The app itself is a **minimal framework** (navigation, the player, playback history and favorites, its own design system, the plugin runtime) and **the media library, playback sources, web play page resolution and UI themes are all provided by plugins**: the built-in Douban and TMDB (media library), Apple CMS, WebDAV and SMB shares (playback sources) and Liquid Glass (theme) are scripts just like third-party ones, and third-party plugins or plugin repositories can be subscribed by URL (or a script can be pasted directly) without changing the app.
 
-**写插件**：看 [docs/plugins/README.md](docs/plugins/README.md)。
+Built on [Native Shell (NSH)](https://github.com/longbridge/nsh) **0.7.2 stable** in TSX + nshm (mixed) mode: the UI in TSX, the plugin runtime and the player in Rust nshm. Plugins are JavaScript files executed in a QuickJS sandbox (the same engine nsh runs the UI with).
 
-## 功能
+**Writing a plugin**: see [docs/plugins/README.md](docs/plugins/README.md); the type definitions and the example plugin are in [plugin-sdk/](plugin-sdk/).
 
-| 功能 | 说明 |
+## Features
+
+| Feature | Description |
 |---|---|
-| 插件 | 「我的 → 插件」：内置与订阅的插件，一个插件一行，按功能筛选（提供几种功能的插件在每个对应的筛选里都出现）；按地址订阅插件（GitHub 文件页自动换成原始地址），或直接粘贴脚本添加（标“本地”，再粘贴同一个插件的新版本即更新），网盘类插件可以扫码登录，添加前列出版本、提供的功能与可访问的域名；每天自动检查更新，新增可访问域名的更新要确认；插件页填写配置项（令牌等，只存本机）并测试连接；配置项有文本、密钥、网址、开关与多选一；插件页列出它提供的每种功能和用到了没有；删除时一并清掉配置项、存储与用它添加的播放源 |
-| 选用与管理 | 「我的」里每种功能一个入口：首页来源、播放源、主题（装了网页解析插件时另有网页解析）。首页来源与主题点按即换；播放源与网页解析可逐个启用或停用，长按调整优先级 |
-| 插件仓库 | 一个地址列出多个插件，按功能筛选后挑着装；已添加的仓库每次打开都重新读取 |
-| 媒体库首页 | 首页来源（媒体库插件，默认豆瓣）给出首页的区块：大横版剧照卡、彩色分类方块、海报行、横版行等；深色界面，Tab 页不放页面大标题 |
-| 影视详情 | 大背景图（TMDB 为无文字剧照加片名 Logo）、元信息与评分徽章、类型；播放按钮，下方“播放源”（写当前播放源名，点按更换）、“下载”（底部弹出下载面板，未查找过播放源时先查找）与“收藏”三枚圆形操作钮；多季的剧（TMDB）在选集上方选季，按季匹配播放源、记续播位置与下载，打开时为最后看的那一季；正文由插件给的区块组成：简介、演职员、资料、系列作品、剧照、相关推荐等，顺序由插件决定 |
-| 播放源 | 「我的 → 播放源」：添加播放源实例（选播放源插件，按插件声明的字段填写，如苹果 CMS 的接口地址；测试连接并规范化，重复的不加）；停用的保留配置、不参与匹配，长按调整顺序；点「播放」才在启用的播放源中查找，找到后记住并直接播放；也可手动更换。查找按片名、又名、年份、电影或剧集、豆瓣等外部 id 与演职员打分：认得季号的各种写法（第二季 / 第2季 / 庆余年2 / Season 2）、版本与画质标注、片名后接的年份，片名搜不到时换去掉季号的主名、主标题、又名再搜；排在前面的站有把握十足的就用，都只是大致对上时用最前面的 |
-| 网页解析 | 进阶功能，内置插件里没有：装上网页解析插件后，网页播放页（分享页、官方平台的播放页）等线路在播放前换成媒体地址与请求头，对所有播放源都有效；网盘这类播放源自己的地址由播放源插件自己换，不用它；「我的 → 网页解析」逐个启用或停用，几个插件都能解析时按优先级 |
-| 播放 | Media3 ExoPlayer：HLS、DASH，以及 MP4、MKV、WebM、MOV、FLV、TS、AVI 等单文件；蓝光原盘（散放的 M2TS、BDMV 文件夹、ISO 镜像：TrueHD、DTS-HD、E-AC-3、LPCM 音轨与 PGS 字幕都能用）；画面经 SurfaceView 输出：设备与屏幕支持时按 HDR10 / HLG / 杜比视界显示（没有对应解码器的杜比视界配置档 7 原盘按 HDR10 播），按片源帧率切换刷新率，首选解码器初始化失败时换下一个；系统解不了的音频（AC-3、E-AC-3、DTS、TrueHD 等，原盘常见）由内置的 FFmpeg 解码，音轨名带编码与声道；控制层（渐变遮罩、后退/前进 10 秒、剩余时间），3 秒自动隐藏；拖动进度、全屏锁横屏、返回键先退全屏、自动连播、出错重试（从出错位置续播）、错误中文说明；支持播放请求头（Referer、网盘认证）；网盘的大文件用几条连接分段并发拉（插件声明连接数，夸克 4 条，4K 原盘也流畅；夸克还可以切到转码的超清、高清、标清线路），签名直链到期前自动换新（过期了也能续上）、不中断；视频下方是影视封面、片名、“播放源名 · 集名”（几条线路时加线路名）、年份地区类型评分、简介与演职员，页面后面铺着模糊压暗的剧照；返回钮在手机上点视频后才出现，平板非全屏时一直显示；手势（横滑进度、左侧亮度、右侧音量、长按加速、双击暂停）；实体键盘（空格 / K 播放暂停、← / → 进退 10 秒、↑ / ↓ 音量、F 全屏）；倍速、清晰度（片源有几档时：自动或锁定一档，记住偏好）、画面比例、跳过片头片尾（按影视记住）、音轨与字幕切换（字幕大小与底色可调）、字幕与音频延迟调节、视频信息（编码、HDR 类型、解码器、丢帧、屏幕的 HDR 能力）（不列出 HLS 未声明的 CEA-608 空轨；文字字幕保留片源里的样式与位置，蓝光 PGS、DVD VobSub、DVB 图片字幕按原位置显示，ASS / SSA 由 libass 按脚本画（特效、动画、字体、位置），插件可给外挂字幕（srt / ass / vtt，选中才取，取不到不影响播放；网盘、WebDAV、SMB 里与视频放在一起的字幕——同名的、按集号的、Subs / 字幕文件夹里的——由宿主自动配上，认出简繁中英日韩），控制层出现时字幕让出进度条）；全屏锁屏、右侧选集面板；播放中不熄屏；后台播放（退到后台、息屏接着播，通知栏与锁屏可暂停、拖动、前后跳 10 秒、下一集；别的应用出声、拔耳机时暂停） |
-| 下载 | 播放页或详情页“下载”按集或全部加入；在后台下载（Android 14 起是用户发起的数据传输作业，没有时长限制；之前是前台服务），断点续传（网盘的签名直链换了也接着下、过期时自动续期），通知栏显示进度，退到后台、进程被回收后都接着下，下载的内容同样去广告；「我的 → 下载」按影视分组（分组标题写播放源名，播放源删了也还在），暂停、继续、删除，离线播放；下载过的集在线播放时也直接读本地 |
-| 投屏 | DLNA：播放页“投屏”搜索局域网里的电视与盒子，投放当前这一集并从当前位置接着播；电视上去广告（手机上的代理改写播放列表，分片由电视直连 CDN，需要请求头或已下载时才经手机中转）；投屏中可暂停、跳转、调音量、换集，播完自动投下一集，进度记历史；退到后台、息屏时照常（通知栏与锁屏控制电视）；结束后回到手机接着播 |
-| 去广告 | 自动删除资源站插在 HLS 点播列表里的广告分段：按目录、域名、文件名格式、编号、帧率指纹、路径关键字、SCTE-35 标记识别（量子、暴风、非凡实测有效，如意的频繁分隔不误删） |
-| 相关推荐 / 猜你喜欢 | 详情页列出媒体库插件给的相关推荐；首页按最近看过（其次收藏）的影视的推荐合成“猜你喜欢”，去掉看过与收藏的 |
-| WebDAV / SMB 共享 | 内置插件：WebDAV 目录（NAS、AList / OpenList 挂载的网盘；账号可不填，可选几条连接）与局域网里的 Windows 共享文件夹、NAS（SMB 2/3，账号或访客，也认 `\\主机\共享` 的写法）都可以作为播放源，每个目录（共享）一个播放源、账号各填各的，几台 NAS、几个账号同时用；找片从根目录往下几层（放在“电影”“剧集”这类分类文件夹里也找得到）、播放、拖动、外挂字幕（同目录自动配上）、下载、投屏（SMB 经代理）、加进片库都与网盘一样；SMB 协议是纯 Rust 的 smb2（`ext/ntv-smb`），播放器经 JNI 直接读，账号放在请求头里，不进播放历史与下载记录 |
-| 片库 | 把网盘、WebDAV、SMB 等播放源里选定的目录扫出来，按片名到首页来源（豆瓣 / TMDB）刮削海报与资料，聚成海报墙（全部 / 电影 / 剧集）；几个播放源上的同一部只有一张海报，点开先选从哪个播；没刮到的画文字海报、可手动选影视，刮错的长按更正。文件名、文件夹名由宿主统一认片（中英混写、只有年份与画质的文件名、几个版本各一条线路、季文件夹、原盘；片名搜不到时用英文名再刮）；播放源插件导出 `source.browse` 才进片库（资源站不进）；目录可以嵌套：已添加的目录下面显示“已包含”，先加子目录再加上层的不重复扫，删掉子目录时影片交给上层（手动选过的影视不丢）；添加目录后扫描，之后每天自动重扫，也可手动刷新。手机是“片库”Tab，平板在首页顶栏 |
-| 搜索 | 在首页来源中按片名搜索：停止输入 0.5 秒后自动搜索，海报网格，滑到底加载更多；手机是“搜索”Tab，平板是首页顶上的搜索框（点按原地展开，取消或返回键收回） |
-| 播放历史 / 收藏 | 按影视记录（换播放源也是同一条；多季的剧整部一条，历史记着最后看的季）；首页「继续观看」的播放钮外圈是环形进度，详情页「继续播放 第N集 12:34」；「我的」中为海报网格，可编辑删除 |
-| 主题 | 默认深色，颜色与圆角全部来自 `theme.json`（深浅两套色板）；主题插件可换成浅色、改颜色、圆角与玻璃材质（毛玻璃或 WGSL 着色器，如内置的液态玻璃）；播放页总是深色 |
-| 平板 | 没有 Tab：首页铺满整屏，顶上浮着玻璃胶囊搜索框（点按原地弹簧展开成长输入框，首页淡出、结果就在下面）与“片库”、“下载”（外圈是进行中下载的总进度）、“我的”三枚圆钮；“我的”是左右分栏（iPad 设置的样式）：左栏是“内容”“功能”“其他”分组列表，右栏显示选中的页面、在右栏里推进与返回，详情与播放仍铺满整屏；页边距 48，列表、表单类页面居中成最宽 720 的一栏，底部面板居中；海报网格按宽度定列数（竖放约 5、横放 7～8 列，窄的右栏按手机的边距）；横放时：详情页背景图铺满整屏、左侧一栏排片名、简介与播放按钮（平板的详情页），播放页非全屏时整页滚动（第一屏几乎都是视频，往下是封面、简介、选集与演职员，不分左右栏）；横竖屏随时切换，状态不丢 |
-| 动效 | 切换 Tab 时选中底块由原生弹簧动画滑过去，新 Tab 内容淡入；不显示滚动条；启动时显示与系统启动画面相同的 logo，首页就绪后淡出 |
+| Plugins | "Mine → Plugins": built-in and subscribed plugins, one row per plugin, filtered by capability (a plugin providing several capabilities appears under each matching filter); subscribe by URL (a GitHub file page is turned into the raw URL) or paste a script directly (marked "local", pasting a newer version of the same plugin updates it), cloud drive plugins can sign in with a QR code, and before adding, the version, the capabilities provided and the accessible hosts are listed; updates are checked daily and an update adding hosts needs confirmation; the plugin page holds the config items (tokens and so on, stored only on this device) and tests the connection; config items come as text, secret, URL, switch and single choice; the plugin page lists each capability it provides and whether it is in use; removing it also clears its config items, storage and the playback sources added with it |
+| Selection and management | One entry per capability under "Mine": home source, playback sources, theme (plus web resolver when such plugins are installed). The home source and the theme switch on tap; playback sources and web resolvers are enabled or disabled one by one and reordered by long press |
+| Plugin repositories | One URL listing several plugins, filtered by capability and picked from; an added repository is read again every time it is opened |
+| Media library home | The home source (a media library plugin, Douban by default) gives the home sections: large landscape still cards, colorful category tiles, poster rows, landscape rows and so on; dark UI, no large page title on Tab pages |
+| Media detail | A large backdrop (a textless still plus a title logo for TMDB), metadata and a rating badge, genres; a play button with three round action buttons below it — "source" (writing the current playback source's name, tapping it to change), "download" (opening a download panel at the bottom, searching for a source first when none has been searched yet) and "favorite"; a multi-season show (TMDB) selects a season above the episodes, with playback source matching, the resume position and downloads kept per season, opening on the last watched one; the body consists of the sections the plugin gives: synopsis, cast, facts, series works, stills, related recommendations and so on, in the order the plugin decides |
+| Playback sources | "Mine → Playback sources": add playback source instances (pick a playback source plugin, fill in the fields it declares, such as an Apple CMS API URL; the connection is tested and normalized and duplicates are refused); a disabled one keeps its settings and takes no part in matching, and long press reorders; only tapping "Play" searches among the enabled playback sources, and once found it is remembered and played directly; it can also be changed by hand. Matching scores by title, aliases, year, movie or series, external ids such as the Douban id, and cast: it understands every notation of a season (第二季 / 第2季 / 庆余年2 / Season 2), release and quality tags and a year after the title, and when the title finds nothing it searches again with the main title without the season, the original title and the aliases; a site earlier in the list with a confident match wins, and when all are only roughly right the earliest is used |
+| Web resolver | An advanced feature not among the built-in plugins: with a web resolver plugin installed, web play pages (share pages, official platform play pages) and similar lines are turned into media URLs with request headers before playback, for every playback source; a cloud drive's own URLs are resolved by the playback source plugin itself and do not use it; "Mine → Web resolver" enables and disables them one by one and picks by priority when several can resolve |
+| Playback | Media3 ExoPlayer: HLS, DASH and single files such as MP4, MKV, WebM, MOV, FLV, TS and AVI; Blu-ray discs (loose M2TS files, BDMV folders and ISO images: TrueHD, DTS-HD, E-AC-3 and LPCM tracks and PGS subtitles all work); the picture goes out through a SurfaceView, so HDR10 / HLG / Dolby Vision are shown as HDR when the device and screen support them (a Dolby Vision profile 7 disc plays as HDR10 without a matching decoder) and the refresh rate follows the source frame rate, with the next decoder tried when the preferred one fails to initialize; audio the system cannot decode (AC-3, E-AC-3, DTS, TrueHD and so on, common on discs) is decoded by the bundled FFmpeg, track names carrying the codec and channels; the controls (gradient scrims, back / forward 10 seconds, remaining time) hide after 3 seconds; dragging the progress bar, fullscreen locking landscape, the back key leaving fullscreen first, autoplay of the next episode, retry on error (resuming from the error position) and error messages in Chinese; playback request headers (Referer, cloud drive authentication); large cloud drive files fetched over several connections in parallel ranges (the plugin declares the count, 4 for Quark, and 4K discs play smoothly; Quark can also switch to transcoded Super HD, HD and SD lines), a signed direct link renewed before it expires (and after it expired) without interrupting playback; below the video the cover, title, "source name · episode name" (plus the line name when there are several), year, region, genre and rating, synopsis and cast, with a blurred and darkened still filling the page behind; the back button only appears after tapping the video on phones and is always shown on tablets outside fullscreen; gestures (horizontal drag to seek, brightness on the left, volume on the right, long press to speed up, double tap to pause); a hardware keyboard (space / K play and pause, ← / → back and forward 10 seconds, ↑ / ↓ volume, F fullscreen); speed, quality (when the source has several levels: automatic or locked to one, the preference remembered), aspect ratio, skip intro/outro (remembered per media), audio track and subtitle switching (subtitle size and background adjustable), subtitle and audio delay, video info (codec, HDR type, decoder, dropped frames, the HDR the screen supports) (undeclared empty CEA-608 tracks in HLS are not listed; text subtitles keep the source's styling and position, Blu-ray PGS, DVD VobSub and DVB image subtitles are shown in their original position and ASS / SSA is drawn by libass from the script (effects, animation, fonts, position), a plugin may provide external subtitles (srt / ass / vtt, fetched only when selected and a failure does not affect playback; subtitles sitting next to the video in a cloud drive, WebDAV or SMB — same-named ones, ones with the episode number and those in Subs / 字幕 folders — are paired automatically by the host, recognizing Simplified and Traditional Chinese, English, Japanese and Korean), and subtitles move out of the way of the progress bar while the controls are shown); fullscreen lock and the episode panel on the right; the screen stays on during playback; background playback (keeps playing in the background and with the screen off, with pause, seeking, ±10 seconds and next episode from the notification and lock screen, and pausing when another app makes sound or the headphones are unplugged) |
+| Downloads | "Download" on the playback or detail page adds one episode or all of them; downloading in the background (a user-initiated data transfer job from Android 14 on, with no time limit; a foreground service before that), resumable (a cloud drive's signed direct link changing or expiring is renewed), progress in the notification, continuing after going to the background or the process being reclaimed, and the downloaded content stripped of ads too; "Mine → Downloads" grouped by media (the group header writing the source name, still there after the source is deleted), pause, resume, delete and offline playback; a downloaded episode is read locally during online playback too |
+| Casting | DLNA: "Cast" on the playback page searches the TVs and boxes on the LAN, casts the current episode and continues from the current position; ads are stripped on the TV (a proxy on the phone rewrites the playlist and the TV fetches segments straight from the CDN, relaying only when headers are needed or the episode is downloaded); while casting you can pause, seek, adjust the volume and switch episodes, the next episode is cast automatically when one ends and progress is recorded in history; it keeps working in the background and with the screen off (the notification and lock screen control the TV); when casting ends playback continues on the phone |
+| Ad stripping | Ads a resource site inserts into the HLS video-on-demand playlist are removed automatically: recognized by directory, host, file name pattern, numbering, frame rate fingerprint, path keyword and SCTE-35 markers (measured to work on Liangzi, Baofeng and Feifan, without deleting Ruyi's frequent separators) |
+| Related / you may also like | The detail page lists the related recommendations the media library plugin gives; the home page assembles "You may also like" from the recommendations of the most recently watched (then favorited) media, with watched and favorited ones removed |
+| WebDAV / SMB shares | Built-in plugins: WebDAV directories (NAS boxes, cloud drives mounted through AList / OpenList; the account may be empty and several connections optional) and Windows shared folders and NAS boxes on the LAN (SMB 2/3, with an account or as a guest, also accepting the `\\host\share` form) can both be playback sources, one playback source per directory (share) with its own account, so several NAS boxes and several accounts work at once; finding videos a few levels down from the root (also inside category folders such as "电影" and "剧集"), playback, seeking, external subtitles (paired automatically in the same directory), downloads, casting (SMB through the proxy) and adding to the library all work as with a cloud drive; the SMB protocol is the pure Rust smb2 (`ext/ntv-smb`) and the player reads it directly over JNI, with the account in the request headers rather than in playback history and download records |
+| Library | Scans the directories picked on playback sources such as cloud drives, WebDAV and SMB, scrapes posters and facts by title from the home source (Douban / TMDB) and assembles a poster wall (all / movies / series); the same video on several playback sources is one poster and tapping it first asks which one to play; unscraped videos get a text poster and can be linked to a media manually, and a wrong match is corrected by long press. File and folder names are recognized by the host (mixed Chinese and English, file names with only a year and a quality tag, several versions as separate lines, season folders, discs; scraping again with the English title when the title finds nothing); only playback sources exporting `source.browse` can be added (resource sites cannot); directories can nest: an added directory shows "included" under it, a subdirectory added first makes a later parent skip it when scanning, and deleting the subdirectory hands its videos to the parent (manually chosen media is kept); a directory is scanned when added, rescanned daily and refreshable by hand. The library is a Tab on phones and a button in the tablet's top bar |
+| Search | Searches by title in the home source: 0.5 seconds after typing stops, a poster grid loading more when scrolled to the bottom; a Tab on phones and a field at the top of the tablet's home page (expanding in place on tap, collapsing with cancel or the back key) |
+| History / favorites | Recorded per media (the same entry after switching playback sources; one entry for a whole multi-season show, the history remembering the last watched season); the play button of "Continue watching" on the home page has a ring of progress, the detail page says "Resume episode N 12:34"; both are poster grids under "Mine", editable and deletable |
+| Theme | Dark by default, with all colors and radii coming from `theme.json` (a dark and a light palette); a theme plugin can switch to light and change colors, radii and the glass material (frosted glass or a WGSL shader, as the built-in Liquid Glass does); the playback page is always dark |
+| Tablet | No Tabs: the home page fills the screen with a frosted glass capsule search field floating on top (expanding into a wide input in place with a spring while the home page fades out and results appear below) and three round buttons — library, downloads (the outer ring being the overall progress of running downloads) and mine; "Mine" is an iPad-settings-style two-pane layout: a "content", "capabilities" and "other" grouped list on the left and the selected page on the right, pushed and popped within the right pane, with detail and playback still filling the screen; page margins of 48, list and form pages centred into a column of at most 720, bottom panels centred; the poster grid picks its column count from the width (about 5 in portrait, 7 to 8 in landscape, phone margins in the narrow right pane); in landscape the detail page's backdrop fills the screen with a left column for the title, synopsis and play button (the tablet detail page) and the non-fullscreen playback page scrolls as a whole (the first screen is almost all video, then cover, synopsis, episodes and cast, with no side columns); rotating at any time loses no state |
+| Motion | The selected block of the Tab bar slides over with a native spring animation and the new Tab's content fades in; no scrollbars; startup shows the same logo as the system splash screen and fades out once the home page is ready |
 
-## 快速开始
+## Quick start
 
 ```powershell
-# 一次性：安装 nsh 0.7.2 与 Android 运行时（其余环境见 docs/development.md）
+# Once: install nsh 0.7.2 and the Android runtime (the rest of the environment is in docs/development.md)
 $env:NSH_VERSION = 'v0.7.2'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
 nsh component add android
-$env:LIBCLANG_PATH = 'C:/Program Files/LLVM/bin'   # 若未设为系统环境变量
+$env:LIBCLANG_PATH = 'C:/Program Files/LLVM/bin'   # unless already set as a system environment variable
 
-nsh check     # 类型检查（cargo check + tsc）
-nsh test      # cargo test + 无头 UI 测试
-nsh package --target android --run      # 调试签名打包并在设备/模拟器上启动
-pwsh tools/release-android.ps1 -Install # 正式签名打包并安装（见 docs/release.md）
+nsh check     # type check (cargo check + tsc)
+nsh test      # cargo test + headless UI tests
+nsh package --target android --run      # debug-signed package, launched on the device or emulator
+pwsh tools/release-android.ps1 -Install # release-signed package, installed (see docs/release.md)
 ```
 
-## 目录
+## Layout
 
 ```
 NTV/
-├── nsh.json / nsh.lock      # 应用配置（包名 com.ntv.app、图标、rust crate、Android 选项）
-├── theme.json               # 主题 token（深浅两套色板与圆角；shadcn cssVars 格式），主题插件在它之上覆盖
-├── App.tsx                  # 入口：根导航栈与启动遮罩
-├── tests/                   # 无头流程测试：按功能分文件（手机形态）与 tablet.test.tsx（平板形态），共用的假数据在 fixtures.ts
-├── nav.ts                   # 导航：根导航栈、平板“我的”右栏的导航栈、按路由分流的 nav 与路由类型
-├── pages/                   # 页面：routes（路由到页面）、Main（手机三个 Tab / 平板 main/TabletHome）、Home、Search、Mine、Settings（平板“我的”分栏）、
-│                            #       mine/entries（“我的”的入口清单）、MediaList、MediaDetail、Match、Player、History、Favorites、Downloads、DownloadDetail、
-│                            #       Plugins、PluginDetail、PluginAdd、PluginIndex、Catalogs、Themes、Resolvers、Sources、SourceAdd、SourceEdit、UiGallery、About
-├── components/              # 懂业务数据的组件：影视卡片与海报网格、首页与详情页的区块（sections/）、详情页播放区、播放器控制层、播放源结果分组、配置项表单、VideoPlayer
-├── ui/                      # 应用自己的设计系统：按钮、图标、输入框、底栏、玻璃材质等；页面只从这里取控件
-├── store/                   # 持久化状态：插件订阅与配置项、播放源实例、首页来源、主题、插件仓库、绑定、历史、收藏
-├── lib/                     # 不持久化的逻辑（只有缓存与计数这类运行时状态）：插件下载/安装/仓库、能否播放与网页解析、播放源匹配与聚合搜索、套用主题、片名解析与匹配打分、分页、图片加载、播放错误文案
-├── assets/                  # 自适应图标（SVG 源文件与 PNG）、启动画面
-├── keys/                    # 发布签名 keystore 与密码（只在本机，不进 Git，见 docs/release.md）
-├── tools/                   # 脚本：发布、图标生成、真机测试辅助、假资源站、Referer 代理
-├── docs/                    # 架构、分段并发传输、开发、测试、发布文档；plugins/ 是插件开发指南与示例插件（夸克网盘）
+├── README.md / README.zh-CN.md # this documentation in English / Chinese
+├── nsh.json / nsh.lock      # app configuration (package com.ntv.app, icon, rust crates, Android options)
+├── theme.json               # theme tokens (a dark and a light palette plus radii; shadcn cssVars format), which theme plugins override
+├── App.tsx                  # entry: the root navigation stack and the startup overlay
+├── tests/                   # headless flow tests: one file per feature (phone form) and tablet.test.tsx (tablet form), shared fixtures in fixtures.ts
+├── nav.ts                   # navigation: the root stack, the tablet "Mine" right pane's stack, the nav dispatching by route and the route types
+├── pages/                   # pages: routes (route to page), Main (three Tabs on phones / main/TabletHome on tablets), Home, Search, Mine, Settings (the tablet "Mine" panes),
+│                            #        mine/entries (the "Mine" entry list), MediaList, MediaDetail, Match, Player, History, Favorites, Downloads, DownloadDetail,
+│                            #        Plugins, PluginDetail, PluginAdd, PluginIndex, Catalogs, Themes, Resolvers, Sources, SourceAdd, SourceEdit, UiGallery, About
+├── components/              # components that know business data: media cards and poster grids, home and detail sections (sections/), the detail playback area, player controls, playback source result groups, config item forms, VideoPlayer
+├── ui/                      # the app's own design system: buttons, icons, inputs, the tab bar, the glass material; pages take controls only from here
+├── store/                   # persisted state: plugin subscriptions and config items, playback source instances, home source, theme, plugin repositories, bindings, history, favorites
+├── lib/                     # logic that is not persisted (only runtime state such as caches and counters): plugin download / install / repositories, playability and web resolution, playback source matching and aggregated search, applying themes, title parsing and matching scores, paging, image loading, playback error messages
+├── assets/                  # the adaptive icon (SVG sources and PNGs), the splash screen
+├── keys/                    # the release signing keystore and password (this machine only, not in Git, see docs/release.md)
+├── tools/                   # scripts: release, icon generation, device test helpers, the fake resource site, the Referer proxy
+├── plugin-sdk/              # what plugin authors use, independent of the docs' language: the type definitions (ntv-plugin.d.ts) and the example plugin (examples/quark.js, the Quark cloud drive)
+├── docs/                    # architecture, parallel ranged transfer, development, testing and release docs; plugins/ is the plugin development guide
+├── docs_zh/                 # the same documentation in Chinese
 └── ext/
-    ├── ntv-smb/             # SMB 客户端（纯 Rust 的 smb2）：插件列目录与播放器读文件共用的连接池
-    ├── ntv-native/          # 插件运行时 nshm：清单、各扩展点、QuickJS 沙箱与宿主能力；plugins/ 是内置插件（豆瓣、TMDB、液态玻璃、苹果 CMS、WebDAV、SMB）
-    └── ntv-player/          # 播放器 nshm：Android 原生组件 `ntv.player`（Media3 ExoPlayer，自编的 FFmpeg 音频解码扩展在 android/ffmpeg/）、去广告、后台播放（媒体会话与前台服务）、离线下载、投屏（DLNA 与代理）、分段并发传输（transfer/）
+    ├── ntv-smb/             # the SMB client (pure Rust smb2): the connection pool shared by plugin directory listings and player file reads
+    ├── ntv-native/          # the plugin runtime nshm: manifests, extension points, the QuickJS sandbox and host capabilities; plugins/ holds the built-in plugins (Douban, TMDB, Liquid Glass, Apple CMS, WebDAV, SMB)
+    └── ntv-player/          # the player nshm: the Android native component `ntv.player` (Media3 ExoPlayer, the self-built FFmpeg audio decoding extension in android/ffmpeg/), ad stripping, background playback (media session and foreground service), offline downloads, casting (DLNA and the proxy), the parallel ranged transfer (transfer/)
 ```
 
-## 文档
+## Documentation
 
-- [docs/plugins/](docs/plugins/README.md)：**插件开发指南**：清单、宿主能力、媒体库 / 播放源 / 网页解析 / 主题四个扩展点、发布与插件仓库、调试与测试、示例插件
-- [docs/transfer.md](docs/transfer.md)：分段并发传输（网盘按单条连接限速时几条连接同时拉，直链过期自动续期）
-- [docs/architecture.md](docs/architecture.md)：框架与插件运行时的分层、数据流、原生组件协议、关键设计决定
-- [docs/development.md](docs/development.md)：环境、命令、升级 nsh、改 Java / Android 依赖、改图标
-- [docs/testing.md](docs/testing.md)：无头测试、真机验证脚本、假资源站与断流测试
-- [docs/release.md](docs/release.md)：签名、版本号、发布流程
+- [docs/plugins/](docs/plugins/README.md): **the plugin development guide**: manifest, host capabilities, the four extension points (media library / playback source / web resolver / theme), publishing and plugin repositories, debugging and testing, example plugins
+- [docs/transfer.md](docs/transfer.md): the parallel ranged transfer (several connections at once for a cloud drive that throttles per connection, renewing an expired direct link automatically)
+- [docs/architecture.md](docs/architecture.md): the layering of the framework and the plugin runtime, the data flow, the native component protocol, key design decisions
+- [docs/development.md](docs/development.md): environment, commands, upgrading nsh, changing Java / Android dependencies, changing the icon
+- [docs/testing.md](docs/testing.md): headless tests, on-device verification scripts, the fake resource site and stream drop tests
+- [docs/release.md](docs/release.md): signing, version numbers, the release flow
+
+Chinese versions of all of the above are in [docs_zh/](docs_zh/), and this README's Chinese version is [README.zh-CN.md](README.zh-CN.md).
