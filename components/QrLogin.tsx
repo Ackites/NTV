@@ -126,12 +126,15 @@ function QrLoginBody(props: { plugin: Plugin; config: Record<string, string>; on
   );
 }
 
+/** Waits `ms` milliseconds, ending at once on cancellation. The listener is removed afterwards: one signal is waited on hundreds of times (every 2 seconds while the QR code lives) and would pile up otherwise. */
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => {
+    const done = () => {
       clearTimeout(timer);
+      signal.removeEventListener("abort", done);
       resolve();
-    });
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
   });
 }
