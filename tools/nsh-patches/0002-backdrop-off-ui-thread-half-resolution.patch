@@ -1,0 +1,269 @@
+android: Take a shader's backdrop off the UI thread, at half resolution
+
+Box.takePictures waited on the UI thread, before every window frame, for
+the backdrop of each shader that reads sample_backdrop: Pictures.take
+records it, renders it with setWaitForPresent(true) and reads it back, so
+each frame waited for the render thread's previous frame and the GPU.
+
+The backdrop now goes through Pictures.takeLater: the render thread draws
+it while the UI thread goes on, and its rows go to libnsh from the
+ImageReader's listener on the UI thread, before the next frame renders the
+shader; it is usually back well before that (on the phone below, 2 to 7 of
+150 to 230 asks a second found the last one still being drawn). While one
+is being drawn none is asked for; once it came the view is invalidated for
+the one skipped. A picture that never comes counts as lost after 500 ms.
+
+It is also taken at half the box's resolution (never under one pixel per
+point): sample_backdrop reads it over the box with a linear sampler, and
+there are a quarter of the pixels to draw, read back, hash and upload.
+Content, from and to pictures are taken as before.
+
+Measured on a 120 Hz phone (Snapdragon 8 Elite class), scrolling a home
+page with a glass tab bar and glass play buttons on its cards
+(dumpsys gfxinfo framestats, UI thread per frame, p50 / p90):
+
+  before: 6.1 / 8.2 ms, 8% of frames over 8.33 ms
+  after:  4.2 / 5.1 ms, 1 frame in 119 over 8.33 ms
+  (backdrop-filter: blur, for comparison: 1.5 / 1.8 ms)
+---
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
+@@ -386,7 +386,7 @@
+         }
+         // Only while it shows: off screen (scrolled away, a page under the top one, a hidden tab) a backdrop
+         // would still be recorded, read back and rendered before every window frame, as Backdrop skips it.
+-        if (reads(BACKDROP) && onScreen()) more |= picture(BACKDROP, false);
++        if (reads(BACKDROP) && onScreen()) backdrop();
+         if (more) mounter.host.requestFrames();
+     }
+ 
+@@ -399,23 +399,59 @@
+     }
+ 
+     /**
+-     * Takes picture `input` (the backdrop, or what the children draw: `now`,
+-     * what shows on screen, the frame where it replaces them), covering the
+-     * box and its overflow; whether libnsh wants a frame.
++     * Asks for the backdrop's picture, covering the box and its overflow.
++     * Taken before every window frame, it is drawn by the render thread while
++     * the UI thread goes on ({@link Pictures#takeLater}), and goes to libnsh
++     * once it came, before the next frame renders the shader: waiting for it
++     * here held each frame for the render thread's previous frame and the
++     * GPU. While one is being drawn none is asked for; once it came another
++     * frame comes for the one skipped. It is also taken at a lower resolution
++     * than the box ({@link #backdropScale}): the shader samples it the same
++     * (`sample_backdrop` reads it over the box, filtered), with a quarter of
++     * the pixels to draw, read back, compare and upload.
++     */
++    private void backdrop() {
++        View v = shown();
++        int m = screen() ? 0 : shaderOverflow;
++        int w = v.getWidth() + 2 * m, h = v.getHeight() + 2 * m;
++        if (w <= 0 || h <= 0) return;
++        float s = backdropScale();
++        int tw = Math.max(1, Math.round(w * s)), th = Math.max(1, Math.round(h * s));
++        if (backdropPictures == null) backdropPictures = new Pictures();
++        backdropPictures.takeLater(tw, th, canvas -> {
++            canvas.scale(tw / (float) w, th / (float) h);
++            canvas.translate(m, m);
++            Pictures.drawBehind(canvas, v);
++        }, (pixels, pw, ph, stride) -> {
++            // It came after the frame that asked for it: the view may have left the window, the app may be gone.
++            long handle = mounter.handle();
++            if (handle == 0 || !watching) return;
++            if (Native.shaderInput(handle, id, BACKDROP, pixels, pw, ph, stride)) mounter.host.requestFrames();
++        }, () -> {
++            if (watching) shown().invalidate();
++        });
++    }
++
++    /** A backdrop picture's pixels per pixel of the box, along each side: half, never under one per point. */
++    private float backdropScale() {
++        return Math.min(1f, Math.max(0.5f, 1f / mounter.density));
++    }
++
++    /**
++     * Takes picture `input` (what the children draw: `now`, what shows on
++     * screen, the frame where it replaces them), covering the box and its
++     * overflow; whether libnsh wants a frame.
+      */
+     private boolean picture(int input, boolean now) {
+         View v = shown();
+         int m = screen() ? 0 : shaderOverflow;
+         int w = v.getWidth() + 2 * m, h = v.getHeight() + 2 * m;
+-        boolean backdrop = input == BACKDROP;
+-        if (backdrop && backdropPictures == null) backdropPictures = new Pictures();
+-        if (!backdrop && pictures == null) pictures = new Pictures();
++        if (pictures == null) pictures = new Pictures();
+         boolean[] wants = new boolean[1];
+         long handle = mounter.handle();
+-        boolean taken = (backdrop ? backdropPictures : pictures).take(w, h, canvas -> {
++        boolean taken = pictures.take(w, h, canvas -> {
+             canvas.translate(m, m);
+-            if (backdrop) Pictures.drawBehind(canvas, v);
+-            else if (now && (replaced || fromBitmap != null)) drawFrame(canvas);
++            if (now && (replaced || fromBitmap != null)) drawFrame(canvas);
+             else if (screen()) mounter.host.drawSurface(canvas);
+             else drawChildren(canvas);
+         }, (pixels, pw, ph, stride) -> {
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Pictures.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Pictures.java
+@@ -18,6 +18,11 @@
+  * {@link HardwareRenderer} into an {@link ImageReader} the CPU reads, and its
+  * premultiplied RGBA rows go to libnsh while the image is held. One per view
+  * and input, its reader kept while the size stays.
++ *
++ * {@link #take} waits for the picture on the UI thread. {@link #takeLater}
++ * does not: the render thread draws it while the UI thread goes on, and its
++ * rows go to the sink on the UI thread once it came (`ImageReader`'s
++ * listener), one at a time.
+  */
+ @TargetApi(29)
+ final class Pictures {
+@@ -36,33 +41,30 @@
+         return android.os.Build.VERSION.SDK_INT >= 29;
+     }
+ 
++    private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
++    /** How long a picture {@link #takeLater} asked for may take before it counts as lost (ms). */
++    private static final long LOST_MS = 500;
++    /** What {@link HardwareRenderer.FrameRenderRequest#syncAndDraw} answers when no picture comes of it. */
++    private static final int NO_FRAME = HardwareRenderer.SYNC_LOST_SURFACE_REWARD_IF_FOUND
++            | HardwareRenderer.SYNC_CONTEXT_IS_STOPPED | HardwareRenderer.SYNC_FRAME_DROPPED;
++
+     private final RenderNode node = new RenderNode("nsh-picture");
+     private HardwareRenderer renderer;
+     private ImageReader reader;
+     private int width, height;
++    /** Where the rows of the picture being drawn go ({@link #takeLater}); null while none is. */
++    private Sink later;
++    /** When it was asked for (uptime ms). */
++    private long laterAt;
++    /** Runs once it came: another was asked for meanwhile. */
++    private Runnable again;
+ 
+     /** `drawing` at `width` × `height` px, handed to `sink`; false where it could not be taken. */
+     boolean take(int width, int height, Drawing drawing, Sink sink) {
+         if (width <= 0 || height <= 0) return false;
+-        node.setPosition(0, 0, width, height);
+-        RecordingCanvas canvas = node.beginRecording(width, height);
++        record(width, height, drawing);
+         try {
+-            drawing.draw(canvas);
+-        } finally {
+-            node.endRecording();
+-        }
+-        try {
+-            if (reader == null || this.width != width || this.height != height) {
+-                release();
+-                reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2,
+-                        HardwareBuffer.USAGE_CPU_READ_OFTEN | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
+-                renderer = new HardwareRenderer();
+-                renderer.setOpaque(false);
+-                renderer.setSurface(reader.getSurface());
+-                renderer.setContentRoot(node);
+-                this.width = width;
+-                this.height = height;
+-            }
++            prepare(width, height);
+             renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw();
+             Image image = reader.acquireLatestImage();
+             if (image == null) return false;
+@@ -80,12 +82,95 @@
+         }
+     }
+ 
+-    /** Frees the reader and the renderer (taking another makes them again). */
++    /**
++     * `drawing` at `width` × `height` px, drawn by the render thread: its rows
++     * go to `sink` on the UI thread once it came. While one is being drawn none
++     * is asked for: `again` runs when that one came, for the caller to ask
++     * anew (what it draws may have changed meanwhile). False where none is
++     * drawn now.
++     */
++    boolean takeLater(int width, int height, Drawing drawing, Sink sink, Runnable again) {
++        if (width <= 0 || height <= 0) return false;
++        long now = android.os.SystemClock.uptimeMillis();
++        if (later != null && now - laterAt < LOST_MS) {
++            this.again = again;
++            return false;
++        }
++        record(width, height, drawing);
++        try {
++            prepare(width, height);
++            later = sink;
++            laterAt = now;
++            this.again = null;
++            if ((renderer.createRenderRequest().syncAndDraw() & NO_FRAME) != 0) {
++                later = null;
++                return false;
++            }
++            return true;
++        } catch (RuntimeException e) {
++            android.util.Log.w("nsh", "shader: no picture: " + e.getMessage());
++            release();
++            return false;
++        }
++    }
++
++    /** A picture came to `from` (on the UI thread): {@link #takeLater}'s sink takes it. */
++    private void came(ImageReader from) {
++        if (from != reader) return;
++        Image image = from.acquireLatestImage();
++        if (image == null) return;
++        Sink sink = later;
++        Runnable next = again;
++        later = null;
++        again = null;
++        try {
++            if (sink != null) {
++                Image.Plane plane = image.getPlanes()[0];
++                sink.take(plane.getBuffer(), image.getWidth(), image.getHeight(), plane.getRowStride());
++            }
++        } finally {
++            image.close();
++        }
++        if (next != null) next.run();
++    }
++
++    /** Records `drawing` into the node. */
++    private void record(int width, int height, Drawing drawing) {
++        node.setPosition(0, 0, width, height);
++        RecordingCanvas canvas = node.beginRecording(width, height);
++        try {
++            drawing.draw(canvas);
++        } finally {
++            node.endRecording();
++        }
++    }
++
++    /** Makes the reader and the renderer for pictures of `width` × `height` px. */
++    private void prepare(int width, int height) {
++        if (reader != null && this.width == width && this.height == height) return;
++        release();
++        reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2,
++                HardwareBuffer.USAGE_CPU_READ_OFTEN | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT);
++        reader.setOnImageAvailableListener(this::came, MAIN);
++        renderer = new HardwareRenderer();
++        renderer.setOpaque(false);
++        renderer.setSurface(reader.getSurface());
++        renderer.setContentRoot(node);
++        this.width = width;
++        this.height = height;
++    }
++
++    /** Frees the reader and the renderer (taking another makes them again); a picture being drawn is dropped. */
+     void release() {
+         if (renderer != null) renderer.destroy();
+-        if (reader != null) reader.close();
++        if (reader != null) {
++            reader.setOnImageAvailableListener(null, null);
++            reader.close();
++        }
+         renderer = null;
+         reader = null;
++        later = null;
++        again = null;
+     }
+ 
+     /**

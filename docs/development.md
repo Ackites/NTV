@@ -43,6 +43,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 `%
 - 输出 `.nsh/nsh-runtime`，打包时设成 `NSH_RUNTIME`：`$env:NSH_RUNTIME = (pwsh tools/nsh-runtime.ps1)`。`tools/release-android.ps1` 已经这样做；自己打调试包时也要设，否则装上去的是没打补丁的运行时。nsh 版本与补丁没变时直接用上次的结果。
 - 升级 nsh 时脚本按新版本的源码打补丁，打不上就报错：上游已经修了就删掉那个补丁，没修就按新源码重做。全部补丁都删了以后，删掉 `tools/nsh-runtime.ps1` 与打包脚本里设 `NSH_RUNTIME` 的几行。
 - 现有补丁：`0001-box-backdrop-only-on-screen.patch`：着色器读背后画面（`sample_backdrop`，液态玻璃主题）的控件在屏幕外时也逐帧取画面（`Box.takePictures`），首页每张横版卡上的玻璃播放钮滑出屏幕后照样在算；改成与毛玻璃（`Backdrop`）一样只在看得见时取。
+- `0002-backdrop-off-ui-thread-half-resolution.patch`：看得见的控件原先在 UI 线程上同步等背后画面画完、读回（`Pictures.take` 的 `setWaitForPresent(true)`），每帧都等渲染线程与 GPU；改成交给渲染线程去画（`Pictures.takeLater`），画好后由 `ImageReader` 的回调交给 libnsh，通常在下一帧渲染着色器之前就到（手机上每秒 150～230 次里只有 2～7 次遇上上一张还没画完）。同时按控件一半的分辨率取（不低于每点一像素），着色器按比例坐标线性采样，读回与上传的像素只剩 1/4。
 
 ## 播放器（Java 胶水与 Android 依赖）
 
