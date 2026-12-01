@@ -362,6 +362,20 @@ fn 蓝光原盘目录本身是一部() {
     assert!(w.lines.is_empty() && shelf.folders.is_empty());
 }
 
+/// A directory filing thousands of movies: every file has to find its own group, and comparing group by group is quadratic (before the change 5000 movies took over 4 seconds in release,
+/// longer on a phone; and the detail reclassified its directory on every open). With a key index it takes a few hundred milliseconds even in debug, so the limit is generous and only guards against going quadratic again.
+#[test]
+fn 收纳几千部电影的目录_归类不随条目数平方变慢() {
+    let entries: Vec<ShelfEntry> = (0..5000)
+        .map(|i| file(&format!("Movie Number {i}.{}.1080p.mkv", 1950 + i % 70), 4 * GB))
+        .collect();
+    let started = std::time::Instant::now();
+    let shelf = classify("", &entries);
+    let elapsed = started.elapsed();
+    assert_eq!(shelf.works.len(), 5000);
+    assert!(elapsed < std::time::Duration::from_secs(10), "用了 {elapsed:?}");
+}
+
 #[test]
 fn 标识稳定_同样的输入同样的键() {
     let entries = [file("Dune.2021.2160p.mkv", GB), file("Show.S01E01.mkv", GB)];

@@ -359,12 +359,6 @@ pub(super) fn is_cjk_tag(word: &str) -> bool {
     counted.is_some_and(|n| super::parse::number(n).is_some())
 }
 
-pub(super) fn cjk_tag_start(word: &str) -> Option<usize> {
-    word.char_indices()
-        .map(|(i, _)| i)
-        .find(|&i| is_cjk_tag(&word[i..]))
-}
-
 /// The resolution (pixel height): 2160p, 1080i, 4k, uhd and so on; None when it is not a resolution.
 pub(super) fn resolution_of(lower: &str) -> Option<u32> {
     match lower {

@@ -15,6 +15,8 @@
 //!
 //! Filing folder names such as categories, downloads and shares ("电影", "影视", "来自：分享") are not taken as titles.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use super::parse::{ParsedName, Quality, parse_name};
@@ -126,6 +128,9 @@ struct Group {
     files: Vec<(usize, ParsedName, u64)>,
 }
 
+/// How one work is identified: series or not, season and the normalized title, plus the year for a movie (a series' year does not group).
+type GroupKey = (bool, Option<u32>, String, Option<String>);
+
 /// A sample: less than a tenth of the largest file and itself under 1 GB (the largest file being at least 300 MB).
 const SAMPLE_RATIO: u64 = 10;
 const SAMPLE_FLOOR: u64 = 300 * 1024 * 1024;
@@ -195,7 +200,7 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
             None => folders.push(index),
         }
     }
-    works.sort_by(|a, b| (normalize(&a.title), a.season).cmp(&(normalize(&b.title), b.season)));
+    works.sort_by_cached_key(|w| (normalize(&w.title), w.season));
     Shelf {
         works,
         folders,
@@ -203,6 +208,7 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
     }
 }
 
+/// The groups of videos. Groups are indexed by [`GroupKey`]: in a directory filing thousands of videos every file has to find its group, and comparing one by one would be quadratic.
 fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
     let largest = entries
         .iter()
@@ -211,7 +217,8 @@ fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
         .max()
         .unwrap_or(0);
     let mut groups: Vec<Group> = Vec::new();
-    for (index, e) in entries.iter().enumerate() {
+    let mut index: HashMap<GroupKey, usize> = HashMap::new();
+    for (at, e) in entries.iter().enumerate() {
         if e.dir || e.folder.is_some() || e.name.starts_with('.') {
             continue;
         }
@@ -244,56 +251,49 @@ fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
             None
         };
         let year = parsed.year.clone().or(folder_year);
-        let found = groups.iter_mut().find(|g| {
-            g.episodic == episodic
-                && g.season == season
-                && normalize(&g.title) == normalize(&title)
-                && (episodic || g.year == year)
+        let key = (
+            episodic,
+            season,
+            normalize(&title),
+            if episodic { None } else { year.clone() },
+        );
+        let slot = *index.entry(key).or_insert_with(|| {
+            groups.push(Group {
+                title,
+                aliases: Vec::new(),
+                year: year.clone(),
+                episodic,
+                season,
+                from_folder,
+                files: Vec::new(),
+            });
+            groups.len() - 1
         });
-        let group = match found {
-            Some(g) => g,
-            None => {
-                groups.push(Group {
-                    title,
-                    aliases: Vec::new(),
-                    year: year.clone(),
-                    episodic,
-                    season,
-                    from_folder,
-                    files: Vec::new(),
-                });
-                groups.last_mut().expect("刚放进去")
-            }
-        };
+        let group = &mut groups[slot];
         merge_aliases(&mut group.aliases, &group.title.clone(), &aliases);
         if group.year.is_none() {
             group.year = year;
         }
-        group.files.push((index, parsed, e.size));
+        group.files.push((at, parsed, e.size));
     }
     merge_undated(groups)
 }
 
 /// Merges the group of a same-named movie without a year into the only group with one (several versions of one movie, some without a year in their names).
+/// Groups without a year all have different titles (they were already merged when grouping), so only movies with a year are searched, indexed by title.
 fn merge_undated(groups: Vec<Group>) -> Vec<Group> {
-    let mut out: Vec<Group> = Vec::new();
-    let mut undated: Vec<Group> = Vec::new();
-    for g in groups {
-        if !g.episodic && g.year.is_none() {
-            undated.push(g);
-        } else {
-            out.push(g);
+    let (undated, mut out): (Vec<Group>, Vec<Group>) = groups
+        .into_iter()
+        .partition(|g| !g.episodic && g.year.is_none());
+    let mut dated: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, g) in out.iter().enumerate() {
+        if !g.episodic {
+            dated.entry(normalize(&g.title)).or_default().push(i);
         }
     }
     for g in undated {
-        let same: Vec<usize> = out
-            .iter()
-            .enumerate()
-            .filter(|(_, o)| !o.episodic && normalize(&o.title) == normalize(&g.title))
-            .map(|(i, _)| i)
-            .collect();
-        match same.as_slice() {
-            [only] => out[*only].files.extend(g.files),
+        match dated.get(&normalize(&g.title)).map(Vec::as_slice) {
+            Some(&[only]) => out[only].files.extend(g.files),
             _ => out.push(g),
         }
     }

@@ -14,8 +14,8 @@
 use serde::Serialize;
 
 use super::words::{
-    OTHER_EXTENSIONS, VIDEO_EXTENSIONS, cjk_tag_start, has_cjk, is_ad, is_bracket_label, is_cjk,
-    is_cjk_tag, is_extra_word, is_release_tag, resolution_of,
+    OTHER_EXTENSIONS, VIDEO_EXTENSIONS, has_cjk, is_ad, is_bracket_label, is_cjk, is_cjk_tag,
+    is_extra_word, is_release_tag, resolution_of,
 };
 
 /// The information recognized in a name.
@@ -481,7 +481,7 @@ fn split_glued(word: &str) -> Vec<String> {
         .map(|(i, _)| i)
         .filter(|&i| i > 0)
         .find(|&i| {
-            cjk_tag_start(&word[i..]) == Some(0)
+            is_cjk_tag(&word[i..])
                 || (word[i..].starts_with('第') && cjk_marker(&word[i..]).is_some())
         });
     let (head, tail) = match cut {
