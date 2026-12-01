@@ -155,6 +155,55 @@ public final class DiscTest {
         }
     }
 
+    /**
+     * Corrupting the image's descriptors (untrusted input): either it is still recognized or a {@link DiscException} reports it (a reason for the user),
+     * never letting a runtime exception such as an index out of bounds escape (the player would take it for a network error).
+     * Only the bytes really read while parsing are changed (the ranges read from the intact image are recorded first), since random changes across the whole image would mostly land where nothing reads.
+     */
+    public void testISO_改坏描述符只报DiscException() throws Exception {
+        byte[] original = fixture("bd.iso");
+        List<long[]> touched = new ArrayList<>();
+        DiscLayout.probe(recording(original, touched), Arrays.copyOf(original, DiscLayout.PROBE_BYTES), DiscLayout.PROBE_BYTES);
+        // The detection read at the start (the volume recognition sequence) is left alone: changing it only means the UDF is not recognized
+        List<Integer> positions = new ArrayList<>();
+        for (long[] r : touched) for (long p = Math.max(r[0], DiscLayout.PROBE_BYTES); p < r[0] + r[1] && p < original.length; p++) positions.add((int) p);
+        check(positions.size() > 2048, "读到的字节太少：" + positions.size());
+        java.util.Random random = new java.util.Random(7);
+        int[] values = {0x00, 0xFF, 0x7F, 0x80, 0x01};
+        for (int round = 0; round < 3000; round++) {
+            byte[] iso = original.clone();
+            int flips = 1 + random.nextInt(4);
+            for (int i = 0; i < flips; i++) {
+                int at = positions.get(random.nextInt(positions.size()));
+                iso[at] = (byte) (random.nextBoolean() ? values[random.nextInt(values.length)] : random.nextInt(256));
+            }
+            try {
+                probe(iso);
+            } catch (DiscException expected) {
+                // Unrecognized with a reason reported: fine
+            } catch (RuntimeException | OutOfMemoryError e) {
+                throw new AssertionError("第 " + round + " 轮漏出了 " + e, e);
+            }
+        }
+    }
+
+    /** A file in memory recording the ranges read as {position, length}. */
+    private static Bytes recording(byte[] data, List<long[]> touched) {
+        Bytes inner = memory(data);
+        return new Bytes() {
+            @Override
+            public int read(long position, byte[] buffer, int offset, int length) throws IOException {
+                touched.add(new long[] {position, length});
+                return inner.read(position, buffer, offset, length);
+            }
+
+            @Override
+            public long length() {
+                return inner.length();
+            }
+        };
+    }
+
     public void testISO_镜像不完整时报错而不是崩溃() throws Exception {
         byte[] iso = Arrays.copyOf(fixture("bd.iso"), 300 * 2048);
         try {
