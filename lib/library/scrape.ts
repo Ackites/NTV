@@ -7,8 +7,10 @@
 // - the result (a miss included) is stored in the library index under "media library plugin + normalized title + year + kind" and rescraped when the home source changes;
 // - at most 2 scrapes run at once (the library API throttles) and one film is scraped once (a running scrape reuses the same Promise).
 import type { Media, MediaKind, SourceItem } from "ntv-native";
+import { untracked } from "nsh";
 import { primaryCatalog, fetchSearch } from "../../store/catalog";
 import { libraryIndex, type ScrapedMedia, type ScrapeResult, updateLibraryIndex } from "../../store/library-index";
+import type { Plugin } from "../../store/plugins";
 import { searchKeywords } from "../match/keywords";
 import { compareMatch, createMatcher, type Match } from "../match/score";
 import { titleTarget } from "../match/target";
@@ -40,6 +42,9 @@ const running = new Map<string, Promise<ScrapeResult>>();
 const waiting: Array<() => void> = [];
 let active = 0;
 
+/** Scrapes one film, using an existing result and otherwise queueing a search in the library. A failure (network, plugin error) is not recorded and is retried next time.
+ * One queued while the home source changes is no longer searched (it ends as a failure and is not recorded): the library rescrapes against the new source (scrapePending),
+ * so an old queue running on would only waste requests and record entries found in the new source under the old one (fetching the detail from the wrong library when opened). */
 export function scrape(q: ScrapeQuery): Promise<ScrapeResult> {
   const plugin = primaryCatalog();
   const key = scrapeKey(plugin.manifest.id, q);
@@ -48,7 +53,8 @@ export function scrape(q: ScrapeQuery): Promise<ScrapeResult> {
   const pending = running.get(key);
   if (pending) return pending;
   const job = queued(async () => {
-    const found = await lookup(q);
+    if (untracked(primaryCatalog).manifest.id !== plugin.manifest.id) throw new Error("首页来源已更换");
+    const found = await lookup(plugin, q);
     const result: ScrapeResult = { catalog: plugin.manifest.id, media: found?.media ?? null, season: found?.season ?? null, at: Date.now() };
     updateLibraryIndex((index) => ({ ...index, scrapes: { ...index.scrapes, [key]: result } }));
     return result;
@@ -87,8 +93,8 @@ function lookupKeywords(q: ScrapeQuery, season: number | null): string[] {
   return [...keywords, ...extra];
 }
 
-async function lookup(q: ScrapeQuery): Promise<{ media: ScrapedMedia; season: number | null } | null> {
-  const plugin = primaryCatalog();
+/** Searches in the home source `plugin` with several keywords in turn, stopping at a strong match and otherwise using the best weak one. */
+async function lookup(plugin: Plugin, q: ScrapeQuery): Promise<{ media: ScrapedMedia; season: number | null } | null> {
   const season = parseTitle(q.title).season;
   // This film counts as the "playback source film" and the candidate as the "target" for scoring
   const item: SourceItem = { id: "", title: q.title, year: q.year, kind: q.kind ?? undefined, aliases: [...q.aliases], ids: {}, people: [] };
