@@ -128,21 +128,28 @@ export function playerSession(deps: {
   };
 
   cleanup(() => {
+    disposed = true;
     save();
     clearTimeout(reloadTimer);
     clearTimeout(stallTimer);
     clearTimeout(renewTimer);
   });
 
+  // The URL is quietly renewed before it expires: the new one goes back under the same key (a mutate that skips the loading state and does not enter the error layer on failure) and the player carries on fetching in place.
+  // Leaving the playback page cancels the one in progress and schedules no retry after it fails (which would leave timers behind the page calling the plugin).
+  let disposed = false;
   let renewTimer: ReturnType<typeof setTimeout> | undefined;
+  const renewing = new AbortController();
+  cleanup(() => renewing.abort());
   const renewEarly = async () => {
     const e = untracked(episode);
-    if (!e) return;
+    if (!e || disposed) return;
     try {
-      const fresh = await playUrlOf(e, deps.instance);
+      const fresh = await playUrlOf(e, deps.instance, renewing.signal);
       // A new episode makes this one unwanted
-      if (untracked(episode) === e && untracked(playUrl)?.key === fresh.key) playUrl.mutate(fresh);
+      if (!disposed && untracked(episode) === e && untracked(playUrl)?.key === fresh.key) playUrl.mutate(fresh);
     } catch (err) {
+      if (disposed) return;
       console.warn(`ntv.player 提前换地址失败，稍后再试：${errorMessage(err)}`);
       renewTimer = setTimeout(() => void renewEarly(), RENEW_RETRY);
     }
