@@ -48,6 +48,8 @@ function Assert-ReleaseSigned([string]$apk) {
 
 # nsh packaging only takes ready-made jars and compiles no Java source, so the player glue jar is regenerated first
 & ext/ntv-player/android/build-glue.ps1
+# nsh's Android runtime is swapped for the patched one (tools/nsh-patches/, see "nsh patches" in docs_zh/development.md)
+$env:NSH_RUNTIME = (& tools/nsh-runtime.ps1 | Select-Object -Last 1)
 
 Remove-Item $build, $staging -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $build | Out-Null
@@ -63,6 +65,7 @@ try {
     }
 } finally {
     Remove-Item Env:NSH_KEYSTORE_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:NSH_RUNTIME -ErrorAction SilentlyContinue
     Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Output '已生成正式包：'

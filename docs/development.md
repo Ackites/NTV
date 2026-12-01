@@ -35,6 +35,15 @@ CLI、宿主与 crate 必须是同一版本：
 - 升级时先装新 CLI（`nsh update stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，`cargo update` 后跑一遍检查、测试（含 `cargo test --release bench -- --ignored --nocapture` 对比插件运行时的耗时）和真机回归（见 testing.md）。
 - 0.6.x 正式版的 `#[native_components]` 不支持 `android`，所以最低 0.7.0。
 
+## nsh 补丁
+
+nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 `%LOCALAPPDATA%/nsh/runtime/android/{release,dev}`。等不及上游发版的修复放在 `tools/nsh-patches/`（按 nsh 仓库的路径写的 diff，开头是提给上游的说明），由 `tools/nsh-runtime.ps1` 打进去：
+
+- 取 cargo 缓存里同版本 `nsh-platform-android` 的 Java 源码（与预编译的 `classes.dex` 是同一份：0.7.2 逐个比过方法签名，完全相同），打上补丁，`javac` + `d8`（min-api 26）编成 `classes.dex`；`libnsh.so` 原样复制。补丁不能改 JNI 调用的类名与方法签名。
+- 输出 `.nsh/nsh-runtime`，打包时设成 `NSH_RUNTIME`：`$env:NSH_RUNTIME = (pwsh tools/nsh-runtime.ps1)`。`tools/release-android.ps1` 已经这样做；自己打调试包时也要设，否则装上去的是没打补丁的运行时。nsh 版本与补丁没变时直接用上次的结果。
+- 升级 nsh 时脚本按新版本的源码打补丁，打不上就报错：上游已经修了就删掉那个补丁，没修就按新源码重做。全部补丁都删了以后，删掉 `tools/nsh-runtime.ps1` 与打包脚本里设 `NSH_RUNTIME` 的几行。
+- 现有补丁：`0001-box-backdrop-only-on-screen.patch`：着色器读背后画面（`sample_backdrop`，液态玻璃主题）的控件在屏幕外时也逐帧取画面（`Box.takePictures`），首页每张横版卡上的玻璃播放钮滑出屏幕后照样在算；改成与毛玻璃（`Backdrop`）一样只在看得见时取。
+
 ## 播放器（Java 胶水与 Android 依赖）
 
 - **nsh 打包不编译 Java**。改了 `ext/ntv-player/android/java/` 或 `android/AndroidManifest.xml` 后运行 `ext/ntv-player/android/build-glue.ps1`，并提交生成的 `android/glue/ntv-player-glue.aar`；否则装上去的还是旧代码。发布脚本会自动先跑它。

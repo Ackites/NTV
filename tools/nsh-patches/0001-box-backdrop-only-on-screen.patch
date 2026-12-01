@@ -1,0 +1,39 @@
+android: Take a shader's backdrop only while its box shows
+
+Box.takePictures records, reads back and hands to libnsh the backdrop of
+every shader that reads sample_backdrop before every window frame, also
+while the box is off screen: scrolled out of a scroll view, on a page under
+the top one, in a hidden tab. Backdrop (backdrop-filter: blur) already skips
+those boxes (view.isShown() && getGlobalVisibleRect). Use the same check.
+
+An app with a glass button (a shader reading sample_backdrop) on every card
+of a few horizontal rows, scrolling its home page on an x86_64 emulator at
+60 Hz (dumpsys gfxinfo, frame time p50 / p90 / p99):
+
+  before: 7 / 10 / 13 ms (home), p99 18 ms (a detail page)
+  after:  5 /  5 /  7 ms (both), as with backdrop-filter: blur (5 / 5 / 6)
+---
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
+@@ -384,10 +384,20 @@
+             if (reads(input)) more |= picture(input, false);
+             stale = false;
+         }
+-        if (reads(BACKDROP)) more |= picture(BACKDROP, false);
++        // Only while it shows: off screen (scrolled away, a page under the top one, a hidden tab) a backdrop
++        // would still be recorded, read back and rendered before every window frame, as Backdrop skips it.
++        if (reads(BACKDROP) && onScreen()) more |= picture(BACKDROP, false);
+         if (more) mounter.host.requestFrames();
+     }
+ 
++    private final Rect visibleArea = new Rect();
++
++    /** Whether any of what it shows is on screen (`Backdrop.onPreDraw`'s check). */
++    private boolean onScreen() {
++        View v = shown();
++        return v.isShown() && v.getGlobalVisibleRect(visibleArea);
++    }
++
+     /**
+      * Takes picture `input` (the backdrop, or what the children draw: `now`,
+      * what shows on screen, the frame where it replaces them), covering the
