@@ -86,7 +86,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 只有断线超时这类可以重连再试() {
+    fn only_disconnects_and_timeouts_are_retryable() {
         assert!(SmbError::Network("超时".into()).retryable());
         assert!(!SmbError::Login.retryable());
         assert!(!SmbError::NotFound.retryable());

@@ -114,7 +114,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 解析主机端口共享与路径_中文与空格解码() {
+    fn parses_host_port_share_and_decoded_path() {
         let a = SmbAddress::parse(
             "SMB://NAS.local:4450/影视/电影/%E8%82%96%E7%94%B3%E5%85%8B 1994.mkv",
         )
@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn 不收的地址() {
+    fn rejected_addresses() {
         for url in [
             "http://h/s",
             "smb://",

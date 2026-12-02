@@ -29,7 +29,7 @@ fn child(dir: &SmbAddress, name: &str) -> SmbAddress {
 }
 
 #[test]
-fn 真服务器_列目录_读文件_各种出错() {
+fn live_server_list_read_and_errors() {
     let Some((dir, credentials)) = target() else {
         return;
     };

@@ -78,7 +78,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 从请求头取_没有时为访客() {
+    fn from_headers_defaults_to_guest() {
         // zhangsan:p:w (a password may hold a colon)
         let token = base64::engine::general_purpose::STANDARD.encode("张三:p:w");
         let c = Credentials::from_headers([
