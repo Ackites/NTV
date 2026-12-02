@@ -15,6 +15,7 @@
 //!   `bool` defaults to off and `select` to its first choice, neither ever makes a plugin "needs
 //!   configuration", so neither can take a `?`;
 //! - What the user fills in is always stored as a string on the device (switches as `"true"` /
+//!   `"false"`, choices as the option's value) and handed to the plugin by type ([`ConfigField::value`]).
 
 use nsh_core::prelude::*;
 use serde_json::Value;
@@ -37,15 +38,8 @@ pub enum FieldKind {
 }
 
 impl FieldKind {
-    /// Whether it is text-like (an input field): text, secret, url.
+    /// Whether it is text-like (an input field: text, secret, url): it may be left empty, hence required and optional ones.
     pub fn is_textual(self) -> bool {
-        matches!(self, Self::Text | Self::Secret | Self::Url)
-    }
-}
-
-impl FieldKind {
-    /// Whether it is text-like (an input field): it may be empty, hence required and optional ones.
-    fn textual(self) -> bool {
         matches!(self, Self::Text | Self::Secret | Self::Url)
     }
 }
@@ -76,6 +70,7 @@ pub struct ConfigField {
 
 impl ConfigField {
     /// Reads `name type[?] description`; the name is used when there is no description. `what` is the
+    /// manifest field being read (`@setting` or `@field`), named in the error messages.
     pub(super) fn parse(value: &str, what: &str) -> Result<Self, ManifestError> {
         let err = |m: String| ManifestError(m);
         let mut parts = value.splitn(3, char::is_whitespace);
@@ -101,7 +96,7 @@ impl ConfigField {
                 )));
             }
         };
-        if optional && !kind.textual() {
+        if optional && !kind.is_textual() {
             return Err(err(format!(
                 "{what} {name}：bool 与 select 总有默认值，不能加 ?"
             )));
@@ -117,11 +112,12 @@ impl ConfigField {
 
     /// Whether the user has to fill it in: the plugin is unusable until they do.
     pub fn required(&self) -> bool {
-        self.kind.textual() && !self.optional
+        self.kind.is_textual() && !self.optional
     }
 
     /// The value handed to the plugin: `raw` is the string stored on the device (`None` when unfilled).
     /// Text-like items are trimmed and empty ones are left out; a switch only accepts `"true"`; a
+    /// choice that is not one of the options (or not filled in) falls back to the first option.
     pub fn value(&self, raw: Option<&str>) -> Option<Value> {
         let raw = raw.map(str::trim).filter(|s| !s.is_empty());
         match self.kind {
@@ -137,6 +133,8 @@ impl ConfigField {
     }
 
     /// Turns a value the plugin (`validate`, login) hands back into the string stored on the device;
+    /// `None` when it does not fit the item's type: a switch needs a boolean, a choice one of its options
+    /// and a text-like item a non-empty string.
     pub fn stored(&self, value: &Value) -> Option<String> {
         match (self.kind, value) {
             (FieldKind::Bool, Value::Bool(b)) => Some(b.to_string()),
@@ -154,6 +152,7 @@ impl ConfigField {
 }
 
 /// One line of `@option name value display name` (the value is used when there is no display name):
+/// the name of the config item it belongs to and the choice.
 pub(super) fn parse_option(value: &str) -> Result<(String, ConfigOption), ManifestError> {
     let mut parts = value.splitn(3, char::is_whitespace);
     let name = parts.next().unwrap_or_default();
@@ -175,6 +174,7 @@ pub(super) fn parse_option(value: &str) -> Result<(String, ConfigOption), Manife
 }
 
 /// Attaches the choices read to the `select` config items of the same name and checks that every
+/// `select` has at least one; a choice for a missing or non-`select` item, or a repeated value, is an error.
 pub(super) fn attach_options(
     fields: &mut [ConfigField],
     options: Vec<(String, ConfigOption)>,
