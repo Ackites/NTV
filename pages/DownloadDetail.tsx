@@ -1,4 +1,4 @@
-// One media's downloads: the episodes and their states grouped by line with the group title holding the source name (the name the user gave, such as "量子资源"; a resource site's line names are mostly
+// One media's downloads: the episodes and their states grouped by line with the group title holding the source name (the name the user gave, such as "我的资源站"; a resource site's line names are mostly
 // codes such as lzm3u8, added after it only to tell several downloaded lines apart; the name recorded at download time once the source is deleted). A tap on a downloaded episode plays it offline (resuming from the playback history),
 // a downloading one can be paused and a paused or failed one resumed, and every episode can be deleted. Deleting everything goes back.
 import { cleanup, effect, View } from "nsh";

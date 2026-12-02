@@ -56,7 +56,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 插件作者用的类型定义是 `plugin-sdk/ntv-plugin.d.ts`（手写，与宿主一起维护）：应用的 `tsconfig.json` 排除了 `plugin-sdk`（插件的全局对象不能混进应用），`plugin-sdk/tsconfig.json` 单独检查示例与内置插件（`tools/check-plugins.ps1`）。
 
-`tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（量子、非凡、暴风、红牛、看看、光速）。内置插件各有测试（`application/catalog/`、`application/source/` 的 `maccms_tests.rs`、`webdav_tests.rs`、`smb_tests.rs`，`builtins.rs`）；`plugin-sdk/examples/quark.js`（唯一的示例插件，夸克网盘）由 `application/doc_examples.rs` 跑着。
+`tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（6 个站，按文件名前缀称 lz、ff、bf、hn、kk、gs，域名已换成保留的 `.example` 名字）。内置插件各有测试（`application/catalog/`、`application/source/` 的 `maccms_tests.rs`、`webdav_tests.rs`、`smb_tests.rs`，`builtins.rs`）；`plugin-sdk/examples/quark.js`（唯一的示例插件，夸克网盘）由 `application/doc_examples.rs` 跑着。
 
 ### 插件运行时
 
@@ -300,7 +300,7 @@ nsh.json 只能配权限，声明不了服务；但 nsh 打包时会把 AAR 里�
 - **保活**（`Downloads.keepAlive`）：有排队或下载中的下载、且应用可见时启动：Android 14 起安排**用户发起的数据传输作业**（`NtvDownloadJob`，`setUserInitiated`，要求有网络），之前用 dataSync 前台服务（`NtvDownloadService`）。不用 dataSync 前台服务的原因：Android 15 起它在后台 24 小时内最多跑 6 小时，大批量下载会被叫停；作业没有这个限制。作业只管保活与通知（`DownloadNotice`，进度每秒刷新），连续 3 秒没有要下的就结束；断网时系统停掉作业并在网络恢复后重排；进程被系统回收后作业还在，系统重新拉起进程，管理器建好后接着下。删除不保活（很快；没删完进程就没了时管理器下次启动接着删）。
 - **重启后接着下**：`NtvInit` 在应用每次回到可见时建好管理器（读出上次的下载，没下完的接着下）并保活。
 - **缓存**：`getExternalFilesDir()/downloads` 的 `SimpleCache`（不需要存储权限，卸载随应用删除），`NoOpCacheEvictor` 不自动清理；下载与播放共用这一个实例。
-- **去广告**：Media3 下载器只认它自己那个 final 的列表解析器，所以在数据源这一层做：`AdFreeDataSource` 识别播放列表（Content-Type 含 mpegurl、`.m3u8`、或开头是 `#EXTM3U`），整份读出经 `ads::strip` 过滤再交出。缓存里存的是去过广告的列表，下载器不取广告分片，离线播放也干净（实测量子一集 706 片 → 692 片）。
+- **去广告**：Media3 下载器只认它自己那个 final 的列表解析器，所以在数据源这一层做：`AdFreeDataSource` 识别播放列表（Content-Type 含 mpegurl、`.m3u8`、或开头是 `#EXTM3U`），整份读出经 `ads::strip` 过滤再交出。缓存里存的是去过广告的列表，下载器不取广告分片，离线播放也干净（实测 lz 站一集 706 片 → 692 片）。
 - **这一集**：TSX 先经 `playUrlOf` 解析出 `PlayMedia`（网页播放页线路也能下），连同元数据（JSON）存在 `DownloadRequest.data`；下载器按它建数据源（要多条连接或能续期的经分段并发传输）。单个文件的 `customCacheKey` 是 `key`：直链换了，下了一半的接着下、在线播放也读本地。
 - **续期**：链接过期时传输引擎通知 `Downloads`，快照里这一项 `renew` 为真；TSX 用原选集再解析，`Downloads.renew` 交回新地址：正在下的从断开处接着下，没在下的换上新地址重新排队。
 - **TSX ↔ Java**：Rust 模块经 `src/jvm.rs` 调 Java 静态方法（引擎线程上 `FindClass` 找不到应用的类，用主线程的上下文 ClassLoader 加载并缓存）。`add` 先请求通知权限（拒绝也照常下载）。进度由 Java 在主线程维护快照，有下载进行时每秒刷新；TSX 轮询 `list`（`store/downloads.ts`：有页面在看时，进行中每秒、否则每 5 秒）。
@@ -320,14 +320,14 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 
 ### 去广告（`ext/ntv-player/src/ads/`）
 
-资源站常在 HLS 点播列表里插一段固定广告（实测量子、暴风、非凡每集 1～3 处，每处 17～40 秒），特征各不相同：量子、暴风把广告放在别的目录；非凡与正片同目录同名，但按 30 帧切片（正片 25 帧）；量子的部分片源与正片同目录同名、编号却是另一套；也有不写分隔直接混进来、或用 SCTE-35 `CUE-OUT/IN` 标出的。
+资源站常在 HLS 点播列表里插一段固定广告（实测 lz、bf、ff 三个站每集 1～3 处，每处 17～40 秒），特征各不相同：lz、bf 把广告放在别的目录；ff 与正片同目录同名，但按 30 帧切片（正片 25 帧）；lz 的部分片源与正片同目录同名、编号却是另一套；也有不写分隔直接混进来、或用 SCTE-35 `CUE-OUT/IN` 标出的。
 
 - **接入点**：`HlsMediaSource.Factory.setPlaylistParserFactory(new AdFilter())`；`AdFilter`（Java）读出播放列表文本，经 JNI 调 `ads::strip`，再交给 Media3 默认解析器。非 HLS 地址不经过它；任何异常都按原样播放。下载与投屏用同一个入口。
 - **切单元**（`playlist.rs`）：只处理带 `#EXT-X-ENDLIST` 的点播列表。遇到 `#EXT-X-DISCONTINUITY`、同组内分片目录变化、CUE 标记就开新单元，统计时长、目录、域名、文件名格式（数字记 `#`、长哈希记 `H<长度>`）、末尾编号、各分片时长、路径关键字。
 - **判定**（`rules.rs`）：时长最长的单元代表正片、一定保留。其余单元比较：短（≤ 60 秒且不到其余内容的 1/4）、异目录 / 异域名、异名、编号错位（与其他单元重复或远离其编号范围）、异帧率（正片时长都在某帧率整帧上，它过半不在）、夹在中间（且短于单元时长中位数的一半、编号不接续）、关键字（`ad`、`adjump`、`guanggao` 等目录）、CUE。有分隔时「短 + 任一异常」即删；没有分隔时要「短 + 异目录 + 异域名或异名 + 夹在中间或异帧率」。规则表见 `rules.rs` 的模块注释。
 - **重建**（`rebuild.rs`）：保留全局标签；被删单元里的 `#EXT-X-KEY` / `#EXT-X-MAP` 补到下一个保留的分片前；删除处补分隔。
-- **兜底**：要删的超过全片 20% 时视为误判，原样播放（如意等每 5～10 个分片一个分隔的列表，靠这条与「编号接续」保护）。
-- 样本在 `tests/fixtures/ads/`：量子（独立目录、编号跳开）、暴风、非凡、如意（频繁分隔、无广告）。
+- **兜底**：要删的超过全片 20% 时视为误判，原样播放（ry 等每 5～10 个分片一个分隔的列表，靠这条与「编号接续」保护）。
+- 样本在 `tests/fixtures/ads/`：lz（独立目录、编号跳开）、bf、ff、ry（频繁分隔、无广告）。
 - 已知局限：与正片同目录、同名格式、同帧率、无编号（哈希名）且在片头或片尾的广告，仍识别不出。
 - 去广告在播放器线程上同步执行，属于性能敏感路径，不开放给插件。
 

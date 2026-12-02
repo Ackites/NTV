@@ -20,7 +20,7 @@ fn segs(prefix: &str, n: usize, seconds: f64) -> String {
 #[test]
 fn baofeng_ads_in_separate_directory() {
     let text = include_str!("../../tests/fixtures/ads/bf-173037.m3u8");
-    let uri = "https://v.fengbao14.com/video/shiwankuanghuarumenglai/83a54c6b1c74/index.m3u8";
+    let uri = "https://v.site22.example/video/shiwankuanghuarumenglai/83a54c6b1c74/index.m3u8";
     let r = strip(uri, text).expect("应去掉广告");
     assert_eq!((r.groups, r.segments), (2, 18));
     assert!((r.seconds - 51.6).abs() < 0.5, "{}", r.seconds);
@@ -32,7 +32,7 @@ fn baofeng_ads_in_separate_directory() {
 #[test]
 fn liangzi_ads_in_separate_directory() {
     let text = include_str!("../../tests/fixtures/ads/lz-164325.m3u8");
-    let uri = "https://v.cdnlz28.com/20261030/17659_5fa67f8e/2000k/hls/index.m3u8";
+    let uri = "https://v.site12.example/20261030/17659_5fa67f8e/2000k/hls/index.m3u8";
     let r = strip(uri, text).expect("应去掉广告");
     assert_eq!((r.groups, r.segments), (2, 14));
     assert!(!r.playlist.contains("84_9109598f"));
@@ -42,7 +42,7 @@ fn liangzi_ads_in_separate_directory() {
 #[test]
 fn feifan_short_group_in_same_directory() {
     let text = include_str!("../../tests/fixtures/ads/ff-99890.m3u8");
-    let uri = "https://vod.ffzy-bofang.com/20261018/4054_5487e79f/3000k/hls/mixed.m3u8";
+    let uri = "https://vod.site24.example/20261018/4054_5487e79f/3000k/hls/mixed.m3u8";
     let r = strip(uri, text).expect("应去掉广告");
     assert_eq!((r.groups, r.segments), (3, 14));
     assert_eq!(extinf_count(&r.playlist), 89 + 330 + 480 + 341);
@@ -54,7 +54,7 @@ fn feifan_short_group_in_same_directory() {
 fn liangzi_same_name_ads_with_numbering_gap() {
     // A fence every 10 segments; the 7 ad segments sit between ...000073 and ...000074 and are numbered from ...317267 on, a second numbering
     let text = include_str!("../../tests/fixtures/ads/lz-168175.m3u8");
-    let uri = "https://lzcdnv35.com/20261126/2134_82d5bfd7/2000k/hls/mixed.m3u8";
+    let uri = "https://site50.example/20261126/2134_82d5bfd7/2000k/hls/mixed.m3u8";
     let r = strip(uri, text).expect("应去掉广告");
     assert_eq!((r.groups, r.segments), (1, 7));
     assert!(!r.playlist.contains("6130317267"));
@@ -65,7 +65,7 @@ fn liangzi_same_name_ads_with_numbering_gap() {
 fn ruyi_frequently_split_content_is_kept() {
     // A fence every 5 segments and every stretch short and sandwiched: none of them may count as an ad
     let text = include_str!("../../tests/fixtures/ads/ry-87970.m3u8");
-    let uri = "https://svip.ryiplay18.com/20261009/12620_a2189f1e/2000k/hls/index.m3u8";
+    let uri = "https://svip.site67.example/20261009/12620_a2189f1e/2000k/hls/index.m3u8";
     assert!(strip(uri, text).is_none());
 }
 
@@ -150,7 +150,7 @@ fn key_in_removed_group_still_applies() {
     );
 }
 
-/// A 30 fps duration sequence (4.866667, 3.333333 and 2.966667 repeating), which is how Feifan's ads are cut.
+/// A 30 fps duration sequence (4.866667, 3.333333 and 2.966667 repeating), which is how site ff's ads are cut.
 fn segs_30fps(prefix: &str, n: usize) -> String {
     const D: [&str; 3] = ["4.866667", "3.333333", "2.966667"];
     (0..n)

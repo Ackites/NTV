@@ -79,7 +79,7 @@ The fields of `SourceItem`, plus:
   id, title, year,
   lines: [
     {
-      name: "Liangzi line",
+      name: "Line 1",
       episodes: [
         { name: "Episode 01", url: "https://…/index.m3u8" },
         { name: "Episode 02", url: "https://…/share/abc", playable: false },

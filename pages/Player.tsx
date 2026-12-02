@@ -207,7 +207,7 @@ export function Player(props: {
   });
 
   /**
-   * The "source · episode name" under the title: the source is the name the user gave (such as "量子资源") and a resource site's line names are mostly codes (lzm3u8),
+   * The "source · episode name" under the title: the source is the name the user gave (such as "我的资源站") and a resource site's line names are mostly codes (lzm3u8),
    * so a line name is only written with several playable lines to tell apart.
    */
   const subtitle = () => {

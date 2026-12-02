@@ -1,8 +1,8 @@
 //! Ad stripping: removing the ad segments a resource site splices into an HLS on-demand playlist. It runs before the player, the downloader and the casting proxy parse a playlist and only does text processing.
 //!
-//! Resource sites often splice a fixed ad into the feature (measured on Liangzi, Baofeng and Feifan), each with its own traits:
-//! - Liangzi and Baofeng: the ad segments sit in a different directory from the feature (`/20261003/84_.../`, `/video/adjump/...`) and are fenced with `#EXT-X-DISCONTINUITY`;
-//! - Feifan: the ad shares the feature's directory and hash-style file names, but is cut at 30 frames (durations 4.866667, 3.333333...) while the feature is 25 frames (durations being multiples of 0.04);
+//! Resource sites often splice a fixed ad into the feature (measured on sites lz, bf and ff), each with its own traits:
+//! - lz and bf: the ad segments sit in a different directory from the feature (`/20261003/84_.../`, `/video/adjump/...`) and are fenced with `#EXT-X-DISCONTINUITY`;
+//! - ff: the ad shares the feature's directory and hash-style file names, but is cut at 30 frames (durations 4.866667, 3.333333...) while the feature is 25 frames (durations being multiples of 0.04);
 //! - some sites write no fence and simply mix ad segments from elsewhere into the playlist, or mark ads with SCTE-35's `#EXT-X-CUE-OUT` / `#EXT-X-CUE-IN`.
 //!
 //! The flow (only on-demand playlists carrying `#EXT-X-ENDLIST` are touched, live ones are left alone):

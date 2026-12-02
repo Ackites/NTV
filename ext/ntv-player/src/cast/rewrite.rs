@@ -190,10 +190,10 @@ mod tests {
     #[test]
     fn media_playlist_strips_ads_first() {
         let text = include_str!("../../tests/fixtures/ads/lz-164325.m3u8");
-        let url = "https://v.cdnlz28.com/20261030/17659_5fa67f8e/2000k/hls/index.m3u8";
+        let url = "https://v.site12.example/20261030/17659_5fa67f8e/2000k/hls/index.m3u8";
         let out = rewrite(url, text, BASE, false).playlist;
         assert!(!out.contains("84_9109598f"), "广告分片不该交给电视");
-        assert!(out.contains("https://v.cdnlz28.com/20261030/17659_5fa67f8e/2000k/hls/"));
+        assert!(out.contains("https://v.site12.example/20261030/17659_5fa67f8e/2000k/hls/"));
     }
 
     #[test]

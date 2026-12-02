@@ -1,5 +1,6 @@
 //! Tests for the built-in Apple CMS plugin (plugins/maccms.js): they run on response samples from real resource sites (tests/fixtures/maccms) without going online.
-//! The samples come from Liangzi (lz), Feifan (ff), Baofeng (bf), Hongniu (hn), Kankan (kk) and Guangsu (gs).
+//! The samples come from six resource sites, named by their file prefixes (lz, ff, bf, hn, kk, gs); their host names are replaced
+//! with reserved `.example` names.
 
 use std::{
     cell::RefCell,
@@ -130,7 +131,7 @@ fn json_search_pagination_and_numeric_strings() {
         site.log.borrow()[0],
         "https://a.com/api.php/provide/vod/?ac=detail&wd=%E5%87%A1%E4%BA%BA+%E4%BF%AE%E4%BB%99&pg=1"
     );
-    // Feifan: page and limit are strings
+    // ff: page and limit are strings
     for name in [
         "ff-list.json",
         "ff-detail-page.json",
@@ -213,7 +214,7 @@ fn json_detail_puts_web_lines_last() {
 
 #[test]
 fn json_play_path_web_lines_go_last() {
-    // Hongniu: hnyun is a /play/xxx play page, originally before hnm3u8
+    // hn: hnyun is a /play/xxx play page, originally before hnm3u8
     for v in every_detail("hn-detail-page.json")
         .iter()
         .filter(|v| !v.lines.is_empty())
@@ -266,7 +267,7 @@ fn xml_list_and_detail() {
 
 #[test]
 fn xmlsea_detail() {
-    // Guangsu (Ocean CMS): the episode names end with the line name
+    // gs (Ocean CMS): the episode names end with the line name
     for v in every_detail("gs-detail-xmlsea.xml")
         .iter()
         .filter(|v| !v.lines.is_empty())
@@ -398,28 +399,28 @@ fn api_url_normalization() {
     };
     let cases = [
         (
-            "https://caiji.maotaizy.cc/api.php/provide/vod/at/josn/",
-            "https://caiji.maotaizy.cc/api.php/provide/vod/",
+            "https://caiji.site62.example/api.php/provide/vod/at/josn/",
+            "https://caiji.site62.example/api.php/provide/vod/",
         ),
         (
-            "https://xyezy.com/api.php/provide/vod/at/xmlsea/",
-            "https://xyezy.com/api.php/provide/vod/",
+            "https://site69.example/api.php/provide/vod/at/xmlsea/",
+            "https://site69.example/api.php/provide/vod/",
         ),
         (
-            "https://hhzyapi.com/api.php/provide/vod/from/hhm3u8/at/xml",
-            "https://hhzyapi.com/api.php/provide/vod/from/hhm3u8/",
+            "https://site40.example/api.php/provide/vod/from/hhm3u8/at/xml",
+            "https://site40.example/api.php/provide/vod/from/hhm3u8/",
         ),
         (
-            "  https://cj.rycjapi.com/api.php/provide/vod/?ac=list  ",
-            "https://cj.rycjapi.com/api.php/provide/vod/",
+            "  https://cj.site66.example/api.php/provide/vod/?ac=list  ",
+            "https://cj.site66.example/api.php/provide/vod/",
         ),
         (
-            "https://subocj.com/api.php/provide/vod",
-            "https://subocj.com/api.php/provide/vod/",
+            "https://site68.example/api.php/provide/vod",
+            "https://site68.example/api.php/provide/vod/",
         ),
         (
-            "HTTPS://jyzyapi.com/provide/vod/",
-            "https://jyzyapi.com/provide/vod/",
+            "HTTPS://site42.example/provide/vod/",
+            "https://site42.example/provide/vod/",
         ),
     ];
     for (input, expected) in cases {

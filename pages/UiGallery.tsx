@@ -232,8 +232,8 @@ export function UiGallery() {
         <Section title="分组列表">
           <ListSection title="播放源">
             <ListItem
-              title="量子资源"
-              subtitle="https://cj.lziapi.com/api.php/provide/vod/"
+              title="示例资源站"
+              subtitle="https://cj.site56.example/api.php/provide/vod/"
               leading={<IconTile icon="server" color="green" />}
               trailing={<Badge label="可用" variant="success" />}
               onPress={() => {}}

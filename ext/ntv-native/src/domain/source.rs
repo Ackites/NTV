@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn recognizes_media_urls() {
         assert!(is_media_url(
-            "https://v.lzcdn31.com/20261006/12413_83b015d8/index.m3u8"
+            "https://v.site49.example/20261006/12413_83b015d8/index.m3u8"
         ));
         assert!(is_media_url("HTTP://a.com/x.MP4?sign=1&t=2"));
         assert!(is_media_url("smb://nas/影视/肖申克的救赎.mkv"));
@@ -369,11 +369,11 @@ mod tests {
             assert!(is_media_url(url), "{url}");
         }
         assert!(!is_media_url(
-            "https://v.lzcdn31.com/share/9d0c28b6d738ff820e4fa6cb7e659344"
+            "https://v.site49.example/share/9d0c28b6d738ff820e4fa6cb7e659344"
         ));
-        assert!(!is_media_url("https://hn.bfvvs.com/play/b68YMXVe"));
+        assert!(!is_media_url("https://hn.site07.example/play/b68YMXVe"));
         assert!(!is_media_url(
-            "https://v.lzv40.com/20261103/P3YpNFhP/index.html"
+            "https://v.site61.example/20261103/P3YpNFhP/index.html"
         ));
         assert!(!is_media_url("ftp://a.com/x.mp4"));
         assert!(!is_media_url("/x.m3u8"));

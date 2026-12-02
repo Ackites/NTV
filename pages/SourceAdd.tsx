@@ -142,7 +142,7 @@ function InstanceForm(props: { plugin: Plugin }) {
               name.set(v);
               error.set(null);
             }}
-            placeholder={fallbackName() || "如：量子资源"}
+            placeholder={fallbackName() || "如：我的资源站"}
             accessibilityLabel="名称"
             returnKeyType="done"
             onSubmit={save}

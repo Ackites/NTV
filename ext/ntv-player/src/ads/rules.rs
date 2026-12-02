@@ -20,7 +20,7 @@
 //! - cut out only by a directory change (no fence): short, another directory, one of "other host / other shape" and one of "sandwiched / other frame rate".
 //!   Without a fence more evidence is needed: the feature itself may be split over several directories.
 //!
-//! "Sandwiched" has to be much shorter than the median because some sites (Ruyi, and some Liangzi sources) write a fence every 5 to 10 feature segments,
+//! "Sandwiched" has to be much shorter than the median because some sites (ry, and some lz sources) write a fence every 5 to 10 feature segments,
 //! which makes every unit short and sandwiched; going by position alone would delete the whole episode.
 
 use super::playlist::Unit;

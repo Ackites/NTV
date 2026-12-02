@@ -79,7 +79,7 @@ async function validate() {
   id, title, year,
   lines: [
     {
-      name: "量子线路",
+      name: "线路一",
       episodes: [
         { name: "第01集", url: "https://…/index.m3u8" },
         { name: "第02集", url: "https://…/share/abc", playable: false },
