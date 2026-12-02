@@ -1,5 +1,8 @@
 .nsh/
 target/
 build/
-# The release signature and tokens: this machine only, not in Git (see docs/release.md)
+# Release signing keys and their passwords are never committed (see docs/release.md)
 keys/
+*.jks
+*.keystore
+*.p12
