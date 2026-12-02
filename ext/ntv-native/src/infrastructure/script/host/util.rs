@@ -29,6 +29,15 @@ use crate::infrastructure::script::from_js;
 /// The `sleep` limit.
 const MAX_SLEEP: Duration = Duration::from_secs(10);
 
+/// At most this much XML (bytes) is parsed at once.
+const MAX_XML_INPUT: usize = 8 * 1024 * 1024;
+/// At most this many nodes in one XML document: more could not become JS objects within a call's memory anyway, and roxmltree's own tree
+/// (outside that memory) stays at tens of MB.
+const MAX_XML_NODES: u32 = 500_000;
+/// At most this many attributes in one XML element: roxmltree compares each attribute with the element's earlier ones, so the work grows with
+/// the square of their number (measured: 40000 in one element take a second, 8 MB of them about ten minutes).
+const MAX_XML_ATTRIBUTES: usize = 256;
+
 pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
     let util = Object::new(ctx.clone())?;
     util.set("base64Encode", Function::new(ctx.clone(), base64_encode)?)?;
@@ -211,19 +220,114 @@ fn resolve_url(
 }
 
 /// `util.parseXml(text)`: builds the element tree in JS directly (without a JSON text round trip).
+/// A DTD is accepted (an HTML error page starts with `<!DOCTYPE html>`), within the limits of [`check_xml`].
 fn parse_xml<'js>(ctx: Ctx<'js>, text: Coerced<String>) -> rquickjs::Result<JsValue<'js>> {
+    let text = text.0.trim_start_matches('\u{feff}');
+    check_xml(text).map_err(|e| js_error(&ctx, e))?;
     let options = roxmltree::ParsingOptions {
         allow_dtd: true,
+        nodes_limit: MAX_XML_NODES,
         ..roxmltree::ParsingOptions::default()
     };
-    let doc =
-        roxmltree::Document::parse_with_options(text.0.trim_start_matches('\u{feff}'), options)
-            .map_err(|e| js_error(&ctx, format!("XML 格式错误：{e}")))?;
-    Ok(js_element(&ctx, doc.root_element())?.into_value())
+    let doc = roxmltree::Document::parse_with_options(text, options).map_err(|e| {
+        js_error(
+            &ctx,
+            match e {
+                roxmltree::Error::NodesLimitReached => {
+                    format!("XML 太大（最多 {MAX_XML_NODES} 个节点）")
+                }
+                e => format!("XML 格式错误：{e}"),
+            },
+        )
+    })?;
+    Ok(js_tree(&ctx, doc.root_element())?.into_value())
 }
 
-/// One element → `{ tag, attrs, text, children }`: `tag` has no namespace prefix, `text` is the direct text (CDATA included) trimmed
-/// and `children` holds only child elements.
+/// What roxmltree is not handed: too much input, declared entities (each reference repeats the entity's text, so a few KB expand into
+/// gigabytes; roxmltree only bounds references nested inside entities) and an element with too many attributes.
+fn check_xml(text: &str) -> Result<(), String> {
+    if text.len() > MAX_XML_INPUT {
+        return Err(format!(
+            "XML 太大（最多 {} MB）",
+            MAX_XML_INPUT / 1024 / 1024
+        ));
+    }
+    if text.contains("<!ENTITY") {
+        return Err("XML 里的 <!ENTITY> 声明不支持".to_owned());
+    }
+    if most_attributes(text) > MAX_XML_ATTRIBUTES {
+        return Err(format!(
+            "XML 的一个元素属性太多（最多 {MAX_XML_ATTRIBUTES} 个）"
+        ));
+    }
+    Ok(())
+}
+
+/// The most attributes one tag of `text` can hold: the `=` signs inside a tag outside quoted values (every XML attribute has one).
+/// Comments, CDATA, processing instructions and declarations are skipped; one pass over the text.
+fn most_attributes(text: &str) -> usize {
+    let mut most = 0;
+    let mut rest = text;
+    while let Some(start) = rest.find('<') {
+        rest = &rest[start..];
+        let skip_to = [
+            ("<!--", "-->"),
+            ("<![CDATA[", "]]>"),
+            ("<?", "?>"),
+            ("<!", ">"),
+        ]
+        .into_iter()
+        .find(|(open, _)| rest.starts_with(open))
+        .map(|(_, close)| close);
+        if let Some(close) = skip_to {
+            match rest.find(close) {
+                Some(end) => rest = &rest[end + close.len()..],
+                None => break,
+            }
+            continue;
+        }
+        let (mut count, mut quote, mut end) = (0, None, rest.len());
+        for (i, b) in rest.bytes().enumerate().skip(1) {
+            match quote {
+                Some(q) if b == q => quote = None,
+                Some(_) => {}
+                None => match b {
+                    b'"' | b'\'' => quote = Some(b),
+                    b'=' => count += 1,
+                    b'>' => {
+                        end = i + 1;
+                        break;
+                    }
+                    _ => {}
+                },
+            }
+        }
+        most = most.max(count);
+        rest = &rest[end..];
+    }
+    most
+}
+
+/// The element tree as objects `{ tag, attrs, text, children }`, built level by level in a loop rather than a Rust call per level:
+/// recursing, a deeply nested document overflowed the plugin thread's stack and took the whole app down.
+fn js_tree<'js>(ctx: &Ctx<'js>, root: roxmltree::Node<'_, '_>) -> rquickjs::Result<Object<'js>> {
+    let top = js_element(ctx, root)?;
+    // The elements whose children are still to be added, with their objects
+    let mut pending = vec![(root, top.clone())];
+    while let Some((node, object)) = pending.pop() {
+        let children = rquickjs::Array::new(ctx.clone())?;
+        for (i, child) in node.children().filter(|c| c.is_element()).enumerate() {
+            let child_object = js_element(ctx, child)?;
+            children.set(i, child_object.clone())?;
+            pending.push((child, child_object));
+        }
+        object.set("children", children)?;
+    }
+    Ok(top)
+}
+
+/// One element → `{ tag, attrs, text }` (its `children` are added by [`js_tree`]): `tag` has no namespace prefix and `text` is the direct
+/// text (CDATA included) trimmed.
 fn js_element<'js>(ctx: &Ctx<'js>, node: roxmltree::Node<'_, '_>) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
     object.set("tag", node.tag_name().name())?;
@@ -238,11 +342,6 @@ fn js_element<'js>(ctx: &Ctx<'js>, node: roxmltree::Node<'_, '_>) -> rquickjs::R
         .filter_map(|c| c.text())
         .collect();
     object.set("text", text.trim())?;
-    let children = rquickjs::Array::new(ctx.clone())?;
-    for (i, child) in node.children().filter(|c| c.is_element()).enumerate() {
-        children.set(i, js_element(ctx, child)?)?;
-    }
-    object.set("children", children)?;
     Ok(object)
 }
 
@@ -295,6 +394,17 @@ pub(crate) fn sign(algorithm: &str, key: &[u8], input: &[u8]) -> Result<Vec<u8>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn most_attributes_skips_values_comments_cdata_and_instructions() {
+        let xml = r#"<!-- a=1 b=2 c=3 --><?pi a=1 b=2 c=3?><r x='1' y="a=b"><![CDATA[p=1 q=2 r=3 s=4 <t=1>]]><e/></r>"#;
+        assert_eq!(most_attributes(xml), 2);
+        assert_eq!(most_attributes("<a b=\"1\" c='2' d=\"3\"/>"), 3);
+        assert_eq!(most_attributes("text only"), 0);
+        // An unclosed tag counts to the end, an unclosed comment stops the count
+        assert_eq!(most_attributes("<a b=1 c=2"), 2);
+        assert_eq!(most_attributes("<!-- <a b=1 c=2>"), 0);
+    }
 
     #[test]
     fn hash_and_hmac() {

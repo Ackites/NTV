@@ -199,7 +199,7 @@ const r = await http.request({ method: "PROPFIND", url: base, headers: { Depth: 
 
 - `tag` 不含命名空间前缀：`<d:href>` 的 `tag` 是 `"href"`；
 - `text` 只是这个元素自己的直接文本，不含子元素的；
-- 格式错误抛错“XML 格式错误：…”。
+- 格式错误抛错“XML 格式错误：…”。可以有 DOCTYPE，但声明了 `<!ENTITY>` 的文档不收（每次引用都重复一遍实体，几 KB 能展开成几个 GB），超过 8 MB、一个元素超过 256 个属性、超过 50 万个节点的也不收。
 
 ```js
 const hrefs = util

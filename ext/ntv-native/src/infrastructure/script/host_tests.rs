@@ -141,6 +141,19 @@ export function cryptoTools() {
     error,
   ];
 }
+export function xmlLimits() {
+  const reason = (text) => { try { return util.parseXml(text).tag; } catch (e) { return e.message; } };
+  const nest = (n) => "<a>".repeat(n) + "</a>".repeat(n);
+  const attrs = (n) => "<a" + Array.from({ length: n }, (_, i) => ` a${i}="1"`).join("") + "/>";
+  return [
+    reason(nest(100000)),
+    reason('<!DOCTYPE r [<!ENTITY big "xxxx">]><r>&big;&big;</r>'),
+    reason(attrs(256)),
+    reason(attrs(257)),
+    reason("<!DOCTYPE html> <html><head><title>404</title></head></html>"),
+  ];
+}
+
 export function htmlMemory() {
   // Each document of 150000 tags is counted at about 37 MB: three are held at once, the fourth is refused
   const page = "<p>".repeat(150000);
@@ -465,6 +478,24 @@ fn cached_requests_go_online_once_per_plugin() {
     // The same plugin calling again hits every cache, so only the call without cache goes out
     let (_, again) = run(&storage, "cache-a", "cached", &[]);
     assert_eq!(again.sent.borrow().len(), 1);
+}
+
+#[test]
+fn parse_xml_handles_deep_nesting_and_limits_entities_and_attributes() {
+    let (value, _) = ok("xmlLimits");
+    let reasons: Vec<&str> = value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    // A hundred thousand levels used to overflow the plugin thread's stack and take the app down
+    assert_eq!(reasons[0], "a");
+    assert!(reasons[1].contains("<!ENTITY>"), "{value}");
+    assert_eq!(reasons[2], "a");
+    assert!(reasons[3].contains("属性太多"), "{value}");
+    // A plain DOCTYPE still parses (an HTML error page)
+    assert_eq!(reasons[4], "html");
 }
 
 #[test]

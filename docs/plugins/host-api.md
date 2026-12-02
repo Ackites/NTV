@@ -199,7 +199,7 @@ The elements of `util.parseXml`:
 
 - `tag` has no namespace prefix: `<d:href>` gives the `tag` `"href"`;
 - `text` is only this element's own direct text, not that of its children;
-- Malformed input throws "XML format error: ...".
+- Malformed input throws "XML format error: ...". A DOCTYPE is accepted, but a document declaring `<!ENTITY>` is refused (each reference repeats the entity, so a few KB can expand into gigabytes), as are more than 8 MB, more than 256 attributes in one element and more than 500,000 nodes.
 
 ```js
 const hrefs = util
