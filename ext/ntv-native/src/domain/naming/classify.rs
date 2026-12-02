@@ -333,7 +333,7 @@ fn is_release_folder(folder: &ParsedName, groups: &[Group]) -> bool {
 
 /// Merges several groups into one: the title comes from the group with the most files (the folder name takes over afterwards), the other titles become aliases and all the files join.
 fn merge_groups(mut groups: Vec<Group>) -> Group {
-    groups.sort_by(|a, b| b.files.len().cmp(&a.files.len()));
+    groups.sort_by_key(|g| std::cmp::Reverse(g.files.len()));
     let mut rest = groups.into_iter();
     let mut first = rest.next().expect("至少两组");
     for g in rest {

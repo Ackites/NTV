@@ -618,11 +618,10 @@ fn cjk_marker(word: &str) -> Option<Marker> {
         } else if let Some(t) = tail.strip_prefix(['季', '部']) {
             season = Some(n);
             t
-        } else if let Some(t) = tail.strip_prefix(['集', '话', '話', '期', '回']) {
+        } else {
+            let t = tail.strip_prefix(['集', '话', '話', '期', '回'])?;
             episode = Some(n);
             t
-        } else {
-            return None;
         };
     }
     if rest == word {

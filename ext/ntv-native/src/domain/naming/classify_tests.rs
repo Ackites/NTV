@@ -22,11 +22,11 @@ fn dir(name: &str) -> ShelfEntry {
     }
 }
 
-/// Every work: (title, year, the line names with their file names)
-fn summary(
-    shelf: &Shelf,
-    entries: &[ShelfEntry],
-) -> Vec<(String, Option<String>, Vec<(String, Vec<String>)>)> {
+/// One work: (title, year, the line names with their file names).
+type WorkSummary = (String, Option<String>, Vec<(String, Vec<String>)>);
+
+/// Every work.
+fn summary(shelf: &Shelf, entries: &[ShelfEntry]) -> Vec<WorkSummary> {
     shelf
         .works
         .iter()
