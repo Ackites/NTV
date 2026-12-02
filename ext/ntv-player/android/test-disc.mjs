@@ -15,11 +15,16 @@ main(() => {
   try {
     const disc = path.join(android, "java", "com", "ntv", "player", "disc");
     const sources = ["Bytes", "DiscException", "M2ts", "Udf", "DiscLayout"].map((n) => path.join(disc, `${n}.java`));
+    // The disc code reads its texts through Texts (plain Java), tested here too
+    sources.push(path.join(android, "java", "com", "ntv", "player", "Texts.java"));
     sources.push(path.join(android, "test", "com", "ntv", "player", "disc", "DiscTest.java"));
+    sources.push(path.join(android, "test", "com", "ntv", "player", "TextsTest.java"));
     javac({ sources, out: work, work });
     const fixtures = path.join(android, "..", "tests", "fixtures", "disc");
-    const result = spawnSync(jdk("java"), ["-Dstdout.encoding=UTF-8", "-cp", work, "com.ntv.player.disc.DiscTest", fixtures], { stdio: "inherit" });
-    process.exitCode = result.status ?? 1;
+    const run = (main, ...args) => spawnSync(jdk("java"), ["-Dstdout.encoding=UTF-8", "-cp", work, main, ...args], { stdio: "inherit" }).status ?? 1;
+    const discStatus = run("com.ntv.player.disc.DiscTest", fixtures);
+    const textsStatus = run("com.ntv.player.TextsTest");
+    process.exitCode = discStatus || textsStatus;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

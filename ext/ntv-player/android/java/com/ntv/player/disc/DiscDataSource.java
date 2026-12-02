@@ -105,7 +105,7 @@ public final class DiscDataSource implements DataSource {
         if (layout.isPlain()) return upstream.open(dataSpec);
         spec = dataSpec;
         long total = layout.tsLength();
-        if (total >= 0 && dataSpec.position > total) throw new IOException("位置越过了结尾：" + dataSpec.position);
+        if (total >= 0 && dataSpec.position > total) throw new IOException("the position is past the end: " + dataSpec.position);
         long available = total < 0 ? C.LENGTH_UNSET : total - dataSpec.position;
         remaining = dataSpec.length != C.LENGTH_UNSET ? (available == C.LENGTH_UNSET ? dataSpec.length : Math.min(dataSpec.length, available))
                 : available;

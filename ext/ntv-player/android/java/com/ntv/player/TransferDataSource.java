@@ -80,7 +80,7 @@ final class TransferDataSource extends BaseDataSource {
     @Override
     public int read(byte[] buffer, int offset, int length) throws IOException {
         if (delegate != null) return delegate.read(buffer, offset, length);
-        if (reader == null) throw new IOException("没有打开");
+        if (reader == null) throw new IOException("not open");
         int n;
         try {
             n = reader.read(buffer, offset, length);

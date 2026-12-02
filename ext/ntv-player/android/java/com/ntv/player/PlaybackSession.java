@@ -158,9 +158,9 @@ final class PlaybackSession {
                 .setActions(actions)
                 .setState(stateCode(), positionMs(), speed(), SystemClock.elapsedRealtime())
                 .addCustomAction(new PlaybackState.CustomAction.Builder(
-                        CUSTOM_REWIND, "后退 " + SKIP_SECONDS + " 秒", android.R.drawable.ic_media_rew).build())
+                        CUSTOM_REWIND, Texts.get("notice.back_seconds", "seconds", SKIP_SECONDS), android.R.drawable.ic_media_rew).build())
                 .addCustomAction(new PlaybackState.CustomAction.Builder(
-                        CUSTOM_FORWARD, "前进 " + SKIP_SECONDS + " 秒", android.R.drawable.ic_media_ff).build())
+                        CUSTOM_FORWARD, Texts.get("notice.forward_seconds", "seconds", SKIP_SECONDS), android.R.drawable.ic_media_ff).build())
                 .build();
         session.setPlaybackState(state);
         NtvPlaybackService.invalidate(this);
@@ -186,7 +186,7 @@ final class PlaybackSession {
     String text() {
         if (cast == null) return subtitle;
         String device = cast.optString("deviceName", "");
-        return device.isEmpty() ? "投屏中" : "投屏到 " + device;
+        return device.isEmpty() ? Texts.get("notice.casting") : Texts.get("notice.casting_to", "device", device);
     }
 
     boolean hasNext() {

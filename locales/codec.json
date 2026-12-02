@@ -1,0 +1,43 @@
+{
+  "_version": 2,
+  "codec.dolby_vision": {
+    "en": "Dolby Vision",
+    "zh": "杜比视界"
+  },
+  "codec.dolby_vision_profile": {
+    "en": "Dolby Vision P%{profile}",
+    "zh": "杜比视界 P%{profile}"
+  },
+  "codec.mono": {
+    "en": "Mono",
+    "zh": "单声道"
+  },
+  "codec.stereo": {
+    "en": "Stereo",
+    "zh": "立体声"
+  },
+  "codec.channels": {
+    "en": "%{count} channels",
+    "zh": "%{count} 声道"
+  },
+  "codec.dv_profile5": {
+    "en": "This device does not support Dolby Vision profile 5: switch to an HDR line",
+    "zh": "这台设备不支持杜比视界配置档 5，请换 HDR 线路"
+  },
+  "codec.unsupported": {
+    "en": "The device's decoder does not support this video",
+    "zh": "设备的解码器不支持这个视频"
+  },
+  "codec.unsupported_spec": {
+    "en": "The device's decoder does not support this video (%{spec})",
+    "zh": "设备的解码器不支持这个视频（%{spec}）"
+  },
+  "codec.audio_track": {
+    "en": "Audio %{number}",
+    "zh": "音轨 %{number}"
+  },
+  "codec.subtitle_track": {
+    "en": "Subtitles %{number}",
+    "zh": "字幕 %{number}"
+  }
+}

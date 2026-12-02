@@ -1,0 +1,95 @@
+{
+  "_version": 2,
+  "disc.incomplete": {
+    "en": "The file is incomplete: cannot read %{length} bytes at %{position}",
+    "zh": "文件不完整：在 %{position} 处读不到 %{length} 字节"
+  },
+  "disc.incomplete_dir": {
+    "en": "The file is incomplete: cannot read the directory %{name}",
+    "zh": "文件不完整：读不到目录 %{name}"
+  },
+  "disc.dvd": {
+    "en": "DVD ISO images are not supported yet, only Blu-ray discs",
+    "zh": "DVD 的 ISO 暂不支持，只支持蓝光原盘"
+  },
+  "disc.not_bluray": {
+    "en": "This ISO is not a Blu-ray disc (no BDMV/STREAM)",
+    "zh": "这个 ISO 不是蓝光原盘（没有 BDMV/STREAM）"
+  },
+  "disc.no_video": {
+    "en": "The Blu-ray disc has no video files (BDMV/STREAM is empty)",
+    "zh": "蓝光原盘里没有视频文件（BDMV/STREAM 是空的）"
+  },
+  "disc.encrypted": {
+    "en": "An encrypted Blu-ray disc (AACS) cannot be played directly",
+    "zh": "加密的蓝光原盘（AACS），不能直接播放"
+  },
+  "disc.udf_no_volume": {
+    "en": "Not a valid UDF disc image (no partition or logical volume)",
+    "zh": "不是有效的 UDF 光盘镜像（没有分区或逻辑卷）"
+  },
+  "disc.udf_block_size": {
+    "en": "Unsupported UDF block size: %{size}",
+    "zh": "不支持的 UDF 块大小：%{size}"
+  },
+  "disc.udf_no_fileset": {
+    "en": "Not a valid UDF disc image (no file set descriptor)",
+    "zh": "不是有效的 UDF 光盘镜像（找不到文件集描述符）"
+  },
+  "disc.udf_bad_root": {
+    "en": "Not a valid UDF disc image (the root is not a directory)",
+    "zh": "不是有效的 UDF 光盘镜像（根目录不是目录）"
+  },
+  "disc.udf_no_anchor": {
+    "en": "Not a UDF disc image (no anchor)",
+    "zh": "不是 UDF 光盘镜像（找不到锚点）"
+  },
+  "disc.udf_bad_map": {
+    "en": "The UDF partition map is damaged",
+    "zh": "UDF 分区映射损坏"
+  },
+  "disc.udf_partition_kind": {
+    "en": "Unsupported UDF partition type: %{kind}",
+    "zh": "不支持的 UDF 分区类型：%{kind}"
+  },
+  "disc.metadata_partition": {
+    "en": "the metadata partition",
+    "zh": "元数据分区"
+  },
+  "disc.udf_map_kind": {
+    "en": "Unsupported UDF partition map type: %{kind}",
+    "zh": "不支持的 UDF 分区映射类型：%{kind}"
+  },
+  "disc.udf_bad_entry": {
+    "en": "A UDF file entry is damaged: %{name}",
+    "zh": "UDF 文件条目损坏：%{name}"
+  },
+  "disc.udf_ad_kind": {
+    "en": "Wrong UDF allocation descriptor type: %{kind}",
+    "zh": "UDF 分配描述符类型不对：%{kind}"
+  },
+  "disc.udf_ad_depth": {
+    "en": "UDF allocation descriptors chain too deep",
+    "zh": "UDF 分配描述符续接太深"
+  },
+  "disc.udf_bad_aed": {
+    "en": "A UDF allocation extent descriptor is damaged",
+    "zh": "UDF 分配扩展描述符损坏"
+  },
+  "disc.udf_dir_size": {
+    "en": "A UDF directory is too large: %{name}",
+    "zh": "UDF 目录太大：%{name}"
+  },
+  "disc.udf_partition_ref": {
+    "en": "Wrong UDF partition reference: %{partition}",
+    "zh": "UDF 分区引用不对：%{partition}"
+  },
+  "disc.udf_bad_metadata": {
+    "en": "The UDF metadata partition is damaged",
+    "zh": "UDF 元数据分区损坏"
+  },
+  "disc.udf_metadata_bounds": {
+    "en": "Out of the UDF metadata partition: block %{block}",
+    "zh": "UDF 元数据分区越界：块 %{block}"
+  }
+}

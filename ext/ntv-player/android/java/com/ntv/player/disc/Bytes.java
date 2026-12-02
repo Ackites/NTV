@@ -1,5 +1,7 @@
 package com.ntv.player.disc;
 
+import com.ntv.player.Texts;
+
 import java.io.IOException;
 
 /** A file that can be read by position (over ranges on the network, a local file in tests), used to detect the format and parse the UDF. */
@@ -14,7 +16,7 @@ public interface Bytes {
     default byte[] readFully(long position, int length) throws IOException {
         byte[] buffer = new byte[length];
         int n = read(position, buffer, 0, length);
-        if (n < length) throw new DiscException("文件不完整：在 " + position + " 处读不到 " + length + " 字节");
+        if (n < length) throw new DiscException(Texts.get("disc.incomplete", "position", position, "length", length));
         return buffer;
     }
 }

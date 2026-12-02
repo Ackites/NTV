@@ -44,9 +44,9 @@ public final class NtvDownloadJob extends JobService {
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .build();
         try {
-            if (scheduler.schedule(job) != JobScheduler.RESULT_SUCCESS) Log.w(TAG, "安排下载作业失败");
+            if (scheduler.schedule(job) != JobScheduler.RESULT_SUCCESS) Log.w(TAG, "scheduling the download job failed");
         } catch (RuntimeException e) {
-            Log.w(TAG, "安排下载作业失败", e);
+            Log.w(TAG, "scheduling the download job failed", e);
         }
     }
 

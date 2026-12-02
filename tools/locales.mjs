@@ -1,7 +1,7 @@
 // Checks the app's translations in locales/ and generates lib/i18n-keys.ts, the keys and their %{name} arguments, so that tsc (nsh check)
 // rejects an unknown key or a missing argument in lib/i18n's t(). nsh 0.7.2 reads locales/ but does not type the keys yet; once an nsh
-// version generates .nsh/types/nsh/translations.d.ts, lib/i18n-keys.ts goes. The Rust crates read the same files with tr! (ntv-i18n):
-// each call's key and argument names are checked here too (lib/rust-texts.mjs).
+// version generates .nsh/types/nsh/translations.d.ts, lib/i18n-keys.ts goes. The Rust crates read the same files with tr! (ntv-i18n)
+// and the player's Java with Texts.get: each call's key and argument names are checked here too (lib/native-texts.mjs).
 //
 // The files: locales/<area>.json in rust-i18n's `_version: 2` form, each key followed by its text in every language:
 //   { "_version": 2, "mine.title": { "en": "Mine", "zh": "我的" } }
@@ -13,7 +13,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isMain, main, repo } from "./lib/run.mjs";
-import { checkRustTexts } from "./lib/rust-texts.mjs";
+import { checkNativeTexts } from "./lib/native-texts.mjs";
 
 /** The languages of the app's texts. */
 export const LANGUAGES = ["en", "zh"];
@@ -78,8 +78,8 @@ export function keysModule(keys) {
 if (isMain(import.meta.url)) {
   main(() => {
     const keys = readTranslations();
-    const rust = checkRustTexts(repo, keys);
-    if (rust.problems.length) throw new Error(`the Rust crates' tr! calls have problems:\n  ${rust.problems.join("\n  ")}`);
+    const native = checkNativeTexts(repo, keys);
+    if (native.problems.length) throw new Error(`the native code's texts have problems:\n  ${native.problems.join("\n  ")}`);
     const module = keysModule(keys);
     if (process.argv.includes("--check")) {
       let current = "";
@@ -87,10 +87,10 @@ if (isMain(import.meta.url)) {
         current = readFileSync(OUT, "utf8");
       } catch {}
       if (current !== module) throw new Error("lib/i18n-keys.ts is out of date: run node tools/locales.mjs and commit it");
-      console.log(`${keys.size} texts in ${LANGUAGES.join(" and ")}, ${rust.count} tr! calls in Rust, lib/i18n-keys.ts up to date`);
+      console.log(`${keys.size} texts in ${LANGUAGES.join(" and ")}, ${native.rust} tr! calls in Rust, ${native.java} Texts.get calls in Java, lib/i18n-keys.ts up to date`);
       return;
     }
     writeFileSync(OUT, module);
-    console.log(`${keys.size} texts in ${LANGUAGES.join(" and ")}, ${rust.count} tr! calls in Rust → ${path.relative(repo, OUT)}`);
+    console.log(`${keys.size} texts in ${LANGUAGES.join(" and ")}, ${native.rust} tr! calls in Rust, ${native.java} Texts.get calls in Java → ${path.relative(repo, OUT)}`);
   });
 }

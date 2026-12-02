@@ -34,7 +34,7 @@ public final class TransferConfig {
     public TransferConfig(int blockSize, int maxSpanBlocks, int capacityBlocks, long lingerMs, long renewTimeoutMs,
                           int maxAttempts, long retryBaseMs, long rampBytes) {
         if (blockSize <= 0 || maxSpanBlocks <= 0 || capacityBlocks < 2 || maxAttempts <= 0) {
-            throw new IllegalArgumentException("传输参数无效");
+            throw new IllegalArgumentException("invalid transfer settings");
         }
         this.blockSize = blockSize;
         this.maxSpanBlocks = maxSpanBlocks;

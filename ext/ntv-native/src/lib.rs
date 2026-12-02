@@ -45,7 +45,7 @@ use infrastructure::{
     worker,
 };
 
-/// What is exported to TSX: `import { Catalog, LibraryFiles, Plugins, Resolvers, Sources, Texts, Themes } from "ntv-native"`.
+/// What is exported to TSX: `import { Catalog, LibraryFiles, Plugins, Resolvers, Sources, Themes } from "ntv-native"`.
 #[native_module("ntv-native")]
 fn native(registry: &mut Registry) {
     registry.module::<Plugins>();
@@ -54,20 +54,6 @@ fn native(registry: &mut Registry) {
     registry.module::<Resolvers>();
     registry.module::<Themes>();
     registry.module::<LibraryFiles>();
-    registry.module::<Texts>();
-}
-
-/// The language of the texts the Rust crates make (errors, labels, names), which the app sets to the one it shows: one for the
-/// process, read by ntv-player and ntv-smb too (ntv-i18n).
-#[module]
-pub struct Texts;
-
-#[module]
-impl Texts {
-    /// Makes the texts in `language` from now on: `en`, `zh` or a tag of either, English for any other.
-    pub fn set_language(language: String) {
-        ntv_i18n::set_language(ntv_i18n::Language::from_tag(&language));
-    }
 }
 
 /// Runs one call on a plugin thread, registering its cancellation token and turning a failure into a message in the app's language.

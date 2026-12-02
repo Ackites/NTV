@@ -34,8 +34,9 @@ final class DownloadNotice {
             else sum += p;
         }
         String title = notMetRequirements != 0
-                ? "等待网络"
-                : active > 0 ? "正在下载 " + active + " 项" : "准备下载";
+                ? Texts.get("notice.waiting_network")
+                : active == 1 ? Texts.get("notice.downloading.one", "count", active)
+                : active > 1 ? Texts.get("notice.downloading.other", "count", active) : Texts.get("notice.preparing");
         Notification.Builder builder = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
                 .setContentTitle(title)
@@ -49,8 +50,9 @@ final class DownloadNotice {
 
     private static void channel(Context context) {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm == null || nm.getNotificationChannel(CHANNEL) != null) return;
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "下载", NotificationManager.IMPORTANCE_LOW);
+        // Created or renamed every time, so the name follows the app's language
+        if (nm == null) return;
+        NotificationChannel channel = new NotificationChannel(CHANNEL, Texts.get("notice.downloads_channel"), NotificationManager.IMPORTANCE_LOW);
         channel.setShowBadge(false);
         nm.createNotificationChannel(channel);
     }

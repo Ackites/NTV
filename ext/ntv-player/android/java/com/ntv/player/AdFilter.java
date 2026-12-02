@@ -53,7 +53,7 @@ final class AdFilter implements HlsPlaylistParserFactory {
             String stripped = nativeStrip(uri.toString(), text);
             return stripped == null ? bytes : stripped.getBytes(StandardCharsets.UTF_8);
         } catch (Throwable t) {
-            Log.w(TAG, "去广告失败，按原样播放", t);
+            Log.w(TAG, "stripping ads failed, playing as is", t);
             return bytes;
         }
     }

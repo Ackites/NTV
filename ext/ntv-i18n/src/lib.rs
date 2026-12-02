@@ -80,6 +80,13 @@ impl Texts {
         Self(texts)
     }
 
+    /// Every key with its text in `language`, `%{name}`s unfilled (handed to code that fills them itself, such as the player's Java side).
+    pub fn entries(&self, language: Language) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .map(move |(key, texts)| (key.as_str(), texts[language as usize].as_str()))
+    }
+
     /// The text of `key` in `language` with each `%{name}` replaced by the value of `name` in `args` (a name without a value stays as
     /// it is); the key itself for a key it does not have, which `tools/locales.mjs` rules out.
     pub fn text(&self, language: Language, key: &str, args: &[(&str, &dyn Display)]) -> String {
@@ -148,6 +155,14 @@ mod tests {
             texts().text(Language::En, "b.greet", &[("name", &"Ann"), ("n", &3)]),
             "Hello, Ann! Ann 3 %{missing}"
         );
+    }
+
+    #[test]
+    fn entries_list_every_key_in_one_language() {
+        let texts = texts();
+        let mut entries: Vec<_> = texts.entries(Language::Zh).collect();
+        entries.sort();
+        assert_eq!(entries, [("a.hello", "你好"), ("b.greet", "%{name}，你好")]);
     }
 
     #[test]

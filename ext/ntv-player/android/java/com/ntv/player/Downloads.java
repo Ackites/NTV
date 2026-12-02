@@ -134,7 +134,7 @@ public final class Downloads {
 
                     @Override
                     public void onDownloadChanged(DownloadManager dm, Download download, Exception error) {
-                        if (error != null) Log.w(TAG, "下载出错：" + download.request.id, error);
+                        if (error != null) Log.w(TAG, "download failed: " + download.request.id, error);
                         refresh();
                         keepAlive(app);
                     }
@@ -159,7 +159,7 @@ public final class Downloads {
         JSONObject task = new JSONObject(json);
         String id = task.getString("id");
         Media media = Media.of(task.getJSONObject("media"));
-        if (media == null) throw new JSONException("下载缺少地址");
+        if (media == null) throw new JSONException("a download needs an address");
         JSONObject data = new JSONObject();
         data.put("media", media.toJson());
         data.put("title", task.optString("title", ""));
@@ -296,7 +296,7 @@ public final class Downloads {
                 // The service moves itself to the foreground when a download is in progress and stops at once when there is none
                 DownloadService.start(context, NtvDownloadService.class);
             } catch (RuntimeException e) {
-                Log.w(TAG, "启动下载服务失败", e);
+                Log.w(TAG, "starting the download service failed", e);
             }
         }
     }
@@ -331,11 +331,11 @@ public final class Downloads {
                 }
             }
         } catch (Exception e) {
-            Log.w(TAG, "读取下载列表失败", e);
+            Log.w(TAG, "reading the download list failed", e);
         }
         // An unreadable download (an old format, broken data) cannot be seen or deleted in the UI, so it goes along with its data and the space returns to the user
         for (String id : unreadable) {
-            Log.w(TAG, "删除读不了的下载：" + id);
+            Log.w(TAG, "deleting an unreadable download: " + id);
             m.removeDownload(id);
         }
         refresh();
@@ -377,7 +377,7 @@ public final class Downloads {
                 snapshot.putAll(next);
             }
         } catch (Exception e) {
-            Log.w(TAG, "刷新下载列表失败", e);
+            Log.w(TAG, "refreshing the download list failed", e);
         }
         if (active) MAIN.postDelayed(tick, TICK_MS);
     }

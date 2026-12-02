@@ -70,7 +70,7 @@ final class Fetch implements Runnable {
                     }
                     try (Response response = c.execute()) {
                         if (handle(response)) return;
-                        error = new IOException("连接提前断开");
+                        error = new IOException("the connection ended early");
                     }
                 } catch (IOException e) {
                     if (cancelled) return;
@@ -101,10 +101,10 @@ final class Fetch implements Runnable {
                 return true;
             }
             long expected = expectedStart();
-            if (range.start != expected) throw new IOException("服务器给的区间从 " + range.start + " 开始，要的是 " + expected);
+            if (range.start != expected) throw new IOException("the server's range starts at " + range.start + ", " + expected + " was asked for");
             if (!stream.onHeaders(this, range.total, response.headers().toMultimap())) return true;
             ResponseBody body = response.body();
-            if (body == null) throw new IOException("响应没有正文");
+            if (body == null) throw new IOException("the response has no body");
             return receive(body.byteStream());
         }
         if (code == 416) {

@@ -1,5 +1,7 @@
 package com.ntv.player.disc;
 
+import com.ntv.player.Texts;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -158,14 +160,14 @@ public final class Udf {
                 break;
             }
         }
-        if (lvd == null || physicalPartition < 0) throw new DiscException("不是有效的 UDF 光盘镜像（没有分区或逻辑卷）");
+        if (lvd == null || physicalPartition < 0) throw new DiscException(Texts.get("disc.udf_no_volume"));
         blockSize = (int) u32(lvd, 212);
-        if (blockSize != SECTOR) throw new DiscException("不支持的 UDF 块大小：" + blockSize);
+        if (blockSize != SECTOR) throw new DiscException(Texts.get("disc.udf_block_size", "size", blockSize));
         readMaps(lvd);
         byte[] fsd = read(lb(u32(lvd, 248 + 4), u16(lvd, 248 + 8)), SECTOR);
-        if (u16(fsd, 0) != TAG_FSD) throw new DiscException("不是有效的 UDF 光盘镜像（找不到文件集描述符）");
+        if (u16(fsd, 0) != TAG_FSD) throw new DiscException(Texts.get("disc.udf_no_fileset"));
         root = entry("", u32(fsd, 400 + 4), u16(fsd, 400 + 8));
-        if (!root.directory) throw new DiscException("不是有效的 UDF 光盘镜像（根目录不是目录）");
+        if (!root.directory) throw new DiscException(Texts.get("disc.udf_bad_root"));
     }
 
     /** The anchor volume descriptor pointer: sector 256, or the last sector when that is wrong (some burning tools only write it at the end). */
@@ -177,7 +179,7 @@ public final class Udf {
             d = bytes.readFully((length / SECTOR - 1) * SECTOR, SECTOR);
             if (u16(d, 0) == TAG_AVDP) return d;
         }
-        throw new DiscException("不是 UDF 光盘镜像（找不到锚点）");
+        throw new DiscException(Texts.get("disc.udf_no_anchor"));
     }
 
     /** The partition map: type 1 is a physical partition while type 2 accepts only a UDF metadata partition, whose metadata file's extents are read. */
@@ -188,18 +190,18 @@ public final class Udf {
             int type = lvd[pos] & 0xFF;
             int length = lvd[pos + 1] & 0xFF;
             if (length < 6) break;
-            if (pos + length > lvd.length) throw new DiscException("UDF 分区映射损坏");
+            if (pos + length > lvd.length) throw new DiscException(Texts.get("disc.udf_bad_map"));
             if (type == 1) {
                 maps.add(new int[] {MAP_PHYSICAL, u16(lvd, pos + 4)});
             } else if (type == 2 && length >= 64) {
                 String id = new String(lvd, pos + 5, 23, StandardCharsets.US_ASCII);
                 if (!id.startsWith("*UDF Metadata Partition")) {
-                    throw new DiscException("不支持的 UDF 分区类型：" + id.trim());
+                    throw new DiscException(Texts.get("disc.udf_partition_kind", "kind", id.trim()));
                 }
                 maps.add(new int[] {MAP_METADATA, u16(lvd, pos + 38)});
-                metadataExtents = entry("元数据分区", u32(lvd, pos + 40), MAP_PHYSICAL_REF).extents;
+                metadataExtents = entry(Texts.get("disc.metadata_partition"), u32(lvd, pos + 40), MAP_PHYSICAL_REF).extents;
             } else {
-                throw new DiscException("不支持的 UDF 分区映射类型：" + type);
+                throw new DiscException(Texts.get("disc.udf_map_kind", "kind", type));
             }
             pos += length;
         }
@@ -218,7 +220,7 @@ public final class Udf {
     private Entry entry(String name, long block, int partition) throws IOException {
         byte[] fe = read(lb(block, partition), SECTOR);
         int tag = u16(fe, 0);
-        if (tag != TAG_FE && tag != TAG_EFE) throw new DiscException("UDF 文件条目损坏：" + name);
+        if (tag != TAG_FE && tag != TAG_EFE) throw new DiscException(Texts.get("disc.udf_bad_entry", "name", name));
         boolean directory = (fe[16 + 11] & 0xFF) == 4;
         long size = u64(fe, 56);
         int adType = u16(fe, 16 + 18) & 0x07;
@@ -226,7 +228,7 @@ public final class Udf {
         long adLength = u32(fe, tag == TAG_FE ? 172 : 212);
         long adStart = (tag == TAG_FE ? 176 : 216) + eaLength;
         // Values read as u32 are never negative and adding them cannot overflow a long, so going out of bounds really means beyond this sector
-        if (size < 0 || adStart + adLength > fe.length) throw new DiscException("UDF 文件条目损坏：" + name);
+        if (size < 0 || adStart + adLength > fe.length) throw new DiscException(Texts.get("disc.udf_bad_entry", "name", name));
         if (adType == 3) {
             byte[] data = Arrays.copyOfRange(fe, (int) adStart, (int) (adStart + Math.min(size, adLength)));
             return new Entry(name, directory, size, new ArrayList<>(), data);
@@ -240,7 +242,7 @@ public final class Udf {
     private void descriptors(byte[] data, int start, int length, int adType, int partition, List<long[]> out, int depth)
             throws IOException {
         int size = adType == 0 ? 8 : adType == 1 ? 16 : 20;
-        if (adType > 2) throw new DiscException("UDF 分配描述符类型不对：" + adType);
+        if (adType > 2) throw new DiscException(Texts.get("disc.udf_ad_kind", "kind", adType));
         for (int pos = start; pos + size <= start + length; pos += size) {
             long raw = u32(data, pos);
             long extentLength = raw & 0x3FFFFFFFL;
@@ -260,10 +262,10 @@ public final class Udf {
                 ref = u16(data, pos + 16);
             }
             if (extentType == 3) {
-                if (depth >= MAX_AED_DEPTH) throw new DiscException("UDF 分配描述符续接太深");
+                if (depth >= MAX_AED_DEPTH) throw new DiscException(Texts.get("disc.udf_ad_depth"));
                 // The whole sector is read in, since an extent length written shorter than the descriptor header would cut off fields of the header
                 byte[] aed = read(lb(block, ref), SECTOR);
-                if (u16(aed, 0) != TAG_AED) throw new DiscException("UDF 分配扩展描述符损坏");
+                if (u16(aed, 0) != TAG_AED) throw new DiscException(Texts.get("disc.udf_bad_aed"));
                 int next = (int) Math.min(u32(aed, 20), aed.length - 24);
                 descriptors(aed, 24, next, adType, partition, out, depth + 1);
                 return;
@@ -289,12 +291,12 @@ public final class Udf {
     /** Reads a file's data (for directories); larger than `limit` is an error. */
     private byte[] content(Entry entry, int limit) throws IOException {
         if (entry.embedded != null) return entry.embedded;
-        if (entry.size > limit) throw new DiscException("UDF 目录太大：" + entry.name);
+        if (entry.size > limit) throw new DiscException(Texts.get("disc.udf_dir_size", "name", entry.name));
         byte[] data = new byte[(int) entry.size];
         int pos = 0;
         for (long[] e : entry.extents) {
             int n = (int) Math.min(e[1], data.length - pos);
-            if (bytes.read(e[0], data, pos, n) < n) throw new DiscException("文件不完整：读不到目录 " + entry.name);
+            if (bytes.read(e[0], data, pos, n) < n) throw new DiscException(Texts.get("disc.incomplete_dir", "name", entry.name));
             pos += n;
         }
         return data;
@@ -305,17 +307,17 @@ public final class Udf {
     /** A logical block address (block number, partition reference number) → the byte offset in the image. */
     private long lb(long block, int partitionRef) throws DiscException {
         if (partitionRef == MAP_PHYSICAL_REF) return physical(block);
-        if (partitionRef < 0 || partitionRef >= maps.size()) throw new DiscException("UDF 分区引用不对：" + partitionRef);
+        if (partitionRef < 0 || partitionRef >= maps.size()) throw new DiscException(Texts.get("disc.udf_partition_ref", "partition", partitionRef));
         int[] map = maps.get(partitionRef);
         if (map[0] == MAP_PHYSICAL) return physical(block);
         // The metadata partition: the block number is an offset in the metadata file (reading that file's own entry happens before its extents are known, so referencing it there means a broken image)
-        if (metadataExtents == null) throw new DiscException("UDF 元数据分区损坏");
+        if (metadataExtents == null) throw new DiscException(Texts.get("disc.udf_bad_metadata"));
         long offset = block * blockSize;
         for (long[] e : metadataExtents) {
             if (offset < e[1]) return e[0] + offset;
             offset -= e[1];
         }
-        throw new DiscException("UDF 元数据分区越界：块 " + block);
+        throw new DiscException(Texts.get("disc.udf_metadata_bounds", "block", block));
     }
 
     private long physical(long block) {

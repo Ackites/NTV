@@ -19,11 +19,11 @@ public final class TransferException extends IOException {
     }
 
     static TransferException status(int status) {
-        return new TransferException("服务器返回 HTTP " + status, status, false);
+        return new TransferException("the server returned HTTP " + status, status, false);
     }
 
     static TransferException unsupported() {
-        return new TransferException("服务器不支持分段读取", 0, true);
+        return new TransferException("the server does not support ranged reads", 0, true);
     }
 
     /** The status codes of an expired link: a renewable stream meeting one first waits for a new URL. */

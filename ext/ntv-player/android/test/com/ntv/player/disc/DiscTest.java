@@ -140,7 +140,8 @@ public final class DiscTest {
             probe(fixture("dvd.iso"));
             throw new AssertionError("DVD 应报错");
         } catch (DiscException e) {
-            check(e.getMessage().contains("DVD"), e.getMessage());
+            // No app here, so no texts: the key stands for the reason (Texts)
+            check("disc.dvd".equals(e.getMessage()), e.getMessage());
         }
         // The sync byte of the feature's first source packet is changed: taken for an encrypted one
         byte[] iso = fixture("bd.iso").clone();
@@ -151,7 +152,7 @@ public final class DiscTest {
             probe(iso);
             throw new AssertionError("加密的原盘应报错");
         } catch (DiscException e) {
-            check(e.getMessage().contains("AACS"), e.getMessage());
+            check("disc.encrypted".equals(e.getMessage()), e.getMessage());
         }
     }
 

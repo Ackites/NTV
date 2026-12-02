@@ -94,7 +94,9 @@ final class TrackMenu {
         if (MimeTypes.APPLICATION_CEA608.equals(format.sampleMimeType) || MimeTypes.APPLICATION_CEA708.equals(format.sampleMimeType)) {
             return "CC";
         }
-        return (type == C.TRACK_TYPE_AUDIO ? "音轨 " : "字幕 ") + ordinal;
+        return type == C.TRACK_TYPE_AUDIO
+                ? Texts.get("codec.audio_track", "number", ordinal)
+                : Texts.get("codec.subtitle_track", "number", ordinal);
     }
 
     private static void put(JSONObject object, String key, Object value) {

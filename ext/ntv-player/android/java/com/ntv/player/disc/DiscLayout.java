@@ -1,5 +1,7 @@
 package com.ntv.player.disc;
 
+import com.ntv.player.Texts;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -76,8 +78,8 @@ public final class DiscLayout {
         Udf udf = Udf.open(bytes);
         Udf.Entry stream = udf.find("BDMV", "STREAM");
         if (stream == null) {
-            if (udf.find("VIDEO_TS") != null) throw new DiscException("DVD 的 ISO 暂不支持，只支持蓝光原盘");
-            throw new DiscException("这个 ISO 不是蓝光原盘（没有 BDMV/STREAM）");
+            if (udf.find("VIDEO_TS") != null) throw new DiscException(Texts.get("disc.dvd"));
+            throw new DiscException(Texts.get("disc.not_bluray"));
         }
         Udf.Entry main = null;
         for (Udf.Entry e : udf.list(stream)) {
@@ -86,10 +88,10 @@ public final class DiscLayout {
                 main = e;
             }
         }
-        if (main == null || main.extents.isEmpty()) throw new DiscException("蓝光原盘里没有视频文件（BDMV/STREAM 是空的）");
+        if (main == null || main.extents.isEmpty()) throw new DiscException(Texts.get("disc.no_video"));
         // An encrypted disc: before decryption no source packet's TS packet starts with the sync byte
         byte[] first = bytes.readFully(main.extents.get(0)[0], M2ts.SOURCE_PACKET);
-        if (!M2ts.startsWithSync(first)) throw new DiscException("加密的蓝光原盘（AACS），不能直接播放");
+        if (!M2ts.startsWithSync(first)) throw new DiscException(Texts.get("disc.encrypted"));
         return new DiscLayout(Kind.ISO, new ArrayList<>(main.extents), main.size, main.name);
     }
 }

@@ -57,7 +57,7 @@ public final class NtvPlaybackService extends Service {
             context.startForegroundService(new Intent(context, NtvPlaybackService.class));
         } catch (RuntimeException e) {
             // Starting while not in the foreground is not allowed (since Android 12): no background playback this time, while foreground playback is unaffected
-            Log.w(TAG, "启动播放服务失败", e);
+            Log.w(TAG, "starting the playback service failed", e);
         }
     }
 
@@ -78,8 +78,9 @@ public final class NtvPlaybackService extends Service {
         super.onCreate();
         instance = this;
         NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
-            NotificationChannel channel = new NotificationChannel(CHANNEL, "播放", NotificationManager.IMPORTANCE_LOW);
+        // Created or renamed every time, so the name follows the app's language
+        if (nm != null) {
+            NotificationChannel channel = new NotificationChannel(CHANNEL, Texts.get("notice.playback_channel"), NotificationManager.IMPORTANCE_LOW);
             channel.setShowBadge(false);
             nm.createNotificationChannel(channel);
         }
@@ -145,13 +146,13 @@ public final class NtvPlaybackService extends Service {
                 .setShowWhen(false);
         if (s == null) return builder.build();
         builder.setContentTitle(s.title()).setContentText(s.text());
-        builder.addAction(action(android.R.drawable.ic_media_rew, "后退", ACTION_REWIND));
+        builder.addAction(action(android.R.drawable.ic_media_rew, Texts.get("notice.rewind"), ACTION_REWIND));
         builder.addAction(s.playing()
-                ? action(android.R.drawable.ic_media_pause, "暂停", ACTION_PLAY_PAUSE)
-                : action(android.R.drawable.ic_media_play, "播放", ACTION_PLAY_PAUSE));
+                ? action(android.R.drawable.ic_media_pause, Texts.get("notice.pause"), ACTION_PLAY_PAUSE)
+                : action(android.R.drawable.ic_media_play, Texts.get("notice.play"), ACTION_PLAY_PAUSE));
         builder.addAction(s.hasNext()
-                ? action(android.R.drawable.ic_media_next, "下一集", ACTION_NEXT)
-                : action(android.R.drawable.ic_media_ff, "前进", ACTION_FORWARD));
+                ? action(android.R.drawable.ic_media_next, Texts.get("notice.next"), ACTION_NEXT)
+                : action(android.R.drawable.ic_media_ff, Texts.get("notice.forward"), ACTION_FORWARD));
         builder.setStyle(new Notification.MediaStyle().setMediaSession(s.token()).setShowActionsInCompactView(0, 1, 2));
         return builder.build();
     }

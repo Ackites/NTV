@@ -1,7 +1,8 @@
 //! The NTV player nshm: it registers the native component `ntv.player` (Media3 ExoPlayer) on Android and exports the offline download and casting modules.
 //!
 //! TSX declares the player with `nativeComponent("ntv.player")` (an empty view on other platforms)
-//! and uses casting and downloads through `import { Cast, Downloads } from "ntv-player"`.
+//! and uses casting and downloads through `import { Cast, Downloads } from "ntv-player"`; `Texts` sets the language of the texts the
+//! Rust crates and the player's Java side make.
 
 use nsh_core::prelude::*;
 
@@ -12,16 +13,19 @@ mod media;
 /// Reads files in an SMB share: over JNI to Java's `SmbDataSource` on Android (playback, downloads and the casting relay).
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod smb;
+mod texts;
 
 pub use cast::{Cast, CastDevice, CastDevices, CastRequest, CastState, CastStatus};
 pub use downloads::{DownloadItem, DownloadState, DownloadTask, Downloads};
 pub use media::PlayMedia;
+pub use texts::Texts;
 
-/// What is exported to TSX: `import { Cast, Downloads } from "ntv-player"`.
+/// What is exported to TSX: `import { Cast, Downloads, Texts } from "ntv-player"`.
 #[native_module("ntv-player")]
 fn native(registry: &mut Registry) {
     registry.module::<Downloads>();
     registry.module::<Cast>();
+    registry.module::<Texts>();
 }
 
 /// Calls the static methods of the Java glue classes (used by downloads and casting).

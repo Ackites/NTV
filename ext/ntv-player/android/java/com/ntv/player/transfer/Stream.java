@@ -190,7 +190,7 @@ final class Stream {
         lock.lock();
         try {
             while (true) {
-                if (reader.closed) throw new IOException("读取已关闭");
+                if (reader.closed) throw new IOException("reading is closed");
                 if (reader.position >= reader.end) return -1;
                 long index = reader.position / config.blockSize;
                 int at = (int) (reader.position - index * config.blockSize);
@@ -323,7 +323,7 @@ final class Stream {
                 length = total;
                 responseHeaders = response;
             } else if (length != total) {
-                fail(new IOException("文件在读取过程中变了（长度 " + length + " → " + total + "）"));
+                fail(new IOException("the file changed while being read (length " + length + " → " + total + ")"));
                 return false;
             }
             fetch.end = Math.min(fetch.end, total);
@@ -633,7 +633,7 @@ final class Stream {
             changed.await(500, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new InterruptedIOException("读取被打断");
+            throw new InterruptedIOException("reading was interrupted");
         }
     }
 

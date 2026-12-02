@@ -1,0 +1,63 @@
+{
+  "_version": 2,
+  "notice.waiting_network": {
+    "en": "Waiting for a network",
+    "zh": "等待网络"
+  },
+  "notice.downloading.one": {
+    "en": "Downloading %{count} item",
+    "zh": "正在下载 %{count} 项"
+  },
+  "notice.downloading.other": {
+    "en": "Downloading %{count} items",
+    "zh": "正在下载 %{count} 项"
+  },
+  "notice.preparing": {
+    "en": "Preparing downloads",
+    "zh": "准备下载"
+  },
+  "notice.downloads_channel": {
+    "en": "Downloads",
+    "zh": "下载"
+  },
+  "notice.playback_channel": {
+    "en": "Playback",
+    "zh": "播放"
+  },
+  "notice.rewind": {
+    "en": "Rewind",
+    "zh": "后退"
+  },
+  "notice.pause": {
+    "en": "Pause",
+    "zh": "暂停"
+  },
+  "notice.play": {
+    "en": "Play",
+    "zh": "播放"
+  },
+  "notice.next": {
+    "en": "Next episode",
+    "zh": "下一集"
+  },
+  "notice.forward": {
+    "en": "Forward",
+    "zh": "前进"
+  },
+  "notice.back_seconds": {
+    "en": "Back %{seconds} seconds",
+    "zh": "后退 %{seconds} 秒"
+  },
+  "notice.forward_seconds": {
+    "en": "Forward %{seconds} seconds",
+    "zh": "前进 %{seconds} 秒"
+  },
+  "notice.casting": {
+    "en": "Casting",
+    "zh": "投屏中"
+  },
+  "notice.casting_to": {
+    "en": "Casting to %{device}",
+    "zh": "投屏到 %{device}"
+  }
+}

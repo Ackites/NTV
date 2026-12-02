@@ -41,7 +41,7 @@ final class SmbDataSource extends BaseDataSource {
         uri = dataSpec.uri;
         transferInitializing(dataSpec);
         long[] opened = Smb.nativeOpen(uri.toString(), authorization);
-        if (opened == null) throw new IOException("打不开 SMB 文件：" + uri);
+        if (opened == null) throw new IOException("cannot open the SMB file: " + uri);
         handle = opened[0];
         long length = opened[1];
         if (dataSpec.position > length) {
@@ -67,7 +67,7 @@ final class SmbDataSource extends BaseDataSource {
             int want = (int) Math.min(CHUNK, bytesRemaining);
             int n = Smb.nativeRead(handle, position, chunk, 0, want);
             // The length was known at open and the end came before enough was read: the file shrank while being read
-            if (n < 0) throw new EOFException("SMB 文件比打开时短：" + uri);
+            if (n < 0) throw new EOFException("the SMB file is shorter than when it was opened: " + uri);
             chunkStart = 0;
             chunkEnd = n;
         }

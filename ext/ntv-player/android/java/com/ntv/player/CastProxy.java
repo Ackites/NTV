@@ -112,7 +112,7 @@ public final class CastProxy {
     public static String open(String json) throws Exception {
         JSONObject args = new JSONObject(json);
         Media media = Media.of(args.getJSONObject("media"));
-        if (media == null) throw new IllegalArgumentException("投屏缺少地址");
+        if (media == null) throw new IllegalArgumentException("casting needs an address");
         String first = args.getString("route") + " " + media.url;
         synchronized (LOCK) {
             if (server == null || server.isClosed()) start();
@@ -155,7 +155,7 @@ public final class CastProxy {
                 } catch (IOException e) {
                     break; // The service is closed
                 } catch (RuntimeException e) {
-                    Log.w(TAG, "投屏代理收不了新连接", e);
+                    Log.w(TAG, "the casting proxy cannot accept new connections", e);
                     break;
                 }
             }
@@ -203,7 +203,7 @@ public final class CastProxy {
                 return;
             }
             if (!s.allows(route, target)) {
-                Log.w(TAG, "不是代理交出去的地址，拒绝：" + route + " " + target);
+                Log.w(TAG, "refused an address the proxy did not hand out: " + route + " " + target);
                 status(out, 403, "Forbidden");
                 return;
             }
@@ -213,7 +213,7 @@ public final class CastProxy {
         } catch (IOException e) {
             // The TV dropping out midway is common (a seek, a stop)
         } catch (RuntimeException e) {
-            Log.w(TAG, "投屏代理出错", e);
+            Log.w(TAG, "the casting proxy failed", e);
         }
     }
 
@@ -230,7 +230,7 @@ public final class CastProxy {
             }
             body = text.getBytes(StandardCharsets.UTF_8);
         } catch (IOException e) {
-            Log.w(TAG, "取播放列表失败：" + url, e);
+            Log.w(TAG, "fetching the playlist failed: " + url, e);
             status(out, 502, "Bad Gateway");
             return;
         }
@@ -268,7 +268,7 @@ public final class CastProxy {
                 if (!media.isHls() && media.key != null) spec.setKey(media.key);
                 size = source.open(spec.build());
             } catch (IOException e) {
-                Log.w(TAG, "取分片失败：" + url, e);
+                Log.w(TAG, "fetching a segment failed: " + url, e);
                 status(out, 502, "Bad Gateway");
                 return;
             }
@@ -300,7 +300,7 @@ public final class CastProxy {
             byte[] buffer = new byte[16 * 1024];
             for (int n; (n = source.read(buffer, 0, buffer.length)) != C.RESULT_END_OF_INPUT; ) {
                 body.write(buffer, 0, n);
-                if (body.size() > MAX_PLAYLIST) throw new IOException("播放列表太大");
+                if (body.size() > MAX_PLAYLIST) throw new IOException("the playlist is too large");
             }
             return body.toByteArray();
         } finally {

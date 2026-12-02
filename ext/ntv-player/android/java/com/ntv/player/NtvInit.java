@@ -8,6 +8,14 @@ import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Log;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
 
 /**
  * It takes the app's Context at start-up (an NSH app does not run the library's own Application class, so the library initializes itself through a ContentProvider when the process starts).
@@ -20,14 +28,45 @@ import android.os.Bundle;
  */
 public final class NtvInit extends ContentProvider implements Application.ActivityLifecycleCallbacks {
     private static volatile Context app;
+    /** Where the texts handed over last are kept, for processes started without the app's UI (see {@link Texts}). */
+    private static final String TEXTS = "ntv.texts";
     /** The number of started Activities (after onStart, before onStop); read and written on the main thread only. */
     private static int started;
 
     /** The app's Context, set by this Provider when the process starts. */
     static Context context() {
         Context c = app;
-        if (c == null) throw new IllegalStateException("NtvInit 尚未初始化");
+        if (c == null) throw new IllegalStateException("NtvInit is not initialized yet");
         return c;
+    }
+
+    /**
+     * The player's texts in the app's language (a JSON object of key and text), which ntv-player hands over whenever the language changes:
+     * used at once and kept for processes started without the app's UI, which then show the language chosen last.
+     */
+    static void texts(String json) {
+        Map<String, String> texts = parseTexts(json);
+        if (texts == null) return;
+        Texts.use(texts);
+        Context c = app;
+        if (c != null) c.getSharedPreferences(TEXTS, Context.MODE_PRIVATE).edit().putString(TEXTS, json).apply();
+    }
+
+    /** The texts of a JSON object, or null without one. */
+    private static Map<String, String> parseTexts(String json) {
+        if (json == null) return null;
+        try {
+            JSONObject object = new JSONObject(json);
+            Map<String, String> texts = new HashMap<>();
+            for (Iterator<String> keys = object.keys(); keys.hasNext(); ) {
+                String key = keys.next();
+                texts.put(key, object.getString(key));
+            }
+            return texts;
+        } catch (JSONException e) {
+            Log.w("ntv.texts", "the texts are not a JSON object", e);
+            return null;
+        }
     }
 
     /** Whether the app has a visible UI (main thread). */
@@ -40,6 +79,9 @@ public final class NtvInit extends ContentProvider implements Application.Activi
         Context c = getContext();
         if (c == null) return false;
         app = c.getApplicationContext();
+        // The texts kept last time, until the app hands over the current ones (or for good in a process without the UI)
+        Map<String, String> kept = parseTexts(app.getSharedPreferences(TEXTS, Context.MODE_PRIVATE).getString(TEXTS, null));
+        if (kept != null) Texts.use(kept);
         ((Application) app).registerActivityLifecycleCallbacks(this);
         new Thread(() -> Downloads.cache(app), "ntv-cache-init").start();
         return true;

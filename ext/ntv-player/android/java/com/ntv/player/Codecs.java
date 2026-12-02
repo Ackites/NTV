@@ -58,7 +58,7 @@ final class Codecs {
             case MimeTypes.VIDEO_AV1: return "AV1";
             case MimeTypes.VIDEO_VP9: return "VP9";
             case MimeTypes.VIDEO_VP8: return "VP8";
-            case MimeTypes.VIDEO_DOLBY_VISION: return "杜比视界";
+            case MimeTypes.VIDEO_DOLBY_VISION: return Texts.get("codec.dolby_vision");
             case MimeTypes.VIDEO_MPEG2: return "MPEG-2";
             case MimeTypes.VIDEO_MP4V: return "MPEG-4";
             case MimeTypes.VIDEO_VC1: return "VC-1";
@@ -71,11 +71,11 @@ final class Codecs {
     static String channels(int count) {
         switch (count) {
             case Format.NO_VALUE: return "";
-            case 1: return "单声道";
-            case 2: return "立体声";
+            case 1: return Texts.get("codec.mono");
+            case 2: return Texts.get("codec.stereo");
             case 6: return "5.1";
             case 8: return "7.1";
-            default: return count > 0 ? count + " 声道" : "";
+            default: return count > 0 ? Texts.get("codec.channels", "count", count) : "";
         }
     }
 
@@ -89,12 +89,12 @@ final class Codecs {
             String[] parts = codecs.split("\\.");
             if (parts.length > 1) {
                 try {
-                    return "杜比视界 P" + Integer.parseInt(parts[1]);
+                    return Texts.get("codec.dolby_vision_profile", "profile", Integer.parseInt(parts[1]));
                 } catch (NumberFormatException ignored) {
                     // The profile is written unconventionally: no profile is given
                 }
             }
-            return "杜比视界";
+            return Texts.get("codec.dolby_vision");
         }
         ColorInfo color = format.colorInfo;
         if (color != null && color.colorTransfer == C.COLOR_TRANSFER_ST2084) return "HDR10";
@@ -141,7 +141,7 @@ final class Codecs {
     /** The reason for a decoder that cannot handle {@code format}: Dolby Vision profile 5 gets its own explanation (change the line) and the rest spell out the codec, resolution and bit depth. */
     private static String unsupportedReason(Format format) {
         if (DolbyVisionFallback.profileOf(format.codecs) == DOLBY_VISION_SINGLE_LAYER) {
-            return "这台设备不支持杜比视界配置档 5，请换 HDR 线路";
+            return Texts.get("codec.dv_profile5");
         }
         StringBuilder spec = new StringBuilder(videoCodec(format.sampleMimeType));
         if (format.width > 0 && format.height > 0) {
@@ -153,7 +153,7 @@ final class Codecs {
             if (spec.length() > 0) spec.append(" · ");
             spec.append(depth).append("-bit");
         }
-        return spec.length() == 0 ? "设备的解码器不支持这个视频" : "设备的解码器不支持这个视频（" + spec + "）";
+        return spec.length() == 0 ? Texts.get("codec.unsupported") : Texts.get("codec.unsupported_spec", "spec", spec);
     }
 
     /** The bit depth (such as 10); 0 when unknown. */

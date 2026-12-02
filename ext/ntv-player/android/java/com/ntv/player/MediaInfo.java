@@ -132,7 +132,7 @@ final class MediaInfo implements AnalyticsListener {
         if (caps == null) return result;
         for (int type : caps.getSupportedHdrTypes()) {
             switch (type) {
-                case Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION: result.put("杜比视界"); break;
+                case Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION: result.put(Texts.get("codec.dolby_vision")); break;
                 case Display.HdrCapabilities.HDR_TYPE_HDR10: result.put("HDR10"); break;
                 case Display.HdrCapabilities.HDR_TYPE_HLG: result.put("HLG"); break;
                 case Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS: result.put("HDR10+"); break;
