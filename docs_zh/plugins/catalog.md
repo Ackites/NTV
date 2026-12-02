@@ -180,7 +180,7 @@ async function related(id) {
     const data = JSON.parse(await http.get(`https://api.example/${kind}/${sid}/recommendations`));
     return data.items.map((s) => media(s, kind));
   } catch (e) {
-    if (String(e.message).includes("HTTP 404")) return [];
+    if (e?.code === "HTTP" && e.status === 404) return [];
     throw e;
   }
 }

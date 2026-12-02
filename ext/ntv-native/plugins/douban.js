@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id           douban
 // @name         豆瓣
-// @version      6
+// @version      7
 // @api          2
 // @provides     catalog
 // @description  豆瓣电影与剧集榜单、影视资料与搜索（m.douban.com 移动端接口）
@@ -79,7 +79,7 @@ async function detail(id) {
   try {
     subject = await get(path);
   } catch (e) {
-    if (String(e.message).includes("HTTP 404")) return null;
+    if (e?.code === "HTTP" && e.status === 404) return null;
     throw e;
   }
   // The cast and the stills are nice to have: a failure does not affect the detail
@@ -135,7 +135,7 @@ async function related(id) {
   try {
     data = await get(`/${kind}/${sid}/recommendations`);
   } catch (e) {
-    if (String(e.message).includes("HTTP 404")) return [];
+    if (e?.code === "HTTP" && e.status === 404) return [];
     throw e;
   }
   return (Array.isArray(data) ? data : []).filter((s) => KINDS.includes(s.type)).map((s) => media(s, s.type));

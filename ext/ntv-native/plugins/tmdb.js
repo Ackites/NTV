@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id           tmdb
 // @name         TMDB
-// @version      6
+// @version      7
 // @api          2
 // @provides     catalog
 // @description  The Movie Database：全球电影与剧集资料，背景图干净、带片名 Logo。令牌在 themoviedb.org 的“设置 → API”中获取（API 读访问令牌）
@@ -127,7 +127,7 @@ async function detail(id) {
   try {
     d = await get(`/${kind}/${tid}?append_to_response=credits,images,translations,external_ids&include_image_language=zh,en,null`);
   } catch (e) {
-    if (String(e.message).includes("HTTP 404")) return null;
+    if (e?.code === "HTTP" && e.status === 404) return null;
     throw e;
   }
   let overview = d.overview;
@@ -210,7 +210,7 @@ async function get(path, language = "zh-CN") {
   try {
     return JSON.parse(await http.get(url, { Authorization: `Bearer ${token}`, Accept: "application/json" }));
   } catch (e) {
-    if (String(e.message).includes("HTTP 401")) throw new Error("TMDB 读访问令牌无效，请在“我的 → 插件 → TMDB”中检查");
+    if (e?.code === "HTTP" && e.status === 401) throw new Error("TMDB 读访问令牌无效，请在“我的 → 插件 → TMDB”中检查");
     throw e;
   }
 }

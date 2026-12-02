@@ -13,7 +13,7 @@ use crate::{
     application::{builtins, runtime::PluginRef},
     domain::{SourceDetail, SourceKind},
     infrastructure::{
-        http::{Reply, Request},
+        http::{HttpError, Reply, Request},
         script::{FetchFuture, Fetcher, Services, block_on},
     },
 };
@@ -33,8 +33,8 @@ enum Answer {
     Body(Vec<u8>),
     /// The HTTP status code.
     Status(u16),
-    /// A network failure (a Chinese reason).
-    Network(&'static str),
+    /// No answer in time.
+    Timeout,
 }
 
 fn body(text: &str) -> Answer {
@@ -76,7 +76,7 @@ impl Fetcher for Site {
                 status: *status,
                 ..Reply::default()
             }),
-            Some(Answer::Network(message)) => Err((*message).to_owned()),
+            Some(Answer::Timeout) => Err(HttpError::Timeout),
             None => Ok(Reply {
                 status: 404,
                 ..Reply::default()
@@ -448,10 +448,7 @@ fn falls_back_to_videolist_without_detail() {
         assert_eq!(site.log.borrow().len(), 2);
     }
     // Network failures, timeouts and errors the API states explicitly are not retried
-    for first in [
-        Answer::Network("请求超时"),
-        body(r#"{"code":0,"msg":"维护中"}"#),
-    ] {
+    for first in [Answer::Timeout, body(r#"{"code":0,"msg":"维护中"}"#)] {
         let site = Site::new(&[("detail", first), ("videolist", body(ONE))]);
         assert!(block_on(detail(&plugin(API), services(&site), "7")).is_err());
         assert_eq!(site.log.borrow().len(), 1);

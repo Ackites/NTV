@@ -22,6 +22,16 @@ pub enum HttpError {
     Network(String),
 }
 
+impl HttpError {
+    /// The code a plugin tests (`e.code`) instead of the message, which follows the app's language.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Timeout => "TIMEOUT",
+            Self::Network(_) => "NETWORK",
+        }
+    }
+}
+
 impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

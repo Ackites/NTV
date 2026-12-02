@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 use serde_json::{Value, json};
 
 use super::{FetchFuture, Fetcher, Memo, PluginStorage, Sandbox, Services, block_on, call};
-use crate::infrastructure::http::{Reply, Request};
+use crate::infrastructure::http::{HttpError, Reply, Request};
 
 /// A fake cloud drive answering by URL, recording every request's method, URL and body along with its headers.
 #[derive(Default)]
@@ -38,6 +38,16 @@ impl Fetcher for Drive {
             return Box::pin(async move { Ok(result) });
         }
         let path = request.url.trim_start_matches("https://pan.example");
+        // Network failures: a refused connection and a request left unanswered
+        match path {
+            "/offline" => {
+                return Box::pin(async {
+                    Err(HttpError::Network(String::from("connection refused")))
+                });
+            }
+            "/unanswered" => return Box::pin(async { Err(HttpError::Timeout) }),
+            _ => {}
+        }
         let result = match (request.method.as_str(), path) {
             ("PROPFIND", "/dav/") => reply(
                 207,
@@ -212,8 +222,15 @@ export function scrape() {
 export async function notThrowing() {
   const r = await http.request({ url: "https://pan.example/missing" });
   let thrown = null;
-  try { await http.get("https://pan.example/missing"); } catch (e) { thrown = e.message; }
+  try { await http.get("https://pan.example/missing"); } catch (e) { thrown = [e.message, e.code, e.status]; }
   return [r.status, r.body, thrown];
+}
+export async function failures() {
+  const caught = [];
+  for (const path of ["offline", "unanswered"]) {
+    try { await http.request({ url: "https://pan.example/" + path }); } catch (e) { caught.push([e.code, e.status ?? null, e.message]); }
+  }
+  return caught;
 }
 export async function decoded() {
   const declared = await http.get("https://pan.example/gbk-declared");
@@ -337,11 +354,22 @@ fn binary_body_is_base64_and_non_2xx_does_not_throw() {
     assert_eq!(ok("binary").0, json!("/wAB"));
     assert_eq!(
         ok("notThrowing").0,
-        json!([404, "nope", "服务器返回 HTTP 404"])
+        json!([404, "nope", ["服务器返回 HTTP 404", "HTTP", 404]])
     );
     let (result, drive) = run(&PluginStorage::memory(), "t", "badMethod", &[]);
     assert!(result.unwrap_err().contains("不支持的请求方法"));
     assert!(drive.sent.borrow().is_empty());
+}
+
+#[test]
+fn network_failures_carry_a_code_for_plugins() {
+    assert_eq!(
+        ok("failures").0,
+        json!([
+            ["NETWORK", null, "网络错误：connection refused"],
+            ["TIMEOUT", null, "请求超时"]
+        ])
+    );
 }
 
 #[test]

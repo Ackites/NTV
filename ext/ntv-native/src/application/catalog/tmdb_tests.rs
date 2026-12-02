@@ -47,7 +47,10 @@ impl Fetcher for Fixtures {
             _ => None,
         };
         let result = match (self.status, file) {
-            (Some(status), _) => Err(format!("服务器返回 HTTP {status}")),
+            (Some(status), _) => Ok(Reply {
+                status,
+                ..Reply::default()
+            }),
             // A collection: a minimal sample built after the TMDB /collection API's format (not a recorded real response)
             (None, None) if path == "/collection/10" => Ok(Reply::text(COLLECTION.to_owned())),
             (None, Some(name)) => {
@@ -57,7 +60,10 @@ impl Fetcher for Fixtures {
                 );
                 Ok(Reply::text(std::fs::read_to_string(path).expect("读样本")))
             }
-            (None, None) => Err("服务器返回 HTTP 404".to_owned()),
+            (None, None) => Ok(Reply {
+                status: 404,
+                ..Reply::default()
+            }),
         };
         Box::pin(async move { result })
     }

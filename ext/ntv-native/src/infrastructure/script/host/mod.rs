@@ -194,15 +194,35 @@ impl Host {
     }
 }
 
-/// The exception message handed to the script after an interruption (even when the script catches it, the next instruction is interrupted too).
+/// The exception handed to the script after an interruption, code `CANCELLED` or `DEADLINE` (even when the script catches it, the next
+/// instruction is interrupted too).
 pub(super) fn stop_error(ctx: &Ctx<'_>, stop: Stop) -> rquickjs::Error {
-    js_error(
-        ctx,
-        match stop {
-            Stop::Cancelled => "已取消",
-            Stop::Deadline => "超过时限，已中断",
-        },
-    )
+    match stop {
+        Stop::Cancelled => coded_error(ctx, "已取消", "CANCELLED", None),
+        Stop::Deadline => coded_error(ctx, "超过时限，已中断", "DEADLINE", None),
+    }
+}
+
+/// An `Error` for the script carrying a `code` and, for an HTTP status, the `status`: what plugins test, since the message is for
+/// people and follows the app's language. The codes: `CANCELLED`, `DEADLINE`, `TIMEOUT`, `NETWORK`, `HTTP` (plugin-sdk's `HostError`).
+pub(super) fn coded_error<'js>(
+    ctx: &Ctx<'js>,
+    message: &str,
+    code: &str,
+    status: Option<u16>,
+) -> rquickjs::Error {
+    let error = || -> rquickjs::Result<Exception<'js>> {
+        let error = Exception::from_message(ctx.clone(), message)?;
+        error.as_object().set("code", code)?;
+        if let Some(status) = status {
+            error.as_object().set("status", status)?;
+        }
+        Ok(error)
+    };
+    match error() {
+        Ok(error) => error.throw(),
+        Err(e) => e,
+    }
 }
 
 /// Installs every global object on `ctx`.

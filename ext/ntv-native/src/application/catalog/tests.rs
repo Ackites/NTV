@@ -54,7 +54,10 @@ impl Fetcher for Fixtures {
                 );
                 Ok(Reply::text(std::fs::read_to_string(path).expect("读样本")))
             }
-            None => Err("服务器返回 HTTP 404".to_owned()),
+            None => Ok(Reply {
+                status: 404,
+                ..Reply::default()
+            }),
         };
         Box::pin(async move { result })
     }

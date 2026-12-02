@@ -8,7 +8,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use futures::channel::oneshot;
 
 use super::{
-    http::{self, Reply, Request},
+    http::{self, HttpError, Reply, Request},
     script::{FetchFuture, Fetcher},
 };
 
@@ -53,7 +53,9 @@ impl Fetcher for CliFetcher {
         if self.offline {
             let url = request.url.clone();
             return Box::pin(async move {
-                Err(format!("离线模式：{url} 没有指定本地文件"))
+                Err(HttpError::Network(format!(
+                    "离线模式：{url} 没有指定本地文件"
+                )))
             });
         }
         let agent = self.agent.clone();
@@ -61,12 +63,15 @@ impl Fetcher for CliFetcher {
         std::thread::spawn(move || {
             let _ = tx.send(send(&agent, request));
         });
-        Box::pin(async move { rx.await.map_err(|_| "请求线程意外退出".to_owned())? })
+        Box::pin(async move {
+            rx.await
+                .map_err(|_| HttpError::Network(String::from("请求线程意外退出")))?
+        })
     }
 }
 
 /// Sends one request (blocking).
-fn send(agent: &ureq::Agent, request: Request) -> Result<Reply, String> {
+fn send(agent: &ureq::Agent, request: Request) -> Result<Reply, HttpError> {
     let started = std::time::Instant::now();
     let mut builder = ureq::http::Request::builder()
         .method(request.method.as_str())
@@ -83,10 +88,10 @@ fn send(agent: &ureq::Agent, request: Request) -> Result<Reply, String> {
     }
     let built = builder
         .body(request.body.clone().unwrap_or_default())
-        .map_err(|e| format!("请求无效：{e}"))?;
+        .map_err(|e| HttpError::Network(format!("请求无效：{e}")))?;
     let response = agent.run(built).map_err(|e| match e {
-        ureq::Error::Timeout(_) => "请求超时".to_owned(),
-        e => format!("网络错误：{e}"),
+        ureq::Error::Timeout(_) => HttpError::Timeout,
+        e => HttpError::Network(e.to_string()),
     })?;
     let status = response.status().as_u16();
     let headers = response
@@ -104,7 +109,7 @@ fn send(agent: &ureq::Agent, request: Request) -> Result<Reply, String> {
         .with_config()
         .limit(MAX_BODY)
         .read_to_vec()
-        .map_err(|e| format!("读取响应失败：{e}"))?;
+        .map_err(|e| HttpError::Network(format!("读取响应失败：{e}")))?;
     log::info!(
         "ntv.cli: {} {} → {status}（{} 字节，{} ms）",
         request.method,

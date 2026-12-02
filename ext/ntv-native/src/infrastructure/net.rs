@@ -19,7 +19,7 @@ impl Fetcher for NshFetcher {
         Box::pin(async move {
             // Concurrent requests to one site are capped and the rest queue (host_limit)
             let _permit = host_limit::acquire(&request.url).await;
-            http::send_once(&request).await.map_err(|e| e.to_string())
+            http::send_once(&request).await
         })
     }
 }

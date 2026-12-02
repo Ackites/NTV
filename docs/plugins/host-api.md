@@ -42,13 +42,14 @@ On top of that comes the JavaScript standard library (ES2023): `Promise` and `as
 
 Parsing a page of API data usually takes one or two milliseconds (measured on the desktop: about 0.7 ms to parse an 83 KB Douban list), far below the limits. Plugins run on dedicated plugin threads (2 to 4 in parallel) and never stall the UI; the same source is compiled only once.
 
-**Cancellation**: when the UI no longer needs the result (the page was left, the keyword changed) the app cancels the call: pending requests and `util.sleep` immediately throw "cancelled" and the rest of the script no longer runs. Plugins need not do anything for this, but do not count on catching it and continuing.
+**Cancellation**: when the UI no longer needs the result (the page was left, the keyword changed) the app cancels the call: pending requests and `util.sleep` immediately throw an error with `code` `CANCELLED` and the rest of the script no longer runs. Plugins need not do anything for this, but do not count on catching it and continuing.
 
 ## Errors
 
 - `throw new Error("Chinese reason")` inside the plugin, and the user sees "plugin list failed: Chinese reason". Other kinds such as `TypeError` carry their type name ("TypeError: ...") for diagnosis.
 - The full information (including the call stack inside the script) goes to the app log (see [debugging](debugging.md#read-the-log)).
 - Failures of the host functions (network errors, a host that is not allowed, a non-2xx status) are ordinary `Error`s and can be handled with `try/catch` and degraded, e.g. returning only the basic facts when the cast request fails.
+- Their message is for people and follows the app's language, so test `e.code` instead (`HostError` in the SDK): `CANCELLED` (the app no longer needs the result), `DEADLINE` (the call ran out of time), `TIMEOUT` (a request got no answer in time), `NETWORK` (DNS, connecting, TLS), `HTTP` (`http.get` got a non-2xx status, in `e.status`). Other failures have no code.
 
 ---
 
@@ -106,7 +107,7 @@ Telling "there is no such entry" from a real error:
 try {
   subject = JSON.parse(await http.get(url));
 } catch (e) {
-  if (String(e.message).includes("HTTP 404")) return null;
+  if (e?.code === "HTTP" && e.status === 404) return null;
   throw e;
 }
 ```

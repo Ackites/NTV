@@ -40,7 +40,7 @@ use std::{
 };
 
 use super::{
-    http::{Reply, Request},
+    http::{HttpError, Reply, Request},
     script::{
         CALL_DEADLINE, FetchFuture, Fetcher, Memo, NetworkShares, PluginStorage, Services,
         SleepFuture, Timer, cancel::CancelToken,
@@ -73,7 +73,7 @@ const SLOW: Duration = Duration::from_millis(100);
 
 /// The I/O the plugin thread has done for it.
 enum Io {
-    Fetch(Request, oneshot::Sender<Result<Reply, String>>),
+    Fetch(Request, oneshot::Sender<Result<Reply, HttpError>>),
     Sleep(Duration, oneshot::Sender<()>),
 }
 
@@ -326,8 +326,9 @@ impl Fetcher for Proxy {
         let (tx, rx) = oneshot::channel();
         let sent = self.0.unbounded_send(Io::Fetch(request, tx));
         Box::pin(async move {
-            sent.map_err(|_| "网络不可用：调用已结束".to_owned())?;
-            rx.await.map_err(|_| "网络请求被丢弃".to_owned())?
+            sent.map_err(|_| HttpError::Network(String::from("调用已结束")))?;
+            rx.await
+                .map_err(|_| HttpError::Network(String::from("请求被丢弃")))?
         })
     }
 }

@@ -317,10 +317,20 @@ declare namespace NTV {
   // ---------- Host capabilities ----------
 
   interface Http {
-    /** A GET following redirects and returning the text decoded by its encoding; a non-2xx throws a reason such as "服务器返回 HTTP 404". */
+    /** A GET following redirects and returning the text decoded by its encoding; a non-2xx throws a `HostError` with `code` "HTTP" and the `status`. */
     get(url: string, headers?: Record<string, string>, options?: { cache?: number }): Promise<string>;
     /** Any request, throwing nothing over a status code. */
     request(options: RequestOptions): Promise<Response>;
+  }
+
+  /**
+   * What the host throws when one of its functions fails. The message is for people and follows the app's language, so a plugin tests
+   * `code` (and `status`): `CANCELLED` (the app no longer needs the result), `DEADLINE` (the call ran out of time), `TIMEOUT` (a request
+   * got no answer in time), `NETWORK` (DNS, connecting, TLS), `HTTP` (`http.get` got a non-2xx `status`). Other failures have no code.
+   */
+  interface HostError extends Error {
+    code?: "CANCELLED" | "DEADLINE" | "TIMEOUT" | "NETWORK" | "HTTP";
+    status?: number;
   }
 
   interface RequestOptions {

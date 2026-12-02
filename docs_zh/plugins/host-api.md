@@ -42,13 +42,14 @@
 
 解析一页接口数据通常只要一两毫秒（桌面实测：解析一页 83 KB 的豆瓣榜单约 0.7 ms），离上限很远。插件在专用的插件线程上执行（2～4 个线程并行），不会让界面卡顿；同一份源码只编译一次。
 
-**取消**：界面不再需要结果时（离开页面、换了关键词），应用会取消这次调用：等待中的请求与 `util.sleep` 立即抛出“已取消”，之后的脚本也不再执行。插件不用为此做任何事，但不要指望 `catch` 住它之后还能继续干活。
+**取消**：界面不再需要结果时（离开页面、换了关键词），应用会取消这次调用：等待中的请求与 `util.sleep` 立即抛出 `code` 为 `CANCELLED` 的错误，之后的脚本也不再执行。插件不用为此做任何事，但不要指望 `catch` 住它之后还能继续干活。
 
 ## 错误
 
 - 插件里 `throw new Error("中文原因")`，用户看到“插件的 list 出错：中文原因”。`TypeError` 等其他类型会带上类型名（“TypeError: …”），便于排查。
 - 完整信息（含脚本里的调用栈）写进应用日志（见[调试](debugging.md#看日志)）。
 - 宿主函数的失败（网络错误、域名不允许、非 2xx）都是普通的 `Error`，可以 `try/catch` 后降级处理，比如演职员请求失败时只返回基本资料。
+- 它们的 message 是给人看的，随应用的语言变，所以判断时看 `e.code`（SDK 里的 `HostError`）：`CANCELLED`（应用不再需要结果）、`DEADLINE`（调用超过时限）、`TIMEOUT`（请求超时没有应答）、`NETWORK`（DNS、连接、TLS）、`HTTP`（`http.get` 收到非 2xx，状态码在 `e.status`）。其他失败没有 code。
 
 ---
 
@@ -106,7 +107,7 @@ const data = JSON.parse(await http.get(`${API}/movie/${id}`, { Referer: "https:/
 try {
   subject = JSON.parse(await http.get(url));
 } catch (e) {
-  if (String(e.message).includes("HTTP 404")) return null;
+  if (e?.code === "HTTP" && e.status === 404) return null;
   throw e;
 }
 ```

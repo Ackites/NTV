@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 use serde_json::{Value, json};
 
 use super::{FetchFuture, Fetcher, Sandbox, ScriptError, Services, allowed_url, block_on, call};
-use crate::infrastructure::http::{Reply, Request};
+use crate::infrastructure::http::{HttpError, Reply, Request};
 
 /// One recorded request: the URL and the headers.
 type Sent = (String, Vec<(String, String)>);
@@ -30,7 +30,7 @@ impl Fetcher for Fake {
             })
         };
         let body = if url.contains("fail") {
-            Err("请求超时".to_owned())
+            Err(HttpError::Timeout)
         } else if url.ends_with("/redirect-ok") {
             redirect("https://api.douban.com/top250")
         } else if url.ends_with("/redirect-evil") {

@@ -1,7 +1,7 @@
 // ==NTVPlugin==
 // @id          quark-example
 // @name        夸克网盘
-// @version     8
+// @version     9
 // @api         2
 // @provides    source
 // @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件名、文件夹名都能认（中英混写、只有年份与画质的文件名、几个版本、季文件夹、蓝光原盘）。原画播放，4 条连接分段并发（夸克按单条连接限速），也可以切到夸克转码的超清、高清、标清（省流量、老设备也解得了），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
@@ -141,7 +141,7 @@ async function call(path, { method = "GET", query = "", body, base = API } = {})
 
 /**
  * Sends a request, retrying with a backoff on network errors, 429 and 5xx (500 ms and 1 s), up to ATTEMPTS times and no more once RETRY_BUDGET has gone.
- * A cancellation ("已取消") is not retried.
+ * A call the app stopped (code CANCELLED or DEADLINE) is not retried.
  * @param {Parameters<typeof http.request>[0]} options
  */
 async function requestWithRetry(options) {
@@ -156,7 +156,7 @@ async function requestWithRetry(options) {
       }
       return r;
     } catch (e) {
-      if (last || String(e?.message).includes("已取消")) throw e;
+      if (last || e?.code === "CANCELLED" || e?.code === "DEADLINE") throw e;
       await util.sleep(500 * attempt);
     }
   }

@@ -26,19 +26,19 @@ use serde_json::{Map, Value, json};
 use url::Url;
 
 use super::{
-    host,
+    coded_error, host,
     http_cache::{self, Hit, Turn},
     js_error, stop_error,
     ttl_cache::ttl_of,
 };
 use crate::infrastructure::{
     charset,
-    http::{Reply, Request},
+    http::{HttpError, Reply, Request},
     script::{from_js, to_js},
 };
 
-/// The result of one request: the response (without following redirects) or a Chinese failure reason.
-pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Reply, String>>>>;
+/// The result of one request: the response (without following redirects) or why it failed.
+pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Reply, HttpError>>>>;
 
 /// The maximum number of redirects one request follows.
 const MAX_REDIRECTS: usize = 5;
@@ -78,7 +78,12 @@ async fn get<'js>(
     let hit = cached(&ctx, Request::get(url.0, headers), true, ttl).await?;
     let status = hit.0.status;
     if !(200..300).contains(&status) {
-        return Err(js_error(&ctx, format!("服务器返回 HTTP {status}")));
+        return Err(coded_error(
+            &ctx,
+            &format!("服务器返回 HTTP {status}"),
+            "HTTP",
+            Some(status),
+        ));
     }
     Ok(text_of(hit))
 }
@@ -210,7 +215,7 @@ async fn exchange(
             .guarded(host.services.fetcher.send(request.clone()))
             .await
             .map_err(|stop| super::stop_error(ctx, stop))?
-            .map_err(|e| js_error(ctx, e))?;
+            .map_err(|e| coded_error(ctx, &e.to_string(), e.code(), None))?;
         let location = reply
             .header("location")
             .filter(|_| follow && is_redirect(reply.status));
