@@ -95,5 +95,21 @@
   "library.titles_here": {
     "en": "Titles",
     "zh": "影片"
+  },
+  "library.read_failed": {
+    "en": "Cannot read the library: %{reason}",
+    "zh": "读不了片库：%{reason}"
+  },
+  "library.memory_damaged": {
+    "en": "The library in memory is damaged",
+    "zh": "片库内存数据损坏"
+  },
+  "library.too_large": {
+    "en": "The library is too large and was not saved",
+    "zh": "片库太大，没有保存"
+  },
+  "library.save_failed": {
+    "en": "Saving the library failed: %{reason}",
+    "zh": "保存片库失败：%{reason}"
   }
 }

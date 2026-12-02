@@ -16,6 +16,7 @@ mod application;
 #[cfg(any(test, feature = "cli"))]
 pub mod cli;
 mod domain;
+mod i18n;
 mod infrastructure;
 mod library_files;
 
@@ -34,6 +35,7 @@ pub use domain::{
     SourceKind, SourcePage, ThemeSpec, Tile,
 };
 
+use crate::i18n::tr;
 use application::{
     builtins, catalog, login, resolver, runtime, runtime::PluginError, source, theme,
 };
@@ -68,7 +70,7 @@ impl Texts {
     }
 }
 
-/// Runs one call on a plugin thread, registering its cancellation token and turning a failure into a Chinese string (a cancelled call giving "已取消").
+/// Runs one call on a plugin thread, registering its cancellation token and turning a failure into a message in the app's language.
 /// `what` is the call's name (such as `source.search`), written into the timing log with the plugin id.
 async fn invoke<T, F, Fut>(plugin: PluginRef, what: &str, call: F) -> Result<T, String>
 where
@@ -89,7 +91,7 @@ where
     worker::run(label, net::engine(), token, work).await?
 }
 
-/// The plugins themselves: the built-in ones, manifests, settings validation and cancelling calls. A failure rejects with a Chinese reason.
+/// The plugins themselves: the built-in ones, manifests, settings validation and cancelling calls. A failure rejects with a reason in the app's language.
 #[module]
 pub struct Plugins;
 
@@ -132,7 +134,7 @@ impl Plugins {
 
     /// Encodes text into a QR code (the UI draws it for a sign-in), throwing when it is too long.
     pub fn qrcode(text: String) -> Result<QrMatrix, String> {
-        QrMatrix::encode(&text).ok_or_else(|| "内容太长，编不成二维码".to_owned())
+        QrMatrix::encode(&text).ok_or_else(|| tr!("login.qr_too_long"))
     }
 
     /// Cancels the call holding `ticket` (whose result the UI no longer needs), dropping the network it waits on at once and stopping the running script right after.

@@ -19,6 +19,7 @@ use std::{
 use rquickjs::{Coerced, Ctx, Exception, Function, Object, Value as JsValue};
 
 use super::{host, js_error};
+use crate::i18n::tr;
 
 /// Each plugin's storage limit (the bytes of keys and values together).
 pub const MAX_BYTES: usize = 256 * 1024;
@@ -222,16 +223,13 @@ fn get<'js>(ctx: Ctx<'js>, key: Coerced<String>) -> rquickjs::Result<JsValue<'js
 
 fn set<'js>(ctx: Ctx<'js>, key: Coerced<String>, value: JsValue<'js>) -> rquickjs::Result<()> {
     let Some(value) = value.as_string().map(|s| s.to_string()).transpose()? else {
-        return Err(Exception::throw_type(
-            &ctx,
-            "storage.set 的值应为字符串（对象请先 JSON.stringify）",
-        ));
+        return Err(Exception::throw_type(&ctx, &tr!("host.storage_value")));
     };
     let host = host(&ctx)?;
     if !host.services.storage.set(&host.plugin, &key.0, &value) {
         return Err(js_error(
             &ctx,
-            format!("插件存储已满（上限 {} KB）", MAX_BYTES / 1024),
+            tr!("host.storage_full", max = MAX_BYTES / 1024),
         ));
     }
     Ok(())

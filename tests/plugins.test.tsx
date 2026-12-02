@@ -334,6 +334,29 @@ test("插件订阅：取消确认不添加；重名、不是插件、API 版本�
   expect(app.count("媒体库 · 订阅 · 版本 1")).toBe(0);
 });
 
+test("adding a broken plugin in English: the manifest errors made on the Rust side follow the language", async () => {
+  const app = await openApp({
+    locale: "en-US",
+    network: {
+      ...DOUBAN_NETWORK,
+      "https://ext.example/page.html": { body: "<html>not a plugin</html>" },
+      "https://ext.example/future.js": { body: demoPlugin(1).replace("// @api 2", "// @api 9") },
+    },
+  });
+  await app.press("role:tab[Mine]");
+  await app.press("Plugins");
+  await app.press("role:button[Add a plugin]");
+  const tryAdd = async (url: string) => {
+    await app.clear("label:Plugin address or script");
+    await app.type("label:Plugin address or script", url);
+    await app.press("role:button[Download and add]");
+  };
+  await tryAdd("https://ext.example/page.html");
+  await app.waitFor("Not a valid NTV plugin: Invalid plugin manifest: No // ==NTVPlugin== block");
+  await tryAdd("https://ext.example/future.js");
+  await app.waitFor("Not a valid NTV plugin: Invalid plugin manifest: The plugin needs API version 9 and the app supports up to 2: update the app");
+});
+
 test("插件订阅：启动时自动更新没有新增域名的新版本", async () => {
   const app = await openApp({
     storage: subscribed(demoPlugin(1)),

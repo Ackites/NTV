@@ -20,6 +20,7 @@ use rquickjs::{
 use serde_json::{Value, json};
 
 use super::{host, http::host_allowed, js_error, stop_error};
+use crate::i18n::tr;
 use crate::infrastructure::script::{from_js, to_js};
 
 pub type ShareFuture = Pin<Box<dyn Future<Output = Result<Vec<Entry>, SmbError>>>>;
@@ -42,10 +43,10 @@ impl Shares for NetworkShares {
             });
         Box::pin(async move {
             if let Err(e) = spawned {
-                return Err(SmbError::Other(format!("开不了线程：{e}")));
+                return Err(SmbError::Other(tr!("host.thread", reason = e)));
             }
             rx.await
-                .unwrap_or_else(|_| Err(SmbError::Other("列目录的线程意外结束".to_owned())))
+                .unwrap_or_else(|_| Err(SmbError::Other(tr!("host.thread_ended"))))
         })
     }
 }
@@ -65,10 +66,7 @@ async fn list<'js>(
     let host = host(&ctx)?;
     let address = SmbAddress::parse(&url.0).map_err(|e| js_error(&ctx, e.to_string()))?;
     if !host_allowed(address.host(), &host.allowed_hosts) {
-        return Err(js_error(
-            &ctx,
-            format!("不允许访问 {}：不在插件声明的域名内", url.0.trim()),
-        ));
+        return Err(js_error(&ctx, tr!("host.not_allowed", url = url.0.trim())));
     }
     let credentials = match options.0.map(|v| from_js(&ctx, v)) {
         Some(Ok(Value::Object(map))) => {

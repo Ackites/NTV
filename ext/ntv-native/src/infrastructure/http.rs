@@ -5,6 +5,7 @@
 
 use std::{fmt, future::Future, pin::pin, task::Poll, time::Duration};
 
+use crate::i18n::tr;
 use nsh_core::{platform::HttpRequest, prelude::*};
 
 /// The timeout of one request: resource sites commonly answer in 0.4 to 3 seconds while a few sites leave a connection hanging for a long time.
@@ -35,8 +36,8 @@ impl HttpError {
 impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Timeout => write!(f, "请求超时"),
-            Self::Network(message) => write!(f, "网络错误：{message}"),
+            Self::Timeout => f.write_str(&tr!("host.timeout")),
+            Self::Network(message) => f.write_str(&tr!("host.network", reason = message)),
         }
     }
 }

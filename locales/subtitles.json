@@ -1,0 +1,35 @@
+{
+  "_version": 2,
+  "subtitles.simplified": {
+    "en": "Simplified Chinese",
+    "zh": "简体中文"
+  },
+  "subtitles.traditional": {
+    "en": "Traditional Chinese",
+    "zh": "繁体中文"
+  },
+  "subtitles.chinese": {
+    "en": "Chinese",
+    "zh": "中文"
+  },
+  "subtitles.english": {
+    "en": "English",
+    "zh": "英语"
+  },
+  "subtitles.japanese": {
+    "en": "Japanese",
+    "zh": "日语"
+  },
+  "subtitles.korean": {
+    "en": "Korean",
+    "zh": "韩语"
+  },
+  "subtitles.url": {
+    "en": "A subtitle address should be http(s) or smb: %{url}",
+    "zh": "字幕地址应为 http(s) 或 smb：%{url}"
+  },
+  "subtitles.format": {
+    "en": "Unknown subtitle format: %{url}",
+    "zh": "认不出字幕格式：%{url}"
+  }
+}

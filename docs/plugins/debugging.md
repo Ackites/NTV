@@ -58,18 +58,18 @@ The log looks like this (the level and tag format at the start of the line depen
 
 ```
 ntv.plugin[my-dav]: list /dav/影视/ {"count":12}
-ntv.plugin: plugin detail failed: wrong user name or password
+ntv.plugin: The plugin's detail failed: wrong user name or password
 ```
 
 ## Common errors
 
 | What the user sees | Cause | What to do |
 |---|---|---|
-| plugin catalog.list failed: not allowed to access https://x.com/...: not among the hosts declared by the plugin | The host (or the redirect target) is not in `@hosts` | Add it to `@hosts` |
-| plugin catalog.list failed: the server returned HTTP 403 | The API wants a Referer / UA / token | `http.get(url, { Referer, "User-Agent" })` |
-| plugin catalog.list failed: request timed out | No response within 15 seconds | Use a faster API; page in smaller pieces |
-| plugin catalog.list failed: ran too long (possibly an infinite loop), interrupted | An infinite loop, or very heavy computation inside the script | Check the loops; leave heavy work to `util` |
-| plugin catalog.home failed: TypeError: cannot read property 'map' of undefined | The API returns a different structure than expected | `console.log` what came back first; tolerate missing fields |
+| The plugin's catalog.list failed: Not allowed to reach https://x.com/…: it is outside the hosts the plugin declares | The host (or the redirect target) is not in `@hosts` | Add it to `@hosts` |
+| The plugin's catalog.list failed: The server returned HTTP 403 | The API wants a Referer / UA / token | `http.get(url, { Referer, "User-Agent" })` |
+| The plugin's catalog.list failed: The request timed out | No response within 15 seconds | Use a faster API; page in smaller pieces |
+| The plugin's catalog.list failed: it ran too long (an endless loop?) and was stopped | An infinite loop, or very heavy computation inside the script | Check the loops; leave heavy work to `util` |
+| The plugin's catalog.home failed: TypeError: cannot read property 'map' of undefined | The API returns a different structure than expected | `console.log` what came back first; tolerate missing fields |
 | the plugin does not export source.search | The function the extension point needs is not inside the same-named exported object (or is misspelled) | `export const source = { search, detail }` |
 | the plugin uses the old API version 1 while the app needs 2, please update the plugin | The plugin still uses the old style (functions exported at the top level) | Move the functions into the exported objects per extension point and set `@api 2` |
 | the plugin script has a syntax error: SyntaxError: ... | A syntax error | Copy it to a `.mjs` file and check it with `node --check file.mjs` first (plugins are ES modules) |
@@ -77,7 +77,7 @@ ntv.plugin: plugin detail failed: wrong user name or password
 | the plugin does not provide a playback source (@provides does not declare it) | The manifest does not declare that extension point | `@provides source` |
 | the plugin returned invalid data: list should return { items, hasMore } | The overall shape of the return value is wrong | Return it as the extension point's docs say |
 | "this row failed to load" on the home page | The `list` of that row failed | Read the reason in the log |
-| playback failed: cannot resolve the playback URL: "X" could not resolve this URL | `resolve` returned `null` | The page structure changed, update the regex |
+| Playback failed: Could not resolve the playback address: “X” could not resolve this address | `resolve` returned `null` | The page structure changed, update the regex |
 
 ## Automated tests
 

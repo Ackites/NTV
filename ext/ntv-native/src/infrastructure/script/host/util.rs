@@ -24,6 +24,7 @@ use serde_json::Value;
 use sha2::Digest;
 
 use super::{crypto::Encoding, js_error};
+use crate::i18n::tr;
 use crate::infrastructure::script::from_js;
 
 /// The `sleep` limit.
@@ -61,7 +62,7 @@ const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 fn parse_json<'js>(ctx: Ctx<'js>, text: Coerced<String>) -> rquickjs::Result<JsValue<'js>> {
     let text = text.0;
     let text = text.trim_start_matches('\u{feff}');
-    let invalid = |detail: String| js_error(&ctx, format!("不是有效的 JSON：{detail}"));
+    let invalid = |detail: String| js_error(&ctx, tr!("host.json", reason = detail));
     if !has_long_digits(text) {
         return match ctx.json_parse(text) {
             Err(rquickjs::Error::Exception) => {
@@ -214,7 +215,12 @@ fn resolve_url(
         .map_err(|e| {
             js_error(
                 &ctx,
-                format!("无法拼接地址 {} + {}：{e}", base.0, reference.0),
+                tr!(
+                    "host.join_url",
+                    base = base.0,
+                    reference = reference.0,
+                    reason = e
+                ),
             )
         })
 }
@@ -234,9 +240,9 @@ fn parse_xml<'js>(ctx: Ctx<'js>, text: Coerced<String>) -> rquickjs::Result<JsVa
             &ctx,
             match e {
                 roxmltree::Error::NodesLimitReached => {
-                    format!("XML 太大（最多 {MAX_XML_NODES} 个节点）")
+                    tr!("host.xml_nodes", max = MAX_XML_NODES)
                 }
-                e => format!("XML 格式错误：{e}"),
+                e => tr!("host.xml_malformed", reason = e),
             },
         )
     })?;
@@ -247,18 +253,13 @@ fn parse_xml<'js>(ctx: Ctx<'js>, text: Coerced<String>) -> rquickjs::Result<JsVa
 /// gigabytes; roxmltree only bounds references nested inside entities) and an element with too many attributes.
 fn check_xml(text: &str) -> Result<(), String> {
     if text.len() > MAX_XML_INPUT {
-        return Err(format!(
-            "XML 太大（最多 {} MB）",
-            MAX_XML_INPUT / 1024 / 1024
-        ));
+        return Err(tr!("host.xml_size", max = MAX_XML_INPUT / 1024 / 1024));
     }
     if text.contains("<!ENTITY") {
-        return Err("XML 里的 <!ENTITY> 声明不支持".to_owned());
+        return Err(tr!("host.xml_entity"));
     }
     if most_attributes(text) > MAX_XML_ATTRIBUTES {
-        return Err(format!(
-            "XML 的一个元素属性太多（最多 {MAX_XML_ATTRIBUTES} 个）"
-        ));
+        return Err(tr!("host.xml_attributes", max = MAX_XML_ATTRIBUTES));
     }
     Ok(())
 }
@@ -363,9 +364,7 @@ pub(crate) fn digest(algorithm: &str, input: &[u8]) -> Result<Vec<u8>, String> {
         "sha384" => sha2::Sha384::digest(input).to_vec(),
         "sha512" => sha2::Sha512::digest(input).to_vec(),
         other => {
-            return Err(format!(
-                "不支持的摘要算法：{other}（可用 md5、sha1、sha256、sha384、sha512）"
-            ));
+            return Err(tr!("host.digest", name = other));
         }
     })
 }
@@ -384,9 +383,7 @@ pub(crate) fn sign(algorithm: &str, key: &[u8], input: &[u8]) -> Result<Vec<u8>,
         "sha384" => mac::<Hmac<sha2::Sha384>>(key, input),
         "sha512" => mac::<Hmac<sha2::Sha512>>(key, input),
         other => {
-            return Err(format!(
-                "不支持的 HMAC 算法：{other}（可用 md5、sha1、sha256、sha384、sha512）"
-            ));
+            return Err(tr!("host.hmac", name = other));
         }
     })
 }

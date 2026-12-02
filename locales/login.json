@@ -19,5 +19,9 @@
   "login.scanned": {
     "en": "Scanned, waiting for confirmation",
     "zh": "已扫码，等待确认"
+  },
+  "login.qr_too_long": {
+    "en": "Too long for a QR code",
+    "zh": "内容太长，编不成二维码"
   }
 }

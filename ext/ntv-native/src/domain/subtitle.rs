@@ -9,6 +9,7 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::media::{clean, lenient};
+use crate::i18n::tr;
 
 /// At most this many external subtitles per episode.
 pub const MAX_SUBTITLES: usize = 20;
@@ -86,7 +87,7 @@ impl TryFrom<RawSubtitle> for Subtitle {
         let url = raw.url.trim().to_owned();
         let lower = url.to_ascii_lowercase();
         if !super::source::is_fetchable(&lower) {
-            return Err(format!("字幕地址应为 http(s) 或 smb：{url}"));
+            return Err(tr!("subtitles.url", url = url));
         }
         // A written format wins (the URL may have no extension); an unrecognized one falls back to the extension
         let format = raw
@@ -94,7 +95,7 @@ impl TryFrom<RawSubtitle> for Subtitle {
             .as_deref()
             .and_then(SubtitleFormat::parse)
             .or_else(|| SubtitleFormat::of_url(&lower))
-            .ok_or_else(|| format!("认不出字幕格式：{url}"))?;
+            .ok_or_else(|| tr!("subtitles.format", url = url))?;
         Ok(Self {
             url,
             name: clean(raw.name),

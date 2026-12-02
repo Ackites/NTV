@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use super::runtime::{self, PluginError, PluginRef, decode};
+use crate::i18n::tr;
 use crate::{
     domain::{ConfigLevel, LoginPoll, LoginStatus, QrLogin},
     infrastructure::script::Services,
@@ -13,7 +14,7 @@ pub async fn start(plugin: &PluginRef, services: Services) -> Result<QrLogin, Pl
     let (_, value) = runtime::call_login(plugin, "start", &[], services).await?;
     decode::<QrLogin>(value, "login.start")?
         .normalize()
-        .ok_or_else(|| PluginError::Invalid("login.start 应返回 { qrcode, session }".to_owned()))
+        .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.login_start")))
 }
 
 /// Polls the scan result (`login.poll(session)`); on success the config items handed back are normalized for the level the login declares, and not handing back the declared one is an error.
@@ -25,9 +26,7 @@ pub async fn poll(
     let (manifest, value) =
         runtime::call_login(plugin, "poll", &[json!(session)], services).await?;
     let Value::Object(map) = value else {
-        return Err(PluginError::Invalid(
-            "login.poll 应返回 { status, values? }".to_owned(),
-        ));
+        return Err(PluginError::Invalid(tr!("plugin_error.login_poll")));
     };
     let status = map
         .get("status")
@@ -52,9 +51,9 @@ pub async fn poll(
         _ => Default::default(),
     };
     if !values.contains_key(&spec.field) {
-        return Err(PluginError::Invalid(format!(
-            "login.poll 登录成功时应在 values 里交回「{}」",
-            spec.field
+        return Err(PluginError::Invalid(tr!(
+            "plugin_error.login_values",
+            field = spec.field
         )));
     }
     Ok(LoginPoll { status, values })

@@ -43,6 +43,7 @@ pub use smb::{NetworkShares, Shares};
 pub use storage::PluginStorage;
 
 use super::cancel::CancelToken;
+use crate::i18n::tr;
 
 /// The longest one call may take (network waiting included): beyond it the call is interrupted so a plugin cannot hold up the UI's loading state.
 pub const CALL_DEADLINE: Duration = Duration::from_secs(30);
@@ -198,8 +199,8 @@ impl Host {
 /// instruction is interrupted too).
 pub(super) fn stop_error(ctx: &Ctx<'_>, stop: Stop) -> rquickjs::Error {
     match stop {
-        Stop::Cancelled => coded_error(ctx, "已取消", "CANCELLED", None),
-        Stop::Deadline => coded_error(ctx, "超过时限，已中断", "DEADLINE", None),
+        Stop::Cancelled => coded_error(ctx, &tr!("host.cancelled"), "CANCELLED", None),
+        Stop::Deadline => coded_error(ctx, &tr!("host.deadline"), "DEADLINE", None),
     }
 }
 
@@ -232,7 +233,10 @@ pub(super) fn install<'js>(
     config: &[(String, Value)],
 ) -> rquickjs::Result<()> {
     if ctx.store_userdata(host).is_err() {
-        return Err(Exception::throw_internal(ctx, "宿主数据已安装"));
+        return Err(Exception::throw_internal(
+            ctx,
+            "the host data is already installed",
+        ));
     }
     let values = Object::new(ctx.clone())?;
     for (name, value) in config {
@@ -258,11 +262,11 @@ pub(super) fn install<'js>(
 pub(super) fn host(ctx: &Ctx<'_>) -> rquickjs::Result<Host> {
     match ctx.userdata::<Host>() {
         Some(host) => Ok(host.clone()),
-        None => Err(Exception::throw_internal(ctx, "宿主未初始化")),
+        None => Err(Exception::throw_internal(ctx, "the host is not set up")),
     }
 }
 
-/// A JS `Error` carrying a Chinese message.
+/// A JS `Error` carrying a message for people (in the app's language).
 /// A string for the script, or `null` when there is none: an `Option` would become `undefined`, while the documented contract (and the
 /// SDK types, `string | null`) is `null`, so a plugin may check with `=== null`.
 pub(super) fn string_or_null<'js>(

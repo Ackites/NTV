@@ -13,6 +13,7 @@ use nsh_core::prelude::*;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::i18n::tr;
 use crate::{
     domain::{Capability, ConfigField, ManifestError, PluginManifest},
     infrastructure::script::{self, Sandbox, ScriptError, Services},
@@ -46,11 +47,12 @@ impl fmt::Display for PluginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Manifest(e) => e.fmt(f),
-            Self::Unsupported(capability) => {
-                write!(f, "插件不提供{}（@provides 没有声明）", capability.label())
-            }
+            Self::Unsupported(capability) => f.write_str(&tr!(
+                "plugin_error.not_provided",
+                capability = capability.label()
+            )),
             Self::Script(e) => e.fmt(f),
-            Self::Invalid(m) => write!(f, "插件返回的数据无效：{m}"),
+            Self::Invalid(m) => f.write_str(&tr!("plugin_error.invalid", detail = m)),
         }
     }
 }
@@ -92,9 +94,7 @@ pub async fn call_login(
 ) -> Result<(PluginManifest, Value), PluginError> {
     let manifest = PluginManifest::parse(&plugin.source)?;
     if manifest.login.is_none() {
-        return Err(PluginError::Invalid(
-            "插件不支持登录（@login 没有声明）".to_owned(),
-        ));
+        return Err(PluginError::Invalid(tr!("plugin_error.no_login")));
     }
     let value = run(
         &manifest,
@@ -154,9 +154,7 @@ pub async fn validate(
     match value {
         Value::Null => Ok(None),
         Value::Object(map) => Ok(Some(adopt(fields, &map))),
-        _ => Err(PluginError::Invalid(
-            "validate 应返回整理过的配置项或什么都不返回".to_owned(),
-        )),
+        _ => Err(PluginError::Invalid(tr!("plugin_error.validate_result"))),
     }
 }
 
@@ -182,22 +180,27 @@ async fn run(
 
 /// Deserializes into a domain type (normalized afterwards by the type's own `normalize`). `export` goes into the error message.
 pub(super) fn decode<T: DeserializeOwned>(value: Value, export: &str) -> Result<T, PluginError> {
-    serde_json::from_value(value).map_err(|e| PluginError::Invalid(format!("{export}：{e}")))
+    serde_json::from_value(value)
+        .map_err(|e| PluginError::Invalid(tr!("plugin_error.detail", what = export, reason = e)))
 }
 
 /// A return value that should be an array.
 pub(super) fn array(value: Value, export: &str) -> Result<Vec<Value>, PluginError> {
     match value {
         Value::Array(items) => Ok(items),
-        _ => Err(PluginError::Invalid(format!("{export} 应返回数组"))),
+        _ => Err(PluginError::Invalid(tr!(
+            "plugin_error.not_array",
+            export = export
+        ))),
     }
 }
 
 /// The two parts of a paged return value `{ items, hasMore }`: the entry array and whether there is another page (false when omitted). Shared by the media library and playback sources.
 pub(super) fn page_parts(value: Value, export: &str) -> Result<(Vec<Value>, bool), PluginError> {
     let Value::Object(mut object) = value else {
-        return Err(PluginError::Invalid(format!(
-            "{export} 应返回 {{ items, hasMore }}"
+        return Err(PluginError::Invalid(tr!(
+            "plugin_error.not_page",
+            export = export
         )));
     };
     let items = array(object.remove("items").unwrap_or(Value::Null), export)?;

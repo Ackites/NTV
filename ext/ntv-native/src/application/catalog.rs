@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use super::runtime::{self, PluginError, PluginRef, array, decode, page_parts};
+use crate::i18n::tr;
 use crate::{
     domain::{
         Capability, Media, MediaDetail, MediaPage, Page, Section, default_detail_sections,
@@ -69,7 +70,7 @@ pub async fn detail(
             let detail: MediaDetail = decode(value, "detail")?;
             let mut detail = detail
                 .normalize()
-                .ok_or_else(|| PluginError::Invalid("detail 缺少 id、title 或 kind".to_owned()))?;
+                .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.catalog_detail")))?;
             detail.sections = sections;
             Ok(Some(detail))
         }

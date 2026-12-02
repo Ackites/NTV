@@ -21,6 +21,7 @@ use nsh_core::prelude::*;
 use serde_json::Value;
 
 use super::ManifestError;
+use crate::i18n::tr;
 
 /// The type of a config item: it decides the control in the UI and the value handed to the plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
@@ -78,7 +79,7 @@ impl ConfigField {
         let kind = parts.next().unwrap_or_default();
         let label = parts.next().unwrap_or_default().trim();
         if !valid_name(name) {
-            return Err(err(format!("{what} 的名称应为字母开头的字母、数字、_")));
+            return Err(err(tr!("manifest.setting_name", what = what)));
         }
         let (kind, optional) = match kind.strip_suffix('?') {
             Some(kind) => (kind, true),
@@ -91,14 +92,14 @@ impl ConfigField {
             "bool" => FieldKind::Bool,
             "select" => FieldKind::Select,
             _ => {
-                return Err(err(format!(
-                    "{what} {name} 的类型应为 text、secret、url、bool 或 select"
-                )));
+                return Err(err(tr!("manifest.setting_type", what = what, name = name)));
             }
         };
         if optional && !kind.is_textual() {
-            return Err(err(format!(
-                "{what} {name}：bool 与 select 总有默认值，不能加 ?"
+            return Err(err(tr!(
+                "manifest.setting_optional",
+                what = what,
+                name = name
             )));
         }
         Ok(Self {
@@ -159,9 +160,7 @@ pub(super) fn parse_option(value: &str) -> Result<(String, ConfigOption), Manife
     let option = parts.next().unwrap_or_default();
     let label = parts.next().unwrap_or_default().trim();
     if !valid_name(name) || option.is_empty() {
-        return Err(ManifestError(
-            "@option 应写成「配置项名称 值 显示名」".to_owned(),
-        ));
+        return Err(ManifestError(tr!("manifest.option_form")));
     }
     let label = if label.is_empty() { option } else { label };
     Ok((
@@ -182,13 +181,17 @@ pub(super) fn attach_options(
     let err = |m: String| Err(ManifestError(m));
     for (name, option) in options {
         let Some(field) = fields.iter_mut().find(|f| f.name == name) else {
-            return err(format!("@option {name}：没有这个配置项"));
+            return err(tr!("manifest.option_unknown", name = name));
         };
         if field.kind != FieldKind::Select {
-            return err(format!("@option {name}：只有 select 配置项有选项"));
+            return err(tr!("manifest.option_not_select", name = name));
         }
         if field.options.iter().any(|o| o.value == option.value) {
-            return err(format!("@option {name}：选项「{}」重复", option.value));
+            return err(tr!(
+                "manifest.option_duplicate",
+                name = name,
+                value = option.value
+            ));
         }
         field.options.push(option);
     }
@@ -196,10 +199,7 @@ pub(super) fn attach_options(
         .iter()
         .find(|f| f.kind == FieldKind::Select && f.options.is_empty())
     {
-        Some(field) => err(format!(
-            "select 配置项 {} 要用 @option 声明选项",
-            field.name
-        )),
+        Some(field) => err(tr!("manifest.select_options", name = field.name)),
         None => Ok(()),
     }
 }

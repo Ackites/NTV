@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::runtime::{self, PluginError, PluginRef, decode, page_parts};
+use crate::i18n::tr;
 use crate::{
     domain::{BrowsePage, Capability, RawBrowse, Resolved, SourceDetail, SourceItem, SourcePage},
     infrastructure::script::{ScriptError, Services},
@@ -81,7 +82,7 @@ pub async fn detail(
             detail
                 .normalize()
                 .map(Some)
-                .ok_or_else(|| PluginError::Invalid("detail 缺少 id 或 title".to_owned()))
+                .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.source_detail")))
         }
     }
 }
@@ -105,7 +106,7 @@ pub async fn resolve(
         value => decode::<Resolved>(value, "resolve")?
             .normalize()
             .map(Some)
-            .ok_or_else(|| PluginError::Invalid("resolve 应返回 http(s) 地址".to_owned())),
+            .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.resolve_url"))),
     }
 }
 

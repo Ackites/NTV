@@ -27,6 +27,7 @@ use rquickjs::{Coerced, Ctx, Function, Object, Value as JsValue, function::Opt};
 use serde_json::{Map, Value};
 
 use super::js_error;
+use crate::i18n::tr;
 use crate::infrastructure::script::from_js;
 
 /// At most this many bytes per `randomBytes` call.
@@ -61,9 +62,7 @@ impl Encoding {
             "base64" | "base64url" => Self::Base64,
             "latin1" | "binary" => Self::Latin1,
             other => {
-                return Err(format!(
-                    "不认识的编码：{other}（可用 utf8、hex、base64、latin1）"
-                ));
+                return Err(tr!("host.crypto.encoding", name = other));
             }
         })
     }
@@ -71,7 +70,7 @@ impl Encoding {
     pub(crate) fn decode(self, text: &str) -> Result<Vec<u8>, String> {
         match self {
             Self::Utf8 => Ok(text.as_bytes().to_vec()),
-            Self::Hex => hex::decode(text.trim()).map_err(|e| format!("不是有效的十六进制：{e}")),
+            Self::Hex => hex::decode(text.trim()).map_err(|e| tr!("host.crypto.hex", reason = e)),
             Self::Base64 => {
                 let cleaned: String = text
                     .trim()
@@ -85,12 +84,12 @@ impl Encoding {
                     .collect();
                 base64::engine::general_purpose::STANDARD_NO_PAD
                     .decode(cleaned)
-                    .map_err(|e| format!("不是有效的 Base64：{e}"))
+                    .map_err(|e| tr!("host.crypto.base64", reason = e))
             }
             Self::Latin1 => text
                 .chars()
                 .map(|c| {
-                    u8::try_from(u32::from(c)).map_err(|_| format!("latin1 里不能有字符「{c}」"))
+                    u8::try_from(u32::from(c)).map_err(|_| tr!("host.crypto.latin1", character = c))
                 })
                 .collect(),
         }
@@ -156,25 +155,27 @@ fn symmetric<'js>(
         )?;
         let text = |key: &str| options.get(key).and_then(Value::as_str);
         let cipher = text("cipher")
-            .ok_or(format!("{what} 缺少 cipher"))?
+            .ok_or_else(|| tr!("host.crypto.missing", what = what, field = "cipher"))?
             .to_ascii_lowercase();
         let pad = match text("padding").map(str::to_ascii_lowercase).as_deref() {
             None | Some("pkcs7") | Some("pkcs5") => Pad::Pkcs7,
             Some("zero") => Pad::Zero,
             Some("none") => Pad::None,
-            Some(other) => return Err(format!("不认识的填充：{other}（可用 pkcs7、zero、none）")),
+            Some(other) => return Err(tr!("host.crypto.padding", name = other)),
         };
         let job = Job {
-            key: encodings
-                .key
-                .decode(text("key").ok_or(format!("{what} 缺少 key"))?)?,
+            key: encodings.key.decode(
+                text("key")
+                    .ok_or_else(|| tr!("host.crypto.missing", what = what, field = "key"))?,
+            )?,
             iv: match text("iv") {
                 Some(iv) => encodings.iv.decode(iv)?,
                 None => Vec::new(),
             },
-            data: encodings
-                .data
-                .decode(text("data").ok_or(format!("{what} 缺少 data"))?)?,
+            data: encodings.data.decode(
+                text("data")
+                    .ok_or_else(|| tr!("host.crypto.missing", what = what, field = "data"))?,
+            )?,
             cipher,
             pad,
         };
@@ -224,7 +225,7 @@ macro_rules! padded {
             (false, Pad::Zero) => cipher.1.decrypt_padded_vec::<ZeroPadding>($data),
             (false, Pad::None) => cipher.1.decrypt_padded_vec::<NoPadding>($data),
         }
-        .map_err(|_| "解密失败：填充不对（密钥、iv 或填充方式不对，或数据不完整）".to_owned())
+        .map_err(|_| tr!("host.crypto.bad_padding"))
     }};
 }
 
@@ -249,11 +250,11 @@ macro_rules! cbc {
 }
 
 fn key_error() -> String {
-    "密钥长度不对（AES 16、24 或 32 字节，DES 8 字节，3DES 16 或 24 字节）".to_owned()
+    tr!("host.crypto.key_length")
 }
 
 fn iv_error() -> String {
-    "密钥或 iv 长度不对（iv 与块长相同：AES 16 字节，DES / 3DES 8 字节）".to_owned()
+    tr!("host.crypto.iv_length")
 }
 
 fn run_cipher(job: &Job, encrypting: bool) -> Result<Vec<u8>, String> {
@@ -312,13 +313,14 @@ fn run_cipher(job: &Job, encrypting: bool) -> Result<Vec<u8>, String> {
         }
         "aes-gcm" => {
             let nonce = aes_gcm::Nonce::<aes_gcm::aead::consts::U12>::try_from(iv)
-                .map_err(|_| "aes-gcm 的 iv（nonce）应为 12 字节".to_owned())?;
-            let failed = |_| "解密失败：认证标签不对（密钥、iv 不对，或数据被改过）".to_owned();
+                .map_err(|_| tr!("host.crypto.gcm_iv"))?;
+            let failed = |_| tr!("host.crypto.bad_tag");
             match aes()? {
                 1 => {
                     let gcm = aes_gcm::Aes128Gcm::new_from_slice(key).map_err(|_| key_error())?;
                     if encrypting {
-                        gcm.encrypt(&nonce, data).map_err(|_| "加密失败".to_owned())
+                        gcm.encrypt(&nonce, data)
+                            .map_err(|_| tr!("host.crypto.encrypt"))
                     } else {
                         gcm.decrypt(&nonce, data).map_err(failed)
                     }
@@ -330,7 +332,8 @@ fn run_cipher(job: &Job, encrypting: bool) -> Result<Vec<u8>, String> {
                         )
                         .map_err(|_| key_error())?;
                     if encrypting {
-                        gcm.encrypt(&nonce, data).map_err(|_| "加密失败".to_owned())
+                        gcm.encrypt(&nonce, data)
+                            .map_err(|_| tr!("host.crypto.encrypt"))
                     } else {
                         gcm.decrypt(&nonce, data).map_err(failed)
                     }
@@ -338,16 +341,15 @@ fn run_cipher(job: &Job, encrypting: bool) -> Result<Vec<u8>, String> {
                 _ => {
                     let gcm = aes_gcm::Aes256Gcm::new_from_slice(key).map_err(|_| key_error())?;
                     if encrypting {
-                        gcm.encrypt(&nonce, data).map_err(|_| "加密失败".to_owned())
+                        gcm.encrypt(&nonce, data)
+                            .map_err(|_| tr!("host.crypto.encrypt"))
                     } else {
                         gcm.decrypt(&nonce, data).map_err(failed)
                     }
                 }
             }
         }
-        other => Err(format!(
-            "不认识的算法：{other}（可用 aes-ecb、aes-cbc、aes-ctr、aes-gcm、des-ecb、des-cbc、3des-ecb、3des-cbc）"
-        )),
+        other => Err(tr!("host.crypto.algorithm", name = other)),
     }
 }
 
@@ -363,18 +365,26 @@ fn rsa_encrypt<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<St
         let options = object(&ctx, options, "crypto.rsaEncrypt")?;
         let encodings = Encodings::read(&options, ("utf8", "base64"))?;
         let text = |key: &str| options.get(key).and_then(Value::as_str);
-        let key = public_key(text("publicKey").ok_or("crypto.rsaEncrypt 缺少 publicKey")?)?;
-        let data = encodings
-            .data
-            .decode(text("data").ok_or("crypto.rsaEncrypt 缺少 data")?)?;
+        let key = public_key(text("publicKey").ok_or_else(|| {
+            tr!(
+                "host.crypto.missing",
+                what = "crypto.rsaEncrypt",
+                field = "publicKey"
+            )
+        })?)?;
+        let data = encodings.data.decode(text("data").ok_or_else(|| {
+            tr!(
+                "host.crypto.missing",
+                what = "crypto.rsaEncrypt",
+                field = "data"
+            )
+        })?)?;
         let padded = match text("padding").map(str::to_ascii_lowercase).as_deref() {
             None | Some("pkcs1") => pkcs1_pad(&data, key.size)?,
             Some("oaep-sha1") => oaep_pad(&data, key.size, "sha1")?,
             Some("oaep-sha256") => oaep_pad(&data, key.size, "sha256")?,
             Some(other) => {
-                return Err(format!(
-                    "不认识的 RSA 填充：{other}（可用 pkcs1、oaep-sha1、oaep-sha256）"
-                ));
+                return Err(tr!("host.crypto.rsa_padding", name = other));
             }
         };
         Ok(encodings.output.encode(&key.apply(&padded)))
@@ -400,15 +410,15 @@ impl RsaKey {
         let n = BigUint::from_bytes_be(n);
         let e = BigUint::from_bytes_be(e);
         if n.bits() > MAX_KEY_BITS {
-            return Err(format!("公钥无效：模数太长（最多 {MAX_KEY_BITS} 位）"));
+            return Err(tr!("host.crypto.key_too_long", max = MAX_KEY_BITS));
         }
         let size = n.bits().div_ceil(8) as usize;
         if size < 64 {
-            return Err("公钥无效：模数太短".to_owned());
+            return Err(tr!("host.crypto.key_too_short"));
         }
         // RSA needs it below the modulus; a longer one would also multiply the work
         if e >= n {
-            return Err("公钥无效：指数不小于模数".to_owned());
+            return Err(tr!("host.crypto.exponent"));
         }
         Ok(Self { n, e, size })
     }
@@ -430,37 +440,34 @@ fn public_key(text: &str) -> Result<RsaKey, String> {
     let body: String = text.split("-----").step_by(2).collect();
     let der = Encoding::Base64
         .decode(&body)
-        .map_err(|e| format!("公钥无效：{e}"))?;
+        .map_err(|e| tr!("host.crypto.key", reason = e))?;
     // The SPKI wrapper holds a PKCS#1 RsaPublicKey; without a wrapper that is the key itself
     let inner = match spki::SubjectPublicKeyInfoRef::from_der(&der) {
         Ok(info) => {
             const RSA_ENCRYPTION: &str = "1.2.840.113549.1.1.1";
             if info.algorithm.oid.to_string() != RSA_ENCRYPTION {
-                return Err("公钥无效：不是 RSA 公钥".to_owned());
+                return Err(tr!("host.crypto.not_rsa"));
             }
             info.subject_public_key.raw_bytes().to_vec()
         }
         Err(_) => der.clone(),
     };
     let key = pkcs1::RsaPublicKey::<UintRef<'_>>::from_der(&inner)
-        .map_err(|e| format!("公钥无效：{e}"))?;
+        .map_err(|e| tr!("host.crypto.key", reason = e))?;
     RsaKey::new(key.modulus.as_bytes(), key.public_exponent.as_bytes())
 }
 
 /// Random bytes.
 fn random(len: usize) -> Result<Vec<u8>, String> {
     let mut bytes = vec![0u8; len];
-    getrandom::fill(&mut bytes).map_err(|e| format!("取随机数失败：{e}"))?;
+    getrandom::fill(&mut bytes).map_err(|e| tr!("host.crypto.random", reason = e))?;
     Ok(bytes)
 }
 
 /// The PKCS#1 v1.5 encryption padding: 00 02 PS (nonzero random bytes, at least 8) 00 M.
 fn pkcs1_pad(message: &[u8], k: usize) -> Result<Vec<u8>, String> {
     if message.len() + 11 > k {
-        return Err(format!(
-            "RSA 加密失败：数据太长（这个公钥最多 {} 字节）",
-            k - 11
-        ));
+        return Err(tr!("host.crypto.rsa_too_long", max = k - 11));
     }
     let mut ps = random(k - message.len() - 3)?;
     for byte in &mut ps {
@@ -485,10 +492,7 @@ fn oaep_pad(message: &[u8], k: usize, hash: &str) -> Result<Vec<u8>, String> {
     let label_hash = digest(b"")?;
     let h = label_hash.len();
     if message.len() + 2 * h + 2 > k {
-        return Err(format!(
-            "RSA 加密失败：数据太长（这个公钥最多 {} 字节）",
-            k - 2 * h - 2
-        ));
+        return Err(tr!("host.crypto.rsa_too_long", max = k - 2 * h - 2));
     }
     let mut db = label_hash;
     db.resize(k - message.len() - h - 2, 0);
@@ -531,10 +535,10 @@ fn random_bytes(
     let run = || -> Result<String, String> {
         let n = count.0;
         if !(n.is_finite() && n >= 1.0 && n <= MAX_RANDOM as f64) {
-            return Err(format!("crypto.randomBytes 的字节数应为 1～{MAX_RANDOM}"));
+            return Err(tr!("host.crypto.random_size", max = MAX_RANDOM));
         }
         let mut bytes = vec![0u8; n as usize];
-        getrandom::fill(&mut bytes).map_err(|e| format!("取随机数失败：{e}"))?;
+        getrandom::fill(&mut bytes).map_err(|e| tr!("host.crypto.random", reason = e))?;
         Ok(Encoding::parse(encoding.0.as_deref().unwrap_or("hex"))?.encode(&bytes))
     };
     run().map_err(|e| js_error(&ctx, e))
@@ -560,7 +564,7 @@ fn object<'js>(
 ) -> Result<Map<String, Value>, String> {
     match from_js(ctx, value) {
         Ok(Value::Object(map)) => Ok(map),
-        _ => Err(format!("{what} 的参数应为对象")),
+        _ => Err(tr!("host.crypto.object", what = what)),
     }
 }
 

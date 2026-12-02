@@ -30,12 +30,12 @@ On top of that comes the JavaScript standard library (ES2023): `Promise` and `as
 
 | Item | Limit | When exceeded |
 |---|---|---|
-| Memory | 64 MB per call (documents from `html.parse` up to 128 MB more); 256 MB across all plugin calls running at once, documents included | The call fails: "plugin catalog.list failed: out of memory (64 MB per call, 256 MB across all plugins running at once)" |
+| Memory | 64 MB per call (documents from `html.parse` up to 128 MB more); 256 MB across all plugin calls running at once, documents included | The call fails: "The plugin's catalog.list failed: out of memory (at most 64 MB a call, 256 MB for all plugins running at once)" |
 | Stack | 1 MB | `RangeError` (recursion too deep), which can be caught |
-| Work | About 400 million instructions (time spent waiting on the network is not counted) | The call is interrupted: "plugin catalog.list failed: ran too long (possibly an infinite loop), interrupted" |
-| A single request | 15 second timeout; at most 5 redirects | Throws: "request timed out" / "too many redirects" |
+| Work | About 400 million instructions (time spent waiting on the network is not counted) | The call is interrupted: "The plugin's catalog.list failed: it ran too long (an endless loop?) and was stopped" |
+| A single request | 15 second timeout; at most 5 redirects | Throws: "The request timed out" (`code` `TIMEOUT`) / "Too many redirects: …" |
 | Concurrent requests to one site | 6 across all plugins | The rest are queued, one starts as another finishes (queue time counts against the call's 30 seconds) |
-| A single call | 30 seconds (network waiting included) | The call is interrupted: "plugin catalog.list failed: did not finish within 30 seconds, interrupted" |
+| A single call | 30 seconds (network waiting included) | The call is interrupted: "The plugin's catalog.list failed: it did not finish within 30 seconds and was stopped" |
 | Plugin storage | 256 KB per plugin | `storage.set` throws |
 | `util.sleep` | 10 seconds at most per call | Sleeps 10 seconds |
 | Plugin file | 512 KB (downloaded on subscribe) | The plugin is refused |
@@ -46,7 +46,7 @@ Parsing a page of API data usually takes one or two milliseconds (measured on th
 
 ## Errors
 
-- `throw new Error("Chinese reason")` inside the plugin, and the user sees "plugin list failed: Chinese reason". Other kinds such as `TypeError` carry their type name ("TypeError: ...") for diagnosis.
+- `throw new Error("reason")` inside the plugin, and the user sees "The plugin's list failed: reason". Other kinds such as `TypeError` carry their type name ("TypeError: ...") for diagnosis.
 - The full information (including the call stack inside the script) goes to the app log (see [debugging](debugging.md#read-the-log)).
 - Failures of the host functions (network errors, a host that is not allowed, a non-2xx status) are ordinary `Error`s and can be handled with `try/catch` and degraded, e.g. returning only the basic facts when the cast request fails.
 - Their message is for people and follows the app's language, so test `e.code` instead (`HostError` in the SDK): `CANCELLED` (the app no longer needs the result), `DEADLINE` (the call ran out of time), `TIMEOUT` (a request got no answer in time), `NETWORK` (DNS, connecting, TLS), `HTTP` (`http.get` got a non-2xx status, in `e.status`). Other failures have no code.
@@ -87,7 +87,7 @@ function token() {
 
 ## `http`: the network
 
-Only the hosts declared by `@hosts` in the manifest (including subdomains, `*` for any) can be reached, only http / https, and every redirect hop is checked. Otherwise it throws "not allowed to access ...: not among the hosts declared by the plugin" and the request is never sent.
+Only the hosts declared by `@hosts` in the manifest (including subdomains, `*` for any) can be reached, only http / https, and every redirect hop is checked. Otherwise it throws "Not allowed to reach …: it is outside the hosts the plugin declares" and the request is never sent.
 
 When no `User-Agent` is given the app default is sent (`Mozilla/5.0 (Linux; Android 15) NTV/0.1`).
 
@@ -314,7 +314,7 @@ The plugin's own persistent key-values, isolated by plugin id (plugins cannot se
 | `storage.remove(key)` | Removes one entry |
 | `storage.keys()` | An array of all keys |
 
-Keys and values together are limited to 256 KB per plugin, and `set` throws "plugin storage is full" beyond that. Storage is synchronous.
+Keys and values together are limited to 256 KB per plugin, and `set` throws "The plugin storage is full (at most 256 KB)" beyond that. Storage is synchronous.
 
 A cache with a time to live:
 

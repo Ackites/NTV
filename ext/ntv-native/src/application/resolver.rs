@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 
 use super::runtime::{self, PluginError, PluginRef, decode};
+use crate::i18n::tr;
 use crate::{
     domain::{Capability, Resolved},
     infrastructure::script::Services,
@@ -28,7 +29,7 @@ pub async fn resolve(
         value => decode::<Resolved>(value, "resolve")?
             .normalize()
             .map(Some)
-            .ok_or_else(|| PluginError::Invalid("resolve 应返回 http(s) 地址".to_owned())),
+            .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.resolve_url"))),
     }
 }
 

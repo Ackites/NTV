@@ -38,6 +38,7 @@ use rquickjs::{
 use scraper::{ElementRef, Html, HtmlTreeSink, Node, Selector};
 
 use super::{Stop, js_error, stop_error};
+use crate::i18n::tr;
 use crate::infrastructure::script::memory::{self, Reservation};
 
 /// At most this much HTML (bytes) is parsed at once.
@@ -118,19 +119,16 @@ fn within_share(others: usize, bytes: usize) -> Result<(), String> {
         return Ok(());
     }
     let mb = |b: usize| b.div_ceil(1024 * 1024);
-    Err(format!(
-        "HTML 解析后太大：这份约 {} MB，这次调用里已有 {} MB，最多 {} MB",
-        mb(bytes),
-        mb(others),
-        mb(MAX_HELD)
+    Err(tr!(
+        "host.html_held",
+        size = mb(bytes),
+        held = mb(others),
+        max = mb(MAX_HELD)
     ))
 }
 
 fn beyond_total() -> String {
-    format!(
-        "内存不够用：同时运行的插件合计最多 {} MB",
-        memory::TOTAL / 1024 / 1024
-    )
+    tr!("host.memory_total", max = memory::TOTAL / 1024 / 1024)
 }
 
 /// Why parsing was given up.
@@ -199,7 +197,7 @@ impl Doc {
     fn handle(&self, id: NodeId) -> Result<u32, String> {
         let mut handles = self.handles.borrow_mut();
         if handles.len() >= MAX_HANDLES {
-            return Err(format!("取的节点太多（一份文档最多 {MAX_HANDLES} 个）"));
+            return Err(tr!("host.html_nodes", max = MAX_HANDLES));
         }
         handles.push(id);
         Ok((handles.len() - 1) as u32)
@@ -220,7 +218,7 @@ fn parse<'js>(
     if text.0.len() > MAX_INPUT {
         return Err(js_error(
             &ctx,
-            format!("HTML 太大（最多 {} MB）", MAX_INPUT / 1024 / 1024),
+            tr!("host.html_size", max = MAX_INPUT / 1024 / 1024),
         ));
     }
     // Every tag makes at least one node: a page whose tags alone go beyond the limits is refused before parsing, where the memory goes
@@ -231,10 +229,7 @@ fn parse<'js>(
     let html =
         parse_in_pieces(&text.0, PARSE_TIME, || host.stopped()).map_err(|halt| match halt {
             Halt::Stopped(stop) => stop_error(&ctx, stop),
-            Halt::TooSlow => js_error(
-                &ctx,
-                format!("HTML 太复杂：{} 秒没解析完，已放弃", PARSE_TIME.as_secs()),
-            ),
+            Halt::TooSlow => js_error(&ctx, tr!("host.html_time", seconds = PARSE_TIME.as_secs())),
         })?;
     // Attributes and text are only known once parsed: the charge rises to the measured size, or the document is dropped
     charge
@@ -273,7 +268,7 @@ fn wrap_all<'js>(
 ) -> rquickjs::Result<JsValue<'js>> {
     let proto = this
         .get_prototype()
-        .ok_or_else(|| js_error(ctx, NOT_A_NODE))?;
+        .ok_or_else(|| js_error(ctx, not_a_node()))?;
     let array = Array::new(ctx.clone())?;
     for (i, id) in ids.into_iter().enumerate() {
         array.set(i, wrap(ctx, &proto, doc, id)?)?;
@@ -293,11 +288,13 @@ fn wrap_one<'js>(
     };
     let proto = this
         .get_prototype()
-        .ok_or_else(|| js_error(ctx, NOT_A_NODE))?;
+        .ok_or_else(|| js_error(ctx, not_a_node()))?;
     Ok(wrap(ctx, &proto, doc, id)?.into_value())
 }
 
-const NOT_A_NODE: &str = "不是 html.parse 得到的节点";
+fn not_a_node() -> String {
+    tr!("host.not_a_node")
+}
 
 /// The tree node `this` refers to.
 fn node_of<'a>(
@@ -309,11 +306,11 @@ fn node_of<'a>(
         .ok()
         .flatten()
         .and_then(|handle| doc.node(handle))
-        .ok_or_else(|| js_error(ctx, NOT_A_NODE))
+        .ok_or_else(|| js_error(ctx, not_a_node()))
 }
 
 fn selector(ctx: &Ctx<'_>, css: &str) -> rquickjs::Result<Selector> {
-    Selector::parse(css).map_err(|e| js_error(ctx, format!("CSS 选择器无效：{css}（{e}）")))
+    Selector::parse(css).map_err(|e| js_error(ctx, tr!("host.css", css = css, reason = e)))
 }
 
 /// The descendants of `node` matching `selector` (in document order); when `node` is an element it is `:scope`.

@@ -1,0 +1,115 @@
+{
+  "_version": 2,
+  "plugin_error.call": {
+    "en": "The plugin's %{export} failed",
+    "zh": "插件的 %{export} 出错"
+  },
+  "plugin_error.detail": {
+    "en": "%{what}: %{reason}",
+    "zh": "%{what}：%{reason}"
+  },
+  "plugin_error.setup": {
+    "en": "Setting up the script environment failed",
+    "zh": "创建脚本环境失败"
+  },
+  "plugin_error.load": {
+    "en": "The plugin failed to load",
+    "zh": "插件加载失败"
+  },
+  "plugin_error.syntax": {
+    "en": "The plugin script has a syntax error",
+    "zh": "插件脚本有语法错误"
+  },
+  "plugin_error.arguments": {
+    "en": "Invalid arguments",
+    "zh": "参数无效"
+  },
+  "plugin_error.not_json": {
+    "en": "The plugin returned data that is not JSON",
+    "zh": "插件返回的数据不是 JSON"
+  },
+  "plugin_error.timed_out": {
+    "en": "it did not finish within %{seconds} seconds and was stopped",
+    "zh": "超过 %{seconds} 秒没有完成，已中断"
+  },
+  "plugin_error.too_long": {
+    "en": "it ran too long (an endless loop?) and was stopped",
+    "zh": "执行太久（可能是死循环），已中断"
+  },
+  "plugin_error.out_of_memory": {
+    "en": "out of memory (at most %{call} MB a call, %{total} MB for all plugins running at once)",
+    "zh": "内存不够用（一次调用最多 %{call} MB，同时运行的插件合计最多 %{total} MB）"
+  },
+  "plugin_error.no_export": {
+    "en": "The plugin exports no function %{export}",
+    "zh": "插件没有导出函数 %{export}"
+  },
+  "plugin_error.not_provided": {
+    "en": "The plugin does not provide “%{capability}” (@provides does not declare it)",
+    "zh": "插件不提供%{capability}（@provides 没有声明）"
+  },
+  "plugin_error.invalid": {
+    "en": "The plugin returned invalid data: %{detail}",
+    "zh": "插件返回的数据无效：%{detail}"
+  },
+  "plugin_error.no_login": {
+    "en": "The plugin does not support signing in (@login does not declare it)",
+    "zh": "插件不支持登录（@login 没有声明）"
+  },
+  "plugin_error.validate_result": {
+    "en": "validate should return the tidied settings or nothing",
+    "zh": "validate 应返回整理过的配置项或什么都不返回"
+  },
+  "plugin_error.not_array": {
+    "en": "%{export} should return an array",
+    "zh": "%{export} 应返回数组"
+  },
+  "plugin_error.not_page": {
+    "en": "%{export} should return { items, hasMore }",
+    "zh": "%{export} 应返回 { items, hasMore }"
+  },
+  "plugin_error.catalog_detail": {
+    "en": "detail lacks id, title or kind",
+    "zh": "detail 缺少 id、title 或 kind"
+  },
+  "plugin_error.source_detail": {
+    "en": "detail lacks id or title",
+    "zh": "detail 缺少 id 或 title"
+  },
+  "plugin_error.resolve_url": {
+    "en": "resolve should return an http(s) address",
+    "zh": "resolve 应返回 http(s) 地址"
+  },
+  "plugin_error.login_start": {
+    "en": "login.start should return { qrcode, session }",
+    "zh": "login.start 应返回 { qrcode, session }"
+  },
+  "plugin_error.login_poll": {
+    "en": "login.poll should return { status, values? }",
+    "zh": "login.poll 应返回 { status, values? }"
+  },
+  "plugin_error.login_values": {
+    "en": "login.poll should hand back “%{field}” in values once signed in",
+    "zh": "login.poll 登录成功时应在 values 里交回「%{field}」"
+  },
+  "plugin_error.string_or_number": {
+    "en": "should be a string or a number: %{value}",
+    "zh": "应为字符串或数字：%{value}"
+  },
+  "plugin_error.kind": {
+    "en": "kind should be movie or tv: %{value}",
+    "zh": "kind 应为 movie 或 tv：%{value}"
+  },
+  "plugin_error.not_started": {
+    "en": "The plugin threads have not started",
+    "zh": "插件线程还没有启动"
+  },
+  "plugin_error.stopped": {
+    "en": "The plugin threads have stopped",
+    "zh": "插件线程已停止"
+  },
+  "plugin_error.runtime": {
+    "en": "The plugin runtime failed (see the log)",
+    "zh": "插件运行时出错（详见日志）"
+  }
+}

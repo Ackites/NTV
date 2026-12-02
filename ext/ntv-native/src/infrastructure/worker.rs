@@ -46,6 +46,7 @@ use super::{
         SleepFuture, Timer, cancel::CancelToken,
     },
 };
+use crate::i18n::tr;
 use futures::{
     FutureExt, StreamExt,
     channel::{mpsc, oneshot},
@@ -139,11 +140,11 @@ impl Pool {
         let worker = (0..count)
             .map(|i| &self.workers[(first + i) % count])
             .min_by_key(|w| w.load.load(Ordering::Relaxed))
-            .ok_or("插件线程还没有启动")?;
+            .ok_or_else(|| tr!("plugin_error.not_started"))?;
         worker.load.fetch_add(1, Ordering::Relaxed);
         worker.jobs.unbounded_send(job).map_err(|_| {
             worker.load.fetch_sub(1, Ordering::Relaxed);
-            "插件线程已停止".to_owned()
+            tr!("plugin_error.stopped")
         })
     }
 }
@@ -183,7 +184,9 @@ fn spawn(index: usize, shared: Shared) -> Worker {
 }
 
 fn submit(job: Job) -> Result<(), String> {
-    POOL.get().ok_or("插件线程还没有启动")?.submit(job)
+    POOL.get()
+        .ok_or_else(|| tr!("plugin_error.not_started"))?
+        .submit(job)
 }
 
 /// Runs one call `work` on a plugin thread (which gets this call's host services) while the engine side does its network and timing until the result comes back.
@@ -227,7 +230,7 @@ where
     let mut io_open = true;
     std::future::poll_fn(|cx| {
         if let Poll::Ready(outcome) = done.as_mut().poll(cx) {
-            return Poll::Ready(outcome.map_err(|_| "插件运行时出错（详见日志）".to_owned()));
+            return Poll::Ready(outcome.map_err(|_| tr!("plugin_error.runtime")));
         }
         while io_open {
             match io_rx.poll_next_unpin(cx) {
@@ -326,9 +329,9 @@ impl Fetcher for Proxy {
         let (tx, rx) = oneshot::channel();
         let sent = self.0.unbounded_send(Io::Fetch(request, tx));
         Box::pin(async move {
-            sent.map_err(|_| HttpError::Network(String::from("调用已结束")))?;
+            sent.map_err(|_| HttpError::Network(tr!("host.call_ended")))?;
             rx.await
-                .map_err(|_| HttpError::Network(String::from("请求被丢弃")))?
+                .map_err(|_| HttpError::Network(tr!("host.request_dropped")))?
         })
     }
 }

@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::js_error;
 use crate::domain::naming::{ShelfEntry, classify, parse_name};
+use crate::i18n::tr;
 use crate::infrastructure::script::{from_js, to_js};
 
 /// At most this many entries are classified at once (listings are capped too; this guards against a broken script passing in a huge array).
@@ -39,15 +40,16 @@ fn shelve<'js>(
     entries: JsValue<'js>,
 ) -> rquickjs::Result<JsValue<'js>> {
     let Value::Array(items) = from_js(&ctx, entries).map_err(|e| js_error(&ctx, e))? else {
-        return Err(js_error(
-            &ctx,
-            "media.classify 的第二个参数应为条目数组 [{ name, dir, size }]",
-        ));
+        return Err(js_error(&ctx, tr!("host.classify_usage")));
     };
     if items.len() > MAX_ENTRIES {
         return Err(js_error(
             &ctx,
-            format!("条目太多（{}），一次最多 {MAX_ENTRIES} 项", items.len()),
+            tr!(
+                "host.classify_count",
+                count = items.len(),
+                max = MAX_ENTRIES
+            ),
         ));
     }
     let entries: Vec<ShelfEntry> = items.iter().map(entry_of).collect();

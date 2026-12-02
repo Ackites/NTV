@@ -17,6 +17,7 @@ use super::words::{
     OTHER_EXTENSIONS, VIDEO_EXTENSIONS, has_cjk, is_ad, is_bracket_label, is_cjk, is_cjk_tag,
     is_extra_word, is_release_tag, resolution_of,
 };
+use crate::i18n::tr;
 
 /// The information recognized in a name.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -78,19 +79,19 @@ impl Quality {
 
     fn label(&self) -> String {
         let resolution = match self.resolution {
-            0 => "",
-            r if r >= 4320 => "8K",
-            r if r >= 2160 => "4K",
-            r if r >= 1440 => "2K",
-            r if r >= 1080 => "1080P",
-            r if r >= 720 => "720P",
-            _ => "标清",
+            0 => String::new(),
+            r if r >= 4320 => "8K".into(),
+            r if r >= 2160 => "4K".into(),
+            r if r >= 1440 => "2K".into(),
+            r if r >= 1080 => "1080P".into(),
+            r if r >= 720 => "720P".into(),
+            _ => tr!("media.quality_sd"),
         };
         let hdr = match self.hdr {
-            Hdr::Sdr => "",
-            Hdr::Hdr10 => "HDR",
-            Hdr::Hdr10Plus => "HDR10+",
-            Hdr::DolbyVision => "杜比视界",
+            Hdr::Sdr => String::new(),
+            Hdr::Hdr10 => "HDR".into(),
+            Hdr::Hdr10Plus => "HDR10+".into(),
+            Hdr::DolbyVision => tr!("media.dolby_vision"),
         };
         let label = [resolution, hdr]
             .into_iter()
@@ -98,7 +99,7 @@ impl Quality {
             .collect::<Vec<_>>()
             .join(" ");
         if label.is_empty() && self.iso {
-            "原盘".into()
+            tr!("media.disc")
         } else {
             label
         }

@@ -34,6 +34,7 @@ use super::{
     config::{self, ConfigField, ConfigOption},
     login::{ConfigLevel, LoginKind, LoginSpec},
 };
+use crate::i18n::tr;
 
 const BEGIN: &str = "==NTVPlugin==";
 const END: &str = "==/NTVPlugin==";
@@ -76,13 +77,13 @@ impl Capability {
         }
     }
 
-    /// The name shown to the user.
-    pub fn label(self) -> &'static str {
+    /// The name shown to the user, in the app's language.
+    pub fn label(self) -> String {
         match self {
-            Self::Catalog => "媒体库",
-            Self::Source => "播放源",
-            Self::Resolver => "网页解析",
-            Self::Theme => "主题",
+            Self::Catalog => tr!("plugins.capability.catalog"),
+            Self::Source => tr!("plugins.capability.source"),
+            Self::Resolver => tr!("plugins.capability.resolver"),
+            Self::Theme => tr!("plugins.capability.theme"),
         }
     }
 }
@@ -122,7 +123,7 @@ pub struct ManifestError(pub String);
 
 impl fmt::Display for ManifestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "插件清单无效：{}", self.0)
+        f.write_str(&tr!("manifest.invalid", reason = self.0))
     }
 }
 
@@ -145,13 +146,13 @@ impl PluginManifest {
             .map(str::trim)
             .skip_while(|l| comment(l) != Some(BEGIN));
         if lines.next().is_none() {
-            return Err(err("缺少 // ==NTVPlugin== 声明块"));
+            return Err(err(&tr!("manifest.no_block")));
         }
         let mut draft = Draft::default();
         let mut closed = false;
         for line in lines {
             let Some(text) = comment(line) else {
-                return Err(err("声明块只能由 // 注释行组成"));
+                return Err(err(&tr!("manifest.block_lines")));
             };
             if text == END {
                 closed = true;
@@ -164,7 +165,7 @@ impl PluginManifest {
             draft.set(key, value.trim())?;
         }
         if !closed {
-            return Err(err("缺少 // ==/NTVPlugin== 结束行"));
+            return Err(err(&tr!("manifest.no_end")));
         }
         draft.finish()
     }
@@ -198,7 +199,7 @@ impl Draft {
                 .parse::<u32>()
                 .ok()
                 .filter(|v| *v > 0)
-                .ok_or_else(|| err(format!("{what} 应为正整数")))
+                .ok_or_else(|| err(tr!("manifest.positive", what = what)))
         };
         match key {
             "id" => self.id = value.to_owned(),
@@ -208,7 +209,7 @@ impl Draft {
             "provides" => {
                 for word in value.split_whitespace() {
                     let capability = Capability::parse(word)
-                        .ok_or_else(|| err(format!("@provides 不认识「{word}」")))?;
+                        .ok_or_else(|| err(tr!("manifest.unknown_provides", word = word)))?;
                     if !self.provides.contains(&capability) {
                         self.provides.push(capability);
                     }
@@ -225,10 +226,10 @@ impl Draft {
                 let mut words = value.split_whitespace();
                 let kind = words.next().unwrap_or_default();
                 let kind = LoginKind::parse(kind)
-                    .ok_or_else(|| err(format!("@login 不认识「{kind}」（只有 qrcode）")))?;
-                let field = words.next().ok_or_else(|| {
-                    err("@login 要写明凭据存进哪个配置项：@login qrcode 名称".to_owned())
-                })?;
+                    .ok_or_else(|| err(tr!("manifest.unknown_login", kind = kind)))?;
+                let field = words
+                    .next()
+                    .ok_or_else(|| err(tr!("manifest.login_field")))?;
                 self.login = Some((kind, field.to_owned()));
             }
             // Unknown fields are left for a later API version
@@ -245,40 +246,44 @@ impl Draft {
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_.".contains(c));
         if !id_ok {
-            return err("@id 应由小写字母、数字、-、_、. 组成");
+            return err(&tr!("manifest.id"));
         }
         if self.name.is_empty() {
-            return err("缺少 @name");
+            return err(&tr!("manifest.no_name"));
         }
         let Some(version) = self.version else {
-            return err("缺少 @version（正整数）");
+            return err(&tr!("manifest.no_version"));
         };
         let Some(api) = self.api else {
-            return err("缺少 @api（插件 API 版本）");
+            return err(&tr!("manifest.no_api"));
         };
         if api > API_VERSION {
-            return Err(ManifestError(format!(
-                "插件需要 API 版本 {api}，应用只支持到 {API_VERSION}，请更新应用"
+            return Err(ManifestError(tr!(
+                "manifest.api_newer",
+                api = api,
+                supported = API_VERSION
             )));
         }
         if api < API_VERSION {
-            return Err(ManifestError(format!(
-                "插件用的是旧的 API 版本 {api}，应用需要 {API_VERSION}，请更新插件"
+            return Err(ManifestError(tr!(
+                "manifest.api_older",
+                api = api,
+                supported = API_VERSION
             )));
         }
         if self.provides.is_empty() {
-            return err("缺少 @provides（catalog、source、resolver 或 theme）");
+            return err(&tr!("manifest.no_provides"));
         }
         if let Some(referer) = &self.image_referer
             && !(referer.starts_with("https://") || referer.starts_with("http://"))
         {
-            return err("@imageReferer 应为 http(s) 地址");
+            return err(&tr!("manifest.image_referer"));
         }
         if !self.fields.is_empty() && !self.provides.contains(&Capability::Source) {
-            return err("@field 只用于提供 source 的插件");
+            return err(&tr!("manifest.field_source"));
         }
         if self.provides.contains(&Capability::Resolver) && self.matches.is_empty() {
-            return err("提供 resolver 的插件要用 @match 声明能解析的地址");
+            return err(&tr!("manifest.resolver_match"));
         }
         let login = match self.login.take() {
             None => None,
@@ -289,12 +294,13 @@ impl Draft {
                     (Some(k), _) => (ConfigLevel::Plugin, k),
                     (None, Some(k)) => (ConfigLevel::Instance, k),
                     (None, None) => {
-                        return Err(ManifestError(format!("@login：没有配置项「{field}」")));
+                        return Err(ManifestError(tr!("manifest.login_no_field", field = field)));
                     }
                 };
                 if !field_kind.is_textual() {
-                    return Err(ManifestError(format!(
-                        "@login：配置项「{field}」应为文本类（text、secret、url）"
+                    return Err(ManifestError(tr!(
+                        "manifest.login_field_kind",
+                        field = field
                     )));
                 }
                 Some(LoginSpec { kind, field, level })
@@ -308,7 +314,10 @@ impl Draft {
             .collect();
         names.sort_unstable();
         if let Some(pair) = names.windows(2).find(|w| w[0] == w[1]) {
-            return Err(ManifestError(format!("配置项「{}」重名", pair[0])));
+            return Err(ManifestError(tr!(
+                "manifest.duplicate_setting",
+                name = pair[0]
+            )));
         }
         // Names are unique, so every choice attaches to exactly one config item: plugin level and instance level are merged to attach them, then split apart again
         let settings_len = self.settings.len();

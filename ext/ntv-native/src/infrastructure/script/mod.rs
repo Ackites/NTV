@@ -27,6 +27,7 @@ use std::{
     },
 };
 
+use crate::i18n::tr;
 use rquickjs::{
     AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Module, Value as JsValue,
     function::{Rest, This},
@@ -64,7 +65,7 @@ const STACK_LIMIT: usize = 1024 * 1024;
 /// so about 400 million in total, far beyond parsing a page of data normally; an infinite loop is interrupted after a second or two.
 const MAX_INTERRUPTS: u64 = 40_000;
 
-/// Why plugin execution failed (in Chinese, shown by the UI directly).
+/// Why plugin execution failed (in the app's language, shown by the UI directly).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScriptError {
     /// The plugin does not export this function: optional ones (such as `validate`) are skipped because of it.
@@ -78,8 +79,10 @@ pub enum ScriptError {
 impl fmt::Display for ScriptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingExport(export) => write!(f, "插件没有导出函数 {export}"),
-            Self::Cancelled => f.write_str("已取消"),
+            Self::MissingExport(export) => {
+                f.write_str(&tr!("plugin_error.no_export", export = export))
+            }
+            Self::Cancelled => f.write_str(&tr!("host.cancelled")),
             Self::Failed(message) => f.write_str(message),
         }
     }
@@ -102,7 +105,7 @@ pub async fn call(
     }
     // The compiled bytecode (QuickJS copies it while reading it in and no longer references that memory afterwards)
     let compiled: Option<Arc<[u8]>> = bytecode::get(source);
-    let setup = |e: rquickjs::Error| failed("创建脚本环境失败", e);
+    let setup = |e: rquickjs::Error| failed(&tr!("plugin_error.setup"), e);
     // The accounting allocator: the memory of all plugin calls together has a total (memory)
     let runtime = AsyncRuntime::new_with_alloc(memory::Budgeted).map_err(setup)?;
     runtime.set_memory_limit(MEMORY_LIMIT).await;
@@ -135,19 +138,25 @@ pub async fn call(
     let result = match (result, checker.stopped()) {
         // Cancelled is cancelled: even if the script catches the exception interrupting it and returns as usual, nobody wants the result
         (_, Some(Stop::Cancelled)) => Err(ScriptError::Cancelled),
-        (Err(_), Some(Stop::Deadline)) => Err(ScriptError::Failed(format!(
-            "插件的 {export} 出错：超过 {} 秒没有完成，已中断",
-            sandbox.services.deadline.as_secs()
+        (Err(_), Some(Stop::Deadline)) => Err(ScriptError::Failed(call_failure(
+            &export,
+            tr!(
+                "plugin_error.timed_out",
+                seconds = sandbox.services.deadline.as_secs()
+            ),
         ))),
-        (Err(ScriptError::Failed(_)), None) if exhausted() => Err(ScriptError::Failed(format!(
-            "插件的 {export} 出错：执行太久（可能是死循环），已中断"
-        ))),
+        (Err(ScriptError::Failed(_)), None) if exhausted() => Err(ScriptError::Failed(
+            call_failure(&export, tr!("plugin_error.too_long")),
+        )),
         // Beyond this call's limit or the total of all plugin calls (QuickJS only says "out of memory")
         (Err(ScriptError::Failed(m)), None) if m.contains("out of memory") => {
-            Err(ScriptError::Failed(format!(
-                "插件的 {export} 出错：内存不够用（一次调用最多 {} MB，同时运行的插件合计最多 {} MB）",
-                MEMORY_LIMIT / 1024 / 1024,
-                memory::TOTAL / 1024 / 1024
+            Err(ScriptError::Failed(call_failure(
+                &export,
+                tr!(
+                    "plugin_error.out_of_memory",
+                    call = MEMORY_LIMIT / 1024 / 1024,
+                    total = memory::TOTAL / 1024 / 1024
+                ),
             )))
         }
         (result, _) => result,
@@ -171,18 +180,18 @@ async fn run<'js>(
     export: &str,
     args: &[Value],
 ) -> Result<Value, ScriptError> {
-    host::install(&ctx, host, config).map_err(|e| failed("创建脚本环境失败", e))?;
+    host::install(&ctx, host, config).map_err(|e| failed(&tr!("plugin_error.setup"), e))?;
 
     // Parse (or read in the compiled bytecode) and run the module's top level
     let declared = match code {
         // SAFETY: the bytecode was compiled by the same QuickJS in this process (the bytecode cache only holds what is written here), not data from outside
         Code::Compiled(bytes) => unsafe { Module::load(ctx.clone(), bytes) }
             .catch(&ctx)
-            .map_err(|e| caught("插件加载失败", e))?,
+            .map_err(|e| caught(&tr!("plugin_error.load"), e))?,
         Code::Source(source) => {
             let declared = Module::declare(ctx.clone(), "plugin", source)
                 .catch(&ctx)
-                .map_err(|e| caught("插件脚本有语法错误", e))?;
+                .map_err(|e| caught(&tr!("plugin_error.syntax"), e))?;
             if let Ok(bytes) = declared.write(rquickjs::WriteOptions::default()) {
                 bytecode::put(source, bytes);
             }
@@ -192,12 +201,12 @@ async fn run<'js>(
     let (module, loaded) = declared
         .eval()
         .catch(&ctx)
-        .map_err(|e| caught("插件加载失败", e))?;
+        .map_err(|e| caught(&tr!("plugin_error.load"), e))?;
     loaded
         .into_future::<()>()
         .await
         .catch(&ctx)
-        .map_err(|e| caught("插件加载失败", e))?;
+        .map_err(|e| caught(&tr!("plugin_error.load"), e))?;
 
     // Fetch the exported function (and the object it lives on) and call it
     let missing = || ScriptError::MissingExport(export.to_owned());
@@ -225,10 +234,10 @@ async fn run<'js>(
             (object.into_value(), function.ok_or_else(missing)?)
         }
     };
-    let what = format!("插件的 {export} 出错");
+    let what = tr!("plugin_error.call", export = export);
     let mut js_args = Vec::with_capacity(args.len());
     for arg in args {
-        js_args.push(to_js(&ctx, arg).map_err(|e| failed("参数无效", e))?);
+        js_args.push(to_js(&ctx, arg).map_err(|e| failed(&tr!("plugin_error.arguments"), e))?);
     }
     let returned: MaybePromise = function
         .call((This(receiver), Rest(js_args)))
@@ -240,7 +249,7 @@ async fn run<'js>(
         .await
         .catch(&ctx)
         .map_err(|e| caught(&what, e))?;
-    from_js(&ctx, value).map_err(|e| failed("插件返回的数据不是 JSON", e))
+    from_js(&ctx, value).map_err(|e| failed(&tr!("plugin_error.not_json"), e))
 }
 
 /// JSON → a JS value.
@@ -262,9 +271,18 @@ pub(crate) fn from_js<'js>(ctx: &Ctx<'js>, value: JsValue<'js>) -> Result<Value,
     }
 }
 
+/// A call's failure as the user reads it: the plugin's `export` failed, and why.
+fn call_failure(export: &str, reason: String) -> String {
+    tr!(
+        "plugin_error.detail",
+        what = tr!("plugin_error.call", export = export),
+        reason = reason
+    )
+}
+
 fn failed(what: &str, detail: impl fmt::Display) -> ScriptError {
     log::warn!("ntv.plugin: {what}: {detail}");
-    ScriptError::Failed(format!("{what}：{detail}"))
+    ScriptError::Failed(tr!("plugin_error.detail", what = what, reason = detail))
 }
 
 /// An exception a script threw: the full information (including the script's call stack) goes to the log and only the message is kept for the user.
@@ -295,5 +313,5 @@ fn caught(what: &str, error: CaughtError<'_>) -> ScriptError {
             e.to_string()
         }
     };
-    ScriptError::Failed(format!("{what}：{message}"))
+    ScriptError::Failed(tr!("plugin_error.detail", what = what, reason = message))
 }

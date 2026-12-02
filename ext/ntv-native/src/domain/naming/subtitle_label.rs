@@ -5,6 +5,8 @@
 //!   a leading index (the 2 of "2_English") is dropped; with nothing written there is no name (the player calls it "字幕 N");
 //! - Language code: the first Chinese one when there is Chinese (a bilingual subtitle is usually "Chinese + a foreign language", recognized by the Chinese), otherwise the first language.
 
+use crate::i18n::tr;
+
 /// The recognized languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Language {
@@ -29,14 +31,14 @@ impl Language {
         }
     }
 
-    fn display(self) -> &'static str {
+    fn display(self) -> String {
         match self {
-            Self::Simplified => "简体中文",
-            Self::Traditional => "繁体中文",
-            Self::Chinese => "中文",
-            Self::English => "英语",
-            Self::Japanese => "日语",
-            Self::Korean => "韩语",
+            Self::Simplified => tr!("subtitles.simplified"),
+            Self::Traditional => tr!("subtitles.traditional"),
+            Self::Chinese => tr!("subtitles.chinese"),
+            Self::English => tr!("subtitles.english"),
+            Self::Japanese => tr!("subtitles.japanese"),
+            Self::Korean => tr!("subtitles.korean"),
         }
     }
 

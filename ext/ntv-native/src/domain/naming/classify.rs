@@ -22,6 +22,7 @@ use serde::Serialize;
 use super::parse::{ParsedName, Quality, parse_name};
 use super::subtitles::{WorkSubtitle, attach};
 use super::words::{has_cjk, is_generic_folder, is_skipped_folder, is_subtitle_folder, normalize};
+use crate::i18n::tr;
 
 /// One entry in the directory (as listed by the plugin).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -391,7 +392,7 @@ fn season_folder(context: &Context, name: &str) -> Option<Work> {
     if parsed.episode.is_some() || !same_show {
         return None;
     }
-    let title = format!("{} 第{season}季", show.title);
+    let title = tr!("media.title_season", title = show.title, season = season);
     let year = parsed.year.or_else(|| show.year.clone());
     let context = match &year {
         Some(y) => format!("{title} ({y})"),
@@ -416,7 +417,7 @@ fn work_of(group: Group) -> Work {
     let normalized = normalize(&group.title);
     let (kind, key, title, lines) = if group.episodic {
         let title = match group.season {
-            Some(s) => format!("{} 第{s}季", group.title),
+            Some(s) => tr!("media.title_season", title = group.title, season = s),
             None => group.title.clone(),
         };
         let key = format!("t:{normalized}:{}", group.season.unwrap_or(0));
@@ -460,7 +461,7 @@ fn movie_lines(mut files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
                 index,
                 name: p
                     .part
-                    .map_or_else(|| "正片".into(), |n| format!("第{n}部分")),
+                    .map_or_else(|| tr!("media.feature"), |n| tr!("media.part", number = n)),
                 subtitles: Vec::new(),
             })
             .collect();
@@ -480,7 +481,7 @@ fn movie_lines(mut files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
             name,
             files: vec![WorkFile {
                 index,
-                name: "正片".into(),
+                name: tr!("media.feature"),
                 subtitles: Vec::new(),
             }],
         })
@@ -507,7 +508,7 @@ fn distinct_names(versions: Vec<(String, Quality)>) -> Vec<String> {
             ),
             _ => (
                 if name.is_empty() {
-                    "版本".to_string()
+                    tr!("media.version")
                 } else {
                     name.clone()
                 },
@@ -552,9 +553,10 @@ fn episode_lines(files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
                     .into_iter()
                     .map(|(index, p, _)| WorkFile {
                         index: *index,
-                        name: p
-                            .episode
-                            .map_or_else(|| "正片".into(), |n| format!("第{n}集")),
+                        name: p.episode.map_or_else(
+                            || tr!("media.feature"),
+                            |n| tr!("media.episode_default", number = n),
+                        ),
                         subtitles: Vec::new(),
                     })
                     .collect(),

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::media::{MAX_ALIASES, clean, clean_ids, clean_texts, lenient};
 use super::subtitle::{Subtitle, clean_subtitles};
+use crate::i18n::tr;
 
 /// At most this many cast and crew names are kept.
 const MAX_PEOPLE: usize = 40;
@@ -164,7 +165,7 @@ impl PlayLine {
         }
         self.name = self.name.trim().to_owned();
         if self.name.is_empty() {
-            self.name = format!("线路{}", index + 1);
+            self.name = tr!("media.line_default", number = index + 1);
         }
         self.playable = self.episodes.iter().any(|e| e.playable || e.resolve);
         Some(self)
@@ -199,7 +200,7 @@ impl Episode {
     /// Fills in "第N集" from the index when the episode has no name.
     fn normalize(mut self, index: usize) -> Self {
         if self.name.is_empty() {
-            self.name = format!("第{}集", index + 1);
+            self.name = tr!("media.episode_default", number = index + 1);
         }
         self
     }

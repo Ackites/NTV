@@ -11,6 +11,7 @@ use std::{
     sync::Mutex,
 };
 
+use crate::i18n::tr;
 use nsh_core::prelude::*;
 
 /// The index file's size limit in bytes: beyond it the data is wrong and nothing is written.
@@ -38,11 +39,11 @@ impl LibraryFiles {
             Some(path) => match fs::read_to_string(&path) {
                 Ok(text) => Ok(Some(text)),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(format!("读不了片库：{e}")),
+                Err(e) => Err(tr!("library.read_failed", reason = e)),
             },
             None => Ok(MEMORY
                 .lock()
-                .map_err(|_| "片库内存数据损坏".to_owned())?
+                .map_err(|_| tr!("library.memory_damaged"))?
                 .clone()),
         }
     }
@@ -50,12 +51,14 @@ impl LibraryFiles {
     /// Writes the index (replacing it whole).
     pub fn save(data_dir: Option<String>, text: String) -> Result<(), String> {
         if text.len() > MAX_BYTES {
-            return Err("片库太大，没有保存".to_owned());
+            return Err(tr!("library.too_large"));
         }
         match file(data_dir) {
-            Some(path) => write_atomic(&path, &text).map_err(|e| format!("保存片库失败：{e}")),
+            Some(path) => {
+                write_atomic(&path, &text).map_err(|e| tr!("library.save_failed", reason = e))
+            }
             None => {
-                *MEMORY.lock().map_err(|_| "片库内存数据损坏".to_owned())? = Some(text);
+                *MEMORY.lock().map_err(|_| tr!("library.memory_damaged"))? = Some(text);
                 Ok(())
             }
         }

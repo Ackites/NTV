@@ -21,6 +21,7 @@ use super::{
     host, js_error, string_or_null,
     ttl_cache::{TtlCache, ttl_of},
 };
+use crate::i18n::tr;
 
 /// The limit across all plugins (the bytes of keys and values).
 const BUDGET: usize = 8 * 1024 * 1024;
@@ -77,13 +78,10 @@ fn set<'js>(
     seconds: Coerced<f64>,
 ) -> rquickjs::Result<()> {
     let Some(value) = value.as_string().map(|s| s.to_string()).transpose()? else {
-        return Err(Exception::throw_type(
-            &ctx,
-            "cache.set 的值应为字符串（对象请先 JSON.stringify）",
-        ));
+        return Err(Exception::throw_type(&ctx, &tr!("host.cache_value")));
     };
     let Some(ttl) = ttl_of(seconds.0) else {
-        return Err(js_error(&ctx, "cache.set 的有效期应为正数（秒）"));
+        return Err(js_error(&ctx, tr!("host.cache_ttl")));
     };
     let host = host(&ctx)?;
     let size = ENTRY_BYTES + host.plugin.len() + key.0.len() + value.len();

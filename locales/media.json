@@ -39,5 +39,41 @@
   "media.list_empty": {
     "en": "This list is empty",
     "zh": "这个榜单暂无内容"
+  },
+  "media.line_default": {
+    "en": "Line %{number}",
+    "zh": "线路%{number}"
+  },
+  "media.episode_default": {
+    "en": "Episode %{number}",
+    "zh": "第%{number}集"
+  },
+  "media.title_season": {
+    "en": "%{title} Season %{season}",
+    "zh": "%{title} 第%{season}季"
+  },
+  "media.feature": {
+    "en": "Feature",
+    "zh": "正片"
+  },
+  "media.part": {
+    "en": "Part %{number}",
+    "zh": "第%{number}部分"
+  },
+  "media.version": {
+    "en": "Version",
+    "zh": "版本"
+  },
+  "media.quality_sd": {
+    "en": "SD",
+    "zh": "标清"
+  },
+  "media.dolby_vision": {
+    "en": "Dolby Vision",
+    "zh": "杜比视界"
+  },
+  "media.disc": {
+    "en": "Disc",
+    "zh": "原盘"
   }
 }

@@ -1,6 +1,6 @@
 //! The global `http`: the only way a plugin goes online.
 //!
-//! - `http.get(url, headers?, options?)` → the response text; a non-2xx throws a Chinese reason such as "服务器返回 HTTP 404".
+//! - `http.get(url, headers?, options?)` → the response text; a non-2xx throws an error with `code` "HTTP" and the `status`, its message in the app's language.
 //! - Either may write `cache: seconds` (for `http.get` in the third argument): within that window the same request uses the cached response directly ([`super::http_cache`]).
 //! - A text body is decoded by encoding ([`charset::decode`]: BOM, the `Content-Type` charset and the XML declaration, and without any of them invalid UTF-8 means GB18030),
 //!   so old GBK resource sites and web pages come out as correct text too.
@@ -31,6 +31,7 @@ use super::{
     js_error, stop_error,
     ttl_cache::ttl_of,
 };
+use crate::i18n::tr;
 use crate::infrastructure::{
     charset,
     http::{HttpError, Reply, Request},
@@ -80,7 +81,7 @@ async fn get<'js>(
     if !(200..300).contains(&status) {
         return Err(coded_error(
             &ctx,
-            &format!("服务器返回 HTTP {status}"),
+            &tr!("host.http_status", status = status),
             "HTTP",
             Some(status),
         ));
@@ -101,17 +102,17 @@ fn text_of(hit: Hit) -> String {
 
 /// `http.request(options)`.
 async fn request<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<JsValue<'js>> {
-    let usage = "http.request 的参数应为 { url, method?, headers?, body? }";
+    let usage = tr!("host.request_usage");
     let Ok(Value::Object(options)) = from_js(&ctx, options) else {
         return Err(js_error(&ctx, usage));
     };
     let text = |key: &str| options.get(key).and_then(Value::as_str).map(str::to_owned);
-    let url = text("url").ok_or_else(|| js_error(&ctx, "http.request 缺少 url"))?;
+    let url = text("url").ok_or_else(|| js_error(&ctx, tr!("host.request_url")))?;
     let method = text("method")
         .unwrap_or_else(|| "GET".to_owned())
         .to_ascii_uppercase();
     if method.is_empty() || !method.chars().all(|c| c.is_ascii_alphabetic()) {
-        return Err(js_error(&ctx, format!("不支持的请求方法：{method}")));
+        return Err(js_error(&ctx, tr!("host.method", method = method)));
     }
     let headers = match options.get("headers") {
         Some(Value::Object(map)) => string_pairs(map),
@@ -207,7 +208,7 @@ async fn exchange(
     let host = host(ctx)?;
     let check = |url: &str| {
         allowed_url(url, &host.allowed_hosts)
-            .ok_or_else(|| js_error(ctx, format!("不允许访问 {url}：不在插件声明的域名内")))
+            .ok_or_else(|| js_error(ctx, tr!("host.not_allowed", url = url)))
     };
     request.url = check(&request.url)?;
     for _ in 0..=MAX_REDIRECTS {
@@ -222,7 +223,7 @@ async fn exchange(
         let Some(location) = location else {
             return Ok((reply, request.url));
         };
-        let invalid = || js_error(ctx, format!("服务器返回的重定向地址无效：{location}"));
+        let invalid = || js_error(ctx, tr!("host.bad_redirect", location = location));
         let current = Url::parse(&request.url).map_err(|_| invalid())?;
         let next = current.join(location).map_err(|_| invalid())?;
         let see_other =
@@ -240,7 +241,10 @@ async fn exchange(
         }
         request.url = check(next.as_str())?;
     }
-    Err(js_error(ctx, format!("重定向次数过多：{}", request.url)))
+    Err(js_error(
+        ctx,
+        tr!("host.too_many_redirects", url = request.url),
+    ))
 }
 
 fn is_redirect(status: u16) -> bool {

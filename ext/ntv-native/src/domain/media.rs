@@ -293,11 +293,16 @@ pub(crate) mod lenient {
     use serde::{Deserialize, Deserializer, de::Error};
     use serde_json::Value;
 
+    use crate::i18n::tr;
+
     pub fn string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
         match Value::deserialize(d)? {
             Value::String(s) => Ok(s),
             Value::Number(n) => Ok(n.to_string()),
-            other => Err(D::Error::custom(format!("应为字符串或数字：{other}"))),
+            other => Err(D::Error::custom(tr!(
+                "plugin_error.string_or_number",
+                value = other
+            ))),
         }
     }
 
@@ -306,7 +311,10 @@ pub(crate) mod lenient {
             Value::Null => Ok(None),
             Value::String(s) => Ok(Some(s)),
             Value::Number(n) => Ok(Some(n.to_string())),
-            other => Err(D::Error::custom(format!("应为字符串或数字：{other}"))),
+            other => Err(D::Error::custom(tr!(
+                "plugin_error.string_or_number",
+                value = other
+            ))),
         }
     }
 
@@ -314,7 +322,7 @@ pub(crate) mod lenient {
     pub fn media_kind<'de, D: Deserializer<'de>>(d: D) -> Result<super::MediaKind, D::Error> {
         let text = String::deserialize(d)?;
         super::MediaKind::parse(&text)
-            .ok_or_else(|| D::Error::custom(format!("kind 应为 movie 或 tv：{text}")))
+            .ok_or_else(|| D::Error::custom(tr!("plugin_error.kind", value = text)))
     }
 
     /// The kind of a playback source video: case insensitive, spaces removed; `None` when absent, not a string or unrecognized (taken as uncertain).
