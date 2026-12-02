@@ -1,13 +1,19 @@
 //! SSDP discovery: an M-SEARCH is sent to `239.255.255.250:1900`, the answers of the TVs (DLNA media renderers) are collected and their description document URLs taken out.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     io::ErrorKind,
-    net::{Ipv4Addr, SocketAddrV4, UdpSocket},
+    net::{IpAddr, Ipv4Addr, SocketAddrV4, UdpSocket},
     time::{Duration, Instant},
 };
 
 const MULTICAST: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(239, 255, 255, 250), 1900);
+
+/// Description documents taken from one answering address: a device holds a renderer or two.
+const PER_SENDER: usize = 4;
+/// Description documents taken in all. Each one is fetched on its own thread, so a device answering with thousands of
+/// addresses must not get them all in (nor crowd out the other devices: see [`PER_SENDER`]).
+const MAX_LOCATIONS: usize = 64;
 
 /// The device types searched for: a media renderer and an AVTransport service (some TVs answer only one of them).
 const TARGETS: [&str; 2] = [
@@ -38,7 +44,32 @@ pub(super) fn location_of(response: &str) -> Option<String> {
     })
 }
 
-/// Searches for `timeout` and returns the deduplicated description document URLs in the order they arrived. Every target is sent twice (UDP may drop packets).
+/// The description document URLs collected, deduplicated and in the order they arrived.
+#[derive(Default)]
+struct Found {
+    locations: Vec<String>,
+    per_sender: HashMap<IpAddr, usize>,
+}
+
+impl Found {
+    /// Takes one answer from `sender`; returns whether there is room for more.
+    fn add(&mut self, sender: IpAddr, answer: &str) -> bool {
+        if self.locations.len() < MAX_LOCATIONS
+            && let Some(location) = location_of(answer)
+            && !self.locations.contains(&location)
+        {
+            let taken = self.per_sender.entry(sender).or_default();
+            if *taken < PER_SENDER {
+                *taken += 1;
+                self.locations.push(location);
+            }
+        }
+        self.locations.len() < MAX_LOCATIONS
+    }
+}
+
+/// Searches for `timeout` and returns the deduplicated description document URLs in the order they arrived ([`PER_SENDER`]
+/// from one address, [`MAX_LOCATIONS`] in all). Every target is sent twice (UDP may drop packets).
 pub(super) fn search(timeout: Duration) -> std::io::Result<Vec<String>> {
     let socket = UdpSocket::bind("0.0.0.0:0")?;
     socket.set_multicast_ttl_v4(4)?;
@@ -48,8 +79,7 @@ pub(super) fn search(timeout: Duration) -> std::io::Result<Vec<String>> {
         }
     }
     let deadline = Instant::now() + timeout;
-    let mut seen = HashSet::new();
-    let mut found = Vec::new();
+    let mut found = Found::default();
     let mut buffer = [0u8; 4096];
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -58,18 +88,16 @@ pub(super) fn search(timeout: Duration) -> std::io::Result<Vec<String>> {
         }
         socket.set_read_timeout(Some(left))?;
         match socket.recv_from(&mut buffer) {
-            Ok((n, _)) => {
-                if let Some(location) = location_of(&String::from_utf8_lossy(&buffer[..n]))
-                    && seen.insert(location.clone())
-                {
-                    found.push(location);
+            Ok((n, from)) => {
+                if !found.add(from.ip(), &String::from_utf8_lossy(&buffer[..n])) {
+                    break;
                 }
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => break,
             Err(e) => return Err(e),
         }
     }
-    Ok(found)
+    Ok(found.locations)
 }
 
 #[cfg(test)]
@@ -93,6 +121,33 @@ mod tests {
             location_of("HTTP/1.1 200 OK\r\nLOCATION: https://a/\r\n\r\n"),
             None
         );
+    }
+
+    #[test]
+    fn one_device_cannot_flood_the_search() {
+        let answer = |host: &str, port: u32| {
+            format!("HTTP/1.1 200 OK\r\nLOCATION: http://{host}:{port}/d.xml\r\n\r\n")
+        };
+        let mut found = Found::default();
+        let flooder = IpAddr::from([10, 0, 0, 9]);
+        for port in 0..10_000 {
+            assert!(found.add(flooder, &answer("10.0.0.9", port)));
+        }
+        assert_eq!(found.locations.len(), PER_SENDER);
+        // Another TV still gets in, and its second answer with the same address counts once
+        let tv = IpAddr::from([10, 0, 0, 2]);
+        found.add(tv, &answer("10.0.0.2", 1400));
+        found.add(tv, &answer("10.0.0.2", 1400));
+        assert_eq!(found.locations.len(), PER_SENDER + 1);
+        assert_eq!(found.locations[PER_SENDER], "http://10.0.0.2:1400/d.xml");
+
+        // In all at most MAX_LOCATIONS, after which the search stops listening
+        let mut found = Found::default();
+        let room: Vec<bool> = (0..MAX_LOCATIONS as u32 + 5)
+            .map(|i| found.add(IpAddr::from(i.to_be_bytes()), &answer("10.0.0.3", i)))
+            .collect();
+        assert_eq!(found.locations.len(), MAX_LOCATIONS);
+        assert_eq!(room.iter().filter(|r| **r).count(), MAX_LOCATIONS - 1);
     }
 
     #[test]

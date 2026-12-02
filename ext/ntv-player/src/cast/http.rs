@@ -1,17 +1,26 @@
 //! The minimal HTTP/1.1 client for talking to a TV on the LAN (http only, no TLS): fetching the description document (GET) and SOAP control (POST).
 //! Reading a response understands `Content-Length` and `chunked`, falling back to reading until the connection closes.
+//! Whatever answers is a device on the LAN (any of them can answer the search), so a response is bounded in size and in time.
 
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-/// The timeout of connecting and of reading and writing: the TV is on the LAN and normally answers in tens of milliseconds.
+/// The timeout of connecting and of each read and write: the TV is on the LAN and normally answers in tens of milliseconds.
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The time the whole response may take. The per-read timeout alone lets a device that keeps trickling bytes hold a request
+/// (and the device search waiting for it) forever.
+const RESPONSE_TIME: Duration = Duration::from_secs(10);
 
 /// The limit of a response body (description documents and SOAP answers are both small).
 const MAX_BODY: usize = 1024 * 1024;
+
+/// The limit of everything read for one response (status line, headers, chunk framing and body), so a device sending a
+/// line that never ends cannot fill the memory.
+const MAX_RESPONSE: u64 = MAX_BODY as u64 + 64 * 1024;
 
 #[derive(Debug)]
 pub(super) struct Response {
@@ -63,9 +72,6 @@ fn request(
         .ok_or_else(|| format!("找不到 {host}"))?;
     let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| e.to_string())?;
     stream
-        .set_read_timeout(Some(TIMEOUT))
-        .map_err(|e| e.to_string())?;
-    stream
         .set_write_timeout(Some(TIMEOUT))
         .map_err(|e| e.to_string())?;
     let mut head = format!(
@@ -82,18 +88,42 @@ fn request(
     stream
         .write_all(body.as_bytes())
         .map_err(|e| e.to_string())?;
-    read_response(BufReader::new(stream))
+    read_response(BufReader::new(Deadline {
+        stream,
+        until: Instant::now() + RESPONSE_TIME,
+    }))
 }
 
-/// Reads one HTTP response.
-pub(super) fn read_response(mut reader: impl BufRead) -> Result<Response, String> {
+/// The connection, read with one deadline for the whole response.
+struct Deadline {
+    stream: TcpStream,
+    until: Instant,
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left.min(TIMEOUT)))?;
+        self.stream.read(buf)
+    }
+}
+
+/// Reads one HTTP response, at most [`MAX_RESPONSE`] bytes in all.
+pub(super) fn read_response(reader: impl BufRead) -> Result<Response, String> {
+    let mut reader = reader.take(MAX_RESPONSE);
     let mut line = String::new();
     reader.read_line(&mut line).map_err(|e| e.to_string())?;
     let status = line
         .split_whitespace()
         .nth(1)
         .and_then(|s| s.parse().ok())
-        .ok_or_else(|| format!("不是 HTTP 响应：{}", line.trim()))?;
+        .ok_or_else(|| {
+            let start: String = line.trim().chars().take(80).collect();
+            format!("不是 HTTP 响应：{start}")
+        })?;
     let (mut length, mut chunked) = (None, false);
     loop {
         line.clear();
@@ -113,6 +143,10 @@ pub(super) fn read_response(mut reader: impl BufRead) -> Result<Response, String
             }
         }
     }
+    // The headers used up the limit without ending
+    if reader.limit() == 0 {
+        return Err("响应头太长".into());
+    }
     let mut body = Vec::new();
     if chunked {
         loop {
@@ -120,7 +154,8 @@ pub(super) fn read_response(mut reader: impl BufRead) -> Result<Response, String
             reader.read_line(&mut line).map_err(|e| e.to_string())?;
             let size = usize::from_str_radix(line.trim().split(';').next().unwrap_or("0"), 16)
                 .unwrap_or(0);
-            if size == 0 || body.len() + size > MAX_BODY {
+            // Compared without adding: the size is the device's word, and one near usize::MAX would wrap past the limit
+            if size == 0 || size > MAX_BODY - body.len() {
                 break;
             }
             let mut chunk = vec![0; size];
@@ -175,5 +210,48 @@ mod tests {
         let r = read_response("HTTP/1.0 200 OK\r\n\r\nrest".as_bytes()).unwrap();
         assert_eq!(r.body, "rest");
         assert!(read_response("garbage\r\n\r\n".as_bytes()).is_err());
+    }
+
+    #[test]
+    fn chunk_size_near_usize_max_does_not_wrap_past_the_limit() {
+        // After a first chunk, adding the device's size to the length so far wrapped around and passed the limit check
+        let r = read_response(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\nffffffffffffffff\r\nxyz\r\n0\r\n\r\n"
+                .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(r.body, "abc");
+    }
+
+    #[test]
+    fn endless_line_stops_at_the_limit() {
+        let e = read_response(BufReader::new(io::repeat(b'a'))).unwrap_err();
+        assert!(
+            e.chars().count() < 100,
+            "the reason carries the whole line: {} bytes",
+            e.len()
+        );
+        let endless_header = "HTTP/1.1 200 OK\r\n".as_bytes().chain(io::repeat(b'a'));
+        assert!(read_response(BufReader::new(endless_header)).is_err());
+    }
+
+    #[test]
+    fn trickling_response_ends_at_the_deadline() {
+        use std::{net::TcpListener, thread};
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        thread::spawn(move || {
+            let (mut client, _) = server.accept().unwrap();
+            // A byte every 20 ms: every read gets data in time, so only the deadline ends the response
+            let _ = client.write_all(b"HTTP/1.1 200 OK\r\n");
+            while client.write_all(b"a").is_ok() {
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let started = Instant::now();
+        let stream = TcpStream::connect(address).unwrap();
+        let until = Instant::now() + Duration::from_millis(300);
+        assert!(read_response(BufReader::new(Deadline { stream, until })).is_err());
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 }
