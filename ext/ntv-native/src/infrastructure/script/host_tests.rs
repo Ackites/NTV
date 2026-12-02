@@ -376,6 +376,30 @@ fn i18n_gives_the_language_and_picks_texts_for_it() {
 }
 
 #[test]
+fn a_call_runs_in_the_language_it_carries() {
+    // The process stays Chinese: only these calls run in English, as invoke runs one carrying `PluginRef.language`
+    let in_english = |export: &str| {
+        let hosts = [String::from("pan.example")];
+        let sandbox = Sandbox {
+            plugin: "t",
+            hosts: &hosts,
+            config: &[],
+            services: Services::with_fetcher(Rc::new(Drive::default())),
+        };
+        let english =
+            ntv_i18n::in_language(ntv_i18n::Language::En, call(SCRIPT, &sandbox, export, &[]));
+        block_on(english).unwrap()
+    };
+    let language = in_english("language");
+    assert_eq!((&language[0], &language[1]), (&json!("en"), &json!("Hi")));
+    assert_eq!(
+        in_english("notThrowing")[2],
+        json!(["The server returned HTTP 404", "HTTP", 404])
+    );
+    assert_eq!(ok("language").0[0], json!("zh"));
+}
+
+#[test]
 fn network_failures_carry_a_code_for_plugins() {
     assert_eq!(
         ok("failures").0,

@@ -158,6 +158,7 @@ fn execute(options: &Options) -> Result<Value, String> {
         source,
         config: options.config.clone(),
         cancel: None,
+        language: None,
     };
     let started = Instant::now();
     let result = futures::executor::block_on(dispatch(options, &plugin, services));

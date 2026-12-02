@@ -3,6 +3,23 @@
 import { expect, test } from "nsh/test";
 import { DOUBAN, DOUBAN_NETWORK, openApp, PLUGIN_URL, sectionsPlugin, snap, subscribed } from "./fixtures";
 
+test("switching to English reloads the home page in English: the plugin's sections come back in the new language", async () => {
+  const app = await openApp({ network: DOUBAN_NETWORK });
+  await app.waitFor("豆瓣电影 Top250");
+  await app.press("role:tab[我的]");
+  await app.press("语言");
+  await app.press("English");
+  await app.back();
+  await app.press("role:tab[Home]");
+  // The rebuilt home page's calls run in English (PluginRef.language), not in the language the process had a moment before
+  await app.waitFor("Douban Top 250");
+  await app.waitFor("Categories");
+  expect(app.count("豆瓣电影 Top250")).toBe(0);
+  // The detail page names the plugin by its @name:en (the fixture's detail has no facts to show)
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("Douban 9.7");
+});
+
 test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进入选择播放源", async () => {
   const app = await openApp({ network: DOUBAN_NETWORK });
   await app.waitFor("豆瓣电影 Top250");

@@ -552,7 +552,7 @@ declare namespace NTV {
   }
 
   interface I18n {
-    /** The language the app showed when the call started. */
+    /** The language the call runs in: the one the page that made it shows. */
     readonly language: "en" | "zh";
     /** The text for it out of an object by language, else the English one, else the first given: `i18n.pick({ en: "Not found", zh: "没有找到" })`. */
     pick<T>(texts: { [language: string]: T }): T;

@@ -7,8 +7,10 @@
 //! and casting threads.
 //!
 //! The language is one for the process: the app sets it ([`set_language`]) to the one it shows, at start before any plugin runs and
-//! on every change. Until then it is Chinese, the language the crates' tests are written against; a test that checks another language runs
-//! its code in [`with_language`], which holds for its own thread only (tests run in parallel).
+//! on every change. Until then it is Chinese, the language the crates' tests are written against. A plugin call carries the language of
+//! the page that made it and runs in it ([`in_language`]), so a switch the process's language has not caught up with yet cannot reach
+//! it; a test that checks another language runs its code in [`with_language`], which holds for its own thread only (tests run in
+//! parallel).
 
 use std::{
     cell::Cell,
@@ -56,8 +58,8 @@ thread_local! {
     static THREAD: Cell<Option<Language>> = const { Cell::new(None) };
 }
 
-/// Runs `f` with this thread's texts in `language`, the process's language untouched: for tests of another language, which run in
-/// parallel with the rest (a sandbox call in a test runs on the test's thread).
+/// Runs `f` with this thread's texts in `language`, the process's language untouched: for one poll of a call ([`in_language`]) and for
+/// tests of another language, which run in parallel with the rest (a sandbox call in a test runs on the test's thread).
 pub fn with_language<T>(language: Language, f: impl FnOnce() -> T) -> T {
     /// Puts the previous language back, also when `f` panics.
     struct Restore(Option<Language>);
@@ -68,6 +70,13 @@ pub fn with_language<T>(language: Language, f: impl FnOnce() -> T) -> T {
     }
     let _restore = Restore(THREAD.with(|t| t.replace(Some(language))));
     f()
+}
+
+/// `future` running in `language` on whichever thread polls it: the language is put in place for each poll and the thread's own put
+/// back after, so calls in different languages can share a thread.
+pub fn in_language<F: Future>(language: Language, future: F) -> impl Future<Output = F::Output> {
+    let mut future = Box::pin(future);
+    std::future::poll_fn(move |cx| with_language(language, || future.as_mut().poll(cx)))
 }
 
 /// The language the texts show in now.
@@ -161,7 +170,41 @@ macro_rules! tr {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        pin::{Pin, pin},
+        sync::{Mutex, MutexGuard},
+        task::{Context, Poll, Waker},
+    };
+
     use super::*;
+
+    /// Taken by the tests that read or write the process's language, since tests run in parallel.
+    fn process_language() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Yields to the poller once.
+    struct YieldOnce(bool);
+
+    impl Future for YieldOnce {
+        type Output = ();
+
+        fn poll(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+            if self.0 {
+                return Poll::Ready(());
+            }
+            self.0 = true;
+            Poll::Pending
+        }
+    }
+
+    /// A greeting in the language of the moment, before and after yielding to the poller.
+    async fn greet_twice(texts: &Texts) -> (String, String) {
+        let before = tr!(texts, "a.hello");
+        YieldOnce(false).await;
+        (before, tr!(texts, "a.hello"))
+    }
 
     fn texts() -> Texts {
         Texts::parse(&[
@@ -204,6 +247,7 @@ mod tests {
 
     #[test]
     fn tags_pick_the_language_and_the_setting_reads_back() {
+        let _process = process_language();
         assert_eq!(Language::from_tag("zh-CN"), Language::Zh);
         assert_eq!(Language::from_tag("zh"), Language::Zh);
         assert_eq!(Language::from_tag("en-US"), Language::En);
@@ -222,6 +266,7 @@ mod tests {
 
     #[test]
     fn a_thread_can_use_another_language_for_a_while() {
+        let _process = process_language();
         let texts = texts();
         let english = with_language(Language::En, || {
             // Nested and restored in order
@@ -230,5 +275,30 @@ mod tests {
         });
         assert_eq!(english, ("Hello".to_owned(), "你好".to_owned()));
         assert_eq!(std::thread::spawn(language).join().unwrap(), language());
+    }
+
+    #[test]
+    fn calls_in_different_languages_can_share_a_thread() {
+        let texts = texts();
+        let mut english = pin!(in_language(Language::En, greet_twice(&texts)));
+        let mut chinese = pin!(in_language(Language::Zh, greet_twice(&texts)));
+        let mut cx = Context::from_waker(Waker::noop());
+        // Each call's language holds for its polls only: in between the thread is back to its own
+        with_language(Language::En, || {
+            assert!(chinese.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(language(), Language::En);
+            assert!(english.as_mut().poll(&mut cx).is_pending());
+        });
+        with_language(Language::Zh, || {
+            assert_eq!(
+                english.as_mut().poll(&mut cx),
+                Poll::Ready((String::from("Hello"), String::from("Hello")))
+            );
+            assert_eq!(language(), Language::Zh);
+        });
+        assert_eq!(
+            chinese.as_mut().poll(&mut cx),
+            Poll::Ready((String::from("你好"), String::from("你好")))
+        );
     }
 }

@@ -44,7 +44,8 @@ export function Main() {
     if (!catalogReady() || !themeLoaded()) return;
     themeKey();
     const plugin = untracked(activeTheme);
-    applyTheme(plugin).catch((e) => console.warn(`applying the theme ${plugin?.manifest.name} failed`, e));
+    // Untracked: what applyTheme reads to call the plugin (all settings, the language) must not reapply it
+    untracked(() => applyTheme(plugin)).catch((e) => console.warn(`applying the theme ${plugin?.manifest.name} failed`, e));
   });
   let started = false;
   effect(() => {

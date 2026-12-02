@@ -2,7 +2,7 @@
 //!
 //! | Name | Description |
 //! |---|---|
-//! | `i18n.language` | `"en"` or `"zh"`: the language the app showed when the call started |
+//! | `i18n.language` | `"en"` or `"zh"`: the language the call runs in, the one the page that made it shows (`PluginRef.language`) |
 //! | `i18n.pick(texts)` | The text for it out of `{ en, zh }`, else the English one, else the first given: `i18n.pick({ en: "Not found", zh: "没有找到" })` |
 
 use rquickjs::{Ctx, Exception, Function, Object, Value as JsValue};

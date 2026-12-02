@@ -1,7 +1,9 @@
 // The plugin level settings (the manifest's @setting, such as API tokens and switches): plugin id → { name: value }, kept on the device only (the value rules are in lib/config-fields).
-// It also builds the PluginRef used to call a plugin: the plugin settings plus the instance settings (a playback source instance's @field).
+// It also builds the PluginRef used to call a plugin: the plugin settings plus the instance settings (a playback source instance's @field)
+// and the language the page shows, which the call runs in.
 import type { ConfigField, PluginRef, ConfigLevel, LoginSpec } from "ntv-native";
 import { missingFields } from "../lib/config-fields";
+import { uiLanguage } from "../lib/i18n";
 import { persisted } from "./persist";
 import type { Plugin } from "./plugins";
 
@@ -52,9 +54,13 @@ export const isConfigured = (plugin: Plugin) => missingSettings(plugin).length =
 export const pluginKey = (plugin: Plugin): string =>
   `${plugin.manifest.id}|${plugin.manifest.version}|${JSON.stringify(settingsOf(plugin))}`;
 
-/** The reference used to call a plugin: the plugin settings plus the instance settings `fields` (the instance winning on a clash, which the manifest rules out). It cannot be cancelled; see lib/cancel for that. */
+/**
+ * The reference used to call a plugin: the plugin settings plus the instance settings `fields` (the instance winning on a clash, which the manifest
+ * rules out) and the language shown, which the call runs in (reading it subscribes, so a resource built on a ref follows a switch). It cannot be
+ * cancelled; see lib/cancel for that.
+ */
 export function refOf(plugin: Plugin, fields: Record<string, string> = {}): PluginRef {
-  return { source: plugin.source, config: { ...settingsOf(plugin), ...fields } };
+  return { source: plugin.source, config: { ...settingsOf(plugin), ...fields }, language: uiLanguage() };
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

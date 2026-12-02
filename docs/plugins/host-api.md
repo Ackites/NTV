@@ -59,7 +59,7 @@ The language the app shows, for the texts a plugin makes itself (section titles,
 
 | Name | Description |
 |---|---|
-| `i18n.language` | `"en"` or `"zh"`: the language the app showed when the call started |
+| `i18n.language` | `"en"` or `"zh"`: the language the call runs in, the one the page that made it shows |
 | `i18n.pick(texts)` | The text for it out of an object by language, else the English one, else the first given; anything but an object throws a `TypeError` |
 
 ```js

@@ -28,6 +28,9 @@ pub struct PluginRef {
     pub config: BTreeMap<String, String>,
     /// The cancellation token (allocated by TSX, one per call): `Plugins.cancel(token)` cancels it once the UI no longer needs the result; without one the call cannot be cancelled.
     pub cancel: Option<u32>,
+    /// The language of the page making the call (`en`, `zh` or a tag of either): the call runs in it (its texts, the sandbox's
+    /// `i18n.language`, the `cache` it sees), whatever the process's language at that moment; without one, the process's.
+    pub language: Option<String>,
 }
 
 /// Why a plugin call failed.
@@ -261,6 +264,7 @@ export const source = {
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
             cancel: None,
+            language: None,
         }
     }
 

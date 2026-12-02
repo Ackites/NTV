@@ -56,8 +56,9 @@ fn native(registry: &mut Registry) {
     registry.module::<LibraryFiles>();
 }
 
-/// Runs one call on a plugin thread, registering its cancellation token and turning a failure into a message in the app's language.
-/// `what` is the call's name (such as `source.search`), written into the timing log with the plugin id.
+/// Runs one call on a plugin thread in the language it carries (`PluginRef.language`), registering its cancellation token and turning a
+/// failure into a message in that language. `what` is the call's name (such as `source.search`), written into the timing log with the
+/// plugin id.
 async fn invoke<T, F, Fut>(plugin: PluginRef, what: &str, call: F) -> Result<T, String>
 where
     T: Send + 'static,
@@ -70,8 +71,13 @@ where
         Ok(manifest) => format!("{} {what}", manifest.id),
         Err(_) => what.to_owned(),
     };
+    let language = plugin.language.as_deref().map(ntv_i18n::Language::from_tag);
     let work = move |services| -> futures::future::LocalBoxFuture<'static, Result<T, String>> {
-        Box::pin(async move { call(plugin, services).await.map_err(|e| e.to_string()) })
+        let call = async move { call(plugin, services).await.map_err(|e| e.to_string()) };
+        match language {
+            Some(language) => Box::pin(ntv_i18n::in_language(language, call)),
+            None => Box::pin(call),
+        }
     };
     worker::start(data_dir());
     worker::run(label, net::engine(), token, work).await?
@@ -90,7 +96,10 @@ impl Plugins {
 
     /// Reads the manifest of a plugin source with the texts of `language` (its `@name:en` and the like), throwing when it is invalid.
     pub fn manifest(source: String, language: String) -> Result<PluginManifest, String> {
-        PluginManifest::parse_in(&source, &language).map_err(|e| e.to_string())
+        // The errors in that language too, whatever the process's
+        ntv_i18n::with_language(ntv_i18n::Language::from_tag(&language), || {
+            PluginManifest::parse_in(&source, &language).map_err(|e| e.to_string())
+        })
     }
 
     /// Tests the plugin level settings by calling the plugin's top level `validate()` (a pass when it exports none), returning the settings the plugin tidied or null.

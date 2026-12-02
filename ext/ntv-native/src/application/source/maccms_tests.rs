@@ -92,6 +92,7 @@ fn plugin(api: &str) -> PluginRef {
         source: builtins::script("maccms").to_owned(),
         config: BTreeMap::from([("api".to_owned(), api.to_owned())]),
         cancel: None,
+        language: None,
     }
 }
 
