@@ -176,9 +176,11 @@ impl Cast {
             // The same TV casting the next episode: the previous session only exits without stopping the TV (the new session stops it before setting the URL;
             // when both sessions sent a Stop the previous one might arrive late and stop the episode that just started)
             let handover = matches!(&prepared, Ok((_, r)) if r.id == old.renderer.id);
-            let _ = old
-                .commands
-                .send(if handover { Command::Leave } else { Command::Stop });
+            let _ = old.commands.send(if handover {
+                Command::Leave
+            } else {
+                Command::Stop
+            });
         }
         let (media, renderer) = prepared?;
         let (sender, receiver) = mpsc::channel();

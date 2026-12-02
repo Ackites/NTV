@@ -367,13 +367,21 @@ fn 蓝光原盘目录本身是一部() {
 #[test]
 fn 收纳几千部电影的目录_归类不随条目数平方变慢() {
     let entries: Vec<ShelfEntry> = (0..5000)
-        .map(|i| file(&format!("Movie Number {i}.{}.1080p.mkv", 1950 + i % 70), 4 * GB))
+        .map(|i| {
+            file(
+                &format!("Movie Number {i}.{}.1080p.mkv", 1950 + i % 70),
+                4 * GB,
+            )
+        })
         .collect();
     let started = std::time::Instant::now();
     let shelf = classify("", &entries);
     let elapsed = started.elapsed();
     assert_eq!(shelf.works.len(), 5000);
-    assert!(elapsed < std::time::Duration::from_secs(10), "用了 {elapsed:?}");
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "用了 {elapsed:?}"
+    );
 }
 
 #[test]

@@ -393,7 +393,12 @@ fn 列表缓存按账号分开_别的账号列过的目录不共用() {
     let found = block_on(search(&account(), services.clone(), "肖申克", 1)).unwrap();
     assert_eq!(found.items.len(), 1);
     // Same address, no account: the server requires a login, so this must fail instead of reusing the cached listing
-    let anonymous = block_on(search(&plugin(&[("url", ROOT)]), services.clone(), "肖申克", 1));
+    let anonymous = block_on(search(
+        &plugin(&[("url", ROOT)]),
+        services.clone(),
+        "肖申克",
+        1,
+    ));
     assert!(
         anonymous
             .as_ref()

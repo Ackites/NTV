@@ -110,7 +110,15 @@ fn quark_file(fid: &str, name: &str, dir: bool, category: u8, parent: &str) -> s
 /// The full-drive search results for "长河落日": the first 100 are note files (exactly one page) and only the 101st is the video, so taking the first page alone would not find it.
 fn quark_crowded() -> Vec<serde_json::Value> {
     let mut list: Vec<_> = (0..100)
-        .map(|i| quark_file(&format!("n{i}"), &format!("长河落日 说明{i}.txt"), false, 4, "d1"))
+        .map(|i| {
+            quark_file(
+                &format!("n{i}"),
+                &format!("长河落日 说明{i}.txt"),
+                false,
+                4,
+                "d1",
+            )
+        })
         .collect();
     list.push(quark_file("h1", "长河落日.2026.mkv", false, 1, "d1"));
     list
@@ -124,7 +132,9 @@ impl Quark {
         let list = QUARK_FILES
             .iter()
             .filter(|f| filter(f))
-            .map(|(fid, name, dir, category, parent)| quark_file(fid, name, *dir, *category, parent))
+            .map(|(fid, name, dir, category, parent)| {
+                quark_file(fid, name, *dir, *category, parent)
+            })
             .collect();
         Self::page(query, list)
     }
@@ -135,7 +145,11 @@ impl Quark {
         let number = |k: &str| query.get(k).and_then(|v| v.parse::<usize>().ok());
         let size = number("_size").unwrap_or(total).max(1);
         let page = number("_page").unwrap_or(1).max(1);
-        let list: Vec<_> = list.into_iter().skip((page - 1) * size).take(size).collect();
+        let list: Vec<_> = list
+            .into_iter()
+            .skip((page - 1) * size)
+            .take(size)
+            .collect();
         serde_json::json!({ "status": 200, "code": 0, "message": "ok", "data": { "list": list }, "metadata": { "_total": total } })
             .to_string()
     }
@@ -240,7 +254,11 @@ impl Fetcher for Quark {
             (200, vec![], Self::page(&query, quark_crowded()))
         } else if url.path() == "/1/clouddrive/file/search" {
             let q = query["q"].clone();
-            (200, vec![], Self::files(&query, |f| f.1.contains(q.as_str())))
+            (
+                200,
+                vec![],
+                Self::files(&query, |f| f.1.contains(q.as_str())),
+            )
         } else if url.host_str() == Some("drive-pc.quark.cn")
             && url.path() == "/1/clouddrive/file/v2/play"
             && request.method == "POST"
