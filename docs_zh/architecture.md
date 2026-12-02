@@ -172,7 +172,8 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `PluginIndex.tsx` | 插件仓库：列出插件，已装的标出，其余逐个添加；删除仓库 |
 | `Sources.tsx`、`SourceAdd.tsx`、`SourceEdit.tsx` | 播放源实例：列表（不可用的标出，缺插件级登录凭据的标“需要登录”，开关启用，长按调整顺序）；添加（先选插件，只有一个能添加的时直接用它，只能有一个播放源、已经有了的标“已添加”、点不了；表单按 `@field` 生成，加名称（没有实例配置项的插件默认用插件名，第一个配置项是选项时默认用选中项的显示名，`lib/config-fields.ts` 的 `defaultInstanceName`），`source.validate` 测试并整理配置项，重复的不加；凭据是实例级的可扫码登录，登录后接着测试并保存）；改名、改开关与选项、重新扫码换凭据（测试通过才换）、删除 |
 | `Mine.tsx`、`Settings.tsx` | “我的”：播放历史、收藏、下载；“功能”：首页来源（写名称）、播放源与网页解析（写启用数；网页解析只在装了这类插件时列出）、主题（写名称）、插件（写数量）；关于（写版本）；组件展示只在开发构建（`appInfo().development`）里有入口。入口清单在 `mine/entries.ts`：手机的 `Mine.tsx` 画成分组列表；平板的 `Settings.tsx` 是左右分栏（左栏 `ui/sidebar.tsx`：粗标题的分组列表，选中项衬底；右栏是 `paneStack`，第一页是左栏选中的项、不显示返回钮——`ui/pane.ts` 提供在右栏导航栈外，`Page` 按创建时右栏的页数判断） |
-| `About.tsx` | 关于：logo、名称、版本（取自构建时的 `nsh.json`） |
+| `About.tsx` | 关于：logo、名称、版本（取自构建时的 `nsh.json`），开源许可的入口，以及 TMDB API 条款要求的署名 |
+| `Licenses.tsx` | 开源许可：应用分发的每个第三方组件（`lib/licenses.ts` 读一次生成的 `assets/licenses.json`），分原生库、Android 库、Rust 库放在虚拟列表里；点开一项显示它的许可证全文 |
 
 ### 播放源匹配（找片与播放的衔接）
 

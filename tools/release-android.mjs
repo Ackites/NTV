@@ -5,7 +5,9 @@
 //   build/NTV-<version>-x86_64.apk         emulators
 //   build/SHA256SUMS                       in the format `sha256sum -c` reads
 // build/ is emptied first. Each ABI is packaged into .nsh/release/<abi>, deleted once its APK is taken out (on a failure too);
-// the Rust build caches (.nsh/rust, target) stay for the next build. The Java glue is rebuilt and nsh's patched runtime used first.
+// the Rust build caches (.nsh/rust, target) stay for the next build. The Java glue is rebuilt, the third-party notices are generated again
+// from the dependencies being built (tools/licenses.mjs, which reads the runner workspace `nsh check` writes) and nsh's patched runtime
+// is used.
 //
 // The key: --keystore (default keys/ntv-release.p12) and --alias (default ntv, or NTV_KEY_ALIAS). Its password comes from
 // NSH_KEYSTORE_PASSWORD when set (the release workflow sets it from a secret), else from --password-file (default
@@ -21,6 +23,7 @@ import { parseArgs } from "node:util";
 import { buildGlue } from "../ext/ntv-player/android/build-glue.mjs";
 import { adb, apksigner } from "./lib/java.mjs";
 import { nsh } from "./lib/nsh.mjs";
+import { writeNotices } from "./licenses.mjs";
 import { main, output, repo, run, windows } from "./lib/run.mjs";
 import { patchedRuntime } from "./nsh-runtime.mjs";
 
@@ -52,6 +55,7 @@ main(() => {
 
   // nsh packaging compiles no Java, so the glue is rebuilt from its sources; nsh's runtime is swapped for the patched one
   buildGlue();
+  console.log(`${writeNotices()} third-party components in the notices`);
   env.NSH_RUNTIME = patchedRuntime();
 
   const build = path.join(repo, "build");

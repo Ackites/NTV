@@ -55,6 +55,8 @@ jobs:
       - uses: ./.github/actions/setup-nsh
         with:
           android: "true"
+      - name: Type check (it also writes the runner workspace the third-party notices are read from)
+        run: nsh check
       - name: Build and sign
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

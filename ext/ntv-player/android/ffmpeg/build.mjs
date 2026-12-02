@@ -18,19 +18,19 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { androidSdk, javac, newest } from "../../../../tools/lib/java.mjs";
-import { main, repo, run, which, windows } from "../../../../tools/lib/run.mjs";
+import { isMain, main, repo, run, which, windows } from "../../../../tools/lib/run.mjs";
 import { android, classesJar, compileClasspath, filesUnder, writeAar } from "../aar.mjs";
 
 /** The same as the Media3 in android/maven (checked below). */
-const MEDIA3_VERSION = "1.11.1";
+export const MEDIA3_VERSION = "1.11.1";
 /** Media3 decoder_ffmpeg's README recommends the 6.0 branch: its newest stable release. */
-const FFMPEG_TAG = "n6.0.1";
+export const FFMPEG_TAG = "n6.0.1";
 /**
  * The audio formats phone decoders generally lack: AC-3 / E-AC-3 (Dolby Digital, Dolby Digital Plus), DTS (dca, including the DTS-HD
  * core), TrueHD / MLP (lossless Blu-ray audio) and ALAC; FLAC, MP3, AAC and PCM usually come with the system and are built in as a
  * fallback (the same list as Jellyfin's). The system decoders keep what they handle (the extensions come after them).
  */
-const DECODERS = ["flac", "alac", "pcm_mulaw", "pcm_alaw", "mp3", "aac", "ac3", "eac3", "dca", "mlp", "truehd"];
+export const DECODERS = ["flac", "alac", "pcm_mulaw", "pcm_alaw", "mp3", "aac", "ac3", "eac3", "dca", "mlp", "truehd"];
 /** nsh's minimum API (Android 8). */
 const MIN_SDK = 26;
 /** The nullness annotations Media3's sources use (only to compile, not packed into the AAR), pinned by version and SHA-256. */
@@ -38,7 +38,8 @@ const CHECKER_QUAL = { version: "4.4.0", sha256: "5fcfce0ac50f42b17b7d75023d5afd
 /** nsh packages these ABIs, so an AAR with native code has to cover all of them. */
 const ABIS = ["arm64-v8a", "armeabi-v7a", "x86_64"];
 
-main(async () => {
+/** Builds the AAR: FFmpeg, the JNI wrapper for each ABI, the Java classes. */
+const buildExtension = async () => {
   if (windows) throw new Error("FFmpeg's configure needs a Unix shell: run this on Linux, macOS or WSL, or use the FFmpeg extension workflow");
   const { values } = parseArgs({ options: { abi: { type: "string", multiple: true, default: ABIS } } });
   const here = path.join(android, "ffmpeg");
@@ -109,7 +110,9 @@ main(async () => {
     // Only the build directory goes; the sources stay cached
     rmSync(build, { recursive: true, force: true });
   }
-});
+};
+
+if (isMain(import.meta.url)) main(buildExtension);
 
 /** The NDK, its LLVM tools and CMake with ninja. */
 function toolchain() {

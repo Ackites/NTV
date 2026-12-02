@@ -30,6 +30,9 @@ export type Route =
   /** The component gallery, reachable only from a development build's "我的". */
   | { name: "gallery" }
   | { name: "about" }
+  /** The open source licenses, and one component's (its index in lib/licenses' list). */
+  | { name: "licenses" }
+  | { name: "license"; index: number }
   /** Picking: the home source and the theme, plus the enablement and order of the web resolver plugins. */
   | { name: "catalogs" }
   | { name: "themes" }
@@ -85,6 +88,8 @@ const PANE_ROUTE_NAMES = [
   "plugin-add",
   "plugin-index",
   "about",
+  "licenses",
+  "license",
   "gallery",
 ] as const;
 

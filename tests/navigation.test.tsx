@@ -25,6 +25,20 @@ test("关于页可从我的 Tab 打开，显示版本", async () => {
   await app.press("role:tab[我的]");
   await app.press("关于");
   await app.waitFor("版本 1.0.0");
+  await app.waitFor("本产品使用了 TMDB API，但未获得 TMDB 的认可或认证。");
+});
+
+test("开源许可：关于页列出随应用分发的第三方组件，点开一项显示它的许可证全文", async () => {
+  const app = await open(APP);
+  await app.press("role:tab[我的]");
+  await app.press("关于");
+  await app.press("开源许可");
+  await app.waitFor("原生库");
+  await app.waitFor("n6.0.1 · LGPL-2.1-or-later");
+  await app.press("FFmpeg");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("GNU LESSER GENERAL PUBLIC LICENSE")));
+  await app.back();
+  await app.waitFor("原生库");
 });
 
 // The tests are a development build with the component gallery entry, which a release does not have

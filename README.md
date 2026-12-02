@@ -58,7 +58,7 @@ NTV/
 ├── nav.ts                   # navigation: the root stack, the tablet "Mine" right pane's stack, the nav dispatching by route and the route types
 ├── pages/                   # pages: routes (route to page), Main (three Tabs on phones / main/TabletHome on tablets), Home, Search, Mine, Settings (the tablet "Mine" panes),
 │                            #        mine/entries (the "Mine" entry list), MediaList, MediaDetail, Match, Player, History, Favorites, Downloads, DownloadDetail,
-│                            #        Plugins, PluginDetail, PluginAdd, PluginIndex, Catalogs, Themes, Resolvers, Sources, SourceAdd, SourceEdit, UiGallery, About
+│                            #        Plugins, PluginDetail, PluginAdd, PluginIndex, Catalogs, Themes, Resolvers, Sources, SourceAdd, SourceEdit, UiGallery, About, Licenses
 ├── components/              # components that know business data: media cards and poster grids, home and detail sections (sections/), the detail playback area, player controls, playback source result groups, config item forms, VideoPlayer
 ├── ui/                      # the app's own design system: buttons, icons, inputs, the tab bar, the glass material; pages take controls only from here
 ├── store/                   # persisted state: plugin subscriptions and config items, playback source instances, home source, theme, plugin repositories, bindings, history, favorites

@@ -67,7 +67,7 @@ Then change `id` in `nsh.json` and fill in the `release` environment as above.
 
 ## Release packages on your computer
 
-`tools/release-android.mjs` is what the workflow runs: it rebuilds the Java glue, uses the patched nsh runtime ([development.md](development.md#nsh-patches)), packages each ABI with the release key, checks every signature and prints its certificate (a debug-signed APK fails), and writes the APKs and `SHA256SUMS` to `build/`, which it empties first. The key is `keys/ntv-release.p12` and its password comes from `NSH_KEYSTORE_PASSWORD`, else `keys/ntv-release.password`.
+`tools/release-android.mjs` is what the workflow runs: it rebuilds the Java glue, uses the patched nsh runtime ([development.md](development.md#nsh-patches)), packages each ABI with the release key, generates the third-party notices again from the dependencies being built (`tools/licenses.mjs`, which needs the runner workspace `nsh check` writes), checks every signature and prints its certificate (a debug-signed APK fails), and writes the APKs and `SHA256SUMS` to `build/`, which it empties first. The key is `keys/ntv-release.p12` and its password comes from `NSH_KEYSTORE_PASSWORD`, else `keys/ntv-release.password`.
 
 ```sh
 node tools/release-android.mjs                         # all three ABIs

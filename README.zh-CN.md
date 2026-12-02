@@ -58,7 +58,7 @@ NTV/
 ├── nav.ts                   # 导航：根导航栈、平板“我的”右栏的导航栈、按路由分流的 nav 与路由类型
 ├── pages/                   # 页面：routes（路由到页面）、Main（手机三个 Tab / 平板 main/TabletHome）、Home、Search、Mine、Settings（平板“我的”分栏）、
 │                            #       mine/entries（“我的”的入口清单）、MediaList、MediaDetail、Match、Player、History、Favorites、Downloads、DownloadDetail、
-│                            #       Plugins、PluginDetail、PluginAdd、PluginIndex、Catalogs、Themes、Resolvers、Sources、SourceAdd、SourceEdit、UiGallery、About
+│                            #       Plugins、PluginDetail、PluginAdd、PluginIndex、Catalogs、Themes、Resolvers、Sources、SourceAdd、SourceEdit、UiGallery、About、Licenses
 ├── components/              # 懂业务数据的组件：影视卡片与海报网格、首页与详情页的区块（sections/）、详情页播放区、播放器控制层、播放源结果分组、配置项表单、VideoPlayer
 ├── ui/                      # 应用自己的设计系统：按钮、图标、输入框、底栏、玻璃材质等；页面只从这里取控件
 ├── store/                   # 持久化状态：插件订阅与配置项、播放源实例、首页来源、主题、插件仓库、绑定、历史、收藏

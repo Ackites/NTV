@@ -67,7 +67,7 @@ keytool -genkeypair -storetype PKCS12 -keystore keys/ntv-release.p12 -alias ntv 
 
 ## 在自己电脑上打正式包
 
-工作流跑的就是 `tools/release-android.mjs`：它先重编 Java 胶水，用打过补丁的 nsh 运行时（[development.md](development.md#nsh-补丁)），按 ABI 用发布密钥打包，逐个校验签名并打印证书（调试签名的包会报错），把 APK 和 `SHA256SUMS` 写到 `build/`（每次先清空）。密钥是 `keys/ntv-release.p12`，密码优先取 `NSH_KEYSTORE_PASSWORD`，没有就读 `keys/ntv-release.password`。
+工作流跑的就是 `tools/release-android.mjs`：它先重编 Java 胶水，用打过补丁的 nsh 运行时（[development.md](development.md#nsh-补丁)），按 ABI 用发布密钥打包，按正在构建的依赖重新生成第三方声明（`tools/licenses.mjs`，要用 `nsh check` 写出的运行器工作区），逐个校验签名并打印证书（调试签名的包会报错），把 APK 和 `SHA256SUMS` 写到 `build/`（每次先清空）。密钥是 `keys/ntv-release.p12`，密码优先取 `NSH_KEYSTORE_PASSWORD`，没有就读 `keys/ntv-release.password`。
 
 ```sh
 node tools/release-android.mjs                         # 三种 ABI 都打

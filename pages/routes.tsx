@@ -11,6 +11,7 @@ import { Library } from "./Library";
 import { LibraryFolders } from "./LibraryFolders";
 import { LibraryMatch } from "./LibraryMatch";
 import { LibraryPick } from "./LibraryPick";
+import { LicenseDetail, Licenses } from "./Licenses";
 import { Main } from "./Main";
 import { Match } from "./Match";
 import { MediaDetail } from "./MediaDetail";
@@ -52,6 +53,10 @@ export function renderRoute(route: Route): JSX.Element {
       return <UiGallery />;
     case "about":
       return <About />;
+    case "licenses":
+      return <Licenses />;
+    case "license":
+      return <LicenseDetail index={route.index} />;
     case "catalogs":
       return <Catalogs />;
     case "themes":
