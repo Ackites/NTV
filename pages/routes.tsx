@@ -10,6 +10,7 @@ import { History } from "./History";
 import { Library } from "./Library";
 import { LibraryFolders } from "./LibraryFolders";
 import { LibraryMatch } from "./LibraryMatch";
+import { Language } from "./Language";
 import { LibraryPick } from "./LibraryPick";
 import { LicenseDetail, Licenses } from "./Licenses";
 import { Main } from "./Main";
@@ -51,6 +52,8 @@ export function renderRoute(route: Route): JSX.Element {
       return <DownloadDetail catalog={route.catalog} id={route.id} season={route.season} />;
     case "gallery":
       return <UiGallery />;
+    case "language":
+      return <Language />;
     case "about":
       return <About />;
     case "licenses":

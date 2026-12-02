@@ -1,10 +1,10 @@
 // Flow tests (phone form): the media library's home page, the detail page and its sections, search, the related items and the recommendations.
 // The shared fake data and stand-ins are in fixtures.ts.
-import { expect, open, test } from "nsh/test";
-import { APP, DOUBAN, DOUBAN_NETWORK, PLUGIN_URL, sectionsPlugin, snap, subscribed } from "./fixtures";
+import { expect, test } from "nsh/test";
+import { DOUBAN, DOUBAN_NETWORK, openApp, PLUGIN_URL, sectionsPlugin, snap, subscribed } from "./fixtures";
 
 test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进入选择播放源", async () => {
-  const app = await open(APP, { network: DOUBAN_NETWORK });
+  const app = await openApp({ network: DOUBAN_NETWORK });
   await app.waitFor("豆瓣电影 Top250");
   await app.waitFor("分类");
   await app.waitFor("label:肖申克的救赎");
@@ -21,7 +21,7 @@ test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进�
 });
 
 test("搜索：在豆瓣中搜索，点结果进详情", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     network: {
       ...DOUBAN_NETWORK,
       [`${DOUBAN}/search/*`]: {
@@ -53,7 +53,7 @@ test("搜索：在豆瓣中搜索，点结果进详情", async () => {
 });
 
 test("详情页区块：插件给出资料与文字、按需加载的海报行可进榜单页，加载失败的区块不显示", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(sectionsPlugin(), { "ntv.catalog.v1": JSON.stringify({ primary: "demo" }) }),
     network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: sectionsPlugin() } },
   });
@@ -76,7 +76,7 @@ test("详情页区块：插件给出资料与文字、按需加载的海报行�
 });
 
 test("媒体库：分类方块进入榜单页", async () => {
-  const app = await open(APP, { network: DOUBAN_NETWORK });
+  const app = await openApp({ network: DOUBAN_NETWORK });
   await app.waitFor("label:国产剧");
   await app.press("label:国产剧");
   await app.waitFor("片-tv_domestic");
@@ -84,7 +84,7 @@ test("媒体库：分类方块进入榜单页", async () => {
 
 test("相关推荐：详情页列出插件给的推荐，去掉自己；点开进那部的详情", async () => {
   const truman = { body: { id: "1292064", title: "楚门的世界", year: "1998", intro: "楚门的一生都在镜头前。" } };
-  const app = await open(APP, { network: { ...DOUBAN_NETWORK, [`${DOUBAN}/movie/1292064`]: truman } });
+  const app = await openApp({ network: { ...DOUBAN_NETWORK, [`${DOUBAN}/movie/1292064`]: truman } });
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.waitFor("相关推荐");
@@ -109,13 +109,13 @@ test("猜你喜欢：按看过的影视的相关推荐合成一排，不列看�
       },
     ]),
   };
-  const app = await open(APP, { storage: seen, network: DOUBAN_NETWORK });
+  const app = await openApp({ storage: seen, network: DOUBAN_NETWORK });
   await app.waitFor("猜你喜欢");
   await app.waitFor("label:楚门的世界");
 });
 
 test("猜你喜欢：没有看过也没有收藏时不显示", async () => {
-  const app = await open(APP, { network: DOUBAN_NETWORK });
+  const app = await openApp({ network: DOUBAN_NETWORK });
   await app.waitFor("豆瓣电影 Top250");
   expect(app.count("猜你喜欢")).toBe(0);
 });

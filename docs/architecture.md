@@ -122,6 +122,7 @@ Play strings: lines separated by `$$$`, episodes by `#`, and within an episode *
 | `resolvers.ts` | `ntv.resolvers.v1` | The priority of web resolver plugins and the disabled ones (only adjustments are recorded; newly installed ones come last by install order and are enabled by default); `activeResolvers()` are the enabled ones with complete config items, by priority |
 | `catalog.ts` | `ntv.catalog.v1` | The home source; fetching home sections, lists, detail, search and related recommendations |
 | `theme.ts` | `ntv.theme.v1` | The current theme plugin |
+| `language.ts` | `ntv.language.v1` | The language: following the system (the default), English or Simplified Chinese, applied with `setLocale` (see "Languages") |
 | `indexes.ts` | `ntv.plugin-indexes.v1` | The added plugin repositories |
 | `uninstall.ts` | — | Uninstalling: the subscription, config items, instances, web resolver enabling and order and the storage are all deleted, and the home source / theme fall back to the default |
 | `bindings.ts` | `ntv.bindings.v2` | Media (media library plugin + entry id, plus the season for multi-season shows) → playback source video (instance + video id) |
@@ -152,6 +153,7 @@ Storage keys carry a version; when the structure changes a new key is used, the 
 | `library/wall.ts` | The poster wall: videos in the library are grouped into one poster by the matched media (media library plugin + entry id + season), so the same video from several playback sources is one poster; unmatched ones are grouped by "normalized title + year + kind" using the poster the playback source gave (a text poster when there is none); the same video of the same playback source counts once; sorted by most recently added |
 | `library/scrape.ts` | Scraping: one video on a playback source (title, year, kind) → an entry in the home source (poster, rating and so on). It searches the title in the media library (the main title if that fails) and compares the candidates in reverse with the playback source matching score (the candidate as the target, this video as the playback source video), using a strong match directly and otherwise the best weak match; when the title carries a season number it compares by that season and records the season. The result (including "not found") is stored in the library index, identified by "media library plugin + normalized title + year + kind"; at most 2 scrape at a time and the same video is scraped once. A scrape uses the home source from when it was queued from start to finish; one whose source changed while queued is dropped when its turn comes (not recorded) and `scrapePending` rescrapes with the new source afterwards, so results never land under another source's name. Both the "Choose playback source" page filling in posters for videos without one and the library's poster wall use it |
 | `recommend.ts` | "You may also like": several related recommendation lists taken in turn, deduplicated, with watched and favorited ones removed |
+| `i18n.ts` | The app's texts: `t()` typed by the generated `i18n-keys.ts`, `tn()` for singular and plural, `uiLanguage()` (see "Languages") |
 | `theme.ts` | Applying a theme: colors layered on the palette of `theme.json` for that appearance, radii written into tokens, `setTheme`; appearance via `setColorScheme` (`darkWhile()` keeps the playback page dark while it is open); the glass handed to `ui/glass`; falling back to the default on failure |
 
 ### Pages
@@ -337,6 +339,14 @@ Resource sites often insert a fixed ad into the HLS video-on-demand playlist (me
 - The samples are in `tests/fixtures/ads/`: lz (a separate directory, numbering skipped), bf, ff and ry (frequent separators, no ads).
 - Known limitation: an ad in the same directory, with the same name pattern and frame rate, without numbering (a hashed name) and at the beginning or end of the playlist is still not recognized.
 - Ad stripping runs synchronously on the player thread and is a performance-sensitive path, so it is not exposed to plugins.
+
+## Languages
+
+The app shows English or Simplified Chinese: the system's language by default, or the one picked under "Mine → Language".
+
+- **Texts**: `locales/<area>.json` in rust-i18n's `_version: 2` form, every key followed by its English and Chinese text (`"mine.title": { "en": "Mine", "zh": "我的" }`); keys start with their file's area and name what the text is for, not its English words. nsh builds them into the app and its `t()` looks them up; `lib/i18n.ts` wraps it with the keys `tools/locales.mjs` generates into `lib/i18n-keys.ts` (nsh 0.7.2 reads `locales/` but does not type it), so an unknown key or a missing `%{name}` argument fails `nsh check`. The script also checks that every key has both texts with the same arguments; CI runs it with `--check`. A count with a singular and a plural form is a pair `x.one` / `x.other` read with `tn("x", count)`.
+- **The language shown**: following the system, nsh shows the first of the user's preferred languages the app has, itself or a shorter tag (`zh-TW` and `zh-HK` show Simplified Chinese), and English otherwise. A choice (`store/language.ts`, `ntv.language.v1`) is applied with `setLocale`, which `t()`, `Intl` and `locale()` follow at once; `uiLanguage()` reads which language nsh picked. The home page waits for the choice to be read, so the first screen already shows in it under the launch cover, and the home page and search rebuild when the language changes (what plugins return depends on it).
+- **Reading texts**: `t()` subscribes to the language, so it is called where the text is shown (a component, a function read while rendering), never once into a module constant; lists of entries keep their titles as functions (`pages/mine/entries.ts`).
 
 ## UI
 

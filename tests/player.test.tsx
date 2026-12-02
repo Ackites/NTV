@@ -1,12 +1,10 @@
 // Flow tests (phone form): the playback page (changing lines, full screen and the lock, the keyboard, gestures, the playback settings), the downloads and the casting.
 // The shared fake data and stand-ins are in fixtures.ts.
-import { expect, open, test } from "nsh/test";
-import { APP, cmsWith, fakeDownloads } from "./fixtures";
+import { expect, test } from "nsh/test";
+import { cmsWith, fakeDownloads, openApp } from "./fixtures";
 
 test("播放页：切换线路时尽量停在同一集，集数不够时落到最后一集", async () => {
-  const app = await open(
-    APP,
-    cmsWith(
+  const app = await openApp(cmsWith(
       "肖申克的救赎",
       "1994",
       "线路A$$$线路B",
@@ -26,7 +24,7 @@ test("播放页：切换线路时尽量停在同一集，集数不够时落到�
 });
 
 test("播放设置：倍速与画面比例全局记住；没有时长时不能设片头片尾", async () => {
-  const app = await open(APP, cmsWith("肖申克的救赎", "1994"));
+  const app = await openApp(cmsWith("肖申克的救赎", "1994"));
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
@@ -44,7 +42,7 @@ test("播放设置：倍速与画面比例全局记住；没有时长时不能�
 });
 
 test("播放页：全屏时锁屏，控制层只剩解锁钮，解锁后恢复", async () => {
-  const app = await open(APP, cmsWith("肖申克的救赎", "1994"));
+  const app = await openApp(cmsWith("肖申克的救赎", "1994"));
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
@@ -61,7 +59,7 @@ test("播放页：全屏时锁屏，控制层只剩解锁钮，解锁后恢复",
 });
 
 test("播放页：实体键盘 F 切换全屏；面板开着时不响应", async () => {
-  const app = await open(APP, cmsWith("肖申克的救赎", "1994"));
+  const app = await openApp(cmsWith("肖申克的救赎", "1994"));
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
@@ -84,7 +82,7 @@ test("播放页：实体键盘 F 切换全屏；面板开着时不响应", async
 test("播放设置：清晰度与字幕样式的偏好读得回来，写得不对的回到默认", async () => {
   const base = cmsWith("肖申克的救赎", "1994");
   const read = async (saved: Record<string, unknown>) => {
-    const app = await open(APP, { ...base, storage: { ...base.storage, "ntv.player.v1": JSON.stringify(saved) } });
+    const app = await openApp({ ...base, storage: { ...base.storage, "ntv.player.v1": JSON.stringify(saved) } });
     await app.waitFor("label:肖申克的救赎");
     await app.press("label:肖申克的救赎");
     await app.press("role:button[播放]");
@@ -115,7 +113,7 @@ test("播放设置：片头片尾按影视记住，损坏的数据被丢弃", as
       skips: { "douban|movie/1292052": { intro: 90, outro: 0 }, "douban|movie/2": { intro: -1, outro: "x" } },
     }),
   };
-  const app = await open(APP, {
+  const app = await openApp({
     ...cmsWith("肖申克的救赎", "1994"),
     storage: { ...cmsWith("肖申克的救赎", "1994").storage, ...prefs },
   });
@@ -132,7 +130,7 @@ test("播放设置：片头片尾按影视记住，损坏的数据被丢弃", as
 });
 
 test("播放页：右半屏上滑调音量，滑动中显示音量提示", async () => {
-  const app = await open(APP, cmsWith("肖申克的救赎", "1994"));
+  const app = await openApp(cmsWith("肖申克的救赎", "1994"));
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
@@ -147,7 +145,7 @@ test("播放页：右半屏上滑调音量，滑动中显示音量提示", async
 
 test("下载：播放页加入下载，下载页按影视分组，下载完离线播放", async () => {
   const fake = fakeDownloads();
-  const app = await open(APP, { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": fake.module } });
+  const app = await openApp({ ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": fake.module } });
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
@@ -184,7 +182,7 @@ test("下载：读不了的旧下载连同数据删掉；播放源删了以后�
   // One in an old format: its metadata holds no source name and no original episode
   const media = { url: "https://a.example/old.m3u8", headers: {}, key: "https://a.example/old.m3u8", connections: 1, renewable: false };
   fake.tasks.push({ id: "old", media, meta: JSON.stringify({ instance: "a", itemId: "1", lineName: "线路A", episodeIndex: 0, episodeName: "第01集" }) });
-  const app = await open(APP, { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": fake.module } });
+  const app = await openApp({ ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": fake.module } });
   await app.waitUntil(() => !fake.tasks.some((t) => t.id === "old"));
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
@@ -199,7 +197,7 @@ test("下载：读不了的旧下载连同数据删掉；播放源删了以后�
   // The app is reopened after deleting the source
   const storage = { ...app.storage() };
   delete storage["ntv.instances.v1"];
-  const again = await open(APP, { storage, network: cmsWith("肖申克的救赎", "1994").network, modules: { "ntv-player": fake.module } });
+  const again = await openApp({ storage, network: cmsWith("肖申克的救赎", "1994").network, modules: { "ntv-player": fake.module } });
   await again.press("role:tab[我的]");
   await again.press("下载");
   await again.waitFor("label:肖申克的救赎");
@@ -211,7 +209,7 @@ test("下载：读不了的旧下载连同数据删掉；播放源删了以后�
 
 test("下载：详情页点下载先查找播放源，找到后弹出下载面板", async () => {
   const fake = fakeDownloads();
-  const app = await open(APP, { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": fake.module } });
+  const app = await openApp({ ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": fake.module } });
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
@@ -246,7 +244,7 @@ test("投屏：搜到电视后投放当前这一集，电视的进度记进历�
     "Cast.seek": () => {},
     "Cast.volume": () => {},
   };
-  const app = await open(APP, { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": cast } });
+  const app = await openApp({ ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": cast } });
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
@@ -276,7 +274,7 @@ test("投屏：这一集投不了时投屏层写明原因，结束投屏后回�
     "Cast.status": () => ({ state: "idle", device: "", deviceName: "", position: 0, duration: 0, volume: -1, error: null }),
     "Cast.stop": () => {},
   };
-  const app = await open(APP, { ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": cast } });
+  const app = await openApp({ ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": cast } });
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");

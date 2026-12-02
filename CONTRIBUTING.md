@@ -17,6 +17,7 @@ nsh check                                       # cargo check + tsc
 nsh build                                       # what tsc cannot see (unknown class names, bare text in a View)
 nsh test                                        # the app's crates' cargo test + the headless UI tests
 node tools/check-plugins.mjs                    # plugin types
+node tools/locales.mjs --check                  # translations complete (run it without --check to regenerate lib/i18n-keys.ts)
 (cd ext/<crate> && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
 node ext/ntv-player/android/build-glue.mjs      # after changing android/java: commit the rebuilt AAR (CI compares it)
 node ext/ntv-player/android/test-disc.mjs       # after changing android/java/.../disc
@@ -31,6 +32,7 @@ What CI cannot check, such as layout, animations and playback, has to be seen on
 - **Commits**: English, `<type>: <what it does>` with `feat`, `fix`, `refactor`, `perf`, `test`, `style`, `chore` or `docs`; the body says why and how (the cause of a bug, measurements, pitfalls) in bullets.
 - **Tests**: a fix starts with a test that fails without it; new behavior comes with tests. Rust test names are `snake_case` sentences of the behavior checked, Java ones `testCamelCase`.
 - **Code**: identifiers and comments in English; keep modules focused and files small. The layering and the UI rules (controls only from `ui/`, layout constants from `ui/layout.ts`, no explanatory text on pages) are in [docs/development.md](docs/development.md#conventions).
+- **Texts**: every text a user reads goes in `locales/<area>.json` with its English and Simplified Chinese and is read with `t()` ([docs/architecture.md](docs/architecture.md#languages)); `node tools/locales.mjs` checks them and regenerates the typed keys.
 - **Docs**: `docs/` is English and `docs_zh/` Chinese, page for page; a change updates both.
 - **Built-in plugins**: raise a plugin's `@version` whenever its script changes.
 - **Dependencies**: prefer what the project already uses; a new one needs a reason, and its license must allow shipping it in the APK.

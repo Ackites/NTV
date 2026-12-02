@@ -1,8 +1,15 @@
 // The fake data and stand-ins the flow tests share: a Douban API, an Apple CMS resource site, example plugins (subscribed, playback source, web resolver, detail sections, a multi-season show),
 // a stand-in for the native downloads module and the way preset storage is written (matching the keys and shapes of store/). The cases are split by feature into the *.test.tsx files here.
+import { open, type OpenOptions } from "nsh/test";
 
 /** The app entry point (relative to the test files, all of which live in this directory). */
 export const APP = "../App.tsx";
+
+/**
+ * Opens the app in Simplified Chinese, which the cases are written against, unless `options.locale` names another language
+ * (nsh tests open apps in en-US by default).
+ */
+export const openApp = (options: OpenOptions = {}) => open(APP, { locale: "zh-CN", ...options });
 /** A media snapshot (the same as store/snapshot.ts). */
 export const snap = (id: string, title: string) => ({ catalog: "douban", id, title, poster: null, backdrop: null, year: "1994", rating: 9.7 });
 

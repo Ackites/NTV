@@ -4,10 +4,12 @@
 // At start-up a logo cover matching the system splash screen sits on top (ui/launch-cover) and fades out to the home page once its rankings are ready,
 // or 1.5 seconds after the settings are read when a plugin is too slow (the home page showing a spinner), so it never stays on the splash screen.
 import { effect, signal, untracked } from "nsh";
+import { uiLanguage } from "../lib/i18n";
 import { applyTheme } from "../lib/theme";
 import { autoScan } from "../lib/library/scan";
 import { catalogReady, primaryKey } from "../store/catalog";
 import { instancesLoaded } from "../store/instances";
+import { languageLoaded } from "../store/language";
 import { libraryLoaded } from "../store/library";
 import { libraryIndexLoaded } from "../store/library-index";
 import { activeTheme, themeKey, themeLoaded } from "../store/theme";
@@ -30,8 +32,12 @@ const TABS: readonly TabItem<TabId>[] = [
 ];
 
 export function Main() {
-  /** The key rebuilding the home page and search by source; empty until the settings are read (nothing loads). */
-  const keys = () => (catalogReady() ? [primaryKey()] : []);
+  /**
+   * The key rebuilding the home page and search by source and language (a plugin answers in the language shown); empty until the settings
+   * and the language are read (nothing loads), so the first screen already shows in the chosen language.
+   */
+  const ready = () => catalogReady() && languageLoaded();
+  const keys = () => (ready() ? [`${primaryKey()} ${uiLanguage()}`] : []);
   // The theme is reapplied only when the plugin, the version or the settings change, falling back to the default on an error
   effect(() => {
     if (!catalogReady() || !themeLoaded()) return;
@@ -41,7 +47,7 @@ export function Main() {
   });
   let started = false;
   effect(() => {
-    if (started || !catalogReady()) return;
+    if (started || !ready()) return;
     started = true;
     setTimeout(hideLaunchCover, 1500);
     untracked(() => {

@@ -1,0 +1,23 @@
+{
+  "_version": 2,
+  "language.code": {
+    "en": "en",
+    "zh": "zh"
+  },
+  "language.title": {
+    "en": "Language",
+    "zh": "语言"
+  },
+  "language.system": {
+    "en": "Follow system",
+    "zh": "跟随系统"
+  },
+  "language.name.zh": {
+    "en": "简体中文",
+    "zh": "简体中文"
+  },
+  "language.name.en": {
+    "en": "English",
+    "zh": "English"
+  }
+}

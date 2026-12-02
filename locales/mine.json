@@ -1,0 +1,83 @@
+{
+  "_version": 2,
+  "mine.title": {
+    "en": "Mine",
+    "zh": "我的"
+  },
+  "mine.group.content": {
+    "en": "Content",
+    "zh": "内容"
+  },
+  "mine.group.features": {
+    "en": "Features",
+    "zh": "功能"
+  },
+  "mine.group.others": {
+    "en": "Other",
+    "zh": "其他"
+  },
+  "mine.group.development": {
+    "en": "Development",
+    "zh": "开发"
+  },
+  "mine.history": {
+    "en": "Playback history",
+    "zh": "播放历史"
+  },
+  "mine.favorites": {
+    "en": "Favorites",
+    "zh": "收藏"
+  },
+  "mine.downloads": {
+    "en": "Downloads",
+    "zh": "下载"
+  },
+  "mine.catalogs": {
+    "en": "Home source",
+    "zh": "首页来源"
+  },
+  "mine.sources": {
+    "en": "Playback sources",
+    "zh": "播放源"
+  },
+  "mine.resolvers": {
+    "en": "Web resolvers",
+    "zh": "网页解析"
+  },
+  "mine.themes": {
+    "en": "Theme",
+    "zh": "主题"
+  },
+  "mine.plugins": {
+    "en": "Plugins",
+    "zh": "插件"
+  },
+  "mine.language": {
+    "en": "Language",
+    "zh": "语言"
+  },
+  "mine.about": {
+    "en": "About",
+    "zh": "关于"
+  },
+  "mine.gallery": {
+    "en": "Component gallery",
+    "zh": "组件展示"
+  },
+  "mine.titles.one": {
+    "en": "%{count} title",
+    "zh": "%{count} 部"
+  },
+  "mine.titles.other": {
+    "en": "%{count} titles",
+    "zh": "%{count} 部"
+  },
+  "mine.enabled": {
+    "en": "%{enabled} of %{total} enabled",
+    "zh": "已启用 %{enabled} 个 · 共 %{total} 个"
+  },
+  "mine.theme.default": {
+    "en": "Default",
+    "zh": "默认"
+  }
+}

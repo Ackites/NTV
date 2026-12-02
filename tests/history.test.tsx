@@ -1,10 +1,10 @@
 // Flow tests (phone form): the playback history and the favorites.
 // The shared fake data and stand-ins are in fixtures.ts.
-import { expect, open, test } from "nsh/test";
-import { APP, DOUBAN_NETWORK, HISTORY, snap } from "./fixtures";
+import { expect, test } from "nsh/test";
+import { DOUBAN_NETWORK, HISTORY, openApp, snap } from "./fixtures";
 
 test("播放历史：首页继续观看，我的页显示条数，历史页列出进度，编辑后删除，删光为空", async () => {
-  const app = await open(APP, { storage: HISTORY });
+  const app = await openApp({ storage: HISTORY });
   await app.waitFor("继续观看");
   await app.waitFor("第02集 · 剩余 32:26");
   await app.press("role:tab[我的]");
@@ -21,7 +21,7 @@ test("播放历史：首页继续观看，我的页显示条数，历史页列�
 });
 
 test("收藏：我的页显示条数，收藏页列出影视，编辑后取消，删光为空", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: {
       "ntv.favorites.v3": JSON.stringify([
         { media: snap("movie/9", "收藏的影片"), addedAt: 1 },
@@ -40,14 +40,14 @@ test("收藏：我的页显示条数，收藏页列出影视，编辑后取消�
 });
 
 test("播放历史：损坏的数据被丢弃", async () => {
-  const app = await open(APP, { storage: { "ntv.history.v3": "{坏数据" } });
+  const app = await openApp({ storage: { "ntv.history.v3": "{坏数据" } });
   await app.press("role:tab[我的]");
   await app.press("播放历史");
   await app.waitFor("还没有播放记录");
 });
 
 test("收藏：详情页点星标收藏，我的页出现", async () => {
-  const app = await open(APP, { network: DOUBAN_NETWORK });
+  const app = await openApp({ network: DOUBAN_NETWORK });
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   // Favoriting needs the details loaded

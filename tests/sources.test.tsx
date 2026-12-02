@@ -1,27 +1,11 @@
 // Flow tests (phone form): matching and picking playback sources by hand, the order of several sites, a multi-season show, and adding and managing playback source plugins and sources.
 // The shared fake data and stand-ins are in fixtures.ts.
-import { expect, open, test } from "nsh/test";
-import {
-  APP,
-  BOTH_SITES,
-  cmsBody,
-  cmsInstances,
-  cmsWith,
-  DOUBAN,
-  DOUBAN_NETWORK,
-  DRIVE_PLUGIN,
-  DRIVE_URL,
-  PLUGIN_URL,
-  seasonsPlugin,
-  shawshank,
-  SITE_A,
-  SITE_B,
-  subscribed,
-} from "./fixtures";
+import { expect, test } from "nsh/test";
+import { BOTH_SITES, cmsBody, cmsInstances, cmsWith, DOUBAN, DOUBAN_NETWORK, DRIVE_PLUGIN, DRIVE_URL, openApp, PLUGIN_URL, seasonsPlugin, shawshank, SITE_A, SITE_B, subscribed } from "./fixtures";
 
 test("播放源：打开详情不查找，点播放才查找；片名与年份一致时自动选中并直接播放，之后记住", async () => {
   let requests = 0;
-  const app = await open(APP, {
+  const app = await openApp({
     storage: cmsInstances(["a", "甲站", SITE_A]),
     network: {
       ...DOUBAN_NETWORK,
@@ -46,7 +30,7 @@ test("播放源：打开详情不查找，点播放才查找；片名与年份�
 });
 
 test("播放源：没有同名影片时手动选择，选中后记住", async () => {
-  const app = await open(APP, cmsWith("肖申克", "1994"));
+  const app = await openApp(cmsWith("肖申克", "1994"));
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
@@ -69,7 +53,7 @@ test("播放源：没有同名影片时手动选择，选中后记住", async ()
 });
 
 test("选择播放源：结果按站分组，失败的站单独标出", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]),
     network: {
       ...DOUBAN_NETWORK,
@@ -113,7 +97,7 @@ test("多季的剧：打开时选中最后看的季，按这一季匹配（先�
       updatedAt: 1,
     },
   ];
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(seasonsPlugin(), {
       "ntv.catalog.v1": JSON.stringify({ primary: "demo" }),
       "ntv.history.v3": JSON.stringify(history),
@@ -153,7 +137,7 @@ test("多季的剧：打开时选中最后看的季，按这一季匹配（先�
 });
 
 test("播放源插件：订阅后先填插件配置，再按插件声明的字段添加播放源，点播放用它匹配", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(DRIVE_PLUGIN, {}, DRIVE_URL),
     network: DOUBAN_NETWORK,
   });
@@ -197,7 +181,7 @@ test("播放源插件：订阅后先填插件配置，再按插件声明的字�
 });
 
 test("播放源插件：删除插件时一并删除用它添加的播放源", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(DRIVE_PLUGIN, {
       "ntv.plugin-settings.v1": JSON.stringify({ drive: { TOKEN: "t" } }),
       "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "drive", name: "我的网盘", config: { site: "https://pan.example" } }]),
@@ -216,7 +200,7 @@ test("播放源插件：删除插件时一并删除用它添加的播放源", as
 });
 
 test("播放源：停用的不参与匹配，保留配置，可再启用", async () => {
-  const app = await open(APP, { storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network: BOTH_SITES });
+  const app = await openApp({ storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network: BOTH_SITES });
   await app.press("role:tab[我的]");
   await app.press("播放源");
   await app.waitFor("label:启用甲站");
@@ -233,7 +217,7 @@ test("播放源：停用的不参与匹配，保留配置，可再启用", async
 });
 
 test("播放源：长按调整顺序，排在前面的先用", async () => {
-  const app = await open(APP, { storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network: BOTH_SITES });
+  const app = await openApp({ storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network: BOTH_SITES });
   await app.press("role:tab[我的]");
   await app.press("播放源");
   await app.longPress("乙站");
@@ -250,7 +234,7 @@ test("播放源：长按调整顺序，排在前面的先用", async () => {
 
 test("播放源：排在前面的找到了就直接用，不等后面的慢站", async () => {
   const network = { ...BOTH_SITES, [`${SITE_B}*`]: { body: cmsBody("肖申克的救赎", "1994", "线路B"), delay: 60_000 } };
-  const app = await open(APP, { storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network });
+  const app = await openApp({ storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network });
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
@@ -263,7 +247,7 @@ test("播放源：前面的站只有年份差一年的弱匹配时，用后面�
     [`${SITE_A}*`]: { body: cmsBody("肖申克的救赎", "1995", "线路甲") },
     [`${SITE_B}*`]: { body: cmsBody("肖申克的救赎", "1994", "线路乙") },
   };
-  const app = await open(APP, { storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network });
+  const app = await openApp({ storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network });
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
@@ -276,7 +260,7 @@ test("播放源：各站都只有弱匹配时，用排在前面的", async () =>
     [`${SITE_A}*`]: { body: cmsBody("肖申克的救赎", "1995", "线路甲") },
     [`${SITE_B}*`]: { body: cmsBody("肖申克的救赎(国语)", "1994", "线路乙") },
   };
-  const app = await open(APP, { storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network });
+  const app = await openApp({ storage: cmsInstances(["a", "甲站", SITE_A], ["b", "乙站", SITE_B]), network });
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.press("role:button[播放]");
@@ -304,7 +288,7 @@ test("播放源：片名搜不到时换豆瓣的又名再搜；豆瓣 id 一致�
       return wd === "刺激1995" || /[?&]ids=9\b/.test(request.url) ? film({ vod_name: "刺激1995", vod_douban_id: 1292052, type_name: "剧情片" }) : { body: { code: 1, page: 1, pagecount: 1, list: [] } };
     },
   };
-  const app = await open(APP, { storage: cmsInstances(["a", "甲站", SITE_A]), network });
+  const app = await openApp({ storage: cmsInstances(["a", "甲站", SITE_A]), network });
   await app.waitFor("label:肖申克的救赎");
   await app.press("label:肖申克的救赎");
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
@@ -319,7 +303,7 @@ test("播放源：片名搜不到时换豆瓣的又名再搜；豆瓣 id 一致�
 });
 
 test("播放源：插件配置项没填全的播放源不可用，查找时跳过", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(DRIVE_PLUGIN, {
       "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "drive", name: "我的网盘", config: { site: "https://pan.example" } }]),
     }, DRIVE_URL),
@@ -336,7 +320,7 @@ test("播放源：插件配置项没填全的播放源不可用，查找时跳�
 });
 
 test("播放源管理：从我的进入添加苹果 CMS 资源站，表单未填地址与名称不能提交，已添加过的不重复添加", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: cmsInstances(["a", "甲站", SITE_A]),
     network: { [`${SITE_A}*`]: { body: { code: 1, list: [] } } },
   });
@@ -358,7 +342,7 @@ test("播放源管理：从我的进入添加苹果 CMS 资源站，表单未填
 });
 
 test("播放源管理：点按播放源改名，也可在编辑页删除", async () => {
-  const app = await open(APP, { storage: cmsInstances(["a", "a.example", SITE_A]) });
+  const app = await openApp({ storage: cmsInstances(["a", "a.example", SITE_A]) });
   await app.press("role:tab[我的]");
   await app.press("播放源");
   await app.waitFor(`苹果 CMS · ${SITE_A}`);

@@ -1,6 +1,6 @@
 // Flow tests (phone form): scraping (filling in posters for a cloud drive type source that only has file names) and the library. The shared fake data and stand-ins are in fixtures.ts.
-import { expect, open, test } from "nsh/test";
-import { APP, DOUBAN, DOUBAN_NETWORK, subscribed } from "./fixtures";
+import { expect, test } from "nsh/test";
+import { DOUBAN, DOUBAN_NETWORK, openApp, subscribed } from "./fixtures";
 
 /** A source with file names only (no posters) returning a film of the same title whatever is searched. */
 const NAMES_ONLY = [
@@ -31,7 +31,7 @@ function libraryFiles() {
 test("选择播放源：没有海报的片子按片名在首页来源里刮一张海报，刮过的不再刮", async () => {
   let searches = 0;
   const files = libraryFiles();
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(NAMES_ONLY, { "ntv.instances.v1": JSON.stringify([{ id: "n", plugin: "names", name: "文件盘", config: {} }]) }, "https://ext.example/names.js"),
     modules: { "ntv-native": files.module },
     network: {
@@ -75,7 +75,7 @@ const ALIASED = NAMES_ONLY.replace("// @id names", "// @id aliased").replace(
 test("刮削：片名搜不到时用插件认出的又名搜（英文名、文件夹名）", async () => {
   const keywords: string[] = [];
   const files = libraryFiles();
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(ALIASED, { "ntv.instances.v1": JSON.stringify([{ id: "n", plugin: "aliased", name: "文件盘", config: {} }]) }, "https://ext.example/aliased.js"),
     modules: { "ntv-native": files.module },
     network: {
@@ -141,7 +141,7 @@ const DOUBAN_SEARCH = {
 };
 
 /** Picks one source's "电影" directory in the library and adds it. */
-async function addMovies(app: Awaited<ReturnType<typeof open>>, source: string) {
+async function addMovies(app: Awaited<ReturnType<typeof openApp>>, source: string) {
   await app.waitFor(source);
   await app.press(source);
   await app.waitFor("电影");
@@ -152,7 +152,7 @@ async function addMovies(app: Awaited<ReturnType<typeof open>>, source: string) 
 
 test("片库：选目录、扫描、刮削成海报墙；几个来源的同一部片选从哪个播；没刮到的手动选影视", async () => {
   const files = libraryFiles();
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(
       DRIVE,
       {
@@ -205,7 +205,7 @@ test("片库：选目录、扫描、刮削成海报墙；几个来源的同一�
 
 test("片库：嵌套的目录——上面的目录已添加时下面的显示“已包含”；后加的上层目录跳过已添加的子目录；删掉子目录时影片交给上层目录", async () => {
   const files = libraryFiles();
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(
       DRIVE,
       { "ntv.instances.v1": JSON.stringify([{ id: "a", plugin: "lib", name: "网盘甲", config: { site: "a" } }]) },

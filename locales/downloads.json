@@ -1,0 +1,51 @@
+{
+  "_version": 2,
+  "downloads.state.done": {
+    "en": "Downloaded",
+    "zh": "已下载"
+  },
+  "downloads.state.paused": {
+    "en": "Paused",
+    "zh": "已暂停"
+  },
+  "downloads.state.failed": {
+    "en": "Failed",
+    "zh": "失败"
+  },
+  "downloads.state.removing": {
+    "en": "Deleting",
+    "zh": "删除中"
+  },
+  "downloads.state.queued": {
+    "en": "Waiting",
+    "zh": "等待"
+  },
+  "downloads.done.one": {
+    "en": "%{count} episode downloaded",
+    "zh": "已下载 %{count} 集"
+  },
+  "downloads.done.other": {
+    "en": "%{count} episodes downloaded",
+    "zh": "已下载 %{count} 集"
+  },
+  "downloads.active": {
+    "en": "%{count} downloading",
+    "zh": "下载中 %{count}"
+  },
+  "downloads.paused": {
+    "en": "%{count} paused",
+    "zh": "暂停 %{count}"
+  },
+  "downloads.failed": {
+    "en": "%{count} failed",
+    "zh": "失败 %{count}"
+  },
+  "downloads.episodes.one": {
+    "en": "%{count} episode",
+    "zh": "%{count} 集"
+  },
+  "downloads.episodes.other": {
+    "en": "%{count} episodes",
+    "zh": "%{count} 集"
+  }
+}

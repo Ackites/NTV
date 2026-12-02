@@ -1,0 +1,19 @@
+{
+  "_version": 2,
+  "licenses.title": {
+    "en": "Open source licenses",
+    "zh": "开源许可"
+  },
+  "licenses.group.native": {
+    "en": "Native libraries",
+    "zh": "原生库"
+  },
+  "licenses.group.android": {
+    "en": "Android libraries",
+    "zh": "Android 库"
+  },
+  "licenses.group.rust": {
+    "en": "Rust crates",
+    "zh": "Rust 库"
+  }
+}

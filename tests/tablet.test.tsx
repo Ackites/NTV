@@ -1,12 +1,12 @@
 // Flow tests in the tablet form: no tabs, the home page carrying the search box, the downloads and "我的" at the top; the search box expanding in place and collapsing on cancel; "我的" as two columns whose right one has its own navigation stack.
 // A headless run is always the phone form, so platform.idiom is replaced to imitate a tablet (ui/layout's TABLET reading it at load).
-import { expect, open, test } from "nsh/test";
-import { APP, DOUBAN } from "./fixtures";
+import { expect, test } from "nsh/test";
+import { DOUBAN, openApp } from "./fixtures";
 
 const TABLET = { width: 1280, height: 800, modules: { nsh: { "platform.idiom": "pad" } } };
 
 test("平板首页：没有 Tab，顶上是搜索框、片库、下载与我的", async () => {
-  const app = await open(APP, TABLET);
+  const app = await openApp(TABLET);
   await app.waitFor("label:搜索片名");
   expect(app.count("role:tab")).toBe(0);
   expect(app.count("role:button[下载]")).toBe(1);
@@ -20,7 +20,7 @@ test("平板首页：没有 Tab，顶上是搜索框、片库、下载与我的"
 });
 
 test("平板搜索：在搜索框输入时原地展开、显示结果，取消收回并清空", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     ...TABLET,
     network: {
       [`${DOUBAN}/search/*`]: {
@@ -44,7 +44,7 @@ test("平板搜索：在搜索框输入时原地展开、显示结果，取消�
 });
 
 test("平板搜索：返回键先收起搜索，不退出应用", async () => {
-  const app = await open(APP, TABLET);
+  const app = await openApp(TABLET);
   await app.waitFor("label:搜索片名");
   await app.type("label:搜索片名", "肖申克");
   await app.waitFor("role:button[取消]");
@@ -55,7 +55,7 @@ test("平板搜索：返回键先收起搜索，不退出应用", async () => {
 });
 
 test("平板我的：左栏选中项显示在右栏，右栏里推进与返回，返回键退完右栏再退出分栏页", async () => {
-  const app = await open(APP, TABLET);
+  const app = await openApp(TABLET);
   await app.press("role:button[我的]");
   // The playback history is selected by default and the left column states the current home source
   await app.waitFor("还没有播放记录");
@@ -81,7 +81,7 @@ test("平板我的：左栏选中项显示在右栏，右栏里推进与返回�
 });
 
 test("平板我的：左栏返回钮不管右栏推进了几页，整个退出", async () => {
-  const app = await open(APP, TABLET);
+  const app = await openApp(TABLET);
   await app.press("role:button[我的]");
   await app.press("插件");
   await app.press("role:button[添加插件]");
@@ -94,7 +94,7 @@ test("平板我的：左栏返回钮不管右栏推进了几页，整个退出",
 });
 
 test("平板：首页的下载钮打开我的并选中下载", async () => {
-  const app = await open(APP, TABLET);
+  const app = await openApp(TABLET);
   await app.press("role:button[下载]");
   await app.waitFor("还没有下载");
   await app.waitFor("首页来源");
@@ -102,7 +102,7 @@ test("平板：首页的下载钮打开我的并选中下载", async () => {
 
 test("平板我的：右栏里点海报，详情页铺满整屏压在分栏页上，返回回到分栏页", async () => {
   const media = { catalog: "douban", id: "movie/1", title: "测试影片", poster: null, backdrop: null, year: "1994", rating: 9.7 };
-  const app = await open(APP, {
+  const app = await openApp({
     ...TABLET,
     storage: {
       "ntv.history.v3": JSON.stringify([

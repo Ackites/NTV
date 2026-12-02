@@ -1,24 +1,10 @@
 // Flow tests (phone form): subscribing, updating, configuring and uninstalling plugins, the home source, web resolving, the theme and the plugin repositories.
 // The shared fake data and stand-ins are in fixtures.ts.
-import { expect, open, test } from "nsh/test";
-import {
-  APP,
-  cmsInstances,
-  demoPlugin,
-  DOUBAN_NETWORK,
-  DRIVE_PLUGIN,
-  DRIVE_URL,
-  fakeDownloads,
-  PLUGIN_URL,
-  RESOLVER_PLUGIN,
-  RESOLVER_URL,
-  sharedOnly,
-  SITE_A,
-  subscribed,
-} from "./fixtures";
+import { expect, test } from "nsh/test";
+import { cmsInstances, demoPlugin, DOUBAN_NETWORK, DRIVE_PLUGIN, DRIVE_URL, fakeDownloads, openApp, PLUGIN_URL, RESOLVER_PLUGIN, RESOLVER_URL, sharedOnly, SITE_A, subscribed } from "./fixtures";
 
 test("首页来源：填写 TMDB 令牌、测试连接后选为首页来源", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     network: {
       ...DOUBAN_NETWORK,
       // Every TMDB endpoint returns the same page: one film
@@ -50,7 +36,7 @@ test("首页来源：填写 TMDB 令牌、测试连接后选为首页来源", as
 });
 
 test("插件：存储里损坏的配置项视为没填，首页仍用豆瓣", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: {
       "ntv.plugin-settings.v1": JSON.stringify({ tmdb: { TMDB_TOKEN: 5 }, other: "坏" }),
       "ntv.catalog.v1": JSON.stringify({ primary: "tmdb" }),
@@ -64,7 +50,7 @@ test("插件：存储里损坏的配置项视为没填，首页仍用豆瓣", as
 });
 
 test("插件订阅：按地址下载，确认版本与域名后添加，设为首页来源，首页按插件给的排布", async () => {
-  const app = await open(APP, { network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(1) } } });
+  const app = await openApp({ network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(1) } } });
   app.onDialog((d) => (d.title === "添加「示例来源」？" ? "添加" : null));
   await app.press("role:tab[我的]");
   await app.press("插件");
@@ -93,7 +79,7 @@ test("插件订阅：按地址下载，确认版本与域名后添加，设为�
 });
 
 test("粘贴脚本：直接粘贴插件脚本添加（本地，不检查更新）；再粘贴同一个插件的新版本即为更新，新增的域名列出来", async () => {
-  const app = await open(APP, { network: DOUBAN_NETWORK });
+  const app = await openApp({ network: DOUBAN_NETWORK });
   app.onDialog((d) => (d.title === "添加「示例来源」？" ? "添加" : d.title === "更新「示例来源」到版本 2？" ? "更新" : null));
   await app.press("role:tab[我的]");
   await app.press("插件");
@@ -147,7 +133,7 @@ const SOLO_PLUGIN = [
 ].join("\n");
 
 test("播放源插件：添加时什么都不用填的，装上就建好它的播放源（令牌没填时不可用）；删了以后在插件页的“播放源”一行再建回来", async () => {
-  const app = await open(APP, { network: DOUBAN_NETWORK });
+  const app = await openApp({ network: DOUBAN_NETWORK });
   app.onDialog((d) => (d.title === "添加「单源网盘」？" ? "添加" : d.title === "删除“单源网盘”？" ? "删除" : null));
   await app.press("role:tab[我的]");
   await app.press("插件");
@@ -217,7 +203,7 @@ const LOGIN_PLUGIN = [
 
 test("扫码登录：凭据在插件级配置项时插件页显示二维码，登录前标“需要登录”，确认后令牌写进配置项并测试连接", async () => {
   let polls = 0;
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(LOGIN_PLUGIN, {}, "https://ext.example/scan.js"),
     network: { ...DOUBAN_NETWORK, "https://api.scan.example/poll": () => ({ body: String(++polls) }) },
   });
@@ -266,7 +252,7 @@ const DRIVES_PLUGIN = [
 
 test("扫码登录：凭据在实例级配置项时，添加播放源时按选的网盘扫码、名称默认用选中项；编辑时重新扫码换凭据", async () => {
   let polls = 0;
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(DRIVES_PLUGIN, {}, "https://ext.example/drives.js"),
     network: { ...DOUBAN_NETWORK, "https://api.drives.example/poll": () => ({ body: String(++polls) }) },
   });
@@ -301,7 +287,7 @@ test("扫码登录：凭据在实例级配置项时，添加播放源时按选�
 });
 
 test("粘贴脚本：与按地址订阅的插件 id 相同时不顶替它", async () => {
-  const app = await open(APP, { storage: subscribed(demoPlugin(1)), network: DOUBAN_NETWORK });
+  const app = await openApp({ storage: subscribed(demoPlugin(1)), network: DOUBAN_NETWORK });
   await app.press("role:tab[我的]");
   await app.press("插件");
   await app.press("role:button[添加插件]");
@@ -311,7 +297,7 @@ test("粘贴脚本：与按地址订阅的插件 id 相同时不顶替它", asyn
 });
 
 test("插件订阅：取消确认不添加；重名、不是插件、API 版本太新、下载失败都给出原因", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     network: {
       ...DOUBAN_NETWORK,
       [PLUGIN_URL]: { body: demoPlugin(1) },
@@ -349,7 +335,7 @@ test("插件订阅：取消确认不添加；重名、不是插件、API 版本�
 });
 
 test("插件订阅：启动时自动更新没有新增域名的新版本", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(demoPlugin(1)),
     network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(2) } },
   });
@@ -360,7 +346,7 @@ test("插件订阅：启动时自动更新没有新增域名的新版本", async
 });
 
 test("插件订阅：新增域名的新版本要确认后才更新", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(demoPlugin(1)),
     network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(3, "api.demo.example cdn.other.example") } },
   });
@@ -378,7 +364,7 @@ test("插件订阅：新增域名的新版本要确认后才更新", async () =>
 });
 
 test("插件订阅：删除正在使用的插件，首页退回豆瓣", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(demoPlugin(1), { "ntv.catalog.v1": JSON.stringify({ primary: "demo" }) }),
     network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(1) } },
   });
@@ -396,17 +382,17 @@ test("插件订阅：删除正在使用的插件，首页退回豆瓣", async ()
 });
 
 test("网页解析：没装这类插件时“我的”里没有它的入口，装了才有", async () => {
-  const plain = await open(APP, { network: DOUBAN_NETWORK });
+  const plain = await openApp({ network: DOUBAN_NETWORK });
   await plain.press("role:tab[我的]");
   await plain.waitFor("播放源");
   expect(plain.count("网页解析")).toBe(0);
-  const withResolver = await open(APP, { storage: subscribed(RESOLVER_PLUGIN, {}, RESOLVER_URL), network: DOUBAN_NETWORK });
+  const withResolver = await openApp({ storage: subscribed(RESOLVER_PLUGIN, {}, RESOLVER_URL), network: DOUBAN_NETWORK });
   await withResolver.press("role:tab[我的]");
   await withResolver.waitFor("网页解析");
 });
 
 test("网页解析：没有解析插件时网页播放页线路不能播，订阅解析插件后能匹配并播放", async () => {
-  const withoutResolver = await open(APP, {
+  const withoutResolver = await openApp({
     storage: cmsInstances(["a", "甲站", SITE_A]),
     network: { ...DOUBAN_NETWORK, [`${SITE_A}*`]: sharedOnly() },
   });
@@ -416,7 +402,7 @@ test("网页解析：没有解析插件时网页播放页线路不能播，订�
   await withoutResolver.waitFor("没有找到匹配的播放源");
 
   let parsed = 0;
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(RESOLVER_PLUGIN, cmsInstances(["a", "甲站", SITE_A]), RESOLVER_URL),
     network: {
       ...DOUBAN_NETWORK,
@@ -485,7 +471,7 @@ const subtitledDisk = (resolveSubs: boolean) =>
 test("外挂字幕：选集带的整理后交给播放器，resolve 给了就以 resolve 的为准", async () => {
   for (const resolveSubs of [false, true]) {
     const fake = fakeDownloads();
-    const app = await open(APP, {
+    const app = await openApp({
       storage: subscribed(subtitledDisk(resolveSubs), { "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "disk", name: "网盘", config: {} }]) }, "https://ext.example/disk.js"),
       modules: { "ntv-player": fake.module },
       network: DOUBAN_NETWORK,
@@ -507,7 +493,7 @@ test("外挂字幕：选集带的整理后交给播放器，resolve 给了就以
 test("播放源自己换地址：resolve 的选集能匹配、播放与下载，不经过网页解析；链接过期后由它再换一次", async () => {
   let links = 0;
   const fake = fakeDownloads();
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(DISK_PLUGIN, { "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "disk", name: "网盘", config: {} }]) }, "https://ext.example/disk.js"),
     modules: { "ntv-player": fake.module },
     network: {
@@ -539,7 +525,7 @@ test("播放源自己换地址：resolve 的选集能匹配、播放与下载，
 test("播放源自己换地址：直链写了过期时间的，下载在到期前就换好新地址，30 秒内不反复换", async () => {
   let links = 0;
   const fake = fakeDownloads();
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(diskPlugin(10_000), { "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "disk", name: "网盘", config: {} }]) }, "https://ext.example/disk.js"),
     modules: { "ntv-player": fake.module },
     network: {
@@ -570,7 +556,7 @@ test("播放源自己换地址：直链写了过期时间的，下载在到期�
 test("网页解析：解析出的地址能续期，下载的链接过期后用原选集再解析一次，新地址交回原生下载", async () => {
   let parsed = 0;
   const fake = fakeDownloads();
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(RESOLVER_PLUGIN, cmsInstances(["a", "甲站", SITE_A]), RESOLVER_URL),
     modules: { "ntv-player": fake.module },
     network: {
@@ -602,7 +588,7 @@ test("网页解析：解析出的地址能续期，下载的链接过期后用�
 });
 
 test("网页解析：在我的 → 网页解析停用后，网页播放页线路又不能播", async () => {
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(RESOLVER_PLUGIN, cmsInstances(["a", "甲站", SITE_A]), RESOLVER_URL),
     network: { ...DOUBAN_NETWORK, [`${SITE_A}*`]: sharedOnly() },
   });
@@ -621,7 +607,7 @@ test("网页解析：在我的 → 网页解析停用后，网页播放页线路
 });
 
 test("主题：在我的 → 主题选用内置的液态玻璃，插件列表标为使用中，可恢复默认", async () => {
-  const app = await open(APP, { network: DOUBAN_NETWORK });
+  const app = await openApp({ network: DOUBAN_NETWORK });
   await app.press("role:tab[我的]");
   await app.waitFor("默认");
   await app.press("主题");
@@ -651,7 +637,7 @@ test("主题：浅色主题（浅色色板、圆角、按选项换强调色）�
     "// ==/NTVPlugin==",
     'export const theme = { get() { return { appearance: "light", colors: { highlight: config.ACCENT === "orange" ? "#ff9500" : "#007aff" }, shape: { radius: 18, artworkRadius: 14 } }; } };',
   ].join("\n");
-  const app = await open(APP, { storage: subscribed(light, {}, "https://ext.example/light.js"), network: DOUBAN_NETWORK });
+  const app = await openApp({ storage: subscribed(light, {}, "https://ext.example/light.js"), network: DOUBAN_NETWORK });
   await app.press("role:tab[我的]");
   await app.press("主题");
   await app.press("浅色");
@@ -679,7 +665,7 @@ test("主题：插件给出的主题出错时不选用，并说明原因", async
     "// ==/NTVPlugin==",
     'export const theme = { get() { throw new Error("颜色表丢了"); } };',
   ].join("\n");
-  const app = await open(APP, { storage: subscribed(broken, {}, "https://ext.example/theme.js"), network: DOUBAN_NETWORK });
+  const app = await openApp({ storage: subscribed(broken, {}, "https://ext.example/theme.js"), network: DOUBAN_NETWORK });
   await app.press("role:tab[我的]");
   await app.press("主题");
   await app.press("坏主题");
@@ -690,7 +676,7 @@ test("主题：插件给出的主题出错时不选用，并说明原因", async
 
 test("插件仓库：添加仓库地址后列出其中的插件，逐个添加，已装的标出；仓库出现在插件页", async () => {
   const INDEX_URL = "https://ext.example/index.json";
-  const app = await open(APP, {
+  const app = await openApp({
     network: {
       ...DOUBAN_NETWORK,
       [INDEX_URL]: {
@@ -735,7 +721,7 @@ test("插件仓库：添加仓库地址后列出其中的插件，逐个添加�
 
 test("插件仓库：删除仓库不影响已装的插件", async () => {
   const INDEX_URL = "https://ext.example/index.json";
-  const app = await open(APP, {
+  const app = await openApp({
     storage: subscribed(demoPlugin(1), {
       "ntv.plugin-indexes.v1": JSON.stringify([{ url: INDEX_URL, name: "示例仓库", addedAt: 1 }]),
     }),
@@ -759,7 +745,7 @@ test("插件页按功能筛选：一个插件一行，副标题写提供的功�
   const allInOne = demoPlugin(1)
     .replace("// @provides catalog", "// @provides catalog theme")
     .replace('  detail(id) { return null; },', '  detail(id) { return null; },\n};\nexport const theme = {\n  get() { return {}; },');
-  const app = await open(APP, {
+  const app = await openApp({
     storage: { ...cmsInstances(["a", "甲站", SITE_A]), ...subscribed(allInOne) },
     network: DOUBAN_NETWORK,
   });

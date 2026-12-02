@@ -13,7 +13,7 @@ export function Mine() {
       <View class={`gap-6 pt-3 ${GUTTER_X}`}>
         <Group group={CONTENT} />
         <Group group={featureGroup()} />
-        <Each of={otherGroups()} key={(g) => g.title}>
+        <Each of={otherGroups()} key={(g) => g.id}>
           {(group) => <Group group={group()} />}
         </Each>
       </View>
@@ -25,7 +25,7 @@ export function Mine() {
 /** A group of entries: a grouped list where a tap opens the matching page. */
 function Group(props: { group: MineGroup }) {
   return (
-    <ListSection title={props.group.title}>
+    <ListSection title={props.group.title()}>
       <Each of={props.group.entries} key={(e) => e.route.name}>
         {(entry, index) => (
           <View>
@@ -33,7 +33,7 @@ function Group(props: { group: MineGroup }) {
               <Separator inset />
             </If>
             <ListItem
-              title={entry().title}
+              title={entry().title()}
               subtitle={entry().caption()}
               leading={<IconTile icon={entry().icon} color={entry().color} />}
               onPress={() => nav.push(entry().route)}

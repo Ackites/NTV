@@ -1,22 +1,26 @@
 // The entries of "我的": the phone's "我的" tab (pages/Mine, a grouped list) and the tablet's two column page (pages/Settings, its left column) share one list, drawn differently.
 // Each entry is a route (the column's first page on a tablet), a name, an icon and a one line caption (a count, the plugin in use).
+// Names and captions are functions, read while rendering, so they follow the language.
 import { appInfo } from "nsh";
 import { downloadCaption } from "../../lib/download-label";
+import { t, tn } from "../../lib/i18n";
 import type { PaneRoute } from "../../nav";
 import { primaryCatalog } from "../../store/catalog";
 import { allDownloads } from "../../store/downloads";
 import { allFavorites } from "../../store/favorites";
 import { allHistory } from "../../store/history";
 import { activeInstances, allInstances } from "../../store/instances";
+import { languageChoice } from "../../store/language";
 import { allPlugins } from "../../store/plugins";
 import { activeResolvers, orderedResolvers } from "../../store/resolvers";
 import { activeTheme } from "../../store/theme";
 import type { IconName, TileColor } from "../../ui";
 import { versionLabel } from "../About";
+import { languageName } from "../Language";
 
 export interface MineEntry {
   route: PaneRoute;
-  title: string;
+  title: () => string;
   icon: IconName;
   color: TileColor;
   /** The caption: a count or the plugin in use; undefined with nothing to say (subscribed where read). */
@@ -24,24 +28,27 @@ export interface MineEntry {
 }
 
 export interface MineGroup {
-  title: string;
+  /** Stable across languages, for keyed lists. */
+  id: string;
+  title: () => string;
   entries: MineEntry[];
 }
 
-/** "N 部", or "暂无" without a single one. */
-const countCaption = (n: number) => (n > 0 ? `${n} 部` : "暂无");
+/** The number of titles, or none without a single one. */
+const countCaption = (n: number) => (n > 0 ? tn("mine.titles", n) : t("common.none"));
 
-/** "已启用 N 个 / 共 M 个", or "暂无" without a single one. */
+/** How many are enabled out of how many, the plain count when all are, or none without a single one. */
 const enabledCaption = (enabled: number, total: number) =>
-  total === 0 ? "暂无" : enabled === total ? `${total} 个` : `已启用 ${enabled} 个 · 共 ${total} 个`;
+  total === 0 ? t("common.none") : enabled === total ? t("common.count", { count: total }) : t("mine.enabled", { enabled, total });
 
 /** Content: the playback history, the favorites and the downloads. */
 export const CONTENT: MineGroup = {
-  title: "内容",
+  id: "content",
+  title: () => t("mine.group.content"),
   entries: [
-    { route: { name: "history" }, title: "播放历史", icon: "history", color: "blue", caption: () => countCaption(allHistory().length) },
-    { route: { name: "favorites" }, title: "收藏", icon: "star", color: "orange", caption: () => countCaption(allFavorites().length) },
-    { route: { name: "downloads" }, title: "下载", icon: "download", color: "teal", caption: () => downloadCaption(allDownloads()) },
+    { route: { name: "history" }, title: () => t("mine.history"), icon: "history", color: "blue", caption: () => countCaption(allHistory().length) },
+    { route: { name: "favorites" }, title: () => t("mine.favorites"), icon: "star", color: "orange", caption: () => countCaption(allFavorites().length) },
+    { route: { name: "downloads" }, title: () => t("mine.downloads"), icon: "download", color: "teal", caption: () => downloadCaption(allDownloads()) },
   ],
 };
 
@@ -50,37 +57,55 @@ export const CONTENT: MineGroup = {
  * since an ordinary user only touches the home source, the playback sources and the theme.
  */
 export const featureGroup = (): MineGroup => ({
-  title: "功能",
+  id: "features",
+  title: () => t("mine.group.features"),
   entries: [
-    { route: { name: "catalogs" }, title: "首页来源", icon: "film", color: "indigo", caption: () => primaryCatalog().manifest.name },
+    { route: { name: "catalogs" }, title: () => t("mine.catalogs"), icon: "film", color: "indigo", caption: () => primaryCatalog().manifest.name },
     {
       route: { name: "sources" },
-      title: "播放源",
+      title: () => t("mine.sources"),
       icon: "server",
       color: "green",
       caption: () => enabledCaption(activeInstances().length, allInstances().length),
     },
     ...(orderedResolvers().length > 0 ? [RESOLVERS] : []),
-    { route: { name: "themes" }, title: "主题", icon: "sparkles", color: "purple", caption: () => activeTheme()?.manifest.name ?? "默认" },
-    { route: { name: "plugins" }, title: "插件", icon: "grid", color: "blue", caption: () => `${allPlugins().length} 个` },
+    {
+      route: { name: "themes" },
+      title: () => t("mine.themes"),
+      icon: "sparkles",
+      color: "purple",
+      caption: () => activeTheme()?.manifest.name ?? t("mine.theme.default"),
+    },
+    { route: { name: "plugins" }, title: () => t("mine.plugins"), icon: "grid", color: "blue", caption: () => t("common.count", { count: allPlugins().length }) },
   ],
 });
 
 const RESOLVERS: MineEntry = {
   route: { name: "resolvers" },
-  title: "网页解析",
+  title: () => t("mine.resolvers"),
   icon: "bolt",
   color: "orange",
   caption: () => enabledCaption(activeResolvers().length, orderedResolvers().length),
 };
 
-/** Other: about, plus the component gallery in a development build (nsh run / dev / test) which a release does not have. */
+/** Other: the language and about, plus the component gallery in a development build (nsh run / dev / test) which a release does not have. */
 export function otherGroups(): MineGroup[] {
   const groups: MineGroup[] = [
-    { title: "其他", entries: [{ route: { name: "about" }, title: "关于", icon: "info", color: "gray", caption: () => versionLabel() || undefined }] },
+    {
+      id: "others",
+      title: () => t("mine.group.others"),
+      entries: [
+        { route: { name: "language" }, title: () => t("mine.language"), icon: "globe", color: "blue", caption: () => languageName(languageChoice()) },
+        { route: { name: "about" }, title: () => t("mine.about"), icon: "info", color: "gray", caption: () => versionLabel() || undefined },
+      ],
+    },
   ];
   if (appInfo().development) {
-    groups.push({ title: "开发", entries: [{ route: { name: "gallery" }, title: "组件展示", icon: "grid", color: "purple", caption: () => undefined }] });
+    groups.push({
+      id: "development",
+      title: () => t("mine.group.development"),
+      entries: [{ route: { name: "gallery" }, title: () => t("mine.gallery"), icon: "grid", color: "purple", caption: () => undefined }],
+    });
   }
   return groups;
 }

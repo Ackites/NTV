@@ -1,0 +1,19 @@
+{
+  "_version": 2,
+  "common.back": {
+    "en": "Back",
+    "zh": "返回"
+  },
+  "common.none": {
+    "en": "None",
+    "zh": "暂无"
+  },
+  "common.count": {
+    "en": "%{count}",
+    "zh": "%{count} 个"
+  },
+  "common.load_failed": {
+    "en": "Failed to load",
+    "zh": "加载失败"
+  }
+}

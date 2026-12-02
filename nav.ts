@@ -29,6 +29,7 @@ export type Route =
   | { name: "favorites" }
   /** The component gallery, reachable only from a development build's "我的". */
   | { name: "gallery" }
+  | { name: "language" }
   | { name: "about" }
   /** The open source licenses, and one component's (its index in lib/licenses' list). */
   | { name: "licenses" }
@@ -87,6 +88,7 @@ const PANE_ROUTE_NAMES = [
   "plugin",
   "plugin-add",
   "plugin-index",
+  "language",
   "about",
   "licenses",
   "license",
@@ -107,6 +109,7 @@ const SIDEBAR_ROUTES: ReadonlySet<string> = new Set([
   "resolvers",
   "themes",
   "plugins",
+  "language",
   "about",
   "gallery",
 ] satisfies PaneRoute["name"][]);
