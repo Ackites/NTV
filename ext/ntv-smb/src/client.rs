@@ -1,6 +1,6 @@
 //! The connection pool and its operations: listing directories (a plugin's `smb.list`, library scans) and opening files for positional reads (the player, downloads, the casting relay).
 //!
-//! - One [`SmbClient`] per "server + user" (one TCP connection, one session), together with the shares connected ([`Tree`]), shared by the whole app:
+//! - One [`SmbClient`] per "server + account" (one TCP connection, one session; see [`pool_key`]), together with the shares connected ([`Tree`]), shared by the whole app:
 //!   the player's several reader threads and plugin listings all reuse that connection without signing in again;
 //! - Listing and opening need the client exclusively (those smb2 methods take `&mut`), so they happen under the lock; the [`FileReader`] an open yields does not borrow the client,
 //!   so reading holds no lock and several readers read on the same session at once (smb2 routes responses by message id);
@@ -36,22 +36,31 @@ pub struct Entry {
     pub size: u64,
 }
 
-/// The connection of one server and user: the client plus the shares connected (keyed by the lowercased share name).
+/// The connection of one server and account: the client plus the shares connected (keyed by the lowercased share name).
 struct Session {
     client: SmbClient,
     trees: HashMap<String, Tree>,
 }
 
+/// Server, user name (lowercased: case insensitive on Windows and Samba) and password. Never printed.
+type PoolKey = (String, String, String);
 type Pooled = Arc<Mutex<Session>>;
-type Pool = Mutex<HashMap<String, Pooled>>;
+type Pool = Mutex<HashMap<PoolKey, Pooled>>;
 
 fn pool() -> &'static Pool {
     static POOL: std::sync::OnceLock<Pool> = std::sync::OnceLock::new();
     POOL.get_or_init(Pool::default)
 }
 
-fn pool_key(address: &SmbAddress, credentials: &Credentials) -> String {
-    format!("{}\n{}", address.server(), credentials.user.to_lowercase())
+/// The password is part of the key so a session is only reused by a caller that could sign in by itself. Keyed by the user
+/// name alone, any caller naming that user with any password (another plugin whose `@hosts` covers the server, an instance
+/// with a wrong password) would list and read the share over a session someone else signed in.
+fn pool_key(address: &SmbAddress, credentials: &Credentials) -> PoolKey {
+    (
+        address.server().to_owned(),
+        credentials.user.to_lowercase(),
+        credentials.password.clone(),
+    )
 }
 
 /// The address to connect to: 445 is added when no port is given (smb2 wants `host:port`).
@@ -63,7 +72,7 @@ fn socket_address(address: &SmbAddress) -> String {
     }
 }
 
-/// The connection of this server and user: the pooled one when there is one, otherwise connect (sign in) and put it in.
+/// The connection of this server and account: the pooled one when there is one, otherwise connect (sign in) and put it in.
 fn session(address: &SmbAddress, credentials: &Credentials) -> Result<Pooled, SmbError> {
     let key = pool_key(address, credentials);
     if let Some(found) = pool().lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
@@ -189,5 +198,31 @@ impl SmbFile {
         let n = data.len().min(buf.len());
         buf[..n].copy_from_slice(&data[..n]);
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 连接池按密码分开_用户名不分大小写() {
+        let nas = SmbAddress::parse("smb://nas.local/影视").unwrap();
+        let right = Credentials::new("Admin", "p");
+        assert_eq!(
+            pool_key(&nas, &right),
+            pool_key(&nas, &Credentials::new("admin", "p"))
+        );
+        // Same user, another password: a separate connection that has to sign in by itself
+        assert_ne!(
+            pool_key(&nas, &right),
+            pool_key(&nas, &Credentials::new("admin", "x"))
+        );
+        assert_ne!(
+            pool_key(&nas, &right),
+            pool_key(&nas, &Credentials::guest())
+        );
+        let other = SmbAddress::parse("smb://nas.local:4450/影视").unwrap();
+        assert_ne!(pool_key(&nas, &right), pool_key(&other, &right));
     }
 }

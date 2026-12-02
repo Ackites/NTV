@@ -12,7 +12,7 @@
 // ==/NTVPlugin==
 
 // The built-in playback source plugin: every share (or directory inside a share) is one instance with its own account, so several NAS boxes, several shares and several accounts on one box all work at once
-// (the host's connection pool opens one connection per "server + user name"). It follows the same contract as third-party plugins and runs in the same sandbox.
+// (the host's connection pool opens one connection per "server + account"). It follows the same contract as third-party plugins and runs in the same sandbox.
 //
 // - Listing: the host's smb.list(url, { username, password }) (ntv-smb, SMB 2/3); an empty user name signs in as a guest; listings stay in cache for a few minutes, separated by account;
 // - URLs: smb://host[:port]/share/path with every level of Chinese encoded by the URL rules; the Windows form (\\host\share\dir) becomes smb:// when the connection is tested;
