@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use rquickjs::{Coerced, Ctx, Exception, Function, Object, Value as JsValue};
 
 use super::{
-    host, js_error,
+    host, js_error, string_or_null,
     ttl_cache::{TtlCache, ttl_of},
 };
 
@@ -61,18 +61,13 @@ pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
     ctx.globals().set("cache", cache)
 }
 
-fn get<'js>(
-    ctx: Ctx<'js>,
-    key: Coerced<String>,
-) -> rquickjs::Result<Option<rquickjs::String<'js>>> {
+fn get<'js>(ctx: Ctx<'js>, key: Coerced<String>) -> rquickjs::Result<JsValue<'js>> {
     let host = host(&ctx)?;
     let value = host
         .services
         .memo
         .with(|memo| memo.get(&(host.plugin.to_string(), key.0)));
-    value
-        .map(|v| rquickjs::String::from_str(ctx.clone(), &v))
-        .transpose()
+    string_or_null(&ctx, value.as_deref())
 }
 
 fn set<'js>(

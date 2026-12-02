@@ -214,9 +214,10 @@ pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
     ctx.globals().set("storage", storage)
 }
 
-fn get(ctx: Ctx<'_>, key: Coerced<String>) -> rquickjs::Result<Option<String>> {
+fn get<'js>(ctx: Ctx<'js>, key: Coerced<String>) -> rquickjs::Result<JsValue<'js>> {
     let host = host(&ctx)?;
-    Ok(host.services.storage.get(&host.plugin, &key.0))
+    let value = host.services.storage.get(&host.plugin, &key.0);
+    super::string_or_null(&ctx, value.as_deref())
 }
 
 fn set<'js>(ctx: Ctx<'js>, key: Coerced<String>, value: JsValue<'js>) -> rquickjs::Result<()> {

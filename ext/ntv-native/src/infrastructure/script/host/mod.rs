@@ -243,6 +243,18 @@ pub(super) fn host(ctx: &Ctx<'_>) -> rquickjs::Result<Host> {
 }
 
 /// A JS `Error` carrying a Chinese message.
+/// A string for the script, or `null` when there is none: an `Option` would become `undefined`, while the documented contract (and the
+/// SDK types, `string | null`) is `null`, so a plugin may check with `=== null`.
+pub(super) fn string_or_null<'js>(
+    ctx: &Ctx<'js>,
+    value: Option<&str>,
+) -> rquickjs::Result<rquickjs::Value<'js>> {
+    match value {
+        Some(text) => Ok(rquickjs::String::from_str(ctx.clone(), text)?.into_value()),
+        None => Ok(rquickjs::Value::new_null(ctx.clone())),
+    }
+}
+
 pub(super) fn js_error(ctx: &Ctx<'_>, message: impl AsRef<str>) -> rquickjs::Error {
     Exception::throw_message(ctx, message.as_ref())
 }

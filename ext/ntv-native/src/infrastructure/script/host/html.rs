@@ -369,11 +369,8 @@ fn prototype<'js>(ctx: &Ctx<'js>, doc: &Rc<Doc>) -> rquickjs::Result<Object<'js>
     let d = doc.clone();
     let attr = move |ctx: Ctx<'js>, this: This<Object<'js>>, name: Coerced<String>| {
         let node = node_of(&ctx, &d, &this.0)?;
-        Ok::<_, rquickjs::Error>(
-            ElementRef::wrap(node)
-                .and_then(|el| el.value().attr(&name.0))
-                .map(str::to_owned),
-        )
+        let value = ElementRef::wrap(node).and_then(|el| el.value().attr(&name.0));
+        super::string_or_null(&ctx, value)
     };
     proto.set("attr", Function::new(ctx.clone(), attr)?)?;
 

@@ -161,6 +161,11 @@ export function memoTiny() {
   return kept;
 }
 
+export function absentIsNull() {
+  const doc = html.parse('<a href="/x"></a>');
+  return [storage.get("never") === null, cache.get("never") === null, doc.selectOne("a").attr("title") === null, doc.attr("href") === null];
+}
+
 export function htmlMemory() {
   // Each document of 150000 tags is counted at about 37 MB: three are held at once, the fourth is refused
   const page = "<p>".repeat(150000);
@@ -537,6 +542,12 @@ fn memory_cache_counts_each_item_not_only_its_bytes() {
     let (value, _) = ok("memoTiny");
     let kept = value.as_u64().unwrap();
     assert!((20_000..32_000).contains(&kept), "{kept}");
+}
+
+#[test]
+fn absent_values_are_null_as_documented() {
+    // storage.get, cache.get and attr promise null (the SDK types say string | null); an Option became undefined
+    assert_eq!(ok("absentIsNull").0, json!([true, true, true, true]));
 }
 
 #[test]
