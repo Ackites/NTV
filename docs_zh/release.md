@@ -1,50 +1,81 @@
 # 发布
 
-## 签名
-
-| 文件 | 说明 |
-|---|---|
-| `keys/ntv-release.p12` | 发布 keystore（PKCS12，RSA 4096，有效期 100 年，`CN=NTV`，别名 `ntv`） |
-| `keys/ntv-release.password` | keystore 与密钥共用的密码（随机生成） |
-
-`keys/` 只在本机，已写进 `.gitignore`，不进 Git：克隆仓库或换电脑后要从备份放回同名文件，`tools/release-android.mjs` 找不到时会报错。
-**keystore 丢了就再也发不了能覆盖升级的版本**，所以 Git 之外要另有备份（加密的网盘、密码管理器的附件等）。
-**不要删改 `keys/`**：换了密钥，已安装的应用无法覆盖升级，只能卸载重装（数据丢失）。
-
-包名 `com.ntv.app` 一经发布不再修改：改包名等于另一个应用。
+正式版在 GitHub Actions 上构建（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）：推送版本标签后，按 ABI 各打一个 APK，用发布密钥签名，再建一个草稿 Release，附上这些 APK 和它们的 `SHA256SUMS`。草稿看过之后手动发布。
 
 ## 版本号
 
-`nsh.json` 中：
+在 `nsh.json` 里：
 
-- `version`：给用户看的版本（`1.0.0`）；
-- `build`：每次发布必须递增的整数（Android 的 versionCode），否则无法覆盖安装。
+- `version`：给用户看的版本，三段数字（`1.2.0`）；
+- `build`：每次发布都要变大的整数（Android 的 versionCode）。`build` 不比已安装的大，Android 就不让覆盖安装。
 
-## 流程
+构建前工作流先跑 `node tools/check-release.mjs <标签>`：标签必须是 `v` 加 `version`，`build` 必须比上一个发布标签的大。
 
-```powershell
-# 1. 改 nsh.json 的 version / build，提交
-# 2. 检查与测试
-nsh check; nsh build; nsh test
-# 3. 打正式包（先重新生成播放器胶水 jar，再按架构逐个用发布密钥签名，每个都校验证书）
-node tools/release-android.mjs                        # 产物见下表
-node tools/release-android.mjs --abi arm64-v8a         # 只打某几个架构
-node tools/release-android.mjs --install               # 同时把与设备架构相符的那个覆盖安装到设备
+## 发布一个版本
+
+1. 改大 `nsh.json` 的 `version` 与 `build`，提交并推送；等这个提交的 CI 通过。
+2. 给这个提交打标签并推送标签：
+
+   ```sh
+   git tag v1.2.0
+   git push origin v1.2.0
+   ```
+
+3. `release` 环境要求审批时批准这次运行（见下文）。
+4. 在 Releases 里打开草稿：看一遍 GitHub 按提交生成的说明，装上与设备 ABI 相符的 APK，走一遍 [testing.md](testing.md) 的回归清单，然后发布。
+
+| 文件 | 用途 |
+|---|---|
+| `NTV-<版本>-arm64-v8a.apk` | 几乎所有手机和平板 |
+| `NTV-<版本>-armeabi-v7a.apk` | 老的 32 位手机 |
+| `NTV-<版本>-x86_64.apk` | 模拟器 |
+| `SHA256SUMS` | 校验和，用 `sha256sum -c SHA256SUMS` 校验 |
+
+手动运行 Release 工作流（Actions → Release → Run workflow）会照样构建、签名，但不建 Release：APK 作为产物留在那次运行里，打标签前可以先试一个包。
+
+## 签名
+
+发布密钥是 PKCS12 密钥库（RSA 4096，有效期 100 年，`CN=NTV`，别名 `ntv`），密钥库与密钥共用一个密码。
+
+- **发过正式版之后绝不能换密钥。** Android 只接受同一个密钥签名的更新：换了密钥，用户只能先卸载（数据随之清空）再装。包名（`nsh.json` 的 `id`，`com.ntv.app`）同理也不能改。
+- **密钥永远不进 Git。** `keys/` 以及所有 `*.p12`、`*.jks`、`*.keystore` 都在忽略列表里。在仓库之外留两份备份（密码管理器的附件、加密的硬盘）：密钥丢了，已经装上的应用就再也收不到更新。
+
+### `release` 环境（每个仓库设置一次）
+
+工作流从 `release` 环境的密钥里取签名文件，只有签名那一步能读到。在仓库的 Settings 里：
+
+1. **Environments → New environment**，名为 `release`：
+   - **Required reviewers**：填你自己，每次签名都要你批准；
+   - **Deployment branches and tags**：只允许选定的，标签规则 `v*` 和分支 `main`（手动运行用）；
+   - **Environment secrets**：
+     - `ANDROID_KEYSTORE_BASE64`：密钥库的 Base64：Linux 上 `base64 -w0 keys/ntv-release.p12`，macOS 上 `base64 -i keys/ntv-release.p12`，PowerShell 里 `[Convert]::ToBase64String([IO.File]::ReadAllBytes("keys/ntv-release.p12"))`；
+     - `ANDROID_KEYSTORE_PASSWORD`：密码（`keys/ntv-release.password` 的内容）；
+   - **Environment variables**：`ANDROID_KEY_ALIAS`，只有别名不是 `ntv` 时才需要。
+2. **Rules → Rulesets → New tag ruleset**，目标 `v*`：创建、更新、删除只限维护者，只有他们能发起发布。
+3. **Actions → General → Workflow permissions**：只读仓库内容（建草稿的那一步会自己申请写权限）。
+
+### 自己的密钥（分支项目）
+
+要发布自己构建的分支项目，用自己的密钥和自己的包名，这样装在官方应用旁边，不会互相冲突：
+
+```sh
+mkdir -p keys
+keytool -genkeypair -storetype PKCS12 -keystore keys/ntv-release.p12 -alias ntv -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=<名字>"
+```
+
+再改掉 `nsh.json` 的 `id`，按上面填好 `release` 环境。
+
+## 在自己电脑上打正式包
+
+工作流跑的就是 `tools/release-android.mjs`：它先重编 Java 胶水，用打过补丁的 nsh 运行时（[development.md](development.md#nsh-补丁)），按 ABI 用发布密钥打包，逐个校验签名并打印证书（调试签名的包会报错），把 APK 和 `SHA256SUMS` 写到 `build/`（每次先清空）。密钥是 `keys/ntv-release.p12`，密码优先取 `NSH_KEYSTORE_PASSWORD`，没有就读 `keys/ntv-release.password`。
+
+```sh
+node tools/release-android.mjs                         # 三种 ABI 都打
+node tools/release-android.mjs --abi arm64-v8a         # 只打某几种
+node tools/release-android.mjs --install               # 同时把与所连设备 ABI 相符的那个覆盖安装上去
 node tools/release-android.mjs --install --serial <id> # adb 连着多台设备时指定（或设 ANDROID_SERIAL）
 ```
 
-产物在 `build/`（不提交，每次先清空）：
+每种 ABI 先打到 `.nsh/release/<abi>`，取出 APK 后整个删掉（失败时也删）；Rust 的构建缓存（`.nsh/rust`、`target/`）保留，下次增量构建。
 
-| 文件 | 说明 |
-|---|---|
-| `NTV-<version>-arm64-v8a.apk` | 绝大多数手机 |
-| `NTV-<version>-armeabi-v7a.apk` | 老的 32 位手机 |
-| `NTV-<version>-x86_64.apk` | 模拟器 |
-
-每个架构先打到 `.nsh/release/<abi>`，取出 APK 后整个目录删掉（失败时也删）。Rust / cargo 的编译缓存（`.nsh/rust`、`target/`）保留，下次增量编译；确实要腾空间时手动 `cargo clean`。
-
-脚本从 `keys/ntv-release.password` 读取密码，只通过环境变量 `NSH_KEYSTORE_PASSWORD` 交给本次 `nsh package`，结束即清除，不打印。签名校验输出的证书应为 `CN=NTV`；若是 `CN=Android Debug` 脚本会报错。
-
-设备上若装着调试签名（`nsh package` / `nsh run`）的同包名应用，正式包无法覆盖，需先 `adb uninstall com.ntv.app`（会清掉应用数据）。日常开发用调试包，发布验证用正式包，两者不要混装。
-
-4. 按 [testing.md](testing.md) 的回归清单在真机走一遍，然后给发布提交打 tag：`git tag v<version>`。
+调试签名的应用（`nsh package`、`nsh run`）和正式包不能互相覆盖安装（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）：先 `adb uninstall com.ntv.app`，这会清空应用数据。日常开发用调试包，验证发布用正式包。

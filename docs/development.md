@@ -2,27 +2,39 @@
 
 ## Environment
 
-| Tool | Notes |
-|---|---|
-| nsh 0.7.2 | `$env:NSH_VERSION='v0.7.2'; irm https://nsh.dev/install.ps1 \| iex`, then `nsh component add android` |
-| Rust | With the `aarch64-linux-android`, `armv7-linux-androideabi` and `x86_64-linux-android` targets |
-| Android SDK | `platforms;android-36`, build-tools 36, platform-tools, NDK; `ANDROID_HOME` pointing at the SDK |
-| JDK 17 | `keytool`, `javac`, `jar` (building the player glue, signing) |
-| LLVM | Provides `libclang.dll` (needed by QuickJS's bindgen: nsh's UI runtime and the plugin runtime share this QuickJS and there are no pregenerated bindings for the Android targets); `LIBCLANG_PATH=C:/Program Files/LLVM/bin` |
-| Node | To run `tools/*.mjs` |
-| nsh-maven | Only when changing Android dependencies: `cargo install nsh-maven` |
-| make, bash | Only when rebuilding the FFmpeg audio decoding extension, on Linux or macOS (WSL on Windows); plus the SDK's own CMake (`cmake;3.22.1`, with ninja) |
+Windows, macOS and Linux all work and run the same commands. The commands in these docs are written for a POSIX shell (bash or zsh; Git Bash on Windows); where PowerShell differs it is noted.
+
+| Tool | Version | Notes |
+|---|---|---|
+| nsh | 0.7.2 exactly | The CLI, its Android runtime and the nsh crates go together (below) |
+| Rust | Pinned in `rust-toolchain.toml` | Install [rustup](https://rustup.rs): the first cargo command in the repository installs the toolchain with rustfmt, clippy and the three Android targets |
+| Android SDK | `platforms;android-36`, `build-tools;36.0.0`, `platform-tools`, `ndk;27.1.12297006` | `ANDROID_HOME` pointing at the SDK (Android Studio's default place is found without it); the NDK is the one the release builds use |
+| JDK | 17 | `JAVA_HOME`, or `java` and `javac` on the PATH: builds the player's Java glue and signs |
+| libclang | | For QuickJS's bindgen (nsh's UI runtime and the plugin runtime share this QuickJS and there are no pregenerated bindings for the Android targets). Linux: `libclang-dev` (Debian, Ubuntu) or `clang-devel` (Fedora); macOS: Xcode's command line tools; Windows: LLVM (`winget install LLVM.LLVM`), with `LIBCLANG_PATH` set to its `bin` when bindgen does not find it |
+| Node | 22 or newer | Runs `tools/*.mjs` and the Java build scripts, with no npm packages |
+| nsh-maven | | Only when changing Android dependencies: `cargo install nsh-maven` |
+| make, bash, CMake | | Only when rebuilding the FFmpeg audio decoding extension, on Linux or macOS (WSL on Windows), with the SDK's `cmake;3.22.1` |
+
+Installing nsh 0.7.2 and its Android runtime (on Linux the prebuilt CLI needs glibc 2.39, that is Ubuntu 24.04 or newer):
+
+```sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.7.2 sh                          # macOS, Linux
+# PowerShell on Windows: $env:NSH_VERSION = 'v0.7.2'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
+nsh component add android
+```
 
 ## Common commands
 
-```powershell
+```sh
 nsh check                               # cargo check + tsc, the types exported to TSX are generated in .nsh/types
 nsh build                               # build the JS bundle: reports what tsc cannot see (unknown class names, bare text inside a View)
-nsh test                                # cargo test + *.test.tsx headless tests
+nsh test                                # cargo test of the app's crates + the *.test.tsx headless tests
 node tools/check-plugins.mjs            # type-check the built-in plugins and the Quark example against plugin-sdk/ntv-plugin.d.ts
 cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plugin -- <plugin.js> <call> [args...]   # run a plugin on the computer (docs/plugins/debugging.md)
 nsh package --target android --run      # debug-signed package, install, launch
 ```
+
+CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs all of these on every push and pull request, plus `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` in each crate, the SMB crate's tests, `build-glue.mjs --check` and the two desktop JVM test runners; a pull request should pass them before review.
 
 `nsh check` and `nsh build` complement each other and both must pass. `.nsh/` is a generated directory that can be deleted and rebuilt at any time.
 
@@ -32,6 +44,7 @@ The CLI, the host and the crates must be the same version:
 
 - In `ext/*/Cargo.toml`, `nsh-core` and `nsh-platform-android` are pinned exactly with `=0.7.2`;
 - The `rquickjs` (that is, `quickjs-jit`) the plugin runtime of `ext/ntv-native` uses must be **exactly the same version** as the one nsh's `nsh-js` depends on (0.7.2 corresponds to `=0.14.2`): with matching versions the build graph contains one QuickJS; otherwise two copies of the C library get linked. When upgrading, look up the `quickjs-jit` version in `~/.cargo/registry/src/*/nsh-js-<version>/Cargo.toml` and change it along;
+- CI installs the CLI from `.github/actions/setup-nsh` (its version and the archive's SHA-256), and `rust-toolchain.toml` pins Rust (at least the version nsh-core's `rust-version` asks for): both move with nsh;
 - To upgrade, install the new CLI first (`nsh update stable`, or the install script with `NSH_VERSION`), then change these versions together, run `cargo update` and go through the checks, the tests (including `cargo test --release bench -- --ignored --nocapture` to compare the plugin runtime timings) and the on-device regression (see testing.md).
 - `#[native_components]` in the 0.6.x releases does not support `android`, hence the 0.7.0 minimum.
 

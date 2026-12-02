@@ -1,0 +1,8 @@
+# The Rust toolchain of this repository, the same on every machine and in CI: rustup installs it, with the Android targets the app is
+# packaged for, the first time cargo runs here (`rustup toolchain install` does it ahead of time). nsh 0.7.2's crates need Rust 1.97 or
+# newer; move this along when upgrading nsh or Rust, and check the whole build (docs/development.md).
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]

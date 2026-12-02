@@ -9,7 +9,7 @@
 // The patches are filed upstream; once an nsh release carries the fixes, the patches, this script and the NSH_RUNTIME lines go.
 //
 // Usage: node tools/nsh-runtime.mjs (prints only the directory to set as NSH_RUNTIME on stdout; the tools' output goes to stderr)
-// Needs JDK 17, platforms;android-36 and build-tools of the Android SDK, git, and the crate in the cargo cache (one `nsh check` puts it there).
+// Needs JDK 17, platforms;android-36 and build-tools of the Android SDK, git and cargo (which fetches the crate when it is not cached yet).
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -32,13 +32,13 @@ export function patchedRuntime() {
       throw new Error(`nsh's Android runtime is missing (${path.join(installed, profile)}): nsh component add android`);
     }
   }
-  const registry = path.join(process.env.CARGO_HOME ?? path.join(os.homedir(), ".cargo"), "registry", "src");
-  const crate = existsSync(registry)
-    ? readdirSync(registry)
-        .map((index) => path.join(registry, index, `nsh-platform-android-${version}`))
-        .find((dir) => existsSync(path.join(dir, "java")))
-    : undefined;
-  if (!crate) throw new Error(`nsh-platform-android ${version} is not in the cargo cache: run nsh check once`);
+  let crate = cachedCrate(`nsh-platform-android-${version}`);
+  if (!crate) {
+    // ntv-player depends on it (for Android), so fetching that crate's dependencies puts its sources in the cargo cache
+    run("cargo", ["fetch", "--locked", "--manifest-path", path.join(repo, "ext", "ntv-player", "Cargo.toml")], QUIET);
+    crate = cachedCrate(`nsh-platform-android-${version}`);
+  }
+  if (!crate) throw new Error(`nsh-platform-android ${version} is not in the cargo cache (ext/ntv-player must depend on nsh ${version})`);
 
   const patchDir = path.join(repo, "tools", "nsh-patches");
   const patches = readdirSync(patchDir).filter((n) => n.endsWith(".patch")).sort();
@@ -83,6 +83,15 @@ export function patchedRuntime() {
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+/** The directory of the crate `name-version` in the cargo registry cache, or undefined. */
+function cachedCrate(dirName) {
+  const registry = path.join(process.env.CARGO_HOME ?? path.join(os.homedir(), ".cargo"), "registry", "src");
+  if (!existsSync(registry)) return undefined;
+  return readdirSync(registry)
+    .map((index) => path.join(registry, index, dirName))
+    .find((dir) => existsSync(path.join(dir, "java")));
 }
 
 if (isMain(import.meta.url)) {

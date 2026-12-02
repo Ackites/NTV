@@ -1,50 +1,81 @@
 # Release
 
-## Signing
-
-| File | Description |
-|---|---|
-| `keys/ntv-release.p12` | The release keystore (PKCS12, RSA 4096, valid for 100 years, `CN=NTV`, alias `ntv`) |
-| `keys/ntv-release.password` | The password shared by the keystore and the key (randomly generated) |
-
-`keys/` only exists on this machine and is listed in `.gitignore`, so it never enters Git: after cloning the repository or moving to another computer, put the files of the same name back from a backup, otherwise `tools/release-android.mjs` reports that they are missing.
-**Losing the keystore means never being able to ship a version that upgrades over the installed one**, so keep a backup outside Git (an encrypted cloud drive, an attachment in a password manager and so on).
-**Do not delete or change `keys/`**: with a different key an installed app cannot be upgraded over, only uninstalled and reinstalled (losing its data).
-
-The package name `com.ntv.app` is never changed after the first release: a different package name is a different app.
+Releases are built on GitHub Actions ([`.github/workflows/release.yml`](../.github/workflows/release.yml)): pushing a version tag builds one APK per ABI, signs each with the release key and drafts a GitHub release holding the APKs and their `SHA256SUMS`. The draft is published by hand after reading it over.
 
 ## Version numbers
 
 In `nsh.json`:
 
-- `version`: the version shown to users (`1.0.0`);
-- `build`: an integer that must increase with every release (Android's versionCode), otherwise the app cannot be installed over the previous one.
+- `version`: the version users see, three numbers (`1.2.0`);
+- `build`: a whole number that grows with every release (Android's versionCode). Android refuses an update whose `build` is not higher than the installed one.
 
-## The flow
+Before building, the workflow runs `node tools/check-release.mjs <tag>`: the tag has to be `v` followed by `version`, and `build` has to be above the previous release tag's.
 
-```powershell
-# 1. Change version / build in nsh.json and commit
-# 2. Check and test
-nsh check; nsh build; nsh test
-# 3. Build the release packages (regenerating the player glue jar first, then signing each architecture with the release key and verifying its certificate)
-node tools/release-android.mjs                        # see the table below for the output
-node tools/release-android.mjs --abi arm64-v8a         # only some architectures
-node tools/release-android.mjs --install               # also install the one matching the device's architecture over it
+## Releasing a version
+
+1. Raise `version` and `build` in `nsh.json`, commit and push; wait for CI to pass on that commit.
+2. Tag the commit and push the tag:
+
+   ```sh
+   git tag v1.2.0
+   git push origin v1.2.0
+   ```
+
+3. Approve the run when the `release` environment asks for it (see below).
+4. Open the draft under Releases: read the notes GitHub wrote from the commits, install the APK of a device's ABI and go through the regression checklist in [testing.md](testing.md), then publish it.
+
+| File | For |
+|---|---|
+| `NTV-<version>-arm64-v8a.apk` | Almost every phone and tablet |
+| `NTV-<version>-armeabi-v7a.apk` | Old 32-bit phones |
+| `NTV-<version>-x86_64.apk` | Emulators |
+| `SHA256SUMS` | The checksums, for `sha256sum -c SHA256SUMS` |
+
+Running the Release workflow by hand (Actions → Release → Run workflow) builds and signs the same way without drafting a release: the APKs stay with the run as an artifact, to try a build before tagging it.
+
+## Signing
+
+The release key is a PKCS12 keystore (RSA 4096, valid for 100 years, `CN=NTV`, alias `ntv`) with one password for the keystore and the key.
+
+- **Never replace the key once a release is out.** Android only installs an update signed with the same key: with another key users would have to uninstall the app first and lose its data. The package name (`id` in `nsh.json`, `com.ntv.app`) is fixed for the same reason.
+- **The key never enters Git.** `keys/` and every `*.p12`, `*.jks` and `*.keystore` are ignored. Keep two backups outside the repository (an attachment in a password manager, an encrypted drive): a lost key means no more updates for the apps already installed.
+
+### The `release` environment (once per repository)
+
+The workflow takes the key from the secrets of the `release` environment, which only the signing job can read. In the repository's settings:
+
+1. **Environments → New environment** named `release`:
+   - **Required reviewers**: yourself, so every signing run waits for your approval;
+   - **Deployment branches and tags**: selected ones only, the tag pattern `v*` and the branch `main` (for manual runs);
+   - **Environment secrets**:
+     - `ANDROID_KEYSTORE_BASE64`: the keystore in Base64: `base64 -w0 keys/ntv-release.p12` on Linux, `base64 -i keys/ntv-release.p12` on macOS, `[Convert]::ToBase64String([IO.File]::ReadAllBytes("keys/ntv-release.p12"))` in PowerShell;
+     - `ANDROID_KEYSTORE_PASSWORD`: the password (`keys/ntv-release.password`);
+   - **Environment variables**: `ANDROID_KEY_ALIAS`, only when the alias is not `ntv`.
+2. **Rules → Rulesets → New tag ruleset** for `v*`: restrict creations, updates and deletions to the maintainers, so only they can start a release.
+3. **Actions → General → Workflow permissions**: read repository contents (the job that drafts the release asks for write access itself).
+
+### A key of your own (forks)
+
+A fork that publishes its own builds signs them with its own key and gives the app its own package name, so it installs beside the official app instead of clashing with it:
+
+```sh
+mkdir -p keys
+keytool -genkeypair -storetype PKCS12 -keystore keys/ntv-release.p12 -alias ntv -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=<name>"
+```
+
+Then change `id` in `nsh.json` and fill in the `release` environment as above.
+
+## Release packages on your computer
+
+`tools/release-android.mjs` is what the workflow runs: it rebuilds the Java glue, uses the patched nsh runtime ([development.md](development.md#nsh-patches)), packages each ABI with the release key, checks every signature and prints its certificate (a debug-signed APK fails), and writes the APKs and `SHA256SUMS` to `build/`, which it empties first. The key is `keys/ntv-release.p12` and its password comes from `NSH_KEYSTORE_PASSWORD`, else `keys/ntv-release.password`.
+
+```sh
+node tools/release-android.mjs                         # all three ABIs
+node tools/release-android.mjs --abi arm64-v8a         # only some
+node tools/release-android.mjs --install               # also install the one of the connected device's ABI over the installed app
 node tools/release-android.mjs --install --serial <id> # pick the device when adb has several (or set ANDROID_SERIAL)
 ```
 
-The output goes to `build/` (not committed, emptied first on every run):
+Each ABI is packaged into `.nsh/release/<abi>`, deleted once its APK is taken out (also on a failure); the Rust build caches (`.nsh/rust`, `target/`) stay for the next build.
 
-| File | Description |
-|---|---|
-| `NTV-<version>-arm64-v8a.apk` | Almost every phone |
-| `NTV-<version>-armeabi-v7a.apk` | Old 32-bit phones |
-| `NTV-<version>-x86_64.apk` | Emulators |
-
-Each architecture is first built into `.nsh/release/<abi>`, the APK is taken out and the whole directory deleted (also on failure). The Rust / cargo build cache (`.nsh/rust`, `target/`) is kept for the next incremental build; run `cargo clean` by hand when space is really needed.
-
-The script reads the password from `keys/ntv-release.password`, passes it to this one `nsh package` run only through the `NSH_KEYSTORE_PASSWORD` environment variable and clears it afterwards without printing it. The certificate printed by the signature check must be `CN=NTV`; the script fails when it is `CN=Android Debug`.
-
-If a debug-signed app with the same package name is installed on the device (`nsh package` / `nsh run`), the release package cannot be installed over it, so `adb uninstall com.ntv.app` first (which clears the app data). Use debug builds for daily development and release builds for release verification, and do not mix the two.
-
-4. Walk through the regression checklist in [testing.md](testing.md) on a device, then tag the release commit: `git tag v<version>`.
+A debug-signed app (`nsh package`, `nsh run`) and a release build cannot be installed over each other (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`): uninstall first with `adb uninstall com.ntv.app`, which deletes the app's data. Use debug builds day to day and release builds to check a release.

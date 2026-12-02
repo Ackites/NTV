@@ -2,27 +2,39 @@
 
 ## 环境
 
-| 工具 | 说明 |
-|---|---|
-| nsh 0.7.2 | `$env:NSH_VERSION='v0.7.2'; irm https://nsh.dev/install.ps1 \| iex`；之后 `nsh component add android` |
-| Rust | 含 `aarch64-linux-android`、`armv7-linux-androideabi`、`x86_64-linux-android` 目标 |
-| Android SDK | `platforms;android-36`、build-tools 36、platform-tools、NDK；`ANDROID_HOME` 指向 SDK |
-| JDK 17 | `keytool`、`javac`、`jar`（编译播放器胶水、签名） |
-| LLVM | 提供 `libclang.dll`（QuickJS 的 bindgen 需要：nsh 的界面运行时与插件运行时共用这份 QuickJS，Android 目标没有预生成的绑定）；`LIBCLANG_PATH=C:/Program Files/LLVM/bin` |
-| Node | 运行 `tools/*.mjs` |
-| nsh-maven | 仅更换 Android 依赖时需要：`cargo install nsh-maven` |
-| make、bash | 仅重编 FFmpeg 音频解码扩展时需要，在 Linux 或 macOS 上（Windows 用 WSL）；另要 SDK 自带的 CMake（`cmake;3.22.1`，带 ninja） |
+Windows、macOS、Linux 都可以开发，命令相同。文档里的命令按 POSIX shell 写（bash 或 zsh；Windows 上用 Git Bash）；PowerShell 写法不同的地方会注明。
+
+| 工具 | 版本 | 说明 |
+|---|---|---|
+| nsh | 严格 0.7.2 | CLI、它的 Android 运行时与 nsh 的 crate 版本必须一致（见下） |
+| Rust | 由 `rust-toolchain.toml` 锁定 | 装好 [rustup](https://rustup.rs) 即可：在仓库里第一次运行 cargo 时会自动装上这个工具链，连同 rustfmt、clippy 和三个 Android 目标 |
+| Android SDK | `platforms;android-36`、`build-tools;36.0.0`、`platform-tools`、`ndk;27.1.12297006` | `ANDROID_HOME` 指向 SDK（装在 Android Studio 默认位置时可不设）；NDK 与发布构建用的一致 |
+| JDK | 17 | `JAVA_HOME`，或 PATH 上有 `java` 与 `javac`：编译播放器的 Java 胶水、签名 |
+| libclang | | QuickJS 的 bindgen 需要（nsh 的界面运行时与插件运行时共用这份 QuickJS，Android 目标没有预生成的绑定）。Linux：`libclang-dev`（Debian、Ubuntu）或 `clang-devel`（Fedora）；macOS：Xcode 命令行工具自带；Windows：LLVM（`winget install LLVM.LLVM`），bindgen 找不到时把 `LIBCLANG_PATH` 设成它的 `bin` |
+| Node | 22 及以上 | 运行 `tools/*.mjs` 与 Java 构建脚本，不用 npm 包 |
+| nsh-maven | | 仅更换 Android 依赖时需要：`cargo install nsh-maven` |
+| make、bash、CMake | | 仅重编 FFmpeg 音频解码扩展时需要，在 Linux 或 macOS 上（Windows 用 WSL），CMake 用 SDK 的 `cmake;3.22.1` |
+
+安装 nsh 0.7.2 与它的 Android 运行时（Linux 上预编译的 CLI 需要 glibc 2.39，即 Ubuntu 24.04 及以上）：
+
+```sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.7.2 sh                          # macOS、Linux
+# Windows 的 PowerShell：$env:NSH_VERSION = 'v0.7.2'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
+nsh component add android
+```
 
 ## 常用命令
 
-```powershell
+```sh
 nsh check                               # cargo check + tsc，导出给 TSX 的类型生成在 .nsh/types
 nsh build                               # 打 JS bundle：会报 tsc 看不到的问题（未知类名、View 里的裸文本）
-nsh test                                # cargo test + *.test.tsx 无头测试
+nsh test                                # 应用各 crate 的 cargo test + *.test.tsx 无头测试
 node tools/check-plugins.mjs            # 内置插件与夸克示例按 plugin-sdk/ntv-plugin.d.ts 做类型检查
 cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plugin -- <插件.js> <调用> [参数...]   # 在电脑上跑插件（docs_zh/plugins/debugging.md）
 nsh package --target android --run      # 调试签名打包、安装、启动
 ```
+
+CI（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）在每次推送和每个 PR 上把这些都跑一遍，另外还跑各 crate 的 `cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings`、SMB crate 的测试、`build-glue.mjs --check` 和两组桌面 JVM 测试；PR 要先通过这些再审。
 
 `nsh check` 与 `nsh build` 互补，两个都要过。`.nsh/` 是生成目录，可随时删除重建。
 
@@ -32,6 +44,7 @@ CLI、宿主与 crate 必须是同一版本：
 
 - `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.7.2` 严格锁定；
 - `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.7.2 对应 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
+- CI 从 `.github/actions/setup-nsh` 安装 CLI（里面写着版本与压缩包的 SHA-256），`rust-toolchain.toml` 锁定 Rust 版本（不低于 nsh-core 的 `rust-version`）：两处都随 nsh 一起改；
 - 升级时先装新 CLI（`nsh update stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，`cargo update` 后跑一遍检查、测试（含 `cargo test --release bench -- --ignored --nocapture` 对比插件运行时的耗时）和真机回归（见 testing.md）。
 - 0.6.x 正式版的 `#[native_components]` 不支持 `android`，所以最低 0.7.0。
 

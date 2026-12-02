@@ -1,0 +1,7 @@
+# The workflows pin each action to a commit; Dependabot proposes the newer releases (with their commits) once a week.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

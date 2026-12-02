@@ -1,0 +1,94 @@
+# Checks every push to main and every pull request: Rust formatting and lints, the app's type check and tests (with the plugin runtime's
+# and the player's Rust tests, which `nsh test` runs), the plugins' types, and the Java side (the committed glue AAR rebuilt from its
+# sources byte for byte, the disc and transfer tests on the desktop JVM). Packaging for Android happens in the release workflow.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust lints and SMB tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ext/ntv-smb
+            ext/ntv-native
+            ext/ntv-player
+      - name: Formatting
+        run: for crate in ntv-smb ntv-native ntv-player; do (cd "ext/$crate" && cargo fmt --check); done
+      - name: Clippy
+        run: for crate in ntv-smb ntv-native ntv-player; do (cd "ext/$crate" && cargo clippy --locked --all-targets -- -D warnings); done
+      - name: ntv-smb tests
+        working-directory: ext/ntv-smb
+        run: cargo test --locked
+
+  app:
+    name: App type check and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ext/ntv-native
+            ext/ntv-player
+          # nsh builds the app's headless test runner in the repository's target/
+          cache-directories: target
+      - uses: ./.github/actions/setup-nsh
+      - name: Type check (cargo check and tsc)
+        run: nsh check
+      - name: Tests (cargo test of the app's crates and the headless UI tests)
+        run: nsh test --junit .nsh/test-results.xml
+      - name: Plugin types
+        run: node tools/check-plugins.mjs
+
+  java:
+    name: Java glue and JVM tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Android platform 36 (android.jar to compile against)
+        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" > /dev/null
+      - name: The committed glue AAR matches its sources
+        run: node ext/ntv-player/android/build-glue.mjs --check
+      - name: Disc format tests
+        run: node ext/ntv-player/android/test-disc.mjs
+      - name: Transfer engine tests
+        run: node ext/ntv-player/android/test-transfer.mjs
