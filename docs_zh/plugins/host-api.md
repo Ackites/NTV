@@ -288,7 +288,7 @@ const url2 = crypto.decrypt({ cipher: "aes-ecb", key: keyHex, data: hexData, enc
 
 | 选项 | 默认 | 说明 |
 |---|---|---|
-| `publicKey` | 必填 | 公钥：PEM（`BEGIN PUBLIC KEY` 或 `BEGIN RSA PUBLIC KEY`，写成一行也行），或只有 Base64 的密钥体 |
+| `publicKey` | 必填 | 公钥：PEM（`BEGIN PUBLIC KEY` 或 `BEGIN RSA PUBLIC KEY`，写成一行也行），或只有 Base64 的密钥体；最多 8192 位，指数要小于模数 |
 | `data` | 必填 | 明文 |
 | `padding` | `pkcs1` | `pkcs1`（JSEncrypt 用的）、`oaep-sha1`、`oaep-sha256` |
 | `encoding` | `{ data: "utf8", output: "base64" }` | 同上 |

@@ -288,7 +288,7 @@ const url2 = crypto.decrypt({ cipher: "aes-ecb", key: keyHex, data: hexData, enc
 
 | Option | Default | Description |
 |---|---|---|
-| `publicKey` | required | The public key: PEM (`BEGIN PUBLIC KEY` or `BEGIN RSA PUBLIC KEY`, one line is fine too), or only the Base64 key body |
+| `publicKey` | required | The public key: PEM (`BEGIN PUBLIC KEY` or `BEGIN RSA PUBLIC KEY`, one line is fine too), or only the Base64 key body; at most 8192 bits, with the exponent below the modulus |
 | `data` | required | The plaintext |
 | `padding` | `pkcs1` | `pkcs1` (what JSEncrypt uses), `oaep-sha1`, `oaep-sha256` |
 | `encoding` | `{ data: "utf8", output: "base64" }` | As above |

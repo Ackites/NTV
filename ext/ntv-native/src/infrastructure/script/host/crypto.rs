@@ -382,6 +382,10 @@ fn rsa_encrypt<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<St
     run().map_err(|e| js_error(&ctx, e))
 }
 
+/// The longest modulus accepted (bits). Real keys have 1024 to 4096, and the work grows with the cube of the length: measured on the desktop, a
+/// 16384 bit modulus and exponent take 1.2 seconds and 32768 bits 9.5, out of reach of the call's interrupt and deadline.
+const MAX_KEY_BITS: u64 = 8192;
+
 /// An RSA public key.
 #[derive(Debug, PartialEq, Eq)]
 struct RsaKey {
@@ -394,15 +398,19 @@ struct RsaKey {
 impl RsaKey {
     fn new(n: &[u8], e: &[u8]) -> Result<Self, String> {
         let n = BigUint::from_bytes_be(n);
+        let e = BigUint::from_bytes_be(e);
+        if n.bits() > MAX_KEY_BITS {
+            return Err(format!("公钥无效：模数太长（最多 {MAX_KEY_BITS} 位）"));
+        }
         let size = n.bits().div_ceil(8) as usize;
         if size < 64 {
             return Err("公钥无效：模数太短".to_owned());
         }
-        Ok(Self {
-            n,
-            e: BigUint::from_bytes_be(e),
-            size,
-        })
+        // RSA needs it below the modulus; a longer one would also multiply the work
+        if e >= n {
+            return Err("公钥无效：指数不小于模数".to_owned());
+        }
+        Ok(Self { n, e, size })
     }
 
     /// m^e mod n, zero padded on the left to k bytes.
@@ -707,6 +715,22 @@ c1FkdNfd7CVMHp5eST/6gxpsUInsAk7ZXWMA6IGnHviqI5M9yglHAgMBAAE=
         let body: String = SPKI.lines().filter(|l| !l.starts_with("-----")).collect();
         assert_eq!(public_key(&body).unwrap(), key);
         assert!(public_key("abc").is_err());
+    }
+
+    #[test]
+    fn oversized_keys_and_exponents_are_refused() {
+        let e = [1, 0, 1];
+        assert!(
+            RsaKey::new(&[0xff; 1024], &e).is_ok(),
+            "8192 bits is the limit"
+        );
+        assert!(RsaKey::new(&[0xff; 1025], &e).unwrap_err().contains("太长"));
+        assert!(
+            RsaKey::new(&[0xff; 256], &[0xff; 256])
+                .unwrap_err()
+                .contains("指数")
+        );
+        assert!(RsaKey::new(&[0xff; 32], &e).unwrap_err().contains("太短"));
     }
 
     #[test]
