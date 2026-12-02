@@ -1,0 +1,79 @@
+{
+  "_version": 2,
+  "smb.login": {
+    "en": "SMB sign-in failed: wrong user name or password",
+    "zh": "SMB 登录失败：用户名或密码不对"
+  },
+  "smb.denied": {
+    "en": "No permission on the SMB share",
+    "zh": "SMB 没有访问权限"
+  },
+  "smb.not_found": {
+    "en": "The SMB share has no such file or directory",
+    "zh": "SMB 共享里找不到这个文件或目录"
+  },
+  "smb.network": {
+    "en": "Cannot reach the SMB server: %{reason}",
+    "zh": "连不上 SMB 服务器：%{reason}"
+  },
+  "smb.failed": {
+    "en": "SMB error: %{reason}",
+    "zh": "SMB 出错：%{reason}"
+  },
+  "smb.timeout": {
+    "en": "timed out",
+    "zh": "超时"
+  },
+  "smb.lost": {
+    "en": "the connection failed or broke",
+    "zh": "连接失败或中断"
+  },
+  "smb.wrong_kind.directory": {
+    "en": "This address is a directory, not a file",
+    "zh": "这个地址是目录，不是文件"
+  },
+  "smb.wrong_kind.file": {
+    "en": "This address is a file, not a directory",
+    "zh": "这个地址是文件，不是目录"
+  },
+  "smb.wrong_kind.share": {
+    "en": "This address is a share, not a file",
+    "zh": "这个地址是共享，不是文件"
+  },
+  "smb.address.invalid": {
+    "en": "%{why}: %{url}",
+    "zh": "%{why}：%{url}"
+  },
+  "smb.address.not_smb": {
+    "en": "Not an smb:// address",
+    "zh": "不是 smb:// 地址"
+  },
+  "smb.address.malformed": {
+    "en": "The address is malformed",
+    "zh": "地址写得不对"
+  },
+  "smb.address.credentials": {
+    "en": "An address cannot carry a user name or password",
+    "zh": "地址里不能写账号密码"
+  },
+  "smb.address.no_host": {
+    "en": "No host",
+    "zh": "缺少主机"
+  },
+  "smb.address.not_utf8": {
+    "en": "The path is not UTF-8",
+    "zh": "路径不是 UTF-8"
+  },
+  "smb.address.bad_name": {
+    "en": "The path has a name that is not allowed",
+    "zh": "路径里有不允许的名字"
+  },
+  "smb.address.no_share": {
+    "en": "No share name",
+    "zh": "缺少共享名"
+  },
+  "smb.authorization": {
+    "en": "The Authorization header should be Basic user:password",
+    "zh": "Authorization 请求头应为 Basic 用户名:密码"
+  }
+}

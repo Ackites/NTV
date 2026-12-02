@@ -20,7 +20,7 @@ use std::{
 use futures::executor::block_on;
 use smb2::{ClientConfig, FileReader, SmbClient, Tree};
 
-use crate::{Credentials, SmbAddress, SmbError};
+use crate::{Credentials, Kind, SmbAddress, SmbError};
 
 /// The connection timeout.
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -237,7 +237,7 @@ impl SmbFile {
     /// Opens the file the address points at (read only).
     pub fn open(address: &SmbAddress, credentials: &Credentials) -> Result<Self, SmbError> {
         if address.path().is_empty() {
-            return Err(SmbError::WrongKind("这个地址是共享，不是文件"));
+            return Err(SmbError::WrongKind(Kind::Share));
         }
         with_session(address, credentials, |session| {
             let key = session.connect(address.share())?;

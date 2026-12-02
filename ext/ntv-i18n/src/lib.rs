@@ -1,0 +1,175 @@
+//! The texts of NTV's Rust crates in the language the app shows.
+//!
+//! The texts live with the app's other texts in `locales/<area>.json` (rust-i18n's `_version: 2` form: a key followed by its English
+//! and Chinese, checked by `tools/locales.mjs`, which also checks each crate's `tr!` calls against them). A crate builds the areas it
+//! reads in with `include_str!` ([`Texts::parse`]) and reads them with its own `tr!`, a thin wrapper over [`tr!`] naming its
+//! [`Texts`]. nsh's `t!` reads the same files but only on the engine's thread, while most of these texts are made on plugin, download
+//! and casting threads.
+//!
+//! The language is one for the process: the app sets it ([`set_language`]) to the one it shows, at start before any plugin runs and
+//! on every change. Until then it is Chinese, the language the crates' tests are written against.
+
+use std::{
+    collections::HashMap,
+    fmt::{Display, Write},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+/// A language of the app's texts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    En = 0,
+    Zh = 1,
+}
+
+impl Language {
+    /// The language of a tag such as `en`, `zh` or `zh-CN`: English for a language the app does not have.
+    pub fn from_tag(tag: &str) -> Self {
+        if tag == "zh" || tag.starts_with("zh-") {
+            Self::Zh
+        } else {
+            Self::En
+        }
+    }
+}
+
+/// Whether the texts show in English (in Chinese otherwise).
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+
+/// Shows the texts in `language` from now on.
+pub fn set_language(language: Language) {
+    ENGLISH.store(language == Language::En, Ordering::Relaxed);
+}
+
+/// The language the texts show in now.
+pub fn language() -> Language {
+    if ENGLISH.load(Ordering::Relaxed) {
+        Language::En
+    } else {
+        Language::Zh
+    }
+}
+
+/// Texts by key, each in English and Chinese.
+#[derive(Debug, Default)]
+pub struct Texts(HashMap<String, [String; 2]>);
+
+impl Texts {
+    /// The texts of `files`, each the content of a `locales/<area>.json`. Panics on a file not in that form, which the crate's tests
+    /// find at once since the files are built in.
+    pub fn parse(files: &[&str]) -> Self {
+        let mut texts = HashMap::new();
+        for file in files {
+            let content: HashMap<String, serde_json::Value> =
+                serde_json::from_str(file).expect("a locales/ file is a JSON object");
+            for (key, value) in content {
+                if key == "_version" {
+                    continue;
+                }
+                let text = |language: &str| {
+                    value
+                        .get(language)
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_else(|| panic!("{key} has no {language} text"))
+                        .to_owned()
+                };
+                let both = [text("en"), text("zh")];
+                texts.insert(key, both);
+            }
+        }
+        Self(texts)
+    }
+
+    /// The text of `key` in `language` with each `%{name}` replaced by the value of `name` in `args` (a name without a value stays as
+    /// it is); the key itself for a key it does not have, which `tools/locales.mjs` rules out.
+    pub fn text(&self, language: Language, key: &str, args: &[(&str, &dyn Display)]) -> String {
+        let Some(texts) = self.0.get(key) else {
+            return key.to_owned();
+        };
+        let mut rest = texts[language as usize].as_str();
+        let mut out = String::with_capacity(rest.len());
+        while let Some(start) = rest.find("%{") {
+            let Some(length) = rest[start..].find('}') else {
+                break;
+            };
+            let name = &rest[start + 2..start + length];
+            out.push_str(&rest[..start]);
+            match args.iter().find(|(n, _)| *n == name) {
+                Some((_, value)) => {
+                    let _ = write!(out, "{value}");
+                }
+                None => out.push_str(&rest[start..=start + length]),
+            }
+            rest = &rest[start + length + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
+/// `tr!(texts, "key", name = value, …)`: the text of `key` in [`language`] with each `%{name}` replaced by its value (anything
+/// [`Display`]). A crate wraps it in its own `tr!` naming its [`Texts`]; keys are literals, so `tools/locales.mjs` can check them.
+#[macro_export]
+macro_rules! tr {
+    ($texts:expr, $key:literal $(, $name:ident = $value:expr)* $(,)?) => {
+        $texts.text(
+            $crate::language(),
+            $key,
+            &[$((stringify!($name), &$value as &dyn ::std::fmt::Display)),*],
+        )
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts() -> Texts {
+        Texts::parse(&[
+            r#"{ "_version": 2, "a.hello": { "en": "Hello", "zh": "你好" } }"#,
+            r#"{ "_version": 2, "b.greet": { "en": "Hello, %{name}! %{name} %{n} %{missing}", "zh": "%{name}，你好" } }"#,
+        ])
+    }
+
+    #[test]
+    fn texts_of_several_files_in_both_languages() {
+        let texts = texts();
+        assert_eq!(texts.text(Language::En, "a.hello", &[]), "Hello");
+        assert_eq!(texts.text(Language::Zh, "a.hello", &[]), "你好");
+        assert_eq!(
+            texts.text(Language::Zh, "b.greet", &[("name", &"小明")]),
+            "小明，你好"
+        );
+    }
+
+    #[test]
+    fn arguments_fill_their_patterns_and_unknown_ones_stay() {
+        assert_eq!(
+            texts().text(Language::En, "b.greet", &[("name", &"Ann"), ("n", &3)]),
+            "Hello, Ann! Ann 3 %{missing}"
+        );
+    }
+
+    #[test]
+    fn a_missing_key_shows_itself() {
+        assert_eq!(texts().text(Language::En, "c.nothing", &[]), "c.nothing");
+    }
+
+    #[test]
+    fn tags_pick_the_language_and_the_setting_reads_back() {
+        assert_eq!(Language::from_tag("zh-CN"), Language::Zh);
+        assert_eq!(Language::from_tag("zh"), Language::Zh);
+        assert_eq!(Language::from_tag("en-US"), Language::En);
+        assert_eq!(Language::from_tag("fr"), Language::En);
+        let texts = texts();
+        assert_eq!(tr!(texts, "a.hello"), "你好");
+        set_language(Language::En);
+        assert_eq!(language(), Language::En);
+        assert_eq!(
+            tr!(texts, "b.greet", name = "Bo", n = 1),
+            "Hello, Bo! Bo 1 %{missing}"
+        );
+        set_language(Language::Zh);
+        assert_eq!(language(), Language::Zh);
+    }
+}

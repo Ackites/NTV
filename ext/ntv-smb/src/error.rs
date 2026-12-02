@@ -1,10 +1,13 @@
-//! The failure reasons: the messages are Chinese for the user (a plugin's exception and the player's error message both use them directly).
+//! The failure reasons: the messages are for the user, in the language the app shows (a plugin's exception and the player's error
+//! message both use them directly).
 
 use std::fmt;
 
+use crate::i18n::tr;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SmbError {
-    /// The address or the credentials are malformed (known without going online).
+    /// The address or the credentials are malformed (known without going online), saying why.
     Address(String),
     /// The user name or password is wrong, or this account cannot sign in.
     Login,
@@ -12,12 +15,23 @@ pub enum SmbError {
     Denied,
     /// The share, file or directory does not exist.
     NotFound,
-    /// The address points at the wrong kind (a directory given for a file, a file for a directory).
-    WrongKind(&'static str),
-    /// Cannot connect, dropped or timed out: a new connection may help (the pool reconnects once because of it).
+    /// The address points at the wrong kind: what it is instead.
+    WrongKind(Kind),
+    /// Cannot connect, dropped or timed out, saying why: a new connection may help (the pool reconnects once because of it).
     Network(String),
     /// Anything else: an answer that cannot be understood, an unsupported feature and so on.
     Other(String),
+}
+
+/// What an address points at when it is not what was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A directory given for a file.
+    Directory,
+    /// A file given for a directory.
+    File,
+    /// A share given for a file.
+    Share,
 }
 
 impl SmbError {
@@ -31,12 +45,14 @@ impl fmt::Display for SmbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Address(why) => write!(f, "{why}"),
-            Self::Login => write!(f, "SMB 登录失败：用户名或密码不对"),
-            Self::Denied => write!(f, "SMB 没有访问权限"),
-            Self::NotFound => write!(f, "SMB 共享里找不到这个文件或目录"),
-            Self::WrongKind(what) => write!(f, "{what}"),
-            Self::Network(why) => write!(f, "连不上 SMB 服务器：{why}"),
-            Self::Other(why) => write!(f, "SMB 出错：{why}"),
+            Self::Login => f.write_str(&tr!("smb.login")),
+            Self::Denied => f.write_str(&tr!("smb.denied")),
+            Self::NotFound => f.write_str(&tr!("smb.not_found")),
+            Self::WrongKind(Kind::Directory) => f.write_str(&tr!("smb.wrong_kind.directory")),
+            Self::WrongKind(Kind::File) => f.write_str(&tr!("smb.wrong_kind.file")),
+            Self::WrongKind(Kind::Share) => f.write_str(&tr!("smb.wrong_kind.share")),
+            Self::Network(why) => f.write_str(&tr!("smb.network", reason = why)),
+            Self::Other(why) => f.write_str(&tr!("smb.failed", reason = why)),
         }
     }
 }
@@ -64,17 +80,17 @@ impl From<smb2::Error> for SmbError {
             K::AuthRequired => Self::Login,
             K::AccessDenied => Self::Denied,
             K::NotFound => Self::NotFound,
-            K::IsADirectory => Self::WrongKind("这个地址是目录，不是文件"),
-            K::NotADirectory => Self::WrongKind("这个地址是文件，不是目录"),
-            K::TimedOut => Self::Network("超时".to_owned()),
+            K::IsADirectory => Self::WrongKind(Kind::Directory),
+            K::NotADirectory => Self::WrongKind(Kind::File),
+            K::TimedOut => Self::Network(tr!("smb.timeout")),
             // smb2's own text is English (connection refused, host not found, dropped and so on): the user sees a summary while the details go to the log
             K::ConnectionLost | K::SessionExpired => {
                 log::info!("ntv.smb: the connection failed or broke: {e}");
-                Self::Network("连接失败或中断".to_owned())
+                Self::Network(tr!("smb.lost"))
             }
             _ if e.is_retryable() => {
                 log::info!("ntv.smb: the connection failed or broke: {e}");
-                Self::Network("连接失败或中断".to_owned())
+                Self::Network(tr!("smb.lost"))
             }
             _ => Self::Other(e.to_string()),
         }

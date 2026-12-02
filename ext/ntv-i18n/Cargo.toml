@@ -1,0 +1,11 @@
+[package]
+name = "ntv-i18n"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The texts of NTV's Rust crates in the language the app shows: the keys of locales/ each crate builds in, read on any thread."
+
+[workspace]
+
+[dependencies]
+serde_json = "1.0.154"

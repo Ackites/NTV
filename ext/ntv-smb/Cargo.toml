@@ -14,3 +14,5 @@ log = "0.4.35"
 # smol: smb2's own reactor thread moves the data and any executor can wait on it (futures' block_on here); no tokio runtime
 smb2 = { version = "0.43.2", default-features = false, features = ["smol"] }
 url = "2.5.9"
+# The user texts in the language the app shows (the smb area of locales/)
+ntv-i18n = { path = "../ntv-i18n" }

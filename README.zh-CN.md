@@ -82,6 +82,7 @@ NTV/
 ├── docs/                    # 英文文档（与 docs_zh/ 一一对应）：架构、分段并发传输、开发、测试、发布；plugins/ 是插件开发指南
 ├── docs_zh/                 # 中文文档（与 docs/ 一一对应）
 └── ext/
+    ├── ntv-i18n/            # Rust crate 的文字，按应用显示的语言（语言设置与 locales/ 读取）
     ├── ntv-smb/             # SMB 客户端（纯 Rust 的 smb2）：插件列目录与播放器读文件共用的连接池
     ├── ntv-native/          # 插件运行时 nshm：清单、各扩展点、QuickJS 沙箱与宿主能力；plugins/ 是内置插件（豆瓣、TMDB、液态玻璃、苹果 CMS、WebDAV、SMB）
     └── ntv-player/          # 播放器 nshm：Android 原生组件 `ntv.player`（Media3 ExoPlayer，自编的 FFmpeg 音频解码扩展在 android/ffmpeg/）、去广告、后台播放（媒体会话与前台服务）、离线下载、投屏（DLNA 与代理）、分段并发传输（transfer/）

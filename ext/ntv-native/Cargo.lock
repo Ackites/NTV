@@ -1556,6 +1556,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ntv-i18n"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "ntv-native"
 version = "0.1.0"
 dependencies = [
@@ -1578,6 +1585,7 @@ dependencies = [
  "log",
  "md-5",
  "nsh-core",
+ "ntv-i18n",
  "ntv-smb",
  "num-bigint",
  "pkcs1",
@@ -1601,6 +1609,7 @@ dependencies = [
  "base64",
  "futures",
  "log",
+ "ntv-i18n",
  "smb2",
  "url",
 ]

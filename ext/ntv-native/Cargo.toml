@@ -41,6 +41,8 @@ ureq = { version = "3.5", optional = true }
 qrcode = { version = "0.15.0", default-features = false }
 # The SMB client (the plugin's smb.list): it shares its connection pool with ntv-player
 ntv-smb = { path = "../ntv-smb" }
+# The crates' texts in the language the app shows (Texts.setLanguage sets it for every crate)
+ntv-i18n = { path = "../ntv-i18n" }
 scraper = { version = "0.29", default-features = false }
 html5ever = "0.40"
 

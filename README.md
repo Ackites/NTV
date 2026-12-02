@@ -82,6 +82,7 @@ NTV/
 ├── docs/                    # architecture, parallel ranged transfer, development, testing and release docs; plugins/ is the plugin development guide
 ├── docs_zh/                 # the same documentation in Chinese
 └── ext/
+    ├── ntv-i18n/            # the Rust crates' texts in the language the app shows (the language setting and a locales/ reader)
     ├── ntv-smb/             # the SMB client (pure Rust smb2): the connection pool shared by plugin directory listings and player file reads
     ├── ntv-native/          # the plugin runtime nshm: manifests, extension points, the QuickJS sandbox and host capabilities; plugins/ holds the built-in plugins (Douban, TMDB, Liquid Glass, Apple CMS, WebDAV, SMB)
     └── ntv-player/          # the player nshm: the Android native component `ntv.player` (Media3 ExoPlayer, the self-built FFmpeg audio decoding extension in android/ffmpeg/), ad stripping, background playback (media session and foreground service), offline downloads, casting (DLNA and the proxy), the parallel ranged transfer (transfer/)

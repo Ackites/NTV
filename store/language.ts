@@ -1,8 +1,11 @@
 // The language the app shows: the system's (the default), or one the user picks under "Mine → Language", kept in ntv.language.v1.
-// followLanguage() applies the choice with nsh's setLocale, which t(), Intl and locale() follow at once; the home page waits for the
-// choice to be read (Main), so the first screen already shows in it and the launch cover hides the read.
+// followLanguage() applies the choice with nsh's setLocale, which t(), Intl and locale() follow at once, and hands the language shown to
+// the Rust crates (Texts.setLanguage) for the texts they make; the home page waits for the choice to be read (Main), so the first
+// screen already shows in it and the launch cover hides the read.
 import { effect } from "nsh";
 import { setLocale } from "nsh/i18n";
+import { Texts } from "ntv-native";
+import { uiLanguage } from "../lib/i18n";
 import { persisted } from "./persist";
 
 /** Following the system, or one of the app's languages. */
@@ -33,4 +36,6 @@ export function followLanguage() {
     const choice = stored.get();
     setLocale(choice === "system" ? null : LOCALES[choice]);
   });
+  // The Rust crates make their texts (errors, labels) in the language shown too: set before the home page loads anything
+  effect(() => Texts.setLanguage(uiLanguage()));
 }

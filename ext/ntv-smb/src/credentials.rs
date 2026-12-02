@@ -4,7 +4,7 @@
 
 use base64::Engine;
 
-use crate::SmbError;
+use crate::{SmbError, i18n::tr};
 
 /// An account. `Debug` never prints the password.
 #[derive(Clone, PartialEq, Eq)]
@@ -59,7 +59,7 @@ impl Credentials {
 
     /// `Basic base64(user:password)`.
     pub fn from_authorization(value: &str) -> Result<Self, SmbError> {
-        let invalid = || SmbError::Address("Authorization 请求头应为 Basic 用户名:密码".to_owned());
+        let invalid = || SmbError::Address(tr!("smb.authorization"));
         let (scheme, token) = value.trim().split_once(' ').ok_or_else(invalid)?;
         if !scheme.eq_ignore_ascii_case("basic") {
             return Err(invalid());

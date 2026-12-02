@@ -5,7 +5,7 @@
 
 use url::Url;
 
-use crate::SmbError;
+use crate::{SmbError, i18n::tr};
 
 /// A parsed `smb://` address.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,19 +29,20 @@ impl SmbAddress {
     }
 
     pub fn parse(url: &str) -> Result<Self, SmbError> {
-        let invalid = |why: &str| SmbError::Address(format!("{why}：{url}"));
+        let invalid =
+            |why: String| SmbError::Address(tr!("smb.address.invalid", why = why, url = url));
         if !Self::is_smb(url) {
-            return Err(invalid("不是 smb:// 地址"));
+            return Err(invalid(tr!("smb.address.not_smb")));
         }
-        let parsed = Url::parse(url.trim()).map_err(|_| invalid("地址写得不对"))?;
+        let parsed = Url::parse(url.trim()).map_err(|_| invalid(tr!("smb.address.malformed")))?;
         if !parsed.username().is_empty() || parsed.password().is_some() {
-            return Err(invalid("地址里不能写账号密码"));
+            return Err(invalid(tr!("smb.address.credentials")));
         }
         // smb is not a "special scheme" in the URL standard, so the host keeps its case: host names are case insensitive, so it is lowercased (the pool identifies connections by it)
         let host = parsed
             .host_str()
             .filter(|h| !h.is_empty())
-            .ok_or_else(|| invalid("缺少主机"))?
+            .ok_or_else(|| invalid(tr!("smb.address.no_host")))?
             .to_ascii_lowercase();
         let server = match parsed.port() {
             Some(port) => format!("{host}:{port}"),
@@ -52,16 +53,19 @@ impl SmbAddress {
             if raw.is_empty() {
                 continue;
             }
-            let segment = percent_decode(raw).ok_or_else(|| invalid("路径不是 UTF-8"))?;
+            let segment =
+                percent_decode(raw).ok_or_else(|| invalid(tr!("smb.address.not_utf8")))?;
             // Checked after decoding: an encoded `/` or `\` (`a%2F..%2Fb`) would split the segment again on the server
             // and hide a `..` from the name check
             if segment.contains(['\\', '/']) || segment == ".." || segment == "." {
-                return Err(invalid("路径里有不允许的名字"));
+                return Err(invalid(tr!("smb.address.bad_name")));
             }
             segments.push(segment);
         }
         let mut segments = segments.into_iter();
-        let share = segments.next().ok_or_else(|| invalid("缺少共享名"))?;
+        let share = segments
+            .next()
+            .ok_or_else(|| invalid(tr!("smb.address.no_share")))?;
         let path = segments.collect::<Vec<_>>().join("/");
         Ok(Self {
             host,

@@ -10,11 +10,12 @@ mod address;
 mod client;
 mod credentials;
 mod error;
+mod i18n;
 
 pub use address::SmbAddress;
 pub use client::{Entry, MAX_ENTRIES, SmbFile, list};
 pub use credentials::Credentials;
-pub use error::SmbError;
+pub use error::{Kind, SmbError};
 
 #[cfg(test)]
 mod live_tests;
