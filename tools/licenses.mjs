@@ -41,7 +41,8 @@ const MAVEN = [
   ["org.jetbrains.kotlinx", "Apache-2.0", "https://github.com/Kotlin/kotlinx.coroutines"],
   ["org.jetbrains.kotlin", "Apache-2.0", "https://github.com/JetBrains/kotlin"],
   ["org.jetbrains", "Apache-2.0", "https://github.com/JetBrains/java-annotations"],
-  ["org.checkerframework", "MIT", "https://github.com/typetools/checker-framework"],
+  // Its own text (packed in the jar too), which names the copyright holders the standard MIT text leaves as a placeholder
+  ["org.checkerframework", "MIT", "https://github.com/typetools/checker-framework", "checker-qual-LICENSE.txt"],
   ["io.github.peerless2012", "MIT", "https://github.com/peerless2012/libass-android", "libass-android-LICENSE.txt"],
 ];
 
@@ -195,7 +196,8 @@ function androidLibraries(texts) {
         version,
         license,
         url,
-        texts: [upstream ? texts.file(upstream) : texts.standard(license), ...packed.map((t) => texts.add(t))],
+        // A packed copy of the upstream text is the same text: each listed once
+        texts: [...new Set([upstream ? texts.file(upstream) : texts.standard(license), ...packed.map((t) => texts.add(t))])],
       };
     })
     .filter(Boolean);

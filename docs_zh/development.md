@@ -76,7 +76,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 
 - `THIRD_PARTY_NOTICES.md`（清单）与 `assets/licenses.json`（清单连同所有许可证全文，显示在「我的 → 关于 → 开源许可」）由 `node tools/licenses.mjs` 按应用实际分发的内容生成：nsh 在 `.nsh/rust` 写出的 Android 运行器工作区里的 Rust crate（所以要在 `nsh check` 之后跑）、`android/maven/maven.json` 的 Maven 依赖，以及脚本里列出的原生库（FFmpeg、libass 及它链接的库、libc++、Rust 标准库）。
 - 改了依赖就跑一次并提交这两个文件；发布构建会再跑一次，所以 APK 里列的总是它构建时的依赖（运行器工作区的锁文件由 nsh 自己解析，不同机器上可能略有出入）。
-- 遇到脚本不认识的 Maven 组会停下：查清那个库的许可证后加进 `MAVEN`。没有许可证文件的 crate 用 `tools/licenses/spdx-*.txt` 里的标准文本（SPDX license-list-data v3.29.0）；原生库的上游许可证文件也放在那里。
+- 遇到脚本不认识的 Maven 组会停下：查清那个库的许可证后加进 `MAVEN`。没有许可证文件的 crate 用 `tools/licenses/spdx-*.txt` 里的标准文本（SPDX license-list-data v3.29.0）；原生库的上游许可证文件也放在那里，标准文本会把版权人留空的 Maven 组（checker-qual、ass-kt）自己的许可证文本也是（`MAVEN` 的第四列）。
 
 ## 插件
 
