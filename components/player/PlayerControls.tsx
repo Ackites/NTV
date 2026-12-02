@@ -44,11 +44,11 @@ export function PlayerControls(props: {
   return (
     <If when={!props.locked} else={<LockButton locked onPress={props.onToggleLock} />}>
     <View class="absolute inset-0" style={{ pointerEvents: "box-none" }}>
-      {/* 锁屏只在全屏时有：竖屏的视频区小，左侧放不下 */}
+      {/* The lock only in full screen: the upright video area has no room for it on the left */}
       <If when={props.fullscreen}>
         <LockButton locked={false} onPress={props.onToggleLock} />
       </If>
-      {/* 上：渐变遮罩上的返回、标题与右侧操作 */}
+      {/* Top: back, the title and the actions at the right, over a gradient scrim */}
       <View
         class="absolute inset-x-0 top-0 flex-row items-center gap-3 bg-linear-to-b from-player/80 to-transparent px-3 pt-2 pb-8"
         style={{ pointerEvents: "box-none" }}
@@ -63,7 +63,7 @@ export function PlayerControls(props: {
           <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
           <Text class="text-[13px] text-scrim-foreground/70 line-clamp-1">{props.subtitle}</Text>
         </View>
-        {/* 竖屏时选集就在视频下方，顶栏放不下这么多钮：下一集只在全屏时有 */}
+        {/* Upright the episodes sit right below the video and the top bar has no room for more buttons: next episode only in full screen */}
         <If when={props.hasNext && props.fullscreen}>
           <IconButton icon="forward" label="下一集" variant="video" size="sm" onPress={props.onNext} />
         </If>
@@ -74,7 +74,7 @@ export function PlayerControls(props: {
         <IconButton icon="gear" label="播放设置" variant="video" size="sm" onPress={props.onSettings} />
       </View>
 
-      {/* 中：后退、播放/暂停、前进 */}
+      {/* Middle: back, play / pause, forward */}
       <If when={!props.error}>
         <View class="absolute inset-0 flex-row items-center justify-center gap-10" style={{ pointerEvents: "box-none" }}>
           <If when={seekable()}>
@@ -102,7 +102,7 @@ export function PlayerControls(props: {
         </View>
       </If>
 
-      {/* 下：时间与进度条（有时长时），最右是全屏钮（一直有） */}
+      {/* Bottom: the times and the progress bar (once the duration is known), the full screen button at the far right (always) */}
       <View
         class="absolute inset-x-0 bottom-0 flex-row items-center justify-end gap-3 bg-linear-to-t from-player/80 to-transparent pl-4 pr-2 pt-8 pb-1"
         style={{ pointerEvents: "box-none" }}

@@ -31,7 +31,7 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
       contentClass={`pt-2 ${PAGE_END}`}
       empty={props.empty}
     >
-      {/* 单元格会被复用：在用到的地方读 item()，不在这里存状态 */}
+      {/* Cells are recycled: read item() where it is used and keep no state here */}
       {(item) => (
         <>
           <PosterTile

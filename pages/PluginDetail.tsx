@@ -146,7 +146,7 @@ function SettingsSection(props: { plugin: Plugin }) {
       />
       <View class="flex-row gap-3">
         <If when={loginAt(props.plugin, "plugin")}>
-          {/* 保存中不变暗（变暗再变回来像闪了一下），点了不理：扫码成功后要接着保存，不能和进行中的保存撞上 */}
+          {/* Not dimmed while saving (dimming and back looks like a flicker), and a tap is ignored then: a successful QR sign-in saves next and must not run into a save in progress */}
           <Button label="扫码登录" icon="scan" size="lg" variant="secondary" class="flex-1" onPress={() => !busy() && scanning.set(true)} />
         </If>
         <Button

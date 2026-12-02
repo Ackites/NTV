@@ -60,7 +60,7 @@ export function Main() {
   if (TABLET) {
     return (
       <Page title="首页" bar="none">
-        {/* 换了首页来源（或改了它的配置项）时整页重建，重新加载 */}
+        {/* Changing the home source (or its settings) rebuilds the whole page, loading it again */}
         <Each of={keys()} key={(k) => k}>
           {() => <TabletHome onReady={hideLaunchCover} />}
         </Each>
@@ -78,7 +78,7 @@ function PhoneTabs(props: { keys: string[] }) {
     <Page title={title()} bar="none">
       <TabLayout items={TABS} selected={tab()} onSelect={(id) => tab.set(id)}>
         <TabPane active={tab() === "home"}>
-          {/* 换了首页来源（或改了它的配置项）时整页重建，重新加载 */}
+          {/* Changing the home source (or its settings) rebuilds the whole page, loading it again */}
           <Each of={props.keys} key={(k) => k}>
             {() => <Home onReady={hideLaunchCover} />}
           </Each>

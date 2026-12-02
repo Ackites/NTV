@@ -17,7 +17,7 @@ export function PlayActions(props: {
   const start = () => props.align === "start";
   return (
     <View class="gap-4">
-      {/* 宽度随文字：至少 224 点，长的“继续播放 集名 时间”再加宽 */}
+      {/* The width follows the text: at least 224 points, wider for a long "继续播放 <episode> <time>" */}
       <Button
         label={p.label()}
         icon={p.searching() ? undefined : "play"}
@@ -26,7 +26,7 @@ export function PlayActions(props: {
         class={`min-w-56 px-8 ${start() ? "self-start" : "self-center"}`}
         onPress={p.press}
       />
-      {/* 靠左时整排左移 8 点：圆钮（48）在 64 宽的格子里居中，这样第一枚圆钮的左缘与播放按钮对齐 */}
+      {/* Aligned left, the row moves 8 points left: each round button (48) is centered in a 64 wide cell, so the first one's left edge lines up with the play button */}
       <View class={`flex-row gap-1 ${start() ? "-ml-2 justify-start" : "justify-center"}`}>
         <ActionButton
           icon="server"

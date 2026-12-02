@@ -39,7 +39,7 @@ export function LaunchCover() {
         style={{ ...layer.style, pointerEvents: "none" }}
         accessibilityElementsHidden
       >
-        {/* 关掉 Image 自带的加载淡入（Android 默认 300ms），淡入由 mark 统一控制 */}
+        {/* Image's own fade-in on load is off (300ms by default on Android): mark drives the fade-in */}
         <Image
           src={logo}
           fadeDuration={0}

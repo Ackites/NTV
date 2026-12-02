@@ -152,7 +152,7 @@ function InstanceForm(props: { plugin: Plugin }) {
         </Field>
         <View class="flex-row gap-3">
           <If when={login()}>
-            {/* 与插件页一样：测试中不变暗、点了不理 */}
+            {/* As on the plugin page: not dimmed while testing, and a tap is ignored then */}
             <Button label="扫码登录" icon="scan" size="lg" variant="secondary" class="flex-1" onPress={() => !busy() && scanning.set(true)} />
           </If>
           <Button

@@ -145,7 +145,7 @@ export function Empty(props: {
       <If when={props.description}>
         {(description) => <Text class="text-[15px] text-muted-foreground text-center">{description()}</Text>}
       </If>
-      {/* 没有操作时不留空块：空块也吃一份 gap，整体会偏上 */}
+      {/* No empty block without actions: an empty block would take a gap too and push everything up */}
       <If when={props.children}>{(children) => <View class="pt-2">{children()}</View>}</If>
     </View>
   );

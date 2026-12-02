@@ -47,7 +47,7 @@ export function Panel(props: {
           : "h-full w-96 max-w-[85%] rounded-l-[20px] bg-card pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)]"
       }
     >
-      {/* 拖动条只是下滑关闭的提示，不可点 */}
+      {/* The drag handle only hints that a swipe down closes the sheet: it takes no taps */}
       <If when={bottom()}>
         <View class="mt-2 h-[5px] w-9 self-center rounded-full bg-muted-foreground/40" style={{ pointerEvents: "none" }} />
       </If>

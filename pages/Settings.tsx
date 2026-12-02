@@ -22,8 +22,8 @@ export function Settings(props: {
     <Page title="我的" bar="bare">
       <View class="flex-1 flex-row">
         <Sidebar />
-        {/* 右栏裁到自己的范围：推进 / 返回的转场里，滑出去的那一页不能盖到左栏上（不裁的话左栏右半边会被它盖住、一闪一闪）。
-            分隔线画在左栏的右边、不画在右栏上：裁剪包含边框，画在右栏上会被滑过的页面盖住、转场时消失 */}
+        {/* The right column is clipped to its own area: in a push or pop transition the page sliding out must not cover the left column (unclipped, it covers the left column's right half, flickering).
+            The divider is drawn on the left column's right edge, not on the right column: clipping includes the border, which a sliding page would cover and make disappear during a transition */}
         <View class="flex-1 overflow-hidden">
           <PaneLevel.Provider value={{ depth: () => paneStack.routes().length }}>
             <NavStack state={paneStack} class="flex-1">

@@ -308,18 +308,18 @@ export function Player(props: {
       android={{ supportedOrientations: fullscreen() ? ["landscape"] : WINDOWED_ORIENTATIONS }}
     >
       <View class="flex-1" classList={{ "bg-background": !fullscreen(), "bg-player": fullscreen() }}>
-        {/* 非全屏时氛围背景铺满整页 */}
+        {/* Outside full screen the ambient backdrop fills the page */}
         <If when={!fullscreen()}>
           <AmbientBackdrop media={props.media} />
         </If>
-        {/* 只有平板横放时整页滚动；grow：内容至少与视口一样高，竖排时视频下面的滚动视图才填得满剩下的空间 */}
+        {/* Only a sideways tablet scrolls the whole page; grow: the content is at least as tall as the viewport, so upright the scroll view below the video fills the rest */}
         <Scroll ref={(node) => (scroll = node)} class="flex-1" contentClass="grow" scrollable={landscape()} scrollbar={false}>
-          {/* 视频：全屏时铺满整屏；竖排时贴顶、整宽；平板横放时是页边距内的大圆角块，随页面滚动 */}
+          {/* The video: the whole screen in full screen; at the top and full width upright; on a sideways tablet a large rounded block inside the page margins, scrolling with the page */}
           <View
             classList={{ "pt-[env(safe-area-inset-top)]": !fullscreen(), "bg-player": portrait(), [GUTTER_X]: landscape() }}
             style={fullscreen() ? { height: windowSize().height } : undefined}
           >
-            {/* 平板横放：圆角块与状态栏之间留一点间距 */}
+            {/* Sideways tablet: a little space between the rounded block and the status bar */}
             <If when={landscape()}>
               <View class="h-4" />
             </If>
@@ -377,7 +377,7 @@ export function Player(props: {
                   gestures.level(kind, delta, done);
                 }}
               />
-              {/* 控制层隐藏时仍显示缓冲圈 */}
+              {/* The buffering spinner shows while the controls are hidden too */}
               <If when={session.stalled() && !session.error() && !controls()}>
                 <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
                   <Spinner size="lg" />
@@ -442,7 +442,7 @@ export function Player(props: {
                   onStop={casting.end}
                 />
               </If>
-              {/* 平板非全屏：一直显示的返回钮，钉在视频左上角（控制层在这里留了空位）；手机上只在控制层里 */}
+              {/* A tablet outside full screen: a back button always shown, pinned to the video's top left (the controls leave room for it); on a phone it is only in the controls */}
               <If when={TABLET && !fullscreen()}>
                 <View class="absolute left-3 top-2">
                   <IconButton icon="back" label="返回" variant="video" size="sm" onPress={back} />
@@ -451,7 +451,7 @@ export function Player(props: {
             </View>
           </View>
 
-          {/* 视频下方：封面与片名、简介、线路与选集、演职员，占满整宽。竖排时在自己的滚动视图里（填满视频下方），横放时随整页滚动 */}
+          {/* Below the video: the cover and title, synopsis, lines and episodes, cast, full width. Upright they sit in their own scroll view (filling the space below the video); sideways they scroll with the page */}
           <If when={portrait()}>
             <Scroll class="flex-1" scrollbar={false}>
               {below()}
