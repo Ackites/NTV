@@ -418,8 +418,9 @@ mod tests {
 
     #[test]
     fn resolver_declares_match_hosts() {
-        let m = parse("// @provides resolver\n// @match *.site46.example\n// @match V.Example.com\n")
-            .unwrap();
+        let m =
+            parse("// @provides resolver\n// @match *.site46.example\n// @match V.Example.com\n")
+                .unwrap();
         assert!(m.provides(Capability::Resolver));
         assert_eq!(m.matches, ["*.site46.example", "v.example.com"]);
     }
