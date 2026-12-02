@@ -263,7 +263,7 @@ pub(crate) fn from_js<'js>(ctx: &Ctx<'js>, value: JsValue<'js>) -> Result<Value,
 }
 
 fn failed(what: &str, detail: impl fmt::Display) -> ScriptError {
-    log::warn!("ntv.plugin: {what}：{detail}");
+    log::warn!("ntv.plugin: {what}: {detail}");
     ScriptError::Failed(format!("{what}：{detail}"))
 }
 
@@ -273,7 +273,7 @@ fn caught(what: &str, error: CaughtError<'_>) -> ScriptError {
         CaughtError::Exception(exception) => {
             let message = exception.message().unwrap_or_default();
             log::warn!(
-                "ntv.plugin: {what}：{message}\n{}",
+                "ntv.plugin: {what}: {message}\n{}",
                 exception.stack().unwrap_or_default()
             );
             // An Error carrying only a message writes the message itself; a SyntaxError, TypeError and the like keep their type to make diagnosing easier
@@ -287,11 +287,11 @@ fn caught(what: &str, error: CaughtError<'_>) -> ScriptError {
                 .as_string()
                 .and_then(|s| s.to_string().ok())
                 .unwrap_or_else(|| format!("{value:?}"));
-            log::warn!("ntv.plugin: {what}：{text}");
+            log::warn!("ntv.plugin: {what}: {text}");
             text
         }
         CaughtError::Error(e) => {
-            log::warn!("ntv.plugin: {what}：{e}");
+            log::warn!("ntv.plugin: {what}: {e}");
             e.to_string()
         }
     };

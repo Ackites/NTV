@@ -8,7 +8,7 @@ The fastest way: without installing the app, call the plugin's exports directly 
 cd ext/ntv-native
 cargo run --features cli --bin ntv-plugin -- plugins/douban.js catalog.home
 cargo run --features cli --bin ntv-plugin -- plugins/douban.js catalog.list movie_top250 1
-cargo run --features cli --bin ntv-plugin -- plugins/maccms.js source.search 霸王别姬 --config api=https://站点/api.php/provide/vod/
+cargo run --features cli --bin ntv-plugin -- plugins/maccms.js source.search 霸王别姬 --config api=https://site.example/api.php/provide/vod/
 cargo run --features cli --bin ntv-plugin -- plugins/webdav.js source.search 请回答 --config url=https://dav.example.com/dav/ --config username=u --config password=p
 ```
 

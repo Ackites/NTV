@@ -166,7 +166,7 @@ impl PluginStorage {
                 }
             };
             if let Err(e) = result {
-                log::warn!("ntv.plugin[{plugin}]: 保存插件存储失败：{e}");
+                log::warn!("ntv.plugin[{plugin}]: saving the plugin storage failed: {e}");
             }
         }
     }

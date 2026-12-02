@@ -69,11 +69,11 @@ impl From<smb2::Error> for SmbError {
             K::TimedOut => Self::Network("超时".to_owned()),
             // smb2's own text is English (connection refused, host not found, dropped and so on): the user sees a summary while the details go to the log
             K::ConnectionLost | K::SessionExpired => {
-                log::info!("ntv.smb: 连接失败或中断：{e}");
+                log::info!("ntv.smb: the connection failed or broke: {e}");
                 Self::Network("连接失败或中断".to_owned())
             }
             _ if e.is_retryable() => {
-                log::info!("ntv.smb: 连接失败或中断：{e}");
+                log::info!("ntv.smb: the connection failed or broke: {e}");
                 Self::Network("连接失败或中断".to_owned())
             }
             _ => Self::Other(e.to_string()),

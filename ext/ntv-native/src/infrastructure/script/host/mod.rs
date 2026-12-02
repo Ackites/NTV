@@ -93,7 +93,7 @@ impl Services {
         struct NoNetwork;
         impl Fetcher for NoNetwork {
             fn send(&self, request: crate::infrastructure::http::Request) -> FetchFuture {
-                panic!("不应联网：{}", request.url)
+                panic!("no network expected: {}", request.url)
             }
         }
         Self::with_fetcher(Rc::new(NoNetwork))

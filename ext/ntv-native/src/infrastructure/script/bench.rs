@@ -41,7 +41,7 @@ const PROBE: &str = "// ==NTVPlugin==\n// @id p\n// @name p\n// @version 1\n// @
     export async function parseOnly() { return JSON.parse(await http.get(\"https://m.douban.com/x\")).total; }";
 
 #[test]
-#[ignore = "耗时测量，手动运行"]
+#[ignore = "timing measurements, run by hand"]
 fn bench() {
     let douban = builtins::script("douban");
     let fixture = std::fs::read_to_string(format!(
@@ -61,14 +61,16 @@ fn bench() {
         block_on(call(source, &sandbox, export, args)).unwrap();
     };
 
-    time("空调用（环境 + 最小模块）", || {
+    time("empty call (environment + minimal module)", || {
         run(PROBE, "nothing", &[])
     });
-    time("catalog.home()（解析豆瓣插件）", || {
+    time("catalog.home() (the Douban plugin)", || {
         run(douban, "catalog.home", &[])
     });
-    time("只解析 83 KB JSON", || run(PROBE, "parseOnly", &[]));
-    time("catalog.list()（解析 20 部）", || {
+    time("parsing 83 KB of JSON only", || {
+        run(PROBE, "parseOnly", &[])
+    });
+    time("catalog.list() (20 titles)", || {
         run(
             douban,
             "catalog.list",
@@ -83,8 +85,8 @@ fn bench() {
     )];
     let hosts = ["*".to_owned()];
     for (label, name) in [
-        ("苹果 CMS 搜索（JSON 87 KB）", "lz-search.json"),
-        ("苹果 CMS 搜索（XML 51 KB）", "gs-detail-xmlsea.xml"),
+        ("Apple CMS search (JSON, 87 KB)", "lz-search.json"),
+        ("Apple CMS search (XML, 51 KB)", "gs-detail-xmlsea.xml"),
     ] {
         let body = std::fs::read_to_string(format!(
             "{}/tests/fixtures/maccms/{name}",
@@ -119,7 +121,7 @@ fn bench() {
         config: &[],
         services: Services::with_fetcher(Rc::new(Fixture(page.clone()))),
     };
-    let label = format!("html 刮削（{} KB，300 条）", page.len() / 1024);
+    let label = format!("HTML scraping ({} KB, 300 items)", page.len() / 1024);
     time(&label, || {
         block_on(call(probe, &sandbox, "scrape", &[])).unwrap();
     });
@@ -141,7 +143,10 @@ fn bench() {
         config: &config,
         services: Services::with_fetcher(Rc::new(Fixture(huge.clone()))),
     };
-    let label = format!("苹果 CMS 详情（5 × 1000 集，{} KB）", huge.len() / 1024);
+    let label = format!(
+        "Apple CMS detail (5 × 1000 episodes, {} KB)",
+        huge.len() / 1024
+    );
     time(&label, || {
         block_on(call(
             maccms,
@@ -153,7 +158,10 @@ fn bench() {
     });
     let probe =
         "export async function echo() { return JSON.parse(await http.get(\"https://a.com/x\")); }";
-    time("  其中：结果转回 Rust（同样大小）", || {
-        block_on(call(probe, &sandbox, "echo", &[])).unwrap();
-    });
+    time(
+        "  of which: the result back to Rust (the same size)",
+        || {
+            block_on(call(probe, &sandbox, "echo", &[])).unwrap();
+        },
+    );
 }

@@ -44,7 +44,7 @@ pub(crate) fn call_static(
         let values: Vec<JValue<'_, '_>> = args
             .iter()
             .map(|arg| match arg {
-                Arg::Str(_) => JValue::Object(next.next().expect("字符串参数已建好")),
+                Arg::Str(_) => JValue::Object(next.next().expect("string arguments are built")),
                 Arg::Bool(b) => JValue::Bool(u8::from(*b)),
             })
             .collect();

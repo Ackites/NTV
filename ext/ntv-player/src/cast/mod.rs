@@ -387,7 +387,7 @@ mod platform {
     /// Receiving multicast answers needs the Wi-Fi multicast lock (some devices drop multicast packets without it).
     pub(super) fn multicast(on: bool) {
         if let Err(e) = call_static(PROXY, "multicast", "(Z)V", &[Arg::Bool(on)]) {
-            log::warn!("ntv.cast: 组播锁：{e}");
+            log::warn!("ntv.cast: the multicast lock: {e}");
         }
     }
 

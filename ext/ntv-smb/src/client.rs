@@ -147,7 +147,7 @@ fn session(address: &SmbAddress, credentials: &Credentials) -> Result<Pooled, Sm
         Err(e) => {
             if e == SmbError::Login {
                 log::info!(
-                    "ntv.smb: {} 拒绝了用户 {} 的登录，{} 分钟内不再用这个密码登录",
+                    "ntv.smb: {} refused the login of user {}; this password is not tried again for {} minutes",
                     address.server(),
                     credentials.user,
                     LOGIN_COOLDOWN.as_secs() / 60
@@ -196,7 +196,10 @@ fn with_session<T>(
     };
     match attempt() {
         Err(e) if e.retryable() => {
-            log::info!("ntv.smb: {} 连接出错，重连一次：{e}", address.server());
+            log::info!(
+                "ntv.smb: {} connection failed, reconnecting once: {e}",
+                address.server()
+            );
             attempt()
         }
         other => other,
@@ -209,7 +212,7 @@ pub fn list(address: &SmbAddress, credentials: &Credentials) -> Result<Vec<Entry
         let path = address.path();
         let key = session.connect(address.share())?;
         // list_directory needs `&mut` on the client and on the tree: the two fields are borrowed separately
-        let tree = session.trees.get_mut(&key).expect("刚连上");
+        let tree = session.trees.get_mut(&key).expect("just connected");
         let mut entries: Vec<Entry> = block_on(session.client.list_directory(tree, path))?
             .into_iter()
             .filter(|e| e.name != "." && e.name != "..")

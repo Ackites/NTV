@@ -35,21 +35,21 @@ use crate::{
 
 /// The usage text (printed for bad arguments).
 pub const USAGE: &str = "\
-用法：ntv-plugin <插件.js> <调用> [参数...] [选项]
+Usage: ntv-plugin <plugin.js> <call> [arguments...] [options]
 
-调用：
-  catalog.home | catalog.list <榜单> [页] | catalog.detail <id> | catalog.search <关键词> [页] | catalog.related <id>
-  source.search <片名> [页] | source.detail <id> | source.validate
-  resolver.resolve <地址> | theme.get | validate
+Calls:
+  catalog.home | catalog.list <ranking> [page] | catalog.detail <id> | catalog.search <keyword> [page] | catalog.related <id>
+  source.search <title> [page] | source.detail <id> | source.validate
+  resolver.resolve <url> | theme.get | validate
 
-参数能按 JSON 解析的按 JSON（1、true、\"x\"、[1,2]），否则当作字符串。
+Arguments that parse as JSON are passed as JSON (1, true, \"x\", [1,2]), the rest as strings.
 
-选项：
-  --config 名称=值      配置项（可重复；插件级与实例级写在一起）
-  --fixture 地址=文件   这个地址的请求用文件内容作响应（状态 200；可重复，地址须完全相同）
-  --offline            只用 --fixture，其余请求一律失败
-  --storage 目录        插件存储放在这个目录（默认只在内存里，跑完即丢）
-  --raw                打印插件的原始返回值（不经宿主整理；不支持 validate）";
+Options:
+  --config name=value  a setting (repeatable; plugin and instance settings together)
+  --fixture url=file   answer requests to this URL with the file's content (status 200; repeatable, the URL must match exactly)
+  --offline            only --fixture; every other request fails
+  --storage dir        keep the plugin storage in this directory (by default only in memory, gone after the run)
+  --raw                print the plugin's raw return value (not tidied by the host; not for validate)";
 
 /// The parsed command line.
 #[derive(Debug, Default, PartialEq)]
@@ -68,11 +68,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut options = Options::default();
     let mut positional = Vec::new();
     while let Some(arg) = args.next() {
-        let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} 后面缺少值"));
+        let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
         let pair = |name: &str, text: String| -> Result<(String, String), String> {
             let (k, v) = text
                 .split_once('=')
-                .ok_or_else(|| format!("{name} 应写成 名称=值：{text}"))?;
+                .ok_or_else(|| format!("{name} takes name=value: {text}"))?;
             Ok((k.to_owned(), v.to_owned()))
         };
         match arg.as_str() {
@@ -88,13 +88,13 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
             "--offline" => options.offline = true,
             "--raw" => options.raw = true,
             "-h" | "--help" => return Err(String::new()),
-            flag if flag.starts_with("--") => return Err(format!("不认识的选项：{flag}")),
+            flag if flag.starts_with("--") => return Err(format!("unknown option: {flag}")),
             _ => positional.push(arg),
         }
     }
     let mut positional = positional.into_iter();
-    options.plugin = positional.next().ok_or("缺少插件文件")?.into();
-    options.call = positional.next().ok_or("缺少要调用的导出")?;
+    options.plugin = positional.next().ok_or("no plugin file given")?.into();
+    options.call = positional.next().ok_or("no call given")?;
     options.args = positional
         .map(|a| serde_json::from_str(&a).unwrap_or(Value::String(a)))
         .collect();
@@ -124,19 +124,23 @@ pub fn run(args: impl Iterator<Item = String>) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("出错：{e}");
+            eprintln!("error: {e}");
             1
         }
     }
 }
 
 fn execute(options: &Options) -> Result<Value, String> {
-    let source = std::fs::read_to_string(&options.plugin)
-        .map_err(|e| format!("读不了插件文件 {}：{e}", options.plugin.display()))?;
+    let source = std::fs::read_to_string(&options.plugin).map_err(|e| {
+        format!(
+            "cannot read the plugin file {}: {e}",
+            options.plugin.display()
+        )
+    })?;
     let mut fixtures = HashMap::new();
     for (url, file) in &options.fixtures {
-        let body =
-            std::fs::read(file).map_err(|e| format!("读不了样本文件 {}：{e}", file.display()))?;
+        let body = std::fs::read(file)
+            .map_err(|e| format!("cannot read the fixture file {}: {e}", file.display()))?;
         fixtures.insert(url.clone(), body);
     }
     // With a directory given, plugin-storage/ is created under it and flushed when the run ends
@@ -159,7 +163,7 @@ fn execute(options: &Options) -> Result<Value, String> {
     let result = futures::executor::block_on(dispatch(options, &plugin, services));
     storage.flush();
     eprintln!(
-        "ntv-plugin: {} 用时 {} ms",
+        "ntv-plugin: {} took {} ms",
         options.call,
         started.elapsed().as_millis()
     );
@@ -177,7 +181,7 @@ async fn dispatch(
         match options.args.get(i) {
             Some(Value::String(s)) => Ok(s.clone()),
             Some(v) => Ok(v.to_string()),
-            None => Err(format!("{call} 缺少第 {} 个参数", i + 1)),
+            None => Err(format!("{call} needs argument {}", i + 1)),
         }
     };
     let page = |i: usize| -> u32 {
@@ -192,9 +196,9 @@ async fn dispatch(
     if options.raw {
         let (capability, export) = call
             .split_once('.')
-            .ok_or_else(|| format!("--raw 要写「扩展点.函数名」：{call}"))?;
-        let capability =
-            Capability::parse(capability).ok_or_else(|| format!("不认识的扩展点：{capability}"))?;
+            .ok_or_else(|| format!("--raw takes a call written extension.function: {call}"))?;
+        let capability = Capability::parse(capability)
+            .ok_or_else(|| format!("unknown extension point: {capability}"))?;
         return runtime::call(plugin, capability, export, &options.args, services)
             .await
             .map_err(failed);
@@ -244,7 +248,7 @@ async fn dispatch(
                 .await
                 .map_err(failed)?,
         ),
-        other => Err(format!("不认识的调用：{other}（见 --help）")),
+        other => Err(format!("unknown call: {other} (see --help)")),
     }
 }
 
@@ -297,20 +301,16 @@ mod tests {
             [("https://a.com/x".to_owned(), PathBuf::from("x.json"))]
         );
         assert!(o.offline && !o.raw);
-        assert!(
-            parse(args("p.js"))
-                .unwrap_err()
-                .contains("缺少要调用的导出")
-        );
+        assert!(parse(args("p.js")).unwrap_err().contains("no call given"));
         assert!(
             parse(args("p.js x --bogus"))
                 .unwrap_err()
-                .contains("不认识的选项")
+                .contains("unknown option")
         );
         assert!(
             parse(args("p.js x --config"))
                 .unwrap_err()
-                .contains("缺少值")
+                .contains("needs a value")
         );
         assert_eq!(parse(args("--help")).unwrap_err(), "");
     }
@@ -360,11 +360,11 @@ mod tests {
             false,
         )
         .unwrap_err();
-        assert!(e.contains("离线模式"), "{e}");
+        assert!(e.contains("offline mode"), "{e}");
         assert!(
             douban("catalog.list", vec![], false)
                 .unwrap_err()
-                .contains("缺少第 1 个参数")
+                .contains("needs argument 1")
         );
         assert!(
             douban("source.search", vec![Value::from("x")], false)

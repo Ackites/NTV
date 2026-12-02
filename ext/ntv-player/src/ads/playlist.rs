@@ -82,7 +82,7 @@ pub(super) fn split(lines: &[&str], uri: &str) -> Vec<Unit> {
             {
                 open_at(&mut units, prev + 1, false, in_cue);
             }
-            let unit = units.last_mut().expect("至少有一个单元");
+            let unit = units.last_mut().expect("at least one unit");
             unit.segments += 1;
             unit.seconds += duration;
             unit.durations.push(duration);
@@ -110,7 +110,7 @@ fn close(units: &mut [Unit], end: usize) {
 
 /// Opens a new unit at `start`; when the current unit has no segment yet its start and marks are changed instead, so no empty unit is left.
 fn open_at(units: &mut Vec<Unit>, start: usize, after_discontinuity: bool, cue: bool) {
-    let last = units.last_mut().expect("至少有一个单元");
+    let last = units.last_mut().expect("at least one unit");
     if last.segments == 0 {
         last.cue = cue;
         return;

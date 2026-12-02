@@ -20,7 +20,9 @@ pub async fn theme(plugin: &PluginRef, services: Services) -> Result<ThemeSpec, 
         let id = PluginManifest::parse(&plugin.source)
             .map(|m| m.id)
             .unwrap_or_default();
-        log::warn!("ntv.plugin[{id}]: 玻璃着色器编译失败，改用背景模糊：{e}");
+        log::warn!(
+            "ntv.plugin[{id}]: compiling the glass shader failed, falling back to a background blur: {e}"
+        );
         spec.glass.shader = None;
     }
     Ok(spec)

@@ -41,7 +41,7 @@ pub fn script(id: &str) -> &'static str {
     SCRIPTS
         .iter()
         .find(|s| PluginManifest::parse(s).is_ok_and(|m| m.id == id))
-        .unwrap_or_else(|| panic!("没有内置脚本插件 {id}"))
+        .unwrap_or_else(|| panic!("no built-in plugin script {id}"))
 }
 
 #[cfg(test)]

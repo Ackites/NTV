@@ -70,12 +70,12 @@ impl Player {
                 sink: Some(sink),
             },
             Err(err) => {
-                log::error!("ntv.player: 无法创建 {GLUE_CLASS}：{err}");
+                log::error!("ntv.player: cannot create {GLUE_CLASS}: {err}");
                 // The Java object was not created, so nobody holds the handle and it can be freed at once
                 drop(sink);
                 context.emit(
                     "error",
-                    serde_json::json!({ "message": "播放器不可用", "code": "ERR_PLAYER_UNAVAILABLE" }),
+                    serde_json::json!({ "message": "the player is unavailable", "code": "ERR_PLAYER_UNAVAILABLE" }),
                 );
                 Self {
                     view: placeholder_view(&context),
@@ -306,7 +306,7 @@ fn placeholder_view(context: &ComponentContext) -> GlobalRef {
 /// Calls a Java method; on failure the pending Java exception is cleared so later JNI calls are not affected.
 fn call(env: &mut JNIEnv<'_>, obj: &JObject<'_>, method: &str, sig: &str, args: &[JValue<'_, '_>]) {
     if let Err(err) = env.call_method(obj, method, sig, args) {
-        log::warn!("ntv.player: 调用 {method} 失败：{err}");
+        log::warn!("ntv.player: calling {method} failed: {err}");
         if env.exception_check().unwrap_or(false) {
             let _ = env.exception_describe();
             let _ = env.exception_clear();
@@ -323,7 +323,7 @@ fn call_with_string(env: &mut JNIEnv<'_>, obj: &JObject<'_>, method: &str, value
             "(Ljava/lang/String;)V",
             &[JValue::from(&text)],
         ),
-        Err(err) => log::warn!("ntv.player: 无法创建 Java 字符串：{err}"),
+        Err(err) => log::warn!("ntv.player: cannot create a Java string: {err}"),
     }
 }
 
@@ -346,7 +346,7 @@ extern "system" fn Java_com_ntv_player_AdFilter_nativeStrip<'local>(
         return std::ptr::null_mut();
     };
     log::info!(
-        "ntv.player: 去掉 {} 段广告（{} 个分片，{:.1} 秒）：{uri}",
+        "ntv.player: stripped {} ad breaks ({} segments, {:.1} s): {uri}",
         stripped.groups,
         stripped.segments,
         stripped.seconds

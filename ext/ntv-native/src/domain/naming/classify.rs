@@ -335,7 +335,7 @@ fn is_release_folder(folder: &ParsedName, groups: &[Group]) -> bool {
 fn merge_groups(mut groups: Vec<Group>) -> Group {
     groups.sort_by_key(|g| std::cmp::Reverse(g.files.len()));
     let mut rest = groups.into_iter();
-    let mut first = rest.next().expect("至少两组");
+    let mut first = rest.next().expect("at least two groups");
     for g in rest {
         let title = first.title.clone();
         merge_aliases(&mut first.aliases, &title, &[g.title]);

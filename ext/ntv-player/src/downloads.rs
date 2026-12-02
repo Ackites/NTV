@@ -123,14 +123,14 @@ impl Downloads {
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn parse_list(json: &str) -> Vec<DownloadItem> {
     let items: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_else(|e| {
-        log::warn!("ntv.downloads: 下载列表格式不对：{e}");
+        log::warn!("ntv.downloads: the download list is malformed: {e}");
         Vec::new()
     });
     items
         .into_iter()
         .filter_map(|item| {
             serde_json::from_value(item)
-                .map_err(|e| log::warn!("ntv.downloads: 跳过读不了的一项下载：{e}"))
+                .map_err(|e| log::warn!("ntv.downloads: skipping an unreadable download: {e}"))
                 .ok()
         })
         .collect()
@@ -155,7 +155,7 @@ mod platform {
             Ok(Some(json)) => super::parse_list(&json),
             Ok(None) => Vec::new(),
             Err(e) => {
-                log::warn!("ntv.downloads: 读取下载列表失败：{e}");
+                log::warn!("ntv.downloads: reading the download list failed: {e}");
                 Vec::new()
             }
         }

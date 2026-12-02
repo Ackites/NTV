@@ -373,7 +373,7 @@ pub(crate) fn digest(algorithm: &str, input: &[u8]) -> Result<Vec<u8>, String> {
 /// HMAC.
 pub(crate) fn sign(algorithm: &str, key: &[u8], input: &[u8]) -> Result<Vec<u8>, String> {
     fn mac<M: Mac + KeyInit>(key: &[u8], input: &[u8]) -> Vec<u8> {
-        let mut mac = <M as KeyInit>::new_from_slice(key).expect("HMAC 接受任意长度的密钥");
+        let mut mac = <M as KeyInit>::new_from_slice(key).expect("HMAC takes keys of any length");
         mac.update(input);
         mac.finalize().into_bytes().to_vec()
     }

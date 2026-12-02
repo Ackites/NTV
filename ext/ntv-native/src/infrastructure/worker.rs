@@ -125,7 +125,7 @@ fn thread_count() -> usize {
 impl Pool {
     fn new(count: usize, shared: Shared) -> Self {
         let workers = (0..count).map(|i| spawn(i, shared.clone())).collect();
-        log::info!("ntv.plugin: 插件线程 {count} 个");
+        log::info!("ntv.plugin: {count} plugin threads");
         Self {
             workers,
             next: AtomicUsize::new(0),
@@ -166,19 +166,19 @@ fn spawn(index: usize, shared: Shared) -> Worker {
                         let storage = shared.storage.clone();
                         let outcome = AssertUnwindSafe(job(shared)).catch_unwind().await;
                         if outcome.is_err() {
-                            log::error!("ntv.plugin: 插件调用 panic，已丢弃这次调用");
+                            log::error!("ntv.plugin: a plugin call panicked and was dropped");
                         }
                         // The plugin storage this call changed is written (once per call)
                         storage.flush();
                         counter.fetch_sub(1, Ordering::Relaxed);
                     };
                     if spawner.spawn_local(task).is_err() {
-                        log::error!("ntv.plugin: 插件线程无法再接收调用");
+                        log::error!("ntv.plugin: a plugin thread can no longer take calls");
                     }
                 }
             });
         })
-        .expect("启动插件线程失败");
+        .expect("starting a plugin thread failed");
     Worker { jobs, load }
 }
 
@@ -259,7 +259,7 @@ async fn timed<T>(mut work: LocalBoxFuture<'static, T>) -> (T, Duration) {
 fn report(label: &str, waited: Duration, busy: Duration, total: Duration) {
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
     let line = format!(
-        "ntv.plugin: {label} 排队 {:.1} ms，计算 {:.1} ms，共 {:.1} ms",
+        "ntv.plugin: {label} queued {:.1} ms, computed {:.1} ms, {:.1} ms in all",
         ms(waited),
         ms(busy),
         ms(total)

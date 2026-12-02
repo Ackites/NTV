@@ -42,7 +42,7 @@ impl CliFetcher {
 impl Fetcher for CliFetcher {
     fn send(&self, request: Request) -> FetchFuture {
         if let Some(body) = self.fixtures.get(&request.url) {
-            log::info!("ntv.cli: {} {} ← 本地文件", request.method, request.url);
+            log::info!("ntv.cli: {} {} ← local file", request.method, request.url);
             let reply = Reply {
                 status: 200,
                 headers: Vec::new(),
@@ -54,7 +54,7 @@ impl Fetcher for CliFetcher {
             let url = request.url.clone();
             return Box::pin(async move {
                 Err(HttpError::Network(format!(
-                    "离线模式：{url} 没有指定本地文件"
+                    "offline mode: no --fixture for {url}"
                 )))
             });
         }
@@ -64,8 +64,9 @@ impl Fetcher for CliFetcher {
             let _ = tx.send(send(&agent, request));
         });
         Box::pin(async move {
-            rx.await
-                .map_err(|_| HttpError::Network(String::from("请求线程意外退出")))?
+            rx.await.map_err(|_| {
+                HttpError::Network(String::from("the request thread ended unexpectedly"))
+            })?
         })
     }
 }
@@ -88,7 +89,7 @@ fn send(agent: &ureq::Agent, request: Request) -> Result<Reply, HttpError> {
     }
     let built = builder
         .body(request.body.clone().unwrap_or_default())
-        .map_err(|e| HttpError::Network(format!("请求无效：{e}")))?;
+        .map_err(|e| HttpError::Network(format!("invalid request: {e}")))?;
     let response = agent.run(built).map_err(|e| match e {
         ureq::Error::Timeout(_) => HttpError::Timeout,
         e => HttpError::Network(e.to_string()),
@@ -109,9 +110,9 @@ fn send(agent: &ureq::Agent, request: Request) -> Result<Reply, HttpError> {
         .with_config()
         .limit(MAX_BODY)
         .read_to_vec()
-        .map_err(|e| HttpError::Network(format!("读取响应失败：{e}")))?;
+        .map_err(|e| HttpError::Network(format!("reading the response failed: {e}")))?;
     log::info!(
-        "ntv.cli: {} {} → {status}（{} 字节，{} ms）",
+        "ntv.cli: {} {} → {status} ({} bytes, {} ms)",
         request.method,
         request.url,
         body.len(),
