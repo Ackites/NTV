@@ -175,14 +175,19 @@ pub(super) fn clock(seconds: f64) -> String {
 }
 
 /// Turns `H:MM:SS` (with optional fractional seconds) into seconds; `NOT_IMPLEMENTED` and the like give `None`.
+/// `f64` parsing also takes `NaN`, `inf` and negative numbers, so each part must be finite and not negative.
 pub(super) fn parse_clock(text: &str) -> Option<f64> {
     let mut total = 0.0;
     let mut parts = 0;
     for part in text.trim().split(':') {
-        total = total * 60.0 + part.parse::<f64>().ok()?;
+        let value = part.parse::<f64>().ok()?;
+        if !value.is_finite() || value < 0.0 {
+            return None;
+        }
+        total = total * 60.0 + value;
         parts += 1;
     }
-    (parts >= 2).then_some(total)
+    (parts >= 2 && total.is_finite()).then_some(total)
 }
 
 fn escape(s: &str) -> String {
@@ -204,6 +209,16 @@ mod tests {
         assert_eq!(parse_clock("01:02:03.500"), Some(3723.5));
         assert_eq!(parse_clock("NOT_IMPLEMENTED"), None);
         assert_eq!(parse_clock("12"), None);
+        // Numbers that are no time: they would become the cast position, the saved progress and the phone's resume point
+        for odd in [
+            "NaN:00:00",
+            "0:inf:00",
+            "-1:00:05",
+            "0:-30:00",
+            "1e308:00:00",
+        ] {
+            assert_eq!(parse_clock(odd), None, "{odd}");
+        }
     }
 
     #[test]
