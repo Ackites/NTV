@@ -356,7 +356,7 @@ if (hit) return JSON.parse(hit);
 ```
 
 - Isolated per plugin: other plugins cannot see it; several instances of the same plugin (several resource sites) share it, so put the instance URL in the key; when the same URL gives different content per account (WebDAV and SMB directory listings) also put a digest of the account in the key (never the password itself);
-- 8 MB across all plugins, least recently used evicted first: **a miss is always possible**, fetch the data as usual then;
+- 8 MB across all plugins, each item counted by its key and value plus about 256 bytes; when full, the least recently used go first, down to nine tenths at once: **a miss is always possible**, fetch the data as usual then;
 - The division of labour with `storage`: what must survive a restart (login tokens) goes into `storage`; what can be recomputed and only saves a request goes into `cache`;
   when a whole HTTP response can be reused as is, a `cache: seconds` on the request (see "Caching" above) is less work.
 

@@ -26,6 +26,9 @@ use super::{
 const BUDGET: usize = 8 * 1024 * 1024;
 /// The limit of one item.
 const MAX_ENTRY: usize = 1024 * 1024;
+/// The memory one item takes besides the bytes of its plugin id, key and value (its table slot, the strings and the shared value): counted so
+/// [`BUDGET`] bounds the real memory. By their bytes alone a plugin storing millions of one-byte items would hold hundreds of MB.
+const ENTRY_BYTES: usize = 256;
 
 /// The in-memory cache store: (plugin id, key) → value (shared, so taking it copies nothing). A clone is only one more reference.
 #[derive(Clone)]
@@ -88,7 +91,7 @@ fn set<'js>(
         return Err(js_error(&ctx, "cache.set 的有效期应为正数（秒）"));
     };
     let host = host(&ctx)?;
-    let size = key.0.len() + value.len();
+    let size = ENTRY_BYTES + host.plugin.len() + key.0.len() + value.len();
     host.services
         .memo
         .with(|memo| memo.put((host.plugin.to_string(), key.0), value.into(), size, ttl));

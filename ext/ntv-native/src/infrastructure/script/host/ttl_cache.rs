@@ -1,7 +1,8 @@
 //! An LRU cache with a time to live and a byte limit, shared by the HTTP response cache ([`super::http_cache`]) and the plugin's in-memory cache ([`super::memo`]),
 //! which also share the rules for the time to live ([`ttl_of`], [`MAX_TTL`]).
 //!
-//! A lookup is one hash; beyond the total, expired entries go first and then the least recently used (one sort, dropping until it fits).
+//! A lookup is one hash; beyond the total, expired entries go first and then the least recently used (one sort, dropping down to nine tenths of
+//! the total so a full cache does not sort again on every store).
 //! It does not lock itself: the places using it put it in a `Mutex` shared by all plugin threads.
 
 use std::{
@@ -69,7 +70,9 @@ impl<K: Hash + Eq + Clone, V: Clone> TtlCache<K, V> {
         }
         self.remove(&key);
         if self.bytes + size > self.budget {
-            self.evict(self.bytes + size - self.budget);
+            // Down to nine tenths at once: dropping only what this item needs would sort the whole cache again on every store once it is full
+            let room = self.budget - self.budget / 10;
+            self.evict_to(room.saturating_sub(size));
         }
         self.tick += 1;
         self.bytes += size;
@@ -91,8 +94,8 @@ impl<K: Hash + Eq + Clone, V: Clone> TtlCache<K, V> {
         }
     }
 
-    /// Frees at least `needed` bytes: expired ones first, then the least recently used.
-    fn evict(&mut self, needed: usize) {
+    /// Drops entries until at most `target` bytes are left: expired ones first, then the least recently used.
+    fn evict_to(&mut self, target: usize) {
         let now = Instant::now();
         let mut order: Vec<(bool, u64, K)> = self
             .slots
@@ -101,7 +104,6 @@ impl<K: Hash + Eq + Clone, V: Clone> TtlCache<K, V> {
             .collect();
         // Expired ones (false) come first and each kind follows its order of use
         order.sort_unstable_by_key(|(alive, used, _)| (*alive, *used));
-        let target = self.bytes.saturating_sub(needed);
         for (_, _, key) in order {
             if self.bytes <= target {
                 break;
@@ -150,18 +152,34 @@ mod tests {
 
     #[test]
     fn evicts_expired_then_least_recently_used() {
-        let mut cache = TtlCache::new(30, 30);
-        cache.put("old", 0, 10, MINUTE);
-        cache.put("short", 0, 10, Duration::from_millis(1));
-        cache.put("new", 0, 10, MINUTE);
+        // Ten items of 10 fill 100; the eleventh drops it to 90 - 10 = 80 at once: the expired item, then the least recently used
+        let mut cache = TtlCache::new(100, 100);
+        cache.put(0, 0, 10, Duration::from_millis(1));
+        for key in 1..10 {
+            cache.put(key, 0, 10, MINUTE);
+        }
         std::thread::sleep(Duration::from_millis(5));
-        // old was used: it is newer than new
-        cache.get(&"old");
-        cache.put("x", 0, 10, MINUTE);
-        assert_eq!(cache.len(), 3, "丢的是过期的 short");
-        cache.put("y", 0, 10, MINUTE);
-        assert!(cache.get(&"new").is_none(), "再丢最久没用的 new");
-        assert!(cache.get(&"old").is_some());
-        assert!(cache.bytes <= 30);
+        // 1 is used again: now the newest
+        cache.get(&1);
+        cache.put(10, 0, 10, MINUTE);
+        assert_eq!((cache.len(), cache.bytes), (9, 90));
+        assert!(cache.get(&0).is_none(), "expired goes first");
+        assert!(cache.get(&2).is_none(), "then the least recently used");
+        assert!([1, 3, 10].iter().all(|k| cache.get(k).is_some()));
+    }
+
+    #[test]
+    fn full_cache_frees_a_tenth_at_once() {
+        let mut cache = TtlCache::new(100, 100);
+        for key in 0..100 {
+            cache.put(key, 0, 1, MINUTE);
+        }
+        // The 101st makes room down to 90: the ten stores after it fit without sorting again
+        cache.put(100, 0, 1, MINUTE);
+        assert_eq!(cache.len(), 90);
+        for key in 101..111 {
+            cache.put(key, 0, 1, MINUTE);
+        }
+        assert_eq!((cache.len(), cache.bytes), (100, 100));
     }
 }

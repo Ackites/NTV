@@ -154,6 +154,13 @@ export function xmlLimits() {
   ];
 }
 
+export function memoTiny() {
+  for (let i = 0; i < 40000; i++) cache.set("k" + i, "v", 60);
+  let kept = 0;
+  for (let i = 0; i < 40000; i++) if (cache.get("k" + i) != null) kept++;
+  return kept;
+}
+
 export function htmlMemory() {
   // Each document of 150000 tags is counted at about 37 MB: three are held at once, the fourth is refused
   const page = "<p>".repeat(150000);
@@ -522,6 +529,14 @@ fn crypto_and_hash_encoding_options() {
             "解密失败：填充不对（密钥、iv 或填充方式不对，或数据不完整）"
         ])
     );
+}
+
+#[test]
+fn memory_cache_counts_each_item_not_only_its_bytes() {
+    // 40000 one-byte items: by their bytes alone all would fit in 8 MB; with each counted at about 260 bytes at most about 32000 stay
+    let (value, _) = ok("memoTiny");
+    let kept = value.as_u64().unwrap();
+    assert!((20_000..32_000).contains(&kept), "{kept}");
 }
 
 #[test]
