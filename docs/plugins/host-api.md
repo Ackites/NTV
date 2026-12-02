@@ -366,7 +366,7 @@ Windows shared folders and NAS boxes on the LAN (SMB 2/3, no SMB1). Write the UR
 
 | Function | Description |
 |---|---|
-| `smb.list(url, { username?, password? }?)` | Lists a directory: `[{ name, dir, size }]`, sorted by name, without `.` and `..`, at most ten thousand entries; without a user name it logs in as a guest. Failures throw a Chinese reason ("SMB login failed: wrong user name or password", "the file or directory was not found in the SMB share", "cannot reach the SMB server: ...") |
+| `smb.list(url, { username?, password? }?)` | Lists a directory: `[{ name, dir, size }]`, sorted by name, without `.` and `..`, at most ten thousand entries; without a user name it logs in as a guest. After the server refuses a login, the same user name and password are not tried again for 10 minutes: the call fails at once with the login reason (Windows locks an account after 10 failures in 10 minutes by default). Failures throw a Chinese reason ("SMB login failed: wrong user name or password", "the file or directory was not found in the SMB share", "cannot reach the SMB server: ...") |
 
 ```js
 const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { username: config.username, password: config.password });

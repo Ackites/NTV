@@ -6,13 +6,15 @@
 //!   so reading holds no lock and several readers read on the same session at once (smb2 routes responses by message id);
 //! - On a dropped connection smb2 reconnects by itself (`auto_reconnect`, replaying only reads, listings and other harmless repeats); when that still fails and the error is of the dropped or timed out kind
 //!   ([`SmbError::retryable`]) the client is dropped and one new connection is tried; a login failure, a missing file and the like are not retried;
+//! - A refused sign-in is remembered for [`LOGIN_COOLDOWN`] per server, user name and password and answered without going online, so a
+//!   source with a wrong password does not lock the account (Windows locks it after 10 failures in 10 minutes by default);
 //! - smb2 is asynchronous and uses the smol runtime (its own reactor thread moves the data), so `futures::executor::block_on` waits for the result here:
 //!   every function blocks, so the caller puts it on its own thread (a plugin on a separate thread, the player on ExoPlayer's loading thread).
 
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures::executor::block_on;
@@ -45,7 +47,37 @@ struct Session {
 /// Server, user name (lowercased: case insensitive on Windows and Samba) and password. Never printed.
 type PoolKey = (String, String, String);
 type Pooled = Arc<Mutex<Session>>;
-type Pool = Mutex<HashMap<PoolKey, Pooled>>;
+type Pool = Mutex<HashMap<PoolKey, Arc<Account>>>;
+
+/// How long a refused sign-in stands: no new attempt with the same server, user name and password until then.
+/// Windows 11 locks an account after 10 failed sign-ins within 10 minutes by default, and a source with a wrong
+/// password would otherwise try again on every search and every playback.
+const LOGIN_COOLDOWN: Duration = Duration::from_secs(10 * 60);
+
+/// One server and account in the pool. Signing in happens under `state`'s lock, so concurrent callers (a search runs
+/// several keywords at once) wait for one sign-in instead of each trying: with a wrong password every try counts
+/// towards the lockout.
+#[derive(Default)]
+struct Account {
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+enum State {
+    /// Not signed in: never yet, or the connection broke.
+    #[default]
+    Idle,
+    Ready(Pooled),
+    /// The server refused this user name and password at this time.
+    Refused(Instant),
+}
+
+impl State {
+    /// Whether a refusal still stands.
+    fn refused(&self) -> bool {
+        matches!(self, Self::Refused(at) if at.elapsed() < LOGIN_COOLDOWN)
+    }
+}
 
 fn pool() -> &'static Pool {
     static POOL: std::sync::OnceLock<Pool> = std::sync::OnceLock::new();
@@ -63,6 +95,16 @@ fn pool_key(address: &SmbAddress, credentials: &Credentials) -> PoolKey {
     )
 }
 
+/// This server and account's entry (created on first use). The pool's lock is only held while looking it up.
+fn account(address: &SmbAddress, credentials: &Credentials) -> Arc<Account> {
+    pool()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(pool_key(address, credentials))
+        .or_default()
+        .clone()
+}
+
 /// The address to connect to: 445 is added when no port is given (smb2 wants `host:port`).
 fn socket_address(address: &SmbAddress) -> String {
     if address.server() == address.host() {
@@ -72,11 +114,16 @@ fn socket_address(address: &SmbAddress) -> String {
     }
 }
 
-/// The connection of this server and account: the pooled one when there is one, otherwise connect (sign in) and put it in.
+/// The connection of this server and account: the pooled one when there is one, otherwise sign in and keep it.
+/// A refusal is remembered for [`LOGIN_COOLDOWN`] and answered without going online.
 fn session(address: &SmbAddress, credentials: &Credentials) -> Result<Pooled, SmbError> {
-    let key = pool_key(address, credentials);
-    if let Some(found) = pool().lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return Ok(found.clone());
+    let account = account(address, credentials);
+    let mut state = account.state.lock().unwrap_or_else(|e| e.into_inner());
+    if let State::Ready(pooled) = &*state {
+        return Ok(pooled.clone());
+    }
+    if state.refused() {
+        return Err(SmbError::Login);
     }
     let config = ClientConfig {
         addr: socket_address(address),
@@ -88,22 +135,36 @@ fn session(address: &SmbAddress, credentials: &Credentials) -> Result<Pooled, Sm
         compression: false,
         ..Default::default()
     };
-    let client = block_on(SmbClient::connect(config))?;
-    let fresh = Arc::new(Mutex::new(Session {
-        client,
-        trees: HashMap::new(),
-    }));
-    // Another thread connected at the same time: the one put in first is used and this one is dropped
-    let mut pool = pool().lock().unwrap_or_else(|e| e.into_inner());
-    Ok(pool.entry(key).or_insert(fresh).clone())
+    match block_on(SmbClient::connect(config)).map_err(SmbError::from) {
+        Ok(client) => {
+            let pooled = Arc::new(Mutex::new(Session {
+                client,
+                trees: HashMap::new(),
+            }));
+            *state = State::Ready(pooled.clone());
+            Ok(pooled)
+        }
+        Err(e) => {
+            if e == SmbError::Login {
+                log::info!(
+                    "ntv.smb: {} 拒绝了用户 {} 的登录，{} 分钟内不再用这个密码登录",
+                    address.server(),
+                    credentials.user,
+                    LOGIN_COOLDOWN.as_secs() / 60
+                );
+                *state = State::Refused(Instant::now());
+            }
+            Err(e)
+        }
+    }
 }
 
-/// Drops a broken connection (only this one: another thread may have put in a new one already).
+/// Drops a broken connection (only this one: another caller may have signed in again already).
 fn evict(address: &SmbAddress, credentials: &Credentials, broken: &Pooled) {
-    let mut pool = pool().lock().unwrap_or_else(|e| e.into_inner());
-    let key = pool_key(address, credentials);
-    if pool.get(&key).is_some_and(|p| Arc::ptr_eq(p, broken)) {
-        pool.remove(&key);
+    let account = account(address, credentials);
+    let mut state = account.state.lock().unwrap_or_else(|e| e.into_inner());
+    if matches!(&*state, State::Ready(p) if Arc::ptr_eq(p, broken)) {
+        *state = State::Idle;
     }
 }
 
@@ -206,7 +267,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 连接池按密码分开_用户名不分大小写() {
+    fn pool_key_includes_password_and_ignores_user_name_case() {
         let nas = SmbAddress::parse("smb://nas.local/影视").unwrap();
         let right = Credentials::new("Admin", "p");
         assert_eq!(
@@ -224,5 +285,34 @@ mod tests {
         );
         let other = SmbAddress::parse("smb://nas.local:4450/影视").unwrap();
         assert_ne!(pool_key(&nas, &right), pool_key(&other, &right));
+    }
+
+    #[test]
+    fn refused_login_stands_for_the_cooldown() {
+        assert!(State::Refused(Instant::now()).refused());
+        if let Some(earlier) = Instant::now().checked_sub(LOGIN_COOLDOWN + Duration::from_secs(1)) {
+            assert!(!State::Refused(earlier).refused());
+        }
+        assert!(!State::Idle.refused());
+    }
+
+    #[test]
+    fn refused_login_fails_without_going_online() {
+        // 192.0.2.1 is reserved for documentation (RFC 5737) and never routed: going online would wait for the
+        // timeout and fail as a network error, not as a refused login
+        let address = SmbAddress::parse("smb://192.0.2.1/s/").unwrap();
+        let credentials = Credentials::new("u", "wrong");
+        *account(&address, &credentials).state.lock().unwrap() = State::Refused(Instant::now());
+        let started = Instant::now();
+        assert_eq!(list(&address, &credentials).err(), Some(SmbError::Login));
+        assert_eq!(
+            SmbFile::open(
+                &SmbAddress::parse("smb://192.0.2.1/s/a.mkv").unwrap(),
+                &credentials
+            )
+            .err(),
+            Some(SmbError::Login)
+        );
+        assert!(started.elapsed() < Duration::from_secs(1), "went online");
     }
 }

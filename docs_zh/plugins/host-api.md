@@ -365,7 +365,7 @@ if (hit) return JSON.parse(hit);
 
 | 函数 | 说明 |
 |---|---|
-| `smb.list(url, { username?, password? }?)` | 列出目录：`[{ name, dir, size }]`，按名字排好，不含 `.` 与 `..`，最多一万项；没给用户名时以访客登录。出错时抛中文原因（“SMB 登录失败：用户名或密码不对”“SMB 共享里找不到这个文件或目录”“连不上 SMB 服务器：…”） |
+| `smb.list(url, { username?, password? }?)` | 列出目录：`[{ name, dir, size }]`，按名字排好，不含 `.` 与 `..`，最多一万项；没给用户名时以访客登录。登录被拒后，同一组用户名与密码 10 分钟内不再去登录，直接抛登录失败（Windows 默认 10 分钟内失败 10 次就锁账号）。出错时抛中文原因（“SMB 登录失败：用户名或密码不对”“SMB 共享里找不到这个文件或目录”“连不上 SMB 服务器：…”） |
 
 ```js
 const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { username: config.username, password: config.password });
