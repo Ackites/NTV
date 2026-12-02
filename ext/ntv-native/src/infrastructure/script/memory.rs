@@ -33,13 +33,14 @@ impl Budget {
     }
 
     /// Records `bytes`; beyond the total nothing is recorded and `false` is returned.
+    /// Only added when it fits: adding first and taking back a refusal would show the refused bytes to the calls
+    /// reserving in between, failing their allocations too.
     fn reserve(&self, bytes: usize) -> bool {
-        let before = self.used.fetch_add(bytes, Ordering::AcqRel);
-        if before.saturating_add(bytes) > self.total {
-            self.used.fetch_sub(bytes, Ordering::AcqRel);
-            return false;
-        }
-        true
+        self.used
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                used.checked_add(bytes).filter(|&next| next <= self.total)
+            })
+            .is_ok()
     }
 
     fn release(&self, bytes: usize) {
@@ -167,5 +168,24 @@ mod tests {
             assert_eq!(Budgeted::usable_size(zeroed), 16);
             a.dealloc(zeroed);
         }
+    }
+
+    #[test]
+    fn refused_reservation_never_shows_to_others() {
+        let budget = Budget::new(100);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for _ in 0..200_000 {
+                    assert!(!budget.reserve(usize::MAX / 2));
+                }
+            });
+            for _ in 0..200_000 {
+                assert!(
+                    budget.reserve(1),
+                    "a refused reservation elsewhere made this one fail"
+                );
+                budget.release(1);
+            }
+        });
     }
 }
