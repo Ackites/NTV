@@ -100,9 +100,9 @@ VS Code 等编辑器就会补全 `http`、`util`、`html` 的参数，并指出�
 
 把文件放进一个目录，在电脑上起一个静态服务器，用 adb 把端口转到手机：
 
-```powershell
+```sh
 python -m http.server 8092 --bind 127.0.0.1
-. tools/adb.ps1; A reverse tcp:8092 tcp:8092
+adb reverse tcp:8092 tcp:8092
 ```
 
 应用里「我的 → 插件 → 添加插件」，填 `http://127.0.0.1:8092/hello.js`，确认后回到「我的 → 首页来源」选它。回到首页就能看到“热门”“全部”两排。

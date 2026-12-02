@@ -22,7 +22,7 @@ use nsh_core::JsonValue;
 /// The component name TSX declares with `nativeComponent("ntv.player")`.
 pub(crate) const NAME: &str = "ntv.player";
 
-/// The Java glue class (compiled into `android/glue/ntv-player-glue.jar` by `android/build-glue.ps1`).
+/// The Java glue class (compiled into `android/glue/ntv-player-glue.aar` by `android/build-glue.mjs`).
 const GLUE_CLASS: &str = "com.ntv.player.NtvPlayerView";
 
 /// Registers `ntv.player`.

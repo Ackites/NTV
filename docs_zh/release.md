@@ -7,7 +7,7 @@
 | `keys/ntv-release.p12` | 发布 keystore（PKCS12，RSA 4096，有效期 100 年，`CN=NTV`，别名 `ntv`） |
 | `keys/ntv-release.password` | keystore 与密钥共用的密码（随机生成） |
 
-`keys/` 只在本机，已写进 `.gitignore`，不进 Git：克隆仓库或换电脑后要从备份放回同名文件，`tools/release-android.ps1` 找不到时会报错。
+`keys/` 只在本机，已写进 `.gitignore`，不进 Git：克隆仓库或换电脑后要从备份放回同名文件，`tools/release-android.mjs` 找不到时会报错。
 **keystore 丢了就再也发不了能覆盖升级的版本**，所以 Git 之外要另有备份（加密的网盘、密码管理器的附件等）。
 **不要删改 `keys/`**：换了密钥，已安装的应用无法覆盖升级，只能卸载重装（数据丢失）。
 
@@ -27,10 +27,10 @@
 # 2. 检查与测试
 nsh check; nsh build; nsh test
 # 3. 打正式包（先重新生成播放器胶水 jar，再按架构逐个用发布密钥签名，每个都校验证书）
-pwsh tools/release-android.ps1                     # 产物见下表
-pwsh tools/release-android.ps1 -Abi arm64-v8a      # 只打某几个架构
-pwsh tools/release-android.ps1 -Install            # 同时把与设备架构相符的那个覆盖安装到设备
-pwsh tools/release-android.ps1 -Install -Serial 127.0.0.1:16448   # adb 连着多台设备时指定（或设 NTV_ADB_SERIAL / ANDROID_SERIAL）
+node tools/release-android.mjs                        # 产物见下表
+node tools/release-android.mjs --abi arm64-v8a         # 只打某几个架构
+node tools/release-android.mjs --install               # 同时把与设备架构相符的那个覆盖安装到设备
+node tools/release-android.mjs --install --serial <id> # adb 连着多台设备时指定（或设 ANDROID_SERIAL）
 ```
 
 产物在 `build/`（不提交，每次先清空）：

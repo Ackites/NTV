@@ -9,7 +9,7 @@
 // @imageReferer https://m.douban.com/
 // ==/NTVPlugin==
 
-// The built-in media library plugin, and an example of how to write one. The contract (see docs_zh/plugins/catalog.md) lives in the exported catalog object:
+// The built-in media library plugin, and an example of how to write one. The contract (see docs/plugins/catalog.md) lives in the exported catalog object:
 // - home()              → the home sections [{ id, title, layout, list | items }]
 // - list(id, page)      → { items: Media[], hasMore } (the list of a home section or a category tile comes back here)
 // - detail(id)          → MediaDetail | null (sections decides the sections of the detail body)

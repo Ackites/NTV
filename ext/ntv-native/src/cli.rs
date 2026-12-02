@@ -6,7 +6,7 @@
 //! ```
 //!
 //! It uses exactly the same use cases (`application`) and sandbox as the app, replacing only the network, timers and storage with the command line implementations
-//! ([`crate::infrastructure::cli_net`]). Usage is in [`USAGE`] and docs_zh/plugins/debugging.md.
+//! ([`crate::infrastructure::cli_net`]). Usage is in [`USAGE`] and docs/plugins/debugging.md.
 
 use std::{
     collections::{BTreeMap, HashMap},

@@ -54,7 +54,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `cli.rs`、`infrastructure/cli_net.rs`、`bin/ntv-plugin.rs` | 命令行插件运行器（`--features cli`，应用不打开）：与应用相同的用例与沙箱，网络换成 `ureq`（每个请求一个线程）与按地址指定的本地样本，结果按 TSX 看到的字段名输出 JSON（领域类型为此带 `Serialize`） |
 | `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
 
-插件作者用的类型定义是 `plugin-sdk/ntv-plugin.d.ts`（手写，与宿主一起维护）：应用的 `tsconfig.json` 排除了 `plugin-sdk`（插件的全局对象不能混进应用），`plugin-sdk/tsconfig.json` 单独检查示例与内置插件（`tools/check-plugins.ps1`）。
+插件作者用的类型定义是 `plugin-sdk/ntv-plugin.d.ts`（手写，与宿主一起维护）：应用的 `tsconfig.json` 排除了 `plugin-sdk`（插件的全局对象不能混进应用），`plugin-sdk/tsconfig.json` 单独检查示例与内置插件（`tools/check-plugins.mjs`）。
 
 `tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（6 个站，按文件名前缀称 lz、ff、bf、hn、kk、gs，域名已换成保留的 `.example` 名字）。内置插件各有测试（`application/catalog/`、`application/source/` 的 `maccms_tests.rs`、`webdav_tests.rs`、`smb_tests.rs`，`builtins.rs`）；`plugin-sdk/examples/quark.js`（唯一的示例插件，夸克网盘）由 `application/doc_examples.rs` 跑着。
 
@@ -261,7 +261,7 @@ HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代
 
 **SMB**：一集的地址是 `smb://` 时，`Http.network` 把网络这一层换成 `SmbDataSource`（凭据取选集的 `Authorization: Basic`，没有时为访客），于是播放、下载与投屏中转（`smb://` 一律经代理，电视不认）都读得到，蓝光 M2TS / ISO 那一层照常套在外面；外挂字幕按地址分开（`Smb.or`）。数据经 JNI 从 Rust（`src/smb.rs`，句柄表；协议在 ntv-smb）读：ExoPlayer 每次只读几十 KB，所以按 1 MiB 一块向 Rust 要、块里的再一点点交出去。出错时 Rust 抛 `Smb.SmbException`（中文原因），`error` 事件带上 `reason`，播放页直接显示它（不按错误码猜成“网络异常”）。
 
-**分段并发传输**（[transfer.md](transfer.md)，`com.ntv.player.transfer`）：网盘按单条连接限速，单个文件要多条连接（`connections > 1`）或能续期时，`Http.network` 把网络这一层换成 `TransferDataSource` → `TransferHub`：文件切成 2 MiB 的块，几条连接（只用 HTTP/1.1）同时拉相邻区间、按顺序交出，慢启动、跳转后让出连接、读者走开后暂留 10 秒、断线续传、限流时少用一条连接，内存按 Java 堆上限定预算（1/4，32～64 MiB；播放器缓冲另占 1/4）；同一个文件的播放、下载与投屏中转共用拉回的块。不支持分段的站退回普通读取。直链过期时停下等续期（最多 30 秒）。不依赖 Android，桌面 JVM 上有测试（`android/test-transfer.ps1`）。
+**分段并发传输**（[transfer.md](transfer.md)，`com.ntv.player.transfer`）：网盘按单条连接限速，单个文件要多条连接（`connections > 1`）或能续期时，`Http.network` 把网络这一层换成 `TransferDataSource` → `TransferHub`：文件切成 2 MiB 的块，几条连接（只用 HTTP/1.1）同时拉相邻区间、按顺序交出，慢启动、跳转后让出连接、读者走开后暂留 10 秒、断线续传、限流时少用一条连接，内存按 Java 堆上限定预算（1/4，32～64 MiB；播放器缓冲另占 1/4）；同一个文件的播放、下载与投屏中转共用拉回的块。不支持分段的站退回普通读取。直链过期时停下等续期（最多 30 秒）。不依赖 Android，桌面 JVM 上有测试（`android/test-transfer.mjs`）。
 
 ### 蓝光（`android/java/com/ntv/player/disc/`）
 
@@ -273,11 +273,11 @@ HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代
 - **流类型**（`BdPayloadReaders`，`BluRayExtractors` 在探测出是光盘时换上带它的 TS 解析）：蓝光用 HDMV 的编号，Media3 认得的不全，有的还认错。0x84 E-AC-3、0x85 / 0x86 DTS-HD（0x86 在普通 TS 里是 SCTE-35）、0xA1 / 0xA2 次要音轨映射到 Media3 现有的解析器，打开 HDMV DTS（0x82）；0x80 LPCM（`BdLpcmReader`：大端转小端，去掉奇数声道的填充声道，5.1 / 7.1 重排成 Android 的顺序，7.0 补静音的低音声道按 7.1 出，与 FFmpeg 的 pcm-bluray 一致）；0x83 TrueHD（`BdTrueHdReader`：同一路里夹着 AC-3 兼容帧，跳过；按主同步取采样率与声道，见到主同步之前的单元丢掉，16 个单元一个样本，交给 FFmpeg 扩展解）；0x90 PGS（`BdPgsReader`：一个 PES 一个分段，攒到 END 成一个显示集交给 Media3 的 PGS 解析器）；0x91 IG 菜单、0x92 文本字幕不要。VC-1 视频 Media3 不认。蓝光 TS 里没有语言，音轨叫“音轨 1”等（语言在 .clpi / .mpls 里，没读）。
 - BDMV 文件夹由插件处理（内置的 WebDAV、SMB 与夸克示例：文件夹里没有视频但有 `BDMV/STREAM` 时取最大的 m2ts）。投屏：ISO 报不能投屏（电视不认），看不出扩展名的网盘地址投过去电视会播不了；m2ts 交给电视自己认。
 
-测试：`test-disc.ps1`（桌面 JVM，样本在 `tests/fixtures/disc`：ffmpeg 的 m2ts、Windows IMAPI2 刻的 UDF 2.50 ISO）；流类型与数据源在真机上测（testing.md「蓝光」）。
+测试：`test-disc.mjs`（桌面 JVM，样本在 `tests/fixtures/disc`：ffmpeg 的 m2ts、Windows IMAPI2 刻的 UDF 2.50 ISO）；流类型与数据源在真机上测（testing.md「蓝光」）。
 
 ### Android 库清单（`ext/ntv-player/android/AndroidManifest.xml`）
 
-nsh.json 只能配权限，声明不了服务；但 nsh 打包时会把 AAR 里清单的 `<service>`、`<provider>`、权限合并进应用清单。所以 Java 胶水打成 AAR（`android/build-glue.ps1` 生成 `glue/ntv-player-glue.aar`），清单里有：
+nsh.json 只能配权限，声明不了服务；但 nsh 打包时会把 AAR 里清单的 `<service>`、`<provider>`、权限合并进应用清单。所以 Java 胶水打成 AAR（`android/build-glue.mjs` 生成 `glue/ntv-player-glue.aar`），清单里有：
 
 - `NtvInit`（ContentProvider，`${applicationId}.ntv-init`）：NSH 应用不跑库的 Application 类，库在进程启动时靠它拿 Context；顺带在后台打开下载缓存，并登记 Activity 生命周期记下应用是否可见（前台服务、用户发起的作业只能在可见时启动）；
 - `NtvPlaybackService`（`foregroundServiceType="mediaPlayback"`、`stopWithTask`）与 `FOREGROUND_SERVICE_MEDIA_PLAYBACK`、`WAKE_LOCK` 权限：后台播放与投屏；

@@ -7,13 +7,14 @@
 // shown by the app's own launch cover (ui/launch-cover) while the system splash screen carries no logo (see launch-cover's notes),
 // and a composite preview .nsh/icon-preview.png (masked as a rounded square and as a circle) which is not committed.
 //
-// Rendering uses Microsoft Edge's headless mode (bundled with Windows, drawing SVG gradients, filters and masks to the browser standards) with no npm dependency.
-// Without Edge, NTV_EDGE names the path of msedge.exe (or any Chromium based browser).
+// Rendering uses a Chromium based browser in headless mode (drawing SVG gradients, filters and masks to the browser standards) with no npm
+// dependency: Edge or Chrome in their usual places on Windows and macOS or on the PATH (Linux); NTV_BROWSER names another one.
 // Usage: node tools/gen-icon.mjs
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { which } from "./lib/run.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ICON_DIR = join(ROOT, "assets/icon");
@@ -26,15 +27,18 @@ const LAUNCH_SIZE = 288;
 /** The launch logo's corner radius (a share of its side), close to the rounded square icon on the launcher. */
 const LAUNCH_RADIUS = "23%";
 
-/** Finding Edge: the environment variable first and then Windows' two default install locations. */
+/** The browser: NTV_BROWSER first, then Edge and Chrome where Windows and macOS install them, then the usual names on the PATH. */
 function findBrowser() {
+  const windowsDirs = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean);
   const candidates = [
-    process.env.NTV_EDGE,
-    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
-    "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
-  ].filter(Boolean);
-  const found = candidates.find((p) => existsSync(p));
-  if (!found) throw new Error("找不到 Microsoft Edge：请用环境变量 NTV_EDGE 指定浏览器路径");
+    process.env.NTV_BROWSER,
+    ...windowsDirs.flatMap((dir) => [join(dir, "Microsoft/Edge/Application/msedge.exe"), join(dir, "Google/Chrome/Application/chrome.exe")]),
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  ].filter((p) => p && existsSync(p));
+  const found = candidates[0] ?? ["microsoft-edge", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser"].map(which).find(Boolean);
+  if (!found) throw new Error("no Chromium based browser found: set NTV_BROWSER to one");
   return found;
 }
 
@@ -42,7 +46,7 @@ const BROWSER = findBrowser();
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** Waits for `path` to appear and stop growing, since msedge.exe returns at once and the child writes the screenshot later. */
+/** Waits for `path` to appear and stop growing, since Edge on Windows returns at once and its child writes the screenshot later. */
 function waitForFile(path, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   let lastSize = -1;
@@ -80,7 +84,7 @@ function screenshot(name, html, width, height, out) {
     { stdio: "pipe", timeout: 60_000 },
   );
   if (result.status !== 0 || !waitForFile(out, 30_000)) {
-    throw new Error(`渲染 ${name} 失败（退出码 ${result.status}）：${result.stderr?.toString() || result.error || ""}`);
+    throw new Error(`rendering ${name} failed (exit ${result.status}): ${result.stderr?.toString() || result.error || ""}`);
   }
 }
 
@@ -92,10 +96,10 @@ mkdirSync(WORK_DIR, { recursive: true });
 // The three layers
 for (const layer of LAYERS) {
   const svg = join(ICON_DIR, `${layer}.svg`);
-  if (!existsSync(svg)) throw new Error(`缺少 ${svg}`);
+  if (!existsSync(svg)) throw new Error(`missing ${svg}`);
   const out = join(ICON_DIR, `${layer}.png`);
   screenshot(layer, `<!doctype html>${PAGE_STYLE}<img src="${fileUrl(svg)}" width="${SIZE}" height="${SIZE}">`, SIZE, SIZE, out);
-  console.log(`assets/icon/${layer}.png（${SIZE}×${SIZE}）`);
+  console.log(`assets/icon/${layer}.png (${SIZE}×${SIZE})`);
 }
 
 // The preview: the launcher only shows the central 72dp (2/3), masked once as a rounded square and once as a circle, with the themed icon beside them
@@ -120,8 +124,8 @@ const launchTile = (size) => {
 };
 mkdirSync(join(ROOT, "assets/launch"), { recursive: true });
 screenshot("launch", `<!doctype html>${PAGE_STYLE}${launchTile(LAUNCH_SIZE)}`, LAUNCH_SIZE, LAUNCH_SIZE, join(ROOT, "assets/launch/logo@3x.png"));
-console.log(`assets/launch/logo@3x.png（${LAUNCH_SIZE}×${LAUNCH_SIZE}）`);
+console.log(`assets/launch/logo@3x.png (${LAUNCH_SIZE}×${LAUNCH_SIZE})`);
 
 const preview = join(ROOT, ".nsh/icon-preview.png");
 screenshot("preview", previewHtml, TILE * 3 + 160, TILE + 80, preview);
-console.log(".nsh/icon-preview.png（预览）");
+console.log(".nsh/icon-preview.png (preview)");

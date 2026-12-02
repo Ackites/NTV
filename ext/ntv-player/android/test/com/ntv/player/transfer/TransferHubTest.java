@@ -17,7 +17,7 @@ import okhttp3.Protocol;
 
 /**
  * The transfer engine tests, run on a desktop JVM against {@link FakeDrive} (without JUnit, every method whose name starts with test being run in turn).
- * Run: pwsh ext/ntv-player/android/test-transfer.ps1
+ * Run: node ext/ntv-player/android/test-transfer.mjs
  */
 public final class TransferHubTest {
     private static final int KB = 1024;
@@ -41,7 +41,7 @@ public final class TransferHubTest {
                 e.getCause().printStackTrace(System.out);
             }
         }
-        System.out.printf("%d 个测试，%d 个失败%n", tests.size(), failed);
+        System.out.printf("%d tests, %d failed%n", tests.size(), failed);
         System.exit(failed == 0 ? 0 : 1);
     }
 
@@ -118,7 +118,7 @@ public final class TransferHubTest {
             long single = timeRead(new TransferHub(client(), config), drive, 1);
             drive.peakConcurrent.set(0);
             long parallel = timeRead(new TransferHub(client(), config), drive, 4);
-            System.out.printf("      单连接 %d ms，4 条连接 %d ms（%.1f 倍）%n", single, parallel, (double) single / parallel);
+            System.out.printf("      one connection %d ms, 4 connections %d ms (%.1fx)%n", single, parallel, (double) single / parallel);
             check(drive.peakConcurrent.get() >= 4, "同时只有 " + drive.peakConcurrent.get() + " 条");
             check(single > parallel * 2.5, "提速不够：" + single + " / " + parallel);
         }

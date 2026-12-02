@@ -7,7 +7,7 @@ import { stat } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The test HLS directory (generated as docs_zh/testing.md describes), under .nsh and not committed. */
+/** The test HLS directory (generated as docs/testing.md describes), under .nsh and not committed. */
 const ROOT = join(fileURLToPath(new URL("..", import.meta.url)), ".nsh", "hls");
 const BASE = "http://127.0.0.1:8090";
 /** This film's playback URL, the local test HLS by default, and any URL may be passed (a real m3u8 carrying ads, say): node tools/fake-cms.mjs <url>. */

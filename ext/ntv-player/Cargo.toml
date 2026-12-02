@@ -6,7 +6,7 @@ publish = false
 description = "NTV 的播放器 nshm：Android 上基于 Media3 ExoPlayer 的原生播放组件 `ntv.player`。"
 
 [package.metadata.nsh.android]
-# The first two entries are built by this crate itself: the Java glue (android/build-glue.ps1) and the FFmpeg audio decoding extension (android/ffmpeg/build.ps1); nsh-maven maintains the rest
+# The first two entries are built by this crate itself: the Java glue (android/build-glue.mjs) and the FFmpeg audio decoding extension (android/ffmpeg/build.mjs); nsh-maven maintains the rest
 libraries = [
     "android/glue/ntv-player-glue.aar",
     "android/ffmpeg/media3-decoder-ffmpeg-1.11.1.aar",

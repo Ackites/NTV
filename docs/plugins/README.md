@@ -100,9 +100,9 @@ VS Code and similar editors then complete the arguments of `http`, `util` and `h
 
 Put the file in a directory, start a static server on the computer and forward the port to the phone with adb:
 
-```powershell
+```sh
 python -m http.server 8092 --bind 127.0.0.1
-. tools/adb.ps1; A reverse tcp:8092 tcp:8092
+adb reverse tcp:8092 tcp:8092
 ```
 
 In the app go to "Mine → Plugins → Add plugin", enter `http://127.0.0.1:8092/hello.js`, confirm and then pick it under "Mine → Home source". Back on the home page you see the "Trending" and "All" rows.

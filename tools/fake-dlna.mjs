@@ -1,18 +1,18 @@
-// A fake TV (a DLNA media renderer) for verifying casting on a real device (see docs_zh/testing.md):
+// A fake TV (a DLNA media renderer) for verifying casting on a real device (see docs/testing.md):
 // - it answers SSDP M-SEARCH (multicast 239.255.255.250:1900) and serves the description document and the SOAP control on an HTTP port (8092 by default);
 // - on SetAVTransportURI it fetches the URL like a TV, the playlist (following sub-playlists level by level) and the first segment, printing what it got;
 // - when the URL belongs to the casting proxy on the phone (an internal address such as 10.0.2.15 in the emulator, which the PC cannot reach) it runs `adb forward` for the same port and connects to 127.0.0.1 instead;
 // - every 10 seconds it prints how many status queries arrived (whether the phone still polls the TV with the screen off and in the background);
 // - the duration comes from the playlist and FAKE_DLNA_DURATION (seconds) shortens it, stopping at the end like a TV finishing an episode (to test casting the next one automatically).
-// Usage: node tools/fake-dlna.mjs [HTTP port]; the device comes from NTV_ADB_SERIAL (127.0.0.1:16448 by default).
+// Usage: node tools/fake-dlna.mjs [HTTP port]; adb picks the device as usual (the only one connected, else ANDROID_SERIAL).
 import { execFileSync } from "node:child_process";
 import dgram from "node:dgram";
 import http from "node:http";
 import os from "node:os";
+import { adb } from "./lib/java.mjs";
 
 const PORT = Number(process.argv[2] ?? 8092);
-const SERIAL = process.env.NTV_ADB_SERIAL ?? "127.0.0.1:16448";
-const ADB = `${process.env.ANDROID_HOME}/platform-tools/adb`;
+const ADB = adb();
 const UDN = "uuid:ntv-fake-dlna-0001";
 const DURATION = Number(process.env.FAKE_DLNA_DURATION ?? 0);
 const state = { transport: "NO_MEDIA_PRESENT", position: 0, duration: 0, volume: 30, uri: "" };
@@ -26,7 +26,7 @@ ssdp.on("message", (msg, from) => {
   const text = msg.toString();
   if (!text.startsWith("M-SEARCH")) return;
   const st = /^ST:\s*(.+)$/im.exec(text)?.[1]?.trim() ?? "";
-  log(`M-SEARCH 来自 ${from.address}:${from.port} ST=${st}`);
+  log(`M-SEARCH from ${from.address}:${from.port} ST=${st}`);
   // The address in the answer: 10.0.2.2 when the caller is the emulator (10.0.2.x), that being the host as the emulator sees it
   const host = from.address.startsWith("10.0.2.") ? "10.0.2.2" : localAddressFor(from.address);
   const reply = [
@@ -49,7 +49,7 @@ ssdp.bind(1900, () => {
       } catch {}
     }
   }
-  log("SSDP 已在 1900 上监听");
+  log("SSDP listening on 1900");
 });
 
 function localAddressFor(remote) {
@@ -61,7 +61,7 @@ function localAddressFor(remote) {
 // ---------------------------------------------------------------- HTTP: the description document and SOAP
 const DESCRIPTION = `<?xml version="1.0"?>
 <root xmlns="urn:schemas-upnp-org:device-1-0"><specVersion><major>1</major><minor>0</minor></specVersion>
-<device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType><friendlyName>假电视（PC）</friendlyName><UDN>${UDN}</UDN>
+<device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType><friendlyName>Fake TV (PC)</friendlyName><UDN>${UDN}</UDN>
 <serviceList>
 <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><serviceId>urn:upnp-org:serviceId:AVTransport</serviceId><controlURL>/av</controlURL><eventSubURL>/av/e</eventSubURL><SCPDURL>/av.xml</SCPDURL></service>
 <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><serviceId>urn:upnp-org:serviceId:RenderingControl</serviceId><controlURL>/rc</controlURL><eventSubURL>/rc/e</eventSubURL><SCPDURL>/rc.xml</SCPDURL></service>
@@ -77,12 +77,12 @@ setInterval(() => {
   state.position = Math.min(state.position + 1, state.duration || Infinity);
   if (state.duration > 0 && state.position >= state.duration) {
     state.transport = "STOPPED";
-    log("播完了");
+    log("finished");
   }
 }, 1000);
 
 setInterval(() => {
-  if (polls > 0) log(`10 秒内状态查询 ${polls} 次（${state.transport} ${clock(state.position)}）`);
+  if (polls > 0) log(`${polls} status queries in 10 seconds (${state.transport} ${clock(state.position)})`);
   polls = 0;
 }, 10_000);
 
@@ -92,7 +92,7 @@ http
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       if (req.method === "GET" && req.url === "/description.xml") {
-        log("取描述文档");
+        log("description document fetched");
         res.writeHead(200, { "Content-Type": "text/xml" }).end(DESCRIPTION);
         return;
       }
@@ -103,28 +103,28 @@ http
           state.uri = unescape(arg(body, "CurrentURI"));
           state.transport = "TRANSITIONING";
           state.position = 0;
-          log(`投放：${state.uri}`);
+          log(`cast: ${state.uri}`);
           void fetchLikeTv(state.uri);
           break;
         case "Play":
           state.transport = "PLAYING";
-          log("播放");
+          log("play");
           break;
         case "Pause":
           state.transport = "PAUSED_PLAYBACK";
-          log("暂停");
+          log("pause");
           break;
         case "Stop":
           state.transport = "STOPPED";
-          log("停止");
+          log("stop");
           break;
         case "Seek":
           state.position = unclock(arg(body, "Target"));
-          log(`跳到 ${arg(body, "Target")}`);
+          log(`seek to ${arg(body, "Target")}`);
           break;
         case "SetVolume":
           state.volume = Number(arg(body, "DesiredVolume"));
-          log(`音量 ${state.volume}`);
+          log(`volume ${state.volume}`);
           break;
         case "GetTransportInfo":
           polls += 1;
@@ -137,7 +137,7 @@ http
           out = `<CurrentVolume>${state.volume}</CurrentVolume>`;
           break;
         default:
-          log(`没处理的请求 ${req.method} ${req.url} ${action}`);
+          log(`unhandled request ${req.method} ${req.url} ${action}`);
       }
       const svc = req.url === "/rc" ? "RenderingControl" : "AVTransport";
       res
@@ -147,7 +147,7 @@ http
         );
     });
   })
-  .listen(PORT, () => log(`描述文档与控制在 http://0.0.0.0:${PORT}`));
+  .listen(PORT, () => log(`description and control on http://0.0.0.0:${PORT}`));
 
 // ---------------------------------------------------------------- Fetching like a TV
 /** The internal address of the phone's proxy is unreachable from the PC, so adb forwards the same port and it connects locally. */
@@ -155,9 +155,9 @@ function reachable(url) {
   const u = new URL(url);
   if (!/^(10\.|192\.168\.|172\.)/.test(u.hostname) || u.hostname === localAddressFor(u.hostname)) return url;
   try {
-    execFileSync(ADB, ["-s", SERIAL, "forward", `tcp:${u.port}`, `tcp:${u.port}`]);
+    execFileSync(ADB, ["forward", `tcp:${u.port}`, `tcp:${u.port}`]);
   } catch (e) {
-    log(`adb forward 失败：${e.message}`);
+    log(`adb forward failed: ${e.message}`);
   }
   u.hostname = "127.0.0.1";
   return u.toString();
@@ -169,15 +169,15 @@ async function fetchLikeTv(url, depth = 0) {
     const r = await fetch(target, { signal: AbortSignal.timeout(20000) });
     const text = await r.text();
     if (!text.startsWith("#EXTM3U")) {
-      log(`  取到 ${r.status} ${r.headers.get("content-type")} ${text.length} 字节（不是播放列表）`);
+      log(`  got ${r.status} ${r.headers.get("content-type")} ${text.length} bytes (not a playlist)`);
       return;
     }
     const lines = text.split("\n").filter((l) => l && !l.startsWith("#"));
     const extinf = text.split("\n").filter((l) => l.startsWith("#EXTINF")).length;
     const seconds = text.split("\n").filter((l) => l.startsWith("#EXTINF")).reduce((a, l) => a + parseFloat(l.slice(8)), 0);
-    log(`  ${"  ".repeat(depth)}列表 ${r.status}：${extinf} 个分片、${Math.round(seconds)} 秒、分隔 ${(text.match(/#EXT-X-DISCONTINUITY/g) ?? []).length}`);
+    log(`  ${"  ".repeat(depth)}playlist ${r.status}: ${extinf} segments, ${Math.round(seconds)} s, ${(text.match(/#EXT-X-DISCONTINUITY/g) ?? []).length} discontinuities`);
     if (text.includes("#EXT-X-STREAM-INF")) {
-      log(`  ${"  ".repeat(depth)}子列表：${lines[0]}`);
+      log(`  ${"  ".repeat(depth)}variant: ${lines[0]}`);
       return fetchLikeTv(new URL(lines[0], target).toString(), depth + 1);
     }
     if (seconds > 0) {
@@ -188,8 +188,8 @@ async function fetchLikeTv(url, depth = 0) {
     const direct = !first.includes("/s?u=");
     const seg = await fetch(reachable(first), { signal: AbortSignal.timeout(20000) });
     const bytes = (await seg.arrayBuffer()).byteLength;
-    log(`  ${"  ".repeat(depth)}第一个分片（${direct ? "直连 CDN" : "经手机中转"}）${seg.status}：${bytes} 字节 ${first.slice(0, 100)}`);
+    log(`  ${"  ".repeat(depth)}first segment (${direct ? "straight from the CDN" : "relayed by the phone"}) ${seg.status}: ${bytes} bytes ${first.slice(0, 100)}`);
   } catch (e) {
-    log(`  取 ${url} 失败：${e.message}`);
+    log(`  fetching ${url} failed: ${e.message}`);
   }
 }

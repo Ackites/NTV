@@ -1,7 +1,7 @@
 // Whether it can play: an episode holds a directly playable media URL, or its playback source resolves one itself (resolve: true, source.resolve)
 // or a web resolver plugin declares it can resolve that site (@match); a line can play when it has a playable episode.
 // The source matching, the resume position and the playback page's lines and episodes all decide by this, so the rules live in one place.
-// Before playback an episode becomes what really reaches the player (playUrlOf): the URL, the headers and the transfer settings (see docs_zh/transfer.md).
+// Before playback an episode becomes what really reaches the player (playUrlOf): the URL, the headers and the transfer settings (see docs/transfer.md).
 import { type Episode, type PlayLine, Plugins, Resolvers, type Resolved, Sources } from "ntv-native";
 import type { PlayMedia } from "ntv-player";
 import { activate, instanceById } from "../store/instances";

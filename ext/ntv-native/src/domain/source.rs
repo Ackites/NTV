@@ -6,7 +6,7 @@
 //! With `resolve: true` on an episode the playback source plugin providing it resolves the URL before playback (`source.resolve`, such as a cloud drive's signed direct link),
 //! and the URL may be in any form the plugin defines.
 //!
-//! The transfer settings (an episode's and a resolved result's `connections`, an episode's `key`) are described in docs_zh/transfer.md: when a cloud drive throttles per connection
+//! The transfer settings (an episode's and a resolved result's `connections`, an episode's `key`) are described in docs/transfer.md: when a cloud drive throttles per connection
 //! the player fetches the same file over several connections at once; `key` is the file's stable identity (a signed direct link differs every time) and both the download cache and renewal go by it.
 
 use std::collections::BTreeMap;

@@ -10,9 +10,9 @@
 | `ext/ntv-native/src/infrastructure/script/` | QuickJS 沙箱：同步与 async 导出、域名白名单（按标准解析、不被特殊写法绕过、`*`）、重定向逐跳检查与上限、死循环中断、一次调用的内存上限（挡住的是它自己的 64 MB、报中文原因、之后照常）与全局总额的记账（`memory.rs`，被拒的一次不会让别的线程跟着失败）、只读配置项、语法错误与缺少导出、取消（等待中的请求、接住了异常、死算的脚本、开始前）、超时、字节码缓存；`host_limit.rs`：同一站点超过上限的排队、完成一个放一个、排队的不等了时顺延、名额还清后不留记录；`worker.rs`：插件在插件线程上执行而网络在调用方线程上做、同时的调用交给不同的线程、调用结束时改过的存储写盘、跨线程取消、一次调用 panic 不影响之后的；宿主能力（`host_tests.rs`）：`http.request` 任意方法与请求体、响应头与 Set-Cookie、303 降级与手动重定向、跳到别的源时不带凭据（同源的照常带）、Base64 正文、GBK 正文按编码解码、响应缓存（有效期内只发一次、同时发出的同样请求只联网一次、领头的放弃时等着的重来、按插件隔开、只缓存 2xx、超出总量丢最久没用的）、`util`（含不丢精度的 `parseJson`，`parseXml` 建 10 万层嵌套不爆栈、不收实体声明与属性太多的元素、单有 DOCTYPE 照常解析）、`html`（残缺标签、子选择器与 `:scope`、`<script>` 原文、选择器无效与 `this` 不是节点时的原因、文档的内存记账：留着三份时第四份被拒、标签洪水在解析前就拒、放手后能再解析；分段解析与整份解析结果一致、刻意构造的嵌套到上限就放弃、取消的调用在下一段之前停下）、`crypto`（各算法加密后能解回、与已知密文一致、参数不对的中文原因、几种写法的 RSA 公钥、过长的密钥与指数不收、PKCS#1 v1.5 与 OAEP 填充用测试私钥解回原文）、`storage` 跨调用保留且按插件隔开（`host/storage.rs`：写入在 flush 时才落盘、重新打开能读回、上限按字节合计、多个线程同时写不丢）、`cache` 跨调用保留、过期、按插件隔开、值与有效期不对时的原因（`host/ttl_cache.rs`：有效期只认有限的正数，过大的按一天、不会溢出，满了一次丢到九成；4 万个一字节的项不会都留下）、`JSON.parse`、沙箱里有哪些全局、`storage.get` / `cache.get` / `attr` 取不到时是 `null`（不是 `undefined`）；`bench.rs` 是耗时测量（默认不跑） |
 | `ext/ntv-native/src/application/` | 插件运行时（`@provides` 检查、按「扩展点.函数名」调用、只交出声明过的配置项并按类型转换、插件级与实例级 validate 分开）；内置苹果 CMS 插件（`source/maccms_tests.rs`：基于 `tests/fixtures/maccms` 真实样本的 JSON/XML/xmlsea 解析、GBK 与雪花 id、接口地址规范化、`ac=videolist` 回退、播放串容错、禁止搜索的站、搜索结果带着线路时紧接着的详情不再请求且与真的请求一致、多个资源站不混用、搜索结果带着匹配用的类型 / 豆瓣 id / 又名 / 演职员，花絮、预告、解说分类是 extra）；首页与详情页区块的整理；内置豆瓣、TMDB 插件跑在真实接口样本上；播放源、网页解析、主题用例（一个插件几个扩展点的同名函数各归各的、浅色与圆角按配置项选）；液态玻璃着色器用 nsh 编译器检查；内置 WebDAV 插件（`source/webdav_tests.rs`，假的 WebDAV 服务器：测试连接整理地址，密码不对、没填账号、目录不存在、地址不是 http、只接受 Digest 各有原因；目录自己的 href 没编码也认得出；从根目录往下几层找片（分类文件夹下面的剧集与原盘）、列表走缓存（按账号分开：没登录、密码不对的实例不用别的账号列过的目录）、找不到不报错；详情带认证头、连接数默认 1 条与选 4 条、同名字幕与字幕文件夹里按集号配的字幕、原盘正片；片库逐层、字幕文件夹不往下走；公开目录不带认证头）；`doc_examples.rs` 跑唯一的示例插件 `plugin-sdk/examples/quark.js`（夸克网盘：Cookie 测试与失效、接口 502 重试与试满报错、网盘接口带 Origin、直链的 Expires 交给宿主、扫码登录（取令牌、等待、确认后两跳的 Cookie 合在一起、过期、沿用 request_id；登录声明在插件级）、全盘搜索（片名去掉年份与画质标注而保留“请回答1988”、搜索结果走缓存、好几层下面散放的分集按所在文件夹合成一部剧、“WALL·E 2008”不当成分集）、剧集按集号排、选集是插件自己的播放地址且 4 条连接、解析出直链带换发的 Cookie / PC 客户端 UA / Referer、外挂字幕在 resolve 时一并换成直链（同名的、Subs 文件夹里按集号的，原画与转码线路都带，没配字幕的为空）） |
 | `ext/ntv-native/src/cli.rs` | 命令行插件运行器：参数解析，离线跑豆瓣插件在本地样本上（整理后与原始返回值、离线时缺样本的原因、缺参数、没声明的扩展点） |
-| `ext/ntv-player/android/test-transfer.ps1`（桌面 JVM，不在 `nsh test` 里，改了 `transfer/` 就跑） | 分段并发传输（见 [transfer.md](transfer.md#测试)）：对着本机按单条连接限速的假网盘，字节逐个正确、4 条连接提速（约 3.5～3.8 倍）、慢启动、随机区间与越界、两个读者共用一个流、关闭后附近重开不重复拉取、断线续传、不支持分段、过期与续期（不能续期、读到一半续期、续期超时、续期后旧地址换成新的）、打断等待、内存预算、跳转后让出连接 |
-| `ext/ntv-player/android/test-disc.ps1`（桌面 JVM，不在 `nsh test` 里，改了 `disc/` 就跑） | 蓝光：M2TS 认得出、位置换算（源包头、跨包、不完整的最后一包）；UDF 2.50（元数据分区）找得到 BDMV/STREAM 与播放列表、不分大小写、不存在为 null；ISO 正片取最大的 m2ts、逻辑流与原文件逐字节相同；DVD 与加密的原盘报不支持；镜像不完整时报错不崩溃；解析时读到的描述符字节随机改坏 3000 轮只报 `DiscException`（不漏出数组越界）；播放器的错误沿 cause 链取得出光盘格式的原因；普通数据不当成光盘格式 |
-| `tools/check-plugins.ps1`（不在 `nsh test` 里，单独跑） | 示例与内置插件按 `plugin-sdk/ntv-plugin.d.ts` 做类型检查：导出对象的形状、宿主函数的参数、可能为 `null` 的值 |
+| `ext/ntv-player/android/test-transfer.mjs`（桌面 JVM，不在 `nsh test` 里，改了 `transfer/` 就跑） | 分段并发传输（见 [transfer.md](transfer.md#测试)）：对着本机按单条连接限速的假网盘，字节逐个正确、4 条连接提速（约 3.5～3.8 倍）、慢启动、随机区间与越界、两个读者共用一个流、关闭后附近重开不重复拉取、断线续传、不支持分段、过期与续期（不能续期、读到一半续期、续期超时、续期后旧地址换成新的）、打断等待、内存预算、跳转后让出连接 |
+| `ext/ntv-player/android/test-disc.mjs`（桌面 JVM，不在 `nsh test` 里，改了 `disc/` 就跑） | 蓝光：M2TS 认得出、位置换算（源包头、跨包、不完整的最后一包）；UDF 2.50（元数据分区）找得到 BDMV/STREAM 与播放列表、不分大小写、不存在为 null；ISO 正片取最大的 m2ts、逻辑流与原文件逐字节相同；DVD 与加密的原盘报不支持；镜像不完整时报错不崩溃；解析时读到的描述符字节随机改坏 3000 轮只报 `DiscException`（不漏出数组越界）；播放器的错误沿 cause 链取得出光盘格式的原因；普通数据不当成光盘格式 |
+| `tools/check-plugins.mjs`（不在 `nsh test` 里，单独跑） | 示例与内置插件按 `plugin-sdk/ntv-plugin.d.ts` 做类型检查：导出对象的形状、宿主函数的参数、可能为 `null` 的值 |
 | `tests/*.test.tsx`（手机形态的流程，按功能分文件：`home`、`history`、`sources`、`player`、`plugins`、`navigation`；共用的假数据与替身在 `tests/fixtures.ts`） | 媒体库首页（按插件的区块排布）与详情（插件的资料、文字、按需加载的海报行进榜单页、加载失败的区块收起）、搜索、播放源自动匹配与手动选择（多个实例，一个 500；排在前面的找到了不等后面的慢站；前面只有弱匹配时用后面的强匹配、都弱时用前面的；片名搜不到时换豆瓣又名再搜并按豆瓣 id 选中；多季的剧打开最后看的季、先搜“片名第二季”、绑定按季分开、收藏按整部剧；手动选的不同名影片标为已选中，“自动匹配”撤回）、停用的播放源不参与匹配、长按调整顺序后按新顺序匹配、播放中换线路、实体键盘切全屏（面板开着时不响应）、详情页下载（先查找再弹面板）、读不了的旧下载连同数据删掉、播放源删了以后下载页与离线播放仍写下载时的播放源名、网页解析插件解锁网页播放页线路与解析失败提示、解析出的地址能续期（下载的文件标识是原选集地址，链接过期后再解析一次、新地址交回原生下载）、停用解析插件后线路又不能播、播放历史与收藏、插件（在首页来源页填 TMDB 令牌后选用、订阅与确认、没有 `@field` 的播放源插件装上就建好播放源（删了以后在插件页的“播放源”一行再建回来）、播放源自己换地址（`resolve` 的选集能匹配、播放、下载，链接过期后由它再换；写了过期时间的下载在到期前就换、30 秒内不反复换）、扫码登录（插件级：二维码、等待与已扫码、登录前标“需要登录”、确认后令牌写进配置项并测试连接；实例级：按选的网盘扫码、名称默认用选中项、两个播放源各有凭据、编辑时重新扫码换凭据）、没装网页解析插件时“我的”里没有它的入口、粘贴脚本添加（本地、不检查更新、粘贴新版本即更新并列出新增域名、同一份脚本、无效脚本、与内置或订阅的重名）、重名/非插件/API 版本太新或太旧/下载失败、自动更新、新增域名需确认、删除后退回豆瓣）、按功能筛选插件（一体插件在每个筛选里都出现）、第三方播放源插件（插件级 validate 测令牌、开关与多选一的实例配置项、先填插件配置再按字段添加实例、删除插件时删掉实例、配置不全时不可用）、苹果 CMS 播放源管理（规范化后去重、改名、删除）、主题（在我的 → 主题选用液态玻璃与浅色主题、插件页改选项后重新套用、出错时不选用）、插件仓库（按功能筛选、逐个添加、删除仓库）、组件展示页 |
 | `lib/*.test.tsx` | 插件地址整理与更新判定、权限说明；插件仓库解析（格式 2、功能只认识的）；播放错误文案；猜你喜欢合成；下载状态文字 |
 | `tests/library.test.tsx`、`lib/library/wall.test.tsx` | 刮削：选择播放源页没有海报的片子按片名到豆瓣刮一张、写进片库索引、再进来不重复刮。片库流程：选播放源 → 点进目录 → 添加、扫描、刮成海报墙（刮到的有海报、没刮到的文字海报），再加另一个播放源的目录后同一部聚成“2 个来源”，选从哪个播后进豆瓣详情、绑定是选的那个；没刮到的手动选影视后并进同一张海报、写进索引。纯逻辑：海报墙的聚合（同一影视聚成一张、没刮到的按片名聚、同一来源不重复、按最近添加排、季）、逐层扫描（同一目录只列一次、子目录失败跳过并标为没列全、根目录失败报错、超过层数停下）、并进索引（保留添加时间与手动匹配、列全 / 没列全、别的目录不动）。夸克示例的清晰度线路（原画在前、超清 / 高清 / 标清选集一一对应、走 drive-pc 的 `/file/v2/play`、会员才有的档位跳过并退一档、转码中等一会儿再问、转码地址带登录 Cookie 与 `auth_key` 过期时间、不能在线播放的报“请用原画”、原盘不给转码线路）与剧集文件夹按季展开（“H 好搭档”的首字母前缀、季文件夹带年份与备注、英文分集作别名、片库里同样认季）也在 `doc_examples.rs`。刮削时片名搜不到再用插件给的又名搜（`tests/library.test.tsx`）。夸克示例的 `browse`（根目录、电影、剧集文件夹自己是一部、季文件夹、散放分集合成剧、原盘；没导出 `browse` 的为 null）在 `ext/ntv-native` 的 `doc_examples.rs`，内置 WebDAV、SMB 的在 `source/webdav_tests.rs`、`smb_tests.rs`。嵌套的片库目录（`tests/library.test.tsx`）：先加子目录再加根目录时根目录跳过它、各算各的部数、记下 `within`；根目录已添加时点进下面的目录显示“已包含”；删掉子目录后影片交给根目录、重扫后部数合在一起；`walk` 遇到别的片库目录时跳过、记在 `skipped`、不算没列全（`wall.test.tsx`） |
@@ -29,42 +29,41 @@
 
 插件在插件线程上执行，结果比界面的其他更新晚几毫秒到：测试里点插件给出的内容（海报、区块）之前先 `waitFor` 它，等加载完成的状态用 `waitUntil`（如 `app.enabled("role:button[收藏]")`），不要假设 `open` 之后插件的数据已经在屏幕上。
 
-## 真机验证（MuMu / 任意 adb 设备）
+## 真机验证（任意模拟器或手机）
 
-`tools/adb.ps1` 是一组 adb 辅助函数（默认设备 `127.0.0.1:16448`，截图存到 `.nsh/shots/`）：
+`tools/device.mjs` 包了几个最常用的 adb 步骤（设备按 adb 的规则选：只连了一台就用它，否则看 `ANDROID_SERIAL`；截图存到 `.nsh/shots/`）。这里的命令按 POSIX shell 写（Windows 上用 Git Bash）：
 
-```powershell
-. tools/adb.ps1
-Restart                      # 重启应用
-TapLabel '我的'              # 按文字或读屏标签点击（uiautomator）
-Shot home                    # 截图到 .nsh/shots/home.png
-Posters (Dump)               # 读首页海报墙的片名
-AppCrash                     # 应用的崩溃记录
+```sh
+node tools/device.mjs restart        # 重启应用
+node tools/device.mjs tap 我的       # 按文字或读屏标签点击（uiautomator）
+node tools/device.mjs shot home      # 截图到 .nsh/shots/home.png
+node tools/device.mjs labels         # 屏幕上的文字与标签及其中心位置
+node tools/device.mjs crashes        # 应用的崩溃记录
 ```
 
 注意：
 
 - 播放页控制层 3 秒自动隐藏，而一次 `uiautomator dump` 要一秒多：读进度前先点一下画面，读完立刻做下一步。
-- 日志里 `Shutdown thread` 的 `SIGSEGV` 是 `uiautomator` 退出时自己崩的，与应用无关；判断应用崩溃看 `AppCrash`。
+- 日志里 `Shutdown thread` 的 `SIGSEGV` 是 `uiautomator` 退出时自己崩的，与应用无关；判断应用崩溃看 `node tools/device.mjs crashes`。
 - adb 输不了中文，搜索关键词用数字（如「2026」）。
-- 手势中途的画面：`input swipe` 进行中截图拿到的是旧画面，看不到手势提示。要按住手指截图，用 `A shell "input motionevent DOWN x y; input motionevent MOVE …"`，截完再 `input motionevent UP x y`。
+- 手势中途的画面：`input swipe` 进行中截图拿到的是旧画面，看不到手势提示。要按住手指截图，用 `adb shell "input motionevent DOWN x y; input motionevent MOVE …"`，截完再 `input motionevent UP x y`。
 - 两次 `input tap` 间隔不到 0.3 秒会被当成双击（播放 / 暂停）。
-- 设备上装的是正式签名的包时，调试签名的包装不上（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。不想卸载（会清数据）就用发布密钥打到别处：`nsh package --target android --abi x86_64 --out .nsh/devpkg --keystore keys/ntv-release.p12 --key-alias ntv`（密码经 `NSH_KEYSTORE_PASSWORD` 传入，见 `tools/release-android.ps1`），再 `adb install -r`。
-- 平板布局：`A shell wm size 1920x1200; A shell wm density 240`，测完 `wm size reset; wm density reset`（MuMu 默认的 1080×1920 @280 已是平板，约 617×1097dp）。转屏：`A shell settings put system accelerometer_rotation 0` 后 `A shell settings put system user_rotation 1`（横）/ `0`（竖），测完把 `accelerometer_rotation` 改回 1。
+- 设备上装的是正式签名的包时，调试签名的包装不上（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。不想卸载（会清数据）就用发布密钥打到别处：`nsh package --target android --abi x86_64 --out .nsh/devpkg --keystore keys/ntv-release.p12 --key-alias ntv`（密码经 `NSH_KEYSTORE_PASSWORD` 传入，见 `tools/release-android.mjs`），再 `adb install -r`。
+- 平板布局：`adb shell wm size 1920x1200; adb shell wm density 240`，测完 `wm size reset; wm density reset`（MuMu 默认的 1080×1920 @280 已是平板，约 617×1097dp）。转屏：`adb shell settings put system accelerometer_rotation 0` 后 `adb shell settings put system user_rotation 1`（横）/ `0`（竖），测完把 `accelerometer_rotation` 改回 1。
 - 无头测试默认是手机形态；`tests/tablet.test.tsx` 用 `modules: { nsh: { "platform.idiom": "pad" } }` 换成平板，测导航、搜索的展开收回与“我的”分栏的推进和返回（`TABLET` 在启动时定下，所以每次 `open` 都要给）。版式与动效只能真机看，每次改界面横竖各过一遍：首页（顶栏的搜索框与下载、我的两枚圆钮、大横版卡露出下一张的边）、搜索（点搜索框弹簧展开、首页淡出，取消收回；`screenrecord` 录下来用 ffmpeg 抽帧看过程）、详情页（横放：背景图铺满、左栏靠左、选集在第一屏底部露出；竖放：居中；旋转后“继续播放”等状态还在）、搜索与历史的网格（左右边缘与分区标题对齐）、“我的”（左右分栏：左栏分组列表、选中项衬底，右栏推进与返回；竖放时右栏的海报网格按手机的边距）、插件 / 播放源等列表页（居中一栏）、播放页（非全屏时上下排：视频、封面与片名、简介、选集、演职员，竖排视频不动、下面的内容自己滚（滚到底后点视频仍能叫出控制层、不会按到底下的选集），横放整页滚动，返回钮一直显示；在视频上竖滑调亮度音量、不带动页面；旋转、进出全屏后接着播；播放设置从右侧出来）、详情页下载面板（底部居中、最宽 600）。
 
 ## 后台播放
 
-- 播放中按 Home：`A shell dumpsys activity services com.ntv.app` 应有 `NtvPlaybackService`，`isForeground=true types=0x00000002`；`A shell dumpsys media_session` 里 `package=com.ntv.app` 的会话为 `PLAYING`，描述是“片名, 播放源名 · 集名”。
-- 在后台用系统的媒体控制驱动（走的是会话 → TSX → 播放器整条链）：`A shell cmd media_session dispatch pause | play | fast-forward | rewind | next`；暂停后会话里的 `position` 与上一次的差应约等于经过的时间（证明后台一直在播），`fast-forward` 前进约 10 秒，`next` 后描述换成下一集。
-- 息屏：MuMu 上电源键（26）不会真的息屏，用 `A shell input keyevent 223`（`dumpsys power` 的 `mWakefulness=Asleep`），唤醒用 224。MuMu 没有开 Doze（`deviceidle force-idle` 无效），深度休眠只能在真机上验证。
+- 播放中按 Home：`adb shell dumpsys activity services com.ntv.app` 应有 `NtvPlaybackService`，`isForeground=true types=0x00000002`；`adb shell dumpsys media_session` 里 `package=com.ntv.app` 的会话为 `PLAYING`，描述是“片名, 播放源名 · 集名”。
+- 在后台用系统的媒体控制驱动（走的是会话 → TSX → 播放器整条链）：`adb shell cmd media_session dispatch pause | play | fast-forward | rewind | next`；暂停后会话里的 `position` 与上一次的差应约等于经过的时间（证明后台一直在播），`fast-forward` 前进约 10 秒，`next` 后描述换成下一集。
+- 息屏：MuMu 上电源键（26）不会真的息屏，用 `adb shell input keyevent 223`（`dumpsys power` 的 `mWakefulness=Asleep`），唤醒用 224。MuMu 没有开 Doze（`deviceidle force-idle` 无效），深度休眠只能在真机上验证。
 - 离开播放页后服务、会话、通知都应消失。
 
 ## 下载
 
-- Android 14 起下载由用户发起的数据传输作业保活：加入下载后 `A shell dumpsys jobscheduler com.ntv.app` 应有 `NtvDownloadJob`，`started as UIJ: true`；通知“正在下载 N 项”带进度；下完 3 秒内作业结束、通知收起。退到后台时 `du -sh` 应继续增长，`dumpsys activity processes com.ntv.app` 里 `isFrozen=false`。
+- Android 14 起下载由用户发起的数据传输作业保活：加入下载后 `adb shell dumpsys jobscheduler com.ntv.app` 应有 `NtvDownloadJob`，`started as UIJ: true`；通知“正在下载 N 项”带进度；下完 3 秒内作业结束、通知收起。退到后台时 `du -sh` 应继续增长，`dumpsys activity processes com.ntv.app` 里 `isFrozen=false`。
 - 重启后接着下：下载中 `adb install -r` 覆盖安装（或进程被杀），再打开应用，没下完的应自己接着下、作业重新出现。
-- 下载在 `/sdcard/Android/data/com.ntv.app/files/downloads`（`A shell du -sh …` 看大小，删除后应回到几十 KB）。
+- 下载在 `/sdcard/Android/data/com.ntv.app/files/downloads`（`adb shell du -sh …` 看大小，删除后应回到几十 KB）。
 - 下载的列表去没去广告：缓存目录里开头是 `#EXTM3U` 的小 `.exo` 文件就是缓存的播放列表，与线上原列表比分片数与广告目录。
 - 离线播放是否走网络：MuMu 没有 root，不能单独断应用的网；比较播放 30 秒前后 `/proc/net/dev` 里 eth0 / wlan0 的接收字节（离线应只有零点几 MB，在线约 8 MB）。
 - 无头测试用 `open({ modules: { "ntv-player": { "Downloads.list": …, "Downloads.add": … } } })` 替身（替身的调用一律返回 Promise，`store/downloads.ts` 两种都接）。
@@ -76,7 +75,7 @@ AppCrash                     # 应用的崩溃记录
 - 在播放页点“投屏”应列出“假电视（PC）”；投放后日志应有：投放（代理地址）→ 播放 → 主列表 → 子列表（去过广告的分片数）→ 跳到起播位置 → 第一个分片（直连 CDN）；
 - 中转路径（选集带请求头，或这一集已下载）：日志里第一个分片应“经手机中转”；经代理取一次子列表，用里面的 `…/s?u=<分片地址>` 带 `Range: bytes=1000-1999` 应得 206 与对应的 1000 字节；
 - 放行清单：同一个会话前缀请求不在列表里的地址（如 `…/s?u=https%3A%2F%2Fexample.com%2F`，或直连模式下某个分片的 `/s` 地址）应 403，日志 `ntv.cast: 不是代理交出去的地址，拒绝`；错的会话 id 应 404；
-- 息屏与自动下一集：`$env:FAKE_DLNA_DURATION='40'` 后再起假电视，每集 40 秒就“播完”；从某一集开头投放（起播位置超过 40 秒会立刻停下，不算播完），`input keyevent 223` 息屏，日志应每 10 秒“状态查询 10 次”不断，每 40 秒“播完了 → 停止 → 投放（下一集）”，每一集的列表与第一个分片都取得到（同一个代理端口）；`dumpsys power` 应持有 `ntv:cast` 唤醒锁，结束投屏后放开，代理端口不再监听（`A shell ss -ltn`）。
+- 息屏与自动下一集：用 `FAKE_DLNA_DURATION=40 node tools/fake-dlna.mjs` 起假电视，每集 40 秒就“播完”；从某一集开头投放（起播位置超过 40 秒会立刻停下，不算播完），`input keyevent 223` 息屏，日志应每 10 秒“状态查询 10 次”不断，每 40 秒“播完了 → 停止 → 投放（下一集）”，每一集的列表与第一个分片都取得到（同一个代理端口）；`dumpsys power` 应持有 `ntv:cast` 唤醒锁，结束投屏后放开，代理端口不再监听（`adb shell ss -ltn`）。
 - 测完 `A forward --remove-all`。
 - Rust 侧 `src/cast/tests.rs` 起一台本机假电视跑真正的会话线程（含不规范的应答 XML）。
 
@@ -84,14 +83,14 @@ AppCrash                     # 应用的崩溃记录
 
 不要用 `svc wifi disable` 断网：MuMu 的 adb 也走模拟器网络，会一起断掉。系统代理（`settings put global http_proxy`）对正在播放的 ExoPlayer 不生效。做法是用可控的假资源站：
 
-```powershell
+```sh
 # 生成 3 分钟测试 HLS（只需一次）
-ffmpeg -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 180 `
-  -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 50 -c:a aac -b:a 64k `
+ffmpeg -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 180 \
+  -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 50 -c:a aac -b:a 64k \
   -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_filename .nsh/hls/seg%03d.ts .nsh/hls/index.m3u8
 
 node tools/fake-cms.mjs                 # 8090：假苹果 CMS 接口 + HLS；8091：控制口
-. tools/adb.ps1; A reverse tcp:8090 tcp:8090
+adb reverse tcp:8090 tcp:8090
 ```
 
 在应用里添加播放源（苹果 CMS）`http://127.0.0.1:8090/api.php/provide/vod/`，播放「重试测试片」，然后：
@@ -99,15 +98,15 @@ node tools/fake-cms.mjs                 # 8090：假苹果 CMS 接口 + HLS；80
 - `Invoke-WebRequest http://127.0.0.1:8091/down`：HLS 请求返回 503 并断开现有连接；缓冲耗尽（约 40 秒）后应显示「播放失败：视频服务器出错（503）」；
 - `…/up` 恢复后点「重试」，应从出错位置续播（testsrc 画面角上的秒数可对照）。
 
-测完删除这个播放源，`A reverse --remove tcp:8090`。
+测完删除这个播放源，`adb reverse --remove tcp:8090`。
 
 ## 去广告
 
 `tools/fake-cms.mjs` 可以把那部片的播放地址换成任意 m3u8，用来在真机上播放带广告的真实片源：
 
-```powershell
+```sh
 node tools/fake-cms.mjs https://v.site22.example/video/shiwankuanghuarumenglai/83a54c6b1c74/index.m3u8
-. tools/adb.ps1; A reverse tcp:8090 tcp:8090
+adb reverse tcp:8090 tcp:8090
 ```
 
 添加播放源 `http://127.0.0.1:8090/api.php/provide/vod/` 后播放「重试测试片」：日志应有「去掉 2 段广告（18 个分片，51.5 秒）」，总时长为 45:24（带广告为 46:16）；拖到 4:50 左右，应能越过原广告位置（约 5:03）继续播放。片源地址会过期，失效时用 `ext/ntv-player/tests/fixtures/ads/` 的同类站点重新找一集。
@@ -116,39 +115,39 @@ node tools/fake-cms.mjs https://v.site22.example/video/shiwankuanghuarumenglai/8
 
 ## 音频解码（FFmpeg 扩展）
 
-MuMu 的系统音频解码器只有 AAC 与 FLAC（`A shell "cat /vendor/etc/media_codecs*.xml /apex/com.android.media.swcodec/etc/media_codecs*.xml"` 可查），正好用来验证 AC-3 / E-AC-3 / DTS / TrueHD 都由 FFmpeg 解。生成一部 5 条音轨的测试片（语言各不相同，菜单里好认），用假资源站交给应用：
+MuMu 的系统音频解码器只有 AAC 与 FLAC（`adb shell "cat /vendor/etc/media_codecs*.xml /apex/com.android.media.swcodec/etc/media_codecs*.xml"` 可查），正好用来验证 AC-3 / E-AC-3 / DTS / TrueHD 都由 FFmpeg 解。生成一部 5 条音轨的测试片（语言各不相同，菜单里好认），用假资源站交给应用：
 
-```powershell
-$pan = 'pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0'
-ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25:duration=180 -f lavfi -i sine=frequency=440:duration=180 `
-  -filter_complex "[1:a]asplit=5[a0][a1][a2][a3][a4];[a1]$pan[s1];[a2]$pan[s2];[a3]$pan[s3];[a4]$pan,aresample=48000[s4]" `
-  -map 0:v -map '[a0]' -map '[s1]' -map '[s2]' -map '[s3]' -map '[s4]' -c:v libx264 -preset veryfast -b:v 500k `
-  -c:a:0 aac -ac:a:0 2 -c:a:1 ac3 -c:a:2 eac3 -c:a:3 dca -c:a:4 truehd -strict -2 `
+```sh
+pan='pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0'
+ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25:duration=180 -f lavfi -i sine=frequency=440:duration=180 \
+  -filter_complex "[1:a]asplit=5[a0][a1][a2][a3][a4];[a1]${pan}[s1];[a2]${pan}[s2];[a3]${pan}[s3];[a4]$pan,aresample=48000[s4]" \
+  -map 0:v -map '[a0]' -map '[s1]' -map '[s2]' -map '[s3]' -map '[s4]' -c:v libx264 -preset veryfast -b:v 500k \
+  -c:a:0 aac -ac:a:0 2 -c:a:1 ac3 -c:a:2 eac3 -c:a:3 dca -c:a:4 truehd -strict -2 \
   -metadata:s:a:0 language=chi -metadata:s:a:1 language=eng -metadata:s:a:2 language=jpn -metadata:s:a:3 language=fre -metadata:s:a:4 language=ger .nsh/hls/codecs.mkv
 node tools/fake-cms.mjs http://127.0.0.1:8090/hls/codecs.mkv
-. tools/adb.ps1; A reverse tcp:8090 tcp:8090
+adb reverse tcp:8090 tcp:8090
 ```
 
 添加播放源 `http://127.0.0.1:8090/api.php/provide/vod/`，在任一部影视的“选择播放源”里切到“全部结果”选「重试测试片」并播放：
 
 - 日志应有 `DefaultRenderersFactory: Loaded FfmpegAudioRenderer.`；
 - 播放设置的“音轨”列出 5 条：中文 · AAC 立体声、英语 · AC-3 5.1、日语 · E-AC-3 5.1、法语 · DTS 5.1、德语 · TrueHD 5.1（没有扩展时只有第一条）；
-- 逐个切换：画面接着走、不报错，`A shell dumpsys media.audio_flinger` 的输出线程 `Standby: no`（有 PCM 在写），日志里不再新建 `c2.android.*` 音频解码器。
+- 逐个切换：画面接着走、不报错，`adb shell dumpsys media.audio_flinger` 的输出线程 `Standby: no`（有 PCM 在写），日志里不再新建 `c2.android.*` 音频解码器。
 
-测完把那部影视的播放源换回去，删除这个播放源，`A reverse --remove tcp:8090`。连着切轨道时关面板点背景，别连按返回键：面板没开时会退出播放页甚至应用。
+测完把那部影视的播放源换回去，删除这个播放源，`adb reverse --remove tcp:8090`。连着切轨道时关面板点背景，别连按返回键：面板没开时会退出播放页甚至应用。
 
 ## 字幕
 
 Media3 的测试素材里有 PGS、VobSub 样片（各约 1.2 秒），用 `-stream_loop` 铺满一段测试画面，再加一条 SRT（斜体、颜色）与一条 ASS（顶部样式、行内颜色与粗体、\\move 动画），封成一部 4 条字幕的测试片：
 
-```powershell
-$m = 'https://raw.githubusercontent.com/androidx/media/1.11.1/libraries/test_data/src/test/assets/media/mkv'
-Invoke-WebRequest "$m/sample_with_pgs_subtitles.mkv" -OutFile .nsh/subs/pgs.mkv
-Invoke-WebRequest "$m/sample_with_vobsub.mkv" -OutFile .nsh/subs/vobsub.mkv
+```sh
+m='https://raw.githubusercontent.com/androidx/media/1.11.1/libraries/test_data/src/test/assets/media/mkv'
+curl -fsSL "$m/sample_with_pgs_subtitles.mkv" -o .nsh/subs/pgs.mkv
+curl -fsSL "$m/sample_with_vobsub.mkv" -o .nsh/subs/vobsub.mkv
 # text.srt、styled.ass 自己写几十句，每 4 秒一句
-ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25:duration=118 -f lavfi -i sine=duration=118 `
-  -stream_loop 94 -i .nsh/subs/pgs.mkv -stream_loop 94 -i .nsh/subs/vobsub.mkv -i .nsh/subs/text.srt -i .nsh/subs/styled.ass `
-  -map 0:v -map 1:a -map 2:s -map 3:s -map 4:s -map 5:s -c:v libx264 -c:a aac -c:s:0 copy -c:s:1 copy -c:s:2 srt -c:s:3 ass `
+ffmpeg -y -f lavfi -i testsrc2=size=1280x720:rate=25:duration=118 -f lavfi -i sine=duration=118 \
+  -stream_loop 94 -i .nsh/subs/pgs.mkv -stream_loop 94 -i .nsh/subs/vobsub.mkv -i .nsh/subs/text.srt -i .nsh/subs/styled.ass \
+  -map 0:v -map 1:a -map 2:s -map 3:s -map 4:s -map 5:s -c:v libx264 -c:a aac -c:s:0 copy -c:s:1 copy -c:s:2 srt -c:s:3 ass \
   -metadata:s:s:0 title=PGS -metadata:s:s:1 title=VobSub -metadata:s:s:2 title=SRT -metadata:s:s:3 title=ASS -t 118 .nsh/hls/subs.mkv
 node tools/fake-cms.mjs http://127.0.0.1:8090/hls/subs.mkv
 ```
@@ -172,11 +171,11 @@ node tools/fake-cms.mjs http://127.0.0.1:8090/hls/subs.mkv
 
 ffmpeg 做一部三档的 HLS（10 分钟，太短会整个缓冲完、切档后不再取分片，看不出变化）：
 
-```powershell
-ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=25:duration=600 -f lavfi -i sine=duration=600 `
-  -filter_complex "[0:v]split=3[v1][v2][v3];[v2]scale=1280:720[v2o];[v3]scale=854:480[v3o]" `
-  -map "[v1]" -map "[v2o]" -map "[v3o]" -map 1:a -map 1:a -map 1:a -c:v libx264 -preset ultrafast -pix_fmt yuv420p `
-  -b:v:0 3000k -b:v:1 1500k -b:v:2 700k -g 50 -c:a aac -f hls -hls_time 4 -hls_playlist_type vod -master_pl_name master.m3u8 `
+```sh
+ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=25:duration=600 -f lavfi -i sine=duration=600 \
+  -filter_complex "[0:v]split=3[v1][v2][v3];[v2]scale=1280:720[v2o];[v3]scale=854:480[v3o]" \
+  -map "[v1]" -map "[v2o]" -map "[v3o]" -map 1:a -map 1:a -map 1:a -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
+  -b:v:0 3000k -b:v:1 1500k -b:v:2 700k -g 50 -c:a aac -f hls -hls_time 4 -hls_playlist_type vod -master_pl_name master.m3u8 \
   -var_stream_map "v:0,a:0 v:1,a:1 v:2,a:2" -hls_segment_filename "abr/v%v/seg%03d.ts" "abr/v%v/index.m3u8"
 ```
 
@@ -188,11 +187,11 @@ ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=25:duration=600 -f lavfi -i sine
 
 做一部 2 分钟的测试片：1080p H.264，TrueHD 5.1、24 位 LPCM 立体声、AC-3、E-AC-3、DTS 五条音轨，再拷进 Media3 测试素材里的 PGS 字幕（「字幕」一节的样片），用 ffmpeg 的 m2ts 模式（192 字节源包、蓝光的流类型编号）封装：
 
-```powershell
-$pan = 'pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0'
-ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=24:duration=120 -f lavfi -i sine=duration=120:sample_rate=48000 -stream_loop 96 -i .nsh/subs/sample_with_pgs_subtitles.mkv `
-  -filter_complex "[1:a]asplit=5[a0][a1][a2][a3][a4];[a0]$pan[t];[a1]aformat=channel_layouts=stereo[l];[a2]$pan[c];[a3]$pan[e];[a4]$pan[d]" `
-  -map 0:v -map '[t]' -map '[l]' -map '[c]' -map '[e]' -map '[d]' -map 2:s -c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v 3000k `
+```sh
+pan='pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0'
+ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=24:duration=120 -f lavfi -i sine=duration=120:sample_rate=48000 -stream_loop 96 -i .nsh/subs/sample_with_pgs_subtitles.mkv \
+  -filter_complex "[1:a]asplit=5[a0][a1][a2][a3][a4];[a0]${pan}[t];[a1]aformat=channel_layouts=stereo[l];[a2]${pan}[c];[a3]${pan}[e];[a4]${pan}[d]" \
+  -map 0:v -map '[t]' -map '[l]' -map '[c]' -map '[e]' -map '[d]' -map 2:s -c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v 3000k \
   -c:a:0 truehd -c:a:1 pcm_bluray -sample_fmt:a:1 s32 -c:a:2 ac3 -c:a:3 eac3 -c:a:4 dca -c:s copy -strict -2 -t 120 -f mpegts -mpegts_m2ts_mode 1 .nsh/hls/bd.m2ts
 ```
 
@@ -204,7 +203,7 @@ ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=24:duration=120 -f lavfi -i sine
 
 ## SMB
 
-没有现成的 SMB 服务器时，Windows 本机的 SMB 服务可以验证连接与登录：模拟器上 `A reverse tcp:4450 tcp:445`，「我的 → 播放源 → 添加播放源」选内置的「SMB 共享」，地址 `smb://127.0.0.1:4450/Users`：
+没有现成的 SMB 服务器时，Windows 本机的 SMB 服务可以验证连接与登录：模拟器上 `adb reverse tcp:4450 tcp:445`，「我的 → 播放源 → 添加播放源」选内置的「SMB 共享」，地址 `smb://127.0.0.1:4450/Users`：
 
 - 随便填一个账号：“测试并保存”报“SMB 登录失败：用户名或密码不对”（协商、NTLM 都走到了）；
 - 端口改成没有服务的 4451：几秒后报“连不上 SMB 服务器：连接失败或中断”，不卡住。
@@ -219,9 +218,9 @@ ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=24:duration=120 -f lavfi -i sine
 
 ## 请求头（Referer）
 
-```powershell
+```sh
 node tools/referer-proxy.mjs            # 只放行 Referer 为 https://ntv.test/ 的请求
-. tools/adb.ps1; A reverse tcp:8899 tcp:8899
+adb reverse tcp:8899 tcp:8899
 ```
 
 播放 `http://127.0.0.1:8899/x36xhzz/x36xhzz.m3u8`：不带请求头返回 403，带 `Referer: https://ntv.test/` 应正常播放。

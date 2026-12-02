@@ -7,7 +7,7 @@
 | `keys/ntv-release.p12` | The release keystore (PKCS12, RSA 4096, valid for 100 years, `CN=NTV`, alias `ntv`) |
 | `keys/ntv-release.password` | The password shared by the keystore and the key (randomly generated) |
 
-`keys/` only exists on this machine and is listed in `.gitignore`, so it never enters Git: after cloning the repository or moving to another computer, put the files of the same name back from a backup, otherwise `tools/release-android.ps1` reports that they are missing.
+`keys/` only exists on this machine and is listed in `.gitignore`, so it never enters Git: after cloning the repository or moving to another computer, put the files of the same name back from a backup, otherwise `tools/release-android.mjs` reports that they are missing.
 **Losing the keystore means never being able to ship a version that upgrades over the installed one**, so keep a backup outside Git (an encrypted cloud drive, an attachment in a password manager and so on).
 **Do not delete or change `keys/`**: with a different key an installed app cannot be upgraded over, only uninstalled and reinstalled (losing its data).
 
@@ -27,10 +27,10 @@ In `nsh.json`:
 # 2. Check and test
 nsh check; nsh build; nsh test
 # 3. Build the release packages (regenerating the player glue jar first, then signing each architecture with the release key and verifying its certificate)
-pwsh tools/release-android.ps1                     # see the table below for the output
-pwsh tools/release-android.ps1 -Abi arm64-v8a      # only some architectures
-pwsh tools/release-android.ps1 -Install            # also install the one matching the device's architecture over it
-pwsh tools/release-android.ps1 -Install -Serial 127.0.0.1:16448   # pick the device when adb has several (or set NTV_ADB_SERIAL / ANDROID_SERIAL)
+node tools/release-android.mjs                        # see the table below for the output
+node tools/release-android.mjs --abi arm64-v8a         # only some architectures
+node tools/release-android.mjs --install               # also install the one matching the device's architecture over it
+node tools/release-android.mjs --install --serial <id> # pick the device when adb has several (or set ANDROID_SERIAL)
 ```
 
 The output goes to `build/` (not committed, emptied first on every run):

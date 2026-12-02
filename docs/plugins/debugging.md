@@ -4,7 +4,7 @@
 
 The fastest way: without installing the app, call the plugin's exports directly on a computer and look at the result after the host normalized it (exactly the data the app gets). It uses the very same sandbox and normalization rules, only the network is the computer's.
 
-```powershell
+```sh
 cd ext/ntv-native
 cargo run --features cli --bin ntv-plugin -- plugins/douban.js catalog.home
 cargo run --features cli --bin ntv-plugin -- plugins/douban.js catalog.list movie_top250 1
@@ -35,24 +35,23 @@ Save the API responses to files first (`curl -o list.json url`), then rerun with
 
 ## Trying it on a device
 
-Put the plugin file in a directory, start a static server and forward the port to the phone (MuMu and other emulators alike):
+Put the plugin file in a directory, start a static server and forward the port to the phone (emulators alike):
 
-```powershell
+```sh
 python -m http.server 8092 --bind 127.0.0.1
-. tools/adb.ps1; A reverse tcp:8092 tcp:8092
+adb reverse tcp:8092 tcp:8092
 ```
 
 In the app go to "Mine → Plugins → Add plugin" and enter `http://127.0.0.1:8092/file.js`. After changing the file: bump `@version` and tap "Check for updates" on the plugin page. The same goes for plugin repositories (`http://127.0.0.1:8092/index.json`).
 
-When the API you want to try is on the computer (a fake resource site, WebDAV), forward it the same way with `A reverse tcp:port tcp:port` and use `http://127.0.0.1:端口`（`` in the plugin (`@hosts 127.0.0.1`). `tools/fake-cms.mjs` in the repository is a fake Apple CMS resource site you can model yours on.
+When the API you want to try is on the computer (a fake resource site, WebDAV), forward it the same way with `adb reverse tcp:<port> tcp:<port>` and use `http://127.0.0.1:<port>` in the plugin (`@hosts 127.0.0.1`). `tools/fake-cms.mjs` in the repository is a fake Apple CMS resource site you can model yours on.
 
 ## Read the log
 
 `console.log` inside a plugin and the full information about a plugin failure (including the call stack inside the script) go to the app log with the prefix `ntv.plugin`:
 
-```powershell
-. tools/adb.ps1
-A logcat -v brief | Select-String "ntv.plugin"
+```sh
+adb logcat -v brief | grep ntv.plugin       # PowerShell: | Select-String ntv.plugin
 ```
 
 The log looks like this (the level and tag format at the start of the line depend on the platform's log output):
@@ -99,13 +98,13 @@ A plugin is purely functional ("give arguments, get JSON back"), which suits off
 
 To write a test for a new plugin: save the real API responses into `tests/fixtures/<plugin>/`, write a `Fetcher` that answers by URL the way `doc_examples.rs` or `source/webdav_tests.rs` does, and call the plugin through the use case functions such as `catalog::list` and `source::search`, asserting on the normalized result.
 
-```powershell
+```sh
 cd ext/ntv-native
 cargo test                       # everything
 cargo test doc_examples          # only the example plugin (Quark)
 ```
 
-**Type checking**: `pwsh tools/check-plugins.ps1` checks the built-in plugins and the Quark example against [ntv-plugin.d.ts](../../plugin-sdk/ntv-plugin.d.ts) using `plugin-sdk/tsconfig.json` (with the native TypeScript compiler that `nsh check` downloads). When you change a host capability or a return value format, change `ntv-plugin.d.ts` too and this step tells you which plugins have to follow.
+**Type checking**: `node tools/check-plugins.mjs` checks the built-in plugins and the Quark example against [ntv-plugin.d.ts](../../plugin-sdk/ntv-plugin.d.ts) using `plugin-sdk/tsconfig.json` (with the native TypeScript compiler that `nsh check` downloads). When you change a host capability or a return value format, change `ntv-plugin.d.ts` too and this step tells you which plugins have to follow.
 
 **Headless UI tests**: `tests/*.test.tsx` use `open("../App.tsx", { storage, network })` (the entry relative to the test file) to preset subscriptions (`ntv.plugins.v1`), config items (`ntv.plugin-settings.v1`) and playback source instances (`ntv.instances.v1`), and to fake the network (keys are `"POST https://..."`, a bare URL is a GET), walking the whole flow from adding a plugin to playback. `nsh test` runs them too.
 

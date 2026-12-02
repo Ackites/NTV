@@ -43,7 +43,7 @@ $env:LIBCLANG_PATH = 'C:/Program Files/LLVM/bin'   # unless already set as a sys
 nsh check     # type check (cargo check + tsc)
 nsh test      # cargo test + headless UI tests
 nsh package --target android --run      # debug-signed package, launched on the device or emulator
-pwsh tools/release-android.ps1 -Install # release-signed package, installed (see docs/release.md)
+node tools/release-android.mjs --install  # release-signed package, installed (see docs/release.md)
 ```
 
 ## Layout

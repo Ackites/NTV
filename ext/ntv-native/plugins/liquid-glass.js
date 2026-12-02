@@ -7,7 +7,7 @@
 // @description 浮在画面上的导航栏、返回钮、工具组换成液态玻璃：边缘像透镜一样折射背后的画面，带一圈高光。设备不支持着色器时仍是毛玻璃
 // ==/NTVPlugin==
 
-// The built-in theme plugin, and an example of how to write one (see docs_zh/plugins/theme.md):
+// The built-in theme plugin, and an example of how to write one (see docs/plugins/theme.md):
 // theme.get() → { colors?: { token: "#rrggbb[aa]" }, glass?: { blur?, shader?, uniforms? } }
 // The shader is WGSL defining fn shade(uv: vec2f) -> vec4f; sample_backdrop(uv) reads the picture behind the control and nsh.size is the control's size (points).
 // Glass controls are all capsules or circles, so the distance to the edge is computed with "corner radius = half the short side".

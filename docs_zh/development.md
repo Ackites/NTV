@@ -11,7 +11,7 @@
 | LLVM | 提供 `libclang.dll`（QuickJS 的 bindgen 需要：nsh 的界面运行时与插件运行时共用这份 QuickJS，Android 目标没有预生成的绑定）；`LIBCLANG_PATH=C:/Program Files/LLVM/bin` |
 | Node | 运行 `tools/*.mjs` |
 | nsh-maven | 仅更换 Android 依赖时需要：`cargo install nsh-maven` |
-| MSYS2 | 仅重编 FFmpeg 音频解码扩展时需要：`scoop install msys2`，再在 MSYS2 里 `pacman -S make diffutils`；另要 SDK 自带的 CMake（`cmake;3.22.1`，带 ninja） |
+| make、bash | 仅重编 FFmpeg 音频解码扩展时需要，在 Linux 或 macOS 上（Windows 用 WSL）；另要 SDK 自带的 CMake（`cmake;3.22.1`，带 ninja） |
 
 ## 常用命令
 
@@ -19,7 +19,7 @@
 nsh check                               # cargo check + tsc，导出给 TSX 的类型生成在 .nsh/types
 nsh build                               # 打 JS bundle：会报 tsc 看不到的问题（未知类名、View 里的裸文本）
 nsh test                                # cargo test + *.test.tsx 无头测试
-pwsh tools/check-plugins.ps1            # 内置插件与夸克示例按 plugin-sdk/ntv-plugin.d.ts 做类型检查
+node tools/check-plugins.mjs            # 内置插件与夸克示例按 plugin-sdk/ntv-plugin.d.ts 做类型检查
 cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plugin -- <插件.js> <调用> [参数...]   # 在电脑上跑插件（docs_zh/plugins/debugging.md）
 nsh package --target android --run      # 调试签名打包、安装、启动
 ```
@@ -37,24 +37,24 @@ CLI、宿主与 crate 必须是同一版本：
 
 ## nsh 补丁
 
-nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 `%LOCALAPPDATA%/nsh/runtime/android/{release,dev}`。等不及上游发版的修复放在 `tools/nsh-patches/`（按 nsh 仓库的路径写的 diff，开头是提给上游的说明），由 `tools/nsh-runtime.ps1` 打进去：
+nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 nsh 安装目录的 `runtime/android/{release,dev}`（与 `bin/` 并列）。等不及上游发版的修复放在 `tools/nsh-patches/`（按 nsh 仓库的路径写的 diff，开头是提给上游的说明），由 `tools/nsh-runtime.mjs` 打进去：
 
 - 取 cargo 缓存里同版本 `nsh-platform-android` 的 Java 源码（与预编译的 `classes.dex` 是同一份：0.7.2 逐个比过方法签名，完全相同），打上补丁，`javac` + `d8`（min-api 26）编成 `classes.dex`；`libnsh.so` 原样复制。补丁不能改 JNI 调用的类名与方法签名。
-- 输出 `.nsh/nsh-runtime`，打包时设成 `NSH_RUNTIME`：`$env:NSH_RUNTIME = (pwsh tools/nsh-runtime.ps1)`。`tools/release-android.ps1` 已经这样做；自己打调试包时也要设，否则装上去的是没打补丁的运行时。nsh 版本与补丁没变时直接用上次的结果。
-- 升级 nsh 时脚本按新版本的源码打补丁，打不上就报错：上游已经修了就删掉那个补丁，没修就按新源码重做。全部补丁都删了以后，删掉 `tools/nsh-runtime.ps1` 与打包脚本里设 `NSH_RUNTIME` 的几行。
+- 输出 `.nsh/nsh-runtime`，打包时设成 `NSH_RUNTIME`：`NSH_RUNTIME=$(node tools/nsh-runtime.mjs) nsh package …`（PowerShell：`$env:NSH_RUNTIME = node tools/nsh-runtime.mjs`）。`tools/release-android.mjs` 已经这样做；自己打调试包时也要设，否则装上去的是没打补丁的运行时。nsh 版本与补丁没变时直接用上次的结果。
+- 升级 nsh 时脚本按新版本的源码打补丁，打不上就报错：上游已经修了就删掉那个补丁，没修就按新源码重做。全部补丁都删了以后，删掉 `tools/nsh-runtime.mjs` 与打包脚本里设 `NSH_RUNTIME` 的几行。
 - 现有补丁：`0001-box-backdrop-only-on-screen.patch`：着色器读背后画面（`sample_backdrop`，液态玻璃主题）的控件在屏幕外时也逐帧取画面（`Box.takePictures`），首页每张横版卡上的玻璃播放钮滑出屏幕后照样在算；改成与毛玻璃（`Backdrop`）一样只在看得见时取。
 - `0002-backdrop-off-ui-thread-half-resolution.patch`：看得见的控件原先在 UI 线程上同步等背后画面画完、读回（`Pictures.take` 的 `setWaitForPresent(true)`），每帧都等渲染线程与 GPU；改成交给渲染线程去画（`Pictures.takeLater`），画好后由 `ImageReader` 的回调交给 libnsh，通常在下一帧渲染着色器之前就到（手机上每秒 150～230 次里只有 2～7 次遇上上一张还没画完）。同时按控件一半的分辨率取（不低于每点一像素），着色器按比例坐标线性采样，读回与上传的像素只剩 1/4。
 - `0003-backdrop-after-window-sync.patch`：取背后画面的 `HardwareRenderer` 也要画背后那些视图的渲染节点，谁先同步节点谁拿走它的改动；原先在窗口这一帧之前取，窗口那边看不到改动、不标脏区，屏幕只局部重画（Adreno 等的 EGL partial update）时，只在那里动的东西（搜索页的加载圈）就停住了。改成这一帧交给渲染线程之后再取（`post`）。
 
 ## 播放器（Java 胶水与 Android 依赖）
 
-- **nsh 打包不编译 Java**。改了 `ext/ntv-player/android/java/` 或 `android/AndroidManifest.xml` 后运行 `ext/ntv-player/android/build-glue.ps1`，并提交生成的 `android/glue/ntv-player-glue.aar`；否则装上去的还是旧代码。发布脚本会自动先跑它。
+- **nsh 打包不编译 Java**。改了 `ext/ntv-player/android/java/` 或 `android/AndroidManifest.xml` 后运行 `node ext/ntv-player/android/build-glue.mjs`，并提交生成的 `android/glue/ntv-player-glue.aar`；否则装上去的还是旧代码。发布脚本会自动先跑它。AAR 由脚本自己写（不压缩、条目排序、日期固定），同样的源码和同样的 JDK 17 在哪个系统上都生成同样的字节：CI 用 `--check` 跑它，提交的 AAR 与源码对不上就失败。
 - 胶水打成 AAR 而不是 jar：nsh 会把 AAR 清单里的 `<service>`、`<provider>`、权限合并进应用清单（下载的前台服务、启动初始化）；清单里可用 `${applicationId}`。nsh.json 本身只能配权限。
 - Media3 等 AAR/JAR 在 `ext/ntv-player/android/maven/`，由 nsh-maven 维护并列在 `Cargo.toml` 的 `[package.metadata.nsh.android] libraries`；前两项是本 crate 自己编的胶水与 FFmpeg 扩展（`nsh-maven add` 会删掉库清单上方的说明注释，记得补回，也要确认这两项还在）。直接添加的是 `media3-exoplayer`、`media3-exoplayer-hls`、`media3-exoplayer-dash`、`media3-datasource-okhttp`（HTTP 用 OkHttp，见 architecture.md）、`media3-ui`（只用它的 `SubtitleView` 画字幕）与 `io.github.peerless2012:ass-media`（libass，画 ASS 字幕；MIT），其余是它们的依赖。ass-media 的版本要对应 Media3 的版本（0.6.0-beta01 对应 1.11.1，稳定版 0.5.1 对应 1.8.0），升级 Media3 时一并换。
 - 改了 `ext/ntv-smb` 在它的目录下跑 `cargo test`（有能登录的共享时设上 `NTV_SMB_TEST` 等环境变量，见 testing.md）；它不是 nsh 模块，只是 ntv-native 与 ntv-player 的路径依赖。
-- 改了 `android/java/com/ntv/player/disc/` 跑 `pwsh ext/ntv-player/android/test-disc.ps1`（只编不依赖 Android 与 Media3 的几个类：M2TS、UDF、格式探测）；`transfer/` 同理跑 `test-transfer.ps1`。
-- `build-glue.ps1` 要用 PowerShell 7（`pwsh`）跑：Windows 自带的 5.1 传不对 `jar --date` 的参数。编译与打 AAR 的共用函数在 `android/aar.ps1`。
-- **FFmpeg 音频解码扩展**（`android/ffmpeg/media3-decoder-ffmpeg-<Media3 版本>.aar`）：Media3 的 `decoder_ffmpeg` 模块 + FFmpeg，由 `pwsh ext/ntv-player/android/ffmpeg/build.ps1` 生成并提交（约 3 分钟；源码缓存在 `.nsh/ffmpeg`）。Google 不发布这个模块，Jellyfin 的预编译包是 GPL-3.0 且版本落后，所以自己编：版本与应用的 Media3 锁定（脚本开头的 `$Media3Version`，对不上 `android/maven` 时报错），FFmpeg 锁在 `n6.0.1`（Media3 推荐 6.0），只开音频解码器（清单在脚本里，都是 LGPL-2.1，不开 `--enable-gpl`）。FFmpeg 的 configure / make 在 MSYS2 里跑（`build-ffmpeg.sh`：Windows 版 NDK 没有 `<目标><API>-clang` 这样的可执行文件，换成调 `clang.exe --target=…` 的小脚本），JNI 封装用 SDK 的 CMake + NDK 编（Media3 原样的 `CMakeLists.txt`，16 KB 页对齐），Java 类用 javac 编（编译期要 `checker-qual` 的空值注解，按版本与 SHA-256 下载，不打进 AAR）。AAR 含 `arm64-v8a`、`armeabi-v7a`、`x86_64` 三种 ABI（nsh 要求库覆盖包里的每种 ABI），每种约 1.4 MB。**升级 Media3 时一并改 `$Media3Version`、`Cargo.toml` 里的文件名，重编并真机验证**（testing.md「音频解码」）。`libffmpegJNI.so` 静态链接了 FFmpeg（LGPL-2.1）：对外分发时要附上 FFmpeg 的许可声明，并提供 FFmpeg 源码与重新链接所需的材料（Media3 的 JNI 源码与本仓库的编译脚本）。
+- 改了 `android/java/com/ntv/player/disc/` 跑 `node ext/ntv-player/android/test-disc.mjs`（只编不依赖 Android 与 Media3 的几个类：M2TS、UDF、格式探测）；`transfer/` 同理跑 `test-transfer.mjs`。
+- 脚本只用 Node 自带的模块（Node 22 及以上）；共用的部分（找 JDK、Android SDK 与 nsh，确定性的 ZIP 打包）在 `tools/lib/`，打 AAR 的在 `android/aar.mjs`。
+- **FFmpeg 音频解码扩展**（`android/ffmpeg/media3-decoder-ffmpeg-<Media3 版本>.aar`）：Media3 的 `decoder_ffmpeg` 模块 + FFmpeg，在 Linux 或 macOS 上由 `node ext/ntv-player/android/ffmpeg/build.mjs` 生成并提交（Windows 用 WSL，或在 GitHub 上手动运行 *FFmpeg extension* 工作流，从它的产物里取 AAR）（约 3 分钟；源码缓存在 `.nsh/ffmpeg`）。Google 不发布这个模块，Jellyfin 的预编译包是 GPL-3.0 且版本落后，所以自己编：版本与应用的 Media3 锁定（脚本开头的 `MEDIA3_VERSION`，对不上 `android/maven` 时报错），FFmpeg 锁在 `n6.0.1`（Media3 推荐 6.0），只开音频解码器（清单在脚本里，都是 LGPL-2.1，不开 `--enable-gpl`）。FFmpeg 的 configure / make 在 `build-ffmpeg.sh` 里用 NDK 的 `<目标><API>-clang` 跑，JNI 封装用 SDK 的 CMake + NDK 编（Media3 原样的 `CMakeLists.txt`，16 KB 页对齐），Java 类用 javac 编（编译期要 `checker-qual` 的空值注解，按版本与 SHA-256 下载，不打进 AAR）。AAR 含 `arm64-v8a`、`armeabi-v7a`、`x86_64` 三种 ABI（nsh 要求库覆盖包里的每种 ABI），每种约 1.4 MB。**升级 Media3 时一并改 `MEDIA3_VERSION`、`Cargo.toml` 里的文件名，重编并真机验证**（testing.md「音频解码」）。`libffmpegJNI.so` 静态链接了 FFmpeg（LGPL-2.1）：对外分发时要附上 FFmpeg 的许可声明，并提供 FFmpeg 源码与重新链接所需的材料（Media3 的 JNI 源码与本仓库的编译脚本）。
 - Media3 1.11.1 要求 compileSdk ≥ 36，所以 `nsh.json` 的 `android.targetSdk` 为 36。
 - 资源站接口与 CDN 多为 http，`android.usesCleartextTraffic` 已开启。
 
@@ -69,7 +69,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 `%
 ## 主题与图标
 
 - 颜色只写在 `theme.json`（`light` / `dark` 两套，色值相同、只有深色；额外 token：`highlight`（唯一强调色）、`success`、`warning`、`scrim`、`scrim-foreground`、`glass`、`glass-border`、`glass-active`（玻璃上的选中块）、`player`、分类方块的 `tile-*`），格式为 `#rrggbb` / `#rrggbbaa`。主题插件在它之上覆盖颜色（`lib/theme.ts`），新增 token 时同步更新 [plugins/theme.md](plugins/theme.md) 的 token 表。
-- 应用图标是 Android 自适应图标（绿色渐变底，前面是一枚左下角翻起的白色圆角播放键，后面斜开一叠绿色卡片）。SVG 按设计稿逐像素对齐重绘：组内坐标就是设计稿（1254px，圆角方块约 945px 见方）的像素，缩放到启动器显示的中间 72dp。设计源文件是 `assets/icon/` 下的三个 SVG（108×108dp 画布，主体在中心半径 33dp 的安全圆内）：`foreground.svg`、`background.svg`、`monochrome.svg`（Android 13+ 主题图标，只取透明度）。改了 SVG 后运行 `node tools/gen-icon.mjs`：用 Microsoft Edge 无头模式渲染成同名 864×864 PNG（`nsh.json` 引用的就是这三张），同时生成启动画面的 logo `assets/launch/logo@3x.png`（288×288，圆角方形的图标，由应用的启动遮罩 `ui/launch-cover.tsx` 显示；系统启动屏只有底色，改了底色要同时改 `nsh.json` 的 `android.launchScreen.background` 与 `theme.json` 的 `background`），并输出合成预览 `.nsh/icon-preview.png`；找不到 Edge 时用环境变量 `NTV_EDGE` 指定浏览器路径。图标配色独立于应用主题，不读 `theme.json`。
+- 应用图标是 Android 自适应图标（绿色渐变底，前面是一枚左下角翻起的白色圆角播放键，后面斜开一叠绿色卡片）。SVG 按设计稿逐像素对齐重绘：组内坐标就是设计稿（1254px，圆角方块约 945px 见方）的像素，缩放到启动器显示的中间 72dp。设计源文件是 `assets/icon/` 下的三个 SVG（108×108dp 画布，主体在中心半径 33dp 的安全圆内）：`foreground.svg`、`background.svg`、`monochrome.svg`（Android 13+ 主题图标，只取透明度）。改了 SVG 后运行 `node tools/gen-icon.mjs`：用 Chromium 内核浏览器（Edge 或 Chrome）的无头模式渲染成同名 864×864 PNG（`nsh.json` 引用的就是这三张），同时生成启动画面的 logo `assets/launch/logo@3x.png`（288×288，圆角方形的图标，由应用的启动遮罩 `ui/launch-cover.tsx` 显示；系统启动屏只有底色，改了底色要同时改 `nsh.json` 的 `android.launchScreen.background` 与 `theme.json` 的 `background`），并输出合成预览 `.nsh/icon-preview.png`；找不到浏览器时用环境变量 `NTV_BROWSER` 指定。图标配色独立于应用主题，不读 `theme.json`。
 
 ## 约定
 

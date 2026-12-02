@@ -13,7 +13,7 @@
 // The return types are what the host "accepts": the host tidies them (trimming, numbers to strings, case insensitive, dropping invalid entries),
 // so some fields are wider than the tidied form, as `id` may be a number, `kind` may be uppercase and an optional `null` counts as absent.
 // See the documentation of each extension point under docs/plugins.
-// This file is maintained with the host (tools/check-plugins.ps1 uses it to check the example and built-in plugins).
+// This file is maintained with the host (tools/check-plugins.mjs uses it to check the example and built-in plugins).
 
 declare namespace NTV {
   /** A synchronous or asynchronous result: every exported function may be `async`. */

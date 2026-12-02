@@ -12,7 +12,7 @@ import java.util.List;
 /**
  * The disc format tests (the M2TS conversion, the UDF and the format detection), run on a desktop JVM against the samples in tests/fixtures/disc (without JUnit, every method whose name starts with test being run in turn).
  * The samples: main.m2ts (ffmpeg -mpegts_m2ts_mode 1); bd.iso (UDF 2.50 burnt by Windows IMAPI2 with a metadata partition: in BDMV/STREAM
- * 00000.m2ts is small and 00001.m2ts is identical to main.m2ts); dvd.iso (VIDEO_TS only). Run: pwsh ext/ntv-player/android/test-disc.ps1
+ * 00000.m2ts is small and 00001.m2ts is identical to main.m2ts); dvd.iso (VIDEO_TS only). Run: node ext/ntv-player/android/test-disc.mjs
  */
 public final class DiscTest {
     private static Path fixtures;
@@ -33,7 +33,7 @@ public final class DiscTest {
                 e.getCause().printStackTrace(System.out);
             }
         }
-        System.out.printf("%d 个测试，%d 个失败%n", tests.size(), failed);
+        System.out.printf("%d tests, %d failed%n", tests.size(), failed);
         System.exit(failed == 0 ? 0 : 1);
     }
 

@@ -1,7 +1,7 @@
 //! The episode handed to the player, downloads and casting ([`PlayMedia`]): the URL, the headers and the transfer settings.
 //!
 //! TSX's `playUrlOf` computes it from the episode (and the URL the playback source resolved itself or a web resolver produced) and hands it to Java as it is (Java's `com.ntv.player.Media` reads the same JSON).
-//! The transfer settings are described in docs_zh/transfer.md: a single file needing several connections or a renewable URL goes through the concurrent range transfer (`com.ntv.player.transfer`).
+//! The transfer settings are described in docs/transfer.md: a single file needing several connections or a renewable URL goes through the concurrent range transfer (`com.ntv.player.transfer`).
 
 use std::collections::BTreeMap;
 

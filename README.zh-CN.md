@@ -43,7 +43,7 @@ $env:LIBCLANG_PATH = 'C:/Program Files/LLVM/bin'   # 若未设为系统环境变
 nsh check     # 类型检查（cargo check + tsc）
 nsh test      # cargo test + 无头 UI 测试
 nsh package --target android --run      # 调试签名打包并在设备/模拟器上启动
-pwsh tools/release-android.ps1 -Install # 正式签名打包并安装（见 docs_zh/release.md）
+node tools/release-android.mjs --install  # 正式签名打包并安装（见 docs_zh/release.md）
 ```
 
 ## 目录

@@ -1,0 +1,90 @@
+// The patched nsh Android runtime: the prebuilt classes.dex of nsh's distribution is replaced by one compiled from the same Java sources
+// with tools/nsh-patches/ applied, while libnsh.so is copied as it is. It writes .nsh/nsh-runtime and prints that path, which the packaging
+// takes from NSH_RUNTIME (see "nsh patches" in docs/development.md).
+//
+// The Java sources come from the nsh-platform-android crate of the same version in the cargo cache: the prebuilt classes.dex is built from
+// them (on 0.7.2 all 3426 method signatures were compared and match). They are compiled with javac and d8 (min API 26, as nsh does).
+// Only Java changes: libnsh.so calls it over JNI by class and method signatures, which a patch must not alter.
+// The result is reused while the nsh version and the patches stay the same (.nsh/nsh-runtime/stamp).
+// The patches are filed upstream; once an nsh release carries the fixes, the patches, this script and the NSH_RUNTIME lines go.
+//
+// Usage: node tools/nsh-runtime.mjs (prints only the directory to set as NSH_RUNTIME on stdout; the tools' output goes to stderr)
+// Needs JDK 17, platforms;android-36 and build-tools of the Android SDK, git, and the crate in the cargo cache (one `nsh check` puts it there).
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { androidJar, d8, javac } from "./lib/java.mjs";
+import { nsh } from "./lib/nsh.mjs";
+import { isMain, main, repo, run } from "./lib/run.mjs";
+import { filesUnder } from "../ext/ntv-player/android/aar.mjs";
+
+/** The tools' output goes to stderr, keeping stdout for the directory. */
+const QUIET = { stdio: ["ignore", 2, 2] };
+
+/** Builds (or reuses) the patched runtime and returns its directory. */
+export function patchedRuntime() {
+  const out = path.join(repo, ".nsh", "nsh-runtime");
+  const { version, dist } = nsh();
+  const installed = path.join(dist, "runtime", "android");
+  for (const profile of ["release", "dev"]) {
+    if (!existsSync(path.join(installed, profile, "lib"))) {
+      throw new Error(`nsh's Android runtime is missing (${path.join(installed, profile)}): nsh component add android`);
+    }
+  }
+  const registry = path.join(process.env.CARGO_HOME ?? path.join(os.homedir(), ".cargo"), "registry", "src");
+  const crate = existsSync(registry)
+    ? readdirSync(registry)
+        .map((index) => path.join(registry, index, `nsh-platform-android-${version}`))
+        .find((dir) => existsSync(path.join(dir, "java")))
+    : undefined;
+  if (!crate) throw new Error(`nsh-platform-android ${version} is not in the cargo cache: run nsh check once`);
+
+  const patchDir = path.join(repo, "tools", "nsh-patches");
+  const patches = readdirSync(patchDir).filter((n) => n.endsWith(".patch")).sort();
+  const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+  const stamp = [`nsh ${version}`, ...patches.map((p) => `${hash(path.join(patchDir, p))} ${p}`)].join("\n");
+  const stampFile = path.join(out, "stamp");
+  if (existsSync(stampFile) && readFileSync(stampFile, "utf8") === stamp) return out;
+
+  // Patched outside the repository: git apply run inside one resolves the paths from the repository root
+  const work = mkdtempSync(path.join(os.tmpdir(), "ntv-nsh-runtime-"));
+  try {
+    const src = path.join(work, "java");
+    cpSync(path.join(crate, "java"), src, { recursive: true });
+    for (const patch of patches) {
+      // The patches use the nsh repository's paths (a/crates/nsh-platform-android/java/...): the first 4 segments go
+      try {
+        run("git", ["-C", src, "apply", "-p4", "--whitespace=nowarn", path.join(patchDir, patch)], QUIET);
+      } catch {
+        throw new Error(`${patch} no longer applies to nsh ${version}: redo it against the new sources, or drop it if upstream fixed it`);
+      }
+    }
+    const classes = path.join(work, "classes");
+    const sources = filesUnder(src).filter((f) => f.endsWith(".java")).map((f) => path.join(src, f));
+    const jar = androidJar();
+    javac({ sources, classpath: [jar], out: classes, work, quiet: true, stdio: QUIET.stdio });
+    const dex = path.join(work, "dex");
+    mkdirSync(dex);
+    // The class files reach d8 through an argument file: two hundred of them would pass the command line limit on Windows
+    const list = path.join(work, "classes.txt");
+    writeFileSync(list, filesUnder(classes).filter((f) => f.endsWith(".class")).map((f) => path.join(classes, f).replaceAll("\\", "/")).join("\n"));
+    d8(["--release", "--min-api", "26", "--lib", jar, "--output", dex, `@${list}`], QUIET);
+
+    rmSync(out, { recursive: true, force: true });
+    for (const profile of ["release", "dev"]) {
+      const to = path.join(out, "android", profile);
+      mkdirSync(to, { recursive: true });
+      cpSync(path.join(installed, profile, "lib"), path.join(to, "lib"), { recursive: true });
+      cpSync(path.join(dex, "classes.dex"), path.join(to, "classes.dex"));
+    }
+    writeFileSync(stampFile, stamp);
+    return out;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+if (isMain(import.meta.url)) {
+  main(() => console.log(patchedRuntime()));
+}

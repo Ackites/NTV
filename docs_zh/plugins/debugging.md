@@ -4,7 +4,7 @@
 
 最快的办法：不装应用，在电脑上直接调插件的导出，看宿主整理后的结果（就是应用拿到的数据）。用的是与应用完全相同的沙箱与整理规则，只是网络换成电脑的。
 
-```powershell
+```sh
 cd ext/ntv-native
 cargo run --features cli --bin ntv-plugin -- plugins/douban.js catalog.home
 cargo run --features cli --bin ntv-plugin -- plugins/douban.js catalog.list movie_top250 1
@@ -35,24 +35,23 @@ cargo run --features cli --bin ntv-plugin -- plugins/webdav.js source.search 请
 
 ## 在真机上试
 
-插件文件放进一个目录，起静态服务器，把端口转到手机（MuMu 等模拟器同样）：
+插件文件放进一个目录，起静态服务器，把端口转到手机（模拟器同样）：
 
-```powershell
+```sh
 python -m http.server 8092 --bind 127.0.0.1
-. tools/adb.ps1; A reverse tcp:8092 tcp:8092
+adb reverse tcp:8092 tcp:8092
 ```
 
 应用里「我的 → 插件 → 添加插件」填 `http://127.0.0.1:8092/文件名.js`。改了文件：增大 `@version`，在插件页点“检查更新”。插件仓库同理（`http://127.0.0.1:8092/index.json`）。
 
-要试的接口在电脑上（假的资源站、WebDAV），同样用 `A reverse tcp:端口 tcp:端口` 转过去，插件里访问 `http://127.0.0.1:端口`（`@hosts 127.0.0.1`）。仓库里的 `tools/fake-cms.mjs` 是一个假的苹果 CMS 资源站，可以照着写。
+要试的接口在电脑上（假的资源站、WebDAV），同样用 `adb reverse tcp:<端口> tcp:<端口>` 转过去，插件里访问 `http://127.0.0.1:端口`（`@hosts 127.0.0.1`）。仓库里的 `tools/fake-cms.mjs` 是一个假的苹果 CMS 资源站，可以照着写。
 
 ## 看日志
 
 插件里的 `console.log` 与插件出错的完整信息（含脚本里的调用栈）都写进应用日志，前缀 `ntv.plugin`：
 
-```powershell
-. tools/adb.ps1
-A logcat -v brief | Select-String "ntv.plugin"
+```sh
+adb logcat -v brief | grep ntv.plugin       # PowerShell: | Select-String ntv.plugin
 ```
 
 日志内容形如（行首的级别、标签格式随平台的日志输出而定）：
@@ -99,13 +98,13 @@ ntv.plugin: 插件的 detail 出错：用户名或密码不对
 
 写一个新插件的测试：把接口的真实响应存进 `tests/fixtures/<插件>/`，照 `doc_examples.rs` 或 `source/webdav_tests.rs` 写一个按地址返回样本的 `Fetcher`，用 `catalog::list` / `source::search` 等用例函数调用插件、断言整理后的结果。
 
-```powershell
+```sh
 cd ext/ntv-native
 cargo test                       # 全部
 cargo test doc_examples          # 只跑示例插件（夸克）
 ```
 
-**类型检查**：`pwsh tools/check-plugins.ps1` 用 `plugin-sdk/tsconfig.json` 把内置插件与夸克示例按 [ntv-plugin.d.ts](../../plugin-sdk/ntv-plugin.d.ts) 检查一遍（用 `nsh check` 下载的 TypeScript 原生编译器）。改了宿主能力或返回值格式时同时改 `ntv-plugin.d.ts`，这一步会告诉你哪些插件跟着要改。
+**类型检查**：`node tools/check-plugins.mjs` 用 `plugin-sdk/tsconfig.json` 把内置插件与夸克示例按 [ntv-plugin.d.ts](../../plugin-sdk/ntv-plugin.d.ts) 检查一遍（用 `nsh check` 下载的 TypeScript 原生编译器）。改了宿主能力或返回值格式时同时改 `ntv-plugin.d.ts`，这一步会告诉你哪些插件跟着要改。
 
 **无头界面测试**：`tests/*.test.tsx` 用 `open("../App.tsx", { storage, network })`（入口相对测试文件） 预置订阅（`ntv.plugins.v1`）、配置项（`ntv.plugin-settings.v1`）、播放源实例（`ntv.instances.v1`），伪造网络（键为 `"POST https://…"`，裸地址是 GET），从添加插件到播放走完整流程。`nsh test` 一起跑。
 

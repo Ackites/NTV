@@ -1,4 +1,4 @@
-//! Tests against a real SMB server: they are skipped (with one line of explanation) when the environment variables are unset. See "SMB" in docs_zh/testing.md.
+//! Tests against a real SMB server: they are skipped (with one line of explanation) when the environment variables are unset. See "SMB" in docs/testing.md.
 //!
 //! - `NTV_SMB_TEST`: the URL of a directory, such as `smb://192.168.1.10/影视/测试`, holding at least one non-empty file (read only, nothing is written);
 //! - `NTV_SMB_TEST_USER` and `NTV_SMB_TEST_PASSWORD`: the account (a guest when unset).

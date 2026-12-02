@@ -3,7 +3,7 @@
 //! The app itself is only a framework: the media library (`catalog`), the playback source (`source`), web resolving (`resolver`) and the theme (`theme`)
 //! all come from plugins.
 //! Plugins are scripts running in a QuickJS sandbox: the built-in Douban, TMDB, liquid glass and Apple CMS plugins and the third-party ones subscribed by URL
-//! are the same thing under the same contract, see `docs_zh/plugins/`.
+//! are the same thing under the same contract, see `docs/plugins/`.
 //!
 //! Layers: `domain` (plugin manifests, media library and playback source data) ← `application` (the plugin runtime and the use cases of each extension point) ←
 //! `infrastructure` (HTTP, encodings, the script runtime and host capabilities, the plugin threads); this file only exports and turns errors into strings.
