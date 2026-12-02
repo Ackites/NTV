@@ -1,14 +1,19 @@
 // ==NTVPlugin==
 // @id          smb
 // @name        SMB 共享
-// @version     2
+// @name:en     SMB shares
+// @version     3
 // @api         2
 // @provides    source
 // @description 局域网里的 Windows 共享文件夹、NAS（SMB 2/3）；每个共享添加为一个播放源，可加进片库
+// @description:en Windows shared folders and NAS boxes on the local network (SMB 2/3); each share is added as a playback source and can join the library
 // @hosts       *
 // @field       url text 共享地址（如 smb://192.168.1.10/影视，可以带子目录）
+// @field:en    url Share address (such as smb://192.168.1.10/Movies, a subdirectory allowed)
 // @field       username text? 用户名（访客留空）
+// @field:en    username User name (empty for a guest)
 // @field       password secret? 密码
+// @field:en    password Password
 // ==/NTVPlugin==
 
 // The built-in playback source plugin: every share (or directory inside a share) is one instance with its own account, so several NAS boxes, several shares and several accounts on one box all work at once
@@ -109,10 +114,13 @@ function parseWork(id) {
 
 /** The note in a listing: a disc, a season folder, the episode count, the number of versions. */
 function remarksOf(w) {
-  if (w.disc) return "原盘";
-  if (w.folder !== undefined) return "文件夹";
-  if (w.kind === "tv") return `${w.lines[0]?.files.length ?? 0} 集`;
-  return w.lines.length > 1 ? `${w.lines.length} 个版本` : "视频";
+  if (w.disc) return i18n.pick({ en: "Disc", zh: "原盘" });
+  if (w.folder !== undefined) return i18n.pick({ en: "Folder", zh: "文件夹" });
+  if (w.kind === "tv") {
+    const count = w.lines[0]?.files.length ?? 0;
+    return i18n.pick({ en: `${count} episode${count === 1 ? "" : "s"}`, zh: `${count} 集` });
+  }
+  return w.lines.length > 1 ? i18n.pick({ en: `${w.lines.length} versions`, zh: `${w.lines.length} 个版本` }) : i18n.pick({ en: "Video", zh: "视频" });
 }
 
 /**
@@ -144,7 +152,7 @@ function primary(works) {
 
 /** Tests the connection: lists the share root once; the URL is normalized into the smb://.../ form. */
 async function validate() {
-  if (!/^smb:\/\/[^/]+\/[^/]+/i.test(normalizeUrl(config.url))) throw new Error("地址应为 smb://主机/共享名");
+  if (!/^smb:\/\/[^/]+\/[^/]+/i.test(normalizeUrl(config.url))) throw new Error(i18n.pick({ en: "The address should be smb://host/share", zh: "地址应为 smb://主机/共享名" }));
   await smb.list(root(), account());
   return { url: root() };
 }
@@ -235,7 +243,7 @@ async function detail(id) {
   });
   if (work.disc) {
     const main = await discMain(entries);
-    return main ? { ...base, lines: [{ name: "原盘", episodes: [episode(main, "正片")] }] } : null;
+    return main ? { ...base, lines: [{ name: i18n.pick({ en: "Disc", zh: "原盘" }), episodes: [episode(main, i18n.pick({ en: "Feature", zh: "正片" }))] }] } : null;
   }
   return {
     ...base,

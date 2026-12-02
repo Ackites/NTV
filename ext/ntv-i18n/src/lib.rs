@@ -7,9 +7,11 @@
 //! and casting threads.
 //!
 //! The language is one for the process: the app sets it ([`set_language`]) to the one it shows, at start before any plugin runs and
-//! on every change. Until then it is Chinese, the language the crates' tests are written against.
+//! on every change. Until then it is Chinese, the language the crates' tests are written against; a test that checks another language runs
+//! its code in [`with_language`], which holds for its own thread only (tests run in parallel).
 
 use std::{
+    cell::Cell,
     collections::HashMap,
     fmt::{Display, Write},
     sync::atomic::{AtomicBool, Ordering},
@@ -49,8 +51,30 @@ pub fn set_language(language: Language) {
     ENGLISH.store(language == Language::En, Ordering::Relaxed);
 }
 
+thread_local! {
+    /// A language this thread's code uses instead of the process's ([`with_language`]).
+    static THREAD: Cell<Option<Language>> = const { Cell::new(None) };
+}
+
+/// Runs `f` with this thread's texts in `language`, the process's language untouched: for tests of another language, which run in
+/// parallel with the rest (a sandbox call in a test runs on the test's thread).
+pub fn with_language<T>(language: Language, f: impl FnOnce() -> T) -> T {
+    /// Puts the previous language back, also when `f` panics.
+    struct Restore(Option<Language>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            THREAD.with(|t| t.set(self.0));
+        }
+    }
+    let _restore = Restore(THREAD.with(|t| t.replace(Some(language))));
+    f()
+}
+
 /// The language the texts show in now.
 pub fn language() -> Language {
+    if let Some(language) = THREAD.with(Cell::get) {
+        return language;
+    }
     if ENGLISH.load(Ordering::Relaxed) {
         Language::En
     } else {
@@ -194,5 +218,17 @@ mod tests {
         );
         set_language(Language::Zh);
         assert_eq!(language(), Language::Zh);
+    }
+
+    #[test]
+    fn a_thread_can_use_another_language_for_a_while() {
+        let texts = texts();
+        let english = with_language(Language::En, || {
+            // Nested and restored in order
+            let inner = with_language(Language::Zh, || tr!(texts, "a.hello"));
+            (tr!(texts, "a.hello"), inner)
+        });
+        assert_eq!(english, ("Hello".to_owned(), "你好".to_owned()));
+        assert_eq!(std::thread::spawn(language).join().unwrap(), language());
     }
 }

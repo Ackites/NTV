@@ -4,6 +4,8 @@
 // 2. without the season number, the bracketed content and the release tags ("庆余年", which finds "庆余年2" and "庆余年第二季");
 // 3. the main title before a colon or a dash ("碟中谍7：致命清算" → "碟中谍7"), at least two characters;
 // 4. an alternative title with Chinese characters (Douban's alternative titles, TMDB's traditional Chinese ones and so on).
+// Resource sites title their videos in Chinese, so a title without Chinese characters (a library shown in English) gives way to the first
+// Chinese alternative title, which the steps above start from, and is searched after the other alternative titles.
 // A keyword containing an earlier one would only return part of that one's results, so it is not searched. At most 3.
 // With season 2 or later picked (a multi-season show) "片名第N季" is searched first (Chinese numerals being what resource sites mostly write) and then the order above follows:
 // searching only the title mixes every season of a long-running show with other films of the same name and the first page may not hold the season wanted.
@@ -19,13 +21,15 @@ const BRACKETED = /[(（[【〔][^)）\]】〕]*[)）\]】〕]/g;
 const SUBTITLE = /\s*[:：—–]+\s*|\s+-\s+/;
 
 export function searchKeywords(target: MatchTarget): string[] {
-  const title = target.title.trim();
+  const aliases = target.aliases.map((a) => a.trim()).filter(hasHan);
+  const shown = target.title.trim();
+  const title = hasHan(shown) || aliases.length === 0 ? shown : aliases[0];
   const base = title.replace(SEASON, " ").replace(BRACKETED, " ").replace(/\s+/g, " ").trim();
   const main = base.split(SUBTITLE)[0]?.trim() ?? "";
-  const aliases = target.aliases.map((a) => a.trim()).filter(hasHan);
+  const others = title === shown ? aliases : [...aliases.slice(1), shown];
   const seasonal = target.season !== null && target.season > 1 ? `${base}第${chineseNumber(target.season)}季` : "";
   const out: string[] = [];
-  for (const keyword of [seasonal, title, base, Array.from(main).length >= 2 ? main : "", ...aliases]) {
+  for (const keyword of [seasonal, title, base, Array.from(main).length >= 2 ? main : "", ...others]) {
     if (out.length === MAX_KEYWORDS) break;
     const k = keyword.toLowerCase();
     if (!k || out.some((prev) => k.includes(prev.toLowerCase()))) continue;

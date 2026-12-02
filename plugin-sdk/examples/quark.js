@@ -1,10 +1,12 @@
 // ==NTVPlugin==
 // @id          quark-example
 // @name        夸克网盘
-// @version     9
+// @name:en     Quark Drive
+// @version     10
 // @api         2
 // @provides    source
 // @description 把整个夸克网盘当作播放源：按片名搜全盘（放在哪一层都行），文件名、文件夹名都能认（中英混写、只有年份与画质的文件名、几个版本、季文件夹、蓝光原盘）。原画播放，4 条连接分段并发（夸克按单条连接限速），也可以切到夸克转码的超清、高清、标清（省流量、老设备也解得了），直链到期前自动换新。用夸克 App 扫码登录，也可以粘贴电脑浏览器登录 pan.quark.cn 后请求头里的 Cookie
+// @description:en The whole Quark drive as a playback source: searches the drive by title (at any depth) and reads file and folder names (mixed Chinese and English, names with only a year and a quality, several versions, season folders, Blu-ray discs). Plays the original over 4 connections at once (Quark limits each connection), or Quark's Super HD, HD and SD transcodes (less data, easier for old devices), renewing direct links before they expire. Sign in with a QR code from the Quark app, or paste the Cookie of a computer browser signed in to pan.quark.cn
 // @hosts       drive.quark.cn drive-pc.quark.cn uop.quark.cn pan.quark.cn
 // @setting     COOKIE secret Cookie
 // @login       qrcode COOKIE
@@ -60,11 +62,14 @@ const PLAY = "fid:";
 const TRANSCODED = "play:";
 /** The transcode levels from low to high (in Quark's notation). */
 const RESOLUTIONS = ["low", "normal", "high", "super", "2k", "4k"];
-/** The lines offered besides the original picture: their names and the level wanted. */
+/**
+ * The lines offered besides the original picture: their names and the level wanted.
+ * @type {{ name: { en: string, zh: string }, resolution: string }[]}
+ */
 const QUALITY_LINES = [
-  { name: "超清", resolution: "super" },
-  { name: "高清", resolution: "high" },
-  { name: "标清", resolution: "normal" },
+  { name: { en: "Super HD", zh: "超清" }, resolution: "super" },
+  { name: { en: "HD", zh: "高清" }, resolution: "high" },
+  { name: { en: "SD", zh: "标清" }, resolution: "normal" },
 ];
 /** How many connections to use: 4 measured as the turning point on Quark. */
 const CONNECTIONS = 4;
@@ -83,7 +88,7 @@ const SEARCH_PAGES = 5;
 
 /** The Cookie in use: the stored one when the API reissued __puus, and a new one once the user changes the setting's Cookie. */
 function cookie() {
-  if (!config.COOKIE) throw new Error("请先在“我的 → 插件 → 夸克网盘”中填写 Cookie");
+  if (!config.COOKIE) throw new Error(i18n.pick({ en: "Fill in the Cookie under Mine → Plugins → Quark Drive first", zh: "请先在“我的 → 插件 → 夸克网盘”中填写 Cookie" }));
   const saved = storage.get("cookie");
   if (saved) {
     const { base, value } = JSON.parse(saved);
@@ -125,16 +130,16 @@ async function call(path, { method = "GET", query = "", body, base = API } = {})
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   keepCookie(r.setCookie);
-  if (r.status === 401) throw new Error("Cookie 已失效，请重新复制");
+  if (r.status === 401) throw new Error(i18n.pick({ en: "The Cookie has expired: copy it again", zh: "Cookie 已失效，请重新复制" }));
   /** @type {{ status?: number, code?: number, message?: string, data?: any, metadata?: any }} */
   let data;
   try {
     data = util.parseJson(r.body);
   } catch {
-    throw new Error(`夸克返回 HTTP ${r.status}`);
+    throw new Error(i18n.pick({ en: `Quark returned HTTP ${r.status}`, zh: `夸克返回 HTTP ${r.status}` }));
   }
   if ((data.status ?? r.status) >= 400 || (data.code ?? 0) !== 0) {
-    throw Object.assign(new Error(data.message || `夸克返回 HTTP ${r.status}`), { code: Number(data.code ?? 0) });
+    throw Object.assign(new Error(data.message || i18n.pick({ en: `Quark returned HTTP ${r.status}`, zh: `夸克返回 HTTP ${r.status}` })), { code: Number(data.code ?? 0) });
   }
   return data;
 }
@@ -256,10 +261,13 @@ function parseWork(id) {
 
 /** The note in a list: a Blu-ray, a season folder, how many episodes, how many versions. */
 function remarksOf(w) {
-  if (w.disc) return "原盘";
-  if (w.folder !== undefined) return "文件夹";
-  if (w.kind === "tv") return `${w.lines[0]?.files.length ?? 0} 集`;
-  return w.lines.length > 1 ? `${w.lines.length} 个版本` : "原画";
+  if (w.disc) return i18n.pick({ en: "Disc", zh: "原盘" });
+  if (w.folder !== undefined) return i18n.pick({ en: "Folder", zh: "文件夹" });
+  if (w.kind === "tv") {
+    const count = w.lines[0]?.files.length ?? 0;
+    return i18n.pick({ en: `${count} episode${count === 1 ? "" : "s"}`, zh: `${count} 集` });
+  }
+  return w.lines.length > 1 ? i18n.pick({ en: `${w.lines.length} versions`, zh: `${w.lines.length} 个版本` }) : i18n.pick({ en: "Original", zh: "原画" });
 }
 
 /**
@@ -382,7 +390,7 @@ async function search(keyword) {
       items.push(...shelve(f.fid, f.name, await list(f.fid)).items);
     } else {
       const p = media.parseName(f.name);
-      items.push({ id: workId(f.fid, "", f.name), title: p.title, year: p.year, aliases: p.aliases, remarks: "文件夹" });
+      items.push({ id: workId(f.fid, "", f.name), title: p.title, year: p.year, aliases: p.aliases, remarks: i18n.pick({ en: "Folder", zh: "文件夹" }) });
     }
   }
   /** @type {Map<string, typeof entries>} the containing folder → the scattered videos */
@@ -406,10 +414,10 @@ async function detail(id) {
   const base = { id, title: work.title, year: work.year, kind: work.kind, aliases: work.aliases };
   if (work.disc) {
     const main = await discMain(ref.fid);
-    return main ? { ...base, lines: [{ name: "原盘", episodes: [episode(main.fid, "正片")] }] } : null;
+    return main ? { ...base, lines: [{ name: i18n.pick({ en: "Disc", zh: "原盘" }), episodes: [episode(main.fid, i18n.pick({ en: "Feature", zh: "正片" }))] }] } : null;
   }
   const lines = work.lines.map((l) => ({
-    name: work.lines.length === 1 || !l.name ? "原画" : l.name,
+    name: work.lines.length === 1 || !l.name ? i18n.pick({ en: "Original", zh: "原画" }) : l.name,
     episodes: l.files.map((f) => episode(entries[f.index].fid, f.name)),
   }));
   for (const f of work.lines.flatMap((l) => l.files)) rememberSubtitles(entries[f.index].fid, f.subtitles, entries);
@@ -417,7 +425,7 @@ async function detail(id) {
   const transcodable = (work.lines[0]?.files ?? []).filter((f) => !/\.iso$/i.test(entries[f.index].name));
   if (transcodable.length > 0) {
     for (const q of QUALITY_LINES) {
-      lines.push({ name: q.name, episodes: transcodable.map((f) => transcodedEpisode(q.resolution, entries[f.index].fid, f.name)) });
+      lines.push({ name: i18n.pick(q.name), episodes: transcodable.map((f) => transcodedEpisode(q.resolution, entries[f.index].fid, f.name)) });
     }
   }
   return { ...base, lines };
@@ -454,11 +462,11 @@ async function resolve(url) {
   const subtitles = subtitlesOf(fid);
   const r = await call("/file/download", { method: "POST", body: { fids: [fid] } }).catch((e) => {
     // Quark caps direct links by file size (about 100 MB and above without a membership)
-    if (e.code === 23018) throw new Error("夸克限制了这个大文件的原画直链，请切到超清、高清线路");
+    if (e.code === 23018) throw new Error(i18n.pick({ en: "Quark limits the original direct link of this large file: switch to the Super HD or HD line", zh: "夸克限制了这个大文件的原画直链，请切到超清、高清线路" }));
     throw e;
   });
   const link = r.data?.[0]?.download_url;
-  if (!link) throw new Error("夸克没有给出下载地址（文件可能已删除或违规）");
+  if (!link) throw new Error(i18n.pick({ en: "Quark gave no download address (the file may be deleted or blocked)", zh: "夸克没有给出下载地址（文件可能已删除或违规）" }));
   return {
     url: link,
     headers: { Cookie: cookie(), Referer: REFERER, "User-Agent": UA },
@@ -472,13 +480,14 @@ async function resolve(url) {
 const TRANSCODE_WAITS = [1000, 2000, 3000, 4000, 5000];
 
 /** Quark's playback API error codes → the reasons shown to the user. */
+/** @type {Record<number, { en: string, zh: string }>} */
 const PLAY_ERRORS = {
-  21001: "夸克找不到这个视频",
-  21002: "夸克还在转码这个视频，请稍后再试，或先用原画",
-  21003: "夸克不能在线播放这个视频，请用原画",
-  21005: "这个文件不是视频",
-  21112: "夸克不能在线播放这个视频，请用原画",
-  22001: "夸克不能在线播放这个视频（风险文件）",
+  21001: { en: "Quark cannot find this video", zh: "夸克找不到这个视频" },
+  21002: { en: "Quark is still transcoding this video: try again later, or play the original", zh: "夸克还在转码这个视频，请稍后再试，或先用原画" },
+  21003: { en: "Quark cannot play this video online: play the original", zh: "夸克不能在线播放这个视频，请用原画" },
+  21005: { en: "This file is not a video", zh: "这个文件不是视频" },
+  21112: { en: "Quark cannot play this video online: play the original", zh: "夸克不能在线播放这个视频，请用原画" },
+  22001: { en: "Quark cannot play this video online (a flagged file)", zh: "夸克不能在线播放这个视频（风险文件）" },
 };
 
 /**
@@ -504,7 +513,7 @@ async function resolveTranscoded(spec) {
   const rank = RESOLUTIONS.indexOf(want);
   const order = [...RESOLUTIONS.slice(0, rank + 1).reverse(), ...RESOLUTIONS.slice(rank + 1)];
   const link = order.map((q) => ready.get(q)).find(Boolean);
-  if (!link) throw new Error("这个账号没有可以在线播放的转码清晰度，请用原画");
+  if (!link) throw new Error(i18n.pick({ en: "This account has no transcoded quality to play online: play the original", zh: "这个账号没有可以在线播放的转码清晰度，请用原画" }));
   return { url: link, headers: { Cookie: cookie(), Referer: REFERER, "User-Agent": UA }, expiresAt: authExpiry(link), subtitles: await subtitles };
 }
 
@@ -524,7 +533,7 @@ async function playInfo(fid) {
         continue;
       }
       const reason = PLAY_ERRORS[e.code];
-      throw reason ? new Error(reason) : e;
+      throw reason ? new Error(i18n.pick(reason)) : e;
     }
   }
 }
@@ -554,7 +563,7 @@ async function loginStart() {
   const rid = requestId();
   const data = JSON.parse(await http.get(`${LOGIN_API}/getTokenForQrcodeLogin?client_id=${LOGIN_CLIENT}&v=1.2&request_id=${rid}`));
   const token = data.data?.members?.token;
-  if (data.status !== 2000000 || !token) throw new Error(data.message || "取不到登录二维码");
+  if (data.status !== 2000000 || !token) throw new Error(data.message || i18n.pick({ en: "Cannot get the sign-in QR code", zh: "取不到登录二维码" }));
   const query = `token=${encodeURIComponent(token)}&client_id=${LOGIN_CLIENT}&ssb=weblogin&uc_param_str=&uc_biz_str=${encodeURIComponent("S:custom|OPT:SAREA@0|OPT:IMMERSIVE@1|OPT:BACK_BTN_STYLE@0")}`;
   return { qrcode: `${LOGIN_PAGE}?${query}`, session: `${rid} ${token}` };
 }
@@ -595,7 +604,7 @@ async function cookieOfTicket(ticket) {
     }
     url = r.status >= 300 && r.status < 400 && r.headers.location ? util.resolveUrl(url, r.headers.location) : "";
   }
-  if (!jar.has("__pus")) throw new Error("扫码成功了，但没拿到登录 Cookie");
+  if (!jar.has("__pus")) throw new Error(i18n.pick({ en: "Scanned, but no sign-in Cookie came back", zh: "扫码成功了，但没拿到登录 Cookie" }));
   return [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
 }
 

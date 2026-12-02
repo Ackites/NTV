@@ -1,12 +1,15 @@
 // ==NTVPlugin==
 // @id          maccms
 // @name        苹果 CMS
-// @version     7
+// @name:en     Apple CMS
+// @version     8
 // @api         2
 // @provides    source
 // @description 苹果 CMS 采集接口（V10 / V8，JSON / XML / 海洋 xmlsea，UTF-8 / GBK；兼容海洋、飞飞、马克斯、赞片、赤兔等 CMS 资源站）；每个资源站添加为一个播放源
+// @description:en The Apple CMS (MacCMS) collection API (V10 / V8, JSON / XML / Ocean xmlsea, UTF-8 / GBK; also Ocean, Feifei, Max, Zanpian, Chitu and other CMS sites); each site is added as a playback source
 // @hosts       *
 // @field       api url 接口地址
+// @field:en    api API address
 // ==/NTVPlugin==
 
 // The built-in playback source plugin: every resource site is one instance and the instance config item api is its API URL (filled in by the user, hence @hosts *).
@@ -41,7 +44,7 @@ const detailKey = (api, id) => `detail ${api} ${id}`;
  */
 function normalizeEndpoint(input) {
   let rest = String(input ?? "").trim();
-  if (!rest) throw new Error("接口地址为空");
+  if (!rest) throw new Error(i18n.pick({ en: "The API address is empty", zh: "接口地址为空" }));
   // The query string (ac, at and so on) and the fragment are decided per request and are not part of the base URL
   rest = rest.split(/[?#]/)[0];
   let scheme = "http";
@@ -50,11 +53,11 @@ function normalizeEndpoint(input) {
     scheme = rest.slice(0, sep).toLowerCase();
     rest = rest.slice(sep + 3);
   }
-  if (scheme !== "http" && scheme !== "https") throw new Error("接口地址必须以 http:// 或 https:// 开头");
+  if (scheme !== "http" && scheme !== "https") throw new Error(i18n.pick({ en: "The API address must start with http:// or https://", zh: "接口地址必须以 http:// 或 https:// 开头" }));
   const slash = rest.indexOf("/");
   const host = slash >= 0 ? rest.slice(0, slash) : rest;
   const path = slash >= 0 ? rest.slice(slash + 1) : "";
-  if (!host || /\s/.test(host)) throw new Error("接口地址缺少域名");
+  if (!host || /\s/.test(host)) throw new Error(i18n.pick({ en: "The API address has no host", zh: "接口地址缺少域名" }));
   const segments = path.split("/").filter(Boolean);
   // The response format is recognized from the content, so any format declared in the URL is dropped
   const at = segments.findIndex((s) => s.toLowerCase() === "at");
@@ -87,7 +90,7 @@ function head(body) {
 /** Parses one API response, detecting JSON or XML from the content → { page, pageCount, items }. */
 function parse(text) {
   const body = text.replace(/^\uFEFF/, "").trimStart();
-  const unrecognized = () => failure("unrecognized", `不是苹果 CMS 接口的响应：${head(body)}`);
+  const unrecognized = () => failure("unrecognized", i18n.pick({ en: `Not an Apple CMS API response: ${head(body)}`, zh: `不是苹果 CMS 接口的响应：${head(body)}` }));
   if (body.startsWith("{")) return parseJsonResponse(body);
   if (body.startsWith("<")) {
     // A web page (a site's home page, a firewall check page, a 404 page) is not an API response and is not treated as broken XML
@@ -118,12 +121,12 @@ function parseJsonResponse(body) {
   try {
     root = util.parseJson(body);
   } catch (e) {
-    throw failure("malformed", `响应格式错误：${e.message}`);
+    throw failure("malformed", i18n.pick({ en: `Malformed response: ${e.message}`, zh: `响应格式错误：${e.message}` }));
   }
   const code = integer(root.code);
   if (code !== null && code !== 1) {
     const message = text(root.msg) ?? `code ${code}`;
-    throw failure("api", `资源站返回错误：${message}`, message);
+    throw failure("api", i18n.pick({ en: `The site returned an error: ${message}`, zh: `资源站返回错误：${message}` }), message);
   }
   const items = (Array.isArray(root.list) ? root.list : []).map(jsonVod).filter(Boolean);
   return { page: integer(root.page) ?? 1, pageCount: integer(root.pagecount) ?? 1, items };
@@ -152,7 +155,7 @@ function parseXmlResponse(body, unrecognized) {
   try {
     root = util.parseXml(body);
   } catch (e) {
-    throw failure("malformed", `响应格式错误：${e.message}`);
+    throw failure("malformed", i18n.pick({ en: `Malformed response: ${e.message}`, zh: `响应格式错误：${e.message}` }));
   }
   // Most likely a web page or an error page
   if (root.tag !== "rss") throw unrecognized();
@@ -244,7 +247,7 @@ function jsonLines(from, urls) {
     .filter(Boolean);
 }
 
-/** One line's episode string; null without a single valid episode. A nameless line is called "线路N". */
+/** One line's episode string; null without a single valid episode. A nameless line is called "Line N" in the app's language. */
 function line(name, raw, index) {
   const episodes = [];
   for (const item of raw.split("#")) {
@@ -255,7 +258,7 @@ function line(name, raw, index) {
     episodes.push({ name: label, url: url.startsWith("//") ? `https:${url}` : url });
   }
   if (episodes.length === 0) return null;
-  return { name: name.trim() || `线路${index + 1}`, episodes };
+  return { name: name.trim() || i18n.pick({ en: `Line ${index + 1}`, zh: `线路${index + 1}` }), episodes };
 }
 
 /** A piece that looks like a URL: it holds :// or is a scheme-less //host/... */
@@ -288,7 +291,7 @@ function splitEpisode(item) {
 /** Fetches and parses one API response; an HTTP error throws a failure of kind status while a network failure or timeout is thrown as it is (without retrying). */
 async function fetchApi(base, params) {
   const r = await http.request({ url: endpointUrl(base, params) });
-  if (r.status < 200 || r.status >= 300) throw failure("status", `服务器返回 HTTP ${r.status}`);
+  if (r.status < 200 || r.status >= 300) throw failure("status", i18n.pick({ en: `The server returned HTTP ${r.status}`, zh: `服务器返回 HTTP ${r.status}` }));
   return parse(r.body);
 }
 
@@ -301,7 +304,7 @@ async function vodList(base, params) {
     try {
       return await fetchApi(base, [["ac", "videolist"], ...params]);
     } catch (retry) {
-      console.info(`ac=detail 失败（${e.message}），ac=videolist 也失败（${retry.message}）：${base}`);
+      console.info(`ac=detail failed (${e.message}), ac=videolist failed too (${retry.message}): ${base}`);
       throw retry;
     }
   }
@@ -309,7 +312,7 @@ async function vodList(base, params) {
 
 /** The instance's API URL (normalized). */
 function base() {
-  if (!config.api) throw new Error("请填写接口地址");
+  if (!config.api) throw new Error(i18n.pick({ en: "Fill in the API address", zh: "请填写接口地址" }));
   return normalizeEndpoint(config.api);
 }
 
@@ -330,7 +333,7 @@ export const source = {
     try {
       await vodList(api, [["wd", SEARCH_PROBE], ["pg", "1"]]);
     } catch (e) {
-      if (e.kind === "api") throw new Error(`资源站不支持按片名搜索（${e.detail}），无法用来找片`);
+      if (e.kind === "api") throw new Error(i18n.pick({ en: `The site does not search by title (${e.detail}), so it cannot be used to find videos`, zh: `资源站不支持按片名搜索（${e.detail}），无法用来找片` }));
       throw e;
     }
     return { api };

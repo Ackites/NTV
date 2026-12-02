@@ -1,10 +1,12 @@
 // ==NTVPlugin==
 // @id          liquid-glass
 // @name        液态玻璃
-// @version     3
+// @name:en     Liquid Glass
+// @version     4
 // @api         2
 // @provides    theme
 // @description 浮在画面上的导航栏、返回钮、工具组换成液态玻璃：边缘像透镜一样折射背后的画面，带一圈高光。设备不支持着色器时仍是毛玻璃
+// @description:en The floating navigation bar, back button and tool groups become liquid glass: the edges refract what is behind like a lens, with a rim of highlight. Frosted glass where the device has no shaders
 // ==/NTVPlugin==
 
 // The built-in theme plugin, and an example of how to write one (see docs/plugins/theme.md):

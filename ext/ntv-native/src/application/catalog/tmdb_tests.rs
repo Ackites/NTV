@@ -223,6 +223,51 @@ fn movie_detail() {
 }
 
 #[test]
+fn english_asks_tmdb_in_english_and_labels_in_it() {
+    let fixtures = fixtures();
+    let ext = tmdb();
+    let (sections, d) = ntv_i18n::with_language(ntv_i18n::Language::En, || {
+        let sections = block_on(home(&ext, services(&fixtures))).unwrap();
+        let d = block_on(detail(&ext, services(&fixtures), "movie/278"))
+            .unwrap()
+            .unwrap();
+        (sections, d)
+    });
+    assert_eq!(
+        (sections[0].title.as_str(), sections[1].title.as_str()),
+        ("Trending today", "Categories")
+    );
+    assert!(
+        fixtures
+            .requests
+            .borrow()
+            .iter()
+            .all(|u| u.contains("language=en-US")),
+        "{:?}",
+        fixtures.requests.borrow()
+    );
+    // The API's own names stay (the samples were recorded in Chinese) and the Chinese tables are left out
+    assert_eq!(d.runtime.as_deref(), Some("142 min"));
+    assert_eq!(d.directors[0].role.as_deref(), Some("Director"));
+    let facts: Vec<_> = d.sections[2]
+        .facts
+        .iter()
+        .map(|f| (f.label.as_str(), f.value.as_str()))
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("Release date", "1994-09-23"),
+            ("Status", "Released"),
+            ("Original language", "English"),
+            ("Production companies", "Castle Rock Entertainment"),
+            ("Budget", "$25.0 million"),
+            ("Box office", "$28.3 million"),
+        ]
+    );
+}
+
+#[test]
 fn tv_detail() {
     let ext = tmdb();
     let d = block_on(detail(&ext, services(&fixtures()), "tv/1399"))

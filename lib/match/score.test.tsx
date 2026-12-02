@@ -92,7 +92,9 @@ test("排序：强的在前，同档按分数，同分保持原顺序", () => {
 test("关键词：片名，再去掉季号与括号，再主标题，再带汉字的又名；包含前一个的不搜，最多 3 个", () => {
   expect(searchKeywords(target({ title: "庆余年 第二季", aliases: ["庆余年2", "Joy of Life 2"] }))).toEqual(["庆余年 第二季", "庆余年"]);
   expect(searchKeywords(target({ title: "碟中谍7：致命清算（上）" }))).toEqual(["碟中谍7：致命清算（上）", "碟中谍7：致命清算", "碟中谍7"]);
-  expect(searchKeywords(target({ title: "Blade Runner 2099", aliases: ["銀翼殺手2099"] }))).toEqual(["Blade Runner 2099", "銀翼殺手2099"]);
+  // A title without Chinese characters gives way to the Chinese alternative title, being searched after it
+  expect(searchKeywords(target({ title: "Blade Runner 2099", aliases: ["銀翼殺手2099"] }))).toEqual(["銀翼殺手2099", "Blade Runner 2099"]);
+  expect(searchKeywords(target({ title: "Westworld", aliases: ["西部世界"], season: 2 }))).toEqual(["西部世界第二季", "西部世界", "Westworld"]);
   expect(searchKeywords(target({ title: "哪吒之魔童闹海", aliases: ["哪吒2", "哪吒2之魔童闹海", "敖丙"] }))).toEqual(["哪吒之魔童闹海", "哪吒2", "敖丙"]);
   expect(searchKeywords(titleTarget("  繁花 "))).toEqual(["繁花"]);
   // From season 2 on "片名第N季" is searched first while season 1 works as before

@@ -1,19 +1,28 @@
 // ==NTVPlugin==
 // @id          webdav
 // @name        WebDAV
-// @version     2
+// @version     3
 // @api         2
 // @provides    source
 // @description NAS、AList / OpenList 挂载的网盘等 WebDAV 目录；每个目录添加为一个播放源，可加进片库
+// @description:en WebDAV directories of a NAS or of cloud drives mounted with AList / OpenList; each directory is added as a playback source and can join the library
 // @hosts       *
 // @field       url url 目录地址（如 https://dav.example.com/dav/影视/）
+// @field:en    url Directory address (such as https://dav.example.com/dav/Movies/)
 // @field       username text? 用户名（不用登录的留空）
+// @field:en    username User name (empty without a sign-in)
 // @field       password secret? 密码
+// @field:en    password Password
 // @field       connections select 连接数
+// @field:en    connections Connections
 // @option      connections 1 1 条
 // @option      connections 2 2 条
 // @option      connections 4 4 条
 // @option      connections 8 8 条
+// @option:en   connections 1 1 connection
+// @option:en   connections 2 2 connections
+// @option:en   connections 4 4 connections
+// @option:en   connections 8 8 connections
 // ==/NTVPlugin==
 
 // The built-in playback source plugin: every WebDAV directory is one instance (the URL is filled in by the user, hence @hosts *), following the same contract as third-party plugins in the same sandbox.
@@ -80,13 +89,17 @@ async function listDir(url) {
   });
   if (r.status === 401) {
     const challenge = (r.headers["www-authenticate"] ?? "").toLowerCase();
-    if (challenge && !challenge.includes("basic")) throw new Error("这个 WebDAV 服务器只接受 Digest 认证，请在服务器上打开 Basic 认证");
-    throw new Error(config.username ? "用户名或密码不对" : "这个 WebDAV 目录要登录，请填写用户名与密码");
+    if (challenge && !challenge.includes("basic")) throw new Error(i18n.pick({ en: "This WebDAV server only takes Digest authentication: turn on Basic authentication on the server", zh: "这个 WebDAV 服务器只接受 Digest 认证，请在服务器上打开 Basic 认证" }));
+    throw new Error(
+      config.username
+        ? i18n.pick({ en: "Wrong user name or password", zh: "用户名或密码不对" })
+        : i18n.pick({ en: "This WebDAV directory needs a sign-in: fill in the user name and password", zh: "这个 WebDAV 目录要登录，请填写用户名与密码" }),
+    );
   }
-  if (r.status === 403) throw new Error("没有权限访问这个目录");
-  if (r.status === 404) throw new Error("WebDAV 上找不到这个目录");
-  if (r.status === 405 || r.status === 501) throw new Error("这个地址不是 WebDAV 目录");
-  if (r.status !== 207) throw new Error(`WebDAV 返回 HTTP ${r.status}`);
+  if (r.status === 403) throw new Error(i18n.pick({ en: "No permission for this directory", zh: "没有权限访问这个目录" }));
+  if (r.status === 404) throw new Error(i18n.pick({ en: "The WebDAV server has no such directory", zh: "WebDAV 上找不到这个目录" }));
+  if (r.status === 405 || r.status === 501) throw new Error(i18n.pick({ en: "This address is not a WebDAV directory", zh: "这个地址不是 WebDAV 目录" }));
+  if (r.status !== 207) throw new Error(i18n.pick({ en: `WebDAV returned HTTP ${r.status}`, zh: `WebDAV 返回 HTTP ${r.status}` }));
   const self = pathOf(url);
   /** @type {{ name: string, url: string, dir: boolean, size: number }[]} */
   const entries = [];
@@ -142,10 +155,13 @@ function parseWork(id) {
 
 /** The note in a listing: a disc, a season folder, the episode count, the number of versions. */
 function remarksOf(w) {
-  if (w.disc) return "原盘";
-  if (w.folder !== undefined) return "文件夹";
-  if (w.kind === "tv") return `${w.lines[0]?.files.length ?? 0} 集`;
-  return w.lines.length > 1 ? `${w.lines.length} 个版本` : "视频";
+  if (w.disc) return i18n.pick({ en: "Disc", zh: "原盘" });
+  if (w.folder !== undefined) return i18n.pick({ en: "Folder", zh: "文件夹" });
+  if (w.kind === "tv") {
+    const count = w.lines[0]?.files.length ?? 0;
+    return i18n.pick({ en: `${count} episode${count === 1 ? "" : "s"}`, zh: `${count} 集` });
+  }
+  return w.lines.length > 1 ? i18n.pick({ en: `${w.lines.length} versions`, zh: `${w.lines.length} 个版本` }) : i18n.pick({ en: "Video", zh: "视频" });
 }
 
 /**
@@ -177,7 +193,7 @@ function primary(works) {
 
 /** Tests the connection: lists the directory once; the URL is normalized to end with /. */
 async function validate() {
-  if (!/^https?:\/\//i.test(config.url.trim())) throw new Error("地址应以 http:// 或 https:// 开头");
+  if (!/^https?:\/\//i.test(config.url.trim())) throw new Error(i18n.pick({ en: "The address should start with http:// or https://", zh: "地址应以 http:// 或 https:// 开头" }));
   await listDir(root());
   return { url: root() };
 }
@@ -270,7 +286,7 @@ async function detail(id) {
   });
   if (work.disc) {
     const main = await discMain(entries);
-    return main ? { ...base, lines: [{ name: "原盘", episodes: [episode(main.url, "正片")] }] } : null;
+    return main ? { ...base, lines: [{ name: i18n.pick({ en: "Disc", zh: "原盘" }), episodes: [episode(main.url, i18n.pick({ en: "Feature", zh: "正片" }))] }] } : null;
   }
   return {
     ...base,

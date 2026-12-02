@@ -1,10 +1,12 @@
 // ==NTVPlugin==
 // @id           douban
 // @name         豆瓣
-// @version      7
+// @name:en      Douban
+// @version      8
 // @api          2
 // @provides     catalog
 // @description  豆瓣电影与剧集榜单、影视资料与搜索（m.douban.com 移动端接口）
+// @description:en Douban's movie and series rankings, details and search (the m.douban.com mobile API)
 // @hosts        m.douban.com
 // @imageReferer https://m.douban.com/
 // ==/NTVPlugin==
@@ -23,35 +25,41 @@ const PAGE_SIZE = 20;
 const KINDS = ["movie", "tv"];
 
 /** The list rows of the home page (Douban's subject_collection) in order; the first is the hero (the first row of landscape still cards when there is no playback history). */
+/** @type {[string, { en: string, zh: string }][]} */
 const ROWS = [
-  ["movie_real_time_hotest", "实时热门电影"],
-  ["tv_real_time_hotest", "实时热门剧集"],
-  ["movie_showing", "影院热映"],
-  ["movie_hot_gaia", "豆瓣热门电影"],
-  ["tv_hot", "近期热门剧集"],
-  ["movie_weekly_best", "一周口碑电影榜"],
-  ["tv_chinese_best_weekly", "华语口碑剧集榜"],
-  ["tv_global_best_weekly", "全球口碑剧集榜"],
-  ["movie_top250", "豆瓣电影 Top250"],
+  ["movie_real_time_hotest", { en: "Trending movies", zh: "实时热门电影" }],
+  ["tv_real_time_hotest", { en: "Trending series", zh: "实时热门剧集" }],
+  ["movie_showing", { en: "In theaters", zh: "影院热映" }],
+  ["movie_hot_gaia", { en: "Popular on Douban", zh: "豆瓣热门电影" }],
+  ["tv_hot", { en: "Popular series", zh: "近期热门剧集" }],
+  ["movie_weekly_best", { en: "Top movies this week", zh: "一周口碑电影榜" }],
+  ["tv_chinese_best_weekly", { en: "Top Chinese series this week", zh: "华语口碑剧集榜" }],
+  ["tv_global_best_weekly", { en: "Top series worldwide this week", zh: "全球口碑剧集榜" }],
+  ["movie_top250", { en: "Douban Top 250", zh: "豆瓣电影 Top250" }],
 ];
 
 /** Category tiles: tapping one opens its list; icon is the icon on the tile. */
 const CATEGORIES = [
-  { list: "tv_domestic", title: "国产剧", icon: "tv" },
-  { list: "tv_american", title: "美剧", icon: "clapper" },
-  { list: "tv_korean", title: "韩剧", icon: "heart" },
-  { list: "tv_japanese", title: "日剧", icon: "sun" },
-  { list: "tv_animation", title: "动画", icon: "sparkles" },
-  { list: "show_hot", title: "综艺", icon: "mic" },
+  { list: "tv_domestic", title: { en: "Chinese series", zh: "国产剧" }, icon: "tv" },
+  { list: "tv_american", title: { en: "US series", zh: "美剧" }, icon: "clapper" },
+  { list: "tv_korean", title: { en: "Korean series", zh: "韩剧" }, icon: "heart" },
+  { list: "tv_japanese", title: { en: "Japanese series", zh: "日剧" }, icon: "sun" },
+  { list: "tv_animation", title: { en: "Animation", zh: "动画" }, icon: "sparkles" },
+  { list: "show_hot", title: { en: "Variety shows", zh: "综艺" }, icon: "mic" },
 ];
 
-/** The home page: a row of large still cards, then the category tiles and then one poster row per list (the entries come from `list`, which the host calls on demand). */
+/** The home page: a row of large still cards, then the category tiles and then one poster row per list (the entries come from `list`, which the host calls on demand), titled in the app's language. */
 function home() {
   const [[heroId, heroTitle], ...rest] = ROWS;
   return [
-    { id: heroId, title: heroTitle, layout: "hero", list: heroId },
-    { id: "categories", title: "分类", layout: "tiles", items: CATEGORIES },
-    ...rest.map(([id, title]) => ({ id, title, layout: "posters", list: id })),
+    { id: heroId, title: i18n.pick(heroTitle), layout: "hero", list: heroId },
+    {
+      id: "categories",
+      title: i18n.pick({ en: "Categories", zh: "分类" }),
+      layout: "tiles",
+      items: CATEGORIES.map((c) => ({ ...c, title: i18n.pick(c.title) })),
+    },
+    ...rest.map(([id, title]) => ({ id, title: i18n.pick(title), layout: "posters", list: id })),
   ];
 }
 
@@ -95,9 +103,9 @@ async function detail(id) {
   const base = media(subject, kind);
   // Facts: aliases, the release date (the first airing for a series) and the language; missing ones are left out
   const facts = [
-    ["又名", (subject.aka || []).slice(0, 3).join(" / ")],
-    [kind === "tv" ? "首播" : "上映日期", (subject.pubdate || []).join(" / ")],
-    ["语言", (subject.languages || []).join(" / ")],
+    [i18n.pick({ en: "Also known as", zh: "又名" }), (subject.aka || []).slice(0, 3).join(" / ")],
+    [kind === "tv" ? i18n.pick({ en: "First aired", zh: "首播" }) : i18n.pick({ en: "Release date", zh: "上映日期" }), (subject.pubdate || []).join(" / ")],
+    [i18n.pick({ en: "Languages", zh: "语言" }), (subject.languages || []).join(" / ")],
   ]
     .filter(([, value]) => value)
     .map(([label, value]) => ({ label, value }));
@@ -120,7 +128,7 @@ async function detail(id) {
     sections: [
       { id: "overview" },
       { id: "people" },
-      { id: "facts", title: "资料", layout: "facts", items: facts },
+      { id: "facts", title: i18n.pick({ en: "Details", zh: "资料" }), layout: "facts", items: facts },
       { id: "stills" },
       { id: "related" },
     ],
