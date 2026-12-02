@@ -5,6 +5,32 @@ import { parseIndex } from "./plugin-index";
 
 const BASE = "https://repo.example/ntv/index.json";
 
+test("plugin repositories give each language's names and descriptions, the plain ones otherwise", () => {
+  const source = JSON.stringify({
+    ntvPluginIndex: 2,
+    name: "示例仓库",
+    "name:en": "Example repository",
+    plugins: [
+      { url: "a.js", name: "甲", "name:en": "A", provides: ["catalog"], description: "说明", "description:en": "Notes" },
+      { url: "b.js", name: "乙", provides: ["source"] },
+      // Only a language's name: the plain one is required, so it is skipped
+      { url: "c.js", "name:en": "C", provides: ["source"] },
+    ],
+  });
+  const english = parseIndex(source, BASE, "en");
+  expect(english?.name).toBe("Example repository");
+  expect(english?.entries.map((e) => [e.name, e.description])).toEqual([
+    ["A", "Notes"],
+    ["乙", null],
+  ]);
+  const chinese = parseIndex(source, BASE, "zh");
+  expect(chinese?.name).toBe("示例仓库");
+  expect(chinese?.entries.map((e) => [e.name, e.description])).toEqual([
+    ["甲", "说明"],
+    ["乙", null],
+  ]);
+});
+
 test("插件仓库：相对地址换成绝对地址，功能只认识的，无效与重复的条目跳过", () => {
   setLocale("zh-CN");
   const index = parseIndex(

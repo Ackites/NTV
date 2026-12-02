@@ -75,6 +75,7 @@ One JSON file lists several of your plugins, so a user adds it once and then bro
 | `name` | Required, the repository name |
 | `description` | Optional |
 | `plugins` | Required, an array; each item has `url` (required, may be relative to the repository file), `name` (required), `provides` (required, the capabilities the plugin provides, written like the manifest's `@provides`: `catalog`, `source`, `resolver`, `theme`, at least one recognized), `description` (optional). Invalid and duplicate entries are skipped individually, at most 200 are read |
+| `name:en`, `description:en`, … | Optional, at the top and in each item: the name or description in that language, shown where the app shows it (`en`, `zh`), as the manifest's `@name:en` is; the plain field stays required as the fallback |
 
 The user enters the repository URL on the "Add plugin" page; the app recognizes it as a repository (JSON with `ntvPluginIndex`), records it and opens it: it lists the plugins inside (the subtitle naming the capabilities and the description, with a capability filter at the top), marks the subscribed ones "installed" and offers "Add" for the rest (the same confirmation flow). `provides` is only used for grouping and display: the capabilities and hosts in the confirmation come from the plugin file's own manifest, so keep the two in step. The added repositories are listed at the bottom of "Mine → Plugins" and the index is downloaded again every time it is opened, so plugins newly added to a repository show up immediately. Removing a repository does not affect the plugins already installed from it.
 
@@ -85,5 +86,5 @@ A repository is only a catalogue: every plugin is still subscribed by its own UR
 - [ ] `@id` is final and will not change; `@version` is larger than the previous one; `@api 2`
 - [ ] `@hosts` lists only the hosts actually needed
 - [ ] No secrets in the file: anything secret uses `@setting` / `@field` of type `secret`
-- [ ] Errors give a clear Chinese reason; a missing config item says where to fill it in
+- [ ] Errors give a clear reason (in both languages with `i18n.pick`); a missing config item says where to fill it in
 - [ ] Walked through on a device from adding to using it (see [debugging and testing](debugging.md))

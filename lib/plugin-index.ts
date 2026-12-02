@@ -6,12 +6,13 @@
 //   "ntvPluginIndex": 2,
 //   "name": "示例插件库",
 //   "description": "optional",
-//   "plugins": [{ "url": "douban-plus.js", "name": "豆瓣增强", "provides": ["catalog"], "description": "optional" }]
+//   "plugins": [{ "url": "douban-plus.js", "name": "豆瓣增强", "name:en": "Douban Plus", "provides": ["catalog"], "description": "optional" }]
 // }
 //
 // A plugin URL may be relative (to the repository file) and an invalid entry (without a URL, a name or a capability) is skipped on its own.
+// "name:en", "description:en" and the like give a language's texts, read where the app shows it, as the manifest's @name:en is.
 import type { Capability } from "ntv-native";
-import { t } from "./i18n";
+import { t, uiLanguage } from "./i18n";
 
 /** The index format's version, which has to match (a newer app cannot read it and an older one lacks the capability grouping). */
 export const INDEX_FORMAT = 2;
@@ -39,11 +40,14 @@ export interface PluginIndex {
 
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
+/** `key` in `language` (`"name:en"`), else the plain one. */
+const localized = (o: Record<string, unknown>, key: string, language: string) => text(o[`${key}:${language}`]) ?? text(o[key]);
+
 /**
- * Reads a plugin repository, giving null when `text` is not one (a plugin's source, say) and throwing a Chinese reason when it is one in the wrong format.
- * `baseUrl` is the repository file's URL, used to resolve relative ones.
+ * Reads a plugin repository, giving null when `text` is not one (a plugin's source, say) and throwing a reason when it is one in the wrong format.
+ * `baseUrl` is the repository file's URL, used to resolve relative ones; the names and descriptions are those of `language` where the repository has them.
  */
-export function parseIndex(source: string, baseUrl: string): PluginIndex | null {
+export function parseIndex(source: string, baseUrl: string, language: string = uiLanguage()): PluginIndex | null {
   const trimmed = source.trim();
   if (!trimmed.startsWith("{")) return null;
   let raw: unknown;
@@ -68,13 +72,13 @@ export function parseIndex(source: string, baseUrl: string): PluginIndex | null 
   for (const item of r.plugins.slice(0, MAX_ENTRIES)) {
     const e = (typeof item === "object" && item !== null ? item : {}) as Record<string, unknown>;
     const url = absolute(text(e.url), baseUrl);
-    const entryName = text(e.name);
+    const entryName = text(e.name) && localized(e, "name", language);
     const provides = capabilities(e.provides);
     if (!url || !entryName || provides.length === 0 || seen.has(url)) continue;
     seen.add(url);
-    entries.push({ url, name: entryName, provides, description: text(e.description) });
+    entries.push({ url, name: entryName, provides, description: localized(e, "description", language) });
   }
-  return { name, description: text(r.description), entries };
+  return { name: localized(r, "name", language) ?? name, description: localized(r, "description", language), entries };
 }
 
 /** The capability list: recognized ones only, deduplicated and in written order, empty when it is not an array. */
