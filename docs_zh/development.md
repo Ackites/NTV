@@ -80,4 +80,5 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 `%
 - **键盘与点按**：装着输入框、或与输入框同屏的滚动视图设 `keyboardShouldPersistTaps={TAP_THROUGH}`（`ui/keyboard.ts`；`PageBody`、`Panel`、海报网格已设）。nsh 默认的 `"never"` 让键盘弹出时第一下点按只收起键盘，表单要点两次“保存”。`Button`、`Pressable` 按下时先收起键盘。
 - **页面不加说明文字**：不写分组下的解释、输入框下的提示、空状态里的操作指引、功能介绍段落。界面靠标题、图标、徽章和控件状态（禁用等）自己说明白；只显示信息与状态（版本、数量、出错原因、“正在使用”）。所以 `ListSection` 没有 footer、`Field` 没有 hint。
 - 存储键带版本号（如 `ntv.history.v3`，全部键见 [architecture.md](architecture.md#插件的状态store)）；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
-- 提交信息中文，前缀 `feat:` / `fix:` / `refactor:` / `perf:` / `chore:` / `docs:`。
+- 标识符用英文，测试函数名也是：Rust 测试用 `snake_case` 写成一句话，说明检查的行为（`refused_login_fails_without_going_online`），Java 测试用 `testCamelCase`（测试运行器按 `test` 前缀找方法）。给用户看的文字仍用中文。
+- 提交信息英文，前缀 `feat:` / `fix:` / `refactor:` / `perf:` / `test:` / `style:` / `chore:` / `docs:`。
