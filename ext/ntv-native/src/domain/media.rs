@@ -1,8 +1,8 @@
-//! Media library data (the `catalog` extension point): media entries, details, people and paging. //! It comes from media library plugins (Douban and so on) and has nothing to do with playback sources.
+//! Media library data (the `catalog` extension point): media entries, details, people and paging. It comes from media library plugins (Douban and so on) and has nothing to do with playback sources.
 //! How the home and detail pages are arranged is in [`super::section`].
 //!
-//! These types are both the data exported to TSX (`JsObject`, fields in camelCase) and the format of //! plugin return values
-//! (`Deserialize`, camelCase as well). What a plugin returns is normalized by [`Media::normalize`] and //! the like: trimming,
+//! These types are both the data exported to TSX (`JsObject`, fields in camelCase) and the format of plugin return values
+//! (`Deserialize`, camelCase as well). What a plugin returns is normalized by [`Media::normalize`] and the like: trimming,
 //! treating an empty string as absent and clamping the rating to (0, 10].
 
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::section::Section;
 
-/// The kind of a media. The plugin's spelling is case insensitive and may carry spaces (`" TV "`); an /// unrecognized one makes the whole media invalid.
+/// The kind of a media. The plugin's spelling is case insensitive and may carry spaces (`" TV "`); an unrecognized one makes the whole media invalid.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MediaKind {
@@ -60,7 +60,7 @@ pub struct Media {
     /// The landscape backdrop URL.
     #[serde(default)]
     pub backdrop: Option<String>,
-    /// The title logo (an image with a transparent background); the detail page shows it instead of a     /// large title when present.
+    /// The title logo (an image with a transparent background); the detail page shows it instead of a large title when present.
     #[serde(default)]
     pub logo: Option<String>,
     /// The card subtitle, such as "更新至12集" or "2026 / 中国大陆 / 古装".
@@ -72,7 +72,7 @@ pub struct Media {
 }
 
 impl Media {
-    /// Normalizes an entry a plugin returned; `None` when the id or title is missing (an unrecognized     /// kind is already invalid at deserialization).
+    /// Normalizes an entry a plugin returned; `None` when the id or title is missing (an unrecognized kind is already invalid at deserialization).
     pub fn normalize(mut self) -> Option<Self> {
         self.id = self.id.trim().to_owned();
         self.title = self.title.trim().to_owned();
@@ -123,7 +123,7 @@ impl Person {
     }
 }
 
-/// One season of a series: when the media library has a multi-season show as one entry (TMDB) it lists /// the seasons, and the detail page picks one and matches playback sources per season.
+/// One season of a series: when the media library has a multi-season show as one entry (TMDB) it lists the seasons, and the detail page picks one and matches playback sources per season.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Season {
@@ -195,17 +195,17 @@ pub struct MediaDetail {
     /// More landscape stills.
     #[serde(default)]
     pub backdrops: Vec<String>,
-    /// Aliases (other translations, regional titles, Simplified and Traditional spellings and so on),     /// compared like the title when matching playback sources; excludes the title and original title.
+    /// Aliases (other translations, regional titles, Simplified and Traditional spellings and so on), compared like the title when matching playback sources; excludes the title and original title.
     #[serde(default, deserialize_with = "lenient::strings")]
     pub aliases: Vec<String>,
-    /// External ids keyed by lowercase site name: `douban` (the Douban entry id), `tmdb`, `imdb`. A     /// playback source video carrying the same key is recognized as the same work by it.
+    /// External ids keyed by lowercase site name: `douban` (the Douban entry id), `tmdb`, `imdb`. A playback source video carrying the same key is recognized as the same work by it.
     #[serde(default, deserialize_with = "lenient::string_map")]
     pub ids: BTreeMap<String, String>,
-    /// The seasons (series only, and only when the media library has the seasons as one entry), sorted     /// by number. A badly written season is dropped on its own.
+    /// The seasons (series only, and only when the media library has the seasons as one entry), sorted by number. A badly written season is dropped on its own.
     #[serde(default, deserialize_with = "lenient::list")]
     pub seasons: Vec<Season>,
-    /// The sections of the detail body (below the playback area), normalized; the default order of the     /// built-in sections when the plugin writes no `sections`.
-    /// The `sections` a plugin returns are read and normalized by the use case layer on their own     /// ([`super::normalize_sections`]) and are not deserialized here.
+    /// The sections of the detail body (below the playback area), normalized; the default order of the built-in sections when the plugin writes no `sections`.
+    /// The `sections` a plugin returns are read and normalized by the use case layer on their own ([`super::normalize_sections`]) and are not deserialized here.
     #[serde(skip_deserializing)]
     pub sections: Vec<Section>,
 }
@@ -280,7 +280,7 @@ pub(super) fn clean_texts(values: Vec<String>, limit: usize) -> Vec<String> {
     out
 }
 
-/// External ids: keys trimmed and lowercased, values trimmed; entries with an empty key or value are /// dropped, at most [`MAX_IDS`].
+/// External ids: keys trimmed and lowercased, values trimmed; entries with an empty key or value are dropped, at most [`MAX_IDS`].
 pub(super) fn clean_ids(ids: BTreeMap<String, String>) -> BTreeMap<String, String> {
     ids.into_iter()
         .filter_map(|(key, value)| Some((clean(Some(key))?.to_lowercase(), clean(Some(value))?)))
@@ -310,14 +310,14 @@ pub(crate) mod lenient {
         }
     }
 
-    /// The kind of a media: case insensitive, spaces removed; an unrecognized one is an error (the     /// whole media is invalid).
+    /// The kind of a media: case insensitive, spaces removed; an unrecognized one is an error (the whole media is invalid).
     pub fn media_kind<'de, D: Deserializer<'de>>(d: D) -> Result<super::MediaKind, D::Error> {
         let text = String::deserialize(d)?;
         super::MediaKind::parse(&text)
             .ok_or_else(|| D::Error::custom(format!("kind 应为 movie 或 tv：{text}")))
     }
 
-    /// The kind of a playback source video: case insensitive, spaces removed; `None` when absent, not     /// a string or unrecognized (taken as uncertain).
+    /// The kind of a playback source video: case insensitive, spaces removed; `None` when absent, not a string or unrecognized (taken as uncertain).
     pub fn source_kind<'de, D: Deserializer<'de>>(
         d: D,
     ) -> Result<Option<crate::domain::SourceKind>, D::Error> {
@@ -336,8 +336,8 @@ pub(crate) mod lenient {
         }
     }
 
-    /// A list of strings: the strings and numbers of an array, other items skipped; a single string     /// counts as one item; null is empty.
-    /// Used for the nice-to-have fields (aliases, cast): a badly written item is dropped instead of     /// invalidating the whole video.
+    /// A list of strings: the strings and numbers of an array, other items skipped; a single string counts as one item; null is empty.
+    /// Used for the nice-to-have fields (aliases, cast): a badly written item is dropped instead of invalidating the whole video.
     pub fn strings<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
         Ok(match Value::deserialize(d)? {
             Value::Array(items) => items.into_iter().filter_map(scalar).collect(),
@@ -345,7 +345,7 @@ pub(crate) mod lenient {
         })
     }
 
-    /// A list of objects: the items of an array that read as `T`, unreadable ones skipped on their own;     /// empty when it is not an array.
+    /// A list of objects: the items of an array that read as `T`, unreadable ones skipped on their own; empty when it is not an array.
     pub fn list<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
         d: D,
     ) -> Result<Vec<T>, D::Error> {
@@ -358,7 +358,7 @@ pub(crate) mod lenient {
         })
     }
 
-    /// The connection count: a number (or a numeric string), rounded and clamped to     /// 1 to [`MAX_CONNECTIONS`](crate::domain::MAX_CONNECTIONS);
+    /// The connection count: a number (or a numeric string), rounded and clamped to 1 to [`MAX_CONNECTIONS`](crate::domain::MAX_CONNECTIONS);
     /// `None` when absent or badly written (the host decides, 1 for an episode).
     pub fn connections<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
         let n = match Value::deserialize(d)? {
@@ -372,7 +372,7 @@ pub(crate) mod lenient {
         }))
     }
 
-    /// A timestamp (milliseconds): a positive finite number (or numeric string); `None` when absent or     /// badly written.
+    /// A timestamp (milliseconds): a positive finite number (or numeric string); `None` when absent or badly written.
     pub fn timestamp<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
         let n = match Value::deserialize(d)? {
             Value::Number(n) => n.as_f64(),
@@ -382,7 +382,7 @@ pub(crate) mod lenient {
         Ok(n.filter(|n| n.is_finite() && *n > 0.0))
     }
 
-    /// A key to string map: values are strings or numbers, other items skipped; empty when it is not an     /// object.
+    /// A key to string map: values are strings or numbers, other items skipped; empty when it is not an object.
     pub fn string_map<'de, D: Deserializer<'de>>(
         d: D,
     ) -> Result<std::collections::BTreeMap<String, String>, D::Error> {

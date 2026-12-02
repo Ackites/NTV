@@ -1,14 +1,14 @@
-//! Login (the manifest's `@login qrcode config item`): "scan to sign in", writing the credential the //! login yields into the config item declared.
+//! Login (the manifest's `@login qrcode config item`): "scan to sign in", writing the credential the login yields into the config item declared.
 //!
 //! Login happens at whichever level the config item lives on ([`LoginSpec::level`]):
-//! - Plugin level (`@setting`): scan on the plugin page, one credential per plugin (such as a Quark //!   cloud drive that only takes one account);
-//! - Instance level (`@field`): scan while adding or editing a playback source, one credential per //!   playback source (one plugin reaching several cloud drives, or several accounts of one).
-//!   The `config` that `login.start` / `login.poll` then receive holds the config items already //!   filled in for this playback source (such as which cloud drive was chosen).
+//! - Plugin level (`@setting`): scan on the plugin page, one credential per plugin (such as a Quark cloud drive that only takes one account);
+//! - Instance level (`@field`): scan while adding or editing a playback source, one credential per playback source (one plugin reaching several cloud drives, or several accounts of one).
+//!   The `config` that `login.start` / `login.poll` then receive holds the config items already filled in for this playback source (such as which cloud drive was chosen).
 //!
 //! Scanning is the only method so far. The flow:
-//! 1. The host calls `login.start()`, the plugin returns the text to encode as a QR code and this //!    login's session ([`QrLogin`]);
-//! 2. The host draws the text as a QR code ([`QrMatrix`]) and calls `login.poll(session)` //!    ([`LoginPoll`]) every 2 seconds until it is scanned and confirmed, expires or the user closes it;
-//! 3. Once confirmed the plugin hands back that level's config items in `values` (such as //!    `{ COOKIE: "..." }`) and the host adopts them by the same rules as `validate`, saves them and //!    tests the connection.
+//! 1. The host calls `login.start()`, the plugin returns the text to encode as a QR code and this login's session ([`QrLogin`]);
+//! 2. The host draws the text as a QR code ([`QrMatrix`]) and calls `login.poll(session)` ([`LoginPoll`]) every 2 seconds until it is scanned and confirmed, expires or the user closes it;
+//! 3. Once confirmed the plugin hands back that level's config items in `values` (such as `{ COOKIE: "..." }`) and the host adopts them by the same rules as `validate`, saves them and tests the connection.
 
 use std::collections::BTreeMap;
 
@@ -41,7 +41,7 @@ pub struct LoginSpec {
     pub kind: LoginKind,
     /// The config item (text-like) the credential the login yields is stored in.
     pub field: String,
-    /// Which level this config item is on: it decides whether "scan to sign in" appears on the plugin     /// page or on the add / edit playback source page.
+    /// Which level this config item is on: it decides whether "scan to sign in" appears on the plugin page or on the add / edit playback source page.
     pub level: ConfigLevel,
 }
 
@@ -60,10 +60,10 @@ impl LoginKind {
 pub struct QrLogin {
     /// The text to encode as a QR code (usually a URL).
     pub qrcode: String,
-    /// This login's session, handed back to `login.poll(session)` unchanged (in whatever form the     /// plugin defines, such as a token the server gives).
+    /// This login's session, handed back to `login.poll(session)` unchanged (in whatever form the plugin defines, such as a token the server gives).
     #[serde(deserialize_with = "lenient::string")]
     pub session: String,
-    /// How many seconds until the QR code expires; when omitted the host decides by the expired state     /// (`expired`).
+    /// How many seconds until the QR code expires; when omitted the host decides by the expired state (`expired`).
     #[serde(default)]
     pub expires_in: Option<u32>,
 }
@@ -78,7 +78,7 @@ impl QrLogin {
     }
 }
 
-/// How far a scan login has got. The plugin's spelling is case insensitive; an unrecognized one /// counts as still waiting.
+/// How far a scan login has got. The plugin's spelling is case insensitive; an unrecognized one counts as still waiting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LoginStatus {
@@ -104,16 +104,16 @@ impl LoginStatus {
     }
 }
 
-/// The result of `login.poll(session)` (normalized: `values` only holds the config items declared on /// that level whose types match, stored as strings).
+/// The result of `login.poll(session)` (normalized: `values` only holds the config items declared on that level whose types match, stored as strings).
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginPoll {
     pub status: LoginStatus,
-    /// The config items to write once logged in (on the same level as the declared one); empty in the     /// other states.
+    /// The config items to write once logged in (on the same level as the declared one); empty in the other states.
     pub values: BTreeMap<String, String>,
 }
 
-/// An encoded QR code: `size` × `size` modules, `modules` holding one character per module row by row /// (`1` dark, `0` light), without the quiet zone around it.
+/// An encoded QR code: `size` × `size` modules, `modules` holding one character per module row by row (`1` dark, `0` light), without the quiet zone around it.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize)]
 pub struct QrMatrix {
     pub size: u32,
@@ -121,7 +121,7 @@ pub struct QrMatrix {
 }
 
 impl QrMatrix {
-    /// Encodes `text` as a QR code (error correction level M: no icon goes in the middle, so it is     /// enough); `None` when it does not fit.
+    /// Encodes `text` as a QR code (error correction level M: no icon goes in the middle, so it is enough); `None` when it does not fit.
     pub fn encode(text: &str) -> Option<Self> {
         let code = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::M).ok()?;
         let size = code.width() as u32;
