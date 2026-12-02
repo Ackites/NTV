@@ -5,6 +5,7 @@
 // Adding returns to the page it came from (the library or the library directories) and starts scanning that directory.
 import { resource, Scroll, View } from "nsh";
 import { Sources } from "ntv-native";
+import { cancellable } from "../lib/cancel";
 import { errorMessage } from "../lib/error";
 import { scanRoot } from "../lib/library/scan";
 import { nav, rootStack } from "../nav";
@@ -27,11 +28,12 @@ export function LibraryPick(props: { instance?: string; trail: Step[] }) {
 function SourceList() {
   const probes = resource(
     () => (instancesLoaded() ? activeInstances() : null),
-    (sources) =>
+    // Leaving the page (or a reload) cancels the listings still running instead of letting them run on to the plugin's time limit
+    (sources, { signal }) =>
       Promise.all(
         sources.map(async (source) => {
           try {
-            return { source, supported: (await Sources.browse(source.ref, "")) !== null, error: null };
+            return { source, supported: (await Sources.browse(cancellable(source.ref, signal), "")) !== null, error: null };
           } catch (e) {
             return { source, supported: true, error: errorMessage(e) };
           }
@@ -80,7 +82,7 @@ function FolderList(props: { instance: string; trail: Step[] }) {
   };
   const page = resource(
     () => source(),
-    (s) => Sources.browse(s.ref, path()),
+    (s, { signal }) => Sources.browse(cancellable(s.ref, signal), path()),
   );
   const title = () => props.trail[props.trail.length - 1]?.name ?? source()?.instance.name ?? "片库目录";
   const added = () => hasRoot(props.instance, path());
