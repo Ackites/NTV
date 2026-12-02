@@ -517,7 +517,7 @@ async function resolveTranscoded(spec) {
   return { url: link, headers: { Cookie: cookie(), Referer: REFERER, "User-Agent": UA }, expiresAt: authExpiry(link), subtitles: await subtitles };
 }
 
-/** Asks Quark for this video's transcode, waiting and asking again while it runs (21002) and turning any other error into a Chinese reason. */
+/** Asks Quark for this video's transcode, waiting and asking again while it runs (21002) and turning any other error into a reason in the app's language. */
 async function playInfo(fid) {
   for (let i = 0; ; i++) {
     try {

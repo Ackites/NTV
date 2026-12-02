@@ -33,7 +33,7 @@ export function capabilityLabel(capability: Capability): string {
 
 /**
  * Tidies the URL the user filled in: surrounding whitespace trimmed and http(s) only accepted,
- * with a GitHub file page (`github.com/user/repo/blob/branch/path`) turned into the raw file URL. An invalid URL throws a Chinese reason.
+ * with a GitHub file page (`github.com/user/repo/blob/branch/path`) turned into the raw file URL. An invalid URL throws a reason.
  */
 export function normalizePluginUrl(input: string): string {
   const url = input.trim();
@@ -50,7 +50,7 @@ class TooLarge extends Error {
   }
 }
 
-/** Downloads the text at a URL, throwing a Chinese reason on a network failure or an oversized file. When the declared size in the headers is already too large the body is not read. */
+/** Downloads the text at a URL, throwing a reason on a network failure or an oversized file. When the declared size in the headers is already too large the body is not read. */
 export async function downloadText(url: string): Promise<string> {
   let text: string;
   try {
@@ -69,13 +69,13 @@ export async function downloadText(url: string): Promise<string> {
 /** Whether what was pasted is a plugin script (with an `==NTVPlugin==` declaration block) rather than a URL. */
 export const isScript = (text: string) => text.includes("==NTVPlugin==");
 
-/** Validates a pasted script's size and manifest, throwing a Chinese reason when it is not a valid plugin. */
+/** Validates a pasted script's size and manifest, throwing a reason when it is not a valid plugin. */
 export function checkScript(text: string): Downloaded {
   if (text.length > MAX_SIZE) throw new TooLarge();
   return checkPlugin(null, text.trim());
 }
 
-/** Reads a source's manifest, throwing a Chinese reason when it is not a valid plugin. */
+/** Reads a source's manifest, throwing a reason when it is not a valid plugin. */
 export function checkPlugin(url: string | null, source: string): Downloaded {
   try {
     return { url, source, manifest: Plugins.manifest(source, uiLanguage()) };

@@ -315,7 +315,7 @@ export function playerSession(deps: {
   };
 
   const onError = (e: PlaybackError) => {
-    // The raw error code and message only go to the log while the UI shows a Chinese explanation
+    // The raw error code and message only go to the log while the UI shows an explanation in the app's language
     console.warn(`ntv.player: playback error code=${e.code ?? ""} status=${e.status ?? ""} message=${e.message}`);
     batch(() => {
       error.set(describePlaybackError(e));

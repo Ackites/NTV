@@ -16,7 +16,7 @@
 // - list(id, page)      → { items: Media[], hasMore } (the list of a home section or a category tile comes back here)
 // - detail(id)          → MediaDetail | null (sections decides the sections of the detail body)
 // - search(kw, page)    → { items: Media[], hasMore }
-// Going online is only possible through the host's http.get(url, headers?), which returns the response text and throws an error with a Chinese reason on failure.
+// Going online is only possible through the host's http.get(url, headers?), which returns the response text and throws an error with a reason in the app's language (and a code) on failure.
 
 const API = "https://m.douban.com/rexxar/api/v2";
 const HEADERS = { Referer: "https://m.douban.com/movie/" };

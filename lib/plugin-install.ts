@@ -8,7 +8,7 @@ import { confirm } from "../ui";
 import { addedHosts, checkScript, type Downloaded, describeAccess, describeHosts } from "./plugin-source";
 import { t } from "./i18n";
 
-/** Installs a plugin, returning false when the user cancels and throwing a Chinese reason on an id conflict. */
+/** Installs a plugin, returning false when the user cancels and throwing a reason on an id conflict. */
 export async function installPlugin(downloaded: Downloaded): Promise<boolean> {
   const { id, name } = downloaded.manifest;
   if (isBuiltinId(id)) throw new Error(t("plugins.builtin_id", { id }));
@@ -24,7 +24,7 @@ export async function installPlugin(downloaded: Downloaded): Promise<boolean> {
 /** The result of a pasted script: added, updated the same pasted plugin, or null when the user cancelled. */
 export type ScriptResult = { id: string; updated: boolean } | null;
 
-/** Installs or updates a pasted script, throwing a Chinese reason when it is not a valid plugin or shares an id with a built-in or subscribed one. */
+/** Installs or updates a pasted script, throwing a reason when it is not a valid plugin or shares an id with a built-in or subscribed one. */
 export async function installScript(text: string): Promise<ScriptResult> {
   const pasted = checkScript(text);
   const { id, name, version } = pasted.manifest;
