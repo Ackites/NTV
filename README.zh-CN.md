@@ -8,6 +8,14 @@
 
 **写插件**：看 [docs_zh/plugins/README.md](docs_zh/plugins/README.md)（英文版见 [docs/plugins/README.md](docs/plugins/README.md)）；插件的类型定义与示例插件在 [plugin-sdk/](plugin-sdk/)。
 
+## 下载
+
+APK 在 [Releases](../../releases) 页：`arm64-v8a` 适合几乎所有手机和平板，`armeabi-v7a` 给老的 32 位手机，`x86_64` 给模拟器；`SHA256SUMS` 是它们的校验和。需要 Android 8.0 及以上。
+
+## 免责声明
+
+NTV 是播放器和插件框架：本身不带任何影视内容，也不指向任何内容来源。播放的内容都来自用户自己添加的插件和播放源；内置插件只读取公开的影视资料（豆瓣、TMDB），或访问用户自己填写地址的服务器（WebDAV、SMB、苹果 CMS 接口）。用户应自行确认有权访问所播放的内容，请勿用 NTV 侵犯他人权利。
+
 ## 功能
 
 | 功能 | 说明 |
@@ -34,17 +42,18 @@
 
 ## 快速开始
 
-```powershell
-# 一次性：安装 nsh 0.7.2 与 Android 运行时（其余环境见 docs_zh/development.md）
-$env:NSH_VERSION = 'v0.7.2'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
-nsh component add android
-$env:LIBCLANG_PATH = 'C:/Program Files/LLVM/bin'   # 若未设为系统环境变量
+Windows、macOS、Linux 都可以开发；完整的环境（Rust、Android SDK、JDK 17、Node 22+）见 [docs_zh/development.md](docs_zh/development.md)。
 
-nsh check     # 类型检查（cargo check + tsc）
-nsh test      # cargo test + 无头 UI 测试
-nsh package --target android --run      # 调试签名打包并在设备/模拟器上启动
-node tools/release-android.mjs --install  # 正式签名打包并安装（见 docs_zh/release.md）
+```sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.7.2 sh   # 在 macOS、Linux 上安装 nsh 0.7.2（Windows 见 docs_zh/development.md）
+nsh component add android                                       # 它的 Android 运行时
+
+nsh check                                # 类型检查（cargo check + tsc）
+nsh test                                 # cargo test + 无头 UI 测试
+nsh package --target android --run       # 调试签名打包并在设备/模拟器上启动
 ```
+
+正式包由 GitHub Actions 构建并签名（[docs_zh/release.md](docs_zh/release.md)）。
 
 ## 目录
 
@@ -64,9 +73,12 @@ NTV/
 ├── store/                   # 持久化状态：插件订阅与配置项、播放源实例、首页来源、主题、插件仓库、绑定、历史、收藏
 ├── lib/                     # 不持久化的逻辑（只有缓存与计数这类运行时状态）：插件下载/安装/仓库、能否播放与网页解析、播放源匹配与聚合搜索、套用主题、片名解析与匹配打分、分页、图片加载、播放错误文案
 ├── assets/                  # 自适应图标（SVG 源文件与 PNG）、启动画面
-├── keys/                    # 发布签名 keystore 与密码（只在本机，不进 Git，见 docs_zh/release.md）
 ├── plugin-sdk/              # 插件作者用的东西，与文档语言无关：类型定义（ntv-plugin.d.ts）与示例插件（examples/quark.js，夸克网盘）
-├── tools/                   # 脚本：发布、图标生成、真机测试辅助、假资源站、Referer 代理
+├── tools/                   # Node 脚本，各系统通用：发布、第三方声明、打补丁的 nsh 运行时、图标生成、真机辅助、假资源站与假电视、Referer 代理
+├── .github/                 # CI、发布与 FFmpeg 扩展的工作流
+├── rust-toolchain.toml      # Rust 工具链，各台机器与 CI 一致
+├── LICENSE                  # Apache License 2.0
+├── THIRD_PARTY_NOTICES.md   # 应用分发的第三方组件及其许可证（由 tools/licenses.mjs 生成）
 ├── docs/                    # 英文文档（与 docs_zh/ 一一对应）：架构、分段并发传输、开发、测试、发布；plugins/ 是插件开发指南
 ├── docs_zh/                 # 中文文档（与 docs/ 一一对应）
 └── ext/
@@ -82,4 +94,10 @@ NTV/
 - [docs_zh/architecture.md](docs_zh/architecture.md)：框架与插件运行时的分层、数据流、原生组件协议、关键设计决定
 - [docs_zh/development.md](docs_zh/development.md)：环境、命令、升级 nsh、改 Java / Android 依赖、改图标
 - [docs_zh/testing.md](docs_zh/testing.md)：无头测试、真机验证脚本、假资源站与断流测试
-- [docs_zh/release.md](docs_zh/release.md)：签名、版本号、发布流程
+- [docs_zh/release.md](docs_zh/release.md)：版本号、经 GitHub Actions 发布、签名
+- [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)：搭环境、PR 要过的检查、约定、翻译
+- [SECURITY.zh-CN.md](SECURITY.zh-CN.md)：私下报告安全漏洞
+
+## 许可证
+
+[Apache License 2.0](LICENSE)。应用分发的第三方组件及其许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -53,6 +53,7 @@
    - **Environment variables**：`ANDROID_KEY_ALIAS`，只有别名不是 `ntv` 时才需要。
 2. **Rules → Rulesets → New tag ruleset**，目标 `v*`：创建、更新、删除只限维护者，只有他们能发起发布。
 3. **Actions → General → Workflow permissions**：只读仓库内容（建草稿的那一步会自己申请写权限）。
+4. **Advanced Security → Private vulnerability reporting**：打开，[SECURITY.zh-CN.md](../SECURITY.zh-CN.md) 让大家在那里报告漏洞。
 
 ### 自己的密钥（分支项目）
 

@@ -53,6 +53,7 @@ The workflow takes the key from the secrets of the `release` environment, which 
    - **Environment variables**: `ANDROID_KEY_ALIAS`, only when the alias is not `ntv`.
 2. **Rules → Rulesets → New tag ruleset** for `v*`: restrict creations, updates and deletions to the maintainers, so only they can start a release.
 3. **Actions → General → Workflow permissions**: read repository contents (the job that drafts the release asks for write access itself).
+4. **Advanced Security → Private vulnerability reporting**: enable it, since [SECURITY.md](../SECURITY.md) sends reports there.
 
 ### A key of your own (forks)
 
