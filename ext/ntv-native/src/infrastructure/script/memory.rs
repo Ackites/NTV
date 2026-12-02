@@ -53,6 +53,37 @@ impl Budget {
     }
 }
 
+/// Memory a plugin call holds outside QuickJS (an `html.parse` document tree) recorded in the same account, so the
+/// total covers it as well; given back when dropped.
+pub(crate) struct Reservation(usize);
+
+impl Reservation {
+    /// Records `bytes`; `None` when that would go beyond the total.
+    pub(crate) fn new(bytes: usize) -> Option<Self> {
+        // Not `then_some(Self(bytes))`: that builds the value either way, and dropping it after a refusal would give back bytes never taken
+        if USED.reserve(bytes) {
+            Some(Self(bytes))
+        } else {
+            None
+        }
+    }
+
+    /// Records `more` on top; `false` (nothing recorded) when that would go beyond the total.
+    pub(crate) fn grow(&mut self, more: usize) -> bool {
+        let reserved = USED.reserve(more);
+        if reserved {
+            self.0 += more;
+        }
+        reserved
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        USED.release(self.0);
+    }
+}
+
 /// The same rounding as [`RustAllocator`]: aligned to 8 bytes (the size it records, which is what `usable_size` returns).
 fn rounded(size: usize) -> Option<usize> {
     Some(size.checked_add(7)? & !7)
@@ -168,6 +199,16 @@ mod tests {
             assert_eq!(Budgeted::usable_size(zeroed), 16);
             a.dealloc(zeroed);
         }
+    }
+
+    #[test]
+    fn reservation_beyond_the_total_is_refused() {
+        // The global account is shared with the tests running at once, so only what cannot race is checked
+        assert!(Reservation::new(TOTAL + 1).is_none());
+        // A refused reservation gave nothing back that it had not taken (the account still has room)
+        let mut reservation = Reservation::new(1024).expect("room for 1 KB");
+        assert!(reservation.grow(1024));
+        assert!(!reservation.grow(TOTAL));
     }
 
     #[test]

@@ -70,7 +70,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
   - 写了 `cache: 秒数` 的请求在有效期内直接用缓存的响应（`host/http_cache.rs`：所有插件线程共用的内存缓存，按插件隔开，只缓存 2xx，合计 16 MB，最久没用的先丢；同一时刻同样的可缓存请求只发一次，其余等它的结果）；
   - 文本正文按编码解码（`charset.rs`：BOM → `Content-Type` 的 charset → XML 声明 → 合法 UTF-8 → GB18030），GBK 的老站点也能直接拿到文字；
   - `util`：Base64、md5/sha1/sha256 与 HMAC、不丢大整数精度的 JSON 解析（`parseJson`：没有 16 位以上的数字时直接走原生 `JSON.parse`）、XML → 元素树（roxmltree，直接建成 JS 对象，不经 JSON 文本中转）、拼接地址、`sleep`；
-  - `html`（`host/html.rs`，scraper / html5ever）：按浏览器规则解析网页、CSS 选择器查找；树在 Rust 里，JS 节点是共用原型上取值成员的句柄（只存一个隐藏编号，原型的闭包只持有 Rust 数据，不与 JS 对象成环）；
+  - `html`（`host/html.rs`，scraper / html5ever）：按浏览器规则解析网页、CSS 选择器查找；树在 Rust 里，JS 节点是共用原型上取值成员的句柄（只存一个隐藏编号，原型的闭包只持有 Rust 数据，不与 JS 对象成环）；树不在 QuickJS 的账上，所以每份活着的文档都记进一次调用的 128 MB 与 256 MB 的总额：解析前按标签数（标签洪水在占内存前就拒绝），解析后按节点、属性与文字；
   - `crypto`（`host/crypto.rs`）：AES（ECB / CBC / CTR / GCM）、DES、3DES 加解密（RustCrypto），RSA 公钥加密（PKCS#1 v1.5、OAEP；密钥用 `spki` / `pkcs1` 读，运算用 `num-bigint` 自己做：RustCrypto 的 `rsa` 0.10 的依赖与 nsh 生成的工作区解析冲突，而公钥运算没有需保密的数据，不需要常数时间实现），随机字节，utf8 / hex / base64 / latin1 编码转换；`util.hash` / `hmac` 另有 sha384、sha512 与编码选项；
   - `cache`（`host/memo.rs`）：插件的内存缓存，带有效期，按插件隔开，所有插件合计 8 MB、最久没用的先丢；存放处经宿主服务传入（插件线程池共用一份，测试里各自新建）；
   - `storage`：按插件 id 隔开的持久化键值，256 KB，`<应用数据目录>/plugin-storage/<id>.json`，所有插件线程共用一份内存数据（读写只锁一下），一次调用里的写入在调用结束时合并写盘一次（先写临时文件再改名），卸载插件时删除；

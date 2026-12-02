@@ -141,6 +141,23 @@ export function cryptoTools() {
     error,
   ];
 }
+export function htmlMemory() {
+  // Each document of 150000 tags is counted at about 37 MB: three are held at once, the fourth is refused
+  const page = "<p>".repeat(150000);
+  let docs = [];
+  let refused = null;
+  for (let i = 0; i < 10 && refused === null; i++) {
+    try { docs.push(html.parse(page)); } catch (e) { refused = [docs.length, e.message]; }
+  }
+  // Let go of them: parsing works again
+  docs = [];
+  const again = html.parse(page).selectOne("p") !== null;
+  // Tiny tags would hold tens of times their size: refused before parsing
+  let tiny = null;
+  try { html.parse("<b>".repeat(600000)); } catch (e) { tiny = e.message; }
+  return [refused, again, tiny];
+}
+
 export function scrape() {
   // Broken HTML: unclosed li and p elements and uppercase tags
   const doc = html.parse(`<html><head><title>片库</title></head><BODY>
@@ -473,6 +490,19 @@ fn crypto_and_hash_encoding_options() {
             "5bdcc146",
             "解密失败：填充不对（密钥、iv 或填充方式不对，或数据不完整）"
         ])
+    );
+}
+
+#[test]
+fn html_documents_count_against_the_memory_limits() {
+    let (value, _) = ok("htmlMemory");
+    let refused = &value[0];
+    assert_eq!(refused[0], 3, "{value}");
+    assert!(refused[1].as_str().unwrap().contains("128 MB"), "{value}");
+    assert_eq!(value[1], true);
+    assert!(
+        value[2].as_str().is_some_and(|m| m.contains("MB")),
+        "{value}"
     );
 }
 

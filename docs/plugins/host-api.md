@@ -30,7 +30,7 @@ On top of that comes the JavaScript standard library (ES2023): `Promise` and `as
 
 | Item | Limit | When exceeded |
 |---|---|---|
-| Memory | 64 MB per call; 256 MB across all plugin calls running at once | The call fails: "plugin catalog.list failed: out of memory (64 MB per call, 256 MB across all plugins running at once)" |
+| Memory | 64 MB per call (documents from `html.parse` up to 128 MB more); 256 MB across all plugin calls running at once, documents included | The call fails: "plugin catalog.list failed: out of memory (64 MB per call, 256 MB across all plugins running at once)" |
 | Stack | 1 MB | `RangeError` (recursion too deep), which can be caught |
 | Work | About 400 million instructions (time spent waiting on the network is not counted) | The call is interrupted: "plugin catalog.list failed: ran too long (possibly an infinite loop), interrupted" |
 | A single request | 15 second timeout; at most 5 redirects | Throws: "request timed out" / "too many redirects" |
@@ -249,7 +249,7 @@ const player = JSON.parse(script.rawText.match(/player_aaaa\s*=\s*(\{.*?\})\s*</
 
 - The selector is the common part of CSS Selectors Level 4: tags, classes, ids, attributes (`[href^="/v/"]`, `[data-id]`), combinators (space, `>`, `+`, `~`), `:first-child`, `:nth-child(2n)`, `:not(...)`, `:has(...)`, `:scope` (when called on an element it means the element itself: `li.select(":scope > a")`) and so on;
 - A node is only a handle (the tree lives in the host) and every member access is computed then: store values used repeatedly in a loop in a variable; `JSON.stringify(node)` is `{}`, so pull out the fields you need to output;
-- At most 8 MB are parsed at once; complete relative URLs with `util.resolveUrl(pageUrl, href)`.
+- At most 8 MB are parsed at once, and the documents one call keeps hold at most 128 MB, counted against the 256 MB total as well (estimated from their nodes, attributes and text; a document stops counting once none of its nodes is referenced). Beyond that `html.parse` throws, so parse a page, take what is needed and let the document go. Complete relative URLs with `util.resolveUrl(pageUrl, href)`.
 
 ## `crypto`: ciphers
 

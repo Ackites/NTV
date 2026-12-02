@@ -14,10 +14,15 @@
 //! | `html` / `outerHtml` | The inner HTML / the HTML including itself |
 //! | `children` / `parent` | The child elements / the parent node (a root element's parent is the document and a document's is `null`) |
 //!
-//! The tree lives in Rust (so it does not count against QuickJS's memory limit, with [`MAX_INPUT`] limiting the input size) and a node in JS is only a handle:
-//! the members sit on a shared prototype (computed when read, so `JSON.stringify(node)` is `{}`) and the node itself only carries a hidden index.
+//! The tree lives in Rust and a node in JS is only a handle: the members sit on a shared prototype (computed when read, so `JSON.stringify(node)` is `{}`)
+//! and the node itself only carries a hidden index. The tree is outside QuickJS's memory accounting, so besides [`MAX_INPUT`] every live document is counted
+//! against [`MAX_HELD`] per call and the plugins' total ([`memory::TOTAL`]) until no node of it is referenced: by its tags before it is parsed (a tag flood
+//! is refused before it takes the memory) and by its nodes, attributes and text once parsed ([`measure`]).
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use ego_tree::{NodeId, NodeRef};
 use rquickjs::{
@@ -28,17 +33,28 @@ use rquickjs::{
 use scraper::{ElementRef, Html, Node, Selector};
 
 use super::js_error;
+use crate::infrastructure::script::memory::{self, Reservation};
 
 /// At most this much HTML (bytes) is parsed at once.
 const MAX_INPUT: usize = 8 * 1024 * 1024;
+/// The memory one node of a parsed document is taken to hold, besides the bytes of its text. Measured with scraper 0.29: a listing page holds
+/// about 320 bytes per node with its attributes (9 times its size) and 8 MB of tiny tags 190 to 420 per node (up to 64 times its size, about 500 MB).
+const NODE_BYTES: usize = 256;
+/// The memory one attribute is taken to hold, besides the bytes of its name and value.
+const ATTRIBUTE_BYTES: usize = 192;
+/// The estimated memory of the documents one call holds at once.
+const MAX_HELD: usize = 128 * 1024 * 1024;
 /// A document hands out at most this many node handles (so a plugin cannot take nodes without limit in a loop).
 const MAX_HANDLES: usize = 1_000_000;
 /// The hidden property holding a node's handle index (not enumerable, not writable).
 const HANDLE: &str = "__node";
 
-pub(super) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
     let html = Object::new(ctx.clone())?;
-    html.set("parse", Function::new(ctx.clone(), parse)?)?;
+    // The documents this call holds (an environment serves one call)
+    let held = Rc::new(Cell::new(0));
+    let parse_here = move |ctx: Ctx<'js>, text: Coerced<String>| parse(ctx, &held, text);
+    html.set("parse", Function::new(ctx.clone(), parse_here)?)?;
     ctx.globals().set("html", html)
 }
 
@@ -46,6 +62,90 @@ pub(super) fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
 struct Doc {
     html: Html,
     handles: RefCell<Vec<NodeId>>,
+    /// Its estimated memory in the accounts, given back when the document is dropped.
+    _charge: Charge,
+}
+
+/// A document's estimated memory, recorded in the call's share and in the plugins' total for as long as it lives.
+struct Charge {
+    held: Rc<Cell<usize>>,
+    bytes: usize,
+    total: Reservation,
+}
+
+impl Charge {
+    /// Records `bytes` for a document; refused beyond the call's share ([`MAX_HELD`]) or the plugins' total.
+    fn take(held: &Rc<Cell<usize>>, bytes: usize) -> Result<Self, String> {
+        within_share(held.get(), bytes)?;
+        let total = Reservation::new(bytes).ok_or_else(beyond_total)?;
+        held.set(held.get() + bytes);
+        Ok(Self {
+            held: held.clone(),
+            bytes,
+            total,
+        })
+    }
+
+    /// Raises the charge to `bytes` when that is more; on refusal nothing changes.
+    fn raise(&mut self, bytes: usize) -> Result<(), String> {
+        let Some(more) = bytes.checked_sub(self.bytes).filter(|&more| more > 0) else {
+            return Ok(());
+        };
+        within_share(self.held.get() - self.bytes, bytes)?;
+        if !self.total.grow(more) {
+            return Err(beyond_total());
+        }
+        self.held.set(self.held.get() + more);
+        self.bytes = bytes;
+        Ok(())
+    }
+}
+
+/// Whether a document of `bytes` fits in the call's share next to the `others` it holds.
+fn within_share(others: usize, bytes: usize) -> Result<(), String> {
+    if others.saturating_add(bytes) <= MAX_HELD {
+        return Ok(());
+    }
+    let mb = |b: usize| b.div_ceil(1024 * 1024);
+    Err(format!(
+        "HTML 解析后太大：这份约 {} MB，这次调用里已有 {} MB，最多 {} MB",
+        mb(bytes),
+        mb(others),
+        mb(MAX_HELD)
+    ))
+}
+
+fn beyond_total() -> String {
+    format!(
+        "内存不够用：同时运行的插件合计最多 {} MB",
+        memory::TOTAL / 1024 / 1024
+    )
+}
+
+/// The memory a parsed document holds: [`NODE_BYTES`] per node and [`ATTRIBUTE_BYTES`] per attribute plus the bytes of the text,
+/// names and values.
+fn measure(html: &Html) -> usize {
+    html.tree
+        .nodes()
+        .map(|node| {
+            NODE_BYTES
+                + match node.value() {
+                    Node::Element(element) => element
+                        .attrs()
+                        .map(|(name, value)| ATTRIBUTE_BYTES + name.len() + value.len())
+                        .sum(),
+                    Node::Text(text) => text.len(),
+                    Node::Comment(comment) => comment.len(),
+                    _ => 0,
+                }
+        })
+        .sum()
+}
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        self.held.set(self.held.get() - self.bytes);
+    }
 }
 
 impl Doc {
@@ -65,16 +165,30 @@ impl Doc {
 }
 
 /// `html.parse(text)` → the document node.
-fn parse<'js>(ctx: Ctx<'js>, text: Coerced<String>) -> rquickjs::Result<Object<'js>> {
+fn parse<'js>(
+    ctx: Ctx<'js>,
+    held: &Rc<Cell<usize>>,
+    text: Coerced<String>,
+) -> rquickjs::Result<Object<'js>> {
     if text.0.len() > MAX_INPUT {
         return Err(js_error(
             &ctx,
             format!("HTML 太大（最多 {} MB）", MAX_INPUT / 1024 / 1024),
         ));
     }
+    // Every tag makes at least one node: a page whose tags alone go beyond the limits is refused before parsing, where the memory goes
+    let tags = text.0.bytes().filter(|&b| b == b'<').count();
+    let floor = tags.saturating_mul(NODE_BYTES).saturating_add(text.0.len());
+    let mut charge = Charge::take(held, floor).map_err(|e| js_error(&ctx, e))?;
+    let html = Html::parse_document(&text.0);
+    // Attributes and text are only known once parsed: the charge rises to the measured size, or the document is dropped
+    charge
+        .raise(measure(&html))
+        .map_err(|e| js_error(&ctx, e))?;
     let doc = Rc::new(Doc {
-        html: Html::parse_document(&text.0),
+        html,
         handles: RefCell::default(),
+        _charge: charge,
     });
     let proto = prototype(&ctx, &doc)?;
     let root = doc.html.tree.root().id();
@@ -290,4 +404,37 @@ where
 {
     let get = move |ctx: Ctx<'js>, this: This<Object<'js>>| get(ctx, this.0);
     proto.prop(name, Accessor::from(get).enumerable())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measure_counts_attributes_and_text() {
+        let bare = measure(&Html::parse_document("<p>hi</p>"));
+        let rich = measure(&Html::parse_document(r#"<p id="a" class="bb">hi</p>"#));
+        // Two attributes: their fixed cost plus the bytes of "id" "a" "class" "bb"
+        assert_eq!(rich - bare, 2 * ATTRIBUTE_BYTES + 2 + 1 + 5 + 2);
+        let longer = measure(&Html::parse_document("<p>hello</p>"));
+        assert_eq!(longer - bare, 3);
+    }
+
+    #[test]
+    fn raising_beyond_the_call_share_is_refused_and_changes_nothing() {
+        let held = Rc::new(Cell::new(MAX_HELD - 100));
+        let mut charge = Charge::take(&held, 50).unwrap();
+        assert_eq!(held.get(), MAX_HELD - 50);
+        // Measured at 200 while 100 is left next to the others: refused
+        assert!(charge.raise(200).is_err());
+        assert_eq!(held.get(), MAX_HELD - 50);
+        // A smaller measure keeps the charge as it is; a fitting one raises it
+        charge.raise(10).unwrap();
+        assert_eq!(held.get(), MAX_HELD - 50);
+        charge.raise(100).unwrap();
+        assert_eq!(held.get(), MAX_HELD);
+        assert!(Charge::take(&held, 1).is_err());
+        drop(charge);
+        assert_eq!(held.get(), MAX_HELD - 100);
+    }
 }
