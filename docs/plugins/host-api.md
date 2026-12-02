@@ -249,7 +249,7 @@ const player = JSON.parse(script.rawText.match(/player_aaaa\s*=\s*(\{.*?\})\s*</
 
 - The selector is the common part of CSS Selectors Level 4: tags, classes, ids, attributes (`[href^="/v/"]`, `[data-id]`), combinators (space, `>`, `+`, `~`), `:first-child`, `:nth-child(2n)`, `:not(...)`, `:has(...)`, `:scope` (when called on an element it means the element itself: `li.select(":scope > a")`) and so on;
 - A node is only a handle (the tree lives in the host) and every member access is computed then: store values used repeatedly in a loop in a variable; `JSON.stringify(node)` is `{}`, so pull out the fields you need to output;
-- At most 8 MB are parsed at once, and the documents one call keeps hold at most 128 MB, counted against the 256 MB total as well (estimated from their nodes, attributes and text; a document stops counting once none of its nodes is referenced). Beyond that `html.parse` throws, so parse a page, take what is needed and let the document go. Complete relative URLs with `util.resolveUrl(pageUrl, href)`.
+- At most 8 MB are parsed at once, and the documents one call keeps hold at most 128 MB, counted against the 256 MB total as well (estimated from their nodes, attributes and text; a document stops counting once none of its nodes is referenced). Beyond that `html.parse` throws, so parse a page, take what is needed and let the document go. Parsing gives up after 5 seconds (an ordinary page takes milliseconds, crafted markup could take minutes). Complete relative URLs with `util.resolveUrl(pageUrl, href)`.
 
 ## `crypto`: ciphers
 

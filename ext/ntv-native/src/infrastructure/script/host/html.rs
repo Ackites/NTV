@@ -18,21 +18,26 @@
 //! and the node itself only carries a hidden index. The tree is outside QuickJS's memory accounting, so besides [`MAX_INPUT`] every live document is counted
 //! against [`MAX_HELD`] per call and the plugins' total ([`memory::TOTAL`]) until no node of it is referenced: by its tags before it is parsed (a tag flood
 //! is refused before it takes the memory) and by its nodes, attributes and text once parsed ([`measure`]).
+//!
+//! Parsing is handed the input a piece at a time ([`parse_in_pieces`]) so it can be given up: crafted markup makes html5ever's work grow with the square
+//! of the input and a Rust function is not reached by the interrupt that stops a running script.
 
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 use ego_tree::{NodeId, NodeRef};
+use html5ever::tendril::{StrTendril, TendrilSink};
 use rquickjs::{
     Array, Coerced, Ctx, Function, Object, Value as JsValue,
     function::This,
     object::{Accessor, Property},
 };
-use scraper::{ElementRef, Html, Node, Selector};
+use scraper::{ElementRef, Html, HtmlTreeSink, Node, Selector};
 
-use super::js_error;
+use super::{Stop, js_error, stop_error};
 use crate::infrastructure::script::memory::{self, Reservation};
 
 /// At most this much HTML (bytes) is parsed at once.
@@ -44,6 +49,12 @@ const NODE_BYTES: usize = 256;
 const ATTRIBUTE_BYTES: usize = 192;
 /// The estimated memory of the documents one call holds at once.
 const MAX_HELD: usize = 128 * 1024 * 1024;
+/// The longest one `html.parse` may take. An ordinary page takes milliseconds, while in crafted markup (thousands of attributes in one tag, tens of
+/// thousands of nested blocks) html5ever compares each new attribute with the others and each new block with every open one: measured on the desktop,
+/// 80000 nested `<div>` (390 KB) take 6.6 seconds and 8 MB of them about 45 minutes.
+const PARSE_TIME: Duration = Duration::from_secs(5);
+/// The input goes to the parser in pieces of this many bytes, with the call's stop and [`PARSE_TIME`] checked in between.
+const CHUNK: usize = 16 * 1024;
 /// A document hands out at most this many node handles (so a plugin cannot take nodes without limit in a loop).
 const MAX_HANDLES: usize = 1_000_000;
 /// The hidden property holding a node's handle index (not enumerable, not writable).
@@ -122,6 +133,42 @@ fn beyond_total() -> String {
     )
 }
 
+/// Why parsing was given up.
+#[derive(Debug)]
+enum Halt {
+    /// The call was cancelled or ran past its deadline.
+    Stopped(Stop),
+    /// The page took longer than the limit.
+    TooSlow,
+}
+
+/// Parses `text` a piece at a time (the same document as parsing it whole), giving up before the next piece once `stopped` says so or `limit` has passed.
+fn parse_in_pieces(
+    text: &str,
+    limit: Duration,
+    stopped: impl Fn() -> Option<Stop>,
+) -> Result<Html, Halt> {
+    let started = Instant::now();
+    let mut parser =
+        html5ever::parse_document(HtmlTreeSink::new(Html::new_document()), Default::default());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(stop) = stopped() {
+            return Err(Halt::Stopped(stop));
+        }
+        if started.elapsed() > limit {
+            return Err(Halt::TooSlow);
+        }
+        let mut end = rest.len().min(CHUNK);
+        while !rest.is_char_boundary(end) {
+            end += 1;
+        }
+        parser.process(StrTendril::from_slice(&rest[..end]));
+        rest = &rest[end..];
+    }
+    Ok(parser.finish())
+}
+
 /// The memory a parsed document holds: [`NODE_BYTES`] per node and [`ATTRIBUTE_BYTES`] per attribute plus the bytes of the text,
 /// names and values.
 fn measure(html: &Html) -> usize {
@@ -180,7 +227,15 @@ fn parse<'js>(
     let tags = text.0.bytes().filter(|&b| b == b'<').count();
     let floor = tags.saturating_mul(NODE_BYTES).saturating_add(text.0.len());
     let mut charge = Charge::take(held, floor).map_err(|e| js_error(&ctx, e))?;
-    let html = Html::parse_document(&text.0);
+    let host = super::host(&ctx)?;
+    let html =
+        parse_in_pieces(&text.0, PARSE_TIME, || host.stopped()).map_err(|halt| match halt {
+            Halt::Stopped(stop) => stop_error(&ctx, stop),
+            Halt::TooSlow => js_error(
+                &ctx,
+                format!("HTML 太复杂：{} 秒没解析完，已放弃", PARSE_TIME.as_secs()),
+            ),
+        })?;
     // Attributes and text are only known once parsed: the charge rises to the measured size, or the document is dropped
     charge
         .raise(measure(&html))
@@ -418,6 +473,41 @@ mod tests {
         assert_eq!(rich - bare, 2 * ATTRIBUTE_BYTES + 2 + 1 + 5 + 2);
         let longer = measure(&Html::parse_document("<p>hello</p>"));
         assert_eq!(longer - bare, 3);
+    }
+
+    #[test]
+    fn parsing_in_pieces_gives_the_same_document() {
+        // Pieces end at arbitrary bytes: inside a tag, an attribute or a multi-byte character
+        let items: String = (0..3000)
+            .map(|i| {
+                format!(
+                    r#"<li class="item" data-i="{i}"><a href="/v/{i}">影片 {i} — 简介</a></li>"#
+                )
+            })
+            .collect();
+        let page = format!("<ul>{items}</ul>");
+        assert!(page.len() > 4 * CHUNK);
+        let pieces = parse_in_pieces(&page, Duration::from_secs(60), || None).unwrap();
+        assert_eq!(pieces.html(), Html::parse_document(&page).html());
+    }
+
+    #[test]
+    fn crafted_nesting_is_given_up_at_the_limit() {
+        // Every nested block makes html5ever look through all the open ones: 30000 take seconds, the limit ends it after a piece or two
+        let page = "<div>".repeat(30_000);
+        let started = Instant::now();
+        let halted = parse_in_pieces(&page, Duration::from_millis(100), || None);
+        assert!(matches!(halted, Err(Halt::TooSlow)), "{halted:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        // A cancelled call stops before the next piece
+        let halted = parse_in_pieces(&"<p>a</p>".repeat(10_000), Duration::from_secs(60), || {
+            Some(Stop::Cancelled)
+        });
+        assert!(matches!(halted, Err(Halt::Stopped(Stop::Cancelled))));
     }
 
     #[test]

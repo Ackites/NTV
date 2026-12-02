@@ -249,7 +249,7 @@ const player = JSON.parse(script.rawText.match(/player_aaaa\s*=\s*(\{.*?\})\s*</
 
 - 选择器是 CSS Selectors Level 4 的常用部分：标签、类、id、属性（`[href^="/v/"]`、`[data-id]`）、组合（空格、`>`、`+`、`~`）、`:first-child`、`:nth-child(2n)`、`:not(...)`、`:has(...)`、`:scope`（元素上调用时指它自己：`li.select(":scope > a")`）等；
 - 节点只是句柄（树在宿主里），每次取成员都现算：循环里反复用的值先存到变量里；`JSON.stringify(节点)` 是 `{}`，要输出请取出需要的字段；
-- 一次最多解析 8 MB；一次调用留着的文档合计最多 128 MB，也算进 256 MB 的总额（按节点、属性与文字估算；文档的节点都不再被引用，就不再计入），超出时 `html.parse` 抛错：解析一页、取完要的就放手。相对地址用 `util.resolveUrl(页面地址, href)` 补全。
+- 一次最多解析 8 MB；一次调用留着的文档合计最多 128 MB，也算进 256 MB 的总额（按节点、属性与文字估算；文档的节点都不再被引用，就不再计入），超出时 `html.parse` 抛错：解析一页、取完要的就放手。解析超过 5 秒就放弃（普通页面只要几毫秒，刻意构造的标记可能要几分钟）。相对地址用 `util.resolveUrl(页面地址, href)` 补全。
 
 ## `crypto`：加解密
 

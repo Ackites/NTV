@@ -1574,6 +1574,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hex",
  "hmac",
+ "html5ever",
  "log",
  "md-5",
  "nsh-core",
