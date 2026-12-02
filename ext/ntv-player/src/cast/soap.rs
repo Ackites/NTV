@@ -197,7 +197,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 时间格式() {
+    fn clock_format_and_parse() {
         assert_eq!(clock(3725.4), "1:02:05");
         assert_eq!(clock(-3.0), "0:00:00");
         assert_eq!(parse_clock("0:45:30"), Some(2730.0));
@@ -207,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn 请求转义参数与元数据() {
+    fn request_escapes_arguments_and_metadata() {
         let e = envelope(
             AV,
             "SetAVTransportURI",
@@ -230,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn 取应答里的字段() {
+    fn reads_response_fields() {
         let body = r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>
             <u:GetPositionInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
             <Track>1</Track><TrackDuration>0:46:06</TrackDuration><RelTime>0:01:30</RelTime>

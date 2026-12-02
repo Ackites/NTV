@@ -85,7 +85,7 @@ public final class DiscTest {
 
     // ---------------------------------------------------------------- M2TS
 
-    public void testM2ts认得出源包且位置换算正确() throws Exception {
+    public void testM2tsDetectsSourcePacketsAndMapsOffsets() throws Exception {
         byte[] m2ts = fixture("main.m2ts");
         check(M2ts.looksLike(m2ts, m2ts.length), "认不出 M2TS");
         // Ordinary TS (with the sync byte at the start of every 188 bytes) does not count
@@ -100,7 +100,7 @@ public final class DiscTest {
         for (int p = 0; p < m2ts.length / 192; p++) check(m2ts[(int) M2ts.sourceOffset(p * 188L)] == 0x47, "第 " + p + " 个包");
     }
 
-    public void test探测_M2TS与普通文件() throws Exception {
+    public void testProbeM2tsAndPlainFiles() throws Exception {
         DiscLayout m2ts = probe(fixture("main.m2ts"));
         check(m2ts.kind == DiscLayout.Kind.M2TS, "M2TS：" + m2ts.kind);
         check(m2ts.tsLength() == M2ts.tsLength(fixture("main.m2ts").length), "TS 长度");
@@ -112,7 +112,7 @@ public final class DiscTest {
 
     // ---------------------------------------------------------------- UDF and ISO
 
-    public void testUdf_找得到蓝光的目录与文件_区段读出来与原文件一致() throws Exception {
+    public void testUdfFindsBluRayFilesWithMatchingExtents() throws Exception {
         byte[] iso = fixture("bd.iso");
         check(Udf.recognizes(iso, DiscLayout.PROBE_BYTES), "认不出 UDF");
         Udf udf = Udf.open(memory(iso));
@@ -126,7 +126,7 @@ public final class DiscTest {
         check(udf.find("BDMV", "没有") == null, "不存在的文件应为 null");
     }
 
-    public void testISO_正片是最大的M2TS_逻辑流与原文件逐字节相同() throws Exception {
+    public void testIsoMainFeatureIsLargestM2tsByteForByte() throws Exception {
         byte[] iso = fixture("bd.iso");
         DiscLayout layout = probe(iso);
         check(layout.kind == DiscLayout.Kind.ISO, "ISO：" + layout.kind);
@@ -135,7 +135,7 @@ public final class DiscTest {
         check(layout.locate(layout.length) == null, "越过结尾应为 null");
     }
 
-    public void testISO_DVD与加密的原盘报不支持() throws Exception {
+    public void testIsoRejectsDvdAndEncryptedDiscs() throws Exception {
         try {
             probe(fixture("dvd.iso"));
             throw new AssertionError("DVD 应报错");
@@ -160,7 +160,7 @@ public final class DiscTest {
      * never letting a runtime exception such as an index out of bounds escape (the player would take it for a network error).
      * Only the bytes really read while parsing are changed (the ranges read from the intact image are recorded first), since random changes across the whole image would mostly land where nothing reads.
      */
-    public void testISO_改坏描述符只报DiscException() throws Exception {
+    public void testIsoCorruptDescriptorsOnlyThrowDiscException() throws Exception {
         byte[] original = fixture("bd.iso");
         List<long[]> touched = new ArrayList<>();
         DiscLayout.probe(recording(original, touched), Arrays.copyOf(original, DiscLayout.PROBE_BYTES), DiscLayout.PROBE_BYTES);
@@ -205,7 +205,7 @@ public final class DiscTest {
     }
 
     /** The reason for the user when a player error wraps a DiscException (a few causes deep); null for other errors. */
-    public void testDiscException_沿cause链取原因() throws Exception {
+    public void testDiscExceptionReasonFromCauseChain() throws Exception {
         DiscException disc = new DiscException("加密的蓝光原盘（AACS），不能直接播放");
         Exception wrapped = new RuntimeException("播放出错", new IOException("加载出错", disc));
         check("加密的蓝光原盘（AACS），不能直接播放".equals(DiscException.reasonOf(wrapped)), "取不到原因");
@@ -213,7 +213,7 @@ public final class DiscTest {
         check(DiscException.reasonOf(null) == null, "null");
     }
 
-    public void testISO_镜像不完整时报错而不是崩溃() throws Exception {
+    public void testIsoTruncatedImageFailsCleanly() throws Exception {
         byte[] iso = Arrays.copyOf(fixture("bd.iso"), 300 * 2048);
         try {
             probe(iso);

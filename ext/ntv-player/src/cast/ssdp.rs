@@ -77,7 +77,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 取出描述文档地址() {
+    fn extracts_location() {
         let response = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nLocation: http://192.168.1.20:49152/description.xml\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\nUSN: uuid:abc::urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n";
         assert_eq!(
             location_of(response).as_deref(),
@@ -96,7 +96,7 @@ mod tests {
     }
 
     #[test]
-    fn 搜索请求的格式() {
+    fn search_request_format() {
         let m = search_message(TARGETS[0]);
         assert!(m.starts_with("M-SEARCH * HTTP/1.1\r\n"));
         assert!(m.contains("MAN: \"ssdp:discover\"\r\n"));

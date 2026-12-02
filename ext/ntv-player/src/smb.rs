@@ -61,7 +61,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 打不开的地址与关掉的句柄报错_不联网() {
+    fn bad_url_and_closed_handle_fail_offline() {
         assert!(matches!(
             open("smb://u:p@nas/s/a.mkv", None),
             Err(SmbError::Address(_))

@@ -107,7 +107,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 缺省为一条连接_不续期() {
+    fn defaults_to_one_connection_without_renewal() {
         let m: PlayMedia = serde_json::from_str(r#"{"url":"https://a.com/x.mkv"}"#).unwrap();
         assert_eq!((m.connections, m.renewable, m.key.as_str()), (1, false, ""));
         assert!(m.subtitles.is_empty());

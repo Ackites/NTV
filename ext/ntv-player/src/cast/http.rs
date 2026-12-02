@@ -149,7 +149,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 拆地址() {
+    fn splits_url() {
         assert_eq!(
             split_url("http://192.168.1.2:49152/upnp/control/AVTransport1"),
             Some((
@@ -166,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn 读响应_长度_分块_读到关闭() {
+    fn reads_length_chunked_and_close_delimited_responses() {
         let r = read_response("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello!!".as_bytes())
             .unwrap();
         assert_eq!((r.status, r.body.as_str()), (200, "hello"));

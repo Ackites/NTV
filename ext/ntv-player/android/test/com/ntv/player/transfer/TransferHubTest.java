@@ -96,7 +96,7 @@ public final class TransferHubTest {
     // ---------------------------------------------------------------- Tests
 
     /** Reads the whole file in order: the bytes and the length are right and all the memory goes back afterwards. */
-    public void test顺序读完整个文件() throws Exception {
+    public void testSequentialReadWholeFile() throws Exception {
         try (FakeDrive drive = new FakeDrive(3 * MB + 12345)) {
             TransferHub hub = new TransferHub(client(), small());
             Reader reader = hub.open(spec(drive, "ok", 4, false, 0, -1));
@@ -110,7 +110,7 @@ public final class TransferHubTest {
     }
 
     /** With a per-connection throttle 4 connections are far faster (4x in theory, at least 2.5x) and really open 4 at once. */
-    public void test按连接限速时并发提速() throws Exception {
+    public void testParallelSpeedsUpPerConnectionLimit() throws Exception {
         try (FakeDrive drive = new FakeDrive(8 * MB)) {
             drive.bytesPerSecond = 2 * MB;
             drive.firstByteDelayMs = 20;
@@ -133,7 +133,7 @@ public final class TransferHubTest {
     }
 
     /** A fresh open sends one request only (so probing the header pulls nothing extra); reading on fills the prefetch across the connections and stops once the window is full. */
-    public void test慢启动() throws Exception {
+    public void testSlowStart() throws Exception {
         try (FakeDrive drive = new FakeDrive(8 * MB)) {
             drive.bytesPerSecond = 1 * MB;
             TransferHub hub = new TransferHub(client(), small());
@@ -153,7 +153,7 @@ public final class TransferHubTest {
     }
 
     /** Reads at random positions and lengths (player seeks, the TV's Range requests): the bytes and lengths are right and going past the end reports 416. */
-    public void test随机区间() throws Exception {
+    public void testRandomRanges() throws Exception {
         try (FakeDrive drive = new FakeDrive(2 * MB + 777)) {
             TransferHub hub = new TransferHub(client(), small());
             Random random = new Random(42);
@@ -179,7 +179,7 @@ public final class TransferHubTest {
     }
 
     /** Two readers reading different positions of one file at once (the TV's two connections) are each right and share one stream. */
-    public void test两个读者同时读() throws Exception {
+    public void testTwoReadersAtOnce() throws Exception {
         try (FakeDrive drive = new FakeDrive(3 * MB)) {
             drive.bytesPerSecond = 4 * MB;
             TransferHub hub = new TransferHub(client(), small());
@@ -205,7 +205,7 @@ public final class TransferHubTest {
     }
 
     /** A reader reopened nearby right after closing (the TV changing connections) uses the blocks already fetched without requesting them again. */
-    public void test关闭后附近重开不重复拉取() throws Exception {
+    public void testReopenNearbyReusesBlocks() throws Exception {
         try (FakeDrive drive = new FakeDrive(2 * MB)) {
             TransferHub hub = new TransferHub(client(), small());
             Reader first = hub.open(spec(drive, "ok", 4, false, 0, 512 * KB));
@@ -221,7 +221,7 @@ public final class TransferHubTest {
     }
 
     /** A connection cut midway: fetching carries on from where it stopped and the bytes are right. */
-    public void test断线续传() throws Exception {
+    public void testResumesAfterDrop() throws Exception {
         try (FakeDrive drive = new FakeDrive(1 * MB + 3)) {
             drive.dropAfter = 100 * KB;
             TransferHub hub = new TransferHub(client(), small());
@@ -232,7 +232,7 @@ public final class TransferHubTest {
     }
 
     /** A server not accepting Range reports unsupported and the site is recorded. */
-    public void test不支持分段() throws Exception {
+    public void testRangeUnsupported() throws Exception {
         try (FakeDrive drive = new FakeDrive(MB)) {
             drive.ignoreRange = true;
             TransferHub hub = new TransferHub(client(), small());
@@ -247,7 +247,7 @@ public final class TransferHubTest {
     }
 
     /** An unrenewable URL expiring reports 403 at once. */
-    public void test过期不能续期() throws Exception {
+    public void testExpiredWithoutRenewal() throws Exception {
         try (FakeDrive drive = new FakeDrive(MB)) {
             drive.validToken = "new";
             TransferHub hub = new TransferHub(client(), small());
@@ -261,7 +261,7 @@ public final class TransferHubTest {
     }
 
     /** A URL expiring halfway: renewal is notified, the new URL carries the read on and the bytes are right. */
-    public void test读到一半过期后续期() throws Exception {
+    public void testRenewsMidRead() throws Exception {
         try (FakeDrive drive = new FakeDrive(2 * MB)) {
             drive.bytesPerSecond = 4 * MB;
             TransferHub hub = new TransferHub(client(), small());
@@ -283,7 +283,7 @@ public final class TransferHubTest {
     }
 
     /** After a renewal, opening the same file elsewhere with the old URL (the casting proxy, the downloader) uses the new one and does not turn the stream back to the expired URL. */
-    public void test续期后旧地址换成新的() throws Exception {
+    public void testOldUrlReplacedAfterRenewal() throws Exception {
         try (FakeDrive drive = new FakeDrive(2 * MB)) {
             TransferHub hub = new TransferHub(client(), small());
             hub.addRenewListener(key -> hub.renew(key, drive.url("new"), Collections.emptyMap()));
@@ -308,7 +308,7 @@ public final class TransferHubTest {
     }
 
     /** No renewal arrives: the expiry status code is reported once the wait times out. */
-    public void test续期超时() throws Exception {
+    public void testRenewalTimeout() throws Exception {
         try (FakeDrive drive = new FakeDrive(MB)) {
             drive.validToken = "new";
             TransferHub hub = new TransferHub(client(), small());
@@ -324,7 +324,7 @@ public final class TransferHubTest {
     }
 
     /** A thread interrupted while a reader waits for data (the player cancelling a load) throws InterruptedIOException. */
-    public void test打断等待() throws Exception {
+    public void testInterruptedWait() throws Exception {
         try (FakeDrive drive = new FakeDrive(4 * MB)) {
             drive.bytesPerSecond = 64 * KB;
             TransferHub hub = new TransferHub(client(), small());
@@ -347,7 +347,7 @@ public final class TransferHubTest {
     }
 
     /** A tiny memory budget still reads the whole file (requests made smaller, room freed as the reader consumes) without going over the budget. */
-    public void test内存预算() throws Exception {
+    public void testMemoryBudget() throws Exception {
         try (FakeDrive drive = new FakeDrive(2 * MB)) {
             TransferConfig tight = new TransferConfig(64 * KB, 4, 6, 300, 1_500, 4, 20, 16 * KB);
             TransferHub hub = new TransferHub(client(), tight);
@@ -367,7 +367,7 @@ public final class TransferHubTest {
     }
 
     /** After a seek, a request a shadow was fetching near the old position gives way to the new one (with every connection taken). */
-    public void test跳转后连接让给新位置() throws Exception {
+    public void testSeekHandsConnectionsToNewPosition() throws Exception {
         try (FakeDrive drive = new FakeDrive(16 * MB)) {
             drive.bytesPerSecond = 256 * KB;
             TransferHub hub = new TransferHub(client(), small());

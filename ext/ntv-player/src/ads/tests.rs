@@ -18,7 +18,7 @@ fn segs(prefix: &str, n: usize, seconds: f64) -> String {
 }
 
 #[test]
-fn 暴风_广告在独立目录() {
+fn baofeng_ads_in_separate_directory() {
     let text = include_str!("../../tests/fixtures/ads/bf-173037.m3u8");
     let uri = "https://v.fengbao14.com/video/shiwankuanghuarumenglai/83a54c6b1c74/index.m3u8";
     let r = strip(uri, text).expect("应去掉广告");
@@ -30,7 +30,7 @@ fn 暴风_广告在独立目录() {
 }
 
 #[test]
-fn 量子_广告在独立目录() {
+fn liangzi_ads_in_separate_directory() {
     let text = include_str!("../../tests/fixtures/ads/lz-164325.m3u8");
     let uri = "https://v.cdnlz28.com/20261030/17659_5fa67f8e/2000k/hls/index.m3u8";
     let r = strip(uri, text).expect("应去掉广告");
@@ -40,7 +40,7 @@ fn 量子_广告在独立目录() {
 }
 
 #[test]
-fn 非凡_同目录的短分组夹在中间() {
+fn feifan_short_group_in_same_directory() {
     let text = include_str!("../../tests/fixtures/ads/ff-99890.m3u8");
     let uri = "https://vod.ffzy-bofang.com/20261018/4054_5487e79f/3000k/hls/mixed.m3u8";
     let r = strip(uri, text).expect("应去掉广告");
@@ -51,7 +51,7 @@ fn 非凡_同目录的短分组夹在中间() {
 }
 
 #[test]
-fn 量子_同目录同名但编号跳开的广告() {
+fn liangzi_same_name_ads_with_numbering_gap() {
     // A fence every 10 segments; the 7 ad segments sit between ...000073 and ...000074 and are numbered from ...317267 on, a second numbering
     let text = include_str!("../../tests/fixtures/ads/lz-168175.m3u8");
     let uri = "https://lzcdnv35.com/20261126/2134_82d5bfd7/2000k/hls/mixed.m3u8";
@@ -62,7 +62,7 @@ fn 量子_同目录同名但编号跳开的广告() {
 }
 
 #[test]
-fn 如意_频繁分隔的正片不动() {
+fn ruyi_frequently_split_content_is_kept() {
     // A fence every 5 segments and every stretch short and sandwiched: none of them may count as an ad
     let text = include_str!("../../tests/fixtures/ads/ry-87970.m3u8");
     let uri = "https://svip.ryiplay18.com/20261009/12620_a2189f1e/2000k/hls/index.m3u8";
@@ -70,7 +70,7 @@ fn 如意_频繁分隔的正片不动() {
 }
 
 #[test]
-fn 直播或没有分组时不处理() {
+fn live_or_ungrouped_playlists_are_untouched() {
     let live = format!(
         "#EXTM3U\n{}#EXT-X-DISCONTINUITY\n{}",
         segs("a", 50, 4.0),
@@ -82,7 +82,7 @@ fn 直播或没有分组时不处理() {
 }
 
 #[test]
-fn 独立目录的片头广告删除_编号接续的短片尾保留() {
+fn removes_intro_ads_keeps_continuous_short_outro() {
     let tail: String = (300..303)
         .map(|i| {
             format!(
@@ -121,7 +121,7 @@ m{i}.ts
 }
 
 #[test]
-fn 较长的分组不当成广告() {
+fn long_groups_are_not_ads() {
     // The middle group is 80 seconds: beyond the 60 second limit
     let body = format!(
         "{}{DISCONTINUITY}\n{}{DISCONTINUITY}\n{}",
@@ -133,7 +133,7 @@ fn 较长的分组不当成广告() {
 }
 
 #[test]
-fn 被删分组里的密钥对后面的分片仍然生效() {
+fn key_in_removed_group_still_applies() {
     let key = "#EXT-X-KEY:METHOD=AES-128,URI=\"k2.key\"";
     let body = format!(
         "#EXT-X-KEY:METHOD=AES-128,URI=\"k1.key\"\n{}{DISCONTINUITY}\n{key}\n{}{DISCONTINUITY}\n{}",
@@ -182,7 +182,7 @@ fn segs_25fps(seed: usize, n: usize) -> String {
 }
 
 #[test]
-fn 同目录同名的片头广告按帧率识别() {
+fn same_name_intro_ads_detected_by_frame_rate() {
     let body = format!(
         "{DISCONTINUITY}
 {}{DISCONTINUITY}
@@ -198,7 +198,7 @@ fn 同目录同名的片头广告按帧率识别() {
 }
 
 #[test]
-fn 同帧率的哈希名短片尾保留() {
+fn same_frame_rate_hashed_outro_is_kept() {
     let body = format!(
         "{}{DISCONTINUITY}
 {}",
@@ -209,7 +209,7 @@ fn 同帧率的哈希名短片尾保留() {
 }
 
 #[test]
-fn 片尾文件名格式不同或编号重来判为广告() {
+fn outro_with_new_format_or_restarted_numbering_is_an_ad() {
     let other = format!(
         "{}{DISCONTINUITY}
 {}",
@@ -230,7 +230,7 @@ fn 片尾文件名格式不同或编号重来判为广告() {
 }
 
 #[test]
-fn 没有分隔混进来的异域广告() {
+fn foreign_ads_without_discontinuity() {
     let main_a: String = (0..100)
         .map(|i| {
             format!(
@@ -266,7 +266,7 @@ v100.ts"
 }
 
 #[test]
-fn 没有分隔时正片换目录不误删() {
+fn content_changing_directory_without_discontinuity_is_kept() {
     let a: String = (0..100)
         .map(|i| {
             format!(
@@ -300,7 +300,7 @@ fn 没有分隔时正片换目录不误删() {
 }
 
 #[test]
-fn cue_标记的广告与关键字目录() {
+fn cue_marked_ads_and_keyword_directories() {
     let body = format!(
         "{}#EXT-X-CUE-OUT:DURATION=15
 {}#EXT-X-CUE-IN
@@ -324,7 +324,7 @@ fn cue_标记的广告与关键字目录() {
 }
 
 #[test]
-fn 删得太多视为误判() {
+fn removing_too_much_is_a_false_positive() {
     let body = format!(
         "{}#EXT-X-CUE-OUT
 {}#EXT-X-CUE-IN
@@ -336,7 +336,7 @@ fn 删得太多视为误判() {
 }
 
 #[test]
-fn 文件名格式与编号() {
+fn file_name_patterns_and_numbers() {
     assert_eq!(shape("beb7400aade000075.ts"), "beb#aade#.ts");
     assert_eq!(shape("0000101.ts"), "#.ts");
     assert_eq!(shape("75f54bfad5055564221c9bb13e559955.TS"), "H32.ts");

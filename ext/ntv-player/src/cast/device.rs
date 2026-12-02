@@ -103,7 +103,7 @@ mod tests {
 </root>"#;
 
     #[test]
-    fn 解析电视的描述() {
+    fn parses_device_description() {
         let r = parse("http://192.168.1.9:49152/dev/description.xml", XML).unwrap();
         assert_eq!(r.id, "uuid:1234-abcd");
         assert_eq!(r.name, "客厅的电视");
@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn 服务在子设备里_有_url_base() {
+    fn service_in_sub_device_with_url_base() {
         let xml = r#"<root><URLBase>http://10.0.0.5:8080</URLBase><device><friendlyName>盒子</friendlyName>
             <deviceList><device><serviceList><service>
               <serviceType>urn:schemas-upnp-org:service:AVTransport:2</serviceType>
@@ -130,7 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn 没有播放控制或不是_xml() {
+    fn missing_av_transport_or_not_xml() {
         let xml = r#"<root><device><friendlyName>音箱</friendlyName><serviceList><service>
             <serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType><controlURL>/cd</controlURL>
             </service></serviceList></device></root>"#;

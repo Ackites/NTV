@@ -116,7 +116,7 @@ fn wait_until(mut f: impl FnMut() -> bool) {
 }
 
 #[test]
-fn 取描述_投放_开播后跳到起播位置_控制_结束() {
+fn describe_cast_seek_to_start_control_and_stop() {
     let tv = fake_tv();
     let location = format!("{}/description.xml", tv.base);
     let renderer: Renderer = device::parse(&location, &http::get(&location).unwrap().body).unwrap();
@@ -161,7 +161,7 @@ fn 取描述_投放_开播后跳到起播位置_控制_结束() {
 }
 
 #[test]
-fn 换投下一集时上一集的会话只退出_不让电视停() {
+fn next_episode_retires_previous_session_without_stopping_tv() {
     let tv = fake_tv();
     let location = format!("{}/description.xml", tv.base);
     let renderer: Renderer = device::parse(&location, &http::get(&location).unwrap().body).unwrap();
@@ -186,7 +186,7 @@ fn 换投下一集时上一集的会话只退出_不让电视停() {
 }
 
 #[test]
-fn 电视连不上时报错() {
+fn unreachable_tv_is_an_error() {
     let renderer = Renderer {
         id: "x".into(),
         name: "x".into(),

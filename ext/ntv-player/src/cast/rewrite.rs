@@ -125,7 +125,7 @@ mod tests {
     const BASE: &str = "http://192.168.1.5:39000/t1";
 
     #[test]
-    fn 主列表的子列表走代理() {
+    fn master_playlist_variants_go_through_proxy() {
         let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\n2000k/hls/index.m3u8\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"audio/zh.m3u8\"\n";
         let Rewritten {
             playlist: out,
@@ -155,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn 媒体列表_直连时分片换成绝对地址_中转时走代理() {
+    fn media_playlist_segments_absolute_or_proxied() {
         let media = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.key\"\n#EXTINF:4,\nseg0.ts\n#EXTINF:4,\n/abs/seg1.ts\n#EXT-X-ENDLIST\n";
         let url = "http://cdn.b.com/x/y/index.m3u8";
         let direct = rewrite(url, media, BASE, false);
@@ -188,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn 媒体列表先去广告() {
+    fn media_playlist_strips_ads_first() {
         let text = include_str!("../../tests/fixtures/ads/lz-164325.m3u8");
         let url = "https://v.cdnlz28.com/20261030/17659_5fa67f8e/2000k/hls/index.m3u8";
         let out = rewrite(url, text, BASE, false).playlist;
@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn 代理地址的编码() {
+    fn proxy_url_encoding() {
         assert_eq!(
             proxied(BASE, Route::Relay, "http://a/b c+d.ts?x=1&y=2"),
             format!("{BASE}/s?u=http%3A%2F%2Fa%2Fb%20c%2Bd.ts%3Fx%3D1%26y%3D2")
@@ -205,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn 不是地址的原样() {
+    fn non_urls_are_kept() {
         assert_eq!(
             rewrite("not a url", "#EXTM3U\nseg.ts\n", BASE, false),
             Rewritten {

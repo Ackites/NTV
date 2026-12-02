@@ -218,7 +218,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 下载状态按名字读出_不认识的当作排队() {
+    fn download_state_from_name_unknown_is_queued() {
         let items: Vec<DownloadItem> = serde_json::from_str(
             r#"[{"id":"a","state":"done","percent":100},{"id":"b","state":"restarting"},{"id":"c"}]"#,
         )
