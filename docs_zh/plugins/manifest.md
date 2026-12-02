@@ -59,6 +59,32 @@ export const theme    = { get };
 
 提供几个扩展点的插件在「我的 → 插件」里只占一行（副标题列出它提供的功能），按功能筛选时在每个对应的筛选里都出现；插件仓库的索引里用 `provides` 写明（见[发布](publishing.md#插件仓库索引)）。
 
+## 其他语言（`@name:en` 等）
+
+应用显示英文或简体中文。键后带语言标签的行给出那种语言的文字；应用显示这种语言时，它代替不带后缀的那一行，没有这种行的地方仍用不带后缀的文字。不带后缀的行用插件的主要语言写，再补上其他语言：
+
+```js
+// @name         豆瓣
+// @name:en      Douban
+// @description  豆瓣电影与剧集榜单
+// @description:en Douban's movie and series rankings
+// @setting      TOKEN secret 访问令牌
+// @setting:en   TOKEN Access token
+// @setting      REGION select 地区
+// @setting:en   REGION Region
+// @option       REGION cn 中国
+// @option:en    REGION cn China
+```
+
+| 行 | 给出 |
+|---|---|
+| `@name:xx 名称` | 显示名 |
+| `@description:xx 文字` | 说明 |
+| `@setting:xx 配置项 显示名` / `@field:xx 配置项 显示名` | 同一个键不带后缀的行声明的配置项的显示名（类型与 `?` 取那一行的） |
+| `@option:xx 配置项 值 显示名` | 已声明选项的显示名 |
+
+`xx` 是语言标签（`en`、`zh`）；应用先找自己语言的标签，再找更短的（`zh-CN` 找 `zh`）。带后缀的行写了插件没声明的配置项或选项时报错。插件自己显示的文字（区块标题、报错）用 `i18n.language` 与 `i18n.pick`（见[宿主 API](host-api.md#i18n语言)）。
+
 ## 域名（`@hosts`、`@match`）
 
 | 写法 | 匹配 |
@@ -142,3 +168,6 @@ export const theme    = { get };
 | 非播放源插件写了 @field | @field 只用于提供 source 的插件 |
 | 解析插件没写 @match | 提供 resolver 的插件要用 @match 声明能解析的地址 |
 | Referer 不是网址 | @imageReferer 应为 http(s) 地址 |
+| 语言行写了没有的配置项或选项 | @setting:en TOKEN：没有这个配置项 / @option:en REGION jp：没有这个选项 |
+| 语言行没写显示名 | @setting:en 应写成「配置项名称 显示名」 |
+| 后缀不是语言标签 | 不是语言标签：@name:english |

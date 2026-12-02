@@ -119,6 +119,11 @@ export async function memo() {
   return [before, cache.get("k"), cache.get("short"), cache.get("gone"), errors];
 }
 export function memoRead() { return cache.get("k"); }
+export function language() {
+  let wrong = null;
+  try { i18n.pick("x"); } catch (e) { wrong = e.name; }
+  return [i18n.language, i18n.pick({ en: "Hi", zh: "你好" }), i18n.pick({ en: "Hi" }), i18n.pick({ fr: "Salut" }), i18n.pick({}) ?? null, wrong];
+}
 export async function cached() {
   const a = await http.get("https://pan.example/target", {}, { cache: 60 });
   const b = await http.get("https://pan.example/target", {}, { cache: 60 });
@@ -359,6 +364,15 @@ fn binary_body_is_base64_and_non_2xx_does_not_throw() {
     let (result, drive) = run(&PluginStorage::memory(), "t", "badMethod", &[]);
     assert!(result.unwrap_err().contains("不支持的请求方法"));
     assert!(drive.sent.borrow().is_empty());
+}
+
+#[test]
+fn i18n_gives_the_language_and_picks_texts_for_it() {
+    // The crate's tests run in Chinese (ntv-i18n's language until the app sets one)
+    assert_eq!(
+        ok("language").0,
+        json!(["zh", "你好", "Hi", "Salut", null, "TypeError"])
+    );
 }
 
 #[test]

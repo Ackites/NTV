@@ -205,7 +205,7 @@ pub(super) fn attach_options(
 }
 
 /// A config item name: starts with a letter, then letters, digits and `_`.
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }

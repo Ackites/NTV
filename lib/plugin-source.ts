@@ -1,7 +1,7 @@
 // Where a third-party plugin comes from: tidying, downloading and validating a subscription URL, recognizing and validating a pasted script and deciding on updates. It holds no state (the subscriptions are in store/subscriptions).
 import { type Capability, type PluginManifest, Plugins } from "ntv-native";
 import { errorMessage } from "./error";
-import { t } from "./i18n";
+import { t, uiLanguage } from "./i18n";
 
 /** The size limit of a plugin file (bytes): the built-in ones are only tens of KB and anything beyond is mostly not a plugin. */
 export const MAX_SIZE = 512 * 1024;
@@ -78,7 +78,7 @@ export function checkScript(text: string): Downloaded {
 /** Reads a source's manifest, throwing a Chinese reason when it is not a valid plugin. */
 export function checkPlugin(url: string | null, source: string): Downloaded {
   try {
-    return { url, source, manifest: Plugins.manifest(source) };
+    return { url, source, manifest: Plugins.manifest(source, uiLanguage()) };
   } catch (e) {
     throw new Error(t("plugins.invalid", { reason: errorMessage(e) }));
   }

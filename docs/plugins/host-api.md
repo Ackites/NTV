@@ -53,6 +53,22 @@ Parsing a page of API data usually takes one or two milliseconds (measured on th
 
 ---
 
+## `i18n`: the language
+
+The language the app shows, for the texts a plugin makes itself (section titles, error messages) and for the requests whose answer depends on it (an API's `language` parameter).
+
+| Name | Description |
+|---|---|
+| `i18n.language` | `"en"` or `"zh"`: the language the app showed when the call started |
+| `i18n.pick(texts)` | The text for it out of an object by language, else the English one, else the first given; anything but an object throws a `TypeError` |
+
+```js
+throw new Error(i18n.pick({ en: "Fill in the access token first", zh: "请先填写访问令牌" }));
+const url = `${API}/movie/${id}?language=${i18n.language === "zh" ? "zh-CN" : "en-US"}`;
+```
+
+A plugin's `cache` is kept apart per language, so a result computed in one language is not served in the other. The manifest's own texts go in its suffixed lines (`@name:en`, see the [manifest](manifest.md#other-languages-nameen-)).
+
 ## `config`: config items
 
 The config items declared by `@setting` and `@field` in the manifest, merged into one read-only object and given by type:

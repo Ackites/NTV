@@ -59,6 +59,32 @@ The framework only calls a plugin when it declares the matching extension point;
 
 A plugin providing several extension points takes one row in "Mine → Plugins" (the subtitle lists the capabilities it provides) and appears under each matching capability filter; a plugin repository index states them with `provides` (see [publishing](publishing.md#plugin-repository-index)).
 
+## Other languages (`@name:en` …)
+
+The app shows English or Simplified Chinese. A line whose key carries a language tag gives that language's text; where the app shows the language, the line takes the place of the unsuffixed one, and whatever has no such line keeps the unsuffixed text. Write the unsuffixed lines in the plugin's main language and add the others:
+
+```js
+// @name         豆瓣
+// @name:en      Douban
+// @description  豆瓣电影与剧集榜单
+// @description:en Douban's movie and series rankings
+// @setting      TOKEN secret 访问令牌
+// @setting:en   TOKEN Access token
+// @setting      REGION select 地区
+// @setting:en   REGION Region
+// @option       REGION cn 中国
+// @option:en    REGION cn China
+```
+
+| Line | Gives |
+|---|---|
+| `@name:xx name` | The display name |
+| `@description:xx text` | The description |
+| `@setting:xx item label` / `@field:xx item label` | The label of an item declared by the unsuffixed line of the same key (its type and `?` come from there) |
+| `@option:xx item value label` | The label of a declared choice |
+
+`xx` is a language tag (`en`, `zh`); the app looks for its language's tag and then a shorter one (`zh` for `zh-CN`). A suffixed line naming an item or a choice the plugin does not declare is an error. The texts a plugin shows itself (section titles, error messages) follow `i18n.language` and `i18n.pick` (see the [host API](host-api.md#i18n-the-language)).
+
 ## Hosts (`@hosts`, `@match`)
 
 | Written as | Matches |
@@ -119,26 +145,29 @@ The difference between the two kinds of config item:
 
 ## Messages when validation fails
 
-| Case | Message (after "invalid plugin manifest: ") |
+| Case | Message (after "Invalid plugin manifest: ") |
 |---|---|
-| No declaration block | missing the // ==NTVPlugin== declaration block |
-| No closing line | missing the // ==/NTVPlugin== closing line |
-| Code inside the block | the declaration block may only consist of // comment lines |
-| Invalid id | @id must consist of lowercase letters, digits, -, _ and . |
-| Missing name | missing @name |
-| Version not a positive integer | @version must be a positive integer / missing @version (a positive integer) |
-| Missing API version | missing @api (plugin API version) |
-| API version too new | the plugin needs API version N while the app supports up to 2, please update the app |
-| API version too old | the plugin uses the old API version N while the app needs 2, please update the plugin |
-| No extension point | missing @provides (catalog, source, resolver or theme) |
-| Misspelled extension point | @provides does not know "xxx" |
-| Bad config item name or type | @setting name must start with a letter and contain only letters, digits and _ / @field api type must be text, secret, url, bool or select |
-| `?` on a switch or choice | @setting ADULT: bool and select always have a default, so ? is not allowed |
-| Bad option line | @option must be written as "config item value display name" |
-| Option without its config item | @option REGION: no such config item / @option REGION: only select config items have options |
-| Duplicate option | @option REGION: duplicate option "cn" |
-| select without options | the select config item REGION needs its options declared with @option |
-| Duplicate config item | duplicate config item "api" |
+| No declaration block | No // ==NTVPlugin== block |
+| No closing line | No // ==/NTVPlugin== end line |
+| Code inside the block | The block may only hold // comment lines |
+| Invalid id | @id should be lowercase letters, digits, -, _ and . |
+| Missing name | No @name |
+| Version not a positive integer | @version should be a positive integer / No @version (a positive integer) |
+| Missing API version | No @api (the plugin API version) |
+| API version too new | The plugin needs API version N and the app supports up to 2: update the app |
+| API version too old | The plugin uses the old API version N and the app needs 2: update the plugin |
+| No extension point | No @provides (catalog, source, resolver or theme) |
+| Misspelled extension point | @provides does not know “xxx” |
+| Bad config item name or type | @setting: a name starts with a letter and holds letters, digits and _ / @field api: the type should be text, secret, url, bool or select |
+| `?` on a switch or choice | @setting ADULT: bool and select always have a default and cannot take ? |
+| Bad option line | @option is written “setting value label” |
+| Option without its config item | @option REGION: no such setting / @option REGION: only select settings have options |
+| Duplicate option | @option REGION: the option “cn” appears twice |
+| select without options | The select setting REGION declares its options with @option |
+| Duplicate config item | The setting “api” appears twice |
 | `@field` on a non-source plugin | @field is only for plugins providing source |
-| Resolver without `@match` | a plugin providing resolver must declare the URLs it can resolve with @match |
-| Referer is not a URL | @imageReferer must be an http(s) URL |
+| Resolver without `@match` | A plugin providing resolver declares the addresses it resolves with @match |
+| Referer is not a URL | @imageReferer should be an http(s) address |
+| A language line for a missing item or choice | @setting:en TOKEN: no such item / @option:en REGION jp: no such choice |
+| A language line without its label | @setting:en is written “name label” |
+| A suffix that is not a language tag | Not a language tag: @name:english |

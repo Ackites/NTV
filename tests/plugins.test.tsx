@@ -286,6 +286,25 @@ test("扫码登录：凭据在实例级配置项时，添加播放源时按选�
   expect(instances()[1].config.COOKIE).toBe("quark-2");
 });
 
+test("plugin manifests in the language shown: @name:en and @description:en in English, the unsuffixed lines in Chinese", async () => {
+  const source = demoPlugin(1).replace("// @api 2", "// @api 2\n// @name:en Demo source\n// @description:en A plugin for the tests");
+  const app = await openApp({ locale: "en-US", storage: subscribed(source), network: DOUBAN_NETWORK });
+  await app.press("role:tab[Mine]");
+  await app.press("Plugins");
+  await app.waitFor("Demo source");
+  await app.press("Demo source");
+  await app.waitFor("A plugin for the tests");
+  await app.back();
+  await app.back();
+  // Switching to Chinese reads the manifests again
+  await app.press("Language");
+  await app.press("简体中文");
+  await app.back();
+  await app.press("插件");
+  await app.waitFor("示例来源");
+  expect(app.count("Demo source")).toBe(0);
+});
+
 test("粘贴脚本：与按地址订阅的插件 id 相同时不顶替它", async () => {
   const app = await openApp({ storage: subscribed(demoPlugin(1)), network: DOUBAN_NETWORK });
   await app.press("role:tab[我的]");

@@ -22,13 +22,14 @@ pub struct BuiltinPlugin {
     pub source: String,
 }
 
-/// All built-in plugins. The manifests of the built-in plugins are checked by the tests, so one that cannot be read here is skipped.
-pub fn all() -> Vec<BuiltinPlugin> {
+/// All built-in plugins, their manifests with the texts of `language`. The manifests of the built-in plugins are checked by the tests, so
+/// one that cannot be read here is skipped.
+pub fn all(language: &str) -> Vec<BuiltinPlugin> {
     SCRIPTS
         .iter()
         .filter_map(|source| {
             Some(BuiltinPlugin {
-                manifest: PluginManifest::parse(source).ok()?,
+                manifest: PluginManifest::parse_in(source, language).ok()?,
                 source: (*source).to_owned(),
             })
         })
@@ -86,6 +87,7 @@ mod tests {
             ids,
             ["douban", "tmdb", "liquid-glass", "maccms", "webdav", "smb"]
         );
-        assert_eq!(all().len(), 6);
+        assert_eq!(all("en").len(), 6);
+        assert_eq!(all("zh").len(), 6);
     }
 }

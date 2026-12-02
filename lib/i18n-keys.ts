@@ -190,6 +190,7 @@ export interface Messages {
   "host.network": { reason: string | number };
   "host.not_a_node": {};
   "host.not_allowed": { url: string | number };
+  "host.pick_usage": {};
   "host.request_dropped": {};
   "host.request_url": {};
   "host.request_usage": {};
@@ -258,6 +259,7 @@ export interface Messages {
   "manifest.id": {};
   "manifest.image_referer": {};
   "manifest.invalid": { reason: string | number };
+  "manifest.language": { key: string | number; language: string | number };
   "manifest.login_field": {};
   "manifest.login_field_kind": { field: string | number };
   "manifest.login_no_field": { field: string | number };
@@ -277,6 +279,9 @@ export interface Messages {
   "manifest.setting_name": { what: string | number };
   "manifest.setting_optional": { name: string | number; what: string | number };
   "manifest.setting_type": { name: string | number; what: string | number };
+  "manifest.translation_form": { key: string | number; language: string | number };
+  "manifest.translation_option": { language: string | number; name: string | number; value: string | number };
+  "manifest.translation_unknown": { key: string | number; language: string | number; name: string | number };
   "manifest.unknown_login": { kind: string | number };
   "manifest.unknown_provides": { word: string | number };
   "match.all_results": {};

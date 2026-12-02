@@ -83,14 +83,14 @@ pub struct Plugins;
 
 #[module]
 impl Plugins {
-    /// The built-in plugins (manifests and script sources).
-    pub fn builtins() -> Vec<BuiltinPlugin> {
-        builtins::all()
+    /// The built-in plugins (script sources and manifests with the texts of `language`, such as `en` or `zh`).
+    pub fn builtins(language: String) -> Vec<BuiltinPlugin> {
+        builtins::all(&language)
     }
 
-    /// Reads the manifest of a plugin source, throwing when it is invalid.
-    pub fn manifest(source: String) -> Result<PluginManifest, String> {
-        PluginManifest::parse(&source).map_err(|e| e.to_string())
+    /// Reads the manifest of a plugin source with the texts of `language` (its `@name:en` and the like), throwing when it is invalid.
+    pub fn manifest(source: String, language: String) -> Result<PluginManifest, String> {
+        PluginManifest::parse_in(&source, &language).map_err(|e| e.to_string())
     }
 
     /// Tests the plugin level settings by calling the plugin's top level `validate()` (a pass when it exports none), returning the settings the plugin tidied or null.

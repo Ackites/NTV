@@ -53,6 +53,22 @@
 
 ---
 
+## `i18n`：语言
+
+应用显示的语言，用于插件自己生成的文字（区块标题、报错），以及结果随语言变的请求（接口的 `language` 参数）。
+
+| 名称 | 说明 |
+|---|---|
+| `i18n.language` | `"en"` 或 `"zh"`：调用开始时应用显示的语言 |
+| `i18n.pick(texts)` | 从按语言给出的对象里取这种语言的文字，没有就取英文，再没有就取第一个；参数不是对象时抛 `TypeError` |
+
+```js
+throw new Error(i18n.pick({ en: "Fill in the access token first", zh: "请先填写访问令牌" }));
+const url = `${API}/movie/${id}?language=${i18n.language === "zh" ? "zh-CN" : "en-US"}`;
+```
+
+插件的 `cache` 按语言分开存，一种语言算出的结果不会在另一种语言下取到。清单自己的文字写在带后缀的行里（`@name:en`，见[清单](manifest.md#其他语言nameen-等)）。
+
 ## `config`：配置项
 
 清单 `@setting` 与 `@field` 声明的配置项，合在一个只读对象里，按类型给出：

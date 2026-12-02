@@ -18,6 +18,7 @@ mod crypto;
 mod html;
 pub mod http;
 mod http_cache;
+mod language;
 mod media;
 pub mod memo;
 pub mod smb;
@@ -248,6 +249,7 @@ pub(super) fn install<'js>(
         "Object.freeze(globalThis.config); Object.defineProperty(globalThis, 'config', { writable: false, configurable: false });",
     )?;
     http::install(ctx)?;
+    language::install(ctx)?;
     crypto::install(ctx)?;
     html::install(ctx)?;
     util::install(ctx)?;

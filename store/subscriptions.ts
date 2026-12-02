@@ -3,6 +3,7 @@
 // and one reaching new hosts only has its version recorded, waiting for the user to confirm on the plugin page. A pasted plugin has no URL and is not checked, and pasting a new version of the same id is the update.
 import { type PluginManifest, Plugins } from "ntv-native";
 import { untracked } from "nsh";
+import { uiLanguage } from "../lib/i18n";
 import { type Downloaded, downloadPlugin, type UpdateKind, updateKind } from "../lib/plugin-source";
 import { persisted } from "./persist";
 
@@ -23,15 +24,18 @@ const CHECK_INTERVAL = 24 * 60 * 60 * 1000;
 
 const state = persisted<Subscription[]>("ntv.plugins.v1", [], parseSubscriptions);
 
-/** Manifests are cached by source, unchanged source meaning an unchanged manifest, so reading the list does not parse it again every time. */
+/** Manifests are cached by language and source, an unchanged source meaning an unchanged manifest, so reading the list does not parse it again every time. */
 const manifests = new Map<string, PluginManifest>();
 
-/** Reads the manifest of a source (everything stored has been validated). */
+/** Reads the manifest of a source in the language shown (everything stored has been validated; reading it follows the language). */
 export function manifestOf(source: string): PluginManifest {
-  let manifest = manifests.get(source);
+  const language = uiLanguage();
+  const key = `${language}
+${source}`;
+  let manifest = manifests.get(key);
   if (!manifest) {
-    manifest = Plugins.manifest(source);
-    manifests.set(source, manifest);
+    manifest = Plugins.manifest(source, language);
+    manifests.set(key, manifest);
   }
   return manifest;
 }

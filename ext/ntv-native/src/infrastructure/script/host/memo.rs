@@ -9,7 +9,8 @@
 //! The division of labour with `storage`: `storage` goes to disk, survives restarts and gives each plugin 256 KB, which suits a login token; `cache` lives in memory only,
 //! shares [`BUDGET`] across all plugins, drops the least recently used first and never touches the disk, which suits "a result just computed": the search results of Apple CMS
 //! already carry every video's lines, so storing them in `cache` saves the `detail` that follows from requesting again.
-//! It is isolated per plugin (the plugin id is part of the key). An entry may be evicted at any time, so a plugin has to be able to fetch its data without a hit.
+//! It is isolated per plugin and per language the app shows (both are part of the key), since what a plugin computes (titles, section names)
+//! can be in that language. An entry may be evicted at any time, so a plugin has to be able to fetch its data without a hit.
 //!
 //! The store ([`Memo`]) is passed in through the host services: one instance shared by the plugin thread pool in the app and a new one per test (tests never affect each other).
 
@@ -31,11 +32,11 @@ const MAX_ENTRY: usize = 1024 * 1024;
 /// [`BUDGET`] bounds the real memory. By their bytes alone a plugin storing millions of one-byte items would hold hundreds of MB.
 const ENTRY_BYTES: usize = 256;
 
-/// The in-memory cache store: (plugin id, key) → value (shared, so taking it copies nothing). A clone is only one more reference.
+/// The in-memory cache store: (scope, key) → value (shared, so taking it copies nothing). A clone is only one more reference.
 #[derive(Clone)]
 pub struct Memo(Arc<Mutex<Entries>>);
 
-/// (plugin id, key) → value.
+/// (scope: the plugin id and the language, key) → value.
 type Entries = TtlCache<(String, String), Arc<str>>;
 
 impl Memo {
@@ -54,6 +55,11 @@ impl Default for Memo {
     }
 }
 
+/// What isolates a plugin's entries: its id and the language the app shows.
+fn scope(plugin: &str) -> String {
+    format!("{plugin}{}", ntv_i18n::language().code())
+}
+
 pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
     let cache = Object::new(ctx.clone())?;
     cache.set("get", Function::new(ctx.clone(), get)?)?;
@@ -67,7 +73,7 @@ fn get<'js>(ctx: Ctx<'js>, key: Coerced<String>) -> rquickjs::Result<JsValue<'js
     let value = host
         .services
         .memo
-        .with(|memo| memo.get(&(host.plugin.to_string(), key.0)));
+        .with(|memo| memo.get(&(scope(&host.plugin), key.0)));
     string_or_null(&ctx, value.as_deref())
 }
 
@@ -84,10 +90,11 @@ fn set<'js>(
         return Err(js_error(&ctx, tr!("host.cache_ttl")));
     };
     let host = host(&ctx)?;
-    let size = ENTRY_BYTES + host.plugin.len() + key.0.len() + value.len();
+    let scope = scope(&host.plugin);
+    let size = ENTRY_BYTES + scope.len() + key.0.len() + value.len();
     host.services
         .memo
-        .with(|memo| memo.put((host.plugin.to_string(), key.0), value.into(), size, ttl));
+        .with(|memo| memo.put((scope, key.0), value.into(), size, ttl));
     Ok(())
 }
 
@@ -95,6 +102,6 @@ fn remove(ctx: Ctx<'_>, key: Coerced<String>) -> rquickjs::Result<()> {
     let host = host(&ctx)?;
     host.services
         .memo
-        .with(|memo| memo.remove(&(host.plugin.to_string(), key.0)));
+        .with(|memo| memo.remove(&(scope(&host.plugin), key.0)));
     Ok(())
 }

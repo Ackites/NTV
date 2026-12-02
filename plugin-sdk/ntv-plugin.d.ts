@@ -551,6 +551,13 @@ declare namespace NTV {
     lines: { name: string; files: { index: number; name: string; subtitles: WorkSubtitle[] }[] }[];
   }
 
+  interface I18n {
+    /** The language the app showed when the call started. */
+    readonly language: "en" | "zh";
+    /** The text for it out of an object by language, else the English one, else the first given: `i18n.pick({ en: "Not found", zh: "没有找到" })`. */
+    pick<T>(texts: { [language: string]: T }): T;
+  }
+
   interface Cache {
     /** The value while valid, `null` when absent or expired. */
     get(key: string): string | null;
@@ -575,8 +582,10 @@ declare const util: NTV.Util;
 declare const html: NTV.Html;
 declare const crypto: NTV.Crypto;
 declare const storage: NTV.Storage;
-/** A plugin's memory cache: it has a lifetime, is shared across calls, never touches the disk and may be evicted at any time. */
+/** A plugin's memory cache: it has a lifetime, is shared across calls, kept apart per language, never touches the disk and may be evicted at any time. */
 declare const cache: NTV.Cache;
+/** The language the app shows, for the plugin's own texts (`i18n.pick`) and requests that depend on it. */
+declare const i18n: NTV.I18n;
 /** Lists a directory in an SMB share. */
 declare const smb: NTV.Smb;
 /** Recognizes films from file and folder names. */

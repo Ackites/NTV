@@ -115,5 +115,21 @@
   "manifest.select_options": {
     "en": "The select setting %{name} declares its options with @option",
     "zh": "select 配置项 %{name} 要用 @option 声明选项"
+  },
+  "manifest.language": {
+    "en": "Not a language tag: @%{key}:%{language}",
+    "zh": "不是语言标签：@%{key}:%{language}"
+  },
+  "manifest.translation_form": {
+    "en": "@%{key}:%{language} is written “name label”",
+    "zh": "@%{key}:%{language} 应写成「配置项名称 显示名」"
+  },
+  "manifest.translation_unknown": {
+    "en": "@%{key}:%{language} %{name}: no such item",
+    "zh": "@%{key}:%{language} %{name}：没有这个配置项"
+  },
+  "manifest.translation_option": {
+    "en": "@option:%{language} %{name} %{value}: no such choice",
+    "zh": "@option:%{language} %{name} %{value}：没有这个选项"
   }
 }

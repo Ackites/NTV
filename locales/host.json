@@ -239,5 +239,9 @@
   "host.crypto.object": {
     "en": "%{what} takes an object",
     "zh": "%{what} 的参数应为对象"
+  },
+  "host.pick_usage": {
+    "en": "i18n.pick takes an object of texts by language ({ en, zh })",
+    "zh": "i18n.pick 的参数应为按语言给出的文字对象（{ en, zh }）"
   }
 }

@@ -23,6 +23,14 @@ pub enum Language {
 }
 
 impl Language {
+    /// The tag the app's TS side and plugins (`i18n.language`) use for it.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Zh => "zh",
+        }
+    }
+
     /// The language of a tag such as `en`, `zh` or `zh-CN`: English for a language the app does not have.
     pub fn from_tag(tag: &str) -> Self {
         if tag == "zh" || tag.starts_with("zh-") {
