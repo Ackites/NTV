@@ -282,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn 解析命令行() {
+    fn parses_command_line() {
         let o = parse(args(
             "p.js catalog.list hot 2 --config TOKEN=a=b --offline --fixture https://a.com/x=x.json",
         ))
@@ -336,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn 离线跑插件_用本地样本() {
+    fn runs_plugin_offline_with_local_samples() {
         let page = douban(
             "catalog.list",
             vec![Value::from("movie_top250"), Value::from(1)],

@@ -32,7 +32,7 @@ mod tests {
     use crate::infrastructure::script::block_on;
 
     #[test]
-    fn 取主题并整理() {
+    fn fetches_and_normalizes_theme() {
         let p = PluginRef {
             source: "// ==NTVPlugin==\n// @id t\n// @name 橙\n// @version 1\n// @api 2\n// @provides theme\n// ==/NTVPlugin==\n\
                  export const theme = { get() { return { colors: { highlight: \"#FF9500\", ring: \"red\" }, glass: { blur: 12, shader: \"fn shade(uv: vec2f) -> vec4f { return sample_backdrop(uv); }\", uniforms: { tint: \"#ffffff22\" } } }; } };"
@@ -57,7 +57,7 @@ mod tests {
     }
 
     #[test]
-    fn 浅色与圆角_按配置项选() {
+    fn light_mode_and_radius_follow_config() {
         use crate::domain::Appearance;
         let p = |round: &str| {
             PluginRef {

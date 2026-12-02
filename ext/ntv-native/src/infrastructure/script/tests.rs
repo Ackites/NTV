@@ -93,7 +93,7 @@ fn run(export: &str, args: &[Value]) -> (Result<Value, String>, Rc<Fake>) {
 }
 
 #[test]
-fn 调用异步导出并经宿主联网() {
+fn calls_async_export_through_host_network() {
     let (result, fake) = run("lists", &[]);
     assert_eq!(
         result.unwrap(),
@@ -109,7 +109,7 @@ fn 调用异步导出并经宿主联网() {
 }
 
 #[test]
-fn 同步导出与参数() {
+fn sync_export_and_arguments() {
     let (result, _) = run("echo", &[json!("x"), json!({ "n": 2 })]);
     assert_eq!(result.unwrap(), json!({ "a": "x", "b": { "n": 2 } }));
     let (result, _) = run("nothing", &[]);
@@ -117,14 +117,14 @@ fn 同步导出与参数() {
 }
 
 #[test]
-fn 声明域名之外的请求被拒绝() {
+fn undeclared_hosts_are_refused() {
     let (result, fake) = run("forbidden", &[]);
     assert!(result.unwrap_err().contains("不在插件声明的域名内"));
     assert!(fake.requests.borrow().is_empty());
 }
 
 #[test]
-fn 重定向逐跳检查域名() {
+fn redirects_are_checked_per_hop() {
     // A redirect to a declared subdomain: followed, headers kept
     let (result, fake) = run("follow", &[json!("/redirect-ok")]);
     assert_eq!(result.unwrap(), json!(2));
@@ -148,19 +148,19 @@ fn 重定向逐跳检查域名() {
 }
 
 #[test]
-fn 网络失败可在脚本里捕获() {
+fn network_failure_is_catchable() {
     let (result, _) = run("failing", &[]);
     assert_eq!(result.unwrap(), json!("捕获：请求超时"));
 }
 
 #[test]
-fn 死循环被迭代上限挡住() {
+fn infinite_loop_is_interrupted() {
     let (result, _) = run("spin", &[]);
     assert!(result.unwrap_err().starts_with("插件的 spin 出错"));
 }
 
 #[test]
-fn 同步与异步异常都转成错误() {
+fn sync_and_async_exceptions_become_errors() {
     let (result, _) = run("boom", &[]);
     assert!(result.unwrap_err().contains("坏了"));
     let (result, _) = run("rejected", &[]);
@@ -168,7 +168,7 @@ fn 同步与异步异常都转成错误() {
 }
 
 #[test]
-fn 缺少导出与语法错误() {
+fn missing_export_and_syntax_error() {
     let (result, _) = run("missing", &[]);
     assert_eq!(result.unwrap_err(), "插件没有导出函数 missing");
     let sandbox = Sandbox {
@@ -192,7 +192,7 @@ fn 缺少导出与语法错误() {
 }
 
 #[test]
-fn 域名白名单() {
+fn host_allow_list() {
     let hosts = ["douban.com".to_owned(), "*.tmdb.org".to_owned()];
     let ok = |url: &str| allowed_url(url, &hosts).is_some();
     assert!(ok("https://douban.com/x"));
@@ -212,7 +212,7 @@ fn 域名白名单() {
 }
 
 #[test]
-fn 域名白名单_按标准解析_不被特殊写法绕过() {
+fn host_allow_list_resists_tricky_urls() {
     let hosts = ["m.douban.com".to_owned()];
     // A backslash counts as a slash in an http(s) URL: the real host is evil.com
     assert_eq!(
@@ -233,7 +233,7 @@ fn 域名白名单_按标准解析_不被特殊写法绕过() {
 }
 
 #[test]
-fn 配置项只读() {
+fn config_is_read_only() {
     let (result, _) = run("settings", &[]);
     assert_eq!(
         result.unwrap(),
@@ -242,7 +242,7 @@ fn 配置项只读() {
 }
 
 #[test]
-fn 调用导出对象里的函数() {
+fn calls_functions_on_exported_objects() {
     let (result, _) = run("catalog.title", &[json!("1")]);
     assert_eq!(result.unwrap(), json!("榜单1"));
     let (result, _) = run("catalog.adult", &[]);
@@ -300,14 +300,14 @@ fn cancel_later(services: &Services, ms: u64) {
 }
 
 #[test]
-fn 取消等待中的请求() {
+fn cancels_waiting_request() {
     let services = Services::with_fetcher(Rc::new(Hang));
     cancel_later(&services, 30);
     assert_eq!(run_stoppable("hang", services), Err(ScriptError::Cancelled));
 }
 
 #[test]
-fn 脚本接住了取消的异常也还是取消() {
+fn caught_cancellation_still_cancels() {
     let services = Services::with_fetcher(Rc::new(Hang));
     cancel_later(&services, 30);
     assert_eq!(
@@ -317,7 +317,7 @@ fn 脚本接住了取消的异常也还是取消() {
 }
 
 #[test]
-fn 取消正在死算的脚本() {
+fn cancels_busy_script() {
     let services = Services::with_fetcher(Rc::new(Hang));
     cancel_later(&services, 30);
     let start = std::time::Instant::now();
@@ -331,7 +331,7 @@ fn 取消正在死算的脚本() {
 }
 
 #[test]
-fn 开始前就取消的调用不执行() {
+fn call_cancelled_before_start_does_not_run() {
     let services = Services::with_fetcher(Rc::new(Hang));
     services.cancel.cancel();
     assert_eq!(
@@ -341,7 +341,7 @@ fn 开始前就取消的调用不执行() {
 }
 
 #[test]
-fn 超过时限的调用被中断() {
+fn call_past_deadline_is_interrupted() {
     let services = Services {
         deadline: std::time::Duration::from_secs(1),
         ..Services::with_fetcher(Rc::new(Hang))
@@ -351,7 +351,7 @@ fn 超过时限的调用被中断() {
 }
 
 #[test]
-fn 第二次调用用编译好的字节码_结果一样() {
+fn second_call_reuses_bytecode() {
     let source = format!("{STOPPABLE}\nexport const marker = {};", line!());
     let hosts: [String; 0] = [];
     for n in [1, 2, 3] {
@@ -368,7 +368,7 @@ fn 第二次调用用编译好的字节码_结果一样() {
 }
 
 #[test]
-fn 一次调用的内存有上限_超出时给出中文原因() {
+fn call_memory_limit_explains_why() {
     const HOG: &str = "export function hog() { const a = []; for (;;) a.push(new ArrayBuffer(1 << 20)); }\n\
         export function count() { const a = []; try { for (;;) a.push(new ArrayBuffer(1 << 20)); } catch (e) { return a.length; } }
         export function ok() { return 1; }";

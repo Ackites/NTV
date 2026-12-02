@@ -136,7 +136,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 超出总额时拒绝_退回后可再用() {
+    fn refuses_beyond_budget_and_reuses_after_release() {
         let budget = Budget::new(100);
         assert!(budget.reserve(60));
         assert!(!budget.reserve(41), "合计 101 超出");
@@ -148,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn 记的数与块头里的大小一致() {
+    fn accounting_matches_block_header_size() {
         let mut a = Budgeted;
         for size in [1, 7, 8, 9, 4096, 100_000] {
             let ptr = a.alloc(size);

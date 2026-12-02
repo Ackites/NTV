@@ -266,7 +266,7 @@ export const source = {
     }
 
     #[test]
-    fn 插件级与实例级的校验分开() {
+    fn plugin_and_instance_validation_are_separate() {
         let p = plugin(&[("TOKEN", "t"), ("site", "https://a.com")]);
         // Plugin level: only values from `@setting` whose types match are adopted
         let settings = run(&p, Scope::Plugin).unwrap().unwrap();
@@ -288,7 +288,7 @@ export const source = {
     }
 
     #[test]
-    fn 没有导出_validate_时视为通过() {
+    fn missing_validate_export_passes() {
         let p = PluginRef {
             source: SOURCE
                 .replace("export function validate", "function unused")
@@ -312,7 +312,7 @@ export const source = {
     }
 
     #[test]
-    fn 一个插件几个扩展点_同名函数各归各的() {
+    fn capabilities_keep_same_named_functions_apart() {
         use crate::{
             application::{catalog, source},
             domain::MediaKind,

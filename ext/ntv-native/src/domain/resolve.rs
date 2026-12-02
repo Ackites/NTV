@@ -50,7 +50,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 整理解析结果() {
+    fn normalizes_resolved_result() {
         let r = |v| {
             serde_json::from_value::<Resolved>(v)
                 .ok()

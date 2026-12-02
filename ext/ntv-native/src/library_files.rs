@@ -77,7 +77,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 先写临时文件再改名_读回一致() {
+    fn writes_temp_file_then_renames() {
         let dir = std::env::temp_dir().join(format!("ntv-library-{}", std::process::id()));
         let data_dir = Some(dir.to_string_lossy().into_owned());
         assert_eq!(LibraryFiles::load(data_dir.clone()).unwrap(), None);
@@ -92,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn 没有应用数据目录时在内存里() {
+    fn falls_back_to_memory_without_data_dir() {
         LibraryFiles::save(Some(String::new()), "x".into()).unwrap();
         assert_eq!(LibraryFiles::load(None).unwrap().as_deref(), Some("x"));
     }

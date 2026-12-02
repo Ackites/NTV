@@ -412,7 +412,7 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
     }
 
     #[test]
-    fn 插件在插件线程上执行_网络由引擎这一侧做() {
+    fn plugins_run_on_plugin_threads_with_engine_network() {
         let net = Rc::new(FakeNet::default());
         let (result, thread) = twice(&net, CancelToken::default()).unwrap();
         assert_eq!(result, Ok(json!(42)));
@@ -423,7 +423,7 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
     }
 
     #[test]
-    fn 从引擎这一侧取消插件线程上的调用() {
+    fn engine_cancels_calls_on_plugin_threads() {
         let net = Rc::new(FakeNet {
             hang: true,
             ..FakeNet::default()
@@ -439,7 +439,7 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
     }
 
     #[test]
-    fn 一次调用_panic_不影响之后的调用() {
+    fn panic_does_not_affect_later_calls() {
         start(None);
         let net = Rc::new(FakeNet::default());
         let e = block_on(run(
@@ -455,7 +455,7 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
     }
 
     #[test]
-    fn 同时的调用交给不同的线程() {
+    fn concurrent_calls_use_different_threads() {
         let pool = Pool::new(2, shared(PluginStorage::memory()));
         let (tx, rx) = std::sync::mpsc::channel();
         for _ in 0..2 {
@@ -477,7 +477,7 @@ export async function twice() { return JSON.parse(await http.get("https://a.com/
     }
 
     #[test]
-    fn 调用结束时改过的存储写盘() {
+    fn storage_is_flushed_after_call() {
         let dir = std::env::temp_dir().join(format!("ntv-worker-flush-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let pool = Pool::new(1, shared(PluginStorage::new(Some(dir.clone()))));

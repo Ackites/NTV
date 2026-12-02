@@ -83,7 +83,7 @@ fn services(f: &Rc<Fixtures>) -> Services {
 }
 
 #[test]
-fn 内置豆瓣插件的清单() {
+fn builtin_douban_manifest() {
     let m = PluginManifest::parse(builtins::script("douban")).unwrap();
     assert_eq!((m.id.as_str(), m.name.as_str()), ("douban", "豆瓣"));
     assert_eq!(m.hosts, ["m.douban.com"]);
@@ -91,7 +91,7 @@ fn 内置豆瓣插件的清单() {
 }
 
 #[test]
-fn 首页区块() {
+fn home_sections_are_listed() {
     let sections = block_on(home(&douban(), services(&fixtures()))).unwrap();
     // A hero, category tiles and 8 poster rows
     assert_eq!(sections.len(), 10);
@@ -127,7 +127,7 @@ fn 首页区块() {
 }
 
 #[test]
-fn 电影榜单分页() {
+fn movie_list_pagination() {
     let f = fixtures();
     let page = block_on(list(&douban(), services(&f), "movie_top250", 1)).unwrap();
     assert_eq!(page.items.len(), 20);
@@ -161,7 +161,7 @@ fn 电影榜单分页() {
 }
 
 #[test]
-fn 剧集榜单_未开分没有评分() {
+fn tv_list_without_score_has_no_rating() {
     let page = block_on(list(&douban(), services(&fixtures()), "tv_hot", 1)).unwrap();
     let first = &page.items[0];
     assert_eq!(
@@ -173,7 +173,7 @@ fn 剧集榜单_未开分没有评分() {
 }
 
 #[test]
-fn 只有_cover_的榜单也有海报() {
+fn list_with_only_cover_has_posters() {
     // The entries of "in theaters" and "Douban popular" have no pic, their posters being in cover.url
     let page = block_on(list(&douban(), services(&fixtures()), "movie_showing", 1)).unwrap();
     assert!(!page.items.is_empty());
@@ -185,13 +185,13 @@ fn 只有_cover_的榜单也有海报() {
 }
 
 #[test]
-fn 未知榜单报错() {
+fn unknown_list_is_an_error() {
     let e = block_on(list(&douban(), services(&fixtures()), "nope", 1)).unwrap_err();
     assert!(e.to_string().contains("HTTP 404"), "{e}");
 }
 
 #[test]
-fn 电影详情() {
+fn movie_detail() {
     let d = block_on(detail(&douban(), services(&fixtures()), "movie/1292052"))
         .unwrap()
         .unwrap();
@@ -268,7 +268,7 @@ fn 电影详情() {
 }
 
 #[test]
-fn 剧集详情_演职员与剧照失败不影响() {
+fn tv_detail_survives_failed_credits_and_photos() {
     let d = block_on(detail(&douban(), services(&fixtures()), "tv/35235320"))
         .unwrap()
         .unwrap();
@@ -282,7 +282,7 @@ fn 剧集详情_演职员与剧照失败不影响() {
 }
 
 #[test]
-fn 不存在或无效的详情为空() {
+fn missing_or_invalid_detail_is_none() {
     assert!(
         block_on(detail(&douban(), services(&fixtures()), "movie/1"))
             .unwrap()
@@ -301,7 +301,7 @@ fn 不存在或无效的详情为空() {
 }
 
 #[test]
-fn 搜索() {
+fn search_finds_movies_and_shows() {
     let f = fixtures();
     let page = block_on(search(&douban(), services(&f), " 霸王别姬 ", 1)).unwrap();
     assert_eq!(page.items[0].title, "霸王别姬");
@@ -324,7 +324,7 @@ fn 搜索() {
 }
 
 #[test]
-fn 相关推荐() {
+fn related_recommendations() {
     let f = fixtures();
     let items = block_on(related(&douban(), services(&f), "movie/1292052")).unwrap();
     assert_eq!(items.len(), 20);
@@ -352,7 +352,7 @@ fn 相关推荐() {
 }
 
 #[test]
-fn 没有_related_导出的插件推荐为空() {
+fn plugin_without_related_export_recommends_nothing() {
     let src = custom("export const catalog = { home() { return []; } };");
     assert!(
         block_on(related(&ext(&src), services(&fixtures()), "x"))
@@ -371,7 +371,7 @@ fn custom(body: &str) -> String {
 }
 
 #[test]
-fn 宽松整理插件返回的条目() {
+fn plugin_items_are_normalized_leniently() {
     let src = custom(
         r#"export const catalog = { list() { return { hasMore: true, items: [
             { id: 1, kind: "Movie", title: " 片 ", year: 2020, rating: 0, poster: "", originalTitle: "片" },
@@ -397,7 +397,7 @@ fn 宽松整理插件返回的条目() {
 }
 
 #[test]
-fn 宽松整理插件返回的首页区块() {
+fn plugin_home_sections_are_normalized_leniently() {
     let src = custom(
         r#"export const catalog = { home() { return [
             { id: 1, title: " 热门 ", layout: "hero", list: "hot" },
@@ -424,7 +424,7 @@ fn 宽松整理插件返回的首页区块() {
 }
 
 #[test]
-fn 详情没写区块时用默认顺序_写了不是数组也一样() {
+fn detail_sections_default_when_missing_or_not_array() {
     for sections in ["", "sections: 3,"] {
         let src = custom(&format!(
             r#"export const catalog = {{ detail(id) {{ return {{ id, kind: "movie", title: "片", {sections} }}; }} }};"#
@@ -450,7 +450,7 @@ fn 详情没写区块时用默认顺序_写了不是数组也一样() {
 }
 
 #[test]
-fn 返回格式不对时报错() {
+fn malformed_return_value_is_an_error() {
     let e = block_on(list(
         &ext(&custom("export const catalog = { list() { return []; } };")),
         services(&fixtures()),
@@ -486,7 +486,7 @@ fn 返回格式不对时报错() {
 }
 
 #[test]
-fn 声明域名之外不能访问() {
+fn hosts_outside_the_manifest_are_refused() {
     let src = custom(
         r#"export const catalog = { async home() { await http.get("https://m.douban.com/x"); return []; } };"#,
     );
@@ -497,7 +497,7 @@ fn 声明域名之外不能访问() {
 }
 
 #[test]
-fn 只交出清单声明过的配置项() {
+fn only_declared_config_is_passed() {
     let src = "// ==NTVPlugin==
 // @id t
 // @name 测试

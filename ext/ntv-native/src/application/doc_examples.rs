@@ -31,7 +31,7 @@ fn plugin(source: &str, config: &[(&str, &str)]) -> PluginRef {
 }
 
 #[test]
-fn 示例清单有效() {
+fn example_manifest_is_valid() {
     let m = PluginManifest::parse(QUARK).unwrap_or_else(|e| panic!("{e}"));
     assert!(m.provides(Capability::Source));
 }
@@ -344,7 +344,7 @@ impl Fetcher for Quark {
 }
 
 #[test]
-fn 夸克网盘_全盘搜索与播放源自己换地址() {
+fn quark_searches_drive_and_resolves_urls() {
     let quark = Rc::new(Quark::default());
     let services = Services::with_fetcher(quark.clone());
     let cookie = "__pus=ok; __puus=old";
@@ -594,7 +594,7 @@ fn 夸克网盘_全盘搜索与播放源自己换地址() {
 }
 
 #[test]
-fn 夸克网盘_剧集文件夹里只有季文件夹时按季展开() {
+fn quark_expands_show_folder_with_only_season_folders() {
     let quark = Rc::new(Quark::default());
     let p = plugin(QUARK, &[("COOKIE", "__pus=ok")]);
     let services = Services::with_fetcher(quark.clone());
@@ -649,7 +649,7 @@ fn 夸克网盘_剧集文件夹里只有季文件夹时按季展开() {
 }
 
 #[test]
-fn 夸克网盘_片库按层列目录_认出电影剧集原盘与季() {
+fn quark_library_lists_layers_and_recognizes_works() {
     let quark = Rc::new(Quark::default());
     let p = plugin(QUARK, &[("COOKIE", "__pus=ok")]);
     let services = Services::with_fetcher(quark.clone());
@@ -759,7 +759,7 @@ fn 夸克网盘_片库按层列目录_认出电影剧集原盘与季() {
 }
 
 #[test]
-fn 没有导出_browse_的播放源不进片库() {
+fn source_without_browse_is_not_in_library() {
     let p = plugin(
         "// ==NTVPlugin==\n// @id plain\n// @name 资源站\n// @version 1\n// @api 2\n// @provides source\n// ==/NTVPlugin==\nexport const source = { search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
         &[],
@@ -776,7 +776,7 @@ fn 没有导出_browse_的播放源不进片库() {
 }
 
 #[test]
-fn 夸克网盘_接口出错重试() {
+fn quark_retries_failed_api_calls() {
     let quark = Rc::new(Quark::default());
     quark.flaky.set(2);
     let p = plugin(QUARK, &[("COOKIE", "__pus=ok")]);
@@ -800,7 +800,7 @@ fn 夸克网盘_接口出错重试() {
 }
 
 #[test]
-fn 夸克网盘_扫码登录() {
+fn quark_qr_code_login() {
     use crate::{application::login, domain::LoginStatus};
     let quark = Rc::new(Quark::default());
     let services = || Services::with_fetcher(quark.clone());

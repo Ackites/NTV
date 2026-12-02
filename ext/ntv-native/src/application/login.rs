@@ -94,7 +94,7 @@ export const login = {
 };"#;
 
     #[test]
-    fn 扫码登录_插件级_开始与查询() {
+    fn qr_login_at_plugin_level_starts_and_polls() {
         let p = plugin(PLUGIN_LEVEL, BODY, &[]);
         let s = block_on(start(&p, Services::offline())).unwrap();
         assert_eq!(
@@ -123,7 +123,7 @@ export const login = {
     }
 
     #[test]
-    fn 扫码登录_实例级_按播放源已填的配置项登录() {
+    fn qr_login_at_instance_level_uses_instance_config() {
         // One plugin reaching several cloud drives: the QR code of the chosen one is taken and the config items handed back are instance level
         let head = "// @field DRIVE select 网盘\n// @option DRIVE quark 夸克\n// @option DRIVE ali 阿里\n// @field COOKIE secret Cookie\n// @login qrcode COOKIE\n";
         let body = r#"export const source = { search() { return { items: [] }; }, detail() { return null; } };

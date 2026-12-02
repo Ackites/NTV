@@ -305,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn 各种排布按自己的数据整理() {
+    fn each_layout_normalizes_its_data() {
         let s = run(
             json!([
                 { "id": "hot", "title": " 热门 ", "layout": "hero", "list": 7 },
@@ -360,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn 无效的区块单独丢掉() {
+    fn invalid_sections_are_dropped_individually() {
         let s = run(
             json!([
                 { "title": "缺 id", "list": "x" },
@@ -388,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn 详情页引用内置区块() {
+    fn detail_references_builtin_sections() {
         let s = run(
             json!([
                 { "id": "people", "title": " 主创 ", "layout": "facts" },
@@ -420,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn 数量与长度有上限() {
+    fn counts_and_lengths_are_capped() {
         let many: Vec<Value> = (0..60)
             .map(|i| json!({ "id": i, "title": "x", "list": "l" }))
             .collect();

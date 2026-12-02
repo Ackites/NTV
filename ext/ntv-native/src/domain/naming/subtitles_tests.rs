@@ -70,7 +70,7 @@ fn sub(file: &str, name: Option<&str>, language: Option<&str>) -> Paired {
 }
 
 #[test]
-fn 同名开头_后缀是字幕名与语言_中文在前() {
+fn name_suffix_is_label_and_language_chinese_first() {
     let entries = [
         file("肖申克的救赎 (1994).mkv"),
         file("肖申克的救赎 (1994).eng.srt"),
@@ -112,7 +112,7 @@ fn 同名开头_后缀是字幕名与语言_中文在前() {
 }
 
 #[test]
-fn 同名开头_要在分隔处断开_取最长的视频名() {
+fn shared_prefix_splits_at_separator_longest_video_wins() {
     let entries = [
         file("Show.S01E01.mkv"),
         file("Show.S01E01.Extended.mkv"),
@@ -140,7 +140,7 @@ fn 同名开头_要在分隔处断开_取最长的视频名() {
 }
 
 #[test]
-fn 名字不同_按季集号配_几个版本的同一集都配() {
+fn different_names_pair_by_episode_across_versions() {
     let entries = [
         file("Good.Partner.S01E01.2160p.mkv"),
         file("Good.Partner.S01E02.2160p.mkv"),
@@ -175,7 +175,7 @@ fn 名字不同_按季集号配_几个版本的同一集都配() {
 }
 
 #[test]
-fn 光秃秃的集号字幕_配给同一集() {
+fn bare_episode_subtitle_pairs_with_episode() {
     let entries = [
         file("第01集.mp4"),
         file("第02集.mp4"),
@@ -199,7 +199,7 @@ fn 光秃秃的集号字幕_配给同一集() {
 }
 
 #[test]
-fn 几部剧散放在一起_按集号配时片名要对得上() {
+fn loose_shows_need_matching_titles() {
     let entries = [
         file("机智的医生生活.S01E01.mkv"),
         file("请回答1988.E01.mkv"),
@@ -222,7 +222,7 @@ fn 几部剧散放在一起_按集号配时片名要对得上() {
 }
 
 #[test]
-fn 字幕文件夹_列在_subtitle_folders_里面的字幕配给唯一一部电影() {
+fn subtitle_folder_goes_to_the_only_movie() {
     let mut entries = vec![
         file("Oppenheimer.2023.2160p.WEB-DL.mkv"),
         file("Oppenheimer.2023.1080p.WEB-DL.mkv"),
@@ -256,7 +256,7 @@ fn 字幕文件夹_列在_subtitle_folders_里面的字幕配给唯一一部电�
 }
 
 #[test]
-fn 几部电影的合集文件夹_名字对不上的字幕不乱配() {
+fn collection_folder_does_not_misassign_subtitles() {
     let entries = [
         file("肖申克的救赎 (1994).mkv"),
         file("阿甘正传 (1994).mkv"),
@@ -267,7 +267,7 @@ fn 几部电影的合集文件夹_名字对不上的字幕不乱配() {
 }
 
 #[test]
-fn 分段的电影_只按同名配() {
+fn multipart_movie_pairs_by_name_only() {
     let entries = [
         file("霸王别姬.CD1.mkv"),
         file("霸王别姬.CD2.mkv"),
@@ -292,7 +292,7 @@ fn 分段的电影_只按同名配() {
 }
 
 #[test]
-fn 原盘目录不配字幕_字幕文件夹也不算原盘的() {
+fn disc_folder_gets_no_subtitles() {
     let entries = [dir("BDMV"), dir("Subs"), file("chs.srt")];
     let shelf = classify("阿凡达 (2009)", &entries);
     assert!(shelf.works[0].disc);
@@ -300,7 +300,7 @@ fn 原盘目录不配字幕_字幕文件夹也不算原盘的() {
 }
 
 #[test]
-fn 字幕名与语言() {
+fn subtitle_names_and_languages() {
     let cases: &[(&str, Option<&str>, Option<&str>)] = &[
         ("", None, None),
         (".chs", Some("简体中文"), Some("zh-Hans")),

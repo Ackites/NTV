@@ -155,7 +155,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 整理主题() {
+    fn normalizes_theme() {
         let raw = json!({
             "colors": { "highlight": " #FF9500 ", "Bad": "#fff", "glass": "rgba(0,0,0,.5)", "tile-red": "#f00a" },
             "glass": { "blur": 999, "shader": " fn shade(uv: vec2f) -> vec4f { return vec4f(1.0); } ", "uniforms": [1, 2] },

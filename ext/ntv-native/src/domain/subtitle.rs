@@ -131,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn 按扩展名推断格式_写了的以写的为准() {
+    fn format_from_extension_unless_given() {
         let s = list(json!([
             { "url": " https://a.com/ep1.chs.ASS?sign=1 ", "name": " 简体 ", "lang": "zh-Hans" },
             { "url": "https://a.com/ep1.srt" },
@@ -157,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn 写得不对的只丢那一条() {
+    fn only_the_bad_entry_is_dropped() {
         let s = list(json!([
             { "url": "ftp://a.com/1.srt" },
             { "url": "https://a.com/1.sub" },
@@ -179,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn 按地址去重_有上限() {
+    fn dedupes_by_url_and_caps() {
         let many: Vec<_> = (0..30)
             .map(|i| json!({ "url": format!("https://a.com/{i}.srt") }))
             .collect();

@@ -103,7 +103,7 @@ fn services(nas: &Rc<Nas>) -> Services {
 }
 
 #[test]
-fn smb_共享_找片_详情带凭据与字幕_原盘_片库() {
+fn smb_share_search_detail_disc_and_library() {
     let manifest = PluginManifest::parse(script()).unwrap();
     assert!(manifest.provides(Capability::Source));
     let fields: Vec<_> = manifest.fields.iter().map(|f| f.name.as_str()).collect();
@@ -266,7 +266,7 @@ fn smb_共享_找片_详情带凭据与字幕_原盘_片库() {
 /// The same share added under two accounts (the plugin description suggests this; both instances share the plugin's
 /// `cache`): accounts have different permissions, so each one must list the directory itself.
 #[test]
-fn smb_列表缓存按账号分开() {
+fn smb_listing_cache_is_per_account() {
     let nas = Rc::new(Nas::default());
     let s = services(&nas);
     let user = |name: &str| {
@@ -299,7 +299,7 @@ fn smb_列表缓存按账号分开() {
 }
 
 #[test]
-fn smb_访客_不带凭据() {
+fn smb_guest_sends_no_credentials() {
     let nas = Rc::new(Nas::default());
     let s = services(&nas);
     let p = plugin(&[

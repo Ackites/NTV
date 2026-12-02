@@ -231,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn 读出配置项() {
+    fn parses_fields() {
         let f = field("PROXY url? 代理地址");
         assert_eq!(
             (f.kind, f.optional, f.label.as_str()),
@@ -257,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn 无效的配置项() {
+    fn invalid_fields() {
         let cases = [
             ("1x text", "名称"),
             ("KEY number", "类型"),
@@ -285,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn 按类型交给插件() {
+    fn values_are_converted_by_type() {
         let text = field("T text");
         assert_eq!(text.value(Some("  a ")), Some(json!("a")));
         assert_eq!(text.value(Some("  ")), None);
@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn 插件交回的值() {
+    fn values_returned_by_plugin() {
         assert_eq!(
             field("T url").stored(&json!(" https://a/ ")).as_deref(),
             Some("https://a/")

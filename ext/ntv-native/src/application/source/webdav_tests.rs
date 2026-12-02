@@ -184,7 +184,7 @@ fn account() -> PluginRef {
 }
 
 #[test]
-fn 测试连接_整理地址_出错原因() {
+fn validate_normalizes_url_and_explains_failures() {
     let dav = Rc::new(Dav::default());
     let services = || Services::with_fetcher(dav.clone());
     let p = plugin(&[
@@ -222,7 +222,7 @@ fn 测试连接_整理地址_出错原因() {
 }
 
 #[test]
-fn 找片_往下几层_名字对得上的文件夹展开() {
+fn search_descends_and_expands_matching_folders() {
     let dav = Rc::new(Dav::default());
     let services = Services::with_fetcher(dav.clone());
     let p = account();
@@ -262,7 +262,7 @@ fn 找片_往下几层_名字对得上的文件夹展开() {
 }
 
 #[test]
-fn 详情_认证头_连接数_外挂字幕_原盘正片() {
+fn detail_headers_connections_subtitles_and_disc() {
     let dav = Rc::new(Dav::default());
     let services = Services::with_fetcher(dav.clone());
     let p = account();
@@ -350,7 +350,7 @@ fn 详情_认证头_连接数_外挂字幕_原盘正片() {
 }
 
 #[test]
-fn 片库_逐层列目录_剧集与原盘文件夹自己是一部() {
+fn library_lists_layers_with_show_and_disc_folders_as_works() {
     let dav = Rc::new(Dav::default());
     let services = Services::with_fetcher(dav.clone());
     let p = account();
@@ -387,7 +387,7 @@ fn 片库_逐层列目录_剧集与原盘文件夹自己是一部() {
 /// account must not be served to another, or an instance with no login, a wrong password or fewer permissions would
 /// list videos it cannot open and only fail on playback.
 #[test]
-fn 列表缓存按账号分开_别的账号列过的目录不共用() {
+fn listing_cache_is_not_shared_between_accounts() {
     let dav = Rc::new(Dav::default());
     let services = Services::with_fetcher(dav.clone());
     let found = block_on(search(&account(), services.clone(), "肖申克", 1)).unwrap();
@@ -421,7 +421,7 @@ fn 列表缓存按账号分开_别的账号列过的目录不共用() {
 }
 
 #[test]
-fn 公开目录_不带认证头() {
+fn public_directory_sends_no_auth_header() {
     let dav = Rc::new(Dav {
         auth: Auth::Public,
         ..Dav::default()

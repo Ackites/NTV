@@ -410,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn 整理各季_去掉第0季与重复的_按季号排_写错的单独丢掉() {
+    fn seasons_drop_specials_and_duplicates_and_sort() {
         let d = detail(json!({
             "id": 1, "kind": "tv", "title": "剧",
             "seasons": [

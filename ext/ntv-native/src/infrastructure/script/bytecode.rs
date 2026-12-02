@@ -66,7 +66,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 最久没用的先丢() {
+    fn least_recently_used_is_evicted_first() {
         let mut cache = Lru::new();
         for i in 0..CAPACITY {
             cache.put(&format!("s{i}"), vec![i as u8]);

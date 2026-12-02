@@ -141,7 +141,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 整理扫码登录() {
+    fn normalizes_qr_login() {
         let start = |v| {
             serde_json::from_value::<QrLogin>(v)
                 .ok()
@@ -161,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn 编码二维码() {
+    fn encodes_qr_code() {
         let m = QrMatrix::encode("https://su.quark.cn/4_eMHBJ?token=abc&client_id=532").unwrap();
         assert_eq!(m.modules.len(), (m.size * m.size) as usize);
         assert!(m.size >= 21 && m.modules.chars().all(|c| c == '0' || c == '1'));

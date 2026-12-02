@@ -123,7 +123,7 @@ mod tests {
     const MINUTE: Duration = Duration::from_secs(60);
 
     #[test]
-    fn 有效期_只认有限的正数_过大的按上限() {
+    fn ttl_accepts_finite_positive_and_caps() {
         assert_eq!(ttl_of(60.0), Some(MINUTE));
         for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             assert_eq!(ttl_of(bad), None, "{bad}");
@@ -134,7 +134,7 @@ mod tests {
     }
 
     #[test]
-    fn 命中_过期_替换() {
+    fn hit_expiry_and_replace() {
         let mut cache = TtlCache::new(100, 50);
         assert!(cache.put("a", 1, 10, MINUTE));
         assert_eq!(cache.get(&"a"), Some(1));
@@ -149,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn 超出总量时先丢过期的_再丢最久没用的() {
+    fn evicts_expired_then_least_recently_used() {
         let mut cache = TtlCache::new(30, 30);
         cache.put("old", 0, 10, MINUTE);
         cache.put("short", 0, 10, Duration::from_millis(1));

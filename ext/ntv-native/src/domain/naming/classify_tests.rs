@@ -50,7 +50,7 @@ fn summary(
 }
 
 #[test]
-fn 文件名没有片名_用文件夹名_几个版本各一条线路() {
+fn untitled_files_use_folder_name_one_line_per_version() {
     let entries = [
         file("2026.1080p.AMZN.WEB-DL.DDP5.1.H.265.mkv", 6 * GB),
         file("2026.2160p.iT.WEB-DL.H.265.DDP5.1.Atmos.mkv", 20 * GB),
@@ -73,7 +73,7 @@ fn 文件名没有片名_用文件夹名_几个版本各一条线路() {
 }
 
 #[test]
-fn 文件夹名更像片名_用文件夹名_文件里的作别名() {
+fn folder_name_wins_and_file_title_becomes_alias() {
     let entries = [
         file("Resident.Evil.2026.2160p.WEB-DL.DV.mkv", 18 * GB),
         file("Resident.Evil.2026.1080p.WEB-DL.mkv", 5 * GB),
@@ -123,7 +123,7 @@ fn 文件夹名更像片名_用文件夹名_文件里的作别名() {
 }
 
 #[test]
-fn 发布文件夹里文件名写法不同_同一年的电影并成一部() {
+fn release_folder_merges_same_year_movies() {
     let entries = [
         file("Resident.Evil.2026.2160p.WEB-DL.DV.mkv", 18 * GB),
         file("Resident Evil 2026 (2026) 2160p HDR.mkv", 17 * GB),
@@ -157,7 +157,7 @@ fn 发布文件夹里文件名写法不同_同一年的电影并成一部() {
 }
 
 #[test]
-fn 收纳用的文件夹不当片名_几部电影各是一部() {
+fn generic_folder_is_not_a_title() {
     let entries = [
         file("Dune.1984.mkv", 4 * GB),
         file("Dune.2021.2160p.mkv", 30 * GB),
@@ -187,7 +187,7 @@ fn 收纳用的文件夹不当片名_几部电影各是一部() {
 }
 
 #[test]
-fn 剧集文件夹里只有季文件夹_每季一部_交给插件再列() {
+fn show_folder_with_season_folders_yields_one_work_per_season() {
     let entries = [
         dir("第1季（2024）"),
         dir("第2季（2026）【共16集 每周五更新】"),
@@ -258,7 +258,7 @@ fn 剧集文件夹里只有季文件夹_每季一部_交给插件再列() {
 }
 
 #[test]
-fn 分集_光秃秃的集号用文件夹名_几个版本分线路() {
+fn bare_episode_numbers_use_folder_name() {
     let entries = [
         file("01.mp4", GB),
         file("02.mp4", GB),
@@ -293,7 +293,7 @@ fn 分集_光秃秃的集号用文件夹名_几个版本分线路() {
 }
 
 #[test]
-fn 分段合成一条线路_样片与花絮不算_没写年份的版本并进去() {
+fn parts_merge_into_one_line_and_samples_are_skipped() {
     let entries = [
         file("Avatar.2009.CD2.mkv", 4 * GB),
         file("Avatar.2009.CD1.mkv", 4 * GB),
@@ -333,7 +333,7 @@ fn 分段合成一条线路_样片与花絮不算_没写年份的版本并进去
 }
 
 #[test]
-fn 同样画质的几个版本_加片源或序号区分() {
+fn same_quality_versions_get_source_or_number() {
     let entries = [
         file("Movie.2019.2160p.BluRay.REMUX.mkv", 60 * GB),
         file("Movie.2019.2160p.WEB-DL.mkv", 20 * GB),
@@ -349,7 +349,7 @@ fn 同样画质的几个版本_加片源或序号区分() {
 }
 
 #[test]
-fn 蓝光原盘目录本身是一部() {
+fn bluray_folder_is_one_work() {
     let shelf = classify(
         "阿凡达.2009.UHD.BluRay.2160p",
         &[dir("BDMV"), dir("CERTIFICATE")],
@@ -365,7 +365,7 @@ fn 蓝光原盘目录本身是一部() {
 /// A directory filing thousands of movies: every file has to find its own group, and comparing group by group is quadratic (before the change 5000 movies took over 4 seconds in release,
 /// longer on a phone; and the detail reclassified its directory on every open). With a key index it takes a few hundred milliseconds even in debug, so the limit is generous and only guards against going quadratic again.
 #[test]
-fn 收纳几千部电影的目录_归类不随条目数平方变慢() {
+fn classifying_thousands_of_movies_is_not_quadratic() {
     let entries: Vec<ShelfEntry> = (0..5000)
         .map(|i| {
             file(
@@ -385,7 +385,7 @@ fn 收纳几千部电影的目录_归类不随条目数平方变慢() {
 }
 
 #[test]
-fn 标识稳定_同样的输入同样的键() {
+fn keys_are_stable() {
     let entries = [file("Dune.2021.2160p.mkv", GB), file("Show.S01E01.mkv", GB)];
     let a = classify("x", &entries);
     let b = classify("x", &entries);

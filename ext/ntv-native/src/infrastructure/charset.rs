@@ -79,7 +79,7 @@ mod tests {
     }
 
     #[test]
-    fn utf8_与_bom() {
+    fn utf8_and_bom() {
         assert_eq!(decode("凡人修仙传".as_bytes(), None), "凡人修仙传");
         let mut bom = vec![0xEF, 0xBB, 0xBF];
         bom.extend_from_slice("{\"a\":1}".as_bytes());
@@ -87,7 +87,7 @@ mod tests {
     }
 
     #[test]
-    fn 按响应头或_xml_声明解码_gbk() {
+    fn decodes_gbk_from_header_or_xml_declaration() {
         let body = gbk("<rss><name>凡人修仙传</name></rss>");
         assert!(decode(&body, Some("text/xml; charset=GBK")).contains("凡人修仙传"));
         let declared = [
@@ -99,7 +99,7 @@ mod tests {
     }
 
     #[test]
-    fn 拿走正文的解码与复制的一致() {
+    fn owned_decode_matches_copied_decode() {
         let mut bom = vec![0xEF, 0xBB, 0xBF];
         bom.extend_from_slice("影视".as_bytes());
         let cases: [(Vec<u8>, Option<&str>); 5] = [
@@ -120,12 +120,12 @@ mod tests {
     }
 
     #[test]
-    fn 没有声明且不是_utf8_时按_gb18030() {
+    fn undeclared_non_utf8_falls_back_to_gb18030() {
         assert!(decode(&gbk("<rss>剧集</rss>"), Some("text/xml")).contains("剧集"));
     }
 
     #[test]
-    fn 响应头的编码优先于内容() {
+    fn header_charset_wins_over_content() {
         // A declared UTF-8 is taken as UTF-8 without guessing
         assert_eq!(
             decode("影视".as_bytes(), Some("application/json;charset=utf-8")),

@@ -571,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn 编码互转() {
+    fn converts_encodings() {
         for e in [
             Encoding::Utf8,
             Encoding::Hex,
@@ -593,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn aes_cbc_与已知结果一致() {
+    fn aes_cbc_matches_known_vectors() {
         // The example from the cbc docs: a 16-byte key and iv 0x24
         let out = run_cipher(
             &job(
@@ -613,7 +613,7 @@ mod tests {
     }
 
     #[test]
-    fn 各算法加密后能解回来() {
+    fn every_cipher_round_trips() {
         let data = b"https://cdn.example.com/1/index.m3u8";
         let cases: [(&str, &[u8], &[u8]); 10] = [
             ("aes-ecb", &[1; 16], &[]),
@@ -638,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn 参数不对时给出原因() {
+    fn bad_arguments_explain_why() {
         let e =
             run_cipher(&job("aes-cbc", &[1; 15], &[0; 16], b"x", Pad::Pkcs7), true).unwrap_err();
         assert!(e.contains("密钥长度不对"), "{e}");
@@ -697,7 +697,7 @@ c1FkdNfd7CVMHp5eST/6gxpsUInsAk7ZXWMA6IGnHviqI5M9yglHAgMBAAE=
     }
 
     #[test]
-    fn 读公钥的几种写法() {
+    fn reads_public_key_formats() {
         let key = public_key(SPKI).unwrap();
         assert_eq!(key.n, BigUint::parse_bytes(N.as_bytes(), 16).unwrap());
         assert_eq!((key.e.clone(), key.size), (BigUint::from(65537u32), 128));
@@ -710,7 +710,7 @@ c1FkdNfd7CVMHp5eST/6gxpsUInsAk7ZXWMA6IGnHviqI5M9yglHAgMBAAE=
     }
 
     #[test]
-    fn pkcs1_填充加密后用私钥能解出原文() {
+    fn pkcs1_padding_decrypts_with_private_key() {
         let key = public_key(SPKI).unwrap();
         let sealed = key.apply(&pkcs1_pad(b"password", key.size).unwrap());
         let em = open(&key, &sealed);
@@ -727,7 +727,7 @@ c1FkdNfd7CVMHp5eST/6gxpsUInsAk7ZXWMA6IGnHviqI5M9yglHAgMBAAE=
     }
 
     #[test]
-    fn oaep_填充加密后用私钥能解出原文() {
+    fn oaep_padding_decrypts_with_private_key() {
         let key = public_key(SPKI).unwrap();
         for hash in ["sha1", "sha256"] {
             let em = open(

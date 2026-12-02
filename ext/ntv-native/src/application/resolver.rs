@@ -51,7 +51,7 @@ mod tests {
     }
 
     #[test]
-    fn 解析出地址与请求头() {
+    fn resolves_url_and_headers() {
         let p = plugin(
             r#"export const resolver = { resolve(url) {
                 if (url.endsWith("/none")) return null;

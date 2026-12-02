@@ -351,7 +351,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 识别媒体地址() {
+    fn recognizes_media_urls() {
         assert!(is_media_url(
             "https://v.lzcdn31.com/20261006/12413_83b015d8/index.m3u8"
         ));
@@ -380,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn 整理详情_推断可播放并排序线路() {
+    fn detail_infers_playable_and_sorts_lines() {
         let raw = json!({
             "id": 7, "title": " 片 ", "year": 1994, "poster": "",
             "lines": [
@@ -437,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn 由播放源自己换地址的选集_不是直接播放_线路算能播() {
+    fn resolvable_episodes_count_as_playable_lines() {
         let d = serde_json::from_value::<SourceDetail>(json!({
             "id": 1, "title": "片",
             "lines": [
@@ -462,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn 整理传输方式_连接数限制在范围内() {
+    fn transfer_connections_are_clamped() {
         let ep = |v| serde_json::from_value::<Episode>(v).unwrap();
         let e = ep(json!({ "url": "https://a.com/x", "key": " fid-1 ", "connections": 4 }));
         assert_eq!((e.key.as_deref(), e.connections), (Some("fid-1"), 4));
@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn 选集带外挂字幕_写得不对的不影响这一集() {
+    fn episode_subtitles_tolerate_bad_entries() {
         let ep = |v| serde_json::from_value::<Episode>(v).unwrap();
         let e = ep(json!({
             "url": "https://a.com/1.mkv",
@@ -507,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn 整理一层目录_写得不对的条目丢掉_去重() {
+    fn browse_page_drops_bad_entries_and_duplicates() {
         let raw: RawBrowse = serde_json::from_value(json!({
             "folders": [{ "path": " d1 ", "name": " 电影 " }, { "path": "d1", "name": "重复" }, { "path": "", "name": "空" }, 3],
             "items": [{ "id": 1, "title": "片" }, { "id": "1", "title": "重复" }, { "title": "没有 id" }],
@@ -529,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn 无效影片() {
+    fn invalid_works() {
         let item = |v| {
             serde_json::from_value::<SourceItem>(v)
                 .ok()
@@ -541,7 +541,7 @@ mod tests {
     }
 
     #[test]
-    fn 整理匹配用的字段_写得不规范的项丢掉() {
+    fn match_fields_drop_malformed_items() {
         let item = serde_json::from_value::<SourceItem>(json!({
             "id": 1, "title": "片", "kind": " TV ",
             "aliases": [" 别名 ", "片", "", null, 2046, "别名"],

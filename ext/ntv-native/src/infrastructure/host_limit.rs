@@ -113,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn 同一站点超过上限的排队_完成一个放一个() {
+    fn excess_requests_to_a_host_queue() {
         let held: Vec<Permit> = (0..PER_HOST)
             .map(|_| now("https://a.example/x").unwrap())
             .collect();
@@ -135,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn 名额都还回来后不留记录() {
+    fn released_slots_leave_no_record() {
         let permits: Vec<Permit> = (0..3).map(|_| now("https://c.example/").unwrap()).collect();
         drop(permits);
         HOSTS.with_borrow(|hosts| assert!(!hosts.contains_key("https://c.example:443")));

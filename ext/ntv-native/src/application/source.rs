@@ -136,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn 按实例配置搜索_无效条目丢弃() {
+    fn search_uses_instance_config_and_drops_invalid_items() {
         let p = plugin(
             r#"export const source = { search(kw, page) { return { hasMore: page < 2, items: [
                 { id: 1, title: config.site + kw, year: 2020 },
@@ -156,7 +156,7 @@ mod tests {
     }
 
     #[test]
-    fn 播放源自己换地址() {
+    fn source_resolves_its_own_urls() {
         let p = plugin(
             r#"export const source = { resolve(url) {
                 if (url === "fid:none") return null;
@@ -187,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn 详情整理与格式错误() {
+    fn detail_normalization_and_format_errors() {
         let p = plugin(
             r#"export const source = { detail(id) {
                 if (id === "none") return null;
@@ -210,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn 没有声明_source_的插件不能当播放源() {
+    fn plugin_without_source_capability_is_refused() {
         let p = PluginRef {
             source: "// ==NTVPlugin==\n// @id c\n// @name c\n// @version 1\n// @api 2\n// @provides catalog\n// ==/NTVPlugin==\nexport const catalog = { search() { return { items: [] }; } };".to_owned(),
             ..PluginRef::default()

@@ -92,7 +92,7 @@ fn services(f: &Rc<Fixtures>) -> Services {
 }
 
 #[test]
-fn 清单声明令牌配置项() {
+fn manifest_declares_token_setting() {
     let m = PluginManifest::parse(source()).unwrap();
     assert_eq!((m.id.as_str(), m.name.as_str()), ("tmdb", "TMDB"));
     assert_eq!(m.hosts, ["api.themoviedb.org"]);
@@ -105,7 +105,7 @@ fn 清单声明令牌配置项() {
 }
 
 #[test]
-fn 首页区块() {
+fn home_sections_are_listed() {
     let ext = tmdb();
     let sections = block_on(home(&ext, services(&fixtures()))).unwrap();
     assert_eq!(
@@ -130,7 +130,7 @@ fn 首页区块() {
 }
 
 #[test]
-fn 今日热门混合电影与剧集() {
+fn trending_today_mixes_movies_and_tv() {
     let ext = tmdb();
     let f = fixtures();
     let page = block_on(list(&ext, services(&f), "trending_day", 1)).unwrap();
@@ -158,7 +158,7 @@ fn 今日热门混合电影与剧集() {
 }
 
 #[test]
-fn 榜单翻页() {
+fn list_pagination() {
     let ext = tmdb();
     let f = fixtures();
     let page = block_on(list(&ext, services(&f), "movie_popular", 2)).unwrap();
@@ -168,7 +168,7 @@ fn 榜单翻页() {
 }
 
 #[test]
-fn 电影详情() {
+fn movie_detail() {
     let ext = tmdb();
     let d = block_on(detail(&ext, services(&fixtures()), "movie/278"))
         .unwrap()
@@ -217,7 +217,7 @@ fn 电影详情() {
 }
 
 #[test]
-fn 剧集详情() {
+fn tv_detail() {
     let ext = tmdb();
     let d = block_on(detail(&ext, services(&fixtures()), "tv/1399"))
         .unwrap()
@@ -263,7 +263,7 @@ fn 剧集详情() {
 }
 
 #[test]
-fn 没有简体译名时用其他地区的中文名() {
+fn falls_back_to_other_chinese_titles() {
     // Blade Runner 2099: the zh-CN title is empty (the API falls back to the English original) while Singapore has a Simplified title; "Sci-Fi & Fantasy" has no Chinese
     let ext = tmdb();
     let d = block_on(detail(&ext, services(&fixtures()), "tv/171802"))
@@ -278,7 +278,7 @@ fn 没有简体译名时用其他地区的中文名() {
 }
 
 #[test]
-fn 搜索() {
+fn search_finds_the_movie() {
     let ext = tmdb();
     let page = block_on(search(&ext, services(&fixtures()), "肖申克", 1)).unwrap();
     assert_eq!(page.items[0].title, "肖申克的救赎");
@@ -286,7 +286,7 @@ fn 搜索() {
 }
 
 #[test]
-fn 没有令牌时不发请求并提示填写() {
+fn missing_token_sends_nothing_and_asks_for_it() {
     let ext = PluginRef {
         config: BTreeMap::new(),
         ..tmdb()
@@ -300,7 +300,7 @@ fn 没有令牌时不发请求并提示填写() {
 }
 
 #[test]
-fn 令牌无效时说明原因() {
+fn invalid_token_explains_why() {
     let ext = tmdb();
     let f = Rc::new(Fixtures {
         status: Some(401),
@@ -313,7 +313,7 @@ fn 令牌无效时说明原因() {
 }
 
 #[test]
-fn 无效的条目与榜单() {
+fn invalid_items_and_lists() {
     let ext = tmdb();
     assert_eq!(
         block_on(detail(&ext, services(&fixtures()), "person/1")).unwrap(),
@@ -327,7 +327,7 @@ fn 无效的条目与榜单() {
 }
 
 #[test]
-fn 相关推荐_去掉自己_没有推荐时退回相似() {
+fn related_excludes_self_and_falls_back_to_similar() {
     let f = fixtures();
     let items = block_on(related(&tmdb(), services(&f), "movie/278")).unwrap();
     assert_eq!(items.len(), 7, "样本里第 8 条是它自己");
@@ -345,7 +345,7 @@ fn 相关推荐_去掉自己_没有推荐时退回相似() {
 }
 
 #[test]
-fn 系列作品按上映时间排() {
+fn collection_sorted_by_release_date() {
     let ext = tmdb();
     let page = block_on(list(&ext, services(&fixtures()), "collection/10", 1)).unwrap();
     let titles: Vec<_> = page

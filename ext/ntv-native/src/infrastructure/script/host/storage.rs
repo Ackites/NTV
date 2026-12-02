@@ -258,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn 写入在_flush_时才落盘_重新打开能读回() {
+    fn writes_persist_on_flush_and_reload() {
         let dir = temp_dir("flush");
         let storage = PluginStorage::new(Some(dir.clone()));
         assert!(storage.set("p", "a", "1"));
@@ -281,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn 上限按字节合计_覆盖同一个键不重复计算() {
+    fn quota_counts_bytes_once_per_key() {
         let storage = PluginStorage::memory();
         let half = "x".repeat(MAX_BYTES / 2 - 1);
         assert!(storage.set("p", "k", &half));
@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn 多个线程同时写同一个插件不丢写入() {
+    fn concurrent_writers_lose_nothing() {
         let dir = temp_dir("threads");
         let storage = PluginStorage::new(Some(dir.clone()));
         let threads: Vec<_> = (0..8)

@@ -297,7 +297,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 摘要与_hmac() {
+    fn hash_and_hmac() {
         let digest = |a: &str, i: &[u8]| super::digest(a, i).map(hex::encode);
         let sign = |a: &str, k: &[u8], i: &[u8]| super::sign(a, k, i).map(hex::encode);
         assert_eq!(
@@ -326,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn 只有字符串之外的长数字才走慢路() {
+    fn only_long_bare_numbers_take_the_slow_path() {
         assert!(has_long_digits(r#"{"id":647857611424858373}"#));
         assert!(has_long_digits(r#"[-9007199254740993]"#));
         // Up to 15 digits is always safe; a 16-digit safe integer takes the slow path too, with the same result and one more parse

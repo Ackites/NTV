@@ -162,7 +162,7 @@ mod tests {
     const MINUTE: Duration = Duration::from_secs(60);
 
     #[test]
-    fn 命中_过期_按插件隔开() {
+    fn hits_expiry_and_plugin_isolation() {
         let k = key("a", "https://x.com/1");
         put(k.clone(), &hit(200, b"ok"), MINUTE);
         assert_eq!(get(&k).map(|h| h.0.body.clone()), Some(b"ok".to_vec()));
@@ -188,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn 只缓存_2xx_且不超过单个上限() {
+    fn caches_only_2xx_within_entry_limit() {
         let k = key("c", "https://x.com/404");
         put(k.clone(), &hit(404, b"no"), MINUTE);
         assert!(get(&k).is_none());
@@ -198,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn 同样的请求同时只发一次_领头的放弃时等着的重来() {
+    fn concurrent_identical_requests_are_joined() {
         let k = key("sf", "https://x.com/dir");
         let Turn::Leader(leader) = join(&k) else {
             panic!("第一个应当领头");

@@ -357,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn 读出清单() {
+    fn parses_manifest() {
         let m = parse(
             "// @provides catalog\n// @provides source catalog\n// @description  说明\n// @hosts m.douban.com\n// @hosts  API.example.com x.org\n// @imageReferer https://m.douban.com/\n// @setting TMDB_TOKEN secret TMDB 读访问令牌\n// @field api url 接口地址\n// @field note text?\n// @field mode select 模式\n// @option mode m3u8 只要 m3u8\n// @option mode all\n// @future 忽略\n",
         )
@@ -417,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn 解析器声明匹配的域名() {
+    fn resolver_declares_match_hosts() {
         let m = parse("// @provides resolver\n// @match *.lzcdn.com\n// @match V.Example.com\n")
             .unwrap();
         assert!(m.provides(Capability::Resolver));
@@ -425,13 +425,13 @@ mod tests {
     }
 
     #[test]
-    fn 声明块前可以有其他注释() {
+    fn comments_allowed_before_header() {
         let src = format!("// 版权说明\n\n{HEAD}// @provides catalog\n// ==/NTVPlugin==\n");
         assert!(PluginManifest::parse(&src).unwrap().hosts.is_empty());
     }
 
     #[test]
-    fn 无效清单() {
+    fn invalid_manifests() {
         let cases = [
             ("export function x() {}", "缺少 // ==NTVPlugin=="),
             (
@@ -504,7 +504,7 @@ mod tests {
     }
 
     #[test]
-    fn 扫码登录的声明() {
+    fn qr_login_declaration() {
         // The credential is a plugin-level config item: sign in on the plugin page
         let m = parse(
             "// @provides source\n// @setting COOKIE secret Cookie\n// @login qrcode COOKIE\n",
@@ -522,7 +522,7 @@ mod tests {
     }
 
     #[test]
-    fn 插件_api_版本() {
+    fn plugin_api_version() {
         let src = |api: &str| {
             format!(
                 "// ==NTVPlugin==\n// @id d\n// @name n\n// @version 1\n{api}// @provides catalog\n// ==/NTVPlugin==\n"

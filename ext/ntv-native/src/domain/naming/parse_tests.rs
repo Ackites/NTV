@@ -30,7 +30,7 @@ fn check(name: &str, (title, aliases, year, season, episode, version): Expect) {
 }
 
 #[test]
-fn 发布名_中英混写拆成片名与别名() {
+fn release_name_splits_chinese_and_english_titles() {
     check(
         "生化危机：爆发夜.Resident.Evil.2026.2160p.WEB-DL.HDR.DV.H265.mkv",
         (
@@ -79,7 +79,7 @@ fn 发布名_中英混写拆成片名与别名() {
 }
 
 #[test]
-fn 年份_片名里的数字不当年份_取最后一个独立的年份() {
+fn year_is_the_last_standalone_year() {
     check(
         "请回答1988.E05.mkv",
         ("请回答1988", &[], None, None, Some(5), ""),
@@ -104,7 +104,7 @@ fn 年份_片名里的数字不当年份_取最后一个独立的年份() {
 }
 
 #[test]
-fn 没有片名的文件名_只认年份与版本() {
+fn name_without_title_yields_year_and_version() {
     check(
         "2026.1080p.AMZN.WEB-DL.DDP5.1.H.265.mkv",
         ("", &[], Some("2026"), None, None, "1080P"),
@@ -127,7 +127,7 @@ fn 没有片名的文件名_只认年份与版本() {
 }
 
 #[test]
-fn 季集的各种写法() {
+fn season_and_episode_forms() {
     check(
         "Good.Partner.S01E01.2160p.mkv",
         ("Good Partner", &[], None, Some(1), Some(1), "4K"),
@@ -172,7 +172,7 @@ fn 季集的各种写法() {
 }
 
 #[test]
-fn 文件夹名_首字母前缀_季文件夹_防屏蔽的点_标注() {
+fn folder_names_prefixes_seasons_dots_and_tags() {
     check("H 好搭档", ("好搭档", &[], None, None, None, ""));
     check("第1季（2024）", ("", &[], Some("2024"), Some(1), None, ""));
     check(
@@ -201,7 +201,7 @@ fn 文件夹名_首字母前缀_季文件夹_防屏蔽的点_标注() {
 }
 
 #[test]
-fn 分段_花絮_扩展名() {
+fn parts_extras_and_extensions() {
     let p = parse_name("Avatar.2009.CD2.mkv");
     assert_eq!((p.title.as_str(), p.part), ("Avatar", Some(2)));
     let p = parse_name("让子弹飞(上).mp4");

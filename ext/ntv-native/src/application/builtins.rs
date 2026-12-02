@@ -49,7 +49,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn 液态玻璃主题() {
+    fn liquid_glass_theme() {
         use crate::{
             application::{runtime::PluginRef, theme},
             infrastructure::script::{Services, block_on},
@@ -76,7 +76,7 @@ mod tests {
     }
 
     #[test]
-    fn 内置插件的清单都有效且不重名() {
+    fn builtin_manifests_are_valid_and_unique() {
         let mut ids = Vec::new();
         for source in SCRIPTS {
             let m = PluginManifest::parse(source).unwrap_or_else(|e| panic!("{e}"));

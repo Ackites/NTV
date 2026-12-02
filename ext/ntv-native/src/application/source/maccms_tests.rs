@@ -120,7 +120,7 @@ fn every_detail(name: &str) -> Vec<SourceDetail> {
 }
 
 #[test]
-fn json_搜索分页与数字写成字符串的字段() {
+fn json_search_pagination_and_numeric_strings() {
     let site = Site::new(&[("detail", body(&fixture("lz-search.json")))]);
     let page = block_on(search(&plugin(API), services(&site), "凡人 修仙", 1)).unwrap();
     assert_eq!(page.items.len(), 20);
@@ -146,7 +146,7 @@ fn json_搜索分页与数字写成字符串的字段() {
 }
 
 #[test]
-fn 搜索结果带着匹配用的信息() {
+fn search_results_carry_match_info() {
     let site = Site::new(&[("detail", body(&fixture("ff-search.json")))]);
     let items = block_on(search(&plugin(API), services(&site), "凡人", 1))
         .unwrap()
@@ -198,7 +198,7 @@ fn 搜索结果带着匹配用的信息() {
 }
 
 #[test]
-fn json_详情线路_网页线路排后() {
+fn json_detail_puts_web_lines_last() {
     let all = every_detail("lz-detail-page.json");
     assert_eq!(all.len(), 20);
     for v in &all {
@@ -212,7 +212,7 @@ fn json_详情线路_网页线路排后() {
 }
 
 #[test]
-fn json_play路径的网页线路排在后面() {
+fn json_play_path_web_lines_go_last() {
     // Hongniu: hnyun is a /play/xxx play page, originally before hnm3u8
     for v in every_detail("hn-detail-page.json")
         .iter()
@@ -232,7 +232,7 @@ fn json_play路径的网页线路排在后面() {
 }
 
 #[test]
-fn xml_列表与详情() {
+fn xml_list_and_detail() {
     let site = Site::new(&[("detail", body(&fixture("lz-list-xml.xml")))]);
     let page = block_on(search(&plugin(API), services(&site), "片", 1)).unwrap();
     assert_eq!(page.items.len(), 20);
@@ -265,7 +265,7 @@ fn xml_列表与详情() {
 }
 
 #[test]
-fn xmlsea_详情() {
+fn xmlsea_detail() {
     // Guangsu (Ocean CMS): the episode names end with the line name
     for v in every_detail("gs-detail-xmlsea.xml")
         .iter()
@@ -276,7 +276,7 @@ fn xmlsea_详情() {
 }
 
 #[test]
-fn 播放串容错() {
+fn tolerates_messy_play_strings() {
     let page = r#"{"code":1,"page":1,"pagecount":1,"list":[{"vod_id":7,"vod_name":"片","vod_year":"0",
         "vod_play_from":"a$$$",
         "vod_play_url":" https://a.com/1.m3u8 ## $https://a.com/2.m3u8 #第3集$ $$$第1集$https://b.com/1.mp4#$$$HD$国语$//cdn.a.com/1.m3u8$gsm3u8"}]}"#;
@@ -315,7 +315,7 @@ fn 播放串容错() {
 }
 
 #[test]
-fn gbk_的_xml_与超长数字_id() {
+fn gbk_xml_and_long_numeric_ids() {
     // Huge numbers: snowflake ids; an old site's XML is GBK (the host's `http` decodes it by the XML declaration)
     let xml = "<?xml version=\"1.0\" encoding=\"gb2312\"?><rss version=\"5.1\"><list page=\"1\" pagecount=\"1\" pagesize=\"1\" recordcount=\"1\"><video><id>647857611424858373</id><name>凡人修仙传</name><dl><dd flag=\"m3u8\"><![CDATA[第1集$https://a.com/1.m3u8]]></dd></dl></video></list></rss>";
     let gbk = encoding_rs::GBK.encode(xml).0.into_owned();
@@ -333,7 +333,7 @@ fn gbk_的_xml_与超长数字_id() {
 }
 
 #[test]
-fn 无法识别或出错的响应() {
+fn unrecognized_or_error_responses() {
     let error = |text: &str| {
         let site = Site::new(&[("detail", body(text)), ("videolist", body(text))]);
         block_on(search(&plugin(API), services(&site), "片", 1))
@@ -363,7 +363,7 @@ const LIST: &str = r#"{"code":1,"page":1,"pagecount":1,"total":0,"list":[]}"#;
 const ONE: &str = r#"{"code":1,"page":1,"pagecount":3,"list":[{"vod_id":7,"vod_name":"片7","vod_play_from":"m3u8","vod_play_url":"第1集$https://a.com/1.m3u8"}]}"#;
 
 #[test]
-fn 测试连接_规范化地址并拒绝禁止搜索的站() {
+fn validate_normalizes_url_and_refuses_sites_without_search() {
     let site = Site::new(&[("list", body(LIST)), ("detail", body(ONE))]);
     let config = block_on(validate(
         &plugin(" a.com/api.php/provide/vod/at/xml?ac=list "),
@@ -389,7 +389,7 @@ fn 测试连接_规范化地址并拒绝禁止搜索的站() {
 }
 
 #[test]
-fn 地址规范化() {
+fn api_url_normalization() {
     let normalized = |input: &str| {
         let site = Site::new(&[("list", body(LIST)), ("detail", body(ONE))]);
         block_on(validate(&plugin(input), services(&site)))
@@ -436,7 +436,7 @@ fn 地址规范化() {
 }
 
 #[test]
-fn 接口不认_detail_时改用_videolist() {
+fn falls_back_to_videolist_without_detail() {
     // Web pages and HTTP errors both fall back to videolist
     for first in [body("<html>首页</html>"), Answer::Status(500)] {
         let site = Site::new(&[("detail", first), ("videolist", body(ONE))]);
@@ -458,7 +458,7 @@ fn 接口不认_detail_时改用_videolist() {
 }
 
 #[test]
-fn 详情只取请求的那一部() {
+fn detail_picks_only_the_requested_work() {
     let page = |ids: &[&str]| {
         let list: Vec<String> = ids
             .iter()
@@ -482,7 +482,7 @@ fn 详情只取请求的那一部() {
 }
 
 #[test]
-fn 没填接口地址() {
+fn missing_api_url() {
     let site = Site::new(&[]);
     let p = PluginRef {
         config: BTreeMap::new(),
@@ -495,7 +495,7 @@ fn 没填接口地址() {
 }
 
 #[test]
-fn 搜索结果里带着线路时_紧接着的详情不再请求() {
+fn detail_after_search_with_lines_sends_no_request() {
     let site = Site::new(&[("detail", body(&fixture("lz-search.json")))]);
     let services = services(&site);
     let page = block_on(search(&plugin(API), services.clone(), "片", 1)).unwrap();

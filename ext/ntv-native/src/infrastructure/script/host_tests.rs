@@ -238,7 +238,7 @@ fn ok(export: &str) -> (Value, Rc<Drive>) {
 }
 
 #[test]
-fn 任意方法与请求体_webdav() {
+fn any_method_and_body_webdav() {
     let (value, drive) = ok("list");
     assert_eq!(value, json!([207, "application/xml", "/dav/a.mp4"]));
     let sent = drive.sent.borrow();
@@ -247,13 +247,13 @@ fn 任意方法与请求体_webdav() {
 }
 
 #[test]
-fn 响应头与_cookie() {
+fn response_headers_and_cookies() {
     let (value, _) = ok("login");
     assert_eq!(value, json!([200, ["sid=1; Path=/", "t=2"], "1, 2", true]));
 }
 
 #[test]
-fn 重定向_303_改为_get_手动模式不跟随() {
+fn redirect_303_becomes_get_and_manual_does_not_follow() {
     let (value, drive) = ok("seeOther");
     assert_eq!(value, json!([200, "https://pan.example/target", "arrived"]));
     let sent = drive.sent.borrow();
@@ -265,7 +265,7 @@ fn 重定向_303_改为_get_手动模式不跟随() {
 }
 
 #[test]
-fn 跳到别的源时不带凭据_同源的重定向照常带() {
+fn cross_origin_redirect_drops_credentials() {
     let (value, drive) = ok("credentials");
     assert_eq!(value, json!(["arrived", "cdn"]));
     let names = |i: usize| -> Vec<String> {
@@ -291,7 +291,7 @@ fn 跳到别的源时不带凭据_同源的重定向照常带() {
 }
 
 #[test]
-fn 二进制正文为_base64_非2xx不抛错() {
+fn binary_body_is_base64_and_non_2xx_does_not_throw() {
     assert_eq!(ok("binary").0, json!("/wAB"));
     assert_eq!(
         ok("notThrowing").0,
@@ -303,7 +303,7 @@ fn 二进制正文为_base64_非2xx不抛错() {
 }
 
 #[test]
-fn 原生_json_parse_与标准一致() {
+fn native_json_parse_matches_standard() {
     assert_eq!(
         ok("json").0,
         json!([
@@ -321,7 +321,7 @@ fn 原生_json_parse_与标准一致() {
 }
 
 #[test]
-fn 工具函数() {
+fn util_functions() {
     assert_eq!(
         ok("tools").0,
         json!([
@@ -335,7 +335,7 @@ fn 工具函数() {
 }
 
 #[test]
-fn 存储跨调用保留且按插件隔开() {
+fn storage_persists_and_is_isolated() {
     let storage = PluginStorage::memory();
     let (first, _) = run(&storage, "a", "remember", &[json!("t1")]);
     assert_eq!(first.unwrap(), json!([null, ["token"], true]));
@@ -347,7 +347,7 @@ fn 存储跨调用保留且按插件隔开() {
 }
 
 #[test]
-fn 沙箱里有哪些全局() {
+fn sandbox_globals() {
     const PROBE: &str = r#"
 export function probe() {
   const names = ["fetch", "setTimeout", "URL", "TextEncoder", "atob", "require", "process", "Intl", "WebAssembly",
@@ -413,12 +413,12 @@ export function deep() {
 }
 
 #[test]
-fn 文本正文按编码解码() {
+fn text_body_decoded_by_charset() {
     assert_eq!(ok("decoded").0, json!(["凡人修仙传", "凡人修仙传"]));
 }
 
 #[test]
-fn 大整数不丢精度的_json_解析() {
+fn json_parse_keeps_big_integers() {
     assert_eq!(
         ok("bigJson").0,
         json!([
@@ -433,7 +433,7 @@ fn 大整数不丢精度的_json_解析() {
 }
 
 #[test]
-fn 写了_cache_的请求在有效期内只发一次_按插件隔开() {
+fn cached_requests_go_online_once_per_plugin() {
     let storage = PluginStorage::memory();
     let (result, drive) = run(&storage, "cache-a", "cached", &[]);
     assert_eq!(
@@ -451,7 +451,7 @@ fn 写了_cache_的请求在有效期内只发一次_按插件隔开() {
 }
 
 #[test]
-fn 解析_xml_直接建成_js_对象() {
+fn parse_xml_builds_js_objects() {
     assert_eq!(
         ok("xml").0,
         json!(["multistatus", "/a.mp4", { "n": "1", "m": "二" }, "片", 0, true])
@@ -459,7 +459,7 @@ fn 解析_xml_直接建成_js_对象() {
 }
 
 #[test]
-fn 加解密与摘要的编码选项() {
+fn crypto_and_hash_encoding_options() {
     assert_eq!(
         ok("cryptoTools").0,
         json!([
@@ -477,7 +477,7 @@ fn 加解密与摘要的编码选项() {
 }
 
 #[test]
-fn 解析_html_用_css_选择器查找() {
+fn parse_html_and_query_css_selectors() {
     assert_eq!(
         ok("scrape").0,
         json!([
@@ -526,7 +526,7 @@ impl Fetcher for Slow {
 }
 
 #[test]
-fn 同时发出的同样的可缓存请求只联网一次() {
+fn concurrent_cacheable_requests_go_online_once() {
     const PROBE: &str = r#"
 export async function together() {
   const get = () => http.get("https://pan.example/dir", {}, { cache: 60 });
@@ -551,7 +551,7 @@ export async function together() {
 }
 
 #[test]
-fn 内存缓存跨调用保留_有效期_按插件隔开() {
+fn memory_cache_persists_expires_and_is_isolated() {
     // The plugin thread pool shares one memory cache in the app, so several calls use the same one
     let memo = Memo::new();
     let call_as = |plugin: &str, export: &str| {
@@ -626,7 +626,7 @@ impl super::host::Shares for Nas {
 }
 
 #[test]
-fn smb_列目录_凭据_主机要声明_出错原因() {
+fn smb_list_credentials_hosts_and_errors() {
     const NAS: &str = r#"
 export async function list(url, user) {
   return user ? await smb.list(url, { username: user, password: "p:w" }) : await smb.list(url);
@@ -694,7 +694,7 @@ export async function failure(url) {
 }
 
 #[test]
-fn media_认文件名_归类目录_参数宽松() {
+fn media_parse_and_classify_are_lenient() {
     const SCRIPT: &str = r#"
 export function parse(name) { return media.parseName(name); }
 export function shelve(folder, entries) { return media.classify(folder, entries); }

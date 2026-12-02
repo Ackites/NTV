@@ -133,7 +133,7 @@ mod tests {
     use crate::infrastructure::script::block_on;
 
     #[test]
-    fn 取消正在进行与尚未开始的调用() {
+    fn cancels_running_and_pending_calls() {
         let running = register(Some(1));
         assert!(!running.token.is_cancelled());
         cancel(1);
