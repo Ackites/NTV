@@ -34,6 +34,7 @@ use device::Renderer;
 use session::{Command, Media, Status};
 
 use crate::PlayMedia;
+use crate::i18n::tr;
 
 /// How long one search lasts.
 const SEARCH_TIME: Duration = Duration::from_secs(4);
@@ -168,7 +169,7 @@ impl Cast {
     pub fn start(request: CastRequest) -> Result<(), String> {
         // Changing episodes keeps one proxy service for the new and the previous episode (only the proxy session changes). The proxy is only closed when casting really ends: when the previous episode's session thread
         // exits it is not closed if a new episode has taken over. Opening, taking over and closing the proxy all happen under `ACTIVE`'s lock, so the proxy a new episode just opened is never closed.
-        let mut active = ACTIVE.lock().map_err(|_| "投屏状态不可用".to_owned())?;
+        let mut active = ACTIVE.lock().map_err(|_| tr!("cast.state_unavailable"))?;
         let old = active.take();
         let prepared = renderer_of(&request.device)
             .and_then(|renderer| Ok((prepare(&renderer, &request)?, renderer)));
@@ -268,7 +269,7 @@ fn renderer_of(id: &str) -> Result<Renderer, String> {
         .lock()
         .ok()
         .and_then(|d| d.renderers.iter().find(|r| r.id == id).cloned())
-        .ok_or_else(|| "设备已不在，请重新搜索".to_owned())
+        .ok_or_else(|| tr!("cast.device_gone"))
 }
 
 fn send(command: Command) {
@@ -289,7 +290,7 @@ fn discover() {
         Err(e) => {
             if let Ok(mut d) = DISCOVERY.lock() {
                 d.searching = false;
-                d.error = Some(format!("搜索失败：{e}"));
+                d.error = Some(tr!("cast.search_failed", reason = e));
             }
             return;
         }
@@ -329,11 +330,11 @@ fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> 
     let hls = media.is_hls();
     let relay = !media.headers.is_empty() || request.local || media.is_smb() || media.transfers();
     if media.is_disc_image() {
-        return Err("蓝光原盘镜像（ISO）不能投屏：电视不认 ISO".to_owned());
+        return Err(tr!("cast.iso"));
     }
     if media.is_dash() {
         if relay {
-            return Err("这一集是 DASH 片源，需要请求头或已下载时不能投屏".to_owned());
+            return Err(tr!("cast.dash"));
         }
         return Ok(Media {
             url: media.url.clone(),
@@ -343,7 +344,8 @@ fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> 
         });
     }
     let url = if hls || relay {
-        let ip = local_ip_towards(&renderer.av_transport).ok_or("找不到手机在局域网里的地址")?;
+        let ip =
+            local_ip_towards(&renderer.av_transport).ok_or_else(|| tr!("cast.no_local_address"))?;
         let route = if hls {
             rewrite::Route::List
         } else {
@@ -377,6 +379,7 @@ fn local_ip_towards(control_url: &str) -> Option<String> {
 #[cfg(target_os = "android")]
 mod platform {
     use super::rewrite::Route;
+    use crate::i18n::tr;
     use crate::{
         PlayMedia,
         jvm::{Arg, call_static},
@@ -409,7 +412,7 @@ mod platform {
             "(Ljava/lang/String;)Ljava/lang/String;",
             &[Arg::Str(&json)],
         )?
-        .ok_or_else(|| "投屏代理没有启动".to_owned())
+        .ok_or_else(|| tr!("cast.proxy_not_started"))
     }
 
     pub(super) fn close_proxy() {
@@ -421,11 +424,12 @@ mod platform {
 mod platform {
     use super::rewrite::Route;
     use crate::PlayMedia;
+    use crate::i18n::tr;
 
     pub(super) fn multicast(_: bool) {}
 
     pub(super) fn open_proxy(_: &str, _: &PlayMedia, _: bool, _: Route) -> Result<String, String> {
-        Err("投屏只在 Android 上可用".to_owned())
+        Err(tr!("cast.android_only"))
     }
 
     pub(super) fn close_proxy() {}

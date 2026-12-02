@@ -381,11 +381,11 @@ extern "system" fn Java_com_ntv_player_CastProxy_nativeRewrite<'local>(
     string_array(&mut env, &items).unwrap_or(std::ptr::null_mut())
 }
 
-/// The exception thrown on an SMB failure: the message is a Chinese reason for the user (Java's `Smb.reasonOf` finds it along the cause chain).
+/// The exception thrown on an SMB failure: the message is a reason for the user in the app's language (Java's `Smb.reasonOf` finds it along the cause chain).
 const SMB_EXCEPTION: &str = "com/ntv/player/Smb$SmbException";
 
 /// `Smb.nativeOpen`: opens a file in an SMB share (`authorization` being the episode's `Authorization` header, possibly null).
-/// It returns `long[]{handle, length}`; an open failure throws an `IOException` (with a Chinese reason). It blocks (signing in, opening) and is called on the loading thread.
+/// It returns `long[]{handle, length}`; an open failure throws an `IOException` (with a reason for the user). It blocks (signing in, opening) and is called on the loading thread.
 #[unsafe(no_mangle)]
 extern "system" fn Java_com_ntv_player_Smb_nativeOpen<'local>(
     mut env: JNIEnv<'local>,

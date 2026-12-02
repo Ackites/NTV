@@ -2,6 +2,7 @@
 //! Reading a response understands `Content-Length` and `chunked`, falling back to reading until the connection closes.
 //! Whatever answers is a device on the LAN (any of them can answer the search), so a response is bounded in size and in time.
 
+use crate::i18n::tr;
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
@@ -64,12 +65,12 @@ fn request(
     headers: &[(&str, &str)],
     body: &str,
 ) -> Result<Response, String> {
-    let (host, port, path) = split_url(url).ok_or_else(|| format!("地址不对：{url}"))?;
+    let (host, port, path) = split_url(url).ok_or_else(|| tr!("cast.bad_address", url = url))?;
     let addr: SocketAddr = (host.as_str(), port)
         .to_socket_addrs()
         .map_err(|e| e.to_string())?
         .next()
-        .ok_or_else(|| format!("找不到 {host}"))?;
+        .ok_or_else(|| tr!("cast.host_not_found", host = host))?;
     let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| e.to_string())?;
     stream
         .set_write_timeout(Some(TIMEOUT))
@@ -122,7 +123,7 @@ pub(super) fn read_response(reader: impl BufRead) -> Result<Response, String> {
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| {
             let start: String = line.trim().chars().take(80).collect();
-            format!("不是 HTTP 响应：{start}")
+            tr!("cast.not_http", start = start)
         })?;
     let (mut length, mut chunked) = (None, false);
     loop {
@@ -145,7 +146,7 @@ pub(super) fn read_response(reader: impl BufRead) -> Result<Response, String> {
     }
     // The headers used up the limit without ending
     if reader.limit() == 0 {
-        return Err("响应头太长".into());
+        return Err(tr!("cast.header_too_long"));
     }
     let mut body = Vec::new();
     if chunked {

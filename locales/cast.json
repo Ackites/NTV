@@ -51,5 +51,73 @@
   "cast.no_devices": {
     "en": "No devices found",
     "zh": "没有找到设备"
+  },
+  "cast.device_default": {
+    "en": "TV",
+    "zh": "电视"
+  },
+  "cast.bad_address": {
+    "en": "Bad address: %{url}",
+    "zh": "地址不对：%{url}"
+  },
+  "cast.host_not_found": {
+    "en": "Cannot find %{host}",
+    "zh": "找不到 %{host}"
+  },
+  "cast.not_http": {
+    "en": "Not an HTTP response: %{start}",
+    "zh": "不是 HTTP 响应：%{start}"
+  },
+  "cast.header_too_long": {
+    "en": "The response header is too long",
+    "zh": "响应头太长"
+  },
+  "cast.state_unavailable": {
+    "en": "The casting state is unavailable",
+    "zh": "投屏状态不可用"
+  },
+  "cast.device_gone": {
+    "en": "The device is gone, search again",
+    "zh": "设备已不在，请重新搜索"
+  },
+  "cast.search_failed": {
+    "en": "Search failed: %{reason}",
+    "zh": "搜索失败：%{reason}"
+  },
+  "cast.iso": {
+    "en": "A Blu-ray disc image (ISO) cannot be cast: TVs do not read ISO",
+    "zh": "蓝光原盘镜像（ISO）不能投屏：电视不认 ISO"
+  },
+  "cast.dash": {
+    "en": "This episode is a DASH source needing request headers or a download, which cannot be cast",
+    "zh": "这一集是 DASH 片源，需要请求头或已下载时不能投屏"
+  },
+  "cast.no_local_address": {
+    "en": "Cannot find the phone's address on the local network",
+    "zh": "找不到手机在局域网里的地址"
+  },
+  "cast.proxy_not_started": {
+    "en": "The casting proxy has not started",
+    "zh": "投屏代理没有启动"
+  },
+  "cast.android_only": {
+    "en": "Casting is only available on Android",
+    "zh": "投屏只在 Android 上可用"
+  },
+  "cast.no_response": {
+    "en": "The TV does not respond: %{reason}",
+    "zh": "电视没有响应：%{reason}"
+  },
+  "cast.no_volume": {
+    "en": "The TV cannot change the volume",
+    "zh": "电视不支持调音量"
+  },
+  "cast.refused": {
+    "en": "The TV refused %{action} (HTTP %{status})",
+    "zh": "电视拒绝了 %{action}（HTTP %{status}）"
+  },
+  "cast.refused_detail": {
+    "en": "The TV refused %{action} (HTTP %{status}: %{detail})",
+    "zh": "电视拒绝了 %{action}（HTTP %{status}：%{detail}）"
   }
 }

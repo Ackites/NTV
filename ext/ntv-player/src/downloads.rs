@@ -190,10 +190,15 @@ mod platform {
 mod platform {
     use super::{DownloadItem, DownloadTask};
 
-    const UNSUPPORTED: &str = "下载只在 Android 上可用";
+    use crate::i18n::tr;
+
+    /// Why downloads fail off Android.
+    fn unsupported() -> String {
+        tr!("downloads.unsupported")
+    }
 
     pub(super) async fn add(_: DownloadTask) -> Result<(), String> {
-        Err(UNSUPPORTED.to_owned())
+        Err(unsupported())
     }
 
     pub(super) fn list() -> Vec<DownloadItem> {
@@ -201,15 +206,15 @@ mod platform {
     }
 
     pub(super) fn set_paused(_: &str, _: bool) -> Result<(), String> {
-        Err(UNSUPPORTED.to_owned())
+        Err(unsupported())
     }
 
     pub(super) fn remove(_: &str) -> Result<(), String> {
-        Err(UNSUPPORTED.to_owned())
+        Err(unsupported())
     }
 
     pub(super) fn renew(_: &str, _: &str) -> Result<(), String> {
-        Err(UNSUPPORTED.to_owned())
+        Err(unsupported())
     }
 }
 

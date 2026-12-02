@@ -1,5 +1,6 @@
 //! The device description document (a UPnP Device Description): taking out the name, the UDN and the control URLs of AVTransport (playback control) and RenderingControl (volume).
 
+use crate::i18n::tr;
 use roxmltree::{Document, Node};
 
 /// A TV that can be cast to.
@@ -40,7 +41,7 @@ pub(super) fn parse(location: &str, xml: &str) -> Option<Renderer> {
     }
     Some(Renderer {
         id: child_text(device, "UDN").unwrap_or_else(|| location.to_owned()),
-        name: child_text(device, "friendlyName").unwrap_or_else(|| "电视".to_owned()),
+        name: child_text(device, "friendlyName").unwrap_or_else(|| tr!("cast.device_default")),
         av_transport: av_transport?,
         rendering,
     })

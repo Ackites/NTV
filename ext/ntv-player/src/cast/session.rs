@@ -14,6 +14,7 @@ use super::{
     device::Renderer,
     soap::{self, Transport},
 };
+use crate::i18n::tr;
 
 /// The interval between progress polls.
 const POLL: Duration = Duration::from_secs(1);
@@ -157,7 +158,7 @@ pub(crate) fn run(
             Err(e) => {
                 failures += 1;
                 if failures >= MAX_FAILURES {
-                    fail(format!("电视没有响应：{e}"));
+                    fail(tr!("cast.no_response", reason = e));
                     return;
                 }
             }
@@ -173,7 +174,7 @@ fn apply(renderer: &Renderer, command: Command) -> Result<(), String> {
         Command::Seek(seconds) => soap::seek(av, seconds),
         Command::Volume(v) => match &renderer.rendering {
             Some(rc) => soap::set_volume(rc, v),
-            None => Err("电视不支持调音量".to_owned()),
+            None => Err(tr!("cast.no_volume")),
         },
         Command::Stop => soap::stop(av),
         // Handled inside run, so this is never reached

@@ -75,5 +75,9 @@
   "smb.authorization": {
     "en": "The Authorization header should be Basic user:password",
     "zh": "Authorization 请求头应为 Basic 用户名:密码"
+  },
+  "smb.file_closed": {
+    "en": "the file is closed",
+    "zh": "文件已经关闭"
   }
 }

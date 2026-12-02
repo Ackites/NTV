@@ -3,6 +3,7 @@
 use roxmltree::Document;
 
 use super::http;
+use crate::i18n::tr;
 
 const AV: &str = "urn:schemas-upnp-org:service:AVTransport:1";
 const RC: &str = "urn:schemas-upnp-org:service:RenderingControl:1";
@@ -42,12 +43,16 @@ fn call(url: &str, service: &str, action: &str, args: &[(&str, &str)]) -> Result
         Ok(response.body)
     } else {
         let detail = field(&response.body, "errorDescription").unwrap_or_default();
-        Err(format!(
-            "电视拒绝了 {action}（HTTP {}{}{}）",
-            response.status,
-            if detail.is_empty() { "" } else { "：" },
-            detail
-        ))
+        Err(if detail.is_empty() {
+            tr!("cast.refused", action = action, status = response.status)
+        } else {
+            tr!(
+                "cast.refused_detail",
+                action = action,
+                status = response.status,
+                detail = detail
+            )
+        })
     }
 }
 

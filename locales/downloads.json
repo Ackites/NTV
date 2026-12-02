@@ -83,5 +83,9 @@
   "downloads.empty": {
     "en": "No downloads yet",
     "zh": "还没有下载"
+  },
+  "downloads.unsupported": {
+    "en": "Downloads are only available on Android",
+    "zh": "下载只在 Android 上可用"
   }
 }

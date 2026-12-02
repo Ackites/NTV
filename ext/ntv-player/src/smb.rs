@@ -10,6 +10,7 @@ use std::{
     },
 };
 
+use crate::i18n::tr;
 use ntv_smb::{Credentials, SmbAddress, SmbError, SmbFile};
 
 fn files() -> &'static Mutex<HashMap<i64, Arc<SmbFile>>> {
@@ -44,7 +45,7 @@ pub fn read(handle: i64, position: u64, buf: &mut [u8]) -> Result<usize, SmbErro
         .unwrap_or_else(|e| e.into_inner())
         .get(&handle)
         .cloned()
-        .ok_or_else(|| SmbError::Other("文件已经关闭".to_owned()))?;
+        .ok_or_else(|| SmbError::Other(tr!("smb.file_closed")))?;
     file.read_at(buf, position)
 }
 
