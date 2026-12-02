@@ -6,6 +6,7 @@ import { openMedia } from "../../nav";
 import { imageReferer, type Plugin } from "../../store/plugins";
 import { Button, GUTTER, GUTTER_X, SectionHeader, Skeleton, TABLET, wideLayout } from "../../ui";
 import { BackdropTile } from "../MediaTiles";
+import { t } from "../../lib/i18n";
 
 /**
  * The width of a large landscape card (used only on the home tab), so the next card's edge always shows.
@@ -68,8 +69,8 @@ export function BackdropRow(props: {
 export function FailedRow(props: { onRetry: () => void }) {
   return (
     <View class={`flex-row items-center gap-3 ${GUTTER_X}`}>
-      <Text class="flex-1 text-[15px] text-muted-foreground">这一排加载失败</Text>
-      <Button label="重试" size="sm" variant="secondary" onPress={() => props.onRetry()} />
+      <Text class="flex-1 text-[15px] text-muted-foreground">{t("sections.row_failed")}</Text>
+      <Button label={t("common.retry")} size="sm" variant="secondary" onPress={() => props.onRetry()} />
     </View>
   );
 }

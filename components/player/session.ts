@@ -21,6 +21,7 @@ import { recordHistory } from "../../store/history";
 import { playbackRate, skipOf } from "../../store/player-prefs";
 import type { MediaSnapshot } from "../../store/snapshot";
 import type { Track } from "../VideoPlayer";
+import { t } from "../../lib/i18n";
 
 /** The minimum interval (ms) between history records during playback. */
 const SAVE_INTERVAL = 5000;
@@ -150,7 +151,7 @@ export function playerSession(deps: {
       if (!disposed && untracked(episode) === e && untracked(playUrl)?.key === fresh.key) playUrl.mutate(fresh);
     } catch (err) {
       if (disposed) return;
-      console.warn(`ntv.player 提前换地址失败，稍后再试：${errorMessage(err)}`);
+      console.warn(`ntv.player: renewing the address early failed, trying again later: ${errorMessage(err)}`);
       renewTimer = setTimeout(() => void renewEarly(), RENEW_RETRY);
     }
   };
@@ -167,7 +168,7 @@ export function playerSession(deps: {
     if (!failure) return;
     untracked(() => {
       batch(() => {
-        error.set(`无法解析播放地址：${errorMessage(failure)}`);
+        error.set(t("player.resolve_failed", { reason: errorMessage(failure) }));
         buffering.set(false);
       });
       deps.onActivity();
@@ -315,7 +316,7 @@ export function playerSession(deps: {
 
   const onError = (e: PlaybackError) => {
     // The raw error code and message only go to the log while the UI shows a Chinese explanation
-    console.warn(`ntv.player 播放错误 code=${e.code ?? ""} status=${e.status ?? ""} message=${e.message}`);
+    console.warn(`ntv.player: playback error code=${e.code ?? ""} status=${e.status ?? ""} message=${e.message}`);
     batch(() => {
       error.set(describePlaybackError(e));
       buffering.set(false);

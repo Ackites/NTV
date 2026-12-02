@@ -3,6 +3,7 @@ import { Scroll, Text, View } from "nsh";
 import type { MediaDetail, Person, Tile } from "ntv-native";
 import { Artwork, GUTTER_X, ICON_NAMES, type IconName, SectionHeader, TABLET } from "../../ui";
 import { CategoryTile, type TileLook } from "../MediaTiles";
+import { t } from "../../lib/i18n";
 
 /** The category tiles' gradient colors, rotating by position. */
 const GRADIENTS = [
@@ -38,7 +39,7 @@ export function TileRow(props: { title: string; tiles: readonly Tile[]; onOpen: 
     <View class="gap-3">
       <SectionHeader title={props.title} />
       <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
-        <Each of={props.tiles as Tile[]} key={(t) => t.list}>
+        <Each of={props.tiles as Tile[]} key={(tile) => tile.list}>
           {(tile, i) => (
             <CategoryTile
               title={tile().title}
@@ -55,7 +56,7 @@ export function TileRow(props: { title: string; tiles: readonly Tile[]; onOpen: 
 
 /** A detail's credits: the directors first (unlabeled ones counting as directors) and then the cast. */
 export const creditsOf = (detail: MediaDetail): Person[] => [
-  ...detail.directors.map((p) => ({ ...p, role: p.role ?? "导演" })),
+  ...detail.directors.map((p) => ({ ...p, role: p.role ?? t("sections.director") })),
   ...detail.cast,
 ];
 

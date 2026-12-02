@@ -1,0 +1,99 @@
+{
+  "_version": 2,
+  "library.home_source_changed": {
+    "en": "The home source changed",
+    "zh": "首页来源已更换"
+  },
+  "library.movies": {
+    "en": "Movies",
+    "zh": "电影"
+  },
+  "library.series": {
+    "en": "Series",
+    "zh": "剧集"
+  },
+  "library.rescan": {
+    "en": "Rescan",
+    "zh": "重新扫描"
+  },
+  "library.folders": {
+    "en": "Library folders",
+    "zh": "片库目录"
+  },
+  "library.empty": {
+    "en": "The library is empty",
+    "zh": "片库是空的"
+  },
+  "library.add_folder": {
+    "en": "Add a folder",
+    "zh": "添加目录"
+  },
+  "library.no_titles": {
+    "en": "No titles",
+    "zh": "没有影片"
+  },
+  "library.correct": {
+    "en": "Correct the match",
+    "zh": "更正匹配"
+  },
+  "library.sources.one": {
+    "en": "%{count} source",
+    "zh": "%{count} 个来源"
+  },
+  "library.sources.other": {
+    "en": "%{count} sources",
+    "zh": "%{count} 个来源"
+  },
+  "library.remove_confirm": {
+    "en": "Remove “%{name}” from the library?",
+    "zh": "从片库移除“%{name}”？"
+  },
+  "library.no_folders": {
+    "en": "No folders yet",
+    "zh": "还没有目录"
+  },
+  "library.disabled_source": {
+    "en": "%{name} (disabled)",
+    "zh": "%{name}（已停用）"
+  },
+  "library.pick_title": {
+    "en": "Choose a title",
+    "zh": "选择影片"
+  },
+  "library.search_titles": {
+    "en": "Search titles",
+    "zh": "搜索影片"
+  },
+  "library.no_sources": {
+    "en": "No playback source supports the library",
+    "zh": "没有支持片库的播放源"
+  },
+  "library.root": {
+    "en": "Root",
+    "zh": "根目录"
+  },
+  "library.added": {
+    "en": "Added",
+    "zh": "已添加"
+  },
+  "library.contained": {
+    "en": "Included",
+    "zh": "已包含"
+  },
+  "library.add_this": {
+    "en": "Add this folder",
+    "zh": "添加这个目录"
+  },
+  "library.list_failed": {
+    "en": "Could not list this folder",
+    "zh": "列不出这个目录"
+  },
+  "library.subfolders": {
+    "en": "Folders",
+    "zh": "目录"
+  },
+  "library.titles_here": {
+    "en": "Titles",
+    "zh": "影片"
+  }
+}

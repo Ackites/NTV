@@ -7,6 +7,7 @@ import { IconButton } from "./button";
 import { TAP_THROUGH } from "./keyboard";
 import { PAGE_END, READABLE } from "./layout";
 import { PaneLevel } from "./pane";
+import { t } from "../lib/i18n";
 
 export interface PageProps {
   /** The page title, shown in the middle of the top bar and used as the name in the screen reader and the system's task switcher. */
@@ -84,7 +85,7 @@ function TopBar(props: { title?: string; onBack?: () => void; actions?: JSX.Elem
         )}
       </If>
       <If when={props.onBack} else={<View />}>
-        {(onBack) => <IconButton icon="back" label="返回" variant="glass" onPress={() => onBack()()} />}
+        {(onBack) => <IconButton icon="back" label={t("common.back")} variant="glass" onPress={() => onBack()()} />}
       </If>
       <View class="flex-row items-center gap-2">{props.actions}</View>
     </View>

@@ -26,6 +26,7 @@ import { lastSeasonOf } from "../store/history";
 import { imageReferer, type Plugin, pluginById } from "../store/plugins";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
 import { ActionButton, Artwork, Badge, Button, Empty, GUTTER_X, Page, PAGE_END, Skeleton, TABLET, wideLayout } from "../ui";
+import { t, tn } from "../lib/i18n";
 
 /** The most stills shown. */
 const MAX_STILLS = 12;
@@ -86,8 +87,8 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
     return (
       <ActionButton
         icon={favorite() ? "star-filled" : "star"}
-        label={favorite() ? "已收藏" : "收藏"}
-        accessibilityLabel={favorite() ? "取消收藏" : "收藏"}
+        label={favorite() ? t("media.favorited") : t("media.favorite")}
+        accessibilityLabel={favorite() ? t("media.unfavorite") : t("media.favorite")}
         active={favorite()}
         disabled={!media()}
         onPress={() => {
@@ -126,8 +127,8 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
           <View class={`gap-7 pt-7 ${PAGE_END}`}>
             <EpisodeRows playback={playback} seasons={seasons()} onSeason={(n) => chosen.set(n)} />
             <If when={!detail.error()} else={
-              <Empty icon="alert" title="资料加载失败" description={errorMessage(detail.error())}>
-                <Button label="重试" icon="refresh" variant="secondary" onPress={() => detail.refetch()} />
+              <Empty icon="alert" title={t("media.load_failed")} description={errorMessage(detail.error())}>
+                <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => detail.refetch()} />
               </Empty>
             }>
               <If when={detail()} else={
@@ -142,7 +143,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
                 {(d) => <DetailBody plugin={plugin!} id={props.id} detail={d()} referer={referer} overview={!wideLayout()} />}
               </If>
               <If when={detail() === null}>
-                <Empty icon="film" title="没有找到这部影视的资料" />
+                <Empty icon="film" title={t("media.not_found")} />
               </If>
             </If>
             <View class="h-6" />
@@ -261,7 +262,7 @@ function RelatedRow(props: { plugin: Plugin; id: string; title: string }) {
 
 /** Year · country or region · runtime or episode count (the genres on their own line). */
 function metaLine(d: Detail): string {
-  const length = d.episodeCount ? `${d.episodeCount} 集` : d.runtime;
+  const length = d.episodeCount ? tn("media.episodes", d.episodeCount) : d.runtime;
   return [d.media.year, d.countries.slice(0, 2).join(" "), length].filter(Boolean).join(" · ");
 }
 
@@ -291,17 +292,17 @@ function DetailSection(props: { plugin: Plugin; id: string; detail: Detail; refe
     case "people":
       return (
         <If when={people().length > 0}>
-          <PeopleRow title={title("演职员")} people={people()} referer={props.referer} />
+          <PeopleRow title={title(t("sections.cast"))} people={people()} referer={props.referer} />
         </If>
       );
     case "stills":
       return (
         <If when={d.backdrops.length > 0}>
-          <ImageRow title={title("剧照")} images={d.backdrops.slice(0, MAX_STILLS)} referer={props.referer} />
+          <ImageRow title={title(t("sections.stills"))} images={d.backdrops.slice(0, MAX_STILLS)} referer={props.referer} />
         </If>
       );
     case "related":
-      return <RelatedRow plugin={props.plugin} id={props.id} title={title("相关推荐")} />;
+      return <RelatedRow plugin={props.plugin} id={props.id} title={title(t("sections.related"))} />;
     default:
       return <SectionBlock plugin={props.plugin} section={props.section} quiet />;
   }

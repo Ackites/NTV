@@ -9,6 +9,7 @@ import type { StreamInfo, Track } from "../VideoPlayer";
 import { DELAY_STEPS, formatDelay, stepDelay } from "./delay";
 import { preferenceFor, tierLabel, tierOf } from "./quality";
 import { infoFacts } from "./stream-info";
+import { t } from "../../lib/i18n";
 
 export function PlayerSettings(props: {
   rate: number;
@@ -43,15 +44,15 @@ export function PlayerSettings(props: {
   const facts = () => infoFacts(props.info);
   return (
     <>
-      <Row title="倍速">
+      <Row title={t("player.speed")}>
         <Each of={[...RATES]}>
           {(rate) => <Chip label={`${rate()}×`} selected={props.rate === rate()} onPress={() => props.onRate(rate())} />}
         </Each>
       </Row>
       <If when={props.heights.length > 1}>
-        <Row title="清晰度">
+        <Row title={t("player.quality")}>
           <Chip
-            label={props.quality === "auto" && playing() > 0 ? `自动 · ${tierLabel(playing())}` : "自动"}
+            label={props.quality === "auto" && playing() > 0 ? t("player.quality_auto_playing", { tier: tierLabel(playing()) }) : t("player.quality_auto")}
             selected={props.quality === "auto"}
             onPress={() => props.onQuality("auto")}
           />
@@ -62,53 +63,53 @@ export function PlayerSettings(props: {
           </Each>
         </Row>
       </If>
-      <Row title="画面">
+      <Row title={t("player.aspect")}>
         <Each of={RESIZE_MODES}>
-          {(r) => <Chip label={r().label} selected={props.resizeMode === r().mode} onPress={() => props.onResizeMode(r().mode)} />}
+          {(r) => <Chip label={r().label()} selected={props.resizeMode === r().mode} onPress={() => props.onResizeMode(r().mode)} />}
         </Each>
       </Row>
       <SkipRow
-        title="跳过片头"
+        title={t("player.skip_intro")}
         value={props.skip.intro}
         disabled={props.duration <= 0}
         onSet={() => props.onSkip({ intro: Math.round(props.time) })}
         onClear={() => props.onSkip({ intro: 0 })}
       />
       <SkipRow
-        title="跳过片尾"
+        title={t("player.skip_outro")}
         value={props.skip.outro}
         disabled={props.duration <= 0}
         onSet={() => props.onSkip({ outro: Math.round(Math.max(0, props.duration - props.time)) })}
         onClear={() => props.onSkip({ outro: 0 })}
       />
       <If when={props.audio.length > 1}>
-        <Row title="音轨">
-          <Each of={props.audio} key={(t) => t.id}>
-            {(t) => <Chip label={t().label} selected={t().selected} onPress={() => props.onTrack("audio", t().id)} />}
+        <Row title={t("player.audio_track")}>
+          <Each of={props.audio} key={(track) => track.id}>
+            {(track) => <Chip label={track().label} selected={track().selected} onPress={() => props.onTrack("audio", track().id)} />}
           </Each>
         </Row>
       </If>
-      <DelayRow title="音频延迟" value={props.audioDelay} onChange={props.onAudioDelay} />
+      <DelayRow title={t("player.audio_delay")} value={props.audioDelay} onChange={props.onAudioDelay} />
       <If when={props.text.length > 0}>
-        <Row title="字幕">
-          <Chip label="关闭" selected={props.textOff} onPress={() => props.onTrack("text", "")} />
-          <Each of={props.text} key={(t) => t.id}>
-            {(t) => <Chip label={t().label} selected={t().selected} onPress={() => props.onTrack("text", t().id)} />}
+        <Row title={t("player.subtitles")}>
+          <Chip label={t("player.off")} selected={props.textOff} onPress={() => props.onTrack("text", "")} />
+          <Each of={props.text} key={(track) => track.id}>
+            {(track) => <Chip label={track().label} selected={track().selected} onPress={() => props.onTrack("text", track().id)} />}
           </Each>
         </Row>
-        <Row title="字幕大小">
+        <Row title={t("player.subtitle_size")}>
           <Each of={SUBTITLE_SIZES}>
-            {(s) => <Chip label={s().label} selected={props.subtitleSize === s().size} onPress={() => props.onSubtitleSize(s().size)} />}
+            {(s) => <Chip label={s().label()} selected={props.subtitleSize === s().size} onPress={() => props.onSubtitleSize(s().size)} />}
           </Each>
         </Row>
-        <Row title="字幕底色">
-          <Chip label="描边" selected={!props.subtitleBox} onPress={() => props.onSubtitleBox(false)} />
-          <Chip label="半透明底" selected={props.subtitleBox} onPress={() => props.onSubtitleBox(true)} />
+        <Row title={t("player.subtitle_background")}>
+          <Chip label={t("player.subtitle_outline")} selected={!props.subtitleBox} onPress={() => props.onSubtitleBox(false)} />
+          <Chip label={t("player.subtitle_box")} selected={props.subtitleBox} onPress={() => props.onSubtitleBox(true)} />
         </Row>
-        <DelayRow title="字幕延迟" value={props.subtitleDelay} onChange={props.onSubtitleDelay} />
+        <DelayRow title={t("player.subtitle_delay")} value={props.subtitleDelay} onChange={props.onSubtitleDelay} />
       </If>
       <If when={facts().length > 0}>
-        <PanelSection title="信息">
+        <PanelSection title={t("player.info")}>
           <View class="px-4">
             <Each of={facts()} key={(f) => f.label}>
               {(f) => (
@@ -138,7 +139,11 @@ function DelayRow(props: { title: string; value: number; onChange: (seconds: num
   const step = (delta: number, text: string) => (
     <Button
       label={text}
-      accessibilityLabel={`${props.title}${delta > 0 ? "增加" : "减少"} ${Math.abs(delta)} 秒`}
+      accessibilityLabel={
+        delta > 0
+          ? t("player.delay_more", { title: props.title, seconds: Math.abs(delta) })
+          : t("player.delay_less", { title: props.title, seconds: Math.abs(delta) })
+      }
       size="sm"
       variant="secondary"
       onPress={() => props.onChange(stepDelay(props.value, delta))}
@@ -155,7 +160,7 @@ function DelayRow(props: { title: string; value: number; onChange: (seconds: num
         {step(DELAY_STEPS[0], `+${DELAY_STEPS[0]}`)}
         {step(DELAY_STEPS[1], `+${DELAY_STEPS[1]}`)}
         <If when={props.value !== 0}>
-          <Button label="归零" accessibilityLabel={`${props.title}归零`} size="sm" variant="ghost" onPress={() => props.onChange(0)} />
+          <Button label={t("player.reset")} accessibilityLabel={t("player.reset_label", { title: props.title })} size="sm" variant="ghost" onPress={() => props.onChange(0)} />
         </If>
       </View>
     </PanelSection>
@@ -168,18 +173,18 @@ function SkipRow(props: { title: string; value: number; disabled: boolean; onSet
     <PanelSection title={props.title}>
       <View class="flex-row items-center gap-2 px-4">
         <Text class="min-w-16 text-[17px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-          {props.value > 0 ? formatDuration(props.value) : "关"}
+          {props.value > 0 ? formatDuration(props.value) : t("player.skip_off")}
         </Text>
         <Button
-          label="设为当前"
-          accessibilityLabel={`${props.title}设为当前位置`}
+          label={t("player.set_current")}
+          accessibilityLabel={t("player.set_current_label", { title: props.title })}
           size="sm"
           variant="secondary"
           disabled={props.disabled}
           onPress={props.onSet}
         />
         <If when={props.value > 0}>
-          <Button label="清除" accessibilityLabel={`清除${props.title}`} size="sm" variant="ghost" onPress={props.onClear} />
+          <Button label={t("common.clear")} accessibilityLabel={t("player.clear_label", { title: props.title })} size="sm" variant="ghost" onPress={props.onClear} />
         </If>
       </View>
     </PanelSection>

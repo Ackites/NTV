@@ -14,6 +14,7 @@ import { bindingOf, removeBinding, setBinding } from "../store/bindings";
 import { type ActiveInstance, activeInstances, instancesLoaded } from "../store/instances";
 import type { MediaKey } from "../store/snapshot";
 import { Button, Centered, Chip, Empty, GUTTER_X, Page, PAGE_END } from "../ui";
+import { t } from "../lib/i18n";
 
 export function Match(props: { media: MediaKey; target: MatchTarget }) {
   /** This media (this season of a multi-season show), which the choice is remembered against. */
@@ -37,19 +38,19 @@ export function Match(props: { media: MediaKey; target: MatchTarget }) {
   const current = () => bindingOf(key);
   /** The title: the name (with the season number for a multi-season show) and the year. */
   const heading = () => {
-    const t = props.target;
-    const name = t.season ? `${t.title} 第 ${t.season} 季` : t.title;
-    return t.year ? `${name}（${t.year}）` : name;
+    const target = props.target;
+    const name = target.season ? `${target.title} ${t("media.season", { number: target.season })}` : target.title;
+    return target.year ? t("media.title_year", { title: name, year: target.year }) : name;
   };
 
   return (
-    <Page title="选择播放源" onBack={() => nav.pop()}>
+    <Page title={t("playback.choose_source")} onBack={() => nav.pop()}>
       <If
         when={activeInstances().length > 0}
         else={
           <Centered>
-            <Empty icon="server" title="还没有可用的播放源">
-              <Button label="添加播放源" icon="plus" onPress={() => nav.push({ name: "source-add" })} />
+            <Empty icon="server" title={t("match.no_sources")}>
+              <Button label={t("playback.add_source")} icon="plus" onPress={() => nav.push({ name: "source-add" })} />
             </Empty>
           </Centered>
         }
@@ -62,12 +63,12 @@ export function Match(props: { media: MediaKey; target: MatchTarget }) {
               </Text>
               <Text class="text-[13px] text-muted-foreground">{search.summary()}</Text>
               <View class="flex-row items-center gap-2">
-                <Chip label="匹配" selected={!showAll()} onPress={() => showAll.set(false)} />
-                <Chip label="全部结果" selected={showAll()} onPress={() => showAll.set(true)} />
+                <Chip label={t("match.matched")} selected={!showAll()} onPress={() => showAll.set(false)} />
+                <Chip label={t("match.all_results")} selected={showAll()} onPress={() => showAll.set(true)} />
                 <View class="flex-1" />
                 <If when={current()}>
                   <Button
-                    label="自动匹配"
+                    label={t("match.auto")}
                     icon="refresh"
                     size="sm"
                     variant="ghost"

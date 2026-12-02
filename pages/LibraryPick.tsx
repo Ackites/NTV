@@ -12,6 +12,7 @@ import { nav, rootStack } from "../nav";
 import { type ActiveInstance, activate, activeInstances, instanceById, instancesLoaded } from "../store/instances";
 import { addRoot, hasRoot } from "../store/library";
 import { Button, Centered, Empty, GUTTER_X, IconButton, IconTile, ListItem, ListSection, Page, PAGE_END, Separator, Spinner } from "../ui";
+import { t } from "../lib/i18n";
 
 /** One directory of the levels gone through. */
 type Step = { path: string; name: string };
@@ -42,9 +43,9 @@ function SourceList() {
   );
   const shown = () => (probes() ?? []).filter((p) => p.supported);
   return (
-    <Page title="选择播放源" onBack={() => nav.pop()}>
+    <Page title={t("playback.choose_source")} onBack={() => nav.pop()}>
       <If when={probes()} else={<Centered><Spinner /></Centered>}>
-        <If when={shown().length > 0} else={<Centered><Empty icon="server" title="没有支持片库的播放源" /></Centered>}>
+        <If when={shown().length > 0} else={<Centered><Empty icon="server" title={t("library.no_sources")} /></Centered>}>
           <Scroll class="flex-1" scrollbar={false}>
             <View class={`pt-3 ${GUTTER_X} ${PAGE_END}`}>
               <ListSection>
@@ -84,12 +85,12 @@ function FolderList(props: { instance: string; trail: Step[] }) {
     () => source(),
     (s, { signal }) => Sources.browse(cancellable(s.ref, signal), path()),
   );
-  const title = () => props.trail[props.trail.length - 1]?.name ?? source()?.instance.name ?? "片库目录";
+  const title = () => props.trail[props.trail.length - 1]?.name ?? source()?.instance.name ?? t("library.folders");
   const added = () => hasRoot(props.instance, path());
   /** An upper directory (the root or one gone through) is added, so this level is already in the library. */
   const contained = () => ["", ...props.trail.slice(0, -1).map((s) => s.path)].some((p) => p !== path() && hasRoot(props.instance, p));
   const add = () => {
-    const name = props.trail.length > 0 ? props.trail.map((s) => s.name).join(" / ") : "根目录";
+    const name = props.trail.length > 0 ? props.trail.map((s) => s.name).join(" / ") : t("library.root");
     const root = { instance: props.instance, path: path(), name };
     addRoot(root);
     // Back to the page the directory picking started from
@@ -109,7 +110,7 @@ function FolderList(props: { instance: string; trail: Step[] }) {
       actions={
         <IconButton
           icon={added() || contained() ? "check" : "plus"}
-          label={added() ? "已添加" : contained() ? "已包含" : "添加这个目录"}
+          label={added() ? t("library.added") : contained() ? t("library.contained") : t("library.add_this")}
           variant="glass"
           disabled={added() || contained()}
           onPress={add}
@@ -120,8 +121,8 @@ function FolderList(props: { instance: string; trail: Step[] }) {
         when={!page.error()}
         else={
           <Centered>
-            <Empty icon="alert" title="列不出这个目录" description={errorMessage(page.error())}>
-              <Button label="重试" icon="refresh" variant="secondary" onPress={() => page.refetch()} />
+            <Empty icon="alert" title={t("library.list_failed")} description={errorMessage(page.error())}>
+              <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => page.refetch()} />
             </Empty>
           </Centered>
         }
@@ -130,7 +131,7 @@ function FolderList(props: { instance: string; trail: Step[] }) {
           <Scroll class="flex-1" scrollbar={false}>
             <View class={`gap-6 pt-3 ${GUTTER_X} ${PAGE_END}`}>
               <If when={folders().length > 0}>
-                <ListSection title="目录">
+                <ListSection title={t("library.subfolders")}>
                   <Each of={folders()} key={(f) => f.path}>
                     {(folder, index) => (
                       <View>
@@ -150,7 +151,7 @@ function FolderList(props: { instance: string; trail: Step[] }) {
                 </ListSection>
               </If>
               <If when={items().length > 0}>
-                <ListSection title="影片">
+                <ListSection title={t("library.titles_here")}>
                   <Each of={items()} key={(i) => i.id}>
                     {(item, index) => (
                       <View>

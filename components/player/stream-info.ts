@@ -1,5 +1,6 @@
 // The video information (the "info" in the playback settings): the StreamInfo the player reports becomes lines of "name: value", leaving out what is unknown.
 import type { StreamInfo } from "../VideoPlayer";
+import { t } from "../../lib/i18n";
 
 export interface InfoFact {
   label: string;
@@ -26,10 +27,10 @@ export function infoFacts(info: StreamInfo | null): InfoFact[] {
   if (v) {
     const size = v.width > 0 && v.height > 0 ? `${v.width}×${v.height}` : "";
     const picture = join([size, v.frameRate > 0 && formatFrameRate(v.frameRate)]);
-    if (picture) facts.push({ label: "画面", value: picture });
+    if (picture) facts.push({ label: t("player.info.picture"), value: picture });
     const video = join([v.codec, v.range, v.bitDepth > 0 && `${v.bitDepth}-bit`, v.bitrate > 0 && formatBitrate(v.bitrate)]);
-    if (video) facts.push({ label: "视频", value: video });
-    if (v.decoder) facts.push({ label: "视频解码", value: v.decoder });
+    if (video) facts.push({ label: t("player.info.video"), value: video });
+    if (v.decoder) facts.push({ label: t("player.info.video_decoder"), value: v.decoder });
   }
   const a = info.audio;
   if (a) {
@@ -39,10 +40,10 @@ export function infoFacts(info: StreamInfo | null): InfoFact[] {
       a.sampleRate > 0 && `${Number((a.sampleRate / 1000).toFixed(1))} kHz`,
       a.bitrate > 0 && formatBitrate(a.bitrate),
     ]);
-    if (audio) facts.push({ label: "音频", value: audio });
-    if (a.decoder) facts.push({ label: "音频解码", value: a.decoder });
+    if (audio) facts.push({ label: t("player.info.audio"), value: audio });
+    if (a.decoder) facts.push({ label: t("player.info.audio_decoder"), value: a.decoder });
   }
-  if (v) facts.push({ label: "丢帧", value: String(info.droppedFrames) });
-  facts.push({ label: "屏幕", value: info.displayHdr.length > 0 ? info.displayHdr.join(" / ") : "SDR" });
+  if (v) facts.push({ label: t("player.info.dropped"), value: String(info.droppedFrames) });
+  facts.push({ label: t("player.info.display"), value: info.displayHdr.length > 0 ? info.displayHdr.join(" / ") : "SDR" });
   return facts;
 }

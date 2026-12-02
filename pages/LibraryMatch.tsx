@@ -13,6 +13,7 @@ import { updateLibraryIndex } from "../store/library-index";
 import { imageReferer } from "../store/plugins";
 import { Centered, Empty, GUTTER_X, Page, PAGE_END, Spinner, TextField } from "../ui";
 import { View } from "nsh";
+import { t } from "../lib/i18n";
 
 export function LibraryMatch(props: { title: string; entries: { instance: string; itemId: string }[] }) {
   const plugin = primaryCatalog();
@@ -47,7 +48,7 @@ export function LibraryMatch(props: { title: string; entries: { instance: string
   };
 
   return (
-    <Page title="选择影片" onBack={() => nav.pop()}>
+    <Page title={t("library.pick_title")} onBack={() => nav.pop()}>
       <View class={`pt-2 pb-2 ${GUTTER_X}`}>
         <TextField
           value={draft()}
@@ -57,12 +58,12 @@ export function LibraryMatch(props: { title: string; entries: { instance: string
           clearable
           returnKeyType="search"
           placeholder={plugin.manifest.name}
-          accessibilityLabel="搜索影片"
+          accessibilityLabel={t("library.search_titles")}
         />
       </View>
       <If
         when={!results.error()}
-        else={<Centered><Empty icon="alert" title="搜索失败" description={errorMessage(results.error())} /></Centered>}
+        else={<Centered><Empty icon="alert" title={t("common.search_failed")} description={errorMessage(results.error())} /></Centered>}
       >
         <If when={!results.loading()} else={<Centered><Spinner /></Centered>}>
           <PosterGrid
@@ -70,7 +71,7 @@ export function LibraryMatch(props: { title: string; entries: { instance: string
             keyExtractor={(m) => m.id}
             contentClass={`pt-2 ${PAGE_END}`}
             dismissKeyboard
-            empty={<Empty icon="search" title="没有找到" />}
+            empty={<Empty icon="search" title={t("common.not_found")} />}
           >
             {(m) => (
               <PosterTile

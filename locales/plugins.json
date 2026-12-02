@@ -1,0 +1,303 @@
+{
+  "_version": 2,
+  "plugins.origin.builtin": {
+    "en": "Built-in",
+    "zh": "内置"
+  },
+  "plugins.origin.subscribed": {
+    "en": "Subscribed",
+    "zh": "订阅"
+  },
+  "plugins.origin.pasted": {
+    "en": "Local",
+    "zh": "本地"
+  },
+  "plugins.origin_version": {
+    "en": "%{origin} · version %{version}",
+    "zh": "%{origin} · 版本 %{version}"
+  },
+  "plugins.version_origin": {
+    "en": "Version %{version} · %{origin}",
+    "zh": "版本 %{version} · %{origin}"
+  },
+  "plugins.needs_setup": {
+    "en": "Needs setup",
+    "zh": "需要配置"
+  },
+  "plugins.capability.catalog": {
+    "en": "Media library",
+    "zh": "媒体库"
+  },
+  "plugins.capability.source": {
+    "en": "Playback source",
+    "zh": "播放源"
+  },
+  "plugins.capability.resolver": {
+    "en": "Web resolver",
+    "zh": "网页解析"
+  },
+  "plugins.capability.theme": {
+    "en": "Theme",
+    "zh": "主题"
+  },
+  "plugins.missing": {
+    "en": "The plugin does not exist",
+    "zh": "插件不存在"
+  },
+  "plugins.hosts_line": {
+    "en": "Network access: %{hosts}",
+    "zh": "可访问：%{hosts}"
+  },
+  "plugins.offline": {
+    "en": "none",
+    "zh": "不联网"
+  },
+  "plugins.any_host": {
+    "en": "Any host",
+    "zh": "任意域名"
+  },
+  "plugins.access": {
+    "en": "Version %{version} · provides: %{provides}\nNetwork access: %{hosts}\nThe plugin's script runs in a sandbox on this device and can only reach the hosts above. Only add plugins you trust.",
+    "zh": "版本 %{version} · 提供：%{provides}\n可访问：%{hosts}\n插件的脚本在本机沙箱中运行，只能访问以上域名。请只添加你信任的插件。"
+  },
+  "plugins.source_count.one": {
+    "en": "%{count} playback source",
+    "zh": "%{count} 个播放源"
+  },
+  "plugins.source_count.other": {
+    "en": "%{count} playback sources",
+    "zh": "%{count} 个播放源"
+  },
+  "plugins.update_available": {
+    "en": "Update available",
+    "zh": "有更新"
+  },
+  "plugins.in_use": {
+    "en": "In use",
+    "zh": "使用中"
+  },
+  "plugins.indexes": {
+    "en": "Plugin repositories",
+    "zh": "插件仓库"
+  },
+  "plugins.add": {
+    "en": "Add a plugin",
+    "zh": "添加插件"
+  },
+  "plugins.settings_incomplete": {
+    "en": "Some settings are not filled in yet",
+    "zh": "还有没填写的配置项"
+  },
+  "plugins.not_chosen": {
+    "en": "Not chosen",
+    "zh": "未选用"
+  },
+  "plugins.sources_enabled": {
+    "en": "%{enabled} of %{total} playback sources enabled",
+    "zh": "%{enabled} / %{total} 个播放源启用"
+  },
+  "plugins.no_source_added": {
+    "en": "No playback source added",
+    "zh": "未添加播放源"
+  },
+  "plugins.needs_login": {
+    "en": "Needs sign-in",
+    "zh": "需要登录"
+  },
+  "plugins.enabled": {
+    "en": "Enabled",
+    "zh": "已启用"
+  },
+  "plugins.disabled": {
+    "en": "Disabled",
+    "zh": "已停用"
+  },
+  "plugins.update_confirm": {
+    "en": "Update “%{name}” to version %{version}?",
+    "zh": "更新「%{name}」到版本 %{version}？"
+  },
+  "plugins.update_new_hosts": {
+    "en": "The new version needs access to new hosts: %{hosts}\n\n%{access}",
+    "zh": "新版本需要访问新的域名：%{hosts}\n\n%{access}"
+  },
+  "plugins.update": {
+    "en": "Update",
+    "zh": "更新"
+  },
+  "plugins.updated": {
+    "en": "Updated to version %{version}",
+    "zh": "已更新到版本 %{version}"
+  },
+  "plugins.latest": {
+    "en": "Already the latest version",
+    "zh": "已是最新版本"
+  },
+  "plugins.mismatch": {
+    "en": "The address now holds another plugin (%{id}), nothing was updated",
+    "zh": "这个地址上现在是另一个插件（%{id}），没有更新"
+  },
+  "plugins.clipboard_not_script": {
+    "en": "The clipboard does not hold a plugin script",
+    "zh": "剪贴板里不是插件脚本"
+  },
+  "plugins.clipboard_other": {
+    "en": "The clipboard does not hold the script of “%{name}”",
+    "zh": "剪贴板里不是「%{name}」的脚本"
+  },
+  "plugins.delete_confirm": {
+    "en": "Delete “%{name}”?",
+    "zh": "删除「%{name}」？"
+  },
+  "plugins.delete_description": {
+    "en": "Its settings, its storage and the playback sources added with it are deleted too; as the home source or the theme it falls back to the default.",
+    "zh": "它的配置项、存储与用它添加的播放源会一并删除；正在用作首页来源或主题时改回默认。"
+  },
+  "plugins.paste_update": {
+    "en": "Paste a new version",
+    "zh": "粘贴新版本"
+  },
+  "plugins.subscription_url": {
+    "en": "Subscription URL",
+    "zh": "订阅地址"
+  },
+  "plugins.pending": {
+    "en": "Version %{version} is available: it needs access to new hosts, so it updates once you confirm",
+    "zh": "有新版本 %{version}：需要访问新的域名，确认后才会更新"
+  },
+  "plugins.update_to": {
+    "en": "Update to version %{version}",
+    "zh": "更新到版本 %{version}"
+  },
+  "plugins.check_update": {
+    "en": "Check for updates",
+    "zh": "检查更新"
+  },
+  "plugins.checking": {
+    "en": "Checking",
+    "zh": "正在检查"
+  },
+  "plugins.update_plugin": {
+    "en": "Update the plugin",
+    "zh": "更新插件"
+  },
+  "plugins.delete": {
+    "en": "Delete the plugin",
+    "zh": "删除插件"
+  },
+  "plugins.downloading": {
+    "en": "Downloading",
+    "zh": "正在下载"
+  },
+  "plugins.installed": {
+    "en": "Installed",
+    "zh": "已安装"
+  },
+  "plugins.builtin_id": {
+    "en": "The plugin id “%{id}” belongs to a built-in plugin",
+    "zh": "插件 id「%{id}」与内置插件重名"
+  },
+  "plugins.already_subscribed": {
+    "en": "A plugin with the id “%{id}” is already subscribed",
+    "zh": "已经订阅过 id 为「%{id}」的插件"
+  },
+  "plugins.add_confirm": {
+    "en": "Add “%{name}”?",
+    "zh": "添加「%{name}」？"
+  },
+  "plugins.same_script": {
+    "en": "“%{name}” is already this script",
+    "zh": "「%{name}」已经是这份脚本"
+  },
+  "plugins.url_required": {
+    "en": "Fill in the plugin's address",
+    "zh": "请填写插件地址"
+  },
+  "plugins.url_scheme": {
+    "en": "A plugin address starts with http:// or https://",
+    "zh": "插件地址应以 http:// 或 https:// 开头"
+  },
+  "plugins.too_large": {
+    "en": "The file is too large to be an NTV plugin",
+    "zh": "文件过大，不像是 NTV 插件"
+  },
+  "plugins.invalid": {
+    "en": "Not a valid NTV plugin: %{reason}",
+    "zh": "不是有效的 NTV 插件：%{reason}"
+  },
+  "plugins.url_subscribed": {
+    "en": "This address is already subscribed",
+    "zh": "这个地址已经订阅过了"
+  },
+  "plugins.url_or_script": {
+    "en": "Plugin address or script",
+    "zh": "插件地址或脚本"
+  },
+  "plugins.add_script": {
+    "en": "Add the script",
+    "zh": "添加脚本"
+  },
+  "plugins.download_add": {
+    "en": "Download and add",
+    "zh": "下载并添加"
+  },
+  "plugins.no_resolvers": {
+    "en": "No web resolver plugins",
+    "zh": "没有网页解析插件"
+  },
+  "plugins.index.not_index": {
+    "en": "This address does not hold a plugin repository",
+    "zh": "这个地址上不是插件仓库"
+  },
+  "plugins.index.title": {
+    "en": "Plugin repository",
+    "zh": "插件仓库"
+  },
+  "plugins.index.delete_confirm": {
+    "en": "Delete the repository “%{name}”?",
+    "zh": "删除仓库「%{name}」？"
+  },
+  "plugins.index.delete_description": {
+    "en": "The plugins already installed stay.",
+    "zh": "已经装上的插件不受影响。"
+  },
+  "plugins.index.load_failed": {
+    "en": "The repository failed to load",
+    "zh": "仓库加载失败"
+  },
+  "plugins.index.empty": {
+    "en": "The repository has no plugins yet",
+    "zh": "仓库里还没有插件"
+  },
+  "plugins.index.url": {
+    "en": "Repository URL",
+    "zh": "仓库地址"
+  },
+  "plugins.index.delete": {
+    "en": "Delete the repository",
+    "zh": "删除仓库"
+  },
+  "plugins.index.too_new": {
+    "en": "This plugin repository's format is newer than the app: update the app",
+    "zh": "这个插件仓库的格式比应用新，请更新应用"
+  },
+  "plugins.index.too_old": {
+    "en": "This plugin repository's format is too old (it does not say what its plugins provide): ask its author to update it",
+    "zh": "这个插件仓库的格式太旧（没有写插件提供的功能），请联系仓库作者更新"
+  },
+  "plugins.index.no_name": {
+    "en": "The plugin repository has no name",
+    "zh": "插件仓库缺少 name"
+  },
+  "plugins.index.no_plugins": {
+    "en": "The plugin repository has no plugins list",
+    "zh": "插件仓库缺少 plugins 列表"
+  },
+  "plugins.count.one": {
+    "en": "%{count} plugin",
+    "zh": "%{count} 个"
+  },
+  "plugins.count.other": {
+    "en": "%{count} plugins",
+    "zh": "%{count} 个"
+  }
+}

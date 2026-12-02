@@ -1,0 +1,23 @@
+{
+  "_version": 2,
+  "login.qr_title": {
+    "en": "Sign in with a QR code",
+    "zh": "扫码登录"
+  },
+  "login.qr_label": {
+    "en": "Sign-in QR code",
+    "zh": "登录二维码"
+  },
+  "login.expired": {
+    "en": "The QR code expired",
+    "zh": "二维码已过期"
+  },
+  "login.waiting": {
+    "en": "Waiting for a scan",
+    "zh": "等待扫码"
+  },
+  "login.scanned": {
+    "en": "Scanned, waiting for confirmation",
+    "zh": "已扫码，等待确认"
+  }
+}

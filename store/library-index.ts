@@ -89,7 +89,7 @@ function load() {
           : parsed,
       );
     })
-    .catch((e) => console.warn("读取片库失败", e))
+    .catch((e) => console.warn("reading the library index failed", e))
     .finally(() => loaded.set(true));
 }
 
@@ -107,7 +107,7 @@ export function updateLibraryIndex(fn: (current: LibraryIndex) => LibraryIndex) 
     saveTimer = undefined;
     Promise.resolve()
       .then(() => LibraryFiles.save(DATA_DIR, JSON.stringify({ version: VERSION, ...untracked(state) })))
-      .catch((e) => console.warn("保存片库失败", e));
+      .catch((e) => console.warn("saving the library index failed", e));
   }, SAVE_DELAY);
 }
 

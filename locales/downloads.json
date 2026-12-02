@@ -47,5 +47,41 @@
   "downloads.episodes.other": {
     "en": "%{count} episodes",
     "zh": "%{count} 集"
+  },
+  "downloads.failed_reason": {
+    "en": "Download failed: %{reason}",
+    "zh": "下载失败：%{reason}"
+  },
+  "downloads.all": {
+    "en": "Download all",
+    "zh": "全部下载"
+  },
+  "downloads.episode_label": {
+    "en": "Download %{name}",
+    "zh": "下载%{name}"
+  },
+  "downloads.pause_label": {
+    "en": "Pause %{name}",
+    "zh": "暂停%{name}"
+  },
+  "downloads.resume_label": {
+    "en": "Resume downloading %{name}",
+    "zh": "继续下载%{name}"
+  },
+  "downloads.delete_all_confirm": {
+    "en": "Delete all downloads?",
+    "zh": "删除全部下载？"
+  },
+  "downloads.delete_all": {
+    "en": "Delete all downloads",
+    "zh": "删除全部下载"
+  },
+  "downloads.delete_media_label": {
+    "en": "Delete the downloads of %{name}",
+    "zh": "删除%{name}的下载"
+  },
+  "downloads.empty": {
+    "en": "No downloads yet",
+    "zh": "还没有下载"
   }
 }

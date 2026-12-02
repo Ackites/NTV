@@ -15,5 +15,157 @@
   "common.load_failed": {
     "en": "Failed to load",
     "zh": "加载失败"
+  },
+  "common.cancel": {
+    "en": "Cancel",
+    "zh": "取消"
+  },
+  "common.clear": {
+    "en": "Clear",
+    "zh": "清除"
+  },
+  "common.loading": {
+    "en": "Loading",
+    "zh": "加载中"
+  },
+  "common.main_navigation": {
+    "en": "Main navigation",
+    "zh": "主导航"
+  },
+  "common.see_all": {
+    "en": "See all",
+    "zh": "查看全部"
+  },
+  "common.label_value": {
+    "en": "%{label}, %{value}",
+    "zh": "%{label}，%{value}"
+  },
+  "common.list_separator": {
+    "en": ", ",
+    "zh": "、"
+  },
+  "common.selected_item": {
+    "en": "%{name}, selected",
+    "zh": "%{name}，已选中"
+  },
+  "common.retry": {
+    "en": "Retry",
+    "zh": "重试"
+  },
+  "common.load_failed_retry": {
+    "en": "Failed to load, tap to retry",
+    "zh": "加载失败，点此重试"
+  },
+  "common.refresh": {
+    "en": "Refresh",
+    "zh": "刷新"
+  },
+  "common.done": {
+    "en": "Done",
+    "zh": "完成"
+  },
+  "common.edit": {
+    "en": "Edit",
+    "zh": "编辑"
+  },
+  "common.failed": {
+    "en": "Failed",
+    "zh": "失败"
+  },
+  "common.all": {
+    "en": "All",
+    "zh": "全部"
+  },
+  "common.less": {
+    "en": "Less",
+    "zh": "收起"
+  },
+  "common.more": {
+    "en": "More",
+    "zh": "更多"
+  },
+  "common.move.top": {
+    "en": "Move to top",
+    "zh": "移到最前"
+  },
+  "common.move.up": {
+    "en": "Move up",
+    "zh": "上移"
+  },
+  "common.move.down": {
+    "en": "Move down",
+    "zh": "下移"
+  },
+  "common.delete": {
+    "en": "Delete",
+    "zh": "删除"
+  },
+  "common.delete_label": {
+    "en": "Delete %{name}",
+    "zh": "删除%{name}"
+  },
+  "common.clear_all": {
+    "en": "Clear",
+    "zh": "清空"
+  },
+  "common.remove": {
+    "en": "Remove",
+    "zh": "移除"
+  },
+  "common.remove_label": {
+    "en": "Remove %{name}",
+    "zh": "移除%{name}"
+  },
+  "common.search_failed": {
+    "en": "Search failed",
+    "zh": "搜索失败"
+  },
+  "common.not_found": {
+    "en": "Nothing found",
+    "zh": "没有找到"
+  },
+  "common.connection_failed": {
+    "en": "Connection failed: %{reason}",
+    "zh": "连接失败：%{reason}"
+  },
+  "common.save": {
+    "en": "Save",
+    "zh": "保存"
+  },
+  "common.saved": {
+    "en": "Saved",
+    "zh": "已保存"
+  },
+  "common.saving": {
+    "en": "Saving",
+    "zh": "正在保存"
+  },
+  "common.add": {
+    "en": "Add",
+    "zh": "添加"
+  },
+  "common.add_label": {
+    "en": "Add %{name}",
+    "zh": "添加%{name}"
+  },
+  "common.added": {
+    "en": "Added",
+    "zh": "已添加"
+  },
+  "common.paste": {
+    "en": "Paste",
+    "zh": "粘贴"
+  },
+  "common.clipboard_empty": {
+    "en": "The clipboard is empty",
+    "zh": "剪贴板是空的"
+  },
+  "common.enable_label": {
+    "en": "Enable %{name}",
+    "zh": "启用%{name}"
+  },
+  "common.http_status": {
+    "en": "The server returned HTTP %{status}",
+    "zh": "服务器返回 HTTP %{status}"
   }
 }

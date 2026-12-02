@@ -4,7 +4,7 @@
 // At start-up a logo cover matching the system splash screen sits on top (ui/launch-cover) and fades out to the home page once its rankings are ready,
 // or 1.5 seconds after the settings are read when a plugin is too slow (the home page showing a spinner), so it never stays on the splash screen.
 import { effect, signal, untracked } from "nsh";
-import { uiLanguage } from "../lib/i18n";
+import { t, uiLanguage } from "../lib/i18n";
 import { applyTheme } from "../lib/theme";
 import { autoScan } from "../lib/library/scan";
 import { catalogReady, primaryKey } from "../store/catalog";
@@ -24,11 +24,12 @@ import { Search } from "./Search";
 
 type TabId = "home" | "library" | "search" | "mine";
 
-const TABS: readonly TabItem<TabId>[] = [
-  { id: "home", label: "首页", icon: "home" },
-  { id: "library", label: "片库", icon: "film" },
-  { id: "search", label: "搜索", icon: "search" },
-  { id: "mine", label: "我的", icon: "user" },
+/** The tabs (read while rendering, so their names follow the language). */
+const tabs = (): readonly TabItem<TabId>[] => [
+  { id: "home", label: t("main.home"), icon: "home" },
+  { id: "library", label: t("main.library"), icon: "film" },
+  { id: "search", label: t("main.search"), icon: "search" },
+  { id: "mine", label: t("mine.title"), icon: "user" },
 ];
 
 export function Main() {
@@ -43,7 +44,7 @@ export function Main() {
     if (!catalogReady() || !themeLoaded()) return;
     themeKey();
     const plugin = untracked(activeTheme);
-    applyTheme(plugin).catch((e) => console.warn(`主题「${plugin?.manifest.name}」套用失败`, e));
+    applyTheme(plugin).catch((e) => console.warn(`applying the theme ${plugin?.manifest.name} failed`, e));
   });
   let started = false;
   effect(() => {
@@ -65,7 +66,7 @@ export function Main() {
   });
   if (TABLET) {
     return (
-      <Page title="首页" bar="none">
+      <Page title={t("main.home")} bar="none">
         {/* Changing the home source (or its settings) rebuilds the whole page, loading it again */}
         <Each of={keys()} key={(k) => k}>
           {() => <TabletHome onReady={hideLaunchCover} />}
@@ -79,10 +80,10 @@ export function Main() {
 /** A phone: four tabs. */
 function PhoneTabs(props: { keys: string[] }) {
   const tab = signal<TabId>("home");
-  const title = () => TABS.find((t) => t.id === tab())?.label ?? "";
+  const title = () => tabs().find((item) => item.id === tab())?.label ?? "";
   return (
     <Page title={title()} bar="none">
-      <TabLayout items={TABS} selected={tab()} onSelect={(id) => tab.set(id)}>
+      <TabLayout items={tabs()} selected={tab()} onSelect={(id) => tab.set(id)}>
         <TabPane active={tab() === "home"}>
           {/* Changing the home source (or its settings) rebuilds the whole page, loading it again */}
           <Each of={props.keys} key={(k) => k}>

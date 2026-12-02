@@ -9,6 +9,7 @@ import { type DownloadMeta, downloadOf, removeDownload, startDownload, watchDown
 import { instanceById } from "../../store/instances";
 import type { MediaSnapshot } from "../../store/snapshot";
 import { Button, Chip, PanelSection } from "../../ui";
+import { t } from "../../lib/i18n";
 
 export function DownloadPanel(props: { media: MediaSnapshot; instance: string; itemId: string; line: PlayLine }) {
   cleanup(watchDownloads());
@@ -37,7 +38,7 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
       if (existing) removeDownload(existing.id);
       await startDownload(metaOf(index, episode));
     } catch (e) {
-      error.set(`下载失败：${errorMessage(e)}`);
+      error.set(t("downloads.failed_reason", { reason: errorMessage(e) }));
     }
   };
 
@@ -57,9 +58,9 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
 
   return (
     <PanelSection
-      title={`选集（${props.line.episodes.length}）`}
+      title={t("playback.episodes_count", { count: props.line.episodes.length })}
       trailing={
-        <Button label="全部下载" icon="download" size="sm" variant="ghost" disabled={!pending()} busy={busy()} onPress={() => void downloadAll()} />
+        <Button label={t("downloads.all")} icon="download" size="sm" variant="ghost" disabled={!pending()} busy={busy()} onPress={() => void downloadAll()} />
       }
     >
       <View class="flex-row flex-wrap gap-2 px-4">
@@ -69,7 +70,7 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
             return (
               <Chip
                 label={d() ? `${e().name} · ${stateLabel(d()!)}` : e().name}
-                accessibilityLabel={d() ? `${e().name}，${stateLabel(d()!)}` : `下载${e().name}`}
+                accessibilityLabel={d() ? t("common.label_value", { label: e().name, value: stateLabel(d()!) }) : t("downloads.episode_label", { name: e().name })}
                 selected={d()?.state === "done"}
                 disabled={!canPlay(e())}
                 class="max-w-64"

@@ -16,6 +16,7 @@ import { isConfigured } from "../store/settings";
 import { subscriptionById } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
 import { Badge, IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
+import { t, tn } from "../lib/i18n";
 
 export function Plugins() {
   /** The capability filtered by; null for all. */
@@ -26,9 +27,9 @@ export function Plugins() {
   };
   return (
     <Page
-      title="插件"
+      title={t("mine.plugins")}
       onBack={() => nav.pop()}
-      actions={<IconButton icon="plus" variant="glass" label="添加插件" onPress={() => nav.push({ name: "plugin-add" })} />}
+      actions={<IconButton icon="plus" variant="glass" label={t("plugins.add")} onPress={() => nav.push({ name: "plugin-add" })} />}
     >
       <PageBody>
         <CapabilityFilter
@@ -36,7 +37,7 @@ export function Plugins() {
           value={filter()}
           onChange={(c) => filter.set(c)}
         />
-        <ListSection title={`${shown().length} 个`}>
+        <ListSection title={tn("plugins.count", shown().length)}>
           <Each of={shown()} key={(p) => p.manifest.id}>
             {(plugin, index) => (
               <View>
@@ -55,7 +56,7 @@ export function Plugins() {
           </Each>
         </ListSection>
         <If when={allIndexes().length > 0}>
-          <ListSection title="插件仓库">
+          <ListSection title={t("plugins.indexes")}>
             <Each of={allIndexes()} key={(i) => i.url}>
               {(index, n) => (
                 <View>
@@ -84,7 +85,7 @@ function describe(plugin: Plugin): string {
   parts.push(originText(plugin));
   if (provides(plugin, "source")) {
     const count = activeInstances().filter((i) => i.plugin.manifest.id === plugin.manifest.id).length;
-    if (count > 0) parts.push(`${count} 个播放源`);
+    if (count > 0) parts.push(tn("plugins.source_count", count));
   }
   return parts.join(" · ");
 }
@@ -103,12 +104,12 @@ function PluginBadge(props: { plugin: Plugin }) {
     <If
       when={inUse(props.plugin)}
       else={
-        <If when={!isConfigured(props.plugin)} else={<If when={pending() !== null}><Badge label="有更新" /></If>}>
-          <Badge label="需要配置" variant="warning" />
+        <If when={!isConfigured(props.plugin)} else={<If when={pending() !== null}><Badge label={t("plugins.update_available")} /></If>}>
+          <Badge label={t("plugins.needs_setup")} variant="warning" />
         </If>
       }
     >
-      <Badge label="使用中" variant="highlight" />
+      <Badge label={t("plugins.in_use")} variant="highlight" />
     </If>
   );
 }

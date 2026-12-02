@@ -1,5 +1,6 @@
 // The library's pure logic: aggregating the poster wall, scanning directories level by level and merging the films scanned into the index.
 import type { SourceItem } from "ntv-native";
+import { setLocale } from "nsh/i18n";
 import { expect, test } from "nsh/test";
 import type { LibraryEntry, ScrapedMedia } from "../../store/library-index";
 import { buildWall, type Resolution } from "./wall";
@@ -32,6 +33,7 @@ const media = (id: string, title: string, more: Partial<ScrapedMedia> = {}): Scr
 });
 
 test("海报墙：同一部影视的几个来源聚成一张，没刮到的按片名聚，按最近添加排", () => {
+  setLocale("zh-CN");
   const shawshank = media("movie/1", "肖申克的救赎");
   const found: Record<string, Resolution> = {
     "a|f1": { catalog: "douban", media: shawshank, season: null },
@@ -70,6 +72,7 @@ test("海报墙：同一部影视的几个来源聚成一张，没刮到的按�
 const item = (id: string, title = id): SourceItem => ({ id, title, aliases: [], ids: {}, people: [] }) as unknown as SourceItem;
 
 test("扫描：一层层往下列，同一个目录只列一次；子目录列不出时跳过并标为没列全，根目录列不出时报错", async () => {
+  setLocale("zh-CN");
   const tree: Record<string, { folders: { path: string }[]; items: SourceItem[] } | "fail"> = {
     "": { folders: [{ path: "a" }, { path: "b" }], items: [item("root-movie")] },
     a: { folders: [{ path: "a/x" }, { path: "b" }], items: [item("m1")] },
@@ -93,6 +96,7 @@ test("扫描：一层层往下列，同一个目录只列一次；子目录列�
 });
 
 test("扫描：遇到别的片库目录时跳过（由它自己扫）、记在 skipped 里，不算没列全", async () => {
+  setLocale("zh-CN");
   const tree: Record<string, { folders: { path: string }[]; items: SourceItem[] }> = {
     "": { folders: [{ path: "child" }, { path: "a" }], items: [] },
     child: { folders: [], items: [item("in-child")] },
@@ -106,6 +110,7 @@ test("扫描：遇到别的片库目录时跳过（由它自己扫）、记在 s
 });
 
 test("扫描：超过最多层数时停下、标为没列全", async () => {
+  setLocale("zh-CN");
   const deep = async (path: string) => ({ folders: [{ path: `${path}/d` }], items: [item(path || "top")] });
   const r = await walk(deep, "");
   expect(r.items.length).toBe(MAX_DEPTH + 1);
@@ -113,6 +118,7 @@ test("扫描：超过最多层数时停下、标为没列全", async () => {
 });
 
 test("并进索引：保留第一次扫到的时间与手动选的匹配；列全时以这次为准，没列全时这次没见到的保留；别的目录不动", () => {
+  setLocale("zh-CN");
   const manual = { catalog: "douban", media: media("movie/1", "肖申克的救赎"), season: null };
   const before = [
     entry("a", "keep", "老片", { root: "r", addedAt: 1, manual }),

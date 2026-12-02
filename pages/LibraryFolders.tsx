@@ -8,6 +8,7 @@ import { instanceById } from "../store/instances";
 import { libraryIndex } from "../store/library-index";
 import { type LibraryRoot, libraryRoots } from "../store/library";
 import { Badge, Button, Centered, confirm, Empty, GUTTER_X, IconButton, IconTile, ListItem, ListSection, Page, PAGE_END, Separator, Spinner } from "../ui";
+import { t, tn } from "../lib/i18n";
 
 export function LibraryFolders() {
   const add = () => nav.push({ name: "library-pick" });
@@ -19,18 +20,18 @@ export function LibraryFolders() {
   };
   const count = (r: LibraryRoot) => libraryIndex().entries.filter((e) => e.instance === r.instance && e.root === r.path).length;
   const remove = async (r: LibraryRoot) => {
-    const ok = await confirm({ title: `从片库移除“${r.name}”？`, confirmLabel: "移除", destructive: true });
+    const ok = await confirm({ title: t("library.remove_confirm", { name: r.name }), confirmLabel: t("common.remove"), destructive: true });
     if (ok) removeLibraryRoot(r);
   };
 
   return (
-    <Page title="片库目录" onBack={() => nav.pop()} actions={<IconButton icon="plus" label="添加目录" variant="glass" onPress={add} />}>
+    <Page title={t("library.folders")} onBack={() => nav.pop()} actions={<IconButton icon="plus" label={t("library.add_folder")} variant="glass" onPress={add} />}>
       <If
         when={libraryRoots().length > 0}
         else={
           <Centered>
-            <Empty icon="folder" title="还没有目录">
-              <Button label="添加目录" icon="plus" onPress={add} />
+            <Empty icon="folder" title={t("library.no_folders")}>
+              <Button label={t("library.add_folder")} icon="plus" onPress={add} />
             </Empty>
           </Centered>
         }
@@ -40,7 +41,10 @@ export function LibraryFolders() {
             <Each of={groups()} key={(g) => g.instance}>
               {(group) => {
                 const instance = () => instanceById(group().instance);
-                const title = () => `${instance()?.name ?? group().instance}${instance()?.enabled === false ? "（已停用）" : ""}`;
+                const title = () => {
+    const name = instance()?.name ?? group().instance;
+    return instance()?.enabled === false ? t("library.disabled_source", { name }) : name;
+  };
                 return (
                   <ListSection title={title()}>
                     <Each of={group().roots} key={(r) => r.path}>
@@ -56,9 +60,9 @@ export function LibraryFolders() {
                             trailing={
                               <View class="flex-row items-center gap-2">
                                 <If when={!scanningRoot(root())} else={<Spinner size="sm" />}>
-                                  <Badge label={`${count(root())} 部`} />
+                                  <Badge label={tn("mine.titles", count(root()))} />
                                 </If>
-                                <IconButton icon="trash" label={`移除${root().name}`} size="sm" onPress={() => void remove(root())} />
+                                <IconButton icon="trash" label={t("common.remove_label", { name: root().name })} size="sm" onPress={() => void remove(root())} />
                               </View>
                             }
                           />

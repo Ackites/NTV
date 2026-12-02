@@ -1,0 +1,55 @@
+{
+  "_version": 2,
+  "cast.state.connecting": {
+    "en": "Connecting",
+    "zh": "连接中"
+  },
+  "cast.state.loading": {
+    "en": "Loading",
+    "zh": "加载中"
+  },
+  "cast.state.playing": {
+    "en": "Playing",
+    "zh": "播放中"
+  },
+  "cast.state.paused": {
+    "en": "Paused",
+    "zh": "已暂停"
+  },
+  "cast.state.stopped": {
+    "en": "Stopped",
+    "zh": "已停止"
+  },
+  "cast.state.error": {
+    "en": "Error",
+    "zh": "出错"
+  },
+  "cast.stop": {
+    "en": "Stop casting",
+    "zh": "结束投屏"
+  },
+  "cast.volume_down": {
+    "en": "Volume down",
+    "zh": "减小音量"
+  },
+  "cast.volume_up": {
+    "en": "Volume up",
+    "zh": "增大音量"
+  },
+  "cast.devices": {
+    "en": "Devices",
+    "zh": "设备"
+  },
+  "cast.devices_count": {
+    "en": "Devices (%{count})",
+    "zh": "设备（%{count}）"
+  },
+  "cast.search_again": {
+    "en": "Search again",
+    "zh": "重新搜索"
+  },
+  "cast.no_devices": {
+    "en": "No devices found",
+    "zh": "没有找到设备"
+  }
+}

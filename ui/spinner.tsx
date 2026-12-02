@@ -1,6 +1,7 @@
 // The spinner and the skeletons showing a load in progress.
 // The spinner draws an arc on a Canvas and rotates the whole canvas with the built-in spin animation, since an Android border colored per side cannot be drawn as a ring.
 import { Canvas, token, View, type ViewStyle } from "nsh";
+import { t } from "../lib/i18n";
 
 export type SpinnerSize = "sm" | "md" | "lg";
 export type SpinnerTone = "foreground" | "muted" | "on-primary";
@@ -22,7 +23,7 @@ const TONE_TOKEN = {
 export function Spinner(props: { size?: SpinnerSize; tone?: SpinnerTone }) {
   const size = () => SIZE[props.size ?? "md"];
   return (
-    <View accessibilityLabel="加载中" style={{ width: size().diameter, height: size().diameter }}>
+    <View accessibilityLabel={t("common.loading")} style={{ width: size().diameter, height: size().diameter }}>
       <Canvas
         style={{
           width: size().diameter,

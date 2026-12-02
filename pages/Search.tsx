@@ -6,6 +6,7 @@ import { createSearchFeed } from "../components/search-feed";
 import { primaryCatalog } from "../store/catalog";
 import { imageReferer } from "../store/plugins";
 import { Centered, Empty, GUTTER_X, TextField } from "../ui";
+import { t } from "../lib/i18n";
 
 export function Search() {
   const plugin = primaryCatalog();
@@ -18,20 +19,20 @@ export function Search() {
           value={search.draft()}
           onChange={search.change}
           onSubmit={search.submit}
-          placeholder="电影、剧集、综艺"
-          accessibilityLabel="搜索片名"
+          placeholder={t("search.placeholder")}
+          accessibilityLabel={t("search.label")}
           icon="search"
           clearable
           returnKeyType="search"
           autoCorrect={false}
         />
       </View>
-      <If when={search.keyword()} else={<Centered tabBar><Empty icon="search" title="搜索影视" /></Centered>}>
+      <If when={search.keyword()} else={<Centered tabBar><Empty icon="search" title={t("search.title")} /></Centered>}>
         <MediaGrid
           catalog={plugin.manifest.id}
           referer={imageReferer(plugin)}
           feed={search.feed}
-          emptyTitle="没有找到相关影视"
+          emptyTitle={t("search.empty")}
           tabBar
         />
       </If>

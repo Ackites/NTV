@@ -27,14 +27,14 @@ export function persisted<T>(key: string, initial: T, parse: (raw: unknown) => T
       const decoded = decode(raw, parse);
       if (decoded !== null) value.set(decoded);
     })
-    .catch((e) => console.warn(`读取 ${key} 失败`, e))
+    .catch((e) => console.warn(`reading ${key} failed`, e))
     .finally(() => loaded.set(true));
 
   const set = (next: T) => {
     dirty = true;
     value.set(next);
     // Storage calls run in order, so the last of several writes wins
-    Storage.setItem(key, JSON.stringify(next)).catch((e) => console.warn(`保存 ${key} 失败`, e));
+    Storage.setItem(key, JSON.stringify(next)).catch((e) => console.warn(`saving ${key} failed`, e));
   };
 
   return {

@@ -1,0 +1,43 @@
+{
+  "_version": 2,
+  "match.searching": {
+    "en": "Searching playback sources: %{hit} of %{total} with results",
+    "zh": "正在搜索 %{total} 个播放源，%{hit} 个已有结果"
+  },
+  "match.searched": {
+    "en": "Searched playback sources: %{hit} of %{total} with results",
+    "zh": "搜索了 %{total} 个播放源，%{hit} 个有结果"
+  },
+  "match.results.one": {
+    "en": "%{count} result",
+    "zh": "%{count} 条"
+  },
+  "match.results.other": {
+    "en": "%{count} results",
+    "zh": "%{count} 条"
+  },
+  "match.no_match_of": {
+    "en": "No match (%{count} in all)",
+    "zh": "无匹配（共 %{count} 条）"
+  },
+  "match.no_results": {
+    "en": "No results",
+    "zh": "无结果"
+  },
+  "match.no_sources": {
+    "en": "No playback source available yet",
+    "zh": "还没有可用的播放源"
+  },
+  "match.matched": {
+    "en": "Matches",
+    "zh": "匹配"
+  },
+  "match.all_results": {
+    "en": "All results",
+    "zh": "全部结果"
+  },
+  "match.auto": {
+    "en": "Automatic",
+    "zh": "自动匹配"
+  }
+}

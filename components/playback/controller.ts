@@ -17,6 +17,7 @@ import { bindingOf, bindingsLoaded, sameBinding, setBinding } from "../../store/
 import { historyOf, progressOf, resumeTarget, type ResumeTarget } from "../../store/history";
 import { activeInstances, instancesLoaded } from "../../store/instances";
 import { type MediaKey, mediaKeyOf, type MediaSnapshot } from "../../store/snapshot";
+import { t } from "../../lib/i18n";
 
 type Ready = Extract<Playback, { state: "ready" }>;
 
@@ -151,25 +152,27 @@ export function createPlaybackController(source: {
   /** The play button's text. */
   const label = () => {
     const p = playback();
-    if (searching()) return "正在查找播放源";
-    if (playback.error()) return "重新查找播放源";
+    if (searching()) return t("playback.finding");
+    if (playback.error()) return t("playback.find_again");
     if (!p) {
-      // Not searched yet: with a history it reads "继续播放 12:34"
+      // Not searched yet: with a history it resumes at the position
       const e = entry();
-      return e && e.position > 0 ? `继续播放 ${formatDuration(e.position)}` : "播放";
+      return e && e.position > 0 ? t("playback.resume_at", { time: formatDuration(e.position) }) : t("playback.play");
     }
     switch (p.state) {
       case "no-sources":
-        return "添加播放源";
+        return t("playback.add_source");
       case "choose":
-        return "选择播放源";
+        return t("playback.choose_source");
       case "error":
-        return "重新查找播放源";
+        return t("playback.find_again");
       case "ready": {
         const r = resume();
-        if (!r) return "播放";
+        if (!r) return t("playback.play");
         const name = episodes().length > 1 ? (episodes()[r.episode]?.name ?? "") : "";
-        return ["继续播放", name, r.position > 0 ? formatDuration(r.position) : ""].filter(Boolean).join(" ");
+        const time = r.position > 0 ? formatDuration(r.position) : "";
+        if (name || time) return t("playback.resume_episode", { episode: name, time }).replace(/\s+/g, " ").trim();
+        return t("playback.resume");
       }
     }
   };
@@ -198,9 +201,9 @@ export function createPlaybackController(source: {
   /** The playback source button's screen reader text, reading out the current site and line when found. */
   const sourceLabel = () => {
     const r = ready();
-    if (!r) return "更换播放源";
+    if (!r) return t("playback.change_source");
     const lineName = r.detail.lines[line()]?.name;
-    return `更换播放源，当前：${r.source.instance.name}${lineName ? ` · ${lineName}` : ""}`;
+    return t("playback.change_source_current", { name: `${r.source.instance.name}${lineName ? ` · ${lineName}` : ""}` });
   };
   /** Without a source there is nothing to choose and during a search it waits for the result. */
   const canChoose = () => !searching() && playback()?.state !== "no-sources";
@@ -214,20 +217,20 @@ export function createPlaybackController(source: {
     else playback.refetch();
   };
 
-  /** The small line under the play button, giving the reason only for no match or a failure; without any source the button itself is "添加播放源" and nothing extra is written. */
+  /** The small line under the play button, giving the reason only for no match or a failure; without any source the button itself asks to add one and nothing extra is written. */
   const note = () => {
     const p = playback();
     if (searching()) return "";
-    if (playback.error()) return `查找失败：${errorMessage(playback.error())}`;
+    if (playback.error()) return t("playback.find_failed", { reason: errorMessage(playback.error()) });
     if (!p) return "";
     switch (p.state) {
       case "ready":
       case "no-sources":
         return "";
       case "choose":
-        return "没有找到匹配的播放源";
+        return t("playback.no_match");
       case "error":
-        return `查找失败：${p.message}`;
+        return t("playback.find_failed", { reason: p.message });
     }
   };
 

@@ -11,18 +11,19 @@ import { nav } from "../nav";
 import { indexByUrl, removeIndex, saveIndex } from "../store/indexes";
 import { subscriptionByUrl } from "../store/subscriptions";
 import { Badge, Button, Card, confirm, Empty, ListItem, ListSection, Page, PageBody, Separator, Spinner } from "../ui";
+import { t, tn } from "../lib/i18n";
 
 export function PluginIndexPage(props: { url: string }) {
   const index = resource(
     () => props.url,
     async (url) => {
       const parsed = parseIndex(await downloadText(url), url);
-      if (!parsed) throw new Error("这个地址上不是插件仓库");
+      if (!parsed) throw new Error(t("plugins.index.not_index"));
       saveIndex(url, parsed.name);
       return parsed;
     },
   );
-  const title = () => index()?.name ?? indexByUrl(props.url)?.name ?? "插件仓库";
+  const title = () => index()?.name ?? indexByUrl(props.url)?.name ?? t("plugins.index.title");
   /** The capability filtered by; null for all. */
   const filter = signal<Capability | null>(null);
   const shown = (entries: readonly IndexEntry[]) => {
@@ -31,9 +32,9 @@ export function PluginIndexPage(props: { url: string }) {
   };
   const remove = async () => {
     const ok = await confirm({
-      title: `删除仓库「${title()}」？`,
-      description: "已经装上的插件不受影响。",
-      confirmLabel: "删除",
+      title: t("plugins.index.delete_confirm", { name: title() }),
+      description: t("plugins.index.delete_description"),
+      confirmLabel: t("common.delete"),
       destructive: true,
     });
     if (!ok) return;
@@ -47,8 +48,8 @@ export function PluginIndexPage(props: { url: string }) {
         <If
           when={!index.error()}
           else={
-            <Empty icon="alert" title="仓库加载失败" description={errorMessage(index.error())}>
-              <Button label="重试" icon="refresh" variant="secondary" onPress={() => index.refetch()} />
+            <Empty icon="alert" title={t("plugins.index.load_failed")} description={errorMessage(index.error())}>
+              <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => index.refetch()} />
             </Empty>
           }
         >
@@ -58,9 +59,9 @@ export function PluginIndexPage(props: { url: string }) {
                 <If when={i().description}>
                   {(d) => <Text class="px-1 text-[15px] leading-[22px] text-foreground">{d()}</Text>}
                 </If>
-                <If when={i().entries.length > 0} else={<Empty icon="grid" title="仓库里还没有插件" />}>
+                <If when={i().entries.length > 0} else={<Empty icon="grid" title={t("plugins.index.empty")} />}>
                   <CapabilityFilter present={i().entries.flatMap((e) => e.provides)} value={filter()} onChange={(c) => filter.set(c)} />
-                  <ListSection title={`${shown(i().entries).length} 个`}>
+                  <ListSection title={tn("plugins.count", shown(i().entries).length)}>
                     <Each of={shown(i().entries)} key={(e) => e.url}>
                       {(entry, n) => (
                         <View>
@@ -78,10 +79,10 @@ export function PluginIndexPage(props: { url: string }) {
           </If>
         </If>
         <Card padded class="gap-1">
-          <Text class="text-[13px] text-muted-foreground">仓库地址</Text>
+          <Text class="text-[13px] text-muted-foreground">{t("plugins.index.url")}</Text>
           <Text class="text-[15px] text-foreground line-clamp-3">{props.url}</Text>
         </Card>
-        <Button label="删除仓库" icon="trash" variant="danger" size="lg" class="self-stretch" onPress={remove} />
+        <Button label={t("plugins.index.delete")} icon="trash" variant="danger" size="lg" class="self-stretch" onPress={remove} />
       </PageBody>
     </Page>
   );
@@ -122,9 +123,9 @@ function EntryRow(props: { entry: IndexEntry }) {
             when={installed()}
             else={
               <Button
-                label="添加"
-                busyLabel="正在下载"
-                accessibilityLabel={`添加${props.entry.name}`}
+                label={t("common.add")}
+                busyLabel={t("plugins.downloading")}
+                accessibilityLabel={t("common.add_label", { name: props.entry.name })}
                 size="sm"
                 variant="secondary"
                 busy={busy()}
@@ -132,7 +133,7 @@ function EntryRow(props: { entry: IndexEntry }) {
               />
             }
           >
-            <Badge label="已安装" />
+            <Badge label={t("plugins.installed")} />
           </If>
         }
       />

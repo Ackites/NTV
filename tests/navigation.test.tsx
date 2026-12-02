@@ -46,7 +46,7 @@ test("语言：跟随系统时繁体中文设备显示简体中文，应用没�
   await taiwan.press("role:tab[我的]");
   await taiwan.waitFor("播放历史");
   const french = await openApp({ locale: "fr-FR" });
-  await french.press("role:tab[我的]");
+  await french.press("role:tab[Mine]");
   await french.waitFor("Playback history");
   await french.waitFor("Follow system");
 });
@@ -62,7 +62,7 @@ test("语言：在我的里选英文立即生效，重启后仍是英文，改�
   await app.waitUntil(() => app.storage()["ntv.language.v1"] === JSON.stringify("en"));
 
   const again = await openApp({ storage: app.storage() });
-  await again.press("role:tab[我的]");
+  await again.press("role:tab[Mine]");
   await again.waitFor("Playback history");
   await again.press("Language");
   await again.press("Follow system");

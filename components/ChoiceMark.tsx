@@ -2,11 +2,12 @@
 import { isConfigured } from "../store/settings";
 import type { Plugin } from "../store/plugins";
 import { Badge, Icon } from "../ui";
+import { t } from "../lib/i18n";
 
 export function ChoiceMark(props: { plugin: Plugin | null; chosen: boolean }) {
   return (
     <If when={props.plugin && !isConfigured(props.plugin)} else={<If when={props.chosen}><Icon name="check" tone="highlight" /></If>}>
-      <Badge label="需要配置" variant="warning" />
+      <Badge label={t("plugins.needs_setup")} variant="warning" />
     </If>
   );
 }

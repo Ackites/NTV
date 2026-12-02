@@ -16,6 +16,7 @@ import { allHistory, progressCaption, progressOf } from "../store/history";
 import { type Plugin, refererFor } from "../store/plugins";
 import { mediaKeyOf } from "../store/snapshot";
 import { Button, Empty, GUTTER_X, SectionHeader, Spinner, TabBarSpacer } from "../ui";
+import { t } from "../lib/i18n";
 
 /**
  * `onReady`: called once the home sections have loaded or failed and the first screen can be drawn (the launch fade in waits for it); a later reload calls it again and the caller takes only the first.
@@ -40,10 +41,10 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
         </If>
         <GuessRow plugin={plugin} />
         <If when={!sections.error()} else={
-          <Empty icon="alert" title="加载失败" description={errorMessage(sections.error())}>
+          <Empty icon="alert" title={t("common.load_failed")} description={errorMessage(sections.error())}>
             <View class="flex-row gap-2">
-              <Button label="重试" icon="refresh" variant="secondary" onPress={() => sections.refetch()} />
-              <Button label="插件" variant="ghost" onPress={() => nav.push({ name: "plugins" })} />
+              <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => sections.refetch()} />
+              <Button label={t("mine.plugins")} variant="ghost" onPress={() => nav.push({ name: "plugins" })} />
             </View>
           </Empty>
         }>
@@ -64,7 +65,7 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
 function ContinueRow() {
   return (
     <View class="gap-3">
-      <SectionHeader title="继续观看" action="全部" onAction={() => nav.push({ name: "history" })} />
+      <SectionHeader title={t("home.continue")} action={t("common.all")} onAction={() => nav.push({ name: "history" })} />
       <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
         <Each of={allHistory().slice(0, 10)} key={(e) => mediaKeyOf(e.media)}>
           {(entry) => (
@@ -115,7 +116,7 @@ function GuessRow(props: { plugin: Plugin }) {
   );
   return (
     <If when={seeds() !== "" && !items.error() && (items()?.length ?? 1) > 0}>
-      <MediaRow title="猜你喜欢" plugin={props.plugin} items={items()} />
+      <MediaRow title={t("home.recommended")} plugin={props.plugin} items={items()} />
     </If>
   );
 }

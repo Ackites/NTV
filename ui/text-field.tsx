@@ -3,6 +3,7 @@ import { type JSX, Text, View } from "nsh";
 import { Input, type InputProps } from "nsh/base";
 import { IconButton } from "./button";
 import { Icon, type IconName } from "./icon";
+import { t } from "../lib/i18n";
 
 export interface TextFieldProps {
   value: string;
@@ -72,7 +73,7 @@ export function TextField(props: TextFieldProps) {
       </If>
       <If when={props.clearable && !props.disabled && props.value}>
         <View class="absolute inset-y-0 right-1 justify-center">
-          <IconButton icon="close" label="清除" size="sm" onPress={() => !props.readonly && props.onChange("")} />
+          <IconButton icon="close" label={t("common.clear")} size="sm" onPress={() => !props.readonly && props.onChange("")} />
         </View>
       </If>
     </View>

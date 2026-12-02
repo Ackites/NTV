@@ -6,6 +6,7 @@ import { type SourceItem, type SourcePage, Sources } from "ntv-native";
 import { cancellable, latest } from "./cancel";
 import type { ActiveInstance } from "../store/instances";
 import { errorMessage } from "./error";
+import { t } from "./i18n";
 
 /** One playback source's search results. */
 export type SourceResult =
@@ -66,8 +67,8 @@ export function sourceSearch(): SourceSearch {
     const pending = list.filter((r) => r?.state === "pending").length;
     const hit = list.filter((r) => r?.state === "ready" && r.items.length > 0).length;
     return pending > 0
-      ? `正在搜索 ${searched().length} 个播放源，${hit} 个已有结果`
-      : `搜索了 ${searched().length} 个播放源，${hit} 个有结果`;
+      ? t("match.searching", { total: searched().length, hit })
+      : t("match.searched", { total: searched().length, hit });
   };
 
   return { keywords: () => keywords(), searched: () => searched(), results: () => results(), summary, run };

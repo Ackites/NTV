@@ -1,4 +1,5 @@
 // Unit tests for the quality and the video information: how preferences map to levels, the names and the lines of the info panel.
+import { setLocale } from "nsh/i18n";
 import { expect, test } from "nsh/test";
 import { preferenceFor, tierLabel, tierOf } from "./quality";
 import { formatBitrate, formatFrameRate, infoFacts } from "./stream-info";
@@ -6,6 +7,7 @@ import { formatBitrate, formatFrameRate, infoFacts } from "./stream-info";
 const HEIGHTS = [2160, 1080, 720, 480];
 
 test("清晰度：选最高一档记 highest，其余记高度；按偏好算出会播的一档", () => {
+  setLocale("zh-CN");
   expect(preferenceFor(2160, HEIGHTS)).toBe("highest");
   expect(preferenceFor(720, HEIGHTS)).toBe(720);
   expect(tierOf("auto", HEIGHTS)).toBe(null);
@@ -19,10 +21,12 @@ test("清晰度：选最高一档记 highest，其余记高度；按偏好算出
 });
 
 test("清晰度：档名", () => {
+  setLocale("zh-CN");
   expect([2160, 4320, 1440, 1080, 720].map(tierLabel)).toEqual(["4K", "4K", "2K", "1080p", "720p"]);
 });
 
 test("视频信息：各行按知道的写，不知道的不写", () => {
+  setLocale("zh-CN");
   expect(formatBitrate(18_240_000)).toBe("18.2 Mbps");
   expect(formatBitrate(640_000)).toBe("640 kbps");
   expect(formatFrameRate(23.976023)).toBe("23.976 fps");

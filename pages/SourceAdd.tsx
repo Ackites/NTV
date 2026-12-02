@@ -14,6 +14,7 @@ import { addInstance, canAddInstance, hasInstance } from "../store/instances";
 import { type Plugin, pluginById, pluginsProviding } from "../store/plugins";
 import { isConfigured, loginAt, refOf } from "../store/settings";
 import { Badge, Button, Centered, Empty, Field, IconTile, ListItem, ListSection, Page, PageBody, Separator, TextField } from "../ui";
+import { t } from "../lib/i18n";
 
 export function SourceAdd(props: { plugin?: string }) {
   /** The plugin picked: the given one is used and a lone playback source plugin that can still take one is used directly. */
@@ -25,7 +26,7 @@ export function SourceAdd(props: { plugin?: string }) {
     return all.length === 1 && canAddInstance(all[0]) ? all[0] : undefined;
   };
   return (
-    <Page title="添加播放源" onBack={() => nav.pop()}>
+    <Page title={t("playback.add_source")} onBack={() => nav.pop()}>
       <If when={plugin()} else={<PluginPicker onPick={(id) => chosen.set(id)} />}>
         {(p) => <InstanceForm plugin={p()} />}
       </If>
@@ -37,9 +38,9 @@ export function SourceAdd(props: { plugin?: string }) {
 function PluginPicker(props: { onPick: (id: string) => void }) {
   const plugins = () => pluginsProviding("source");
   return (
-    <If when={plugins().length > 0} else={<Centered><Empty icon="server" title="没有提供播放源的插件" /></Centered>}>
+    <If when={plugins().length > 0} else={<Centered><Empty icon="server" title={t("sources.no_plugins")} /></Centered>}>
       <PageBody>
-        <ListSection title="选择插件">
+        <ListSection title={t("sources.choose_plugin")}>
           <Each of={plugins()} key={(p) => p.manifest.id}>
             {(p, index) => (
               <View>
@@ -50,7 +51,7 @@ function PluginPicker(props: { onPick: (id: string) => void }) {
                   title={p().manifest.name}
                   subtitle={p().manifest.description ?? undefined}
                   leading={<IconTile icon="server" color="green" />}
-                  trailing={canAddInstance(p()) ? undefined : <Badge label="已添加" />}
+                  trailing={canAddInstance(p()) ? undefined : <Badge label={t("common.added")} />}
                   disabled={!canAddInstance(p())}
                   onPress={() => props.onPick(p().manifest.id)}
                 />
@@ -101,13 +102,13 @@ function InstanceForm(props: { plugin: Plugin }) {
       const config = { ...draft, ...((await SourceApi.validate(refOf(plugin, draft))) ?? {}) };
       if (!alive) return;
       if (hasInstance(plugin.manifest.id, config)) {
-        error.set("这个播放源已经添加过了");
+        error.set(t("sources.duplicate"));
         return;
       }
       addInstance(plugin.manifest.id, finalName(), config);
       nav.pop();
     } catch (e) {
-      if (alive) error.set(`连接失败：${errorMessage(e)}`);
+      if (alive) error.set(t("common.connection_failed", { reason: errorMessage(e) }));
     } finally {
       if (alive) busy.set(false);
     }
@@ -118,8 +119,8 @@ function InstanceForm(props: { plugin: Plugin }) {
       when={isConfigured(props.plugin)}
       else={
         <Centered>
-          <Empty icon="gear" title={`先配置「${props.plugin.manifest.name}」`}>
-            <Button label="去配置" onPress={() => nav.push({ name: "plugin", id: props.plugin.manifest.id })} />
+          <Empty icon="gear" title={t("sources.configure_first", { name: props.plugin.manifest.name })}>
+            <Button label={t("sources.configure")} onPress={() => nav.push({ name: "plugin", id: props.plugin.manifest.id })} />
           </Empty>
         </Centered>
       }
@@ -135,15 +136,15 @@ function InstanceForm(props: { plugin: Plugin }) {
             error.set(null);
           }}
         />
-        <Field label="名称" error={error()}>
+        <Field label={t("sources.name")} error={error()}>
           <TextField
             value={name()}
             onChange={(v) => {
               name.set(v);
               error.set(null);
             }}
-            placeholder={fallbackName() || "如：我的资源站"}
-            accessibilityLabel="名称"
+            placeholder={fallbackName() || t("sources.name_placeholder")}
+            accessibilityLabel={t("sources.name")}
             returnKeyType="done"
             onSubmit={save}
             invalid={!!error()}
@@ -153,12 +154,12 @@ function InstanceForm(props: { plugin: Plugin }) {
         <View class="flex-row gap-3">
           <If when={login()}>
             {/* As on the plugin page: not dimmed while testing, and a tap is ignored then */}
-            <Button label="扫码登录" icon="scan" size="lg" variant="secondary" class="flex-1" onPress={() => !busy() && scanning.set(true)} />
+            <Button label={t("login.qr_title")} icon="scan" size="lg" variant="secondary" class="flex-1" onPress={() => !busy() && scanning.set(true)} />
           </If>
           <Button
-            label="测试并保存"
-            busyLabel="正在测试连接"
-            accessibilityLabel="测试并保存"
+            label={t("sources.test_save")}
+            busyLabel={t("sources.testing")}
+            accessibilityLabel={t("sources.test_save")}
             icon="check"
             size="lg"
             busy={busy()}

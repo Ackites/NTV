@@ -15,6 +15,7 @@ import { searchKeywords } from "../match/keywords";
 import { compareMatch, createMatcher, type Match } from "../match/score";
 import { titleTarget } from "../match/target";
 import { normalizeName, parseTitle } from "../match/title";
+import { t } from "../i18n";
 
 /** One film to scrape. */
 export interface ScrapeQuery {
@@ -53,7 +54,7 @@ export function scrape(q: ScrapeQuery): Promise<ScrapeResult> {
   const pending = running.get(key);
   if (pending) return pending;
   const job = queued(async () => {
-    if (untracked(primaryCatalog).manifest.id !== plugin.manifest.id) throw new Error("首页来源已更换");
+    if (untracked(primaryCatalog).manifest.id !== plugin.manifest.id) throw new Error(t("library.home_source_changed"));
     const found = await lookup(plugin, q);
     const result: ScrapeResult = { catalog: plugin.manifest.id, media: found?.media ?? null, season: found?.season ?? null, at: Date.now() };
     updateLibraryIndex((index) => ({ ...index, scrapes: { ...index.scrapes, [key]: result } }));

@@ -1,5 +1,6 @@
 // Unit tests for tidying a subscription URL, deciding on updates and the permission notes.
 import type { PluginManifest } from "ntv-native";
+import { setLocale } from "nsh/i18n";
 import { expect, test } from "nsh/test";
 import { addedHosts, describeAccess, describeHosts, normalizePluginUrl, updateKind } from "./plugin-source";
 
@@ -18,6 +19,7 @@ const manifest = (version: number, hosts: string[], id = "demo"): PluginManifest
 });
 
 test("订阅地址：去空白，GitHub 文件页换成原始文件地址", () => {
+  setLocale("zh-CN");
   expect(normalizePluginUrl("  https://ext.example/a.js ")).toBe("https://ext.example/a.js");
   expect(normalizePluginUrl("https://github.com/someone/repo/blob/main/ext/a.js")).toBe(
     "https://raw.githubusercontent.com/someone/repo/main/ext/a.js",
@@ -30,6 +32,7 @@ test("订阅地址：去空白，GitHub 文件页换成原始文件地址", () =
 });
 
 test("订阅地址：空的、不是 http(s) 的报错", () => {
+  setLocale("zh-CN");
   expect(() => normalizePluginUrl("  ")).toThrow("请填写插件地址");
   expect(() => normalizePluginUrl("ftp://x.example/a.js")).toThrow("http://");
   expect(() => normalizePluginUrl("ext.example/a.js")).toThrow("http://");
@@ -37,6 +40,7 @@ test("订阅地址：空的、不是 http(s) 的报错", () => {
 });
 
 test("更新判定：版本、id 与新增域名", () => {
+  setLocale("zh-CN");
   const v1 = manifest(1, ["a.example"]);
   expect(updateKind(v1, manifest(1, ["a.example"]))).toBe("latest");
   expect(updateKind(v1, manifest(1, []))).toBe("latest");
@@ -51,6 +55,7 @@ test("更新判定：版本、id 与新增域名", () => {
 });
 
 test("权限说明：提供的功能与可访问的域名", () => {
+  setLocale("zh-CN");
   expect(describeHosts([])).toBe("不联网");
   expect(describeHosts(["*", "a.example"])).toBe("任意域名、a.example");
   const text = describeAccess({ ...manifest(2, ["a.example"]), provides: ["catalog", "source"] });

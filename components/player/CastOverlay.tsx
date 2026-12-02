@@ -4,17 +4,27 @@ import { signal, Text, View } from "nsh";
 import type { CastState, CastStatus } from "ntv-player";
 import { formatDuration } from "../../lib/time";
 import { Button, Icon, IconButton, SeekBar, Spinner } from "../../ui";
+import { t } from "../../lib/i18n";
 
 /** The state text (the casting view only shows while casting and idle appears only for the instant before a cast starts). */
-const LABEL: Record<CastState, string> = {
-  idle: "",
-  connecting: "连接中",
-  loading: "加载中",
-  playing: "播放中",
-  paused: "已暂停",
-  stopped: "已停止",
-  error: "出错",
-};
+function stateLabel(state: CastState): string {
+  switch (state) {
+    case "idle":
+      return "";
+    case "connecting":
+      return t("cast.state.connecting");
+    case "loading":
+      return t("cast.state.loading");
+    case "playing":
+      return t("cast.state.playing");
+    case "paused":
+      return t("cast.state.paused");
+    case "stopped":
+      return t("cast.state.stopped");
+    case "error":
+      return t("cast.state.error");
+  }
+}
 
 /** How much a volume button changes it by (0 to 100). */
 const VOLUME_STEP = 5;
@@ -37,21 +47,21 @@ export function CastOverlay(props: {
   return (
     <View class="absolute inset-0 bg-player">
       <View class="absolute inset-x-0 top-0 flex-row items-center gap-3 px-3 pt-2">
-        <IconButton icon="back" label="返回" variant="video" size="sm" onPress={props.onBack} />
+        <IconButton icon="back" label={t("common.back")} variant="video" size="sm" onPress={props.onBack} />
         <View class="flex-1 gap-0.5">
           <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
           <View class="flex-row items-center gap-1.5">
             <Icon name="cast" size="sm" />
-            <Text class="flex-1 text-[13px] text-scrim-foreground/70 line-clamp-1">{`${s().deviceName} · ${LABEL[s().state]}`}</Text>
+            <Text class="flex-1 text-[13px] text-scrim-foreground/70 line-clamp-1">{`${s().deviceName} · ${stateLabel(s().state)}`}</Text>
           </View>
         </View>
-        <Button label="结束投屏" size="sm" variant="video" onPress={props.onStop} />
+        <Button label={t("cast.stop")} size="sm" variant="video" onPress={props.onStop} />
       </View>
 
       <View class="absolute inset-0 items-center justify-center gap-3" style={{ pointerEvents: "box-none" }}>
         <If when={s().error}>{(error) => <Text class="px-6 text-center text-[13px] text-destructive line-clamp-2">{error()}</Text>}</If>
         <View class="flex-row items-center gap-8">
-          <IconButton icon="skip-back" label="后退 10 秒" variant="video" onPress={() => props.onSeek(Math.max(0, s().position - 10))} />
+          <IconButton icon="skip-back" label={t("player.skip_back")} variant="video" onPress={() => props.onSeek(Math.max(0, s().position - 10))} />
           <If
             when={!busy()}
             else={
@@ -62,24 +72,24 @@ export function CastOverlay(props: {
           >
             <IconButton
               icon={s().state === "playing" ? "pause" : "play"}
-              label={s().state === "playing" ? "暂停" : "播放"}
+              label={s().state === "playing" ? t("player.pause") : t("playback.play")}
               variant="video"
               size="lg"
               onPress={s().state === "playing" ? props.onPause : props.onPlay}
             />
           </If>
-          <IconButton icon="skip-forward" label="前进 10 秒" variant="video" onPress={() => props.onSeek(s().position + 10)} />
+          <IconButton icon="skip-forward" label={t("player.skip_forward")} variant="video" onPress={() => props.onSeek(s().position + 10)} />
         </View>
         <If when={s().volume >= 0}>
           <View class="flex-row items-center gap-3">
-            <IconButton icon="minus" label="减小音量" size="sm" variant="video" onPress={() => props.onVolume(Math.max(0, s().volume - VOLUME_STEP))} />
+            <IconButton icon="minus" label={t("cast.volume_down")} size="sm" variant="video" onPress={() => props.onVolume(Math.max(0, s().volume - VOLUME_STEP))} />
             <View class="flex-row items-center gap-1.5" style={{ pointerEvents: "none" }}>
               <Icon name="volume" size="sm" />
               <Text class="min-w-8 text-[13px] text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
                 {String(Math.round(s().volume))}
               </Text>
             </View>
-            <IconButton icon="plus" label="增大音量" size="sm" variant="video" onPress={() => props.onVolume(Math.min(100, s().volume + VOLUME_STEP))} />
+            <IconButton icon="plus" label={t("cast.volume_up")} size="sm" variant="video" onPress={() => props.onVolume(Math.min(100, s().volume + VOLUME_STEP))} />
           </View>
         </If>
       </View>

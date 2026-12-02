@@ -60,6 +60,7 @@ import {
 } from "../store/player-prefs";
 import type { MediaSnapshot } from "../store/snapshot";
 import { Button, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, Spinner, TABLET, wideLayout } from "../ui";
+import { t } from "../lib/i18n";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
@@ -278,7 +279,7 @@ export function Player(props: {
         onEpisode={(index) => session.playEpisode(session.lineIndex(), index)}
       />
       <If when={people().length > 0}>
-        <PeopleRow title="演职员" people={people()} referer={catalogReferer} />
+        <PeopleRow title={t("sections.cast")} people={people()} referer={catalogReferer} />
       </If>
       <View class="h-4" />
     </View>
@@ -386,8 +387,8 @@ export function Player(props: {
               <If when={session.error()}>
                 {(message) => (
                   <View class="absolute inset-0 items-center justify-center gap-3 bg-scrim p-6">
-                    <Text class="text-sm text-scrim-foreground text-center line-clamp-3">{`播放失败：${message()}`}</Text>
-                    <Button label="重试" icon="refresh" size="sm" onPress={session.retry} />
+                    <Text class="text-sm text-scrim-foreground text-center line-clamp-3">{t("player.failed", { reason: message() })}</Text>
+                    <Button label={t("common.retry")} icon="refresh" size="sm" onPress={session.retry} />
                   </View>
                 )}
               </If>
@@ -412,8 +413,8 @@ export function Player(props: {
                   onEpisodes={fullscreen() ? () => openPanel("episodes") : undefined}
                   actions={
                     <>
-                      <IconButton icon="cast" label="投屏" variant="video" size="sm" onPress={() => openPanel("cast")} />
-                      <IconButton icon="download" label="下载" variant="video" size="sm" onPress={() => openPanel("download")} />
+                      <IconButton icon="cast" label={t("player.cast")} variant="video" size="sm" onPress={() => openPanel("cast")} />
+                      <IconButton icon="download" label={t("playback.download")} variant="video" size="sm" onPress={() => openPanel("download")} />
                     </>
                   }
                   onBack={back}
@@ -445,7 +446,7 @@ export function Player(props: {
               {/* A tablet outside full screen: a back button always shown, pinned to the video's top left (the controls leave room for it); on a phone it is only in the controls */}
               <If when={TABLET && !fullscreen()}>
                 <View class="absolute left-3 top-2">
-                  <IconButton icon="back" label="返回" variant="video" size="sm" onPress={back} />
+                  <IconButton icon="back" label={t("common.back")} variant="video" size="sm" onPress={back} />
                 </View>
               </If>
             </View>
@@ -462,7 +463,7 @@ export function Player(props: {
 
       </View>
 
-      <Panel open={panel() === "settings"} side={panelSide()} title="播放设置" onClose={closePanel}>
+      <Panel open={panel() === "settings"} side={panelSide()} title={t("player.settings")} onClose={closePanel}>
         <PlayerSettings
           rate={playbackRate()}
           onRate={setPlaybackRate}
@@ -490,10 +491,10 @@ export function Player(props: {
           onAudioDelay={(s) => audioDelay.set(s)}
         />
       </Panel>
-      <Panel open={panel() === "episodes"} side="right" title="选集" onClose={closePanel}>
+      <Panel open={panel() === "episodes"} side="right" title={t("player.episodes")} onClose={closePanel}>
         {episodes()}
       </Panel>
-      <Panel open={panel() === "cast"} side={panelSide()} title="投屏" onClose={closePanel}>
+      <Panel open={panel() === "cast"} side={panelSide()} title={t("player.cast")} onClose={closePanel}>
         <CastPanel
           onPick={(device) => {
             closePanel();
@@ -501,7 +502,7 @@ export function Player(props: {
           }}
         />
       </Panel>
-      <Panel open={panel() === "download"} side={panelSide()} title="下载" onClose={closePanel}>
+      <Panel open={panel() === "download"} side={panelSide()} title={t("playback.download")} onClose={closePanel}>
         <If when={session.line()}>
           {(l) => <DownloadPanel media={props.media} instance={props.instance} itemId={props.itemId} line={l()} />}
         </If>

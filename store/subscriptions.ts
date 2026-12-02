@@ -86,7 +86,7 @@ export async function autoCheckUpdates() {
     try {
       await checkUpdate({ ...sub, url: sub.url });
     } catch (e) {
-      console.warn(`检查插件更新失败：${sub.url}`, e);
+      console.warn(`checking the plugin update failed: ${sub.url}`, e);
     }
   }
 }

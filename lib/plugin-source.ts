@@ -1,6 +1,7 @@
 // Where a third-party plugin comes from: tidying, downloading and validating a subscription URL, recognizing and validating a pasted script and deciding on updates. It holds no state (the subscriptions are in store/subscriptions).
 import { type Capability, type PluginManifest, Plugins } from "ntv-native";
 import { errorMessage } from "./error";
+import { t } from "./i18n";
 
 /** The size limit of a plugin file (bytes): the built-in ones are only tens of KB and anything beyond is mostly not a plugin. */
 export const MAX_SIZE = 512 * 1024;
@@ -16,13 +17,19 @@ export interface Downloaded {
   manifest: PluginManifest;
 }
 
-/** The capabilities' names as the user sees them. */
-export const CAPABILITY_LABELS: Record<Capability, string> = {
-  catalog: "媒体库",
-  source: "播放源",
-  resolver: "网页解析",
-  theme: "主题",
-};
+/** A capability's name as the user sees it. */
+export function capabilityLabel(capability: Capability): string {
+  switch (capability) {
+    case "catalog":
+      return t("plugins.capability.catalog");
+    case "source":
+      return t("plugins.capability.source");
+    case "resolver":
+      return t("plugins.capability.resolver");
+    case "theme":
+      return t("plugins.capability.theme");
+  }
+}
 
 /**
  * Tidies the URL the user filled in: surrounding whitespace trimmed and http(s) only accepted,
@@ -30,27 +37,32 @@ export const CAPABILITY_LABELS: Record<Capability, string> = {
  */
 export function normalizePluginUrl(input: string): string {
   const url = input.trim();
-  if (!url) throw new Error("请填写插件地址");
-  if (!/^https?:\/\/[^\s/?#]+[^\s]*$/i.test(url)) throw new Error("插件地址应以 http:// 或 https:// 开头");
+  if (!url) throw new Error(t("plugins.url_required"));
+  if (!/^https?:\/\/[^\s/?#]+[^\s]*$/i.test(url)) throw new Error(t("plugins.url_scheme"));
   const github = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/i.exec(url);
   return github ? `https://raw.githubusercontent.com/${github[1]}/${github[2]}/${github[3]}` : url;
 }
 
-const TOO_LARGE = "文件过大，不像是 NTV 插件";
+/** A file too large to be a plugin, told apart from a download failure. */
+class TooLarge extends Error {
+  constructor() {
+    super(t("plugins.too_large"));
+  }
+}
 
 /** Downloads the text at a URL, throwing a Chinese reason on a network failure or an oversized file. When the declared size in the headers is already too large the body is not read. */
 export async function downloadText(url: string): Promise<string> {
   let text: string;
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT) });
-    if (!response.ok) throw new Error(`服务器返回 HTTP ${response.status}`);
-    if (Number(response.headers.get("content-length")) > MAX_SIZE) throw new Error(TOO_LARGE);
+    if (!response.ok) throw new Error(t("common.http_status", { status: response.status }));
+    if (Number(response.headers.get("content-length")) > MAX_SIZE) throw new TooLarge();
     text = await response.text();
   } catch (e) {
-    if (e instanceof Error && e.message === TOO_LARGE) throw e;
-    throw new Error(`下载失败：${errorMessage(e)}`);
+    if (e instanceof TooLarge) throw e;
+    throw new Error(t("downloads.failed_reason", { reason: errorMessage(e) }));
   }
-  if (text.length > MAX_SIZE) throw new Error(TOO_LARGE);
+  if (text.length > MAX_SIZE) throw new TooLarge();
   return text;
 }
 
@@ -59,7 +71,7 @@ export const isScript = (text: string) => text.includes("==NTVPlugin==");
 
 /** Validates a pasted script's size and manifest, throwing a Chinese reason when it is not a valid plugin. */
 export function checkScript(text: string): Downloaded {
-  if (text.length > MAX_SIZE) throw new Error(TOO_LARGE);
+  if (text.length > MAX_SIZE) throw new TooLarge();
   return checkPlugin(null, text.trim());
 }
 
@@ -68,7 +80,7 @@ export function checkPlugin(url: string | null, source: string): Downloaded {
   try {
     return { url, source, manifest: Plugins.manifest(source) };
   } catch (e) {
-    throw new Error(`不是有效的 NTV 插件：${errorMessage(e)}`);
+    throw new Error(t("plugins.invalid", { reason: errorMessage(e) }));
   }
 }
 
@@ -98,12 +110,12 @@ export function updateKind(current: PluginManifest, next: PluginManifest): Updat
 
 /** The reachable hosts as the user sees them, with `*` written "任意域名". */
 export function describeHosts(hosts: readonly string[]): string {
-  if (hosts.length === 0) return "不联网";
-  return hosts.map((h) => (h === "*" ? "任意域名" : h)).join("、");
+  if (hosts.length === 0) return t("plugins.offline");
+  return hosts.map((h) => (h === "*" ? t("plugins.any_host") : h)).join(t("common.list_separator"));
 }
 
 /** The note for the user to confirm: the version, the capabilities and the reachable hosts. */
 export function describeAccess(manifest: PluginManifest): string {
-  const provides = manifest.provides.map((c) => CAPABILITY_LABELS[c]).join("、");
-  return `版本 ${manifest.version} · 提供：${provides}\n可访问：${describeHosts(manifest.hosts)}\n插件的脚本在本机沙箱中运行，只能访问以上域名。请只添加你信任的插件。`;
+  const provides = manifest.provides.map(capabilityLabel).join(t("common.list_separator"));
+  return t("plugins.access", { version: manifest.version, provides, hosts: describeHosts(manifest.hosts) });
 }

@@ -6,13 +6,14 @@ import { isBuiltinId, pluginById } from "../store/plugins";
 import { addSubscription, replaceSource } from "../store/subscriptions";
 import { confirm } from "../ui";
 import { addedHosts, checkScript, type Downloaded, describeAccess, describeHosts } from "./plugin-source";
+import { t } from "./i18n";
 
 /** Installs a plugin, returning false when the user cancels and throwing a Chinese reason on an id conflict. */
 export async function installPlugin(downloaded: Downloaded): Promise<boolean> {
   const { id, name } = downloaded.manifest;
-  if (isBuiltinId(id)) throw new Error(`插件 id「${id}」与内置插件重名`);
-  if (pluginById(id)) throw new Error(`已经订阅过 id 为「${id}」的插件`);
-  const ok = await confirm({ title: `添加「${name}」？`, description: describeAccess(downloaded.manifest), confirmLabel: "添加" });
+  if (isBuiltinId(id)) throw new Error(t("plugins.builtin_id", { id }));
+  if (pluginById(id)) throw new Error(t("plugins.already_subscribed", { id }));
+  const ok = await confirm({ title: t("plugins.add_confirm", { name }), description: describeAccess(downloaded.manifest), confirmLabel: t("common.add") });
   if (!ok) return false;
   addSubscription(downloaded);
   const installed = pluginById(id);
@@ -29,14 +30,14 @@ export async function installScript(text: string): Promise<ScriptResult> {
   const { id, name, version } = pasted.manifest;
   const current = pluginById(id);
   if (current?.origin !== "pasted") return (await installPlugin(pasted)) ? { id, updated: false } : null;
-  if (current.source === pasted.source) throw new Error(`「${name}」已经是这份脚本`);
+  if (current.source === pasted.source) throw new Error(t("plugins.same_script", { name }));
   const added = addedHosts(current.manifest, pasted.manifest);
   const ok = await confirm({
-    title: `更新「${name}」到版本 ${version}？`,
+    title: t("plugins.update_confirm", { name, version }),
     description: added.length > 0
-      ? `新版本需要访问新的域名：${describeHosts(added)}\n\n${describeAccess(pasted.manifest)}`
+      ? t("plugins.update_new_hosts", { hosts: describeHosts(added), access: describeAccess(pasted.manifest) })
       : describeAccess(pasted.manifest),
-    confirmLabel: "更新",
+    confirmLabel: t("plugins.update"),
   });
   if (!ok) return null;
   replaceSource(id, pasted.source);

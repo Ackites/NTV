@@ -1,0 +1,15 @@
+{
+  "_version": 2,
+  "main.home": {
+    "en": "Home",
+    "zh": "首页"
+  },
+  "main.library": {
+    "en": "Library",
+    "zh": "片库"
+  },
+  "main.search": {
+    "en": "Search",
+    "zh": "搜索"
+  }
+}

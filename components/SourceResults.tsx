@@ -10,6 +10,7 @@ import { refererFor } from "../store/plugins";
 import type { ActiveInstance } from "../store/instances";
 import { Badge, GUTTER_X, Spinner } from "../ui";
 import { PosterTile } from "./MediaTiles";
+import { t, tn } from "../lib/i18n";
 
 const queryOf = (item: SourceItem) => ({
   title: item.title,
@@ -52,10 +53,10 @@ export function SourceSection(props: {
   const status = () => {
     const r = props.result;
     if (!r || r.state === "pending") return null;
-    if (r.state === "error") return <Badge label="失败" variant="danger" />;
-    if (matched().length > 0) return <Badge label={`${matched().length} 条`} />;
+    if (r.state === "error") return <Badge label={t("common.failed")} variant="danger" />;
+    if (matched().length > 0) return <Badge label={tn("match.results", matched().length)} />;
     // The pick is empty although the source has results, which only means nothing matched
-    return all().length > 0 ? <Badge label={`无匹配（共 ${all().length} 条）`} /> : <Badge label="无结果" />;
+    return all().length > 0 ? <Badge label={t("match.no_match_of", { count: all().length })} /> : <Badge label={t("match.no_results")} />;
   };
 
   return (

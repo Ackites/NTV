@@ -3,6 +3,7 @@
 import { Text, View } from "nsh";
 import { formatDuration } from "../../lib/time";
 import { GlassTint, Icon } from "../../ui";
+import { t } from "../../lib/i18n";
 
 export type Hud =
   | { kind: "seek"; target: number; delta: number; duration: number }
@@ -42,7 +43,11 @@ export function GestureHud(props: { hud: Hud }) {
       <If when={only(props.hud, "brightness", "volume")}>
         {(hud) => (
           <View
-            accessibilityLabel={`${hud().kind === "brightness" ? "亮度" : "音量"} ${Math.round(hud().value * 100)}%`}
+            accessibilityLabel={
+        hud().kind === "brightness"
+          ? t("player.brightness_value", { percent: Math.round(hud().value * 100) })
+          : t("player.volume_value", { percent: Math.round(hud().value * 100) })
+      }
             class="w-48 flex-row items-center gap-3 overflow-hidden rounded-full px-4 py-3"
           >
             <GlassTint />

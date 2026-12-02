@@ -1,0 +1,99 @@
+{
+  "_version": 2,
+  "playback_error.unknown": {
+    "en": "Unknown error",
+    "zh": "未知错误"
+  },
+  "playback_error.player_unavailable": {
+    "en": "The player is unavailable",
+    "zh": "播放器不可用"
+  },
+  "playback_error.connection_failed": {
+    "en": "Network connection failed, check the network",
+    "zh": "网络连接失败，请检查网络"
+  },
+  "playback_error.connection_timeout": {
+    "en": "The network connection timed out",
+    "zh": "网络连接超时"
+  },
+  "playback_error.timeout": {
+    "en": "Loading timed out",
+    "zh": "加载超时"
+  },
+  "playback_error.cleartext": {
+    "en": "Plain HTTP addresses are not allowed",
+    "zh": "不允许使用明文 HTTP 地址"
+  },
+  "playback_error.not_found": {
+    "en": "The video does not exist",
+    "zh": "视频资源不存在"
+  },
+  "playback_error.not_video": {
+    "en": "The video address did not return a video",
+    "zh": "视频地址返回的不是视频"
+  },
+  "playback_error.no_permission": {
+    "en": "No permission to access the video",
+    "zh": "没有访问视频的权限"
+  },
+  "playback_error.container_unsupported": {
+    "en": "This video format is not supported",
+    "zh": "不支持这种视频格式"
+  },
+  "playback_error.playlist_unsupported": {
+    "en": "This playlist format is not supported",
+    "zh": "不支持这种播放列表格式"
+  },
+  "playback_error.codec_unsupported": {
+    "en": "The device does not support this video codec",
+    "zh": "设备不支持这种视频编码"
+  },
+  "playback_error.exceeds_device": {
+    "en": "The video exceeds what the device can decode",
+    "zh": "视频规格超出设备的解码能力"
+  },
+  "playback_error.behind_live": {
+    "en": "The live position has expired, try again",
+    "zh": "直播进度已过期，请重试"
+  },
+  "playback_error.network": {
+    "en": "Network error, the video failed to load",
+    "zh": "网络异常，视频加载失败"
+  },
+  "playback_error.parsing": {
+    "en": "The video data is damaged or its format is unsupported",
+    "zh": "视频数据损坏或格式不支持"
+  },
+  "playback_error.decoding": {
+    "en": "Video decoding failed",
+    "zh": "视频解码失败"
+  },
+  "playback_error.audio_output": {
+    "en": "Audio output failed",
+    "zh": "音频输出失败"
+  },
+  "playback_error.drm": {
+    "en": "The video is copy protected and cannot be played",
+    "zh": "视频受版权保护，无法播放"
+  },
+  "playback_error.server": {
+    "en": "The video server returned an unexpected response",
+    "zh": "视频服务器返回异常"
+  },
+  "playback_error.gone": {
+    "en": "The video is gone (%{status})",
+    "zh": "视频资源已失效（%{status}）"
+  },
+  "playback_error.forbidden": {
+    "en": "No permission to access the video (%{status})",
+    "zh": "没有访问视频的权限（%{status}）"
+  },
+  "playback_error.server_error": {
+    "en": "The video server had an error (%{status})",
+    "zh": "视频服务器出错（%{status}）"
+  },
+  "playback_error.server_status": {
+    "en": "The video server returned an unexpected response (%{status})",
+    "zh": "视频服务器返回异常（%{status}）"
+  }
+}

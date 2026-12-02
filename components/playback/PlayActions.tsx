@@ -6,6 +6,7 @@ import { type JSX, Text, View } from "nsh";
 import { ActionButton, Button, Panel } from "../../ui";
 import { DownloadPanel } from "../player/DownloadPanel";
 import type { PlaybackController } from "./controller";
+import { t } from "../../lib/i18n";
 
 export function PlayActions(props: {
   playback: PlaybackController;
@@ -30,12 +31,12 @@ export function PlayActions(props: {
       <View class={`flex-row gap-1 ${start() ? "-ml-2 justify-start" : "justify-center"}`}>
         <ActionButton
           icon="server"
-          label={p.ready()?.source.instance.name ?? "播放源"}
+          label={p.ready()?.source.instance.name ?? t("playback.source")}
           accessibilityLabel={p.sourceLabel()}
           disabled={!p.canChoose()}
           onPress={p.choose}
         />
-        <ActionButton icon="download" label="下载" disabled={!p.canDownload()} onPress={p.download} />
+        <ActionButton icon="download" label={t("playback.download")} disabled={!p.canDownload()} onPress={p.download} />
         {props.children}
       </View>
       <If when={p.note()}>
@@ -43,7 +44,7 @@ export function PlayActions(props: {
           <Text class={`text-[13px] text-muted-foreground line-clamp-2 ${start() ? "" : "px-1 text-center"}`}>{note()}</Text>
         )}
       </If>
-      <Panel open={p.downloading()} side="bottom" title="下载" onClose={p.closeDownload}>
+      <Panel open={p.downloading()} side="bottom" title={t("playback.download")} onClose={p.closeDownload}>
         <If when={p.ready()}>
           {(r) => (
             <If when={r().detail.lines[p.line()]}>

@@ -9,6 +9,7 @@ import type { Plugin } from "../store/plugins";
 import { activeResolvers } from "../store/resolvers";
 import { refOf } from "../store/settings";
 import { cancellable } from "./cancel";
+import { t } from "./i18n";
 
 /** The match results remembered per host: @match only looks at the host and a show of a thousand episodes usually shares one, so Rust is not asked for every episode. Changing the resolver plugins (or their order or enablement) drops it. */
 let memo = { key: "", byHost: new Map<string, Plugin | null>() };
@@ -89,19 +90,19 @@ export async function playUrlOf(episode: Episode, instance: string, signal?: Abo
 /** The source resolving its own URL, giving the reason when the plugin is deleted or its settings are incomplete. */
 async function resolveBySource(episode: Episode, instance: string, signal?: AbortSignal): Promise<Resolved> {
   const saved = instanceById(instance);
-  if (!saved) throw new Error("这个播放源已删除，取不到播放地址");
+  if (!saved) throw new Error(t("playback.source_deleted"));
   const active = activate(saved);
-  if (!active) throw new Error(`播放源「${saved.name}」现在不可用（插件已删除或配置项没填全）`);
+  if (!active) throw new Error(t("playback.source_unavailable", { name: saved.name }));
   const resolved = await Sources.resolve(cancellable(active.ref, signal), episode.url);
-  if (!resolved) throw new Error(`「${saved.name}」没能取到播放地址`);
+  if (!resolved) throw new Error(t("playback.no_address", { name: saved.name }));
   return resolved;
 }
 
 /** Web resolving: by the site the URL is on, handed to the first plugin that can resolve it. */
 async function resolveByPage(episode: Episode, signal?: AbortSignal): Promise<Resolved> {
   const resolver = resolverFor(episode.url);
-  if (!resolver) throw new Error("没有能解析这个地址的插件");
+  if (!resolver) throw new Error(t("playback.no_resolver"));
   const resolved = await Resolvers.resolve(cancellable(refOf(resolver), signal), episode.url);
-  if (!resolved) throw new Error(`「${resolver.manifest.name}」没能解析这个地址`);
+  if (!resolved) throw new Error(t("playback.resolve_failed", { name: resolver.manifest.name }));
   return resolved;
 }

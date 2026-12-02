@@ -1,6 +1,7 @@
 // The playback preferences: speed, aspect, quality and subtitle style (global) plus each media's intro and end credits skipping (recorded per media and shared by its episodes).
 import { persisted } from "./persist";
 import { type MediaKey, showKeyOf } from "./snapshot";
+import { t } from "../lib/i18n";
 
 /** The selectable speeds. */
 export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3] as const;
@@ -8,12 +9,12 @@ export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3] as const;
 /** The aspect: fit shows the whole picture, fill covers and crops and 16:9 / 4:3 show it whole in that ratio. */
 export type ResizeMode = "fit" | "fill" | "16:9" | "4:3";
 
-/** The selectable aspects and their names. */
-export const RESIZE_MODES: { mode: ResizeMode; label: string }[] = [
-  { mode: "fit", label: "适应" },
-  { mode: "fill", label: "填充" },
-  { mode: "16:9", label: "16:9" },
-  { mode: "4:3", label: "4:3" },
+/** The selectable aspects and their names (read while rendering, so they follow the language). */
+export const RESIZE_MODES: { mode: ResizeMode; label: () => string }[] = [
+  { mode: "fit", label: () => t("player.aspect.fit") },
+  { mode: "fill", label: () => t("player.aspect.fill") },
+  { mode: "16:9", label: () => "16:9" },
+  { mode: "4:3", label: () => "4:3" },
 ];
 
 /**
@@ -24,11 +25,11 @@ export type Quality = "auto" | "highest" | number;
 
 /** The subtitle size and its font multiplier. */
 export type SubtitleSize = "small" | "normal" | "large" | "xlarge";
-export const SUBTITLE_SIZES: { size: SubtitleSize; label: string; scale: number }[] = [
-  { size: "small", label: "小", scale: 0.8 },
-  { size: "normal", label: "标准", scale: 1 },
-  { size: "large", label: "大", scale: 1.25 },
-  { size: "xlarge", label: "特大", scale: 1.5 },
+export const SUBTITLE_SIZES: { size: SubtitleSize; label: () => string; scale: number }[] = [
+  { size: "small", label: () => t("player.subtitle_size.small"), scale: 0.8 },
+  { size: "normal", label: () => t("player.subtitle_size.normal"), scale: 1 },
+  { size: "large", label: () => t("player.subtitle_size.large"), scale: 1.25 },
+  { size: "xlarge", label: () => t("player.subtitle_size.xlarge"), scale: 1.5 },
 ];
 
 /** One media's skipping settings (seconds): the intro jumps from the start to intro and the end credits move on with outro seconds left; 0 for no skip. */

@@ -5,6 +5,7 @@ import type { Season } from "ntv-native";
 import { seasonLabel } from "../../store/snapshot";
 import { Chip, GUTTER_X, SectionHeader } from "../../ui";
 import type { PlaybackController } from "./controller";
+import { t } from "../../lib/i18n";
 
 export function EpisodeRows(props: {
   playback: PlaybackController;
@@ -17,7 +18,7 @@ export function EpisodeRows(props: {
     <>
       <If when={props.seasons.length > 0}>
         <View class="gap-3">
-          <SectionHeader title="季" />
+          <SectionHeader title={t("playback.seasons")} />
           <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-2 ${GUTTER_X}`}>
             <Each of={props.seasons} key={(s) => s.number}>
               {(season) => (
@@ -34,7 +35,7 @@ export function EpisodeRows(props: {
       </If>
       <If when={p.episodes().length > 1}>
         <View class="gap-3">
-          <SectionHeader title={`选集（${p.episodes().length}）`} />
+          <SectionHeader title={t("playback.episodes_count", { count: p.episodes().length })} />
           <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-2 ${GUTTER_X}`}>
             <Each of={p.episodes()} key={(e, i) => `${i}-${e.name}`}>
               {(episode, i) => (

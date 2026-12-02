@@ -20,6 +20,20 @@ test("播放历史：首页继续观看，我的页显示条数，历史页列�
   expect(app.count("role:button[编辑]")).toBe(0);
 });
 
+test("the playback history in English: continue watching, the count under Mine, the history page, deleting while editing", async () => {
+  const app = await openApp({ storage: HISTORY, locale: "en-US" });
+  await app.waitFor("Continue watching");
+  await app.waitFor("第02集 · 32:26 left");
+  await app.press("role:tab[Mine]");
+  await app.waitFor("1 title");
+  await app.press("Playback history");
+  await app.waitFor("测试影片");
+  await app.press("role:button[Edit]");
+  await app.press("role:button[Remove 测试影片 from the history]");
+  await app.waitFor("Nothing watched yet");
+  expect(app.count("role:button[Edit]")).toBe(0);
+});
+
 test("收藏：我的页显示条数，收藏页列出影视，编辑后取消，删光为空", async () => {
   const app = await openApp({
     storage: {
@@ -57,4 +71,16 @@ test("收藏：详情页点星标收藏，我的页出现", async () => {
   await app.back();
   await app.press("role:tab[我的]");
   await app.waitFor("1 部");
+});
+
+test("favoriting from the detail page in English", async () => {
+  const app = await openApp({ network: DOUBAN_NETWORK, locale: "en-US" });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.waitUntil(() => app.enabled("role:button[Favorite]"));
+  await app.press("role:button[Favorite]");
+  await app.waitFor("role:button[Remove from favorites]");
+  await app.back();
+  await app.press("role:tab[Mine]");
+  await app.waitFor("1 title");
 });

@@ -8,6 +8,7 @@ import { Tab, Tabs } from "nsh/base";
 import { GlassBackdrop } from "./glass";
 import { Icon, type IconName } from "./icon";
 import { TABLET } from "./layout";
+import { t } from "../lib/i18n";
 
 export interface TabItem<T extends string> {
   id: T;
@@ -73,7 +74,7 @@ function BottomBar<T extends string>(props: NavProps<T>) {
         <GlassBackdrop />
         <Tabs
           orientation="horizontal"
-          accessibilityLabel="主导航"
+          accessibilityLabel={t("common.main_navigation")}
           class="flex-row gap-1"
           indicatorClass="inset-y-0 rounded-full bg-glass-active"
         >

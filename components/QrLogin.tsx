@@ -12,6 +12,7 @@ import type { Plugin } from "../store/plugins";
 import { refOf } from "../store/settings";
 import { Button, Panel, Spinner } from "../ui";
 import { QrCode } from "../ui/qr-code";
+import { t } from "../lib/i18n";
 
 /** The interval (ms) between polls of the scan result. */
 const POLL_MS = 2000;
@@ -26,7 +27,8 @@ type State =
   | { kind: "expired" }
   | { kind: "error"; message: string };
 
-const STATUS_TEXT: Record<"waiting" | "scanned", string> = { waiting: "等待扫码", scanned: "已扫码，等待确认" };
+/** What the QR code is waiting for. */
+const statusText = (status: "waiting" | "scanned") => (status === "waiting" ? t("login.waiting") : t("login.scanned"));
 
 export function QrLoginPanel(props: {
   plugin: Plugin;
@@ -38,7 +40,7 @@ export function QrLoginPanel(props: {
   onDone: (values: Record<string, string>) => void;
 }) {
   return (
-    <Panel open={props.open} onClose={props.onClose} side="bottom" title="扫码登录">
+    <Panel open={props.open} onClose={props.onClose} side="bottom" title={t("login.qr_title")}>
       <If when={props.open}>
         <QrLoginBody plugin={props.plugin} config={untracked(() => props.config ?? {})} onDone={props.onDone} />
       </If>
@@ -106,19 +108,19 @@ function QrLoginBody(props: { plugin: Plugin; config: Record<string, string>; on
     <View class="items-center gap-4 px-4 pt-2">
       <View class="items-center justify-center" style={{ width: QR_SIZE, height: QR_SIZE }}>
         <If when={ready()} else={<If when={state().kind === "loading"}><Spinner /></If>}>
-          {(s) => <QrCode matrix={s().matrix} size={QR_SIZE} label="登录二维码" />}
+          {(s) => <QrCode matrix={s().matrix} size={QR_SIZE} label={t("login.qr_label")} />}
         </If>
       </View>
-      <If when={ready()}>{(s) => <Text class="text-[15px] text-muted-foreground">{STATUS_TEXT[s().status]}</Text>}</If>
+      <If when={ready()}>{(s) => <Text class="text-[15px] text-muted-foreground">{statusText(s().status)}</Text>}</If>
       <If when={state().kind === "expired"}>
-        <Text class="text-[15px] text-muted-foreground">二维码已过期</Text>
-        <Button label="刷新" icon="refresh" variant="secondary" onPress={() => round.update((n) => n + 1)} />
+        <Text class="text-[15px] text-muted-foreground">{t("login.expired")}</Text>
+        <Button label={t("common.refresh")} icon="refresh" variant="secondary" onPress={() => round.update((n) => n + 1)} />
       </If>
       <If when={failure()}>
         {(message) => (
           <>
             <Text class="text-center text-[15px] text-destructive">{message()}</Text>
-            <Button label="重试" icon="refresh" variant="secondary" onPress={() => round.update((n) => n + 1)} />
+            <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => round.update((n) => n + 1)} />
           </>
         )}
       </If>

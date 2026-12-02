@@ -7,6 +7,7 @@
 // - sorted by most recently added (the time of the earliest scanned film in a poster, newest first) and by title within the same time.
 import type { LibraryEntry, ScrapedMedia } from "../../store/library-index";
 import { normalizeName } from "../match/title";
+import { t } from "../i18n";
 
 /** The media a film matched: undefined while unscraped (queued) and a null media when scraped without a match. */
 export type Resolution = { catalog: string; media: ScrapedMedia | null; season: number | null } | undefined;
@@ -48,7 +49,7 @@ export function buildWall(entries: readonly LibraryEntry[], resolve: (entry: Lib
     const season = media ? r!.season : null;
     tiles.set(key, {
       key,
-      title: media ? (season ? `${media.title} 第 ${season} 季` : media.title) : entry.title,
+      title: media ? (season ? `${media.title} ${t("media.season", { number: season })}` : media.title) : entry.title,
       year: media?.year ?? entry.year,
       poster: media?.poster ?? entry.poster,
       posterCatalog: media?.poster ? r!.catalog : null,

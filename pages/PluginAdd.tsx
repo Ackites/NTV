@@ -12,6 +12,7 @@ import { nav } from "../nav";
 import { saveIndex } from "../store/indexes";
 import { subscriptionByUrl } from "../store/subscriptions";
 import { Button, Field, Page, PageBody, TextField } from "../ui";
+import { t } from "../lib/i18n";
 
 export function PluginAdd() {
   const input = signal("");
@@ -34,7 +35,7 @@ export function PluginAdd() {
       return;
     }
     if (subscriptionByUrl(normalized)) {
-      error.set("这个地址已经订阅过了");
+      error.set(t("plugins.url_subscribed"));
       return;
     }
     busy.set(true);
@@ -80,7 +81,7 @@ export function PluginAdd() {
       const text = await Clipboard.readText();
       if (!alive) return;
       if (!text.trim()) {
-        error.set("剪贴板是空的");
+        error.set(t("common.clipboard_empty"));
         return;
       }
       input.set(text);
@@ -91,9 +92,9 @@ export function PluginAdd() {
   };
 
   return (
-    <Page title="添加插件" onBack={() => nav.pop()}>
+    <Page title={t("plugins.add")} onBack={() => nav.pop()}>
       <PageBody class="gap-5" keyboardDismiss>
-        <Field label="插件地址或脚本" error={error()}>
+        <Field label={t("plugins.url_or_script")} error={error()}>
           <TextField
             value={input()}
             onChange={(v) => {
@@ -101,7 +102,7 @@ export function PluginAdd() {
               error.set(null);
             }}
             placeholder="https://…/plugin.js"
-            accessibilityLabel="插件地址或脚本"
+            accessibilityLabel={t("plugins.url_or_script")}
             multiline
             autoCapitalize="none"
             autoCorrect={false}
@@ -110,11 +111,11 @@ export function PluginAdd() {
           />
         </Field>
         <View class="flex-row gap-3">
-          <Button label="粘贴" icon="paste" variant="secondary" size="lg" class="flex-1" onPress={paste} />
+          <Button label={t("common.paste")} icon="paste" variant="secondary" size="lg" class="flex-1" onPress={paste} />
           <Button
-            label={script() ? "添加脚本" : "下载并添加"}
-            busyLabel="正在下载"
-            accessibilityLabel={script() ? "添加脚本" : "下载并添加"}
+            label={script() ? t("plugins.add_script") : t("plugins.download_add")}
+            busyLabel={t("plugins.downloading")}
+            accessibilityLabel={script() ? t("plugins.add_script") : t("plugins.download_add")}
             icon="plus"
             size="lg"
             busy={busy()}

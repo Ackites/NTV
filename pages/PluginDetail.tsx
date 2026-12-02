@@ -12,11 +12,11 @@ import { ConfigForm } from "../components/ConfigForm";
 import { QrLoginPanel } from "../components/QrLogin";
 import { errorMessage } from "../lib/error";
 import { installScript } from "../lib/plugin-install";
-import { addedHosts, CAPABILITY_LABELS, describeAccess, describeHosts, checkScript, type Downloaded, isScript } from "../lib/plugin-source";
+import { addedHosts, capabilityLabel, checkScript, describeAccess, describeHosts, type Downloaded, isScript } from "../lib/plugin-source";
 import { nav, type Route } from "../nav";
 import { isPrimary } from "../store/catalog";
 import { activeInstances, allInstances } from "../store/instances";
-import { ORIGIN_LABELS, type Plugin, pluginById } from "../store/plugins";
+import { originLabel, type Plugin, pluginById } from "../store/plugins";
 import { isResolverEnabled } from "../store/resolvers";
 import { isConfigured, loginAt, needsLogin, refOf, setSetting, settingsOf } from "../store/settings";
 import { completeValues } from "../lib/config-fields";
@@ -24,12 +24,13 @@ import { checkUpdate, replaceSource, subscriptionById } from "../store/subscript
 import { isActiveTheme } from "../store/theme";
 import { uninstall } from "../store/uninstall";
 import { Button, Card, Centered, confirm, Empty, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
+import { t } from "../lib/i18n";
 
 export function PluginDetail(props: { id: string }) {
   const plugin = () => pluginById(props.id);
   return (
-    <Page title={plugin()?.manifest.name ?? "插件"} onBack={() => nav.pop()}>
-      <If when={plugin()} else={<Centered><Empty icon="alert" title="插件不存在" /></Centered>}>
+    <Page title={plugin()?.manifest.name ?? t("mine.plugins")} onBack={() => nav.pop()}>
+      <If when={plugin()} else={<Centered><Empty icon="alert" title={t("plugins.missing")} /></Centered>}>
         {(p) => <PluginBody plugin={p()} />}
       </If>
     </Page>
@@ -50,11 +51,11 @@ function PluginBody(props: { plugin: Plugin }) {
     <PageBody keyboardDismiss>
       <Card padded class="gap-2">
         <Text class="text-[22px] font-bold text-foreground">{manifest().name}</Text>
-        <Text class="text-[13px] text-muted-foreground">{`版本 ${manifest().version} · ${ORIGIN_LABELS[plugin().origin]}`}</Text>
+        <Text class="text-[13px] text-muted-foreground">{t("plugins.version_origin", { version: manifest().version, origin: originLabel(plugin().origin) })}</Text>
         <If when={manifest().description}>
           {(description) => <Text class="text-[15px] leading-[22px] text-foreground">{description()}</Text>}
         </If>
-        <Text class="text-[13px] text-muted-foreground">{`可访问：${describeHosts(manifest().hosts)}`}</Text>
+        <Text class="text-[13px] text-muted-foreground">{t("plugins.hosts_line", { hosts: describeHosts(manifest().hosts) })}</Text>
       </Card>
 
       <If when={manifest().settings.length > 0}>
@@ -104,7 +105,7 @@ function SettingsSection(props: { plugin: Plugin }) {
     const p = props.plugin;
     write(p, drafts());
     if (!isConfigured(p)) {
-      status.set({ ok: false, text: "还有没填写的配置项" });
+      status.set({ ok: false, text: t("plugins.settings_incomplete") });
       return;
     }
     busy.set(true);
@@ -119,7 +120,7 @@ function SettingsSection(props: { plugin: Plugin }) {
       }
       if (alive) showSaved();
     } catch (err) {
-      if (alive) status.set({ ok: false, text: `连接失败：${errorMessage(err)}` });
+      if (alive) status.set({ ok: false, text: t("common.connection_failed", { reason: errorMessage(err) }) });
     } finally {
       if (alive) busy.set(false);
     }
@@ -147,12 +148,12 @@ function SettingsSection(props: { plugin: Plugin }) {
       <View class="flex-row gap-3">
         <If when={loginAt(props.plugin, "plugin")}>
           {/* Not dimmed while saving (dimming and back looks like a flicker), and a tap is ignored then: a successful QR sign-in saves next and must not run into a save in progress */}
-          <Button label="扫码登录" icon="scan" size="lg" variant="secondary" class="flex-1" onPress={() => !busy() && scanning.set(true)} />
+          <Button label={t("login.qr_title")} icon="scan" size="lg" variant="secondary" class="flex-1" onPress={() => !busy() && scanning.set(true)} />
         </If>
         <Button
-          label={saved() ? "已保存" : "保存"}
-          busyLabel="正在保存"
-          accessibilityLabel="保存"
+          label={saved() ? t("common.saved") : t("common.save")}
+          busyLabel={t("common.saving")}
+          accessibilityLabel={t("common.save")}
           icon="check"
           size="lg"
           variant="secondary"
@@ -179,26 +180,26 @@ function FeatureSection(props: { plugin: Plugin }) {
     props.plugin.manifest.provides.map((capability) => {
       switch (capability) {
         case "catalog":
-          return { capability, state: isPrimary(props.plugin) ? "首页来源" : "未选用", to: { name: "catalogs" } };
+          return { capability, state: isPrimary(props.plugin) ? t("mine.catalogs") : t("plugins.not_chosen"), to: { name: "catalogs" } };
         case "source":
           if (instances() > 0) {
-            return { capability, state: `${enabledInstances()} / ${instances()} 个播放源启用`, to: { name: "sources" } };
+            return { capability, state: t("plugins.sources_enabled", { enabled: enabledInstances(), total: instances() }), to: { name: "sources" } };
           }
           return isConfigured(props.plugin)
-            ? { capability, state: "未添加播放源", to: { name: "source-add", plugin: id() } }
-            : { capability, state: needsLogin(props.plugin) ? "需要登录" : "需要配置", to: null };
+            ? { capability, state: t("plugins.no_source_added"), to: { name: "source-add", plugin: id() } }
+            : { capability, state: needsLogin(props.plugin) ? t("plugins.needs_login") : t("plugins.needs_setup"), to: null };
         case "resolver":
           return {
             capability,
-            state: `${isResolverEnabled(props.plugin) ? "已启用" : "已停用"} · ${describeHosts(props.plugin.manifest.matches)}`,
+            state: `${isResolverEnabled(props.plugin) ? t("plugins.enabled") : t("plugins.disabled")} · ${describeHosts(props.plugin.manifest.matches)}`,
             to: { name: "resolvers" },
           };
         case "theme":
-          return { capability, state: isActiveTheme(props.plugin) ? "使用中" : "未选用", to: { name: "themes" } };
+          return { capability, state: isActiveTheme(props.plugin) ? t("plugins.in_use") : t("plugins.not_chosen"), to: { name: "themes" } };
       }
     });
   return (
-    <ListSection title="功能">
+    <ListSection title={t("mine.group.features")}>
       <Each of={rows()} key={(r) => r.capability}>
         {(row, index) => (
           <View>
@@ -206,7 +207,7 @@ function FeatureSection(props: { plugin: Plugin }) {
               <Separator inset />
             </If>
             <ListItem
-              title={CAPABILITY_LABELS[row().capability]}
+              title={capabilityLabel(row().capability)}
               subtitle={row().state}
               leading={<IconTile icon={CAPABILITY_LOOKS[row().capability].icon} color={CAPABILITY_LOOKS[row().capability].color} />}
               chevron={row().to !== null}
@@ -242,13 +243,13 @@ function InstalledSection(props: { plugin: Plugin }) {
   const confirmUpdate = async (current: Plugin, next: Downloaded) => {
     const added = describeHosts(addedHosts(current.manifest, next.manifest));
     const ok = await confirm({
-      title: `更新「${next.manifest.name}」到版本 ${next.manifest.version}？`,
-      description: `新版本需要访问新的域名：${added}\n\n${describeAccess(next.manifest)}`,
-      confirmLabel: "更新",
+      title: t("plugins.update_confirm", { name: next.manifest.name, version: next.manifest.version }),
+      description: t("plugins.update_new_hosts", { hosts: added, access: describeAccess(next.manifest) }),
+      confirmLabel: t("plugins.update"),
     });
     if (!ok || !alive) return;
     replaceSource(id(), next.source);
-    status.set({ ok: true, text: `已更新到版本 ${next.manifest.version}` });
+    status.set({ ok: true, text: t("plugins.updated", { version: next.manifest.version }) });
   };
 
   const check = async () => {
@@ -263,9 +264,9 @@ function InstalledSection(props: { plugin: Plugin }) {
       if (!alive) return;
       busy.set(false);
       const version = downloaded.manifest.version;
-      if (kind === "latest") status.set({ ok: true, text: "已是最新版本" });
-      else if (kind === "auto") status.set({ ok: true, text: `已更新到版本 ${version}` });
-      else if (kind === "mismatch") status.set({ ok: false, text: `这个地址上现在是另一个插件（${downloaded.manifest.id}），没有更新` });
+      if (kind === "latest") status.set({ ok: true, text: t("plugins.latest") });
+      else if (kind === "auto") status.set({ ok: true, text: t("plugins.updated", { version }) });
+      else if (kind === "mismatch") status.set({ ok: false, text: t("plugins.mismatch", { id: downloaded.manifest.id }) });
       else await confirmUpdate(current, downloaded);
     } catch (e) {
       if (alive) status.set({ ok: false, text: errorMessage(e) });
@@ -282,16 +283,16 @@ function InstalledSection(props: { plugin: Plugin }) {
       const text = await Clipboard.readText();
       if (!alive) return;
       if (!isScript(text)) {
-        status.set({ ok: false, text: "剪贴板里不是插件脚本" });
+        status.set({ ok: false, text: t("plugins.clipboard_not_script") });
         return;
       }
       // The plugin is identified first, since another plugin's script may not take this one's place (pasting here only updates)
       if (checkScript(text).manifest.id !== id()) {
-        status.set({ ok: false, text: `剪贴板里不是「${props.plugin.manifest.name}」的脚本` });
+        status.set({ ok: false, text: t("plugins.clipboard_other", { name: props.plugin.manifest.name }) });
         return;
       }
       const result = await installScript(text);
-      if (result && alive) status.set({ ok: true, text: `已更新到版本 ${pluginById(id())?.manifest.version ?? ""}` });
+      if (result && alive) status.set({ ok: true, text: t("plugins.updated", { version: pluginById(id())?.manifest.version ?? "" }) });
     } catch (e) {
       if (alive) status.set({ ok: false, text: errorMessage(e) });
     }
@@ -299,9 +300,9 @@ function InstalledSection(props: { plugin: Plugin }) {
 
   const remove = async () => {
     const ok = await confirm({
-      title: `删除「${props.plugin.manifest.name}」？`,
-      description: "它的配置项、存储与用它添加的播放源会一并删除；正在用作首页来源或主题时改回默认。",
-      confirmLabel: "删除",
+      title: t("plugins.delete_confirm", { name: props.plugin.manifest.name }),
+      description: t("plugins.delete_description"),
+      confirmLabel: t("common.delete"),
       destructive: true,
     });
     if (!ok) return;
@@ -313,21 +314,21 @@ function InstalledSection(props: { plugin: Plugin }) {
     <View class="gap-3">
       <If
         when={props.plugin.url}
-        else={<Button label="粘贴新版本" icon="paste" variant="secondary" size="lg" class="self-stretch" onPress={pasteUpdate} />}
+        else={<Button label={t("plugins.paste_update")} icon="paste" variant="secondary" size="lg" class="self-stretch" onPress={pasteUpdate} />}
       >
         {(url) => (
           <>
             <Card padded class="gap-1">
-              <Text class="text-[13px] text-muted-foreground">订阅地址</Text>
+              <Text class="text-[13px] text-muted-foreground">{t("plugins.subscription_url")}</Text>
               <Text class="text-[15px] text-foreground line-clamp-3">{url()}</Text>
             </Card>
             <If when={pending()}>
-              {(v) => <Text class="px-1 text-[13px] text-muted-foreground">{`有新版本 ${v()}：需要访问新的域名，确认后才会更新`}</Text>}
+              {(v) => <Text class="px-1 text-[13px] text-muted-foreground">{t("plugins.pending", { version: v() })}</Text>}
             </If>
             <Button
-              label={pending() !== null ? `更新到版本 ${pending()}` : "检查更新"}
-              busyLabel="正在检查"
-              accessibilityLabel={pending() !== null ? "更新插件" : "检查更新"}
+              label={pending() !== null ? t("plugins.update_to", { version: pending() ?? "" }) : t("plugins.check_update")}
+              busyLabel={t("plugins.checking")}
+              accessibilityLabel={pending() !== null ? t("plugins.update_plugin") : t("plugins.check_update")}
               icon="refresh"
               variant="secondary"
               size="lg"
@@ -339,7 +340,7 @@ function InstalledSection(props: { plugin: Plugin }) {
         )}
       </If>
       <If when={status()}>{(s) => <StatusText status={s()} />}</If>
-      <Button label="删除插件" icon="trash" variant="danger" size="lg" class="self-stretch" onPress={remove} />
+      <Button label={t("plugins.delete")} icon="trash" variant="danger" size="lg" class="self-stretch" onPress={remove} />
     </View>
   );
 }

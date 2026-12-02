@@ -33,18 +33,20 @@ import {
   Spinner,
   TABLET,
 } from "../ui";
+import { t, tn } from "../lib/i18n";
 
 type Kind = "all" | "movie" | "tv";
-const KINDS: { id: Kind; label: string }[] = [
-  { id: "all", label: "全部" },
-  { id: "movie", label: "电影" },
-  { id: "tv", label: "剧集" },
+/** The filters by kind (read while rendering, so they follow the language). */
+const kinds = (): { id: Kind; label: string }[] => [
+  { id: "all", label: t("common.all") },
+  { id: "movie", label: t("library.movies") },
+  { id: "tv", label: t("library.series") },
 ];
 
 export function Library() {
   if (TABLET) {
     return (
-      <Page title="片库" onBack={() => nav.pop()}>
+      <Page title={t("main.library")} onBack={() => nav.pop()}>
         <LibraryWall />
       </Page>
     );
@@ -84,7 +86,7 @@ function LibraryWall() {
       libraryIndex().entries.filter((e) => alive.has(e.instance)),
       resolve,
     );
-    return kind() === "all" ? all : all.filter((t) => t.kind === kind());
+    return kind() === "all" ? all : all.filter((tile) => tile.kind === kind());
   };
   const press = (tile: WallTile) => {
     if (!tile.match) return correct(tile);
@@ -100,31 +102,31 @@ function LibraryWall() {
   return (
     <View class="flex-1">
       <View class={`flex-row items-center gap-2 pt-3 pb-1 ${GUTTER_X}`}>
-        <Each of={KINDS} key={(k) => k.id}>
+        <Each of={kinds()} key={(k) => k.id}>
           {(k) => <Chip label={k().label} selected={kind() === k().id} onPress={() => kind.set(k().id)} />}
         </Each>
         <View class="flex-1" />
         <If when={!scanning()} else={<View class="size-11 items-center justify-center"><Spinner size="sm" /></View>}>
-          <IconButton icon="refresh" label="重新扫描" variant="glass" disabled={libraryRoots().length === 0} onPress={() => void scanLibrary()} />
+          <IconButton icon="refresh" label={t("library.rescan")} variant="glass" disabled={libraryRoots().length === 0} onPress={() => void scanLibrary()} />
         </If>
-        <IconButton icon="folder" label="片库目录" variant="glass" onPress={() => nav.push({ name: "library-folders" })} />
+        <IconButton icon="folder" label={t("library.folders")} variant="glass" onPress={() => nav.push({ name: "library-folders" })} />
       </View>
       <PosterGrid
         each={tiles()}
-        keyExtractor={(t) => t.key}
+        keyExtractor={(tile) => tile.key}
         contentClass={`pt-2 ${PAGE_END}`}
         tabBar={!TABLET}
         empty={
           <If
             when={libraryRoots().length > 0}
             else={
-              <Empty icon="film" title="片库是空的">
-                <Button label="添加目录" icon="plus" onPress={pick} />
+              <Empty icon="film" title={t("library.empty")}>
+                <Button label={t("library.add_folder")} icon="plus" onPress={pick} />
               </Empty>
             }
           >
             <If when={!scanning()} else={<Spinner />}>
-              <Empty icon="film" title="没有影片" />
+              <Empty icon="film" title={t("library.no_titles")} />
             </If>
           </If>
         }
@@ -132,15 +134,15 @@ function LibraryWall() {
         {(tile) => (
           <HoldMenu
             actions={[
-              ...(tile().entries.length > 1 && tile().match ? [{ id: "sources", label: "选择播放源" }] : []),
-              { id: "correct", label: "更正匹配" },
+              ...(tile().entries.length > 1 && tile().match ? [{ id: "sources", label: t("playback.choose_source") }] : []),
+              { id: "correct", label: t("library.correct") },
             ]}
             onSelect={(id) => hold(tile(), id)}
           >
             <PosterTile
               media={{ title: tile().title, poster: tile().poster, backdrop: null, year: tile().year, rating: tile().match?.media.rating ?? null }}
               referer={tile().posterCatalog ? refererFor(tile().posterCatalog!) : null}
-              caption={tile().entries.length > 1 ? `${tile().entries.length} 个来源` : (tile().year ?? tile().entries[0].remarks ?? " ")}
+              caption={tile().entries.length > 1 ? tn("library.sources", tile().entries.length) : (tile().year ?? tile().entries[0].remarks ?? " ")}
               onPress={() => press(tile())}
             />
           </HoldMenu>
@@ -158,7 +160,7 @@ function SourceSheet(props: { tile: WallTile | null; onClose: () => void }) {
     return m ? bindingOf({ catalog: m.catalog, id: m.media.id, season: m.season }) : null;
   };
   return (
-    <Panel open={!!props.tile} side="bottom" title="选择播放源" onClose={props.onClose}>
+    <Panel open={!!props.tile} side="bottom" title={t("playback.choose_source")} onClose={props.onClose}>
       <View>
         <Each of={props.tile?.entries ?? []} key={(e) => `${e.instance}|${e.itemId}`}>
           {(entry, index) => (

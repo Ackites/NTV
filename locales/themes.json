@@ -1,0 +1,7 @@
+{
+  "_version": 2,
+  "themes.apply_failed": {
+    "en": "Applying the theme failed: %{reason}",
+    "zh": "主题套用失败：%{reason}"
+  }
+}

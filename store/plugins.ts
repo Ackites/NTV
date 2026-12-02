@@ -2,6 +2,7 @@
 // A read-only registry: subscriptions are added, changed and removed in store/subscriptions and uninstalling (with the settings and instances) is in store/uninstall.
 import { type Capability, type PluginManifest, Plugins } from "ntv-native";
 import { allSubscriptions, manifestOf } from "./subscriptions";
+import { t } from "../lib/i18n";
 
 /** Where a plugin comes from: built in, subscribed by URL or added by pasting a script. */
 export type PluginOrigin = "builtin" | "subscribed" | "pasted";
@@ -15,11 +16,12 @@ export interface Plugin {
 }
 
 /** The origin's name, used in the plugin list and as the subtitle of the picker page. */
-export const ORIGIN_LABELS: Record<PluginOrigin, string> = { builtin: "内置", subscribed: "订阅", pasted: "本地" };
+export const originLabel = (origin: PluginOrigin) =>
+  origin === "builtin" ? t("plugins.origin.builtin") : origin === "subscribed" ? t("plugins.origin.subscribed") : t("plugins.origin.pasted");
 
 /** The subtitle: "内置" alone for a built-in plugin and with the version for a third-party one. */
 export const originText = (plugin: Plugin) =>
-  plugin.origin === "builtin" ? ORIGIN_LABELS.builtin : `${ORIGIN_LABELS[plugin.origin]} · 版本 ${plugin.manifest.version}`;
+  plugin.origin === "builtin" ? originLabel("builtin") : t("plugins.origin_version", { origin: originLabel(plugin.origin), version: plugin.manifest.version });
 
 /** The built-in plugins, whose manifests are read at start-up; the first providing a media library is the default home source. */
 const builtins: Plugin[] = Plugins.builtins().map((b) => ({ manifest: b.manifest, source: b.source, origin: "builtin", url: null }));

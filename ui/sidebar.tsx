@@ -5,6 +5,7 @@ import { Button as BaseButton } from "nsh/base";
 import { PRESS_TRANSITION } from "./press";
 import { IconTile, type TileColor } from "./surface";
 import type { IconName } from "./icon";
+import { t } from "../lib/i18n";
 
 /**
  * The column's width (points, subscribed where read and changing on rotation): 36% of the screen, between 300 and 340 (340 being an iPad split view's default).
@@ -36,7 +37,7 @@ export function SidebarItem(props: {
   return (
     <BaseButton
       selected={props.selected}
-      accessibilityLabel={props.value ? `${props.title}，${props.value}` : props.title}
+      accessibilityLabel={props.value ? t("common.label_value", { label: props.title, value: props.value }) : props.title}
       onPress={() => props.onPress()}
       class="min-h-12 flex-row items-center gap-3 rounded-[12px] px-3 py-2"
       classList={{ "bg-accent": props.selected, "active:bg-secondary": !props.selected }}

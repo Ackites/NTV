@@ -6,6 +6,7 @@ import { firstPlayableLine, lineCanPlay } from "../lib/playability";
 import { formatDuration } from "../lib/time";
 import { persisted } from "./persist";
 import { isSnapshot, type MediaKey, type MediaSnapshot, sameMedia, sameShow } from "./snapshot";
+import { t } from "../lib/i18n";
 
 export interface HistoryEntry {
   media: MediaSnapshot;
@@ -60,10 +61,10 @@ const isFinished = (e: HistoryEntry) => e.duration > 0 && e.position >= e.durati
 /** The share of this episode seen (0 to 1), 0 while the duration is unknown. */
 export const progressOf = (e: HistoryEntry) => (e.duration > 0 ? Math.min(1, e.position / e.duration) : 0);
 
-/** The card's caption: "第02集 · 剩余 32:26", or "第02集 · 已看完" once finished. */
+/** The card's caption: the episode with the time left, or the episode marked watched once finished. */
 export function progressCaption(e: HistoryEntry): string {
-  if (isFinished(e)) return `${e.episodeName} · 已看完`;
-  return e.duration > 0 ? `${e.episodeName} · 剩余 ${formatDuration(e.duration - e.position)}` : e.episodeName;
+  if (isFinished(e)) return t("history.finished", { episode: e.episodeName });
+  return e.duration > 0 ? t("history.remaining", { episode: e.episodeName, time: formatDuration(e.duration - e.position) }) : e.episodeName;
 }
 
 export interface ResumeTarget {

@@ -7,6 +7,7 @@
 // - otherwise a gesture, once started, is not given to the page's scrolling.
 // Locked, only a tap counts (showing the unlock button) and the other gestures do nothing. It only reports gestures while the playback page holds the state.
 import { cleanup, PanResponder, signal, View } from "nsh";
+import { t } from "../../lib/i18n";
 
 /** Moving more than this many points makes it a swipe, otherwise it is a tap or a long press. */
 const SLOP = 12;
@@ -103,7 +104,7 @@ export function PlayerGestures(props: {
 
   return (
     <View
-      accessibilityLabel="播放画面"
+      accessibilityLabel={t("player.picture")}
       class="absolute inset-0"
       onLayout={(e) => {
         size.set({ width: Math.max(1, e.bounds.size.width), height: Math.max(1, e.bounds.size.height) });

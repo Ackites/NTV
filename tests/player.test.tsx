@@ -4,7 +4,8 @@ import { expect, test } from "nsh/test";
 import { cmsWith, fakeDownloads, openApp } from "./fixtures";
 
 test("播放页：切换线路时尽量停在同一集，集数不够时落到最后一集", async () => {
-  const app = await openApp(cmsWith(
+  const app = await openApp(
+    cmsWith(
       "肖申克的救赎",
       "1994",
       "线路A$$$线路B",
@@ -39,6 +40,20 @@ test("播放设置：倍速与画面比例全局记住；没有时长时不能�
   await app.press("填充");
   await app.waitUntil(() => JSON.parse(app.storage()["ntv.player.v1"] ?? "{}").rate === 1.5);
   expect(JSON.parse(app.storage()["ntv.player.v1"]).resizeMode).toBe("fill");
+});
+
+test("the player in English: the play button, the settings panel and its labels", async () => {
+  const app = await openApp({ ...cmsWith("肖申克的救赎", "1994"), locale: "en-US" });
+  await app.waitFor("label:肖申克的救赎");
+  await app.press("label:肖申克的救赎");
+  await app.press("role:button[Play]");
+  await app.waitFor("甲站 · 第01集");
+  await app.press("role:button[Playback settings]");
+  await app.waitFor("Speed");
+  await app.waitFor("Skip the intro");
+  expect(app.accessibility("role:button[Skip the intro: set to the current position]")?.disabled).toBe(true);
+  await app.press("Fill");
+  await app.waitUntil(() => JSON.parse(app.storage()["ntv.player.v1"] ?? "{}").resizeMode === "fill");
 });
 
 test("播放页：全屏时锁屏，控制层只剩解锁钮，解锁后恢复", async () => {

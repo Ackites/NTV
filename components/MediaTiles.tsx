@@ -3,6 +3,7 @@
 import { Text, View } from "nsh";
 import type { Media } from "ntv-native";
 import { Artwork, GlassBackdrop, Icon, type IconName, Pressable, ProgressRing, TABLET } from "../ui";
+import { t } from "../lib/i18n";
 
 /** The fields a card needs, satisfied both by a media library plugin's item (Media) and by a snapshot in the history or the favorites. */
 export type TileMedia = Pick<Media, "title" | "poster" | "backdrop" | "year" | "rating"> & { subtitle?: string | null };
@@ -45,7 +46,7 @@ export function PosterTile(props: {
   selected?: boolean;
   class?: string;
 }) {
-  const label = () => (props.selected ? `${props.media.title}，已选中` : props.media.title);
+  const label = () => (props.selected ? t("common.selected_item", { name: props.media.title }) : props.media.title);
   return (
     <Pressable onPress={() => props.onPress()} accessibilityLabel={label()} class={`gap-1.5 ${props.class ?? ""}`}>
       <Artwork

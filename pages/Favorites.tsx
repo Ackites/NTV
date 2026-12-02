@@ -4,33 +4,34 @@ import { EditActions, SnapshotGrid } from "../components/SnapshotGrid";
 import { nav } from "../nav";
 import { allFavorites, clearFavorites, removeFavorite } from "../store/favorites";
 import { confirm, Empty, Page } from "../ui";
+import { t } from "../lib/i18n";
 
 export function Favorites() {
   const editing = signal(false);
   /** Deleting everything leaves edit mode by itself. */
   const isEditing = () => editing() && allFavorites().length > 0;
   const clear = async () => {
-    const ok = await confirm({ title: "清空收藏？", confirmLabel: "清空", destructive: true });
+    const ok = await confirm({ title: t("favorites.clear_confirm"), confirmLabel: t("common.clear_all"), destructive: true });
     if (ok) clearFavorites();
   };
   const actions = () => (
     <EditActions
       count={allFavorites().length}
       editing={isEditing()}
-      clearLabel="清空收藏"
+      clearLabel={t("favorites.clear")}
       onToggle={() => editing.update((e) => !e)}
       onClear={clear}
     />
   );
 
   return (
-    <Page title="收藏" onBack={() => nav.pop()} actions={actions()}>
+    <Page title={t("mine.favorites")} onBack={() => nav.pop()} actions={actions()}>
       <SnapshotGrid
         items={allFavorites()}
         editing={isEditing()}
-        removeLabel={(e) => `取消收藏${e.media.title}`}
+        removeLabel={(e) => t("favorites.remove_label", { name: e.media.title })}
         onRemove={(e) => removeFavorite(e.media)}
-        empty={<Empty icon="star" title="还没有收藏" />}
+        empty={<Empty icon="star" title={t("favorites.empty")} />}
       />
     </Page>
   );

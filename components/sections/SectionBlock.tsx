@@ -30,7 +30,7 @@ export function SectionBlock(props: {
     case "backdrops":
       return <MediaSection plugin={props.plugin} section={s} wide={props.wide} quiet={props.quiet} onMore={openList} />;
     case "tiles":
-      return <TileRow title={s.title} tiles={s.tiles} onOpen={(t) => openList(t.list, t.title)} />;
+      return <TileRow title={s.title} tiles={s.tiles} onOpen={(tile) => openList(tile.list, tile.title)} />;
     case "people":
       return <PeopleRow title={s.title} people={s.people} referer={referer} />;
     case "images":
@@ -56,7 +56,7 @@ function MediaSection(props: {
     () => listId,
     (id, { signal }) =>
       fetchList(props.plugin, id, 1, signal).catch((e) => {
-        console.warn(`区块 ${s.title} 加载失败：${errorMessage(e)}`);
+        console.warn(`loading the section ${s.title} failed: ${errorMessage(e)}`);
         throw e;
       }),
   );

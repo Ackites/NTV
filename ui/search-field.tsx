@@ -9,6 +9,7 @@ import { Input } from "nsh/base";
 import { IconButton } from "./button";
 import { GlassBackdrop } from "./glass";
 import { Icon } from "./icon";
+import { t } from "../lib/i18n";
 
 /** The spring of expanding and collapsing: slightly bouncy, settling in about 0.35 seconds. */
 const SPRING = { type: "spring", stiffness: 260, damping: 28 } as const;
@@ -69,7 +70,7 @@ export function SearchField(props: {
       </View>
       <If when={props.expanded && props.value}>
         <View class="absolute inset-y-0 right-1 justify-center">
-          <IconButton icon="close" label="清除" size="sm" onPress={() => props.onChange("")} />
+          <IconButton icon="close" label={t("common.clear")} size="sm" onPress={() => props.onChange("")} />
         </View>
       </If>
     </View>

@@ -3,6 +3,7 @@
 // Seasons: when a media library presents a multi-season show as one entry (TMDB) every season is a separate "film" (with its own source binding, downloads and resume position)
 // and the key carries the season number, while the favorites and the intro and end credits skipping go by the whole show (`sameShow`, `showKeyOf`). Libraries such as Douban list each season as its own entry, where the season number is empty.
 import type { Media, Season } from "ntv-native";
+import { t } from "../lib/i18n";
 
 /** Locating a media: the media library plugin id plus the entry id inside it, with the season number for a multi-season show. */
 export interface MediaKey {
@@ -39,8 +40,8 @@ export const showKeyOf = (m: MediaKey) => `${m.catalog}|${m.id}`;
 /** A media's string key (a list key, a binding's storage key), carrying the season number for a multi-season show. */
 export const mediaKeyOf = (m: MediaKey) => (m.season ? `${showKeyOf(m)}|s${m.season}` : showKeyOf(m));
 
-/** A season's name: the plugin's ("第 2 季") or "第 N 季" without one. */
-export const seasonLabel = (s: Season) => s.title ?? `第 ${s.number} 季`;
+/** A season's name: the plugin's, or "Season N" in the language shown without one. A snapshot keeps the title it was taken with. */
+export const seasonLabel = (s: Season) => s.title ?? t("media.season", { number: s.number });
 
 /**
  * Builds a snapshot from an entry a media library plugin gives. With a season it is that season: the season name after the title and that season's poster and year.

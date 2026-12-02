@@ -1,10 +1,11 @@
 // List ordering: the user adjusts the priority of the playback sources and the web resolvers (a long press on a row: move to the front, move up, move down). It holds no state.
+import { t } from "./i18n";
 
 /** A way of moving. */
 export type Move = "top" | "up" | "down";
 
-/** The menu's move items (their display names). */
-export const MOVE_LABELS: Record<Move, string> = { top: "移到最前", up: "上移", down: "下移" };
+/** A menu item's name for a move. */
+export const moveLabel = (move: Move) => (move === "top" ? t("common.move.top") : move === "up" ? t("common.move.up") : t("common.move.down"));
 
 /** The new array with item `index` moved by `move`, returned as it is when it cannot move (already first or last, or an invalid index). */
 export function moved<T>(list: readonly T[], index: number, move: Move): T[] {

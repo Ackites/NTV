@@ -2,8 +2,9 @@
 // Shared by the plugins page, the plugin repository page and the plugin detail, so one capability looks the same everywhere.
 import type { Capability } from "ntv-native";
 import { Scroll } from "nsh";
-import { CAPABILITY_LABELS } from "../lib/plugin-source";
+import { capabilityLabel } from "../lib/plugin-source";
 import { Chip, type IconName, IconTile, type TileColor } from "../ui";
+import { t } from "../lib/i18n";
 
 /** The order the capabilities appear in. */
 export const CAPABILITY_ORDER: readonly Capability[] = ["catalog", "source", "resolver", "theme"];
@@ -23,8 +24,8 @@ export function CapabilityTile(props: { provides: readonly Capability[]; active:
   return <IconTile icon={look().icon} color={props.active ? look().color : "gray"} />;
 }
 
-/** The capabilities provided, joined with an enumeration comma ("媒体库、主题"). */
-export const capabilityNames = (provides: readonly Capability[]) => provides.map((c) => CAPABILITY_LABELS[c]).join("、");
+/** The capabilities provided, joined the way the language lists things. */
+export const capabilityNames = (provides: readonly Capability[]) => provides.map(capabilityLabel).join(t("common.list_separator"));
 
 /** Filtering by capability: "全部" plus the capabilities appearing in the list (none for those no plugin provides). A `value` of null means all. */
 export function CapabilityFilter(props: {
@@ -35,9 +36,9 @@ export function CapabilityFilter(props: {
   const shown = () => CAPABILITY_ORDER.filter((c) => props.present.includes(c));
   return (
     <Scroll horizontal scrollbar={false} class="-mx-4" contentClass="flex-row gap-2 px-4">
-      <Chip label="全部" selected={props.value === null} onPress={() => props.onChange(null)} />
+      <Chip label={t("common.all")} selected={props.value === null} onPress={() => props.onChange(null)} />
       <Each of={shown()} key={(c) => c}>
-        {(c) => <Chip label={CAPABILITY_LABELS[c()]} selected={props.value === c()} onPress={() => props.onChange(c())} />}
+        {(c) => <Chip label={capabilityLabel(c())} selected={props.value === c()} onPress={() => props.onChange(c())} />}
       </Each>
     </Scroll>
   );

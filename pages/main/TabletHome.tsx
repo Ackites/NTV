@@ -16,6 +16,7 @@ import { activeProgress, watchDownloads } from "../../store/downloads";
 import { imageReferer } from "../../store/plugins";
 import { Button, GUTTER_X, IconButton, ProgressRing, SearchField } from "../../ui";
 import { Home } from "../Home";
+import { t } from "../../lib/i18n";
 
 /** The height (points) of the top bar. */
 const BAR = 64;
@@ -89,7 +90,7 @@ export function TabletHome(props: { onReady: () => void }) {
               catalog={plugin.manifest.id}
               referer={imageReferer(plugin)}
               feed={search.feed}
-              emptyTitle="没有找到相关影视"
+              emptyTitle={t("search.empty")}
               tabBar
             />
           </If>
@@ -129,22 +130,22 @@ function TopBar(props: {
           onSubmit={props.onSubmit}
           expanded={props.searching}
           onExpand={props.onExpand}
-          label="搜索"
-          placeholder="电影、剧集、综艺"
-          accessibilityLabel="搜索片名"
+          label={t("main.search")}
+          placeholder={t("search.placeholder")}
+          accessibilityLabel={t("search.label")}
         />
         <If
           when={props.searching}
           else={
             <>
               <View class="flex-1" />
-              <IconButton icon="film" label="片库" variant="glass" onPress={() => nav.push({ name: "library" })} />
+              <IconButton icon="film" label={t("main.library")} variant="glass" onPress={() => nav.push({ name: "library" })} />
               <DownloadsButton />
-              <IconButton icon="user" label="我的" variant="glass" onPress={() => openSettings()} />
+              <IconButton icon="user" label={t("mine.title")} variant="glass" onPress={() => openSettings()} />
             </>
           }
         >
-          <Button label="取消" variant="ghost" size="sm" onPress={props.onCancel} />
+          <Button label={t("common.cancel")} variant="ghost" size="sm" onPress={props.onCancel} />
         </If>
       </View>
     </View>
@@ -155,7 +156,7 @@ function TopBar(props: {
 function DownloadsButton() {
   return (
     <View class="relative">
-      <IconButton icon="download" label="下载" variant="glass" onPress={() => nav.push({ name: "downloads" })} />
+      <IconButton icon="download" label={t("mine.downloads")} variant="glass" onPress={() => nav.push({ name: "downloads" })} />
       <If when={activeProgress() !== null}>
         <View class="absolute -inset-1" style={{ pointerEvents: "none" }}>
           <ProgressRing value={activeProgress() ?? 0} stroke={2} />

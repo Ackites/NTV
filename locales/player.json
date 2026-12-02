@@ -1,0 +1,235 @@
+{
+  "_version": 2,
+  "player.progress": {
+    "en": "Playback position",
+    "zh": "播放进度"
+  },
+  "player.aspect.fit": {
+    "en": "Fit",
+    "zh": "适应"
+  },
+  "player.aspect.fill": {
+    "en": "Fill",
+    "zh": "填充"
+  },
+  "player.subtitle_size.small": {
+    "en": "Small",
+    "zh": "小"
+  },
+  "player.subtitle_size.normal": {
+    "en": "Normal",
+    "zh": "标准"
+  },
+  "player.subtitle_size.large": {
+    "en": "Large",
+    "zh": "大"
+  },
+  "player.subtitle_size.xlarge": {
+    "en": "Extra large",
+    "zh": "特大"
+  },
+  "player.next_episode": {
+    "en": "Next episode",
+    "zh": "下一集"
+  },
+  "player.episodes": {
+    "en": "Episodes",
+    "zh": "选集"
+  },
+  "player.lines": {
+    "en": "Lines",
+    "zh": "线路"
+  },
+  "player.settings": {
+    "en": "Playback settings",
+    "zh": "播放设置"
+  },
+  "player.skip_back": {
+    "en": "Back 10 seconds",
+    "zh": "后退 10 秒"
+  },
+  "player.skip_forward": {
+    "en": "Forward 10 seconds",
+    "zh": "前进 10 秒"
+  },
+  "player.pause": {
+    "en": "Pause",
+    "zh": "暂停"
+  },
+  "player.fullscreen": {
+    "en": "Full screen",
+    "zh": "全屏"
+  },
+  "player.exit_fullscreen": {
+    "en": "Exit full screen",
+    "zh": "退出全屏"
+  },
+  "player.lock": {
+    "en": "Lock the screen",
+    "zh": "锁屏"
+  },
+  "player.unlock": {
+    "en": "Unlock",
+    "zh": "解锁"
+  },
+  "player.picture": {
+    "en": "Video",
+    "zh": "播放画面"
+  },
+  "player.brightness_value": {
+    "en": "Brightness %{percent}%",
+    "zh": "亮度 %{percent}%"
+  },
+  "player.volume_value": {
+    "en": "Volume %{percent}%",
+    "zh": "音量 %{percent}%"
+  },
+  "player.speed": {
+    "en": "Speed",
+    "zh": "倍速"
+  },
+  "player.quality": {
+    "en": "Quality",
+    "zh": "清晰度"
+  },
+  "player.quality_auto": {
+    "en": "Auto",
+    "zh": "自动"
+  },
+  "player.quality_auto_playing": {
+    "en": "Auto · %{tier}",
+    "zh": "自动 · %{tier}"
+  },
+  "player.aspect": {
+    "en": "Aspect ratio",
+    "zh": "画面"
+  },
+  "player.skip_intro": {
+    "en": "Skip the intro",
+    "zh": "跳过片头"
+  },
+  "player.skip_outro": {
+    "en": "Skip the credits",
+    "zh": "跳过片尾"
+  },
+  "player.audio_track": {
+    "en": "Audio",
+    "zh": "音轨"
+  },
+  "player.audio_delay": {
+    "en": "Audio delay",
+    "zh": "音频延迟"
+  },
+  "player.subtitles": {
+    "en": "Subtitles",
+    "zh": "字幕"
+  },
+  "player.off": {
+    "en": "Off",
+    "zh": "关闭"
+  },
+  "player.subtitle_size": {
+    "en": "Subtitle size",
+    "zh": "字幕大小"
+  },
+  "player.subtitle_background": {
+    "en": "Subtitle background",
+    "zh": "字幕底色"
+  },
+  "player.subtitle_outline": {
+    "en": "Outline",
+    "zh": "描边"
+  },
+  "player.subtitle_box": {
+    "en": "Translucent box",
+    "zh": "半透明底"
+  },
+  "player.subtitle_delay": {
+    "en": "Subtitle delay",
+    "zh": "字幕延迟"
+  },
+  "player.info": {
+    "en": "Info",
+    "zh": "信息"
+  },
+  "player.delay_more": {
+    "en": "%{title}: plus %{seconds} seconds",
+    "zh": "%{title}增加 %{seconds} 秒"
+  },
+  "player.delay_less": {
+    "en": "%{title}: minus %{seconds} seconds",
+    "zh": "%{title}减少 %{seconds} 秒"
+  },
+  "player.reset": {
+    "en": "Reset",
+    "zh": "归零"
+  },
+  "player.reset_label": {
+    "en": "%{title}: reset",
+    "zh": "%{title}归零"
+  },
+  "player.skip_off": {
+    "en": "Off",
+    "zh": "关"
+  },
+  "player.set_current": {
+    "en": "Set to now",
+    "zh": "设为当前"
+  },
+  "player.set_current_label": {
+    "en": "%{title}: set to the current position",
+    "zh": "%{title}设为当前位置"
+  },
+  "player.clear_label": {
+    "en": "%{title}: clear",
+    "zh": "清除%{title}"
+  },
+  "player.delay_zero": {
+    "en": "0 s",
+    "zh": "0 秒"
+  },
+  "player.delay_value": {
+    "en": "%{value} s",
+    "zh": "%{value} 秒"
+  },
+  "player.info.picture": {
+    "en": "Picture",
+    "zh": "画面"
+  },
+  "player.info.video": {
+    "en": "Video",
+    "zh": "视频"
+  },
+  "player.info.video_decoder": {
+    "en": "Video decoder",
+    "zh": "视频解码"
+  },
+  "player.info.audio": {
+    "en": "Audio",
+    "zh": "音频"
+  },
+  "player.info.audio_decoder": {
+    "en": "Audio decoder",
+    "zh": "音频解码"
+  },
+  "player.info.dropped": {
+    "en": "Dropped frames",
+    "zh": "丢帧"
+  },
+  "player.info.display": {
+    "en": "Display",
+    "zh": "屏幕"
+  },
+  "player.resolve_failed": {
+    "en": "Could not resolve the playback address: %{reason}",
+    "zh": "无法解析播放地址：%{reason}"
+  },
+  "player.failed": {
+    "en": "Playback failed: %{reason}",
+    "zh": "播放失败：%{reason}"
+  },
+  "player.cast": {
+    "en": "Cast",
+    "zh": "投屏"
+  }
+}

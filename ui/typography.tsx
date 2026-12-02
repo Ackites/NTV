@@ -4,6 +4,7 @@ import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { GUTTER_X } from "./layout";
 import { PRESS_TRANSITION, touchSlop } from "./press";
+import { t } from "../lib/i18n";
 
 /** A section title: the title on the left and an optional accent colored action on the right ("查看全部" by default), with the page margins either side (16 on a phone, 32 on a tablet) lining it up with the rows below. */
 export function SectionHeader(props: { title: string; action?: string; onAction?: () => void; class?: string }) {
@@ -20,7 +21,7 @@ export function SectionHeader(props: { title: string; action?: string; onAction?
             class="h-7 justify-center active:opacity-60"
             style={PRESS_TRANSITION}
           >
-            <Text class="text-[17px] text-highlight">{props.action ?? "查看全部"}</Text>
+            <Text class="text-[17px] text-highlight">{props.action ?? t("common.see_all")}</Text>
           </BaseButton>
         )}
       </If>

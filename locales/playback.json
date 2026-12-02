@@ -1,0 +1,87 @@
+{
+  "_version": 2,
+  "playback.source_deleted": {
+    "en": "This playback source was deleted, so there is no address to play",
+    "zh": "这个播放源已删除，取不到播放地址"
+  },
+  "playback.source_unavailable": {
+    "en": "The playback source “%{name}” is unavailable now (its plugin was deleted or its settings are incomplete)",
+    "zh": "播放源「%{name}」现在不可用（插件已删除或配置项没填全）"
+  },
+  "playback.no_address": {
+    "en": "“%{name}” could not get a playback address",
+    "zh": "「%{name}」没能取到播放地址"
+  },
+  "playback.no_resolver": {
+    "en": "No plugin can resolve this address",
+    "zh": "没有能解析这个地址的插件"
+  },
+  "playback.resolve_failed": {
+    "en": "“%{name}” could not resolve this address",
+    "zh": "「%{name}」没能解析这个地址"
+  },
+  "playback.seasons": {
+    "en": "Seasons",
+    "zh": "季"
+  },
+  "playback.episodes_count": {
+    "en": "Episodes (%{count})",
+    "zh": "选集（%{count}）"
+  },
+  "playback.source": {
+    "en": "Source",
+    "zh": "播放源"
+  },
+  "playback.download": {
+    "en": "Download",
+    "zh": "下载"
+  },
+  "playback.finding": {
+    "en": "Finding a playback source",
+    "zh": "正在查找播放源"
+  },
+  "playback.find_again": {
+    "en": "Find a playback source again",
+    "zh": "重新查找播放源"
+  },
+  "playback.resume_at": {
+    "en": "Resume %{time}",
+    "zh": "继续播放 %{time}"
+  },
+  "playback.resume_episode": {
+    "en": "Resume %{episode} %{time}",
+    "zh": "继续播放 %{episode} %{time}"
+  },
+  "playback.resume": {
+    "en": "Resume",
+    "zh": "继续播放"
+  },
+  "playback.play": {
+    "en": "Play",
+    "zh": "播放"
+  },
+  "playback.add_source": {
+    "en": "Add a playback source",
+    "zh": "添加播放源"
+  },
+  "playback.choose_source": {
+    "en": "Choose a playback source",
+    "zh": "选择播放源"
+  },
+  "playback.change_source": {
+    "en": "Change the playback source",
+    "zh": "更换播放源"
+  },
+  "playback.change_source_current": {
+    "en": "Change the playback source (now %{name})",
+    "zh": "更换播放源，当前：%{name}"
+  },
+  "playback.find_failed": {
+    "en": "Finding failed: %{reason}",
+    "zh": "查找失败：%{reason}"
+  },
+  "playback.no_match": {
+    "en": "No matching playback source",
+    "zh": "没有找到匹配的播放源"
+  }
+}

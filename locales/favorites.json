@@ -1,0 +1,19 @@
+{
+  "_version": 2,
+  "favorites.clear_confirm": {
+    "en": "Clear the favorites?",
+    "zh": "清空收藏？"
+  },
+  "favorites.clear": {
+    "en": "Clear favorites",
+    "zh": "清空收藏"
+  },
+  "favorites.remove_label": {
+    "en": "Remove %{name} from favorites",
+    "zh": "取消收藏%{name}"
+  },
+  "favorites.empty": {
+    "en": "No favorites yet",
+    "zh": "还没有收藏"
+  }
+}

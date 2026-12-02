@@ -5,6 +5,7 @@ import { nav } from "../nav";
 import { fetchList } from "../store/catalog";
 import { imageReferer, pluginById } from "../store/plugins";
 import { Centered, Empty, Page } from "../ui";
+import { t } from "../lib/i18n";
 
 export function MediaList(props: { catalog: string; listId: string; title: string }) {
   const plugin = pluginById(props.catalog);
@@ -15,8 +16,8 @@ export function MediaList(props: { catalog: string; listId: string; title: strin
   );
   return (
     <Page title={props.title} onBack={() => nav.pop()}>
-      <If when={plugin} else={<Centered><Empty icon="alert" title="插件不存在" /></Centered>}>
-        {(p) => <MediaGrid catalog={props.catalog} referer={imageReferer(p())} feed={feed} emptyTitle="这个榜单暂无内容" />}
+      <If when={plugin} else={<Centered><Empty icon="alert" title={t("plugins.missing")} /></Centered>}>
+        {(p) => <MediaGrid catalog={props.catalog} referer={imageReferer(p())} feed={feed} emptyTitle={t("media.list_empty")} />}
       </If>
     </Page>
   );

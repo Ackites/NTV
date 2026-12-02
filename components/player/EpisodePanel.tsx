@@ -4,6 +4,7 @@ import { type JSX, Scroll, View } from "nsh";
 import type { PlayLine } from "ntv-native";
 import { canPlay, lineCanPlay } from "../../lib/playability";
 import { Chip, GUTTER_X, PanelSection, SectionHeader } from "../../ui";
+import { t } from "../../lib/i18n";
 
 export function EpisodePanel(props: {
   lines: PlayLine[];
@@ -31,7 +32,7 @@ export function EpisodePanel(props: {
   return (
     <>
       <If when={playableLines() > 1}>
-        <Section title="线路">
+        <Section title={t("player.lines")}>
           <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-2 ${inset}`}>
             <Each of={props.lines}>
               {(l, index) => (
@@ -49,7 +50,7 @@ export function EpisodePanel(props: {
           </Scroll>
         </Section>
       </If>
-      <Section title={`选集（${current()?.episodes.length ?? 0}）`}>
+      <Section title={t("playback.episodes_count", { count: current()?.episodes.length ?? 0 })}>
         <View class={`flex-row flex-wrap gap-2 ${inset}`}>
           <Each of={current()?.episodes ?? []}>
             {(e, index) => (

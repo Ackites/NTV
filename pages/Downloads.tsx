@@ -6,6 +6,7 @@ import { groupCaption } from "../lib/download-label";
 import { nav } from "../nav";
 import { allDownloads, downloadGroups, removeDownloads, watchDownloads } from "../store/downloads";
 import { confirm, Empty, Page } from "../ui";
+import { t } from "../lib/i18n";
 
 export function Downloads() {
   cleanup(watchDownloads());
@@ -13,29 +14,29 @@ export function Downloads() {
   const groups = () => downloadGroups();
   const isEditing = () => editing() && groups().length > 0;
   const clear = async () => {
-    const ok = await confirm({ title: "删除全部下载？", confirmLabel: "删除", destructive: true });
+    const ok = await confirm({ title: t("downloads.delete_all_confirm"), confirmLabel: t("common.delete"), destructive: true });
     if (ok) for (const g of groups()) removeDownloads(g.media);
   };
   const actions = () => (
     <EditActions
       count={allDownloads().length}
       editing={isEditing()}
-      clearLabel="删除全部下载"
+      clearLabel={t("downloads.delete_all")}
       onToggle={() => editing.update((e) => !e)}
       onClear={clear}
     />
   );
 
   return (
-    <Page title="下载" onBack={() => nav.pop()} actions={actions()}>
+    <Page title={t("mine.downloads")} onBack={() => nav.pop()} actions={actions()}>
       <SnapshotGrid
         items={groups()}
         editing={isEditing()}
         caption={(g) => groupCaption(g.items)}
-        removeLabel={(g) => `删除${g.media.title}的下载`}
+        removeLabel={(g) => t("downloads.delete_media_label", { name: g.media.title })}
         onRemove={(g) => removeDownloads(g.media)}
         onPress={(g) => nav.push({ name: "download-detail", catalog: g.media.catalog, id: g.media.id, season: g.media.season ?? null })}
-        empty={<Empty icon="download" title="还没有下载" />}
+        empty={<Empty icon="download" title={t("downloads.empty")} />}
       />
     </Page>
   );

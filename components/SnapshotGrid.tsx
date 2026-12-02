@@ -7,6 +7,7 @@ import { type MediaSnapshot, mediaKeyOf } from "../store/snapshot";
 import { Button, IconButton, PAGE_END } from "../ui";
 import { PosterTile } from "./MediaTiles";
 import { PosterGrid } from "./PosterGrid";
+import { t } from "../lib/i18n";
 
 export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
   items: T[];
@@ -72,7 +73,7 @@ export function EditActions(props: {
       <If when={props.editing}>
         <IconButton icon="trash" variant="glass" label={props.clearLabel} onPress={() => props.onClear()} />
       </If>
-      <Button label={props.editing ? "完成" : "编辑"} variant="glass" size="sm" onPress={() => props.onToggle()} />
+      <Button label={props.editing ? t("common.done") : t("common.edit")} variant="glass" size="sm" onPress={() => props.onToggle()} />
     </If>
   );
 }

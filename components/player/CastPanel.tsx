@@ -3,16 +3,17 @@
 import { Text, View } from "nsh";
 import { castDevices, searchDevices } from "../../store/cast";
 import { IconButton, IconTile, ListItem, PanelSection, Separator, Spinner } from "../../ui";
+import { t } from "../../lib/i18n";
 
 export function CastPanel(props: { onPick: (device: { id: string; name: string }) => void }) {
   searchDevices();
   const d = () => castDevices();
   return (
     <PanelSection
-      title={d().devices.length > 0 ? `设备（${d().devices.length}）` : "设备"}
+      title={d().devices.length > 0 ? t("cast.devices_count", { count: d().devices.length }) : t("cast.devices")}
       trailing={
         <If when={!d().searching} else={<Spinner size="sm" />}>
-          <IconButton icon="refresh" label="重新搜索" variant="ghost" size="sm" onPress={searchDevices} />
+          <IconButton icon="refresh" label={t("cast.search_again")} variant="ghost" size="sm" onPress={searchDevices} />
         </If>
       }
     >
@@ -33,7 +34,7 @@ export function CastPanel(props: { onPick: (device: { id: string; name: string }
       </Each>
       <If when={d().error}>{(error) => <Text class="px-4 text-[13px] text-destructive">{error()}</Text>}</If>
       <If when={!d().searching && !d().error && d().devices.length === 0}>
-        <Text class="px-4 text-[15px] text-muted-foreground">没有找到设备</Text>
+        <Text class="px-4 text-[15px] text-muted-foreground">{t("cast.no_devices")}</Text>
       </If>
     </PanelSection>
   );

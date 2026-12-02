@@ -1,0 +1,75 @@
+{
+  "_version": 2,
+  "sources.empty": {
+    "en": "No playback sources yet",
+    "zh": "还没有播放源"
+  },
+  "sources.added_count": {
+    "en": "%{count} added",
+    "zh": "已添加 %{count} 个"
+  },
+  "sources.unavailable": {
+    "en": "Unavailable",
+    "zh": "不可用"
+  },
+  "sources.plugin_deleted": {
+    "en": "The plugin was deleted (%{id})",
+    "zh": "插件已删除（%{id}）"
+  },
+  "sources.no_plugins": {
+    "en": "No plugin provides playback sources",
+    "zh": "没有提供播放源的插件"
+  },
+  "sources.choose_plugin": {
+    "en": "Choose a plugin",
+    "zh": "选择插件"
+  },
+  "sources.duplicate": {
+    "en": "This playback source is already added",
+    "zh": "这个播放源已经添加过了"
+  },
+  "sources.configure_first": {
+    "en": "Set up “%{name}” first",
+    "zh": "先配置「%{name}」"
+  },
+  "sources.configure": {
+    "en": "Set it up",
+    "zh": "去配置"
+  },
+  "sources.name": {
+    "en": "Name",
+    "zh": "名称"
+  },
+  "sources.name_placeholder": {
+    "en": "e.g. My resource site",
+    "zh": "如：我的资源站"
+  },
+  "sources.test_save": {
+    "en": "Test and save",
+    "zh": "测试并保存"
+  },
+  "sources.testing": {
+    "en": "Testing the connection",
+    "zh": "正在测试连接"
+  },
+  "sources.delete_confirm": {
+    "en": "Delete “%{name}”?",
+    "zh": "删除“%{name}”？"
+  },
+  "sources.delete_description": {
+    "en": "Once deleted it has to be added again.",
+    "zh": "删除后需要重新添加。"
+  },
+  "sources.edit": {
+    "en": "Edit the playback source",
+    "zh": "编辑播放源"
+  },
+  "sources.deleted": {
+    "en": "This playback source was deleted",
+    "zh": "这个播放源已删除"
+  },
+  "sources.delete": {
+    "en": "Delete the playback source",
+    "zh": "删除播放源"
+  }
+}

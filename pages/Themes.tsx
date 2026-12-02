@@ -9,6 +9,7 @@ import { originText, type Plugin, pluginsProviding } from "../store/plugins";
 import { isConfigured } from "../store/settings";
 import { activeTheme, setActiveTheme } from "../store/theme";
 import { IconTile, ListItem, ListSection, Page, PageBody, Separator, Spinner } from "../ui";
+import { t } from "../lib/i18n";
 
 export function Themes() {
   /** The id of the plugin being applied. */
@@ -36,19 +37,19 @@ export function Themes() {
       await applyTheme(plugin);
       setActiveTheme(plugin);
     } catch (e) {
-      if (alive) error.set(`主题套用失败：${errorMessage(e)}`);
+      if (alive) error.set(t("themes.apply_failed", { reason: errorMessage(e) }));
     } finally {
       if (alive) busy.set(null);
     }
   };
 
   return (
-    <Page title="主题" onBack={() => nav.pop()}>
+    <Page title={t("mine.themes")} onBack={() => nav.pop()}>
       <PageBody class="gap-3">
         <ListSection>
           <ListItem
-            title="默认"
-            subtitle="内置"
+            title={t("mine.theme.default")}
+            subtitle={t("plugins.origin.builtin")}
             leading={<IconTile icon="sparkles" color={current() === null ? "purple" : "gray"} />}
             trailing={<ChoiceMark plugin={null} chosen={current() === null} />}
             onPress={() => choose(null)}

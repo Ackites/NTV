@@ -14,6 +14,7 @@ import { instanceById, removeInstance, updateInstance } from "../store/instances
 import { pluginById } from "../store/plugins";
 import { loginAt, refOf } from "../store/settings";
 import { Button, Centered, confirm, Empty, Field, Page, PageBody, TextField } from "../ui";
+import { t } from "../lib/i18n";
 
 export function SourceEdit(props: { id: string }) {
   const instance = instanceById(props.id);
@@ -57,7 +58,7 @@ export function SourceEdit(props: { id: string }) {
       busy.set(false);
       save();
     } catch (e) {
-      if (alive) error.set(`连接失败：${errorMessage(e)}`);
+      if (alive) error.set(t("common.connection_failed", { reason: errorMessage(e) }));
     } finally {
       if (alive) busy.set(false);
     }
@@ -65,9 +66,9 @@ export function SourceEdit(props: { id: string }) {
   const remove = async () => {
     if (!instance) return;
     const ok = await confirm({
-      title: `删除“${instance.name}”？`,
-      description: "删除后需要重新添加。",
-      confirmLabel: "删除",
+      title: t("sources.delete_confirm", { name: instance.name }),
+      description: t("sources.delete_description"),
+      confirmLabel: t("common.delete"),
       destructive: true,
     });
     if (!ok) return;
@@ -76,16 +77,16 @@ export function SourceEdit(props: { id: string }) {
   };
 
   return (
-    <Page title="编辑播放源" onBack={() => nav.pop()}>
-      <If when={instance} else={<Centered><Empty icon="server" title="这个播放源已删除" /></Centered>}>
+    <Page title={t("sources.edit")} onBack={() => nav.pop()}>
+      <If when={instance} else={<Centered><Empty icon="server" title={t("sources.deleted")} /></Centered>}>
         {(i) => (
           <PageBody class="gap-5">
-            <Field label="名称">
+            <Field label={t("sources.name")}>
               <TextField
                 value={name()}
                 onChange={(v) => name.set(v)}
-                placeholder="如：我的资源站"
-                accessibilityLabel="名称"
+                placeholder={t("sources.name_placeholder")}
+                accessibilityLabel={t("sources.name")}
                 returnKeyType="done"
                 onSubmit={save}
                 clearable
@@ -106,9 +107,9 @@ export function SourceEdit(props: { id: string }) {
             <View class="flex-row gap-3">
               <If when={login()}>
                 <Button
-                  label="扫码登录"
-                  busyLabel="正在测试连接"
-                  accessibilityLabel="扫码登录"
+                  label={t("login.qr_title")}
+                  busyLabel={t("sources.testing")}
+                  accessibilityLabel={t("login.qr_title")}
                   icon="scan"
                   size="lg"
                   variant="secondary"
@@ -117,13 +118,13 @@ export function SourceEdit(props: { id: string }) {
                   onPress={() => scanning.set(true)}
                 />
               </If>
-              <Button label="保存" icon="check" size="lg" disabled={!name().trim()} class="flex-1" onPress={save} />
+              <Button label={t("common.save")} icon="check" size="lg" disabled={!name().trim()} class="flex-1" onPress={save} />
             </View>
             <If when={error()}>{(e) => <Text class="px-1 text-[15px] text-destructive">{e()}</Text>}</If>
             <If when={login() ? plugin() : undefined}>
               {(p) => <QrLoginPanel plugin={p()} config={merged()} open={scanning()} onClose={() => scanning.set(false)} onDone={(v) => void loggedIn(v)} />}
             </If>
-            <Button label="删除播放源" icon="trash" variant="danger" class="self-stretch" onPress={remove} />
+            <Button label={t("sources.delete")} icon="trash" variant="danger" class="self-stretch" onPress={remove} />
           </PageBody>
         )}
       </If>

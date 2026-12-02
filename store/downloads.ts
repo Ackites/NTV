@@ -130,7 +130,7 @@ async function renew(d: Download, expired: boolean) {
     await Downloads.renew(d.id, fresh.url, fresh.headers, fresh.expiresAt ?? null);
     lastRenew.set(d.id, { at: Date.now(), ok: true });
   } catch (e) {
-    console.warn(`ntv.downloads 续期失败 ${d.id}：${e instanceof Error ? e.message : String(e)}`);
+    console.warn(`ntv.downloads: renewing ${d.id} failed: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
     renewing.delete(d.id);
   }
@@ -222,7 +222,7 @@ const discarded = new Set<string>();
 function removeUnreadable(id: string) {
   if (discarded.has(id)) return;
   discarded.add(id);
-  console.warn(`ntv.downloads 删除读不了的下载 ${id}`);
+  console.warn(`ntv.downloads: deleting the unreadable download ${id}`);
   Downloads.remove(id);
 }
 

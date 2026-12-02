@@ -7,6 +7,7 @@ import { originText, type Plugin, pluginsProviding } from "../store/plugins";
 import { isConfigured } from "../store/settings";
 import { ChoiceMark } from "../components/ChoiceMark";
 import { IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
+import { t } from "../lib/i18n";
 
 export function Catalogs() {
   const choose = (plugin: Plugin) => {
@@ -14,7 +15,7 @@ export function Catalogs() {
     else setPrimaryCatalog(plugin);
   };
   return (
-    <Page title="首页来源" onBack={() => nav.pop()}>
+    <Page title={t("mine.catalogs")} onBack={() => nav.pop()}>
       <PageBody>
         <ListSection>
           <Each of={pluginsProviding("catalog")} key={(p) => p.manifest.id}>

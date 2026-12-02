@@ -1,10 +1,12 @@
 // Unit tests for parsing the plugin repository (index).
+import { setLocale } from "nsh/i18n";
 import { expect, test } from "nsh/test";
 import { parseIndex } from "./plugin-index";
 
 const BASE = "https://repo.example/ntv/index.json";
 
 test("插件仓库：相对地址换成绝对地址，功能只认识的，无效与重复的条目跳过", () => {
+  setLocale("zh-CN");
   const index = parseIndex(
     JSON.stringify({
       ntvPluginIndex: 2,
@@ -30,6 +32,7 @@ test("插件仓库：相对地址换成绝对地址，功能只认识的，无�
 });
 
 test("插件仓库：不是仓库时为 null，格式不对、太新或太旧时报错", () => {
+  setLocale("zh-CN");
   expect(parseIndex("// ==NTVPlugin==", BASE)).toBe(null);
   expect(parseIndex('{"name":"普通 JSON"}', BASE)).toBe(null);
   expect(parseIndex("{坏", BASE)).toBe(null);

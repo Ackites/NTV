@@ -7,6 +7,7 @@ import { openMedia } from "../nav";
 import { Button, Empty, PAGE_END, Spinner } from "../ui";
 import { PosterTile } from "./MediaTiles";
 import { PosterGrid } from "./PosterGrid";
+import { t } from "../lib/i18n";
 
 export function MediaGrid(props: {
   /** The id of the media library plugin the item belongs to. */
@@ -25,15 +26,15 @@ export function MediaGrid(props: {
         <Spinner />
       </If>
       <If when={feed.items().length > 0 && !!feed.error()}>
-        <Button label="加载失败，点此重试" variant="secondary" size="sm" onPress={feed.retry} />
+        <Button label={t("common.load_failed_retry")} variant="secondary" size="sm" onPress={feed.retry} />
       </If>
     </View>
   );
   const empty = (
     <If when={feed.error()} else={<If when={feed.loading()} else={<Empty icon="film" title={props.emptyTitle} />}><Spinner /></If>}>
       {(error) => (
-        <Empty icon="alert" title="加载失败" description={errorMessage(error())}>
-          <Button label="重试" icon="refresh" variant="secondary" onPress={feed.retry} />
+        <Empty icon="alert" title={t("common.load_failed")} description={errorMessage(error())}>
+          <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={feed.retry} />
         </Empty>
       )}
     </If>

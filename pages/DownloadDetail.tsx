@@ -17,6 +17,7 @@ import {
 import { historyOf } from "../store/history";
 import { sameMedia } from "../store/snapshot";
 import { IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
+import { t } from "../lib/i18n";
 
 export function DownloadDetail(props: { catalog: string; id: string; season: number | null }) {
   cleanup(watchDownloads());
@@ -64,7 +65,7 @@ export function DownloadDetail(props: { catalog: string; id: string; season: num
   };
 
   return (
-    <Page title={group()?.media.title ?? "下载"} onBack={() => nav.pop()}>
+    <Page title={group()?.media.title ?? t("mine.downloads")} onBack={() => nav.pop()}>
       <PageBody>
         <Each of={lines()} key={(l) => l.name}>
           {(line) => (
@@ -101,12 +102,12 @@ function Actions(props: { download: Download }) {
   return (
     <View class="flex-row gap-1">
       <If when={d().state === "downloading" || d().state === "queued"}>
-        <IconButton icon="pause" label={`暂停${name()}`} size="sm" onPress={() => pauseDownload(d().id)} />
+        <IconButton icon="pause" label={t("downloads.pause_label", { name: name() })} size="sm" onPress={() => pauseDownload(d().id)} />
       </If>
       <If when={d().state === "paused" || d().state === "failed"}>
-        <IconButton icon="play" label={`继续下载${name()}`} size="sm" onPress={() => resumeDownload(d().id)} />
+        <IconButton icon="play" label={t("downloads.resume_label", { name: name() })} size="sm" onPress={() => resumeDownload(d().id)} />
       </If>
-      <IconButton icon="trash" label={`删除${name()}`} size="sm" onPress={() => removeDownload(d().id)} />
+      <IconButton icon="trash" label={t("common.delete_label", { name: name() })} size="sm" onPress={() => removeDownload(d().id)} />
     </View>
   );
 }

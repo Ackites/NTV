@@ -33,7 +33,7 @@ export function imageSource(url: string, referer?: string | null): Promise<strin
   const loading = limited(() => download(url, referer, RETRIES));
   loading.catch((e) => {
     cache.delete(key);
-    console.warn(`图片加载失败：${url}`, String(e));
+    console.warn(`loading the image failed: ${url}`, String(e));
   });
   cache.set(key, loading);
   evict();

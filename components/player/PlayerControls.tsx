@@ -7,6 +7,7 @@
 import { type JSX, Text, View } from "nsh";
 import { formatDuration } from "../../lib/time";
 import { IconButton, SeekBar, Spinner } from "../../ui";
+import { t } from "../../lib/i18n";
 
 export function PlayerControls(props: {
   title: string;
@@ -54,7 +55,7 @@ export function PlayerControls(props: {
         style={{ pointerEvents: "box-none" }}
       >
         <If when={(props.back ?? "button") === "button"}>
-          <IconButton icon="back" label="返回" variant="video" size="sm" onPress={props.onBack} />
+          <IconButton icon="back" label={t("common.back")} variant="video" size="sm" onPress={props.onBack} />
         </If>
         <If when={props.back === "slot"}>
           <View class="size-9" />
@@ -65,20 +66,20 @@ export function PlayerControls(props: {
         </View>
         {/* Upright the episodes sit right below the video and the top bar has no room for more buttons: next episode only in full screen */}
         <If when={props.hasNext && props.fullscreen}>
-          <IconButton icon="forward" label="下一集" variant="video" size="sm" onPress={props.onNext} />
+          <IconButton icon="forward" label={t("player.next_episode")} variant="video" size="sm" onPress={props.onNext} />
         </If>
         <If when={props.onEpisodes}>
-          {(open) => <IconButton icon="list" label="选集" variant="video" size="sm" onPress={open()} />}
+          {(open) => <IconButton icon="list" label={t("player.episodes")} variant="video" size="sm" onPress={open()} />}
         </If>
         {props.actions}
-        <IconButton icon="gear" label="播放设置" variant="video" size="sm" onPress={props.onSettings} />
+        <IconButton icon="gear" label={t("player.settings")} variant="video" size="sm" onPress={props.onSettings} />
       </View>
 
       {/* Middle: back, play / pause, forward */}
       <If when={!props.error}>
         <View class="absolute inset-0 flex-row items-center justify-center gap-10" style={{ pointerEvents: "box-none" }}>
           <If when={seekable()}>
-            <IconButton icon="skip-back" label="后退 10 秒" variant="video" onPress={() => props.onSkip(-10)} />
+            <IconButton icon="skip-back" label={t("player.skip_back")} variant="video" onPress={() => props.onSkip(-10)} />
           </If>
           <If
             when={!props.buffering}
@@ -90,14 +91,14 @@ export function PlayerControls(props: {
           >
             <IconButton
               icon={props.paused ? "play" : "pause"}
-              label={props.paused ? "播放" : "暂停"}
+              label={props.paused ? t("playback.play") : t("player.pause")}
               variant="video"
               size="lg"
               onPress={props.onTogglePaused}
             />
           </If>
           <If when={seekable()}>
-            <IconButton icon="skip-forward" label="前进 10 秒" variant="video" onPress={() => props.onSkip(10)} />
+            <IconButton icon="skip-forward" label={t("player.skip_forward")} variant="video" onPress={() => props.onSkip(10)} />
           </If>
         </View>
       </If>
@@ -124,7 +125,7 @@ export function PlayerControls(props: {
         </If>
         <IconButton
           icon={props.fullscreen ? "fullscreen-exit" : "fullscreen"}
-          label={props.fullscreen ? "退出全屏" : "全屏"}
+          label={props.fullscreen ? t("player.exit_fullscreen") : t("player.fullscreen")}
           size="sm"
           onPress={props.onToggleFullscreen}
         />
@@ -140,7 +141,7 @@ function LockButton(props: { locked: boolean; onPress: () => void }) {
     <View class="absolute inset-y-0 left-3 justify-center" style={{ pointerEvents: "box-none" }}>
       <IconButton
         icon={props.locked ? "lock" : "unlock"}
-        label={props.locked ? "解锁" : "锁屏"}
+        label={props.locked ? t("player.unlock") : t("player.lock")}
         variant="video"
         size="sm"
         onPress={props.onPress}

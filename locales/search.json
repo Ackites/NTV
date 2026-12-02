@@ -1,0 +1,19 @@
+{
+  "_version": 2,
+  "search.placeholder": {
+    "en": "Movies, series, shows",
+    "zh": "电影、剧集、综艺"
+  },
+  "search.label": {
+    "en": "Search titles",
+    "zh": "搜索片名"
+  },
+  "search.title": {
+    "en": "Search movies and series",
+    "zh": "搜索影视"
+  },
+  "search.empty": {
+    "en": "Nothing found",
+    "zh": "没有找到相关影视"
+  }
+}

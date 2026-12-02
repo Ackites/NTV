@@ -3,6 +3,7 @@
 import { signal, Text, View } from "nsh";
 import type { Fact } from "ntv-native";
 import { Card, GUTTER_MX, GUTTER_X, SectionHeader, Separator, TABLET } from "../../ui";
+import { t } from "../../lib/i18n";
 
 /** Only beyond this many characters is the text collapsed with "更多" showing. */
 const FOLD_LENGTH = 90;
@@ -30,7 +31,7 @@ export function TextBlock(props: { title?: string; text: string; flush?: boolean
         </Text>
         <If when={props.text.length > FOLD_LENGTH}>
           <Text class="text-[15px] font-semibold text-muted-foreground" onPress={toggle}>
-            {expanded() ? "收起" : "更多"}
+            {expanded() ? t("common.less") : t("common.more")}
           </Text>
         </If>
       </View>

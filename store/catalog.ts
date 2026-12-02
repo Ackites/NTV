@@ -16,7 +16,7 @@ const choice = persisted<{ primary: string | null }>("ntv.catalog.v1", { primary
 /** The default home source: the first built-in plugin providing a media library. */
 const fallback = (): Plugin => {
   const plugin = builtinPlugins().find((p) => provides(p, "catalog"));
-  if (!plugin) throw new Error("没有内置的媒体库插件");
+  if (!plugin) throw new Error("no built-in media library plugin");
   return plugin;
 };
 

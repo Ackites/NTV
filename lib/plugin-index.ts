@@ -11,6 +11,7 @@
 //
 // A plugin URL may be relative (to the repository file) and an invalid entry (without a URL, a name or a capability) is skipped on its own.
 import type { Capability } from "ntv-native";
+import { t } from "./i18n";
 
 /** The index format's version, which has to match (a newer app cannot read it and an older one lacks the capability grouping). */
 export const INDEX_FORMAT = 2;
@@ -54,14 +55,14 @@ export function parseIndex(source: string, baseUrl: string): PluginIndex | null 
   if (typeof raw !== "object" || raw === null || !("ntvPluginIndex" in raw)) return null;
   const r = raw as Record<string, unknown>;
   if (typeof r.ntvPluginIndex !== "number" || r.ntvPluginIndex > INDEX_FORMAT) {
-    throw new Error("这个插件仓库的格式比应用新，请更新应用");
+    throw new Error(t("plugins.index.too_new"));
   }
   if (r.ntvPluginIndex < INDEX_FORMAT) {
-    throw new Error("这个插件仓库的格式太旧（没有写插件提供的功能），请联系仓库作者更新");
+    throw new Error(t("plugins.index.too_old"));
   }
   const name = text(r.name);
-  if (!name) throw new Error("插件仓库缺少 name");
-  if (!Array.isArray(r.plugins)) throw new Error("插件仓库缺少 plugins 列表");
+  if (!name) throw new Error(t("plugins.index.no_name"));
+  if (!Array.isArray(r.plugins)) throw new Error(t("plugins.index.no_plugins"));
   const seen = new Set<string>();
   const entries: IndexEntry[] = [];
   for (const item of r.plugins.slice(0, MAX_ENTRIES)) {

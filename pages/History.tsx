@@ -5,35 +5,36 @@ import { EditActions, SnapshotGrid } from "../components/SnapshotGrid";
 import { nav } from "../nav";
 import { allHistory, clearHistory, progressOf, removeHistory } from "../store/history";
 import { confirm, Empty, Page } from "../ui";
+import { t } from "../lib/i18n";
 
 export function History() {
   const editing = signal(false);
   /** Deleting everything leaves edit mode by itself. */
   const isEditing = () => editing() && allHistory().length > 0;
   const clear = async () => {
-    const ok = await confirm({ title: "清空播放历史？", confirmLabel: "清空", destructive: true });
+    const ok = await confirm({ title: t("history.clear_confirm"), confirmLabel: t("common.clear_all"), destructive: true });
     if (ok) clearHistory();
   };
   const actions = () => (
     <EditActions
       count={allHistory().length}
       editing={isEditing()}
-      clearLabel="清空播放历史"
+      clearLabel={t("history.clear")}
       onToggle={() => editing.update((e) => !e)}
       onClear={clear}
     />
   );
 
   return (
-    <Page title="播放历史" onBack={() => nav.pop()} actions={actions()}>
+    <Page title={t("mine.history")} onBack={() => nav.pop()} actions={actions()}>
       <SnapshotGrid
         items={allHistory()}
         editing={isEditing()}
         caption={(e) => e.episodeName}
         progress={progressOf}
-        removeLabel={(e) => `删除${e.media.title}的记录`}
+        removeLabel={(e) => t("history.remove_label", { name: e.media.title })}
         onRemove={(e) => removeHistory(e.media)}
-        empty={<Empty icon="history" title="还没有播放记录" />}
+        empty={<Empty icon="history" title={t("history.empty")} />}
       />
     </Page>
   );
