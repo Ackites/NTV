@@ -53,7 +53,9 @@ impl SmbAddress {
                 continue;
             }
             let segment = percent_decode(raw).ok_or_else(|| invalid("路径不是 UTF-8"))?;
-            if segment.contains('\\') || segment == ".." || segment == "." {
+            // Checked after decoding: an encoded `/` or `\` (`a%2F..%2Fb`) would split the segment again on the server
+            // and hide a `..` from the name check
+            if segment.contains(['\\', '/']) || segment == ".." || segment == "." {
                 return Err(invalid("路径里有不允许的名字"));
             }
             segments.push(segment);
@@ -129,6 +131,9 @@ mod tests {
         // + is not a space; a % not followed by hexadecimal digits is kept as it is
         let odd = SmbAddress::parse("smb://h/s/a+b%zz.mkv").unwrap();
         assert_eq!(odd.path(), "a+b%zz.mkv");
+        // The URL standard resolves `..` (also written `%2E%2E`) while parsing, so it never reaches the server
+        let dotted = SmbAddress::parse("smb://h/s/%2E%2E/x/a.mkv").unwrap();
+        assert_eq!((dotted.share(), dotted.path()), ("x", "a.mkv"));
     }
 
     #[test]
@@ -141,6 +146,8 @@ mod tests {
             "smb://u:p@h/s/a.mkv",
             "smb://u@h/s",
             "smb://h/s/%5C..%5Cx",
+            "smb://h/s/a%2F..%2Fb.mkv",
+            "smb://h/s/%2F..%2F..%2Fx",
             "smb://h/s/%FF",
         ] {
             assert!(SmbAddress::parse(url).is_err(), "{url}");
