@@ -46,7 +46,7 @@
 
 ## 错误
 
-- 插件里 `throw new Error("中文原因")`，用户看到“插件的 list 出错：中文原因”。`TypeError` 等其他类型会带上类型名（“TypeError: …”），便于排查。
+- 插件里 `throw new Error(i18n.pick({ en: "reason", zh: "原因" }))`，用户看到“插件的 list 出错：原因”（英文界面下是英文的那句）。`TypeError` 等其他类型会带上类型名（“TypeError: …”），便于排查。
 - 完整信息（含脚本里的调用栈）写进应用日志（见[调试](debugging.md#看日志)）。
 - 宿主函数的失败（网络错误、域名不允许、非 2xx）都是普通的 `Error`，可以 `try/catch` 后降级处理，比如演职员请求失败时只返回基本资料。
 - 它们的 message 是给人看的，随应用的语言变，所以判断时看 `e.code`（SDK 里的 `HostError`）：`CANCELLED`（应用不再需要结果）、`DEADLINE`（调用超过时限）、`TIMEOUT`（请求超时没有应答）、`NETWORK`（DNS、连接、TLS）、`HTTP`（`http.get` 收到非 2xx，状态码在 `e.status`）。其他失败没有 code。
@@ -292,7 +292,7 @@ const player = JSON.parse(script.rawText.match(/player_aaaa\s*=\s*(\{.*?\})\s*</
 | `padding` | `pkcs7` | ECB / CBC 的填充：`pkcs7`（crypto-js 默认）、`zero`（补零）、`none`（长度须为块长的整数倍） |
 | `encoding` | 见说明 | `{ key, iv, data, output }`：密钥与 iv 默认 `utf8`；加密时 `data` 默认 `utf8`、输出 `base64`，解密反过来 |
 
-GCM 的认证标签附在密文末尾（与 WebCrypto 相同）。解密失败（密钥、iv、填充不对）时抛出中文原因。
+GCM 的认证标签附在密文末尾（与 WebCrypto 相同）。解密失败（密钥、iv、填充不对）时抛出按应用语言写的原因。
 
 ```js
 // 页面里：var key = "0123456789abcdef", iv = "fedcba9876543210"; play(decrypt(data))
@@ -382,7 +382,7 @@ if (hit) return JSON.parse(hit);
 
 | 函数 | 说明 |
 |---|---|
-| `smb.list(url, { username?, password? }?)` | 列出目录：`[{ name, dir, size }]`，按名字排好，不含 `.` 与 `..`，最多一万项；没给用户名时以访客登录。登录被拒后，同一组用户名与密码 10 分钟内不再去登录，直接抛登录失败（Windows 默认 10 分钟内失败 10 次就锁账号）。出错时抛中文原因（“SMB 登录失败：用户名或密码不对”“SMB 共享里找不到这个文件或目录”“连不上 SMB 服务器：…”） |
+| `smb.list(url, { username?, password? }?)` | 列出目录：`[{ name, dir, size }]`，按名字排好，不含 `.` 与 `..`，最多一万项；没给用户名时以访客登录。登录被拒后，同一组用户名与密码 10 分钟内不再去登录，直接抛登录失败（Windows 默认 10 分钟内失败 10 次就锁账号）。出错时抛按应用语言写的原因（“SMB 登录失败：用户名或密码不对”“SMB 共享里找不到这个文件或目录”“连不上 SMB 服务器：…”） |
 
 ```js
 const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { username: config.username, password: config.password });

@@ -262,7 +262,7 @@ Java 侧：`NtvPlayerView`（播放器、属性、事件、画面适配）、`Su
 
 HTTP 一律走 OkHttp（`media3-datasource-okhttp`，播放、下载与投屏代理共用一个客户端和连接池）：重定向跳到别的源（协议、主机或端口与最初的地址不同）时，网络拦截器去掉 `Authorization`、`Cookie`、`Proxy-Authorization`，网盘的凭据不会随重定向带到 CDN 或别的站；同源的照常带，http 与 https 之间的重定向照常跟随。不用 Media3 自带的 `DefaultHttpDataSource`：它每一跳都原样带上全部请求头，又没有按跳改请求头的地方。没给 User-Agent 时用系统的（`http.agent`，与原来的 HttpURLConnection 一样）；TLS 先用现代套件，握不上时退到兼容套件（老资源站）。
 
-**SMB**：一集的地址是 `smb://` 时，`Http.network` 把网络这一层换成 `SmbDataSource`（凭据取选集的 `Authorization: Basic`，没有时为访客），于是播放、下载与投屏中转（`smb://` 一律经代理，电视不认）都读得到，蓝光 M2TS / ISO 那一层照常套在外面；外挂字幕按地址分开（`Smb.or`）。数据经 JNI 从 Rust（`src/smb.rs`，句柄表；协议在 ntv-smb）读：ExoPlayer 每次只读几十 KB，所以按 1 MiB 一块向 Rust 要、块里的再一点点交出去。出错时 Rust 抛 `Smb.SmbException`（中文原因），`error` 事件带上 `reason`，播放页直接显示它（不按错误码猜成“网络异常”）。
+**SMB**：一集的地址是 `smb://` 时，`Http.network` 把网络这一层换成 `SmbDataSource`（凭据取选集的 `Authorization: Basic`，没有时为访客），于是播放、下载与投屏中转（`smb://` 一律经代理，电视不认）都读得到，蓝光 M2TS / ISO 那一层照常套在外面；外挂字幕按地址分开（`Smb.or`）。数据经 JNI 从 Rust（`src/smb.rs`，句柄表；协议在 ntv-smb）读：ExoPlayer 每次只读几十 KB，所以按 1 MiB 一块向 Rust 要、块里的再一点点交出去。出错时 Rust 抛 `Smb.SmbException`（按应用语言写的原因），`error` 事件带上 `reason`，播放页直接显示它（不按错误码猜成“网络异常”）。
 
 **分段并发传输**（[transfer.md](transfer.md)，`com.ntv.player.transfer`）：网盘按单条连接限速，单个文件要多条连接（`connections > 1`）或能续期时，`Http.network` 把网络这一层换成 `TransferDataSource` → `TransferHub`：文件切成 2 MiB 的块，几条连接（只用 HTTP/1.1）同时拉相邻区间、按顺序交出，慢启动、跳转后让出连接、读者走开后暂留 10 秒、断线续传、限流时少用一条连接，内存按 Java 堆上限定预算（1/4，32～64 MiB；播放器缓冲另占 1/4）；同一个文件的播放、下载与投屏中转共用拉回的块。不支持分段的站退回普通读取。直链过期时停下等续期（最多 30 秒）。不依赖 Android，桌面 JVM 上有测试（`android/test-transfer.mjs`）。
 

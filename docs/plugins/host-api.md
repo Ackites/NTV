@@ -292,7 +292,7 @@ Binary is always written as a string, with the encoding chosen by `encoding`:
 | `padding` | `pkcs7` | Padding for ECB / CBC: `pkcs7` (the crypto-js default), `zero` (zero padding), `none` (the length must be a multiple of the block size) |
 | `encoding` | see below | `{ key, iv, data, output }`: the key and iv default to `utf8`; when encrypting `data` defaults to `utf8` and the output to `base64`, the other way round when decrypting |
 
-The GCM authentication tag is appended to the ciphertext (the same as WebCrypto). A failed decryption (wrong key, iv or padding) throws a Chinese reason.
+The GCM authentication tag is appended to the ciphertext (the same as WebCrypto). A failed decryption (wrong key, iv or padding) throws a reason in the app's language.
 
 ```js
 // In the page: var key = "0123456789abcdef", iv = "fedcba9876543210"; play(decrypt(data))
@@ -383,7 +383,7 @@ Windows shared folders and NAS boxes on the LAN (SMB 2/3, no SMB1). Write the UR
 
 | Function | Description |
 |---|---|
-| `smb.list(url, { username?, password? }?)` | Lists a directory: `[{ name, dir, size }]`, sorted by name, without `.` and `..`, at most ten thousand entries; without a user name it logs in as a guest. After the server refuses a login, the same user name and password are not tried again for 10 minutes: the call fails at once with the login reason (Windows locks an account after 10 failures in 10 minutes by default). Failures throw a Chinese reason ("SMB login failed: wrong user name or password", "the file or directory was not found in the SMB share", "cannot reach the SMB server: ...") |
+| `smb.list(url, { username?, password? }?)` | Lists a directory: `[{ name, dir, size }]`, sorted by name, without `.` and `..`, at most ten thousand entries; without a user name it logs in as a guest. After the server refuses a login, the same user name and password are not tried again for 10 minutes: the call fails at once with the login reason (Windows locks an account after 10 failures in 10 minutes by default). Failures throw a reason in the app's language ("SMB sign-in failed: wrong user name or password", "The SMB share has no such file or directory", "Cannot reach the SMB server: ...") |
 
 ```js
 const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { username: config.username, password: config.password });

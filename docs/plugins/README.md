@@ -139,7 +139,7 @@ Put the file anywhere reachable over http(s) (a GitHub repository, object storag
 ## Design conventions
 
 - **Stateless**: every call runs in a fresh environment, the module top level runs again each time and top-level variables are not kept between calls. Data that must survive calls (login state, tokens, directory caches) goes into [`storage`](host-api.md#storageplugin-storage). Keep only constants and function definitions at the top level and never issue requests there.
-- **Error messages in Chinese**: the app's UI is Chinese, so `throw new Error("原因")` with a Chinese reason; the message is shown to the user as it is (prefixed with "plugin catalog.list failed: ").
+- **Error messages in both languages**: the app shows English or Chinese, so `throw new Error(i18n.pick({ en: "Reason", zh: "原因" }))`; the message is shown to the user as it is (prefixed with "plugin catalog.list failed: ").
 - **Lenient in, strict out**: the host normalizes your return value (trims, fills defaults, drops invalid entries), but plugins should still provide clean, complete data: titles in the language used for matching against playback sources, the year as its own field.
 - **Versions**: `@api` is the version of the plugin API (currently `2`) and must match the app's: a newer plugin asks the user to update the app, an older one asks to update the plugin.
 

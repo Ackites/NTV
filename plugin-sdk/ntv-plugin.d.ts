@@ -468,7 +468,7 @@ declare namespace NTV {
    * the host has to be in `@hosts`. Reading files is not here: an episode writes the `smb://` URL and an `Authorization: Basic` header and the player reads it itself.
    */
   interface Smb {
-    /** Lists a directory (sorted by name, without `.` and `..`, 10000 entries at most); without a user name it is a guest. A failure throws a Chinese reason (a failed login, not found...). */
+    /** Lists a directory (sorted by name, without `.` and `..`, 10000 entries at most); without a user name it is a guest. A failure throws a reason in the app's language (a failed login, not found...). */
     list(url: string, account?: { username?: string; password?: string }): Promise<SmbEntry[]>;
   }
 
