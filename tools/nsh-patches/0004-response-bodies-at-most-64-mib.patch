@@ -1,0 +1,79 @@
+android: Fail a response whose body passes 64 MiB
+
+fetch reports every chunk of a response body to the core, which keeps the
+whole body until the request ends, and the image loader reads an image
+whole into a byte array. Neither has a limit, and the read timeout does
+not help against a server that keeps sending: a huge or endless body (any
+URL an app fetches, or an image URL a page or an API names) grows the
+process until the system kills it.
+
+A body larger than 64 MiB now fails the request (fetch rejects, the image
+does not load): at once when its Content-Length says so, except for HEAD,
+204 and 304 answers, which declare the size of what they do not send;
+otherwise once that much has arrived, which also covers a chunked or a
+decompressed body. 64 MiB is the most the image loader already allocates
+up front (1 << 26).
+---
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Net.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Net.java
+@@ -23,6 +23,13 @@
+     private Net() {}
+ 
+     private static final int CHUNK = 64 * 1024;
++    /**
++     * The most a response body may hold: the core keeps a fetch's body whole in memory (as Images does an image), so past it
++     * the request fails instead of the process growing until the system kills it.
++     */
++    static final long MAX_BODY = 64L << 20;
++    /** Why a request whose body is larger than {@link #MAX_BODY} failed. */
++    static final String TOO_LARGE = "the response body is larger than 64 MiB";
+     /** The end of a streamed body (also sent on cancellation). */
+     private static final byte[] END = new byte[0];
+ 
+@@ -140,15 +147,29 @@
+             }
+             String finalUrl = c.getURL().toString();
+             nativeHead(key, status, finalUrl, !finalUrl.equals(url), flat.toArray(new String[0]));
++            // A body declared larger than the limit is refused before any of it is read (HEAD, 204 and 304 answers
++            // declare the size of what they do not send)
++            boolean bodyFollows = !"HEAD".equalsIgnoreCase(method) && status != 204 && status != 304;
++            if (bodyFollows && c.getContentLengthLong() > MAX_BODY) {
++                if (!call.cancelled) nativeFail(key, TOO_LARGE);
++                return;
++            }
+             InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+             if (in != null) {
+                 try (InputStream input = in) {
+                     byte[] buf = new byte[CHUNK];
++                    long received = 0;
+                     while (true) {
+                         call.awaitResumed();
+                         if (call.cancelled) return;
+                         int n = input.read(buf);
+                         if (n < 0) break;
++                        // Counted as it arrives too: a length that was not declared (chunked, decompressed) or was wrong
++                        received += n;
++                        if (received > MAX_BODY) {
++                            if (!call.cancelled) nativeFail(key, TOO_LARGE);
++                            return;
++                        }
+                         if (n > 0) nativeData(key, Arrays.copyOf(buf, n));
+                     }
+                 }
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Images.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Images.java
+@@ -594,11 +594,14 @@
+                     throw new java.io.IOException("HTTP " + status);
+                 }
+                 long total = Math.max(0, c.getContentLengthLong());
++                // Read whole, as a fetch's body is, and limited the same way (Net.MAX_BODY)
++                if (total > Net.MAX_BODY) throw new java.io.IOException(Net.TOO_LARGE + ": " + url);
+                 InputStream in = c.getInputStream();
+                 java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(total > 0 ? (int) Math.min(total, 1 << 26) : 1 << 16);
+                 byte[] buffer = new byte[1 << 15];
+                 long last = 0;
+                 for (int n; (n = in.read(buffer)) > 0; ) {
++                    if (out.size() + n > Net.MAX_BODY) throw new java.io.IOException(Net.TOO_LARGE + ": " + url);
+                     out.write(buffer, 0, n);
+                     long now = android.os.SystemClock.uptimeMillis();
+                     long loaded = out.size();

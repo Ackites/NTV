@@ -225,6 +225,19 @@ adb reverse tcp:8899 tcp:8899
 
 播放 `http://127.0.0.1:8899/x36xhzz/x36xhzz.m3u8`：不带请求头返回 403，带 `Referer: https://ntv.test/` 应正常播放。
 
+## 响应大小上限
+
+nsh 的 `fetch` 与图片加载会把整个响应放在内存里，`tools/nsh-patches/0004` 让响应体超过 64 MiB 的请求直接失败。装好打过补丁的运行时（`tools/release-android.mjs`，或按 development.md「nsh 补丁」设好 `NSH_RUNTIME`），`adb reverse tcp:8090 tcp:8090`，再启动假站点，把测试片的海报设成它不会结束的响应：
+
+```sh
+node tools/fake-cms.mjs http://127.0.0.1:8090/hls/index.m3u8 http://127.0.0.1:8090/endless
+```
+
+- 「我的 → 插件 → 添加插件」填 `http://127.0.0.1:8090/large`（声明 1 GiB）立即显示「文件过大，不像是 NTV 插件」（应用自己按 Content-Length 判断的 512 KB 插件上限），填 `http://127.0.0.1:8090/endless`（不声明长度、一直发）一两秒内显示「下载失败：Network request failed: the response body is larger than 64 MiB」；
+- 添加苹果 CMS 播放源、接口地址填 `http://127.0.0.1:8090/endless`（插件发的请求，由内核整段攒在内存里），测试同样失败：「连接失败：插件的 source.validate 出错：网络错误：the response body is larger than 64 MiB」；
+- 把假站点加成播放源（`http://127.0.0.1:8090/api.php/provide/vod/`）后，「选择播放源」的「全部结果」里测试片没有海报；
+- 每次假站点的日志都是 64 MiB 左右再加上途中缓冲的量（比如 `/endless/ 98.8 MiB sent`），`adb shell dumpsys meminfo com.ntv.app` 的 Native Heap 不涨。没有这个补丁时，插件的请求会一直收到 15 秒的请求超时（MuMu 上收了 1.7 GB，Native Heap 超过 1 GB），最后报「请求超时」。
+
 ## 回归清单（升级 nsh 或发布前）
 
 1. 首页：有播放历史时第一排为「继续观看」（带进度），其后是分类方块与各榜单海报行；「全部」进入榜单页，滑到底加载更多。插件页把首页来源切到 TMDB（填令牌）后首页与搜索换成 TMDB。
@@ -234,3 +247,4 @@ adb reverse tcp:8899 tcp:8899
 5. 断流重试、去广告、音频解码（上面三节）。画面：适应 / 填充 / 16:9 / 4:3 在非全屏与全屏下各看一次（填充不应溢出到视频下方的内容），退到后台再回来画面接着出；HDR 片源只能在有 HDR 屏的真机上看。
 6. 播放一会儿后返回：详情按钮为「继续播放」，首页第一排为「继续观看」；详情页点「收藏」后出现在我的 → 收藏；历史、收藏页「编辑」后可删除。
 7. 插件：按地址订阅一个插件与一个插件仓库（见 [plugins/debugging.md](plugins/debugging.md#在真机上试)），检查更新；选用液态玻璃主题，看底部导航与返回钮的玻璃效果，再恢复默认。
+8. 响应大小上限（上一节）。

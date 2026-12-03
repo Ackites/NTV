@@ -226,6 +226,19 @@ adb reverse tcp:8899 tcp:8899
 
 Play `http://127.0.0.1:8899/x36xhzz/x36xhzz.m3u8`: without the header it returns 403 and with `Referer: https://ntv.test/` it should play.
 
+## Response size limit
+
+nsh's `fetch` and image loader keep a response whole in memory, and `tools/nsh-patches/0004` fails one whose body passes 64 MiB. With the patched runtime installed (`tools/release-android.mjs`, or `NSH_RUNTIME` set as development.md "nsh patches" says), `adb reverse tcp:8090 tcp:8090` and the fake site started with the clip's poster at its endless body:
+
+```sh
+node tools/fake-cms.mjs http://127.0.0.1:8090/hls/index.m3u8 http://127.0.0.1:8090/endless
+```
+
+- "Mine → Plugins → Add a plugin" from `http://127.0.0.1:8090/large` (1 GiB declared) reads "The file is too large to be an NTV plugin" at once (the app's own 512 KB limit for a plugin, read from Content-Length), and from `http://127.0.0.1:8090/endless` (no length, never ending) "Download failed: Network request failed: the response body is larger than 64 MiB" within a second or two;
+- adding an Apple CMS playback source with the API address `http://127.0.0.1:8090/endless` (a plugin's request, which the core keeps whole) fails its test the same way: "Connection failed: The plugin's source.validate failed: Network error: the response body is larger than 64 MiB";
+- with the fake site added as a playback source (`http://127.0.0.1:8090/api.php/provide/vod/`), the clip under "All results" of "Choose a playback source" shows no poster;
+- each time the fake site's log reads about 64 MiB plus what was on the way (`/endless/ 98.8 MiB sent`, say) and the native heap of `adb shell dumpsys meminfo com.ntv.app` stays where it was. Without the patch the plugin's request runs until the 15 second request timeout instead (on MuMu 1.7 GB arrived and the native heap passed 1 GB) and fails with "The request timed out".
+
 ## Regression checklist (before upgrading nsh or releasing)
 
 1. Home: with playback history the first row is "Continue watching" (with progress), followed by the category tiles and the poster rows of each list; "All" opens the list page and scrolling to the bottom loads more. After switching the home source to TMDB on the plugin page (filling in the token) the home page and search use TMDB.
@@ -235,3 +248,4 @@ Play `http://127.0.0.1:8899/x36xhzz/x36xhzz.m3u8`: without the header it returns
 5. Stream drops and retries, ad stripping, audio decoding (the three sections above). Picture: fit / fill / 16:9 / 4:3 once outside fullscreen and once in fullscreen (fill must not spill onto the content below the video), and the picture comes back after going to the background and returning; HDR sources can only be checked on a real device with an HDR screen.
 6. After playing a while and going back: the detail button reads "Resume" and the first home row is "Continue watching"; favoriting on the detail page shows up in Mine → Favorites; the history and favorites pages can delete after "Edit".
 7. Plugins: subscribe to a plugin and a plugin repository by URL (see [plugins/debugging.md](plugins/debugging.md#trying-it-on-a-device)), check for updates; choose the Liquid Glass theme and look at the glass of the bottom navigation and the back button, then restore the default.
+8. The response size limit (the section above).

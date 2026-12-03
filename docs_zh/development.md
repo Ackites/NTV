@@ -59,6 +59,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 - 现有补丁：`0001-box-backdrop-only-on-screen.patch`：着色器读背后画面（`sample_backdrop`，液态玻璃主题）的控件在屏幕外时也逐帧取画面（`Box.takePictures`），首页每张横版卡上的玻璃播放钮滑出屏幕后照样在算；改成与毛玻璃（`Backdrop`）一样只在看得见时取。
 - `0002-backdrop-off-ui-thread-half-resolution.patch`：看得见的控件原先在 UI 线程上同步等背后画面画完、读回（`Pictures.take` 的 `setWaitForPresent(true)`），每帧都等渲染线程与 GPU；改成交给渲染线程去画（`Pictures.takeLater`），画好后由 `ImageReader` 的回调交给 libnsh，通常在下一帧渲染着色器之前就到（手机上每秒 150～230 次里只有 2～7 次遇上上一张还没画完）。同时按控件一半的分辨率取（不低于每点一像素），着色器按比例坐标线性采样，读回与上传的像素只剩 1/4。
 - `0003-backdrop-after-window-sync.patch`：取背后画面的 `HardwareRenderer` 也要画背后那些视图的渲染节点，谁先同步节点谁拿走它的改动；原先在窗口这一帧之前取，窗口那边看不到改动、不标脏区，屏幕只局部重画（Adreno 等的 EGL partial update）时，只在那里动的东西（搜索页的加载圈）就停住了。改成这一帧交给渲染线程之后再取（`post`）。
+- `0004-response-bodies-at-most-64-mib.patch`：`fetch` 把响应体逐块交给内核，Rust 任务发的请求（插件的每个请求）由内核攒成完整的一份直到请求结束；图片加载也把整张图读进内存；两处都没有上限，所以超大或不会结束的响应（插件请求的地址、资源站给的海报）会让应用一直涨到被系统杀掉：MuMu 上插件对一个不会结束的响应发一次请求，超时前的 15 秒收了 1.7 GB，Native Heap 超过 1 GB。现在响应体超过 64 MiB 的请求直接失败：Content-Length 已经声明超出的立即失败（HEAD、204、304 的回应除外），否则收到这么多时失败；`fetch` 报「the response body is larger than 64 MiB」（插件的请求前面是「网络错误：」），图片不显示。真机按 testing.md「响应大小上限」验证。
 
 ## 播放器（Java 胶水与 Android 依赖）
 
