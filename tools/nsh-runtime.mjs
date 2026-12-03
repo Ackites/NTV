@@ -3,8 +3,8 @@
 // takes from NSH_RUNTIME (see "nsh patches" in docs/development.md).
 //
 // The Java sources come from the nsh-platform-android crate of the same version in the cargo cache: the prebuilt classes.dex is built from
-// them (on 0.8.0 all 3566 class, method and field signatures the sources declare were compared and match, the compilers' lambda
-// classes aside). They are compiled with javac and d8 (min API 26, as nsh does).
+// them, which the script checks before patching (the unpatched sources must declare exactly the prebuilt dex's classes, methods and fields:
+// 3566 on 0.8.0, the compilers' lambda classes aside). They are compiled with javac and d8 (min API 26, as nsh does).
 // Only Java changes: libnsh.so calls it over JNI by class and method signatures, which a patch must not alter.
 // The result is reused while the nsh version and the patches stay the same (.nsh/nsh-runtime/stamp); its classes.dex is dated anew on
 // every call, since nsh replaces its own copy of the runtime only with a newer file.
@@ -16,9 +16,9 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { androidJar, d8, javac } from "./lib/java.mjs";
+import { androidJar, buildTools, d8, javac } from "./lib/java.mjs";
 import { nsh } from "./lib/nsh.mjs";
-import { isMain, main, repo, run } from "./lib/run.mjs";
+import { exe, isMain, main, output, repo, run } from "./lib/run.mjs";
 import { filesUnder } from "../ext/ntv-player/android/aar.mjs";
 
 /** The tools' output goes to stderr, keeping stdout for the directory. */
@@ -52,6 +52,9 @@ export function patchedRuntime() {
   // Patched outside the repository: git apply run inside one resolves the paths from the repository root
   const work = mkdtempSync(path.join(os.tmpdir(), "ntv-nsh-runtime-"));
   try {
+    const prebuilt = [...new Map(["release", "dev"].map((p) => path.join(installed, p, "classes.dex")).map((f) => [hash(f), f])).values()];
+    checkSameSources(compileDex(path.join(crate, "java"), work, "stock"), prebuilt, version);
+
     const src = path.join(work, "java");
     cpSync(path.join(crate, "java"), src, { recursive: true });
     for (const patch of patches) {
@@ -62,29 +65,83 @@ export function patchedRuntime() {
         throw new Error(`${patch} no longer applies to nsh ${version}: redo it against the new sources, or drop it if upstream fixed it`);
       }
     }
-    const classes = path.join(work, "classes");
-    const sources = filesUnder(src).filter((f) => f.endsWith(".java")).map((f) => path.join(src, f));
-    const jar = androidJar();
-    javac({ sources, classpath: [jar], out: classes, work, quiet: true, stdio: QUIET.stdio });
-    const dex = path.join(work, "dex");
-    mkdirSync(dex);
-    // The class files reach d8 through an argument file: two hundred of them would pass the command line limit on Windows
-    const list = path.join(work, "classes.txt");
-    writeFileSync(list, filesUnder(classes).filter((f) => f.endsWith(".class")).map((f) => path.join(classes, f).replaceAll("\\", "/")).join("\n"));
-    d8(["--release", "--min-api", "26", "--lib", jar, "--output", dex, `@${list}`], QUIET);
+    const dex = compileDex(src, work, "patched");
 
     rmSync(out, { recursive: true, force: true });
     for (const profile of ["release", "dev"]) {
       const to = path.join(out, "android", profile);
       mkdirSync(to, { recursive: true });
       cpSync(path.join(installed, profile, "lib"), path.join(to, "lib"), { recursive: true });
-      cpSync(path.join(dex, "classes.dex"), path.join(to, "classes.dex"));
+      cpSync(dex, path.join(to, "classes.dex"));
     }
     writeFileSync(stampFile, stamp);
     return dated(out);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+/** Compiles the Java sources in `src` into a classes.dex under `work` (javac and d8, min API 26 as nsh does) and returns its path. */
+function compileDex(src, work, name) {
+  const classes = path.join(work, `${name}-classes`);
+  const sources = filesUnder(src).filter((f) => f.endsWith(".java")).map((f) => path.join(src, f));
+  const jar = androidJar();
+  javac({ sources, classpath: [jar], out: classes, work, quiet: true, stdio: QUIET.stdio });
+  const dex = path.join(work, `${name}-dex`);
+  mkdirSync(dex);
+  // The class files reach d8 through an argument file: two hundred of them would pass the command line limit on Windows
+  const list = path.join(work, `${name}-classes.txt`);
+  writeFileSync(list, filesUnder(classes).filter((f) => f.endsWith(".class")).map((f) => path.join(classes, f).replaceAll("\\", "/")).join("\n"));
+  d8(["--release", "--min-api", "26", "--lib", jar, "--output", dex, `@${list}`], QUIET);
+  return path.join(dex, "classes.dex");
+}
+
+/**
+ * Stops unless the crate's sources, unpatched (`dex` compiled from them), declare exactly the classes, methods and fields of nsh's
+ * `prebuilt` classes.dex files: the patched runtime replaces those, so it may differ from them by the patches alone, and a crate that is
+ * not what the runtime was built from (a mismatched release) would change what libnsh.so calls over JNI.
+ */
+function checkSameSources(dex, prebuilt, version) {
+  const built = dexSignatures(dex);
+  for (const file of prebuilt) {
+    const expected = dexSignatures(file);
+    const differ = [
+      ...[...expected].filter((s) => !built.has(s)).map((s) => `- ${s}`),
+      ...[...built].filter((s) => !expected.has(s)).map((s) => `+ ${s}`),
+    ];
+    if (differ.length) {
+      throw new Error(
+        `nsh-platform-android ${version}'s Java sources do not declare what nsh's prebuilt ${file} does ` +
+          `(${differ.length} signatures differ; - only in the prebuilt dex, + only in the crate's):\n  ${differ.slice(0, 12).join("\n  ")}\n` +
+          "patching them would change more than the patches: check that nsh's runtime and the crate come from the same release",
+      );
+    }
+  }
+}
+
+/**
+ * `class.member type` for every class, method and field a dex file declares, read with dexdump. What compilers make for lambdas is left
+ * out: it differs between d8 versions (`Outer$$ExternalSyntheticLambda0` from the SDK's, `Outer$0` from nsh's newer R8, `lambda$...`,
+ * `$r8$lambda$...`, `-$$Nest$...` and `access$...` members) and JNI never names it, as it names no anonymous class (`Outer$1`) either.
+ */
+function dexSignatures(dex) {
+  const text = output(path.join(buildTools(), exe("dexdump")), [dex], { maxBuffer: 1 << 30 });
+  const synthetic = /^lambda\$|^\$r8\$lambda\$|^-\$\$Nest\$|^access\$|^\$values$|^\$deserializeLambda\$/;
+  const all = new Set();
+  let owner = null;
+  let name;
+  for (const line of text.split(/\r?\n/)) {
+    let m;
+    if ((m = /Class descriptor\s+:\s+'([^']+)'/.exec(line))) {
+      owner = /\$\$ExternalSynthetic|^Lcom\/android\/tools\/r8\/|\$\d+;$/.test(m[1]) ? null : m[1];
+      if (owner) all.add(`${owner} (class)`);
+    } else if ((m = /^\s+name\s+:\s+'([^']+)'/.exec(line))) name = m[1];
+    else if ((m = /^\s+type\s+:\s+'([^']+)'/.exec(line)) && name !== undefined) {
+      if (owner && !synthetic.test(name)) all.add(`${owner}.${name} ${m[1]}`);
+      name = undefined;
+    }
+  }
+  return all;
 }
 
 /**
