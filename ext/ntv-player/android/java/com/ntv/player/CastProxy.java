@@ -245,40 +245,39 @@ public final class CastProxy {
         out.flush();
     }
 
-    /** Relaying a segment or a whole file, supporting {@code Range: bytes=start-end} (the end optional). */
-    private static void relay(OutputStream out, Session s, String url, String range, boolean head) throws IOException {
-        long start = 0;
-        long length = C.LENGTH_UNSET;
-        if (range != null && range.startsWith("bytes=")) {
-            String[] r = range.substring(6).split("-", 2);
-            try {
-                start = Long.parseLong(r[0].trim());
-                if (r.length > 1 && !r[1].trim().isEmpty()) length = Long.parseLong(r[1].trim()) - start + 1;
-            } catch (NumberFormatException ignored) {
-                start = 0;
-            }
-        }
+    /**
+     * Relaying a segment or a whole file, serving one byte range of a {@code Range} header ({@link ByteRange}). The last n bytes are placed
+     * by the file's size, which opening it from the start gives (the answer's Content-Range names that size); a header the proxy does not
+     * serve gets the whole file with 200.
+     */
+    private static void relay(OutputStream out, Session s, String url, String header, boolean head) throws IOException {
         Media media = s.mediaFor(url);
         DataSource source = Http.cachedReadOnly(NtvInit.context(), media).createDataSource();
         try {
+            ByteRange range = ByteRange.parse(header);
+            long total = C.LENGTH_UNSET;
             long size;
             try {
-                DataSpec.Builder spec = new DataSpec.Builder().setUri(Uri.parse(url)).setPosition(start).setLength(length);
-                // A single file is fetched by its stable identity (both the download cache and the transfer engine go by it)
-                if (!media.isHls() && media.key != null) spec.setKey(media.key);
-                size = source.open(spec.build());
+                if (range != null && range.suffix > 0) {
+                    total = source.open(spec(media, url, 0, C.LENGTH_UNSET));
+                    source.close();
+                    range = range.in(total);
+                }
+                size = source.open(range == null ? spec(media, url, 0, C.LENGTH_UNSET) : spec(media, url, range.first, range.length()));
             } catch (IOException e) {
                 Log.w(TAG, "fetching a segment failed: " + url, e);
                 status(out, 502, "Bad Gateway");
                 return;
             }
-            boolean partial = range != null;
-            StringBuilder h = new StringBuilder(partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
+            StringBuilder h = new StringBuilder(range != null ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
             h.append("Content-Type: ").append(contentType(url, source.getResponseHeaders())).append("\r\n");
             h.append("Accept-Ranges: bytes\r\n");
             if (size != C.LENGTH_UNSET) {
                 h.append("Content-Length: ").append(size).append("\r\n");
-                if (partial) h.append("Content-Range: bytes ").append(start).append('-').append(start + size - 1).append("/*\r\n");
+                if (range != null) {
+                    h.append("Content-Range: bytes ").append(range.first).append('-').append(range.first + size - 1).append('/')
+                            .append(total != C.LENGTH_UNSET ? Long.toString(total) : "*").append("\r\n");
+                }
             }
             h.append("Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
             out.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));
@@ -290,6 +289,14 @@ public final class CastProxy {
         } finally {
             source.close();
         }
+    }
+
+    /** What to open of {@code url}: {@code length} bytes from {@code position} ({@link C#LENGTH_UNSET}: to the end). */
+    private static DataSpec spec(Media media, String url, long position, long length) {
+        DataSpec.Builder spec = new DataSpec.Builder().setUri(Uri.parse(url)).setPosition(position).setLength(length);
+        // A single file is fetched by its stable identity (both the download cache and the transfer engine go by it)
+        if (!media.isHls() && media.key != null) spec.setKey(media.key);
+        return spec.build();
     }
 
     private static byte[] readAll(Session s, String url) throws IOException {

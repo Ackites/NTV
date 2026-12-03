@@ -1,5 +1,6 @@
 // Runs the disc format tests on a desktop JVM: the parts of com.ntv.player.disc that need neither Android nor Media3
-// (M2TS conversion, UDF, format detection), against the samples in ext/ntv-player/tests/fixtures/disc. See docs/testing.md.
+// (M2TS conversion, UDF, format detection), against the samples in ext/ntv-player/tests/fixtures/disc, with the other plain Java
+// classes tested the same way: Texts and the casting proxy's ByteRange. See docs/testing.md.
 //
 // Usage: node ext/ntv-player/android/test-disc.mjs. Needs JDK 11 or newer (JAVA_HOME or javac / java on the PATH).
 import { spawnSync } from "node:child_process";
@@ -19,12 +20,16 @@ main(() => {
     sources.push(path.join(android, "java", "com", "ntv", "player", "Texts.java"));
     sources.push(path.join(android, "test", "com", "ntv", "player", "disc", "DiscTest.java"));
     sources.push(path.join(android, "test", "com", "ntv", "player", "TextsTest.java"));
+    // So is the casting proxy's reading of Range headers
+    sources.push(path.join(android, "java", "com", "ntv", "player", "ByteRange.java"));
+    sources.push(path.join(android, "test", "com", "ntv", "player", "ByteRangeTest.java"));
     javac({ sources, out: work, work });
     const fixtures = path.join(android, "..", "tests", "fixtures", "disc");
     const run = (main, ...args) => spawnSync(jdk("java"), ["-Dstdout.encoding=UTF-8", "-cp", work, main, ...args], { stdio: "inherit" }).status ?? 1;
     const discStatus = run("com.ntv.player.disc.DiscTest", fixtures);
     const textsStatus = run("com.ntv.player.TextsTest");
-    process.exitCode = discStatus || textsStatus;
+    const rangeStatus = run("com.ntv.player.ByteRangeTest");
+    process.exitCode = discStatus || textsStatus || rangeStatus;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

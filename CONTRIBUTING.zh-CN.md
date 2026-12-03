@@ -20,7 +20,7 @@ node tools/check-plugins.mjs                    # 插件类型检查
 node tools/locales.mjs --check                  # 翻译齐全（不带 --check 运行会重新生成 lib/i18n-keys.ts）
 (cd ext/<crate> && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
 node ext/ntv-player/android/build-glue.mjs      # 改了 android/java 之后：提交重编的 AAR（CI 会比对）
-node ext/ntv-player/android/test-disc.mjs       # 改了 android/java/…/disc 之后
+node ext/ntv-player/android/test-disc.mjs       # 改了 android/java/…/disc、Texts 或 ByteRange 之后
 node ext/ntv-player/android/test-transfer.mjs   # 改了 android/java/…/transfer 之后
 node tools/licenses.mjs                         # 改了依赖之后：提交 THIRD_PARTY_NOTICES.md 与 assets/licenses.json
 ```

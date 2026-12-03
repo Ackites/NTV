@@ -90,7 +90,7 @@ jobs:
         run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" > /dev/null
       - name: The committed glue AAR matches its sources
         run: node ext/ntv-player/android/build-glue.mjs --check
-      - name: Disc format tests
+      - name: Disc format, text and Range header tests
         run: node ext/ntv-player/android/test-disc.mjs
       - name: Transfer engine tests
         run: node ext/ntv-player/android/test-transfer.mjs

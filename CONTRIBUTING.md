@@ -20,7 +20,7 @@ node tools/check-plugins.mjs                    # plugin types
 node tools/locales.mjs --check                  # translations complete (run it without --check to regenerate lib/i18n-keys.ts)
 (cd ext/<crate> && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
 node ext/ntv-player/android/build-glue.mjs      # after changing android/java: commit the rebuilt AAR (CI compares it)
-node ext/ntv-player/android/test-disc.mjs       # after changing android/java/.../disc
+node ext/ntv-player/android/test-disc.mjs       # after changing android/java/.../disc, Texts or ByteRange
 node ext/ntv-player/android/test-transfer.mjs   # after changing android/java/.../transfer
 node tools/licenses.mjs                         # after changing dependencies: commit THIRD_PARTY_NOTICES.md and assets/licenses.json
 ```
