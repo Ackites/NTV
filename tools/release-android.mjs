@@ -12,7 +12,8 @@
 // The key: --keystore (default keys/ntv-release.p12) and --alias (default ntv, or NTV_KEY_ALIAS). Its password comes from
 // NSH_KEYSTORE_PASSWORD when set (the release workflow sets it from a secret), else from --password-file (default
 // keys/ntv-release.password). It reaches `nsh package` only through that environment variable and is never printed.
-// Every APK's certificate is checked, so a debug-signed one fails. See docs/release.md.
+// Every APK's certificate is checked, so a debug-signed one fails, and so is its runtime: its classes.dex must be the patched one.
+// See docs/release.md.
 //
 // Usage: node tools/release-android.mjs [--abi arm64-v8a --abi x86_64] [--keystore <file>] [--password-file <file>] [--alias <alias>]
 //                                       [--install [--serial <device>]]
@@ -24,6 +25,7 @@ import { buildGlue } from "../ext/ntv-player/android/build-glue.mjs";
 import { adb, apksigner } from "./lib/java.mjs";
 import { nsh } from "./lib/nsh.mjs";
 import { writeNotices } from "./licenses.mjs";
+import { unzip } from "./lib/zip.mjs";
 import { main, output, repo, run, windows } from "./lib/run.mjs";
 import { patchedRuntime } from "./nsh-runtime.mjs";
 
@@ -56,7 +58,8 @@ main(() => {
   // nsh packaging compiles no Java, so the glue is rebuilt from its sources; nsh's runtime is swapped for the patched one
   buildGlue();
   console.log(`${writeNotices()} third-party components in the notices`);
-  env.NSH_RUNTIME = patchedRuntime();
+  const runtime = patchedRuntime();
+  env.NSH_RUNTIME = runtime;
 
   const build = path.join(repo, "build");
   const staging = path.join(repo, ".nsh", "release");
@@ -71,6 +74,7 @@ main(() => {
       const apk = path.join(build, `${app.name}-${app.version}-${abi}.apk`);
       renameSync(path.join(out, `${app.name}.apk`), apk);
       checkSigned(apk);
+      checkRuntime(apk, runtime);
       apks.push(apk);
     }
   } finally {
@@ -94,6 +98,16 @@ function checkSigned(apk) {
   const certs = apksigner(["verify", "--print-certs", apk]);
   if (certs.includes("CN=Android Debug")) throw new Error(`${path.basename(apk)} is signed with the debug key`);
   for (const line of certs.split(/\r?\n/).filter((l) => /DN:|SHA-256/.test(l)).slice(0, 2)) console.log(`  ${line.trim()}`);
+}
+
+/** Verifies the APK carries the patched nsh runtime: its classes.dex is the runtime's, byte for byte (nsh packs it unchanged). */
+function checkRuntime(apk, runtime) {
+  const expected = readFileSync(path.join(runtime, "android", "release", "classes.dex"));
+  const packed = unzip(apk).find((entry) => entry.name === "classes.dex");
+  if (!packed || !packed.read().equals(expected)) {
+    throw new Error(`${path.basename(apk)} does not carry the patched nsh runtime (tools/nsh-patches/): delete .nsh/rust/android-release and build again`);
+  }
+  console.log("  the patched nsh runtime");
 }
 
 /** Installs the APK built for the device's preferred ABI over the installed app. */

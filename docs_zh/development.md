@@ -54,7 +54,8 @@ CLI、宿主与 crate 必须是同一版本：
 nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 nsh 安装目录的 `runtime/android/{release,dev}`（与 `bin/` 并列）。等不及上游发版的修复放在 `tools/nsh-patches/`（按 nsh 仓库的路径写的 diff，开头是提给上游的说明），由 `tools/nsh-runtime.mjs` 打进去：
 
 - 取 cargo 缓存里同版本 `nsh-platform-android` 的 Java 源码（与预编译的 `classes.dex` 是同一份：0.7.2 逐个比过方法签名，完全相同），打上补丁，`javac` + `d8`（min-api 26）编成 `classes.dex`；`libnsh.so` 原样复制。补丁不能改 JNI 调用的类名与方法签名。
-- 输出 `.nsh/nsh-runtime`，打包时设成 `NSH_RUNTIME`：`NSH_RUNTIME=$(node tools/nsh-runtime.mjs) nsh package …`（PowerShell：`$env:NSH_RUNTIME = node tools/nsh-runtime.mjs`）。`tools/release-android.mjs` 已经这样做；自己打调试包时也要设，否则装上去的是没打补丁的运行时。nsh 版本与补丁没变时直接用上次的结果。
+- 输出 `.nsh/nsh-runtime`，打包时设成 `NSH_RUNTIME`：`NSH_RUNTIME=$(node tools/nsh-runtime.mjs) nsh package …`（PowerShell：`$env:NSH_RUNTIME = node tools/nsh-runtime.mjs`）。`tools/release-android.mjs` 已经这样做；自己打调试包时也要设，否则打进去的是 nsh 上次复制的那份运行时（刚检出的仓库里是原版的）。nsh 版本与补丁没变时直接用上次的结果。
+- nsh 在 `.nsh/rust/android-<profile>/` 里留着自己复制的一份运行时 `classes.dex`，只用更新的文件替换它（0.7.2 上实测），所以沿用的结果可能比那里的原版旧，打出的包就悄悄不带补丁：脚本每次调用都把结果的 `classes.dex` 标成当前时间，`tools/release-android.mjs` 也逐字节核对每个 APK 的 `classes.dex` 是打过补丁的那份。要和原版运行时对比，把 `NSH_RUNTIME` 指向 nsh 的 `runtime` 目录新复制的一份（复制出来的文件是当前时间）。
 - 升级 nsh 时脚本按新版本的源码打补丁，打不上就报错：上游已经修了就删掉那个补丁，没修就按新源码重做。全部补丁都删了以后，删掉 `tools/nsh-runtime.mjs` 与打包脚本里设 `NSH_RUNTIME` 的几行。
 - 现有补丁：`0001-box-backdrop-only-on-screen.patch`：着色器读背后画面（`sample_backdrop`，液态玻璃主题）的控件在屏幕外时也逐帧取画面（`Box.takePictures`），首页每张横版卡上的玻璃播放钮滑出屏幕后照样在算；改成与毛玻璃（`Backdrop`）一样只在看得见时取。
 - `0002-backdrop-off-ui-thread-half-resolution.patch`：看得见的控件原先在 UI 线程上同步等背后画面画完、读回（`Pictures.take` 的 `setWaitForPresent(true)`），每帧都等渲染线程与 GPU；改成交给渲染线程去画（`Pictures.takeLater`），画好后由 `ImageReader` 的回调交给 libnsh，通常在下一帧渲染着色器之前就到（手机上每秒 150～230 次里只有 2～7 次遇上上一张还没画完）。同时按控件一半的分辨率取（不低于每点一像素），着色器按比例坐标线性采样，读回与上传的像素只剩 1/4。

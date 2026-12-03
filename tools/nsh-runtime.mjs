@@ -5,13 +5,14 @@
 // The Java sources come from the nsh-platform-android crate of the same version in the cargo cache: the prebuilt classes.dex is built from
 // them (on 0.7.2 all 3426 method signatures were compared and match). They are compiled with javac and d8 (min API 26, as nsh does).
 // Only Java changes: libnsh.so calls it over JNI by class and method signatures, which a patch must not alter.
-// The result is reused while the nsh version and the patches stay the same (.nsh/nsh-runtime/stamp).
+// The result is reused while the nsh version and the patches stay the same (.nsh/nsh-runtime/stamp); its classes.dex is dated anew on
+// every call, since nsh replaces its own copy of the runtime only with a newer file.
 // The patches are filed upstream; once an nsh release carries the fixes, the patches, this script and the NSH_RUNTIME lines go.
 //
 // Usage: node tools/nsh-runtime.mjs (prints only the directory to set as NSH_RUNTIME on stdout; the tools' output goes to stderr)
 // Needs JDK 17, platforms;android-36 and build-tools of the Android SDK, git and cargo (which fetches the crate when it is not cached yet).
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { androidJar, d8, javac } from "./lib/java.mjs";
@@ -45,7 +46,7 @@ export function patchedRuntime() {
   const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
   const stamp = [`nsh ${version}`, ...patches.map((p) => `${hash(path.join(patchDir, p))} ${p}`)].join("\n");
   const stampFile = path.join(out, "stamp");
-  if (existsSync(stampFile) && readFileSync(stampFile, "utf8") === stamp) return out;
+  if (existsSync(stampFile) && readFileSync(stampFile, "utf8") === stamp) return dated(out);
 
   // Patched outside the repository: git apply run inside one resolves the paths from the repository root
   const work = mkdtempSync(path.join(os.tmpdir(), "ntv-nsh-runtime-"));
@@ -79,10 +80,21 @@ export function patchedRuntime() {
       cpSync(path.join(dex, "classes.dex"), path.join(to, "classes.dex"));
     }
     writeFileSync(stampFile, stamp);
-    return out;
+    return dated(out);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+/**
+ * Dates the runtime's classes.dex now and returns `out`. nsh keeps a copy of it in .nsh/rust/android-<profile>/ and replaces that only
+ * with a newer file (seen on 0.7.2): a reused result is older than the stock runtime's copy a build without NSH_RUNTIME left there
+ * after an nsh upgrade, say, and the packages would silently go without the patches.
+ */
+function dated(out) {
+  const now = new Date();
+  for (const profile of ["release", "dev"]) utimesSync(path.join(out, "android", profile, "classes.dex"), now, now);
+  return out;
 }
 
 /** The directory of the crate `name-version` in the cargo registry cache, or undefined. */
