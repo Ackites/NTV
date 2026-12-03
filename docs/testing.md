@@ -96,7 +96,7 @@ adb reverse tcp:8090 tcp:8090
 
 Add the playback source (Apple CMS) `http://127.0.0.1:8090/api.php/provide/vod/` in the app, play "Retry test clip", then:
 
-- `Invoke-WebRequest http://127.0.0.1:8091/down`: HLS requests return 503 and existing connections are dropped; once the buffer runs out (about 40 seconds) "playback failed: video server error (503)" should appear;
+- `curl http://127.0.0.1:8091/down`: HLS requests return 503 and existing connections are dropped; once the buffer runs out (about 40 seconds) "Playback failed: The video server had an error (503)" should appear;
 - after `.../up` restores it, tapping "Retry" should resume from the error position (compare the seconds in the corner of the testsrc picture).
 
 Delete this playback source afterwards and run `adb reverse --remove tcp:8090`.
