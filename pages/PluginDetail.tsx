@@ -112,6 +112,8 @@ function SettingsSection(props: { plugin: Plugin }) {
     status.set(null);
     saved.set(false);
     try {
+      // Not cancelled on leaving the page, unlike a playback source's test: the settings are already saved and what the plugin tidies is
+      // stored when it answers, the page left or not
       const normalized = await PluginApi.validate(refOf(p));
       if (normalized) {
         write(p, { ...settingsOf(p), ...normalized });

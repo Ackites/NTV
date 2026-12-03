@@ -7,6 +7,7 @@ import { Sources as SourceApi } from "ntv-native";
 import { cleanup, signal, Text, View } from "nsh";
 import { ConfigForm } from "../components/ConfigForm";
 import { QrLoginPanel } from "../components/QrLogin";
+import { cancellable } from "../lib/cancel";
 import { completeValues, defaultInstanceName, missingFields } from "../lib/config-fields";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
@@ -71,11 +72,9 @@ function InstanceForm(props: { plugin: Plugin }) {
   const busy = signal(false);
   /** The QR code sign-in panel is open. */
   const scanning = signal(false);
-  // After leaving the page a test in progress no longer counts
-  let alive = true;
-  cleanup(() => {
-    alive = false;
-  });
+  // Leaving the page cancels a test in progress, whose result no longer counts
+  const page = new AbortController();
+  cleanup(() => page.abort());
   const fields = () => props.plugin.manifest.fields;
   /** The name used when none is filled in. */
   const fallbackName = () => defaultInstanceName(fields(), values(), props.plugin.manifest.name);
@@ -99,8 +98,8 @@ function InstanceForm(props: { plugin: Plugin }) {
     busy.set(true);
     try {
       // What the plugin tidied goes over the filled values while the items it did not return (switches, say) stay as they are
-      const config = { ...draft, ...((await SourceApi.validate(refOf(plugin, draft))) ?? {}) };
-      if (!alive) return;
+      const config = { ...draft, ...((await SourceApi.validate(cancellable(refOf(plugin, draft), page.signal))) ?? {}) };
+      if (page.signal.aborted) return;
       if (hasInstance(plugin.manifest.id, config)) {
         error.set(t("sources.duplicate"));
         return;
@@ -108,9 +107,9 @@ function InstanceForm(props: { plugin: Plugin }) {
       addInstance(plugin.manifest.id, finalName(), config);
       nav.pop();
     } catch (e) {
-      if (alive) error.set(t("common.connection_failed", { reason: errorMessage(e) }));
+      if (!page.signal.aborted) error.set(t("common.connection_failed", { reason: errorMessage(e) }));
     } finally {
-      if (alive) busy.set(false);
+      if (!page.signal.aborted) busy.set(false);
     }
   };
 

@@ -7,6 +7,7 @@ import { Sources as SourceApi } from "ntv-native";
 import { cleanup, signal, Text, View } from "nsh";
 import { QrLoginPanel } from "../components/QrLogin";
 import { ConfigForm } from "../components/ConfigForm";
+import { cancellable } from "../lib/cancel";
 import { completeValues, isTextual } from "../lib/config-fields";
 import { errorMessage } from "../lib/error";
 import { nav } from "../nav";
@@ -32,10 +33,9 @@ export function SourceEdit(props: { id: string }) {
   /** Testing the new credentials after signing in again. */
   const busy = signal(false);
   const error = signal<string | null>(null);
-  let alive = true;
-  cleanup(() => {
-    alive = false;
-  });
+  // Leaving the page cancels a test in progress, whose result no longer counts
+  const page = new AbortController();
+  cleanup(() => page.abort());
   const merged = () => ({ ...config(), ...completeValues(choices(), config()) });
   const save = () => {
     const value = name().trim();
@@ -52,15 +52,15 @@ export function SourceEdit(props: { id: string }) {
     busy.set(true);
     error.set(null);
     try {
-      const normalized = await SourceApi.validate(refOf(p, next));
-      if (!alive) return;
+      const normalized = await SourceApi.validate(cancellable(refOf(p, next), page.signal));
+      if (page.signal.aborted) return;
       config.set({ ...next, ...(normalized ?? {}) });
       busy.set(false);
       save();
     } catch (e) {
-      if (alive) error.set(t("common.connection_failed", { reason: errorMessage(e) }));
+      if (!page.signal.aborted) error.set(t("common.connection_failed", { reason: errorMessage(e) }));
     } finally {
-      if (alive) busy.set(false);
+      if (!page.signal.aborted) busy.set(false);
     }
   };
   const remove = async () => {

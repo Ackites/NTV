@@ -63,7 +63,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 - **引擎**：`quickjs-jit`（nsh 运行 TSX 用的 QuickJS，版本与 nsh 锁定一致），整个应用只有一份引擎代码。原先用 Boa，换掉后一次豆瓣榜单调用 4.1 ms → 1.1 ms（桌面 release），APK 83.0 MB → 65.2 MB。
 - **每次调用一个新运行时**：内存 64 MB（QuickJS 自己记账）；同时运行的调用合计 256 MB（`script/memory.rs`：插件的运行时用一个记全局账的分配器，在 Rust 全局分配器之上先记账，合计超出总额就拒绝这次分配、不记，只有那次调用失败，同时运行的其他调用不受影响；打开了 `quickjs-jit` 的 `allocator` 特性，没有打开会改掉所有运行时默认分配器的 `rust-alloc`，nsh 运行界面的运行时不受影响）；栈 1 MB、执行量按 QuickJS 的中断计数限制（约 4 亿条指令，等待网络不计），死循环报“执行太久，已中断”。模块顶层每次都执行，插件之间、调用之间互不影响。
 - **字节码缓存**（`bytecode.rs`）：同一份源码只编译一次（按源码全文作键，最多 32 份，最久没用的先丢），之后每次调用直接读字节码。豆瓣 `catalog.home()` 0.35 → 0.15 ms，苹果 CMS 搜索 2.8 → 2.2 ms。
-- **时限与取消**：一次调用最多 30 秒（网络等待算在内，按真实时间：不用 nsh 的计时器，无头测试的手动时钟也跳不过去）。TSX 给调用带上取消凭据（`PluginRef.cancel`，`lib/cancel.ts`：resource 的 `signal`、分页与播放源搜索的“只有最新一次算数”），中止时 `Plugins.cancel`：等待中的网络与 `util.sleep` 立即放弃，正在执行的脚本在下一次中断检查时停下，调用以“已取消”结束——即使脚本接住了异常照常返回也一样。
+- **时限与取消**：一次调用最多 30 秒（网络等待算在内，按真实时间：不用 nsh 的计时器，无头测试的手动时钟也跳不过去）。TSX 给调用带上取消凭据（`PluginRef.cancel`，`lib/cancel.ts`：resource 的 `signal`、分页与播放源搜索的“只有最新一次算数”，以及添加、编辑播放源时的连接测试随离开页面取消（结果已不算数）；插件配置的测试会跑完，因为它整理出的值要存下），中止时 `Plugins.cancel`：等待中的网络与 `util.sleep` 立即放弃，正在执行的脚本在下一次中断检查时停下，调用以“已取消”结束——即使脚本接住了异常照常返回也一样。
 - **JSON 桥**：参数、宿主函数的复杂参数与返回值都在 JS 与 Rust 之间按 JSON 转换（`ctx.json_parse` / `json_stringify`，QuickJS 原生实现）。
 - **宿主能力**（[plugins/host-api.md](plugins/host-api.md)）：
   - `http.get` / `http.request`：只能访问 `@hosts` 内的域名（WHATWG URL 解析后比对，检查与请求用同一个结果），重定向由运行时逐跳跟随、每跳重新检查，最多 5 次，Fetch 规范的 303 / POST 降级，跳到别的源（协议、主机或端口不同）时去掉 `Authorization`、`Cookie`、`Proxy-Authorization`；`request` 支持任意方法、请求体、响应头与 `Set-Cookie`、手动重定向、Base64 正文；

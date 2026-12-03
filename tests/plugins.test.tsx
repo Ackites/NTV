@@ -286,6 +286,54 @@ test("扫码登录：凭据在实例级配置项时，添加播放源时按选�
   expect(instances()[1].config.COOKIE).toBe("quark-2");
 });
 
+test("leaving the page while a playback source is being tested cancels the plugin call: adding one, and editing one signed in again", async () => {
+  // The tests never answer; the stand-ins note the cancellation token of each test and the tokens cancelled
+  const tested: number[] = [];
+  const cancelled: number[] = [];
+  const app = await openApp({
+    storage: subscribed(
+      DRIVES_PLUGIN,
+      { "ntv.instances.v1": JSON.stringify([{ id: "a", plugin: "drives", name: "阿里云盘", config: { DRIVE: "ali", COOKIE: "ali-1" } }]) },
+      "https://ext.example/drives.js",
+    ),
+    network: { ...DOUBAN_NETWORK, "https://api.drives.example/poll": { body: "2" } },
+    modules: {
+      "ntv-native": {
+        "Sources.validate": (ref: { cancel?: number | null }) => {
+          tested.push(ref.cancel ?? 0);
+          return new Promise(() => {});
+        },
+        "Plugins.cancel": (token: number) => void cancelled.push(token),
+      },
+    },
+  });
+  const instances = () => JSON.parse(app.storage()["ntv.instances.v1"] ?? "[]") as { config: Record<string, string> }[];
+  /** Leaves the page once its test is under way: that test's call is cancelled (the other tokens cancelled are the pages' own loads). */
+  const leaveWhileTesting = async (count: number) => {
+    await app.waitUntil(() => tested.length === count, { timeout: 8000 });
+    const token = tested[count - 1];
+    expect(token).toBeGreaterThan(0);
+    expect(cancelled).not.toContain(token);
+    await app.back();
+    await app.waitUntil(() => cancelled.includes(token));
+  };
+  await app.press("role:tab[我的]");
+  await app.press("播放源");
+  await app.press("role:button[添加播放源] >> nth=0");
+  await app.press("苹果 CMS");
+  await app.type("label:接口地址", "https://cms.example/api.php/provide/vod/");
+  await app.type("label:名称", "示例资源站");
+  await app.press("role:button[测试并保存]");
+  await leaveWhileTesting(1);
+  // The edit page tests the credentials of a new QR code sign-in before saving them, the sign-in panel closed (Back would close the panel)
+  await app.press("阿里云盘");
+  await app.press("role:button[扫码登录]");
+  await app.waitUntil(() => tested.length === 2 && app.count("role:header[扫码登录]") === 0, { timeout: 8000 });
+  await leaveWhileTesting(2);
+  expect(instances()).toHaveLength(1);
+  expect(instances()[0].config.COOKIE).toBe("ali-1");
+});
+
 test("plugin manifests in the language shown: @name:en and @description:en in English, the unsuffixed lines in Chinese", async () => {
   const source = demoPlugin(1).replace("// @api 2", "// @api 2\n// @name:en Demo source\n// @description:en A plugin for the tests");
   const app = await openApp({ locale: "en-US", storage: subscribed(source), network: DOUBAN_NETWORK });
