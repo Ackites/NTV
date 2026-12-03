@@ -62,6 +62,7 @@ nsh package --target android --run       # 调试签名打包并在设备/模拟
 NTV/
 ├── README.md / README.zh-CN.md # 说明文档：英文 / 中文
 ├── nsh.json / nsh.lock      # 应用配置（包名 com.ntv.app、图标、rust crate、Android 选项）
+├── Cargo.lock               # 应用打包进去的每个 Rust 依赖的版本（tools/rust-lock.mjs 把它放进 nsh 的构建工作区）
 ├── theme.json               # 主题 token（深浅两套色板与圆角；shadcn cssVars 格式），主题插件在它之上覆盖
 ├── App.tsx                  # 入口：根导航栈与启动遮罩
 ├── tests/                   # 无头流程测试：按功能分文件（手机形态）与 tablet.test.tsx（平板形态），共用的假数据在 fixtures.ts
@@ -75,7 +76,7 @@ NTV/
 ├── lib/                     # 不持久化的逻辑（只有缓存与计数这类运行时状态）：插件下载/安装/仓库、能否播放与网页解析、播放源匹配与聚合搜索、套用主题、片名解析与匹配打分、分页、图片加载、播放错误文案
 ├── assets/                  # 自适应图标（SVG 源文件与 PNG）、启动画面
 ├── plugin-sdk/              # 插件作者用的东西，与文档语言无关：类型定义（ntv-plugin.d.ts）与示例插件（examples/quark.js，夸克网盘）
-├── tools/                   # Node 脚本，各系统通用：发布、第三方声明、打补丁的 nsh 运行时、图标生成、真机辅助、假资源站与假电视、Referer 代理
+├── tools/                   # Node 脚本，各系统通用：发布、第三方声明、打补丁的 nsh 运行时、应用的 Rust 锁文件、图标生成、真机辅助、假资源站与假电视、Referer 代理
 ├── .github/                 # CI、发布与 FFmpeg 扩展的工作流
 ├── rust-toolchain.toml      # Rust 工具链，各台机器与 CI 一致
 ├── LICENSE                  # Apache License 2.0

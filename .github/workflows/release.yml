@@ -55,6 +55,8 @@ jobs:
       - uses: ./.github/actions/setup-nsh
         with:
           android: "true"
+      - name: The Rust dependency versions of Cargo.lock
+        run: node tools/rust-lock.mjs
       - name: Type check (it also writes the runner workspace the third-party notices are read from)
         run: nsh check
       - name: Build and sign

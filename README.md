@@ -62,6 +62,7 @@ Release packages are built and signed by GitHub Actions ([docs/release.md](docs/
 NTV/
 ├── README.md / README.zh-CN.md # this documentation in English / Chinese
 ├── nsh.json / nsh.lock      # app configuration (package com.ntv.app, icon, rust crates, Android options)
+├── Cargo.lock               # the version of every Rust dependency the app ships (tools/rust-lock.mjs puts it in nsh's build workspace)
 ├── theme.json               # theme tokens (a dark and a light palette plus radii; shadcn cssVars format), which theme plugins override
 ├── App.tsx                  # entry: the root navigation stack and the startup overlay
 ├── tests/                   # headless flow tests: one file per feature (phone form) and tablet.test.tsx (tablet form), shared fixtures in fixtures.ts
@@ -74,7 +75,7 @@ NTV/
 ├── store/                   # persisted state: plugin subscriptions and config items, playback source instances, home source, theme, plugin repositories, bindings, history, favorites
 ├── lib/                     # logic that is not persisted (only runtime state such as caches and counters): plugin download / install / repositories, playability and web resolution, playback source matching and aggregated search, applying themes, title parsing and matching scores, paging, image loading, playback error messages
 ├── assets/                  # the adaptive icon (SVG sources and PNGs), the splash screen
-├── tools/                   # Node scripts that run on any OS: release, third-party notices, the patched nsh runtime, icon generation, device helpers, the fake resource site and TV, the Referer proxy
+├── tools/                   # Node scripts that run on any OS: release, third-party notices, the patched nsh runtime, the app's Rust lock, icon generation, device helpers, the fake resource site and TV, the Referer proxy
 ├── .github/                 # CI, release and FFmpeg extension workflows
 ├── rust-toolchain.toml      # the Rust toolchain, the same on every machine and in CI
 ├── LICENSE                  # Apache License 2.0

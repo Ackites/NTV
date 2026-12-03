@@ -65,10 +65,14 @@ jobs:
       - name: Translations complete and consistent
         run: node tools/locales.mjs
       - uses: ./.github/actions/setup-nsh
+      - name: The Rust dependency versions of Cargo.lock
+        run: node tools/rust-lock.mjs
       - name: Type check (cargo check and tsc)
         run: nsh check
       - name: Tests (cargo test of the app's crates and the headless UI tests)
         run: nsh test --junit .nsh/test-results.xml
+      - name: The build kept the versions of Cargo.lock
+        run: node tools/rust-lock.mjs --check
       - name: Plugin types
         run: node tools/check-plugins.mjs
 

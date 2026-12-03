@@ -26,6 +26,7 @@ nsh component add android
 ## 常用命令
 
 ```sh
+node tools/rust-lock.mjs                # 刚 clone 或删了 .nsh/ 之后：按 Cargo.lock 的版本编 Rust 依赖（见下文）
 nsh check                               # cargo check + tsc，导出给 TSX 的类型生成在 .nsh/types
 nsh build                               # 打 JS bundle：会报 tsc 看不到的问题（未知类名、View 里的裸文本）
 nsh test                                # 应用各 crate 的 cargo test + *.test.tsx 无头测试
@@ -37,7 +38,7 @@ nsh package --target android --run      # 调试签名打包、安装、启动
 
 CI（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）在每次推送和每个 PR 上把这些都跑一遍，另外还跑各 crate 的 `cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings`、SMB crate 的测试、`build-glue.mjs --check` 和两组桌面 JVM 测试；PR 要先通过这些再审。
 
-`nsh check` 与 `nsh build` 互补，两个都要过。`.nsh/` 是生成目录，可随时删除重建。
+`nsh check` 与 `nsh build` 互补，两个都要过。`.nsh/` 是生成目录，可随时删除重建；删了之后，先跑 `node tools/rust-lock.mjs` 再跑 nsh 的命令（见「应用的 Rust 锁文件」）。
 
 ## nsh 版本
 
@@ -46,8 +47,16 @@ CLI、宿主与 crate 必须是同一版本：
 - `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.8.0` 严格锁定；
 - `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.8.0 与 0.7.2 一样是 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
 - CI 从 `.github/actions/setup-nsh` 安装 CLI（里面写着版本与压缩包的 SHA-256），`rust-toolchain.toml` 锁定 Rust 版本（不低于 nsh-core 的 `rust-version`）：两处都随 nsh 一起改；
-- 升级时先装新 CLI（`nsh update stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，`cargo update` 后跑一遍检查、测试（含 `cargo test --release bench -- --ignored --nocapture` 对比插件运行时的耗时）和真机回归（见 testing.md）。
+- 升级时先装新 CLI（`nsh update stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，各 crate 里 `cargo update`，更新应用的锁文件（`node tools/rust-lock.mjs`、`nsh check`、`node tools/rust-lock.mjs --save`：Cargo 只挪 nsh 的 crate 和它们要求的依赖，其余版本不变），然后跑一遍检查、测试（含 `cargo test --release bench -- --ignored --nocapture` 对比插件运行时的耗时）和真机回归（见 testing.md）。
 - 0.6.x 正式版的 `#[native_components]` 不支持 `android`，所以最低 0.7.0。
+
+## 应用的 Rust 锁文件
+
+nsh 把 `nsh.json` `"rust"` 里的 crate 放进它在 `.nsh/rust/` 生成的 Cargo 工作区里编译，应用打包进去的每个 Rust 依赖是什么版本，由这个工作区的 `Cargo.lock` 决定。各 crate 自己的 `ext/*/Cargo.lock` 只在单独编那个 crate 时（`cargo test`、`clippy`）才算数：Cargo 只认它正在编的工作区的锁文件。没有 `.nsh/rust/Cargo.lock` 时（刚 clone、删了 `.nsh/`、CI 每次运行），nsh 会按最新的兼容版本重新解析，于是编出来的包可能带着没人测过的依赖，同一个版本打两次也可能不一样：删过一次 `.nsh/`，打进应用的依赖就有 38 个换了新版本。nsh 0.8.0 没有这方面的设置，也不读 `nsh.json` 旁边的 `Cargo.lock`，所以这份锁文件放在仓库根目录的 `Cargo.lock`，去掉了 nsh 自己的运行器包（`nsh-app-*`，Cargo 会自动补回），由 `tools/rust-lock.mjs` 放到位：
+
+- `node tools/rust-lock.mjs`：把它复制到 `.nsh/rust/`，nsh 之后就沿用里面的版本。刚 clone 或删了 `.nsh/` 之后、跑 nsh 的命令之前运行一次；CI 和发布工作流在 `nsh check` 之前会跑。那里已经是这些版本时它什么也不做。
+- `node tools/rust-lock.mjs --check`：`.nsh/rust/Cargo.lock` 的版本与 `Cargo.lock` 不同时报错，并列出差别。CI 在测试之后跑，`tools/release-android.mjs` 在打包前后各跑一次。
+- 改依赖要有意为之：在 `.nsh/rust/` 里 `cargo update -p <crate>`（全部升级就 `cargo update`），或者在 `ext/*/Cargo.toml` 里加了新依赖后跑 `nsh check`；然后测试，跑 `node tools/rust-lock.mjs --save` 和 `node tools/licenses.mjs`，把 `Cargo.lock` 和第三方声明一起提交。
 
 ## nsh 补丁
 

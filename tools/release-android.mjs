@@ -13,6 +13,7 @@
 // NSH_KEYSTORE_PASSWORD when set (the release workflow sets it from a secret), else from --password-file (default
 // keys/ntv-release.password). It reaches `nsh package` only through that environment variable and is never printed.
 // Every APK's certificate is checked, so a debug-signed one fails, and so is its runtime: its classes.dex must be the patched one.
+// The Rust dependencies must be the versions of Cargo.lock (tools/rust-lock.mjs, run before nsh check), before packaging and after.
 // See docs/release.md.
 //
 // Usage: node tools/release-android.mjs [--abi arm64-v8a --abi x86_64] [--keystore <file>] [--password-file <file>] [--alias <alias>]
@@ -28,6 +29,7 @@ import { writeNotices } from "./licenses.mjs";
 import { unzip } from "./lib/zip.mjs";
 import { main, output, repo, run, windows } from "./lib/run.mjs";
 import { patchedRuntime } from "./nsh-runtime.mjs";
+import { checkLock } from "./rust-lock.mjs";
 
 const ABIS = ["arm64-v8a", "armeabi-v7a", "x86_64"];
 
@@ -55,6 +57,8 @@ main(() => {
   const llvm = windows && path.join(process.env.ProgramFiles ?? "C:/Program Files", "LLVM", "bin");
   if (!env.LIBCLANG_PATH && llvm && existsSync(llvm)) env.LIBCLANG_PATH = llvm;
 
+  // The versions that were tested: Cargo.lock's, which node tools/rust-lock.mjs put in nsh's workspace before nsh check
+  console.log(`${checkLock()} Rust dependencies at the versions of Cargo.lock`);
   // nsh packaging compiles no Java, so the glue is rebuilt from its sources; nsh's runtime is swapped for the patched one
   buildGlue();
   console.log(`${writeNotices()} third-party components in the notices`);
@@ -80,6 +84,8 @@ main(() => {
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
+  // Packaging kept them
+  checkLock();
   const sums = apks.map((apk) => `${createHash("sha256").update(readFileSync(apk)).digest("hex")}  ${path.basename(apk)}`);
   writeFileSync(path.join(build, "SHA256SUMS"), `${sums.join("\n")}\n`);
   console.log("release packages:");

@@ -6,7 +6,7 @@ Issues and pull requests are welcome, in English or Chinese. For a larger change
 
 ## Setting up
 
-Windows, macOS and Linux all work. [docs/development.md](docs/development.md) lists the environment (nsh 0.8.0, rustup, the Android SDK, JDK 17, Node 22+) and the commands; [docs/architecture.md](docs/architecture.md) explains how the app is put together.
+Windows, macOS and Linux all work. [docs/development.md](docs/development.md) lists the environment (nsh 0.8.0, rustup, the Android SDK, JDK 17, Node 22+) and the commands; [docs/architecture.md](docs/architecture.md) explains how the app is put together. After cloning, run `node tools/rust-lock.mjs` once before the first nsh command, so the app builds with the Rust dependency versions of `Cargo.lock`.
 
 ## Before opening a pull request
 
@@ -16,6 +16,7 @@ CI runs these on every pull request; run the ones your change touches first:
 nsh check                                       # cargo check + tsc
 nsh build                                       # what tsc cannot see (unknown class names, bare text in a View)
 nsh test                                        # the app's crates' cargo test + the headless UI tests
+node tools/rust-lock.mjs --check                # the Rust dependency versions built are Cargo.lock's (after changing them: --save)
 node tools/check-plugins.mjs                    # plugin types
 node tools/locales.mjs                          # translations complete and consistent
 (cd ext/<crate> && cargo fmt --check && cargo clippy --all-targets -- -D warnings)

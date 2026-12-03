@@ -26,6 +26,7 @@ nsh component add android
 ## Common commands
 
 ```sh
+node tools/rust-lock.mjs                # after a clone or deleting .nsh/: build with the Rust dependency versions of Cargo.lock (below)
 nsh check                               # cargo check + tsc, the types exported to TSX are generated in .nsh/types
 nsh build                               # build the JS bundle: reports what tsc cannot see (unknown class names, bare text inside a View)
 nsh test                                # cargo test of the app's crates + the *.test.tsx headless tests
@@ -37,7 +38,7 @@ nsh package --target android --run      # debug-signed package, install, launch
 
 CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs all of these on every push and pull request, plus `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` in each crate, the SMB crate's tests, `build-glue.mjs --check` and the two desktop JVM test runners; a pull request should pass them before review.
 
-`nsh check` and `nsh build` complement each other and both must pass. `.nsh/` is a generated directory that can be deleted and rebuilt at any time.
+`nsh check` and `nsh build` complement each other and both must pass. `.nsh/` is a generated directory that can be deleted and rebuilt at any time; after deleting it, run `node tools/rust-lock.mjs` before the next nsh command (see "The app's Rust lock").
 
 ## nsh versions
 
@@ -46,8 +47,16 @@ The CLI, the host and the crates must be the same version:
 - In `ext/*/Cargo.toml`, `nsh-core` and `nsh-platform-android` are pinned exactly with `=0.8.0`;
 - The `rquickjs` (that is, `quickjs-jit`) the plugin runtime of `ext/ntv-native` uses must be **exactly the same version** as the one nsh's `nsh-js` depends on (0.8.0 takes `=0.14.2`, as 0.7.2 did): with matching versions the build graph contains one QuickJS; otherwise two copies of the C library get linked. When upgrading, look up the `quickjs-jit` version in `~/.cargo/registry/src/*/nsh-js-<version>/Cargo.toml` and change it along;
 - CI installs the CLI from `.github/actions/setup-nsh` (its version and the archive's SHA-256), and `rust-toolchain.toml` pins Rust (at least the version nsh-core's `rust-version` asks for): both move with nsh;
-- To upgrade, install the new CLI first (`nsh update stable`, or the install script with `NSH_VERSION`), then change these versions together, run `cargo update` and go through the checks, the tests (including `cargo test --release bench -- --ignored --nocapture` to compare the plugin runtime timings) and the on-device regression (see testing.md).
+- To upgrade, install the new CLI first (`nsh update stable`, or the install script with `NSH_VERSION`), then change these versions together, run `cargo update` in each crate, update the app's lock (`node tools/rust-lock.mjs`, `nsh check`, `node tools/rust-lock.mjs --save`: Cargo moves the nsh crates and what they require, keeping the other versions) and go through the checks, the tests (including `cargo test --release bench -- --ignored --nocapture` to compare the plugin runtime timings) and the on-device regression (see testing.md).
 - `#[native_components]` in the 0.6.x releases does not support `android`, hence the 0.7.0 minimum.
+
+## The app's Rust lock
+
+nsh builds the crates of `nsh.json` `"rust"` in a Cargo workspace it generates in `.nsh/rust/`, and that workspace's `Cargo.lock` decides the version of every Rust dependency the app ships. The crates' own `ext/*/Cargo.lock` files only count when a crate is built alone (`cargo test`, `clippy`): Cargo reads the lock of the workspace it builds and no other. Without a `.nsh/rust/Cargo.lock` (after a clone, after deleting `.nsh/`, on every CI run) nsh resolves the newest compatible versions, so a build could ship dependencies nobody tested and the same tag built twice could differ: deleting `.nsh/` once moved 38 of the crates the app ships to newer versions. nsh 0.8.0 has no setting for this and reads no `Cargo.lock` beside `nsh.json`, so the lock is kept in the repository as `Cargo.lock` at its root, without nsh's own runner packages (`nsh-app-*`, which Cargo adds again), and `tools/rust-lock.mjs` puts it in place:
+
+- `node tools/rust-lock.mjs` copies it to `.nsh/rust/`, where nsh then keeps its versions: run it after a clone or after deleting `.nsh/`, before the first nsh command. CI and the release workflow run it before `nsh check`; it does nothing when the versions there are its own already.
+- `node tools/rust-lock.mjs --check` fails when the versions in `.nsh/rust/Cargo.lock` differ from `Cargo.lock`'s, listing them. CI runs it after the tests, `tools/release-android.mjs` before packaging and after.
+- Changing a dependency is deliberate: `cargo update -p <crate>` (or `cargo update` for all of them) in `.nsh/rust/`, or a new dependency in an `ext/*/Cargo.toml` followed by `nsh check`; then test it, run `node tools/rust-lock.mjs --save` and `node tools/licenses.mjs`, and commit `Cargo.lock` with the notices.
 
 ## nsh patches
 

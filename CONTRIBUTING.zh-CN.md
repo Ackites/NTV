@@ -6,7 +6,7 @@
 
 ## 搭环境
 
-Windows、macOS、Linux 都可以开发。环境（nsh 0.8.0、rustup、Android SDK、JDK 17、Node 22+）和常用命令见 [docs_zh/development.md](docs_zh/development.md)；应用的整体结构见 [docs_zh/architecture.md](docs_zh/architecture.md)。
+Windows、macOS、Linux 都可以开发。环境（nsh 0.8.0、rustup、Android SDK、JDK 17、Node 22+）和常用命令见 [docs_zh/development.md](docs_zh/development.md)；应用的整体结构见 [docs_zh/architecture.md](docs_zh/architecture.md)。clone 之后先跑一次 `node tools/rust-lock.mjs` 再用 nsh 的命令，这样编译用的是 `Cargo.lock` 里的 Rust 依赖版本。
 
 ## 提 PR 之前
 
@@ -16,6 +16,7 @@ CI 会在每个 PR 上跑这些；先把你的改动涉及的跑一遍：
 nsh check                                       # cargo check + tsc
 nsh build                                       # tsc 看不到的问题（未知类名、View 里的裸文本）
 nsh test                                        # 应用各 crate 的 cargo test + 无头 UI 测试
+node tools/rust-lock.mjs --check                # 编译用的 Rust 依赖版本与 Cargo.lock 一致（改了依赖之后：--save）
 node tools/check-plugins.mjs                    # 插件类型检查
 node tools/locales.mjs                          # 翻译齐全且一致
 (cd ext/<crate> && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
