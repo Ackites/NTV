@@ -134,7 +134,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 | 模块 | 内容 |
 |---|---|
-| `plugin-source.ts` | 订阅地址整理（GitHub 文件页转原始地址）、下载（≤ 512 KB，20 秒）、粘贴的脚本的识别（`==NTVPlugin==`）与校验、清单校验、更新判定（新增域名要确认）、权限说明文案 |
+| `plugin-source.ts` | 订阅地址整理（GitHub 文件页转原始地址）、下载（≤ 512 KB：一超过就停止下载，`read-limit.ts`；20 秒）、粘贴的脚本的识别（`==NTVPlugin==`）与校验、清单校验、更新判定（新增域名要确认）、权限说明文案 |
 | `plugin-install.ts` | 安装：id 冲突检查 → 确认框 → 订阅（添加插件页与仓库页共用）；粘贴的脚本（`installScript`）与已粘贴的插件 id 相同时是更新（新增域名在确认框里列出） |
 | `plugin-index.ts` | 插件仓库（`ntvPluginIndex: 2`）解析：相对地址换成绝对地址，每个插件的 `provides` 只认识的（用于按功能筛选） |
 | `config-fields.ts` | 配置项的取值规则（与 Rust `domain/config.rs` 一致）：必填与可选、开关与选项的默认值、要存下的完整配置 |
@@ -147,6 +147,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `library/wall.ts` | 海报墙：片库里的影片按匹配到的影视（媒体库插件 + 条目 id + 季）聚成一张海报，几个播放源上的同一部只有一张；没匹配到的按“规范化片名 + 年份 + 类型”聚，用播放源给的海报（没有时画文字海报）；同一个播放源的同一部只算一次；按最近添加排 |
 | `library/scrape.ts` | 刮削：播放源上的一部片（片名、年份、类型）→ 首页来源里的条目（海报、评分等）。在媒体库里搜片名（不行再搜主名），候选反过来用播放源匹配的打分比对（候选当目标、这部片当播放源影片），强匹配直接用、否则最好的弱匹配；片名里写着季号时按那一季比、记下季号。结果（找不到的也记）存在片库索引里，按“媒体库插件 + 规范化片名 + 年份 + 类型”认；同时最多 2 个在刮，同一部只刮一次。一次刮削从头到尾用入队时的首页来源；排队期间换了来源的，轮到时直接放弃（不记），由换来源后的 `scrapePending` 按新来源重刮，搜到的条目不会记到别的来源名下。“选择播放源”页给没有海报的片子补海报、片库的海报墙都用它 |
 | `recommend.ts` | 猜你喜欢：几份相关推荐轮流取、去重、去掉看过与收藏的 |
+| `read-limit.ts` | 按大小上限读取响应体（`readAtMost`）：声明的长度超过上限直接拒绝，读到超过上限的那一块就停下并取消请求。插件与插件仓库的下载、带 Referer 加载的图片都用它，所以对方一直发送时，代价是这个上限，而不是 nsh 兜底的上限（64 MiB，`tools/nsh-patches/0004`；nsh 0.8.0 上整段读这么多会让 Native Heap 从 66 MB 涨到 240 MB） |
 | `i18n.ts` | 应用的文字：nsh 的 `t()`（按 `locales/` 加了类型）、取单复数的 `tn()`、`uiLanguage()`（见「语言」） |
 | `theme.ts` | 套用主题：颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 token，`setTheme`；深浅 `setColorScheme`（`darkWhile()` 让播放页在时保持深色）；玻璃交给 `ui/glass`；失败回到默认 |
 
@@ -371,7 +372,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 - **不显示滚动条**：所有竖向 `Scroll` / `List` 都写 `scrollbar={false}`。
 - **观看进度**（`ui/progress-ring.tsx`）：环形进度画在圆形玻璃播放钮的外圈。
 - **启动画面**：系统启动屏只有深石墨底色（`android.launchScreen.image` 是透明的 `assets/launch/blank.png`；不放图片时 Android 12+ 会显示启动器图标）。应用挂上后由启动遮罩（`ui/launch-cover.tsx`）在同样的底色上淡入正中 96dp 的应用 logo（`assets/launch/logo@3x.png`，由 `tools/gen-icon.mjs` 生成），首页第一屏就绪时 logo 微微放大、遮罩淡出（插件太慢时 1.5 秒后也退场）。系统启动屏不画 logo 是因为它在应用第一帧就撤掉，而遮罩要等 JS 挂上，中间会空几帧，logo 会消失再出现；nsh 没有拖住系统启动屏的办法。
-- **影视图片**（`ui/artwork.tsx` + `lib/remote-image.ts`）：插件声明了 `@imageReferer` 时用 `fetch` 带 Referer 下载成 blob URL；同时最多下载 6 张，失败重试一次，LRU 缓存 300 张。
+- **影视图片**（`ui/artwork.tsx` + `lib/remote-image.ts`）：插件声明了 `@imageReferer` 时用 `fetch` 带 Referer 下载成 blob URL；同时最多下载 6 张，失败重试一次（超过 16 MiB 的不重试：下载在那里就停了，`lib/read-limit.ts`），LRU 缓存 300 张。
 
 ## 关键决定
 

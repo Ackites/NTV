@@ -2,6 +2,7 @@
 import { type Capability, type PluginManifest, Plugins } from "ntv-native";
 import { errorMessage } from "./error";
 import { t, uiLanguage } from "./i18n";
+import { readAtMost, TooLargeBody } from "./read-limit";
 
 /** The size limit of a plugin file (bytes): the built-in ones are only tens of KB and anything beyond is mostly not a plugin. */
 export const MAX_SIZE = 512 * 1024;
@@ -50,20 +51,21 @@ class TooLarge extends Error {
   }
 }
 
-/** Downloads the text at a URL, throwing a reason on a network failure or an oversized file. When the declared size in the headers is already too large the body is not read. */
+/**
+ * Downloads the text at a URL, throwing a reason on a network failure or an oversized file: a declared size over MAX_SIZE is refused
+ * before the body is read, and the download stops as soon as more than that arrives.
+ */
 export async function downloadText(url: string): Promise<string> {
-  let text: string;
+  let body: Blob;
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT) });
     if (!response.ok) throw new Error(t("common.http_status", { status: response.status }));
-    if (Number(response.headers.get("content-length")) > MAX_SIZE) throw new TooLarge();
-    text = await response.text();
+    body = await readAtMost(response, MAX_SIZE);
   } catch (e) {
-    if (e instanceof TooLarge) throw e;
+    if (e instanceof TooLargeBody) throw new TooLarge();
     throw new Error(t("downloads.failed_reason", { reason: errorMessage(e) }));
   }
-  if (text.length > MAX_SIZE) throw new TooLarge();
-  return text;
+  return body.text();
 }
 
 /** Whether what was pasted is a plugin script (with an `==NTVPlugin==` declaration block) rather than a URL. */

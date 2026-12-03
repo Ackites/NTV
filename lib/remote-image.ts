@@ -2,12 +2,17 @@
 // Here fetch downloads it with the Referer and turns it into a blob: URL for Image, with the most recent kept in an LRU cache and whatever is pushed out released.
 // The home page asks for hundreds of images at once: at most MAX_CONCURRENT download together and the rest queue (image sites are sensitive to concurrency and refuse a stampede).
 // An image needing no Referer gets its URL back as it is for Image to load and cache itself.
+// A download stops at MAX_BYTES (lib/read-limit): an image URL comes from a site's data, and an endless one must not fill the memory.
+import { readAtMost, TooLargeBody } from "./read-limit";
 
 /** At most this many are cached (a poster about 80 KB and a still about 200 KB). */
 const MAX_ENTRIES = 300;
 
 /** The concurrent download limit. */
 const MAX_CONCURRENT = 6;
+
+/** The largest image downloaded here (bytes): a poster is about 80 KB and a still a few hundred, so anything near this is no picture to show. */
+const MAX_BYTES = 16 * 1024 * 1024;
 
 /** The retry count and interval (ms) after a failure. */
 const RETRIES = 1;
@@ -61,9 +66,10 @@ async function download(url: string, referer: string, retries: number): Promise<
   try {
     const response = await fetch(url, { headers: { Referer: referer } });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return URL.createObjectURL(await response.blob());
+    return URL.createObjectURL(await readAtMost(response, MAX_BYTES));
   } catch (e) {
-    if (retries <= 0) throw e;
+    // An oversized image would be as large again
+    if (retries <= 0 || e instanceof TooLargeBody) throw e;
     await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY));
     return download(url, referer, retries - 1);
   }

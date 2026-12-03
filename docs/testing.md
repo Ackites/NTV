@@ -234,10 +234,10 @@ nsh's `fetch` and image loader keep a response whole in memory, and `tools/nsh-p
 node tools/fake-cms.mjs http://127.0.0.1:8090/hls/index.m3u8 http://127.0.0.1:8090/endless
 ```
 
-- "Mine → Plugins → Add a plugin" from `http://127.0.0.1:8090/large` (1 GiB declared) reads "The file is too large to be an NTV plugin" at once (the app's own 512 KB limit for a plugin, read from Content-Length), and from `http://127.0.0.1:8090/endless` (no length, never ending) "Download failed: Network request failed: the response body is larger than 64 MiB" within a second or two;
-- adding an Apple CMS playback source with the API address `http://127.0.0.1:8090/endless` (a plugin's request, which the core keeps whole) fails its test the same way: "Connection failed: The plugin's source.validate failed: Network error: the response body is larger than 64 MiB";
+- "Mine → Plugins → Add a plugin" from `http://127.0.0.1:8090/large` (1 GiB declared) reads "The file is too large to be an NTV plugin" at once (the app's own 512 KB limit for a plugin, read from Content-Length), and from `http://127.0.0.1:8090/endless` (no length, never ending) the same within a second: the app stops reading at that limit (`lib/read-limit.ts`), so the fake site's log reads `/endless 2.1 MiB sent` or so, what was on the way, and the native heap hardly moves;
+- adding an Apple CMS playback source with the API address `http://127.0.0.1:8090/endless` (a plugin's request, which the core keeps whole) fails its test at nsh's limit: "Connection failed: The plugin's source.validate failed: Network error: the response body is larger than 64 MiB";
 - with the fake site added as a playback source (`http://127.0.0.1:8090/api.php/provide/vod/`), the clip under "All results" of "Choose a playback source" shows no poster;
-- each time the fake site's log reads about 64 MiB plus what was on the way (`/endless/ 98.8 MiB sent`, say) and the native heap of `adb shell dumpsys meminfo com.ntv.app` stays where it was. Without the patch the plugin's request runs until the 15 second request timeout instead (on MuMu 1.7 GB arrived and the native heap passed 1 GB) and fails with "The request timed out".
+- for those two, the fake site's log reads about 64 MiB plus what was on the way (`/endless/ 98.8 MiB sent`, say) and the native heap of `adb shell dumpsys meminfo com.ntv.app` stays where it was. Without the patch the plugin's request runs until the 15 second request timeout instead (on MuMu 1.7 GB arrived and the native heap passed 1 GB) and fails with "The request timed out".
 
 ## Regression checklist (before upgrading nsh or releasing)
 

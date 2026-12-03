@@ -233,10 +233,10 @@ nsh 的 `fetch` 与图片加载会把整个响应放在内存里，`tools/nsh-pa
 node tools/fake-cms.mjs http://127.0.0.1:8090/hls/index.m3u8 http://127.0.0.1:8090/endless
 ```
 
-- 「我的 → 插件 → 添加插件」填 `http://127.0.0.1:8090/large`（声明 1 GiB）立即显示「文件过大，不像是 NTV 插件」（应用自己按 Content-Length 判断的 512 KB 插件上限），填 `http://127.0.0.1:8090/endless`（不声明长度、一直发）一两秒内显示「下载失败：Network request failed: the response body is larger than 64 MiB」；
-- 添加苹果 CMS 播放源、接口地址填 `http://127.0.0.1:8090/endless`（插件发的请求，由内核整段攒在内存里），测试同样失败：「连接失败：插件的 source.validate 出错：网络错误：the response body is larger than 64 MiB」；
+- 「我的 → 插件 → 添加插件」填 `http://127.0.0.1:8090/large`（声明 1 GiB）立即显示「文件过大，不像是 NTV 插件」（应用自己按 Content-Length 判断的 512 KB 插件上限），填 `http://127.0.0.1:8090/endless`（不声明长度、一直发）一秒内显示同样的提示：应用读到这个上限就停（`lib/read-limit.ts`），假站点日志是 `/endless 2.1 MiB sent` 左右，即途中缓冲的量，Native Heap 几乎不动；
+- 添加苹果 CMS 播放源、接口地址填 `http://127.0.0.1:8090/endless`（插件发的请求，由内核整段攒在内存里），测试在 nsh 的上限处失败：「连接失败：插件的 source.validate 出错：网络错误：the response body is larger than 64 MiB」；
 - 把假站点加成播放源（`http://127.0.0.1:8090/api.php/provide/vod/`）后，「选择播放源」的「全部结果」里测试片没有海报；
-- 每次假站点的日志都是 64 MiB 左右再加上途中缓冲的量（比如 `/endless/ 98.8 MiB sent`），`adb shell dumpsys meminfo com.ntv.app` 的 Native Heap 不涨。没有这个补丁时，插件的请求会一直收到 15 秒的请求超时（MuMu 上收了 1.7 GB，Native Heap 超过 1 GB），最后报「请求超时」。
+- 后两项假站点的日志都是 64 MiB 左右再加上途中缓冲的量（比如 `/endless/ 98.8 MiB sent`），`adb shell dumpsys meminfo com.ntv.app` 的 Native Heap 不涨。没有这个补丁时，插件的请求会一直收到 15 秒的请求超时（MuMu 上收了 1.7 GB，Native Heap 超过 1 GB），最后报「请求超时」。
 
 ## 回归清单（升级 nsh 或发布前）
 

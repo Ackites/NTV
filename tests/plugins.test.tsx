@@ -373,6 +373,8 @@ test("插件订阅：取消确认不添加；重名、不是插件、API 版本�
       "https://ext.example/future.js": { body: demoPlugin(1).replace("// @api 2", "// @api 9") },
       "https://ext.example/old.js": { body: demoPlugin(1).replace("// @api 2", "// @api 1") },
       "https://ext.example/gone.js": { status: 404, body: "" },
+      // Past the 512 KB a plugin may be
+      "https://ext.example/huge.js": { body: `${demoPlugin(1)}\n//${"x".repeat(600 * 1024)}` },
     },
   });
   // No answer is set, so the confirmation box is cancelled
@@ -397,6 +399,8 @@ test("插件订阅：取消确认不添加；重名、不是插件、API 版本�
   await app.waitFor("不是有效的 NTV 插件：插件清单无效：插件用的是旧的 API 版本 1，应用需要 2，请更新插件");
   await tryAdd("https://ext.example/gone.js");
   await app.waitFor("下载失败：服务器返回 HTTP 404");
+  await tryAdd("https://ext.example/huge.js");
+  await app.waitFor("文件过大，不像是 NTV 插件");
   await app.back();
   expect(app.count("媒体库 · 订阅 · 版本 1")).toBe(0);
 });
