@@ -76,7 +76,7 @@ node tools/device.mjs crashes        # 应用的崩溃记录
 - 中转路径（选集带请求头，或这一集已下载）：日志里第一个分片应“经手机中转”；经代理取一次子列表，用里面的 `…/s?u=<分片地址>` 带 `Range: bytes=1000-1999` 应得 206 与对应的 1000 字节，带 `Range: bytes=-500` 应得 206、分片最后 500 字节与 `Content-Range: bytes <长度 − 500>-<长度 − 1>/<长度>`；
 - 放行清单：同一个会话前缀请求不在列表里的地址（如 `…/s?u=https%3A%2F%2Fexample.com%2F`，或直连模式下某个分片的 `/s` 地址）应 403，日志 `ntv.cast: 不是代理交出去的地址，拒绝`；错的会话 id 应 404；
 - 息屏与自动下一集：用 `FAKE_DLNA_DURATION=40 node tools/fake-dlna.mjs` 起假电视，每集 40 秒就“播完”；从某一集开头投放（起播位置超过 40 秒会立刻停下，不算播完），`input keyevent 223` 息屏，日志应每 10 秒“状态查询 10 次”不断，每 40 秒“播完了 → 停止 → 投放（下一集）”，每一集的列表与第一个分片都取得到（同一个代理端口）；`dumpsys power` 应持有 `ntv:cast` 唤醒锁，结束投屏后放开，代理端口不再监听（`adb shell ss -ltn`）。
-- 测完 `A forward --remove-all`。
+- 测完 `adb forward --remove-all`。
 - Rust 侧 `src/cast/tests.rs` 起一台本机假电视跑真正的会话线程（含不规范的应答 XML）。
 
 ## 断流 / 出错重试

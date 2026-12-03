@@ -76,7 +76,7 @@ Notes:
 - The relay path (an episode with headers, or one downloaded locally): the first segment should be "relayed through the phone" in the log; fetch a media playlist through the proxy once and request a segment from it as `.../s?u=<segment URL>` with `Range: bytes=1000-1999`, which should return 206 and the matching 1000 bytes, and with `Range: bytes=-500`, which should return 206, the segment's last 500 bytes and `Content-Range: bytes <size − 500>-<size − 1>/<size>`;
 - The allowlist: requesting an address outside the list with the same session prefix (`.../s?u=https%3A%2F%2Fexample.com%2F`, or a segment's `/s` address in direct mode) should return 403 with `ntv.cast: not a URL handed out by the proxy, refused` in the log; a wrong session id should return 404;
 - Screen off and the next episode automatically: start the fake TV with `FAKE_DLNA_DURATION=40 node tools/fake-dlna.mjs` so every episode "ends" after 40 seconds; cast from the beginning of an episode (starting beyond 40 seconds stops immediately and does not count as finished), turn the screen off with `input keyevent 223` and the log should keep showing "status query 10 times" every 10 seconds and "finished → stop → cast (next episode)" every 40 seconds, with every episode's playlist and first segment fetchable (on the same proxy port); `dumpsys power` should show the `ntv:cast` wake lock held, released after casting ends with the proxy port no longer listening (`adb shell ss -ltn`).
-- Afterwards run `A forward --remove-all`.
+- Afterwards run `adb forward --remove-all`.
 
 - On the Rust side `src/cast/tests.rs` starts a local fake TV and runs the real session thread (including non-conforming response XML).
 
