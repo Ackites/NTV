@@ -147,7 +147,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `library/wall.ts` | 海报墙：片库里的影片按匹配到的影视（媒体库插件 + 条目 id + 季）聚成一张海报，几个播放源上的同一部只有一张；没匹配到的按“规范化片名 + 年份 + 类型”聚，用播放源给的海报（没有时画文字海报）；同一个播放源的同一部只算一次；按最近添加排 |
 | `library/scrape.ts` | 刮削：播放源上的一部片（片名、年份、类型）→ 首页来源里的条目（海报、评分等）。在媒体库里搜片名（不行再搜主名），候选反过来用播放源匹配的打分比对（候选当目标、这部片当播放源影片），强匹配直接用、否则最好的弱匹配；片名里写着季号时按那一季比、记下季号。结果（找不到的也记）存在片库索引里，按“媒体库插件 + 规范化片名 + 年份 + 类型”认；同时最多 2 个在刮，同一部只刮一次。一次刮削从头到尾用入队时的首页来源；排队期间换了来源的，轮到时直接放弃（不记），由换来源后的 `scrapePending` 按新来源重刮，搜到的条目不会记到别的来源名下。“选择播放源”页给没有海报的片子补海报、片库的海报墙都用它 |
 | `recommend.ts` | 猜你喜欢：几份相关推荐轮流取、去重、去掉看过与收藏的 |
-| `i18n.ts` | 应用的文字：按生成的 `i18n-keys.ts` 加了类型的 `t()`、取单复数的 `tn()`、`uiLanguage()`（见「语言」） |
+| `i18n.ts` | 应用的文字：nsh 的 `t()`（按 `locales/` 加了类型）、取单复数的 `tn()`、`uiLanguage()`（见「语言」） |
 | `theme.ts` | 套用主题：颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 token，`setTheme`；深浅 `setColorScheme`（`darkWhile()` 让播放页在时保持深色）；玻璃交给 `ui/glass`；失败回到默认 |
 
 ### 页面
@@ -338,7 +338,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 
 应用显示英文或简体中文：默认跟随系统语言，也可以在「我的 → 语言」里选。
 
-- **文字**：`locales/<区域>.json`，rust-i18n 的 `_version: 2` 格式，每个键后面跟它的英文和中文（`"mine.title": { "en": "Mine", "zh": "我的" }`）；键以所在文件的区域开头，按用途命名，不用英文原文。nsh 把它们编进应用，由它的 `t()` 查找；`lib/i18n.ts` 包了一层，配上 `tools/locales.mjs` 生成在 `lib/i18n-keys.ts` 里的键（nsh 0.7.2 会读 `locales/`，但还不给键加类型），所以键写错、少了 `%{名字}` 参数，`nsh check` 都会报错。脚本还检查每个键两种语言都有、参数一致；CI 用 `--check` 跑它。有单复数之分的计数是一对 `x.one` / `x.other`，用 `tn("x", 数量)` 取。
+- **文字**：`locales/<区域>.json`，rust-i18n 的 `_version: 2` 格式，每个键后面跟它的英文和中文（`"mine.title": { "en": "Mine", "zh": "我的" }`）；键以所在文件的区域开头，按用途命名，不用英文原文。nsh 把它们编进应用，由它的 `t()` 查找，并按它们生成键和 `%{名字}` 参数的类型（`.nsh/types/nsh/translations.d.ts`），所以键写错、少了参数，`nsh check` 都会报错。`tools/locales.mjs` 检查 nsh 不管的部分：每个键两种语言都有、参数一致；CI 会跑它。有单复数之分的计数是一对 `x.one` / `x.other`，用 `tn("x", 数量)` 取。
 - **显示的语言**：跟随系统时，nsh 取用户首选语言里应用有的第一个（本身或去掉后缀的短标签：`zh-TW`、`zh-HK` 显示简体中文），都没有就用英文。用户选的语言（`store/language.ts`，`ntv.language.v1`）用 `setLocale` 生效，`t()`、`Intl` 与 `locale()` 立即跟着变；`uiLanguage()` 读出 nsh 实际选的语言。首页等读到这个选择才加载，所以第一屏在启动遮罩下面就已是那种语言；换语言时首页与搜索重建（插件返回的内容随语言变）。
 - **取文字**：`t()` 会订阅语言，所以在显示的地方调用（组件里、渲染时读的函数里），不要在模块顶层算一次存成常量；列表与查表改成函数（「我的」入口的标题、`pages/Main.tsx` 的 `tabs()`、`capabilityLabel`、`moveLabel`、`originLabel`、`store/player-prefs.ts` 里画面比例与字幕大小的名字）。抛出的错误带翻译后的文字，保留抛出那一刻的语言。
 - **Rust 的文字**：各 crate 的报错、标签与名称也来自 `locales/`，各有自己的区域：ntv-native 的 `plugin_error`（运行时的失败）、`host`（沙箱的宿主函数）、`manifest`、`media`（默认线路与选集名、版本标签）、`subtitles`、`library`、`login`，ntv-smb 的 `smb`，ntv-player 的 `cast` 与 `downloads`；能力名取自 TS 那边也在用的 `plugins`。`ext/ntv-i18n` 保存整个进程的语言，并解析 crate 编进去的区域（在它的 `i18n.rs` 里 `include_str!`）；crate 用 `tr!("smb.login")`、`tr!("smb.network", reason = why)` 取文字，哪个线程都行（nsh 的 `t!` 只能在引擎线程上用，而这些文字出自插件、下载与投屏的线程）。应用用 `Texts.setLanguage`（ntv-player）设语言，显示的语言一变就设，首页加载之前就已设好；在那之前是中文，各 crate 的测试按中文写。插件调用不受这个时机影响：`refOf`（`store/settings.ts`）把页面显示的语言放进调用的 `PluginRef`，`invoke` 在这种语言下推进这次调用（`ntv_i18n::in_language`，每次 poll 时设好线程局部的语言，所以两种语言的调用可以共用一个插件线程）：调用的文字、它的 `i18n.language` 和它看到的 `cache` 都是发起调用的那个页面的，刚切换语言时也一样。文字按当时的语言生成，所以已经显示的消息保留原来的语言。`tools/locales.mjs` 检查每个 `tr!` 调用：键存在，参数正是文字里的 `%{名字}`。

@@ -30,7 +30,7 @@ nsh check                               # cargo check + tsc, the types exported 
 nsh build                               # build the JS bundle: reports what tsc cannot see (unknown class names, bare text inside a View)
 nsh test                                # cargo test of the app's crates + the *.test.tsx headless tests
 node tools/check-plugins.mjs            # type-check the built-in plugins and the Quark example against plugin-sdk/ntv-plugin.d.ts
-node tools/locales.mjs                  # after editing locales/: check the translations and regenerate lib/i18n-keys.ts
+node tools/locales.mjs                  # after editing locales/: check the translations (nsh check types t() from them)
 cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plugin -- <plugin.js> <call> [args...]   # run a plugin on the computer (docs/plugins/debugging.md)
 nsh package --target android --run      # debug-signed package, install, launch
 ```
@@ -103,5 +103,5 @@ The Java part of nsh's Android runtime is a precompiled `classes.dex` in `runtim
 - **No explanatory text on pages**: no captions under a group, no hints under an input, no guidance in empty states, no feature description paragraphs. The UI explains itself through titles, icons, badges and control states (disabled and so on) and only shows information and status (version, count, error reason, "in use"). That is why `ListSection` has no footer and `Field` has no hint.
 - Storage keys carry a version (e.g. `ntv.history.v3`, all keys are in [architecture.md](architecture.md#plugin-state-store)); when the structure changes a new key is used, the old one is no longer read, corrupt data falls back to the default and no migration is done.
 - Identifiers are English, test function names included: Rust tests are `snake_case` sentences of the behavior checked (`refused_login_fails_without_going_online`), Java tests are `testCamelCase` (the runners pick methods by the `test` prefix).
-- **Every text a user reads** (titles, labels, captions, screen reader labels, errors) comes from `locales/` with its English and Simplified Chinese, read with `t()` where it is shown ([architecture.md](architecture.md#languages)); run `node tools/locales.mjs` after editing `locales/`, which regenerates `lib/i18n-keys.ts` and checks both texts are there.
+- **Every text a user reads** (titles, labels, captions, screen reader labels, errors) comes from `locales/` with its English and Simplified Chinese, read with `t()` where it is shown ([architecture.md](architecture.md#languages)); run `node tools/locales.mjs` after editing `locales/`, which checks both texts are there with the same arguments (`nsh check` types `t()` from the files).
 - Commit messages are English with the prefixes `feat:` / `fix:` / `refactor:` / `perf:` / `test:` / `style:` / `chore:` / `docs:`.

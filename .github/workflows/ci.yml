@@ -62,8 +62,8 @@ jobs:
             ext/ntv-player
           # nsh builds the app's headless test runner in the repository's target/
           cache-directories: target
-      - name: Translations complete, their generated keys current
-        run: node tools/locales.mjs --check
+      - name: Translations complete and consistent
+        run: node tools/locales.mjs
       - uses: ./.github/actions/setup-nsh
       - name: Type check (cargo check and tsc)
         run: nsh check

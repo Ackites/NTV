@@ -17,7 +17,7 @@ nsh check                                       # cargo check + tsc
 nsh build                                       # tsc 看不到的问题（未知类名、View 里的裸文本）
 nsh test                                        # 应用各 crate 的 cargo test + 无头 UI 测试
 node tools/check-plugins.mjs                    # 插件类型检查
-node tools/locales.mjs --check                  # 翻译齐全（不带 --check 运行会重新生成 lib/i18n-keys.ts）
+node tools/locales.mjs                          # 翻译齐全且一致
 (cd ext/<crate> && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
 node ext/ntv-player/android/build-glue.mjs      # 改了 android/java 之后：提交重编的 AAR（CI 会比对）
 node ext/ntv-player/android/test-disc.mjs       # 改了 android/java/…/disc、Texts 或 ByteRange 之后
@@ -32,7 +32,7 @@ CI 查不到的（布局、动画、播放）要在模拟器或手机上看：�
 - **提交**：用英文，`<类型>: <做了什么>`，类型是 `feat`、`fix`、`refactor`、`perf`、`test`、`style`、`chore` 或 `docs`；正文分条写原因和做法（bug 的成因、实测数字、踩过的坑）。
 - **测试**：修 bug 先写一个修之前会失败的测试；新行为要带测试。Rust 测试名是描述所测行为的 `snake_case` 句子，Java 的是 `testCamelCase`。
 - **代码**：标识符和注释用英文；模块职责单一，文件不要太大。分层与界面规则（控件只从 `ui/` 取、布局常量只用 `ui/layout.ts`、页面上不写说明文字）见 [docs_zh/development.md](docs_zh/development.md#约定)。
-- **文字**：用户读到的每一处文字都写进 `locales/<区域>.json`，带英文与简体中文，用 `t()` 取（[docs_zh/architecture.md](docs_zh/architecture.md#语言)）；`node tools/locales.mjs` 检查翻译并重新生成带类型的键。Rust 的 crate 用 `tr!("区域.键", 名字 = 值)` 取（`ext/ntv-i18n`），播放器的 Java 用 `Texts.get("区域.键", "名字", 值)` 取，同一个脚本会检查。
+- **文字**：用户读到的每一处文字都写进 `locales/<区域>.json`，带英文与简体中文，用 `t()` 取（[docs_zh/architecture.md](docs_zh/architecture.md#语言)）；`node tools/locales.mjs` 检查翻译，nsh 按它们给 `t()` 的键和参数加上类型。Rust 的 crate 用 `tr!("区域.键", 名字 = 值)` 取（`ext/ntv-i18n`），播放器的 Java 用 `Texts.get("区域.键", "名字", 值)` 取，同一个脚本会检查。
 - **文档**：`docs/` 是英文、`docs_zh/` 是中文，一页对一页；改一处就两边一起改。
 - **内置插件**：脚本改了就把它的 `@version` 加一。
 - **依赖**：优先用项目已有的；新增依赖要有理由，而且它的许可证要允许随 APK 分发。

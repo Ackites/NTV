@@ -30,7 +30,7 @@ nsh check                               # cargo check + tsc，导出给 TSX 的�
 nsh build                               # 打 JS bundle：会报 tsc 看不到的问题（未知类名、View 里的裸文本）
 nsh test                                # 应用各 crate 的 cargo test + *.test.tsx 无头测试
 node tools/check-plugins.mjs            # 内置插件与夸克示例按 plugin-sdk/ntv-plugin.d.ts 做类型检查
-node tools/locales.mjs                  # 改了 locales/ 之后：检查翻译，重新生成 lib/i18n-keys.ts
+node tools/locales.mjs                  # 改了 locales/ 之后：检查翻译（nsh check 按它们给 t() 加类型）
 cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plugin -- <插件.js> <调用> [参数...]   # 在电脑上跑插件（docs_zh/plugins/debugging.md）
 nsh package --target android --run      # 调试签名打包、安装、启动
 ```
@@ -103,5 +103,5 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 - **页面不加说明文字**：不写分组下的解释、输入框下的提示、空状态里的操作指引、功能介绍段落。界面靠标题、图标、徽章和控件状态（禁用等）自己说明白；只显示信息与状态（版本、数量、出错原因、“正在使用”）。所以 `ListSection` 没有 footer、`Field` 没有 hint。
 - 存储键带版本号（如 `ntv.history.v3`，全部键见 [architecture.md](architecture.md#插件的状态store)）；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
 - 标识符用英文，测试函数名也是：Rust 测试用 `snake_case` 写成一句话，说明检查的行为（`refused_login_fails_without_going_online`），Java 测试用 `testCamelCase`（测试运行器按 `test` 前缀找方法）。
-- **用户读到的每一处文字**（标题、标签、说明、读屏标签、报错）都来自 `locales/`，带英文与简体中文，在显示的地方用 `t()` 取（[architecture.md](architecture.md#语言)）；改了 `locales/` 跑一次 `node tools/locales.mjs`，它重新生成 `lib/i18n-keys.ts` 并检查两种语言都写了。
+- **用户读到的每一处文字**（标题、标签、说明、读屏标签、报错）都来自 `locales/`，带英文与简体中文，在显示的地方用 `t()` 取（[architecture.md](architecture.md#语言)）；改了 `locales/` 跑一次 `node tools/locales.mjs`，它检查两种语言都写了、参数一致（`nsh check` 按这些文件给 `t()` 加类型）。
 - 提交信息英文，前缀 `feat:` / `fix:` / `refactor:` / `perf:` / `test:` / `style:` / `chore:` / `docs:`。
