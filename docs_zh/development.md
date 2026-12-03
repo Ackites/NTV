@@ -6,7 +6,7 @@ Windows、macOS、Linux 都可以开发，命令相同。文档里的命令按 P
 
 | 工具 | 版本 | 说明 |
 |---|---|---|
-| nsh | 严格 0.7.2 | CLI、它的 Android 运行时与 nsh 的 crate 版本必须一致（见下） |
+| nsh | 严格 0.8.0 | CLI、它的 Android 运行时与 nsh 的 crate 版本必须一致（见下） |
 | Rust | 由 `rust-toolchain.toml` 锁定 | 装好 [rustup](https://rustup.rs) 即可：在仓库里第一次运行 cargo 时会自动装上这个工具链，连同 rustfmt、clippy 和三个 Android 目标 |
 | Android SDK | `platforms;android-36`、`build-tools;36.0.0`、`platform-tools`、`ndk;27.1.12297006` | `ANDROID_HOME` 指向 SDK（装在 Android Studio 默认位置时可不设）；NDK 与发布构建用的一致 |
 | JDK | 17 | `JAVA_HOME`，或 PATH 上有 `java` 与 `javac`：编译播放器的 Java 胶水、签名 |
@@ -15,11 +15,11 @@ Windows、macOS、Linux 都可以开发，命令相同。文档里的命令按 P
 | nsh-maven | | 仅更换 Android 依赖时需要：`cargo install nsh-maven` |
 | make、bash、CMake | | 仅重编 FFmpeg 音频解码扩展时需要，在 Linux 或 macOS 上（Windows 用 WSL），CMake 用 SDK 的 `cmake;3.22.1` |
 
-安装 nsh 0.7.2 与它的 Android 运行时（Linux 上预编译的 CLI 需要 glibc 2.39，即 Ubuntu 24.04 及以上）：
+安装 nsh 0.8.0 与它的 Android 运行时（Linux 上预编译的 CLI 需要 glibc 2.39，即 Ubuntu 24.04 及以上）：
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.7.2 sh                          # macOS、Linux
-# Windows 的 PowerShell：$env:NSH_VERSION = 'v0.7.2'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.8.0 sh                          # macOS、Linux
+# Windows 的 PowerShell：$env:NSH_VERSION = 'v0.8.0'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
 nsh component add android
 ```
 
@@ -43,8 +43,8 @@ CI（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）在每次推送
 
 CLI、宿主与 crate 必须是同一版本：
 
-- `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.7.2` 严格锁定；
-- `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.7.2 对应 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
+- `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.8.0` 严格锁定；
+- `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.8.0 与 0.7.2 一样是 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
 - CI 从 `.github/actions/setup-nsh` 安装 CLI（里面写着版本与压缩包的 SHA-256），`rust-toolchain.toml` 锁定 Rust 版本（不低于 nsh-core 的 `rust-version`）：两处都随 nsh 一起改；
 - 升级时先装新 CLI（`nsh update stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，`cargo update` 后跑一遍检查、测试（含 `cargo test --release bench -- --ignored --nocapture` 对比插件运行时的耗时）和真机回归（见 testing.md）。
 - 0.6.x 正式版的 `#[native_components]` 不支持 `android`，所以最低 0.7.0。
@@ -53,7 +53,7 @@ CLI、宿主与 crate 必须是同一版本：
 
 nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 nsh 安装目录的 `runtime/android/{release,dev}`（与 `bin/` 并列）。等不及上游发版的修复放在 `tools/nsh-patches/`（按 nsh 仓库的路径写的 diff，开头是提给上游的说明），由 `tools/nsh-runtime.mjs` 打进去：
 
-- 取 cargo 缓存里同版本 `nsh-platform-android` 的 Java 源码（与预编译的 `classes.dex` 是同一份：0.7.2 逐个比过方法签名，完全相同），打上补丁，`javac` + `d8`（min-api 26）编成 `classes.dex`；`libnsh.so` 原样复制。补丁不能改 JNI 调用的类名与方法签名。
+- 取 cargo 缓存里同版本 `nsh-platform-android` 的 Java 源码（与预编译的 `classes.dex` 是同一份：0.8.0 逐个比过源码声明的类、方法与字段，共 3566 项，编译器自己生成的 lambda 类不算，完全相同），打上补丁，`javac` + `d8`（min-api 26）编成 `classes.dex`；`libnsh.so` 原样复制。补丁不能改 JNI 调用的类名与方法签名。
 - 输出 `.nsh/nsh-runtime`，打包时设成 `NSH_RUNTIME`：`NSH_RUNTIME=$(node tools/nsh-runtime.mjs) nsh package …`（PowerShell：`$env:NSH_RUNTIME = node tools/nsh-runtime.mjs`）。`tools/release-android.mjs` 已经这样做；自己打调试包时也要设，否则打进去的是 nsh 上次复制的那份运行时（刚检出的仓库里是原版的）。nsh 版本与补丁没变时直接用上次的结果。
 - nsh 在 `.nsh/rust/android-<profile>/` 里留着自己复制的一份运行时 `classes.dex`，只用更新的文件替换它（0.7.2 上实测），所以沿用的结果可能比那里的原版旧，打出的包就悄悄不带补丁：脚本每次调用都把结果的 `classes.dex` 标成当前时间，`tools/release-android.mjs` 也逐字节核对每个 APK 的 `classes.dex` 是打过补丁的那份。要和原版运行时对比，把 `NSH_RUNTIME` 指向 nsh 的 `runtime` 目录新复制的一份（复制出来的文件是当前时间）。
 - 升级 nsh 时脚本按新版本的源码打补丁，打不上就报错：上游已经修了就删掉那个补丁，没修就按新源码重做。全部补丁都删了以后，删掉 `tools/nsh-runtime.mjs` 与打包脚本里设 `NSH_RUNTIME` 的几行。

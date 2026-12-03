@@ -6,7 +6,7 @@
 
 ## 搭环境
 
-Windows、macOS、Linux 都可以开发。环境（nsh 0.7.2、rustup、Android SDK、JDK 17、Node 22+）和常用命令见 [docs_zh/development.md](docs_zh/development.md)；应用的整体结构见 [docs_zh/architecture.md](docs_zh/architecture.md)。
+Windows、macOS、Linux 都可以开发。环境（nsh 0.8.0、rustup、Android SDK、JDK 17、Node 22+）和常用命令见 [docs_zh/development.md](docs_zh/development.md)；应用的整体结构见 [docs_zh/architecture.md](docs_zh/architecture.md)。
 
 ## 提 PR 之前
 

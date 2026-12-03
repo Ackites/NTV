@@ -4,8 +4,11 @@
 //
 // t() reads the language, so call it where the text is shown (a component, a function called while rendering) rather than once into a
 // module constant: what shows it then changes with the language.
-import { t as translate } from "nsh/i18n";
+import { t as nshT } from "nsh/i18n";
 import type { Messages } from "./i18n-keys";
+
+/** nsh's t() without its key types: t() and tn() below check the keys and arguments against lib/i18n-keys.ts. */
+const translate = nshT as unknown as (key: string, args?: Record<string, unknown>) => string;
 
 export type MessageKey = keyof Messages;
 
@@ -14,7 +17,7 @@ type Args<K extends MessageKey> = keyof Messages[K] extends never ? [] : [args: 
 
 /** The text of `key` with its %{name} arguments filled in. */
 export function t<K extends MessageKey>(key: K, ...args: Args<K>): string {
-  return translate(key, args[0] as Record<string, unknown> | undefined);
+  return translate(key, args[0]);
 }
 
 /** The keys with a singular and a plural form: `x.one` and `x.other` give the base `x`. */

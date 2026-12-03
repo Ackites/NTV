@@ -6,7 +6,7 @@ Windows, macOS and Linux all work and run the same commands. The commands in the
 
 | Tool | Version | Notes |
 |---|---|---|
-| nsh | 0.7.2 exactly | The CLI, its Android runtime and the nsh crates go together (below) |
+| nsh | 0.8.0 exactly | The CLI, its Android runtime and the nsh crates go together (below) |
 | Rust | Pinned in `rust-toolchain.toml` | Install [rustup](https://rustup.rs): the first cargo command in the repository installs the toolchain with rustfmt, clippy and the three Android targets |
 | Android SDK | `platforms;android-36`, `build-tools;36.0.0`, `platform-tools`, `ndk;27.1.12297006` | `ANDROID_HOME` pointing at the SDK (Android Studio's default place is found without it); the NDK is the one the release builds use |
 | JDK | 17 | `JAVA_HOME`, or `java` and `javac` on the PATH: builds the player's Java glue and signs |
@@ -15,11 +15,11 @@ Windows, macOS and Linux all work and run the same commands. The commands in the
 | nsh-maven | | Only when changing Android dependencies: `cargo install nsh-maven` |
 | make, bash, CMake | | Only when rebuilding the FFmpeg audio decoding extension, on Linux or macOS (WSL on Windows), with the SDK's `cmake;3.22.1` |
 
-Installing nsh 0.7.2 and its Android runtime (on Linux the prebuilt CLI needs glibc 2.39, that is Ubuntu 24.04 or newer):
+Installing nsh 0.8.0 and its Android runtime (on Linux the prebuilt CLI needs glibc 2.39, that is Ubuntu 24.04 or newer):
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.7.2 sh                          # macOS, Linux
-# PowerShell on Windows: $env:NSH_VERSION = 'v0.7.2'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.8.0 sh                          # macOS, Linux
+# PowerShell on Windows: $env:NSH_VERSION = 'v0.8.0'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
 nsh component add android
 ```
 
@@ -43,8 +43,8 @@ CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs all of these
 
 The CLI, the host and the crates must be the same version:
 
-- In `ext/*/Cargo.toml`, `nsh-core` and `nsh-platform-android` are pinned exactly with `=0.7.2`;
-- The `rquickjs` (that is, `quickjs-jit`) the plugin runtime of `ext/ntv-native` uses must be **exactly the same version** as the one nsh's `nsh-js` depends on (0.7.2 corresponds to `=0.14.2`): with matching versions the build graph contains one QuickJS; otherwise two copies of the C library get linked. When upgrading, look up the `quickjs-jit` version in `~/.cargo/registry/src/*/nsh-js-<version>/Cargo.toml` and change it along;
+- In `ext/*/Cargo.toml`, `nsh-core` and `nsh-platform-android` are pinned exactly with `=0.8.0`;
+- The `rquickjs` (that is, `quickjs-jit`) the plugin runtime of `ext/ntv-native` uses must be **exactly the same version** as the one nsh's `nsh-js` depends on (0.8.0 takes `=0.14.2`, as 0.7.2 did): with matching versions the build graph contains one QuickJS; otherwise two copies of the C library get linked. When upgrading, look up the `quickjs-jit` version in `~/.cargo/registry/src/*/nsh-js-<version>/Cargo.toml` and change it along;
 - CI installs the CLI from `.github/actions/setup-nsh` (its version and the archive's SHA-256), and `rust-toolchain.toml` pins Rust (at least the version nsh-core's `rust-version` asks for): both move with nsh;
 - To upgrade, install the new CLI first (`nsh update stable`, or the install script with `NSH_VERSION`), then change these versions together, run `cargo update` and go through the checks, the tests (including `cargo test --release bench -- --ignored --nocapture` to compare the plugin runtime timings) and the on-device regression (see testing.md).
 - `#[native_components]` in the 0.6.x releases does not support `android`, hence the 0.7.0 minimum.
@@ -53,7 +53,7 @@ The CLI, the host and the crates must be the same version:
 
 The Java part of nsh's Android runtime is a precompiled `classes.dex` in `runtime/android/{release,dev}` of nsh's installation (beside its `bin/`). Fixes that cannot wait for an upstream release live in `tools/nsh-patches/` (diffs written against the nsh repository paths, each starting with a note for upstream) and are applied by `tools/nsh-runtime.mjs`:
 
-- It takes the Java sources of the same `nsh-platform-android` version from the cargo cache (the same sources the precompiled `classes.dex` was built from: for 0.7.2 every method signature was compared and they are identical), applies the patches, compiles them with `javac` + `d8` (min-api 26) into `classes.dex` and copies `libnsh.so` unchanged. A patch must not change class names or method signatures called over JNI.
+- It takes the Java sources of the same `nsh-platform-android` version from the cargo cache (the same sources the precompiled `classes.dex` was built from: for 0.8.0 every class, method and field the sources declare was compared, 3566 in all with the compilers' own lambda classes left out, and they are identical), applies the patches, compiles them with `javac` + `d8` (min-api 26) into `classes.dex` and copies `libnsh.so` unchanged. A patch must not change class names or method signatures called over JNI.
 - It writes `.nsh/nsh-runtime` and the build sets `NSH_RUNTIME` to it: `NSH_RUNTIME=$(node tools/nsh-runtime.mjs) nsh package ...` (PowerShell: `$env:NSH_RUNTIME = node tools/nsh-runtime.mjs`). `tools/release-android.mjs` already does this; set it for your own debug builds too, otherwise a build packages whichever runtime nsh copied last (the stock one in a fresh checkout). When the nsh version and the patches are unchanged the previous result is reused.
 - nsh keeps its own copy of the runtime's `classes.dex` in `.nsh/rust/android-<profile>/` and replaces it only with a newer file (seen on 0.7.2), so a reused result could lose to a newer stock copy and the packages would silently go without the patches: the script dates the result's `classes.dex` anew on every call, and `tools/release-android.mjs` checks that every APK's `classes.dex` is the patched one, byte for byte. To compare with the stock runtime, set `NSH_RUNTIME` to a fresh copy of nsh's `runtime` directory (the copy is dated now).
 - When upgrading nsh the script applies the patches to the new sources and fails if one no longer applies: if upstream already fixed it, delete that patch, otherwise redo it against the new sources. Once all patches are gone, delete `tools/nsh-runtime.mjs` and the lines setting `NSH_RUNTIME` in the build script.
