@@ -1,6 +1,6 @@
 # 发布
 
-正式版在 GitHub Actions 上构建（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）：推送版本标签后，按 ABI 各打一个 APK，用发布密钥签名，再建一个草稿 Release，附上这些 APK 和它们的 `SHA256SUMS`。草稿看过之后手动发布。
+正式版在 GitHub Actions 上构建（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）：推送版本标签后，按 ABI 各打一个 APK，用发布密钥签名，再建一个草稿 Release，附上这些 APK 和它们的 `SHA256SUMS`，说明取自 [`CHANGELOG.md`](../CHANGELOG.md) 里该版本的段落。草稿看过之后手动发布。
 
 ## 版本号
 
@@ -13,16 +13,17 @@
 
 ## 发布一个版本
 
-1. 改大 `nsh.json` 的 `version` 与 `build`，提交并推送；等这个提交的 CI 通过。
-2. 给这个提交打标签并推送标签：
+1. 在 `CHANGELOG.md` 里写这个版本的段落（`## 1.2.0 - <日期>`，先英文后中文，照 1.0.0 的样子）：改了什么、用户需要知道的事、已知限制。它会成为发布说明；没有条目时 GitHub 按提交生成，并按这些提交所属 PR 的标签分组（`.github/release.yml`）。
+2. 改大 `nsh.json` 的 `version` 与 `build`，连同 changelog 条目提交并推送；等这个提交的 CI 通过。
+3. 给这个提交打标签并推送标签：
 
    ```sh
    git tag v1.2.0
    git push origin v1.2.0
    ```
 
-3. `release` 环境要求审批时批准这次运行（见下文）。
-4. 在 Releases 里打开草稿：看一遍 GitHub 按提交生成的说明，装上与设备 ABI 相符的 APK，走一遍 [testing.md](testing.md) 的回归清单，然后发布。
+4. `release` 环境要求审批时批准这次运行（见下文）。
+5. 在 Releases 里打开草稿：看一遍说明，装上与设备 ABI 相符的 APK，走一遍 [testing.md](testing.md) 的回归清单，然后发布。草稿的说明要改，用 `gh release edit v1.2.0 --notes-file <文件>` 覆盖。
 
 | 文件 | 用途 |
 |---|---|

@@ -80,6 +80,7 @@ NTV/
 ├── .github/                 # CI、发布与 FFmpeg 扩展的工作流
 ├── rust-toolchain.toml      # Rust 工具链，各台机器与 CI 一致
 ├── LICENSE                  # Apache License 2.0
+├── CHANGELOG.md             # 各版本的发布说明，发布工作流会把它写进 GitHub Release
 ├── THIRD_PARTY_NOTICES.md   # 应用分发的第三方组件及其许可证（由 tools/licenses.mjs 生成）
 ├── docs/                    # 英文文档（与 docs_zh/ 一一对应）：架构、分段并发传输、开发、测试、发布；plugins/ 是插件开发指南
 ├── docs_zh/                 # 中文文档（与 docs/ 一一对应）

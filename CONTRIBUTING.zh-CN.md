@@ -24,6 +24,7 @@ node ext/ntv-player/android/build-glue.mjs      # 改了 android/java 之后：�
 node ext/ntv-player/android/test-disc.mjs       # 改了 android/java/…/disc、Texts 或 ByteRange 之后
 node ext/ntv-player/android/test-transfer.mjs   # 改了 android/java/…/transfer 之后
 node tools/licenses.mjs                         # 改了依赖之后：提交 THIRD_PARTY_NOTICES.md 与 assets/licenses.json
+node tools/release-notes.mjs <版本>              # CHANGELOG.md 给这个版本的发布说明（发布工作流会用）
 ```
 
 CI 查不到的（布局、动画、播放）要在模拟器或手机上看：做法见 [docs_zh/testing.md](docs_zh/testing.md)。

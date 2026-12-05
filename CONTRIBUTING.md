@@ -24,6 +24,7 @@ node ext/ntv-player/android/build-glue.mjs      # after changing android/java: c
 node ext/ntv-player/android/test-disc.mjs       # after changing android/java/.../disc, Texts or ByteRange
 node ext/ntv-player/android/test-transfer.mjs   # after changing android/java/.../transfer
 node tools/licenses.mjs                         # after changing dependencies: commit THIRD_PARTY_NOTICES.md and assets/licenses.json
+node tools/release-notes.mjs <version>          # the release notes CHANGELOG.md gives that version (the release workflow uses them)
 ```
 
 What CI cannot check, such as layout, animations and playback, has to be seen on an emulator or a phone: [docs/testing.md](docs/testing.md) describes how.

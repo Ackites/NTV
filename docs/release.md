@@ -1,6 +1,6 @@
 # Release
 
-Releases are built on GitHub Actions ([`.github/workflows/release.yml`](../.github/workflows/release.yml)): pushing a version tag builds one APK per ABI, signs each with the release key and drafts a GitHub release holding the APKs and their `SHA256SUMS`. The draft is published by hand after reading it over.
+Releases are built on GitHub Actions ([`.github/workflows/release.yml`](../.github/workflows/release.yml)): pushing a version tag builds one APK per ABI, signs each with the release key and drafts a GitHub release holding the APKs and their `SHA256SUMS`, with the notes of that version from [`CHANGELOG.md`](../CHANGELOG.md). The draft is published by hand after reading it over.
 
 ## Version numbers
 
@@ -13,16 +13,17 @@ Before building, the workflow runs `node tools/check-release.mjs <tag>`: the tag
 
 ## Releasing a version
 
-1. Raise `version` and `build` in `nsh.json`, commit and push; wait for CI to pass on that commit.
-2. Tag the commit and push the tag:
+1. Write the version's section in `CHANGELOG.md` (`## 1.2.0 - <date>`, English then Chinese, as 1.0.0 does): what changed, anything users have to know and the known limits. It becomes the release notes; without an entry GitHub generates them from the commits, grouped by the labels of the pull requests they came in through (`.github/release.yml`).
+2. Raise `version` and `build` in `nsh.json`, commit and push with the changelog entry; wait for CI to pass on that commit.
+3. Tag the commit and push the tag:
 
    ```sh
    git tag v1.2.0
    git push origin v1.2.0
    ```
 
-3. Approve the run when the `release` environment asks for it (see below).
-4. Open the draft under Releases: read the notes GitHub wrote from the commits, install the APK of a device's ABI and go through the regression checklist in [testing.md](testing.md), then publish it.
+4. Approve the run when the `release` environment asks for it (see below).
+5. Open the draft under Releases: read its notes, install the APK of a device's ABI and go through the regression checklist in [testing.md](testing.md), then publish it. `gh release edit v1.2.0 --notes-file <file>` replaces the notes of a draft whose changelog entry needs a change.
 
 | File | For |
 |---|---|

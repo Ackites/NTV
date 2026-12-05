@@ -1,0 +1,17 @@
+# The notes GitHub generates for a release when CHANGELOG.md has no entry for its version (tools/release-notes.mjs, the release workflow):
+# the commits that came in through a pull request are grouped by its labels, so a release put together from merged pull requests reads
+# like the changelog. Commits pushed straight to main carry no labels and land under "Other changes".
+changelog:
+  categories:
+    - title: Features
+      labels: [feature, enhancement]
+    - title: Fixes
+      labels: [fix, bug]
+    - title: Performance
+      labels: [performance]
+    - title: Plugins and the SDK
+      labels: [plugins]
+    - title: Documentation
+      labels: [documentation, docs]
+    - title: Other changes
+      labels: ["*"]
