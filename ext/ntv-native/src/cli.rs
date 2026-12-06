@@ -26,8 +26,7 @@ use crate::{
     },
     domain::{Capability, ConfigField, ConfigLevel, FieldKind, LoginKind, PluginManifest},
     infrastructure::{
-        cli_net::Recorder,
-        cli_net::{CliFetcher, CliTimer},
+        cli_net::{self, CliFetcher, CliTimer, Fixture, Recorder},
         script::{
             CALL_DEADLINE, Memo, NetworkShares, PluginStorage, Services, cancel::CancelToken,
         },
@@ -51,8 +50,10 @@ Arguments that parse as JSON are passed as JSON (1, true, \"x\", [1,2]), the res
 Options:
   --config name=value  a setting (repeatable; plugin and instance settings together)
   --fixture url=file   answer requests to this URL with the file's content (status 200; repeatable, the URL must match exactly)
-  --fixtures index.json  load a whole fixture set (a url -> file map, as --record writes); files are relative to the index
-  --record dir         save every 200 response from the network into this directory as fixtures with an index.json
+  --fixtures index.json  load a whole fixture set, as --record writes it (url -> file for a 200, or
+                         url -> { status, file, location }); files are relative to the index
+  --record dir         save the network's responses into this directory as fixtures with an index.json
+                       (not a server error, timeout or rate limit: another run may answer those differently)
   --offline            only the fixtures loaded; every other request fails
   --storage dir        keep the plugin storage in this directory (by default only in memory, gone after the run)
   --raw                print the plugin's raw return value (not tidied by the host; not for validate)
@@ -165,12 +166,12 @@ fn execute(options: &Options) -> Result<Value, String> {
     }
     let mut fixtures = HashMap::new();
     for index in &options.fixture_sets {
-        load_fixture_set(index, &mut fixtures)?;
+        fixtures.extend(cli_net::read_fixture_set(index)?);
     }
     for (url, file) in &options.fixtures {
         let body = std::fs::read(file)
             .map_err(|e| format!("cannot read the fixture file {}: {e}", file.display()))?;
-        fixtures.insert(url.clone(), body);
+        fixtures.insert(url.clone(), Fixture::ok(body));
     }
     let recorder = match &options.record {
         Some(dir) => Some(Recorder::new(dir.clone())?),
@@ -208,29 +209,6 @@ fn execute(options: &Options) -> Result<Value, String> {
         started.elapsed().as_millis()
     );
     result
-}
-
-/// Loads a fixture set written as `--record`'s `index.json` (a url -> file map) into `fixtures`; the files are relative to the index.
-fn load_fixture_set(
-    index: &PathBuf,
-    fixtures: &mut HashMap<String, Vec<u8>>,
-) -> Result<(), String> {
-    let text = std::fs::read_to_string(index)
-        .map_err(|e| format!("cannot read the fixture set {}: {e}", index.display()))?;
-    let map: BTreeMap<String, String> = serde_json::from_str(&text).map_err(|e| {
-        format!(
-            "the fixture set {} is not a url -> file map: {e}",
-            index.display()
-        )
-    })?;
-    let base = index.parent().unwrap_or_else(|| std::path::Path::new("."));
-    for (url, file) in map {
-        let path = base.join(&file);
-        let body = std::fs::read(&path)
-            .map_err(|e| format!("cannot read the fixture file {}: {e}", path.display()))?;
-        fixtures.insert(url, body);
-    }
-    Ok(())
 }
 
 /// Finds the use case by call name, runs it and turns the result into JSON.
@@ -626,6 +604,51 @@ mod tests {
         })
         .unwrap_err();
         assert!(!e.is_empty());
+    }
+
+    #[test]
+    fn replays_a_redirect_and_an_error_offline() {
+        // The runtime follows a redirect hop by hop through the same network, so a recorded 302 must
+        // lead it to the recorded target; an error is handed to the plugin with its status and body
+        let dir = std::env::temp_dir().join(format!("ntv-replay-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plugin = dir.join("p.js");
+        std::fs::write(
+            &plugin,
+            "// ==NTVPlugin==\n// @id replay\n// @name Replay\n// @version 1\n// @api 2\n// @provides theme\n// @hosts a.example.com\n// ==/NTVPlugin==\n\
+             export const theme = { async get() {\n\
+               const moved = await http.get('https://a.example.com/old');\n\
+               const gone = await http.request({ url: 'https://a.example.com/gone' });\n\
+               return { moved, gone: gone.status + ' ' + gone.body };\n\
+             } };\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("new.json"), "after").unwrap();
+        std::fs::write(dir.join("gone.json"), "no such item").unwrap();
+        std::fs::write(
+            dir.join("index.json"),
+            r#"{
+                "https://a.example.com/old": { "status": 302, "location": "/new" },
+                "https://a.example.com/new": "new.json",
+                "https://a.example.com/gone": { "status": 404, "file": "gone.json" }
+            }"#,
+        )
+        .unwrap();
+        let theme = execute(&Options {
+            plugin,
+            call: "theme.get".to_owned(),
+            fixture_sets: vec![dir.join("index.json")],
+            offline: true,
+            raw: true,
+            ..Options::default()
+        })
+        .unwrap();
+        assert_eq!(
+            theme["moved"], "after",
+            "the relative location resolved and followed"
+        );
+        assert_eq!(theme["gone"], "404 no such item");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
