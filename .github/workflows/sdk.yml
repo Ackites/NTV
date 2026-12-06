@@ -19,6 +19,10 @@ name: Plugin SDK
 on:
   push:
     tags: ["sdk-v*"]
+  # A dry run from the Actions tab: every platform's engine built and the SDK's tests run on it,
+  # publishing nothing. The release path the tag takes, short of the registry, so a first release
+  # (or a change to this file) can be proven before a version number is spent on it
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -42,6 +46,8 @@ jobs:
         with:
           node-version: 24
       - name: sdk-v<version> matches plugin-sdk/package.json
+        # A dry run has no tag to check
+        if: github.event_name == 'push'
         env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -143,6 +149,8 @@ jobs:
   publish:
     name: Publish to npm
     needs: test
+    # Only for the tag: a dry run stops once the tests pass
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     environment: npm
     permissions:
@@ -165,7 +173,8 @@ jobs:
           path: packages
           merge-multiple: true
       # The engines first: the SDK's optionalDependencies point at this exact version, so they have
-      # to be on the registry before anyone installs the SDK
+      # to be on the registry before anyone installs the SDK. publish.sh skips a version already
+      # out, so a release that failed half way finishes on "Re-run failed jobs"
       - name: Publish the engine packages
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -173,17 +182,15 @@ jobs:
           . ./.github/scripts/npm-auth.sh
           for dir in packages/ntv-plugin-*; do
             chmod +x "$dir"/bin/ntv-plugin 2>/dev/null || true
-            (cd "$dir" && npm publish)
+            ./.github/scripts/publish.sh "$dir"
           done
-      - run: npm ci
-        working-directory: plugin-sdk
       - name: Publish ntv-plugin-sdk
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         # The engine packages become optionalDependencies only now, pinned to this version: they are
-        # not committed, so `npm ci` is never asked for packages that are not published yet
+        # not committed, so `npm ci` is never asked for packages that are not published yet. Nothing
+        # is installed first: the SDK has no publish-time script and the step needs Node alone
         run: |
           . ./.github/scripts/npm-auth.sh
-          cd plugin-sdk
-          node tools/platform-package.mjs --dependencies
-          npm publish
+          node plugin-sdk/tools/platform-package.mjs --dependencies
+          ./.github/scripts/publish.sh plugin-sdk
