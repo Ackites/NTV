@@ -1,0 +1,197 @@
+# Publishes the plugin SDK for a tag sdk-v1.2.3: the engine (ntv-plugin, the host's command line
+# plugin runner) as one npm package per platform, and then ntv-plugin-sdk itself.
+#
+# Nothing goes to the Releases page: that page is the app's APKs, and a release here would take the
+# "Latest" marker the README sends users to. The engine ships the way esbuild and biome ship theirs,
+# as platform packages (ntv-plugin-<platform>) that the SDK lists as optionalDependencies, so npm
+# installs only the one matching the machine and registry mirrors work without any setup.
+#
+# The engine packages are published first: the SDK's optionalDependencies point at that exact
+# version, so they have to exist before anyone installs the SDK.
+#
+# Publishing authenticates with trusted publishing (OIDC), so no long-lived token is needed; set up
+# a trusted publisher for every package with this repository, workflow filename sdk.yml and
+# environment npm (docs/plugins/sdk.md). secrets.NPM_TOKEN is only for the very first publish, when
+# the packages do not exist yet and a trusted publisher cannot be configured for them
+# (.github/scripts/npm-auth.sh picks whichever is available).
+name: Plugin SDK
+
+on:
+  push:
+    tags: ["sdk-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: The tag is the SDK's version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: sdk-v<version> matches plugin-sdk/package.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(node -p "require('./plugin-sdk/package.json').version")"
+          if [ "$TAG" != "sdk-v$version" ]; then
+            echo "The tag $TAG is not sdk-v$version (plugin-sdk/package.json)" >&2
+            exit 1
+          fi
+      # The engine packages are pinned to the SDK's own version, and every platform is listed: the
+      # SDK's own test asserts it, and a mismatch here would publish an SDK nobody can install
+      - run: npm ci
+        working-directory: plugin-sdk
+      - run: node --test "test/engine.test.mjs"
+        working-directory: plugin-sdk
+
+  engine:
+    name: Engine (${{ matrix.platform }})
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # The platform names are plugin-sdk/tools/platform-package.mjs's TARGETS
+          - { platform: linux-x64, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { platform: darwin-arm64, runner: macos-15, target: aarch64-apple-darwin }
+          # Built on Apple silicon for Intel: Xcode's toolchain targets both
+          - { platform: darwin-x64, runner: macos-15, target: x86_64-apple-darwin }
+          - { platform: win32-x64, runner: windows-2025, target: x86_64-pc-windows-msvc }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install the Rust toolchain of rust-toolchain.toml, with the target
+        shell: bash
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add "${{ matrix.target }}"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ext/ntv-native
+          key: ${{ matrix.target }}
+      # QuickJS's bindings are generated with bindgen, which needs libclang: Linux and macOS runners
+      # have it on the default paths, the Windows runners keep LLVM here
+      - name: libclang on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+      - name: Build ntv-plugin
+        shell: bash
+        working-directory: ext/ntv-native
+        run: cargo build --release --locked --features cli --bin ntv-plugin --target "${{ matrix.target }}"
+      - name: Make the platform package
+        shell: bash
+        run: |
+          ext=""
+          [ "${{ runner.os }}" = "Windows" ] && ext=".exe"
+          node plugin-sdk/tools/platform-package.mjs "${{ matrix.platform }}" \
+            "ext/ntv-native/target/${{ matrix.target }}/release/ntv-plugin$ext" --out packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-${{ matrix.platform }}
+          path: packages/
+          if-no-files-found: error
+
+  test:
+    name: SDK tests on the engine being released
+    needs: engine
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-linux-x64
+          path: packages
+      - name: The engine to test with is the one being released
+        run: |
+          binary="$GITHUB_WORKSPACE/packages/ntv-plugin-linux-x64/bin/ntv-plugin"
+          chmod +x "$binary"
+          echo "NTV_ENGINE=$binary" >> "$GITHUB_ENV"
+      - run: npm ci
+        working-directory: plugin-sdk
+      - name: SDK tests (Node)
+        run: npm test
+        working-directory: plugin-sdk
+      - name: SDK tests (Bun)
+        run: bun test
+        working-directory: plugin-sdk
+      # The release binary inside its platform package, installed outside the repository: what a
+      # user of this exact release gets
+      - name: The packed SDK works outside the repository
+        run: node tools/packed-smoke.mjs "$NTV_ENGINE"
+        working-directory: plugin-sdk
+
+  publish:
+    name: Publish to npm
+    needs: test
+    runs-on: ubuntu-24.04
+    environment: npm
+    permissions:
+      contents: read
+      # Trusted publishing (OIDC): npm exchanges this short-lived token for a publish token, and
+      # attests provenance automatically
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: engine-*
+          path: packages
+          merge-multiple: true
+      # The engines first: the SDK's optionalDependencies point at this exact version, so they have
+      # to be on the registry before anyone installs the SDK
+      - name: Publish the engine packages
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          . ./.github/scripts/npm-auth.sh
+          for dir in packages/ntv-plugin-*; do
+            chmod +x "$dir"/bin/ntv-plugin 2>/dev/null || true
+            (cd "$dir" && npm publish)
+          done
+      - run: npm ci
+        working-directory: plugin-sdk
+      - name: Publish ntv-plugin-sdk
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # The engine packages become optionalDependencies only now, pinned to this version: they are
+        # not committed, so `npm ci` is never asked for packages that are not published yet
+        run: |
+          . ./.github/scripts/npm-auth.sh
+          cd plugin-sdk
+          node tools/platform-package.mjs --dependencies
+          npm publish
