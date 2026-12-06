@@ -200,7 +200,8 @@ rebuilds on every change, raises `@version` each time, serves the plugin at
 `http://127.0.0.1:8092/<id>.js` and runs `adb reverse` so a phone or emulator reaches it. Add that
 URL once in the app (Mine → Plugins → Add plugin); after that every save is picked up by "Check for
 updates" on the plugin page. (This is the same loop as pasting a new version of a script, automated;
-see [debugging](debugging.md).)
+see [debugging](debugging.md).) It listens on the loopback address only — all `adb reverse` needs —
+so nothing on your network can fetch the plugin; `--port` picks another port when 8092 is taken.
 
 ## Publish
 
@@ -217,9 +218,12 @@ For several plugins behind one URL, build them into one directory and generate a
 ntvp publish --index dist        # writes dist/index.json over the plugin files there
 ```
 
-It fills each entry from the plugin's own manifest (name, capabilities, description and the `:en`
-/ `:zh` texts) and keeps any hand-written fields, so the index never drifts from the plugins. Serve
-`index.json` and the files from one directory; users add the index's URL.
+It fills each entry from the plugin's own manifest — name, capabilities, description and the texts
+of every language that manifest carries — and keeps any hand-written fields (a `name:en` of your
+own, a URL pointing elsewhere), so the index never drifts from the plugins. `--name` and
+`--description` set the repository's own, which are kept once set. A `.js` file in the directory
+that is not a plugin, or an `index.json` that is not valid JSON, stops it rather than being written
+over. Serve `index.json` and the files from one directory; users add the index's URL.
 
 ## Releasing the SDK itself
 
@@ -275,4 +279,8 @@ made again, so configure them shortly before the next release rather than long i
   with the app and gain little from a build step. They are the real-world examples of each extension
   point, and the lint is tested to find nothing wrong with any of them.
 - The engine (`ntv-plugin`) and its options are described in [debugging](debugging.md); `ntvp run`
-  and `ntvp record` are thin, friendlier front ends to it.
+  and `ntvp record` are thin, friendlier front ends to it, and read their arguments the same way:
+  one that parses as JSON is that JSON (`2` a number), any other is text, so text made only of
+  digits is quoted as JSON (`ntvp run source.search '"1988"'`). The target, when given, comes first:
+  a project directory or a plugin file (`ntvp run plugin.js theme.get`). The harness needs none of
+  this: its arguments reach the plugin as the JavaScript values given.

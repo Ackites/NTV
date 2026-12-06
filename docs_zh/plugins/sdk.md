@@ -149,7 +149,7 @@ assert.deepEqual(await titles("zh"), ["热门", "电影"]);
 ntvp dev
 ```
 
-改动即重新构建，每次递增 `@version`，在 `http://127.0.0.1:8092/<id>.js` 提供插件，并执行 `adb reverse` 让手机或模拟器能访问。在应用里把这个地址加一次（我的 → 插件 → 添加插件），之后每次保存，在插件页点"检查更新"就能拉到。（这和手动粘贴新版本脚本是同一个循环，只是自动化了，见[调试](debugging.md)。）
+改动即重新构建，每次递增 `@version`，在 `http://127.0.0.1:8092/<id>.js` 提供插件，并执行 `adb reverse` 让手机或模拟器能访问。在应用里把这个地址加一次（我的 → 插件 → 添加插件），之后每次保存，在插件页点"检查更新"就能拉到。（这和手动粘贴新版本脚本是同一个循环，只是自动化了，见[调试](debugging.md)。）它只监听回环地址——`adb reverse` 只需要这个——所以你所在网络里的其他设备拿不到这个插件；8092 被占用时用 `--port` 换一个端口。
 
 ## 发布
 
@@ -161,7 +161,7 @@ ntvp dev
 ntvp publish --index dist        # 按目录里的插件文件写出 dist/index.json
 ```
 
-它按每个插件自己的清单填条目（名称、能力、说明，以及 `:en` / `:zh` 文案），同时保留你手写的字段，所以索引不会和插件脱节。把 `index.json` 和这些文件放同一个目录提供；用户添加索引的地址。
+它按每个插件自己的清单填条目——名称、能力、说明，以及那份清单带的每种语言的文案——同时保留你手写的字段（自己写的 `name:en`、指向别处的 URL），所以索引不会和插件脱节。`--name` 和 `--description` 设置仓库自身的名称与说明，设过就一直保留。目录里有不是插件的 `.js` 文件，或者 `index.json` 不是合法 JSON 时，命令会停下来报错，而不是覆盖掉它。把 `index.json` 和这些文件放同一个目录提供；用户添加索引的地址。
 
 ## 发布 SDK 本身
 
@@ -189,4 +189,4 @@ trusted publisher 创建后必须在两天内用上一次，否则失效、需�
 
 - 类型定义 [`ntv-plugin.d.ts`](../../plugin-sdk/ntv-plugin.d.ts) 与宿主一起维护，SDK 工程和 [`tools/check-plugins.mjs`](../../tools/check-plugins.mjs)（检查内置插件和夸克示例）都依据它做类型检查。
 - 内置插件（`ext/ntv-native/plugins/*.js`）是单文件，不是 SDK 工程：它们随应用一起编译，加一道构建收益不大。它们是各扩展点的真实范例，并且 lint 有测试保证对它们一个问题都不报。
-- 引擎（`ntv-plugin`）及其选项见[调试](debugging.md)；`ntvp run` 和 `ntvp record` 只是它更友好的薄壳。
+- 引擎（`ntv-plugin`）及其选项见[调试](debugging.md)；`ntvp run` 和 `ntvp record` 只是它更友好的薄壳，读参数的规则也一样：能按 JSON 解析的就是那个 JSON（`2` 是数字），否则是文本，所以全是数字的文本要写成 JSON 字符串（`ntvp run source.search '"1988"'`）。给了目标时目标写在最前面，可以是工程目录或插件文件（`ntvp run plugin.js theme.get`）。测试夹具不受这条规则影响：它的参数原样以给定的 JavaScript 值交给插件。
