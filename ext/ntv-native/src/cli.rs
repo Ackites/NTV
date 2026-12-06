@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::{
     application::{
-        catalog, resolver,
+        catalog, login, resolver,
         runtime::{self, PluginError, PluginRef},
         source, theme,
     },
@@ -42,6 +42,8 @@ Calls:
   catalog.home | catalog.list <ranking> [page] | catalog.detail <id> | catalog.search <keyword> [page] | catalog.related <id>
   source.search <title> [page] | source.detail <id> | source.validate | source.resolve <url> | source.browse [path]
   resolver.resolve <url> | theme.get | validate
+  login.start | login.poll <session>   a QR code sign-in (@login): start gives the QR content and the
+                        session, poll that session's status and, once done, the config items to write
   manifest [language]   the parsed and validated manifest (no sandbox; texts of that language, e.g. en)
 
 Arguments that parse as JSON are passed as JSON (1, true, \"x\", [1,2]), the rest as strings.
@@ -320,6 +322,15 @@ async fn dispatch(
                 .map_err(failed)?,
         ),
         "theme.get" => json(theme::theme(plugin, services).await.map_err(failed)?),
+        // The scan login the app drives from the plugin page: start, then poll with the session
+        // start gave until the status is done (or expired). Neither is an extension point, so
+        // --raw cannot reach them; these are the way to run a plugin's login at all
+        "login.start" => json(login::start(plugin, services).await.map_err(failed)?),
+        "login.poll" => json(
+            login::poll(plugin, services, &text(0)?)
+                .await
+                .map_err(failed)?,
+        ),
         "validate" => json(
             runtime::validate(plugin, runtime::Scope::Plugin, services)
                 .await
@@ -529,6 +540,60 @@ mod tests {
         };
         assert_eq!(home(Some("zh")), "热门 zh");
         assert_eq!(home(Some("en")), "Trending en");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runs_a_qr_sign_in() {
+        // login.start and login.poll are not extension points, so --raw cannot reach them: these
+        // calls are the one way to run a plugin's sign-in outside the app
+        let dir = std::env::temp_dir().join(format!("ntv-login-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plugin = dir.join("p.js");
+        std::fs::write(
+            &plugin,
+            "// ==NTVPlugin==\n// @id signin\n// @name Sign in\n// @version 1\n// @api 2\n// @provides catalog\n\
+             // @setting COOKIE secret Cookie\n// @login qrcode COOKIE\n// ==/NTVPlugin==\n\
+             export const validate = () => ({ ok: true });\n\
+             export const login = {\n\
+               start() { return { qrcode: 'https://scan.example/?t=1', session: 's1', expiresIn: 90 }; },\n\
+               poll(s) { return s === 'done' ? { status: 'done', values: { COOKIE: ' a=1 ' } } : s === 'empty' ? { status: 'done', values: {} } : { status: 'scanned' }; },\n\
+             };\n\
+             export const catalog = { home() { return []; }, list() { return { items: [] }; }, detail() { return null; }, search() { return { items: [] }; } };\n",
+        )
+        .unwrap();
+        let call = |call: &str, args: Vec<Value>| {
+            execute(&Options {
+                plugin: plugin.clone(),
+                call: call.to_owned(),
+                args,
+                ..Options::default()
+            })
+        };
+        let started = call("login.start", vec![]).unwrap();
+        assert_eq!(
+            started,
+            serde_json::json!({ "qrcode": "https://scan.example/?t=1", "session": "s1", "expiresIn": 90 })
+        );
+        let waiting = call("login.poll", vec![Value::from("s1")]).unwrap();
+        assert_eq!(
+            waiting,
+            serde_json::json!({ "status": "scanned", "values": {} })
+        );
+        // Done: the declared item comes back tidied for the level it is declared on
+        let done = call("login.poll", vec![Value::from("done")]).unwrap();
+        assert_eq!(
+            done,
+            serde_json::json!({ "status": "done", "values": { "COOKIE": "a=1" } })
+        );
+        // Done without the declared item is the plugin's error, as in the app
+        assert!(call("login.poll", vec![Value::from("empty")]).is_err());
+        // The session is required
+        assert!(
+            call("login.poll", vec![])
+                .unwrap_err()
+                .contains("argument 1")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
