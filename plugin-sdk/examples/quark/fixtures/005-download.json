@@ -1,0 +1,10 @@
+{
+  "status": 200,
+  "code": 0,
+  "data": [
+    {
+      "fid": "e1",
+      "download_url": "https://download.quark.cn/e1?Expires=4102444800&signature=x"
+    }
+  ]
+}

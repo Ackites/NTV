@@ -1,0 +1,16 @@
+// A plugin runs in a QuickJS sandbox: ES2023, no DOM and no Node, and the host's globals (http,
+// util, html, crypto, storage, cache, i18n, media, console, config) typed by ntv-plugin.d.ts.
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "noUncheckedIndexedAccess": true,
+    "verbatimModuleSyntax": true,
+    "types": []
+  },
+  "include": ["src", "node_modules/ntv-plugin-sdk/ntv-plugin.d.ts"]
+}

@@ -1,0 +1,7 @@
+{
+  "https://drive.quark.cn/1/clouddrive/file/search?pr=ucpro&fr=pc&q=%E5%BA%86%E4%BD%99%E5%B9%B4&_page=1&_size=100&_fetch_total=1&_sort=file_type:desc,updated_at:desc": "001-search.json",
+  "https://drive.quark.cn/1/clouddrive/file/sort?pr=ucpro&fr=pc&pdir_fid=d1&_page=1&_size=100&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,file_name:asc": "002-list-d1.json",
+  "https://drive.quark.cn/1/clouddrive/file/sort?pr=ucpro&fr=pc&pdir_fid=0&_page=1&_size=1&_fetch_total=1": "003-root.json",
+  "https://drive.quark.cn/1/clouddrive/file/sort?pr=ucpro&fr=pc&pdir_fid=0&_page=1&_size=100&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type:asc,file_name:asc": "004-root-list.json",
+  "https://drive.quark.cn/1/clouddrive/file/download?pr=ucpro&fr=pc": "005-download.json"
+}

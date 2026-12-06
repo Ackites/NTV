@@ -1,4 +1,5 @@
-//! The example plugin from the plugin development docs (`plugin-sdk/examples/quark.js`, the Quark cloud drive) really runs here: whether the docs or the host change, the example has to keep working.
+//! The example plugin from the plugin development docs (`plugin-sdk/examples/quark/`, the Quark cloud drive) really runs here: whether the docs or the host change, the example has to keep working.
+//! It is included as its source: the example is one file that needs no build step (plugin-sdk/examples/quark/README.md).
 //! The built-in plugins (Douban, TMDB, Apple CMS, WebDAV, SMB, Liquid Glass) are tested in their own extension points' modules.
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
@@ -17,7 +18,7 @@ use crate::{
     },
 };
 
-const QUARK: &str = include_str!("../../../../plugin-sdk/examples/quark.js");
+const QUARK: &str = include_str!("../../../../plugin-sdk/examples/quark/src/index.js");
 
 fn plugin(source: &str, config: &[(&str, &str)]) -> PluginRef {
     PluginRef {

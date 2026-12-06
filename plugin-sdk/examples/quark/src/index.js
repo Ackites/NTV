@@ -13,7 +13,6 @@
 // ==/NTVPlugin==
 
 // @ts-check
-/// <reference path="../ntv-plugin.d.ts" />
 
 // A complete example of a cloud drive playback source (see "cloud drives" in docs/plugins/source.md and docs/transfer.md), showing:
 // - a source resolving its own URLs: the episode URL is the plugin's own notation (fid:<file id>) marked resolve: true, and before playback the host calls

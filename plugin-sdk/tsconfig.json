@@ -16,5 +16,5 @@
     "types": []
   },
   "files": ["ntv-plugin.d.ts"],
-  "include": ["examples/*.js", "../ext/ntv-native/plugins/*.js"]
+  "include": ["examples/quark/src/*.js", "../ext/ntv-native/plugins/*.js"]
 }

@@ -1,0 +1,12 @@
+{
+  "status": 200,
+  "code": 0,
+  "data": {
+    "list": [
+      { "fid": "e1", "file_name": "庆余年2.S02E01.2160p.WEB-DL.mkv", "file": true, "dir": false, "category": 1, "pdir_fid": "d1", "size": 4294967296 },
+      { "fid": "e2", "file_name": "庆余年2.S02E02.2160p.WEB-DL.mkv", "file": true, "dir": false, "category": 1, "pdir_fid": "d1", "size": 4294967296 },
+      { "fid": "e3", "file_name": "庆余年2.S02E03.2160p.WEB-DL.mkv", "file": true, "dir": false, "category": 1, "pdir_fid": "d1", "size": 4294967296 }
+    ]
+  },
+  "metadata": { "_total": 3 }
+}

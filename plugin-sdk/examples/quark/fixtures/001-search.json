@@ -1,0 +1,10 @@
+{
+  "status": 200,
+  "code": 0,
+  "data": {
+    "list": [
+      { "fid": "d1", "file_name": "庆余年 第二季 (2024)", "file": false, "dir": true, "category": 0, "pdir_fid": "0", "size": 0 }
+    ]
+  },
+  "metadata": { "_total": 1 }
+}

@@ -1,0 +1,29 @@
+{
+  "status": 200,
+  "code": 0,
+  "data": {
+    "list": [
+      {
+        "fid": "d1",
+        "file_name": "庆余年 第二季 (2024)",
+        "file": false,
+        "dir": true,
+        "category": 0,
+        "pdir_fid": "0",
+        "size": 0
+      },
+      {
+        "fid": "m1",
+        "file_name": "机器人总动员.WALL·E.2008.1080p.mkv",
+        "file": true,
+        "dir": false,
+        "category": 1,
+        "pdir_fid": "0",
+        "size": 2147483648
+      }
+    ]
+  },
+  "metadata": {
+    "_total": 2
+  }
+}
