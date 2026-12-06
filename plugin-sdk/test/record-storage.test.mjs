@@ -130,3 +130,70 @@ test("--storage keeps a plugin's storage between separate runs; without it each 
   assert.ok(existsSync(onDisk), onDisk);
   assert.equal(JSON.parse(readFileSync(onDisk, "utf8")).count, "3");
 });
+
+test("a call runs in the language given: the plugin's texts and the host's own message", { skip }, async () => {
+  // The app runs a call in the language of the page that made it, and the host's failure messages
+  // are in that language too (locales/). Both sides are checked, since a plugin's own `i18n.pick`
+  // working says nothing about the message the user actually sees when the plugin fails. The texts
+  // are read with `raw`, as the plugin returned them: normalization would drop a key a theme does
+  // not have, and what is under test here is the language, not the theme's shape.
+  const root = tempDir("ntvp-i18n");
+  mkdirSync(path.join(root, "src"));
+  writeFileSync(
+    path.join(root, "src", "index.ts"),
+    [
+      "// ==NTVPlugin==",
+      "// @id t",
+      "// @name T",
+      "// @version 1",
+      "// @api 2",
+      "// @provides theme",
+      "// ==/NTVPlugin==",
+      "export const theme = {",
+      "  get(mode: string) {",
+      '    if (mode === "fail") throw new Error(i18n.pick({ en: "Bad mode", zh: "模式错误" }));',
+      '    return { appearance: "dark", accent: i18n.pick({ en: "Blue", zh: "蓝色" }) + "/" + i18n.language };',
+      "  },",
+      "};",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(path.join(root, "package.json"), '{ "name": "t", "private": true }\n');
+  writeFileSync(
+    path.join(root, "tsconfig.json"),
+    readFileSync(path.join(path.dirname(bin), "..", "templates", "common", "tsconfig.json"), "utf8"),
+  );
+
+  const { plugin } = await import("../src/harness.mjs");
+  const site = await plugin({ target: root, offline: true });
+
+  const accent = async (language) => (await site.call("theme.get", ["ok"], { language, raw: true })).accent;
+  assert.equal(await accent("en"), "Blue/en");
+  assert.equal(await accent("zh"), "蓝色/zh");
+  assert.equal(await accent(undefined), "Blue/en", "English without a language");
+  assert.equal(await accent("zh-CN"), "蓝色/zh", "a fuller tag falls back to its language");
+  assert.equal(await accent("ja"), "Blue/en", "an unsupported language falls back to English");
+
+  // The host's wording around the plugin's message follows the language as well. theme.get takes no
+  // argument when the host calls it, so the failing mode is handed in through raw, as given
+  const failed = async (language) => (await site.tryCall("theme.get", ["fail"], { language, raw: true })).error;
+  assert.equal(await failed("en"), "The plugin's theme.get failed: Bad mode");
+  assert.equal(await failed("zh"), "插件的 theme.get 出错：模式错误");
+});
+
+test("a config name the manifest does not declare is refused, not quietly dropped", { skip }, async () => {
+  const root = projectWithHome("return [{ title: JSON.stringify(config), items: [{ id: '1', title: 'x' }] }];");
+  const source = path.join(root, "src", "index.ts");
+  writeFileSync(
+    source,
+    readFileSync(source, "utf8").replace("// @provides catalog", "// @provides catalog\n// @setting TOKEN secret Token"),
+  );
+  // The engine drops an undeclared name, as the app never sends one; typed by hand it must be caught
+  const typo = await ntvp(root, ["run", "catalog.home", "--raw", "--offline", "--quiet", "--config", "TOKN=x"]);
+  assert.equal(typo.code, 1, typo.output);
+  assert.match(typo.output, /config “TOKN”: the manifest declares no such item \(it declares TOKEN\)/, typo.output);
+
+  const declared = await ntvp(root, ["run", "catalog.home", "--raw", "--offline", "--quiet", "--config", "TOKEN=x"]);
+  assert.equal(declared.code, 0, declared.output);
+  assert.match(declared.output, /TOKEN/, declared.output);
+});

@@ -20,6 +20,7 @@ import { call as engineCall } from "./engine.mjs";
 import { stackMapper } from "./stack.mjs";
 import { project } from "./project.mjs";
 import { tempDir } from "./util.mjs";
+import { checkConfig } from "./config.mjs";
 
 /**
  * Builds a plugin project and returns a handle that runs its calls in the sandbox.
@@ -42,9 +43,11 @@ export async function plugin(options = {}) {
   };
   // A failure's stack names lines of the bundle: rewritten to the project's own files and lines
   const toSource = (built.map && stackMapper(built.map, root)) || ((t) => t);
+  checkConfig(built.manifest, base.config);
   /** Per-call options over the base ones, with a fixture set given as one path. */
   const merged = (overrides) => {
     const o = { ...base, ...overrides };
+    checkConfig(built.manifest, o.config);
     if (typeof o.fixtures === "string") o.fixtures = [path.resolve(o.fixtures)];
     return o;
   };

@@ -8,6 +8,7 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import { build } from "./build.mjs";
 import { call } from "../engine.mjs";
+import { checkConfig } from "../config.mjs";
 import { stackMapper } from "../stack.mjs";
 import { project } from "../project.mjs";
 import { color, dropTempDir, fail, log, tempDir } from "../util.mjs";
@@ -58,10 +59,12 @@ export async function cli(argv, command) {
   const outDir = tempDir("ntvp-run");
   try {
     const built = await build({ entry, outDir, sourcemap: true, quiet: true });
+    const config = configOf(options.config);
+    checkConfig(built.manifest, config);
 
     const record = command === "record" ? path.resolve(options.into ?? path.join(root, "fixtures")) : undefined;
     const result = await call(built.file, name, args, {
-      config: configOf(options.config),
+      config,
       fixtures: (options.fixtures ?? []).map((f) => path.resolve(f)),
       offline: Boolean(options.offline),
       storage: options.storage ? path.resolve(options.storage) : undefined,
