@@ -8,8 +8,13 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { findBlock, parseManifest } from "../manifest.mjs";
+import { stripLiterals } from "../lint.mjs";
 import { color, fail, humanSize, log } from "../util.mjs";
-/** The largest plugin file the app downloads (lib/plugin-source.ts MAX_SIZE). */
+/**
+ * The largest plugin file the app downloads (lib/plugin-source.ts MAX_SIZE). The app checks it in
+ * bytes when downloading and in string length when a script is pasted; the build checks UTF-8 bytes,
+ * which are never fewer than the length, so a plugin that builds passes both.
+ */
 export const MAX_SIZE = 512 * 1024;
 
 /** Replaces the `@version` line of a declaration block. */
@@ -59,6 +64,10 @@ export async function build({ entry, outDir, version, minify = false, sourcemap 
       // only wrap every function in a __name() call that makes the output harder to read
       keepNames: minify,
       legalComments: "none",
+      // Text stays as written: esbuild's default escapes every non-ASCII character (\u4E2D), which
+      // doubles the size of Chinese text and leaves it unreadable in the plugin file. The app decodes
+      // a plugin as UTF-8, and the built-in plugins are written with their Chinese as is
+      charset: "utf8",
       banner: { js: banner },
       // Only for the builds `ntvp test` / `ntvp run` make in a temporary directory, to map a failure's
       // stack back to the sources (src/stack.mjs); `ntvp build` writes the plugin file alone
@@ -87,7 +96,12 @@ export async function build({ entry, outDir, version, minify = false, sourcemap 
   for (const m of code.matchAll(/^\s*(?:import|export)[^;\n]*?\bfrom\s*["']([^"']+)["']/gm)) {
     problems.push(`it still imports "${m[1]}": a plugin is a single file, so the code has to be bundled in`);
   }
-  if (/^\s*import\s*\(/m.test(code)) problems.push("it uses a dynamic import(), which the sandbox cannot load");
+  // esbuild bundles an import() of a path it can resolve, so one still in the output loads at run
+  // time, which the sandbox cannot (`import(name)` with a computed name: esbuild leaves it, quietly).
+  // Looked for with the literals blanked, so the words in a string or a comment do not count
+  if (/(?<![.\w$])import\s*\(/.test(stripLiterals(code))) {
+    problems.push("it uses an import() that is not bundled (a computed module name), which the sandbox cannot load");
+  }
   if (problems.length > 0) fail(`The built plugin would not load:\n${problems.map((p) => "  " + p).join("\n")}`);
 
   const size = Buffer.byteLength(code);
@@ -110,11 +124,14 @@ export async function build({ entry, outDir, version, minify = false, sourcemap 
   return { file: outFile, map: mapFile, manifest, code, size };
 }
 
+/** The options the command takes (src/cli.mjs parseArgs; the usage names every one). */
+export const OPTIONS = { flags: ["minify"], values: ["out", "version"] };
+
 /** `ntvp build [target]`. */
 export async function cli(argv) {
   const { parseArgs } = await import("../cli.mjs");
   const { project } = await import("../project.mjs");
-  const { options, positional } = parseArgs(argv, { flags: ["minify"] });
+  const { options, positional } = parseArgs(argv, OPTIONS);
   const { root, entry } = project(positional[0]);
   const outDir = options.out ? path.resolve(options.out) : path.join(root, "dist");
   await build({

@@ -124,10 +124,10 @@ function scan(code, keepLiterals) {
 }
 
 /** The code with comments and the contents of every literal gone. */
-const stripLiterals = (code) => scan(code, false);
+export const stripLiterals = (code) => scan(code, false);
 
 /** The code with only the comments gone, so the URLs inside strings are still there. */
-const stripComments = (code) => scan(code, true);
+export const stripComments = (code) => scan(code, true);
 
 /**
  * The hosts of the http(s) URLs written literally in the code. Only full literal URLs count: a URL

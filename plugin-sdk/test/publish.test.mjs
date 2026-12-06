@@ -5,7 +5,7 @@
 // Skipped outside the NTV repository, where the app's source is not there to read the rules from.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { INDEX_FORMAT, writeIndex } from "../src/commands/publish.mjs";
@@ -83,4 +83,30 @@ test("the index written is one the app reads whole", { skip }, () => {
   assert.equal(refreshed["name:en"], "Two (EN)", "a hand-written field is kept");
   assert.equal(again.name, "Repository", "the repository name is kept");
   assert.equal(again.description, "A note");
+});
+
+test("every language a manifest carries reaches the index, not only en and zh", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "ntvp-index-"));
+  writeFileSync(
+    path.join(dir, "a.js"),
+    plugin(["// @id a", "// @name 甲", "// @name:en Alpha", "// @name:ja アルファ", "// @version 1", "// @api 2", "// @provides theme"]),
+  );
+  const entry = writeIndex(dir).index.plugins[0];
+  assert.equal(entry.name, "甲");
+  assert.equal(entry["name:en"], "Alpha");
+  assert.equal(entry["name:ja"], "アルファ");
+});
+
+test("a file that is not a plugin is named, and a broken index is refused rather than overwritten", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "ntvp-index-"));
+  writeFileSync(path.join(dir, "a.js"), plugin(["// @id a", "// @name A", "// @version 1", "// @api 2", "// @provides theme"]));
+  writeFileSync(path.join(dir, "helper.js"), "export const helper = 1;\n");
+  assert.throws(() => writeIndex(dir), /helper\.js is not a plugin the index can list/);
+
+  rmSync(path.join(dir, "helper.js"));
+  const broken = '{ "name": "Hand written", ';
+  writeFileSync(path.join(dir, "index.json"), broken);
+  assert.throws(() => writeIndex(dir), /index\.json is not valid JSON/);
+  // What was written by hand is still there to be fixed
+  assert.equal(readFileSync(path.join(dir, "index.json"), "utf8"), broken);
 });

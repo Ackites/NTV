@@ -31,6 +31,11 @@ const CASES = {
   "an option for a missing setting": "// @provides catalog\n// @option X a b\n",
   "an optional bool": "// @provides catalog\n// @setting A bool?\n",
   "a login on a missing field": "// @provides source\n// @login qrcode NOPE\n",
+  "a login into a bool": "// @provides catalog\n// @setting COOKIE bool Use\n// @login qrcode COOKIE\n",
+  "a login into a select": "// @provides catalog\n// @setting C select Pick\n// @option C a A\n// @login qrcode C\n",
+  "a login of an unknown method": "// @provides catalog\n// @setting C secret Cookie\n// @login password C\n",
+  "a login naming no item": "// @provides catalog\n// @login qrcode\n",
+  "a login into a url": "// @provides catalog\n// @setting C url Address\n// @login qrcode C\n",
   "a bad language tag": "// @provides catalog\n// @name:english Demo\n",
 };
 

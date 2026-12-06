@@ -10,6 +10,8 @@ Usage: ntvp <command> [target] [options]
 Commands:
   new <name>        a new plugin project (TypeScript)
                       --capability catalog|source|resolver|theme   (default catalog)
+                      --dir <dir>   where to create it (default ./<name>)
+                      --sdk <path>  depend on an SDK checked out there instead of the registry's
   build [target]    bundle the project into one plugin file (dist/<id>.js)
                       --out <dir>   where to write it (default <project>/dist)
                       --version <n> the @version to build with
@@ -25,21 +27,32 @@ Commands:
                       --offline     fail any request not in the fixtures
                       --language <tag>   run in this language (en, zh)
                       --raw         the plugin's result before the host tidies it
+                      --quiet       print the result alone, not the plugin's log
+                      --storage <dir>   keep the plugin's storage there between runs
                       --into <dir>  where record writes the fixtures (default <project>/fixtures)
   dev [target]      rebuild on change and serve the plugin to a device over adb
                       --port <n>    the server's port (default 8092)
                       --minify      minify the bundle
   publish [target]  the checks before publishing, then the confirmation the app will show
                       --index <dir> instead: write a plugin repository index.json over <dir>
+                      --name <text>, --description <text>   the index's own name and description
                       --strict      warnings fail the check
 
   -h, --help        this text (after a command too: ntvp build --help)
   -v, --version     the SDK's version`;
 
-/** Parses `--name value`, `--flag` and positional arguments. */
-export function parseArgs(argv, { flags = [], lists = [] } = {}) {
+/**
+ * Parses a command's arguments. Every option a command takes is named here, so a mistyped one fails
+ * with the ones there are, rather than being taken for an option with a value and silently eating
+ * the argument after it (`--ofline --quiet` would otherwise lose `--quiet`).
+ * @param {string[]} argv
+ * @param {{ flags?: string[], values?: string[], lists?: string[] }} spec `flags` take no value,
+ *   `values` take one, `lists` take one and may repeat; camelCase (`noCheck` is `--no-check`)
+ */
+export function parseArgs(argv, { flags = [], values = [], lists = [] } = {}) {
   const options = {};
   const positional = [];
+  const dashed = (key) => `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--") {
@@ -53,11 +66,18 @@ export function parseArgs(argv, { flags = [], lists = [] } = {}) {
     const [name, inline] = arg.replace(/^--?/, "").split(/=(.*)/s);
     const key = name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
     if (flags.includes(key)) {
+      if (inline !== undefined) throw new CliError(`--${name} takes no value`);
       options[key] = true;
       continue;
     }
+    if (!values.includes(key) && !lists.includes(key)) {
+      const known = [...flags, ...values, ...lists].map(dashed);
+      throw new CliError(`unknown option --${name}${known.length ? ` (this command takes ${known.join(", ")})` : " (this command takes none)"}`);
+    }
     const value = inline ?? argv[++i];
-    if (value === undefined) throw new CliError(`--${name} needs a value`);
+    if (value === undefined || (inline === undefined && value.startsWith("--"))) {
+      throw new CliError(`--${name} needs a value`);
+    }
     if (lists.includes(key)) (options[key] ??= []).push(value);
     else options[key] = value;
   }

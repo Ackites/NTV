@@ -9,21 +9,38 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { check } from "./check.mjs";
-import { parseManifest } from "../manifest.mjs";
+import { manifestLanguages, parseManifest } from "../manifest.mjs";
 import { color, fail, humanSize, log } from "../util.mjs";
 
 /** The index format version the app reads (lib/plugin-index.ts INDEX_FORMAT). */
 export const INDEX_FORMAT = 2;
 
-/** The built plugin files of a directory, with their manifests. */
+/** The built plugin files of a directory, with their manifests; a file that is not one is named. */
 function pluginsIn(dir) {
   return readdirSync(dir)
     .filter((f) => f.endsWith(".js"))
     .map((f) => {
       const source = readFileSync(path.join(dir, f), "utf8");
-      return { file: f, size: Buffer.byteLength(source), manifest: parseManifest(source), source };
+      let manifest;
+      try {
+        manifest = parseManifest(source);
+      } catch (e) {
+        fail(`${f} is not a plugin the index can list: ${e.message}`);
+      }
+      return { file: f, size: Buffer.byteLength(source), manifest, source };
     })
     .sort((a, b) => a.manifest.id.localeCompare(b.manifest.id));
+}
+
+/** The index already in `file`, or an empty one; an unreadable one is refused, not overwritten. */
+function existingIndex(file) {
+  if (!existsSync(file)) return {};
+  try {
+    return JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    // Written over, it would lose the names and URLs written into it by hand
+    fail(`${file} is not valid JSON (${e.message}): fix or remove it, and run this again`);
+  }
 }
 
 /**
@@ -34,7 +51,7 @@ export function writeIndex(dir, { name, description } = {}) {
   const plugins = pluginsIn(dir);
   if (plugins.length === 0) fail(`no built plugin files (*.js) in ${dir}`);
   const file = path.join(dir, "index.json");
-  const existing = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  const existing = existingIndex(file);
   const previous = new Map((existing.plugins ?? []).map((e) => [path.basename(String(e.url ?? "")), e]));
 
   const index = {
@@ -53,9 +70,10 @@ export function writeIndex(dir, { name, description } = {}) {
       };
     }),
   };
-  // Keep the repository's languages in step with the manifests' own suffixed lines
+  // Keep the repository's languages in step with the manifests' own suffixed lines, whichever
+  // languages those are
   for (const [i, p] of plugins.entries()) {
-    for (const language of ["en", "zh"]) {
+    for (const language of manifestLanguages(p.source)) {
       const localized = parseManifest(p.source, language);
       if (localized.name !== p.manifest.name) index.plugins[i][`name:${language}`] = localized.name;
       if (localized.description && localized.description !== p.manifest.description) {
@@ -67,13 +85,16 @@ export function writeIndex(dir, { name, description } = {}) {
   return { file, index, plugins };
 }
 
+/** The options the command takes (src/cli.mjs parseArgs; the usage names every one). */
+export const OPTIONS = { flags: ["strict"], values: ["index", "name", "description"] };
+
 /** `ntvp publish [target] [--index <dir>] [--name <text>]`. */
 export async function cli(argv) {
   const { parseArgs } = await import("../cli.mjs");
-  const { options, positional } = parseArgs(argv, { flags: ["strict"] });
+  const { options, positional } = parseArgs(argv, OPTIONS);
 
   if (options.index !== undefined) {
-    const dir = path.resolve(options.index === true ? "dist" : options.index);
+    const dir = path.resolve(options.index);
     const { file, index, plugins } = writeIndex(dir, { name: options.name, description: options.description });
     log.ok(`${path.relative(process.cwd(), file)} ${color.dim(`(${plugins.length} plugins)`)}`);
     for (const p of plugins) {

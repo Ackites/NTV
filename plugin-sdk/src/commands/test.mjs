@@ -37,10 +37,13 @@ function spawnInherit(command, args, cwd) {
   });
 }
 
+/** The options the command takes (src/cli.mjs parseArgs; the usage names every one). */
+export const OPTIONS = { flags: ["noCheck"] };
+
 /** `ntvp test [target] [--no-check]`. */
 export async function cli(argv) {
   const { parseArgs } = await import("../cli.mjs");
-  const { options, positional } = parseArgs(argv, { flags: ["noCheck"] });
+  const { options, positional } = parseArgs(argv, OPTIONS);
   const { root } = project(positional[0]);
   const files = testFiles(path.join(root, "test"));
   if (files.length === 0) fail(`no tests in ${path.join(root, "test")} (files named *.test.mjs)`);

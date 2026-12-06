@@ -6,7 +6,9 @@
 // update to the app while the file on disk keeps its own version.
 //
 // `adb reverse` points the device's 127.0.0.1:<port> at this computer, so a phone or emulator
-// reaches it with no network setup; it is set up again whenever a device appears.
+// reaches it with no network setup; it is set up again whenever a device appears. The server listens
+// on the loopback address only, which is all `adb reverse` connects to and keeps the plugin off the
+// network around you.
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { watch } from "node:fs";
@@ -15,7 +17,7 @@ import { promisify } from "node:util";
 import { build } from "./build.mjs";
 import { lint } from "../lint.mjs";
 import { project } from "../project.mjs";
-import { color, log } from "../util.mjs";
+import { CliError, color, fail, log } from "../util.mjs";
 
 const run = promisify(execFile);
 
@@ -35,11 +37,31 @@ async function adbReverse(port) {
   }
 }
 
+/** Starts listening on the loopback address, failing with the reason rather than an unhandled event. */
+function listen(server, port) {
+  return new Promise((resolve, reject) => {
+    server.once("error", (e) => {
+      if (e.code === "EADDRINUSE") {
+        reject(new CliError(`Port ${port} is already in use (another ntvp dev?): give another with --port`));
+      } else if (e.code === "EACCES") {
+        reject(new CliError(`Port ${port} may not be opened: give another with --port`));
+      } else {
+        reject(new CliError(`Serving on port ${port} failed: ${e.message}`));
+      }
+    });
+    server.listen(port, "127.0.0.1", resolve);
+  });
+}
+
+/** The options the command takes (src/cli.mjs parseArgs; the usage names every one). */
+export const OPTIONS = { flags: ["minify"], values: ["port"] };
+
 /** `ntvp dev [target] [--port 8092] [--minify]`. */
 export async function cli(argv) {
   const { parseArgs } = await import("../cli.mjs");
-  const { options, positional } = parseArgs(argv, { flags: ["minify"] });
+  const { options, positional } = parseArgs(argv, OPTIONS);
   const port = Number(options.port ?? 8092);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`--port takes a port number: ${options.port}`);
   const { root, entry } = project(positional[0]);
   const outDir = path.join(root, "dist");
 
@@ -87,7 +109,7 @@ export async function cli(argv) {
     response.end(current.code);
     log.info(color.dim(`  ${request.method} ${request.url} → v${current.manifest.version}`));
   });
-  server.listen(port);
+  await listen(server, port);
 
   const reversed = await adbReverse(port);
   log.info(
@@ -109,10 +131,15 @@ export async function cli(argv) {
     clearTimeout(timer);
     timer = setTimeout(rebuild, 60);
   };
-  watch(root, { recursive: true }, (_event, file) => changed(file));
+  const watcher = watch(root, { recursive: true }, (_event, file) => changed(file));
 
-  // Runs until interrupted
-  await new Promise((resolve) => process.on("SIGINT", resolve));
+  // Runs until interrupted. The watcher and the server both keep the event loop alive, so both are
+  // closed here: otherwise Ctrl+C would print and then hang
+  await new Promise((resolve) => process.once("SIGINT", resolve));
+  clearTimeout(timer);
+  watcher.close();
+  // An app that fetched the plugin may still hold a keep-alive connection, which close() would wait on
+  server.closeAllConnections();
   server.close();
   log.info("");
   return 0;

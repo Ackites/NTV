@@ -100,3 +100,33 @@ test("a platform package that is not there is null, not a crash", () => {
   const installed = fromPackage();
   assert.ok(installed === null || installed.endsWith(binaryName), String(installed));
 });
+
+test("a call's arguments reach the plugin as the values given, strings included", async () => {
+  // The engine reads an argument that parses as JSON as that JSON, for the command line's sake; the
+  // SDK's own calls must not be read that way, or a search for "1988" reaches a --raw call as a number
+  const { call } = await import("../src/engine.mjs");
+  const dir = mkdtempSync(path.join(os.tmpdir(), "ntvp-args-"));
+  const file = path.join(dir, "args.js");
+  writeFileSync(
+    file,
+    [
+      "// ==NTVPlugin==",
+      "// @id args",
+      "// @name Args",
+      "// @version 1",
+      "// @api 2",
+      "// @provides catalog",
+      "// ==/NTVPlugin==",
+      "export const catalog = {",
+      "  async search(keyword, page) {",
+      "    return { items: [{ id: 'x', title: JSON.stringify([keyword, typeof keyword, page, typeof page]) }] };",
+      "  },",
+      "};",
+    ].join("\n"),
+  );
+  for (const keyword of ["1988", "true", "null", "[1]", "{}", "plain", "", "with \"quotes\" and \ slash"]) {
+    const result = await call(file, "catalog.search", [keyword, 2], { raw: true, offline: true });
+    assert.ok(result.ok, result.error);
+    assert.deepEqual(JSON.parse(result.value.items[0].title), [keyword, "string", 2, "number"], keyword);
+  }
+});

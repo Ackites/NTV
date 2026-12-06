@@ -66,10 +66,13 @@ export function create({ name, capability = "catalog", sdk, dir }) {
   return { id, target };
 }
 
+/** The options the command takes (src/cli.mjs parseArgs; the usage names every one). */
+export const OPTIONS = { values: ["capability", "dir", "sdk"] };
+
 /** `ntvp new <name> [--capability catalog|source|resolver|theme] [--sdk <path>] [--dir <path>]`. */
 export async function cli(argv) {
   const { parseArgs } = await import("../cli.mjs");
-  const { options, positional } = parseArgs(argv);
+  const { options, positional } = parseArgs(argv, OPTIONS);
   const name = positional[0];
   if (!name) fail("ntvp new needs a name: ntvp new my-plugin [--capability source]");
   const { id, target } = create({ name, capability: options.capability, sdk: options.sdk, dir: options.dir });

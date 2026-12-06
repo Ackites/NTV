@@ -5,7 +5,7 @@
 // the project's tests) need no network: `ntvp run ... --offline --fixtures fixtures/index.json`.
 // The fixtures go to <project>/fixtures, or the directory `--into` names; a second recording adds to them.
 import path from "node:path";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import os from "node:os";
 import { build } from "./build.mjs";
 import { call } from "../engine.mjs";
@@ -13,19 +13,47 @@ import { stackMapper } from "../stack.mjs";
 import { project } from "../project.mjs";
 import { color, fail, log } from "../util.mjs";
 
+/**
+ * A call name as the engine takes it: `<extension point>.<function>`, the plugin-level `validate`,
+ * or `manifest`. Paths never have this shape (`./p`, `p.js`, `../plugins/x.js`), except a plugin
+ * file named after one, such as `theme.js`; that case is settled by what exists on disk.
+ */
+const CALL = /^(?:(?:catalog|source|resolver|theme)\.[A-Za-z_$][\w$]*|validate|manifest)$/;
+
+/** Whether the first positional is the target (a project directory or a plugin file), not the call. */
+export function isTarget(positional) {
+  const [first] = positional;
+  if (first === undefined) return false;
+  if (!CALL.test(first)) return true;
+  return positional.length > 1 && existsSync(first);
+}
+
+/** The options the command takes (src/cli.mjs parseArgs; the usage names every one). */
+export const OPTIONS = {
+  flags: ["offline", "raw", "quiet"],
+  values: ["storage", "language", "into"],
+  lists: ["config", "fixtures"],
+};
+
 /** `ntvp run [target] <call> [args...]`, `ntvp record [target] <call> [args...]`. */
 export async function cli(argv, command) {
   const { parseArgs, configOf } = await import("../cli.mjs");
-  const { options, positional } = parseArgs(argv, {
-    flags: ["offline", "raw", "quiet"],
-    lists: ["config", "fixtures"],
-  });
-  // The target is the first positional only when it is not a call name (calls hold a dot, or are
-  // "validate" / "manifest"), so both `ntvp run catalog.home` and `ntvp run ./p catalog.home` work
-  const isCall = (a) => a !== undefined && (a.includes(".") || a === "validate" || a === "manifest");
-  const target = isCall(positional[0]) ? undefined : positional.shift();
-  const [name, ...args] = positional;
+  const { options, positional } = parseArgs(argv, OPTIONS);
+  // Both `ntvp run catalog.home` (the project in the current directory) and
+  // `ntvp run ./p catalog.home` / `ntvp run plugin.js catalog.home` work
+  const target = isTarget(positional) ? positional.shift() : undefined;
+  const [name, ...words] = positional;
   if (!name) fail(`${command} needs a call, such as catalog.home or source.search`);
+  // Typed on a command line, an argument is JSON when it parses as JSON (`2` a number, `{"a":1}` an
+  // object) and text otherwise, the engine's own rule; quote it as JSON (`'"1988"'`) for text that
+  // would parse
+  const args = words.map((word) => {
+    try {
+      return JSON.parse(word);
+    } catch {
+      return word;
+    }
+  });
 
   const { root, entry } = project(target);
   const outDir = mkdtempSync(path.join(os.tmpdir(), "ntvp-run-"));

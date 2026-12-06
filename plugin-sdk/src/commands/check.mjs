@@ -106,9 +106,12 @@ export async function check({ target, strict = false } = {}) {
   return 0;
 }
 
+/** The options the command takes (src/cli.mjs parseArgs; the usage names every one). */
+export const OPTIONS = { flags: ["strict"] };
+
 /** `ntvp check [target]`. */
 export async function cli(argv) {
   const { parseArgs } = await import("../cli.mjs");
-  const { options, positional } = parseArgs(argv, { flags: ["strict"] });
+  const { options, positional } = parseArgs(argv, OPTIONS);
   return await check({ target: positional[0], strict: Boolean(options.strict) });
 }

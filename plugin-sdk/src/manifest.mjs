@@ -7,6 +7,7 @@
 // Drift is caught by a test, not avoided by indirection: test/manifest-conformance.test.mjs runs a
 // corpus of manifests through this mirror and through the engine (`ntv-plugin <file> manifest`) and
 // asserts both agree, in CI where the engine is available.
+import { CliError } from "./util.mjs";
 
 /** The plugin API version this SDK speaks; the manifest's `@api` must equal it. */
 export const API_VERSION = 2;
@@ -26,8 +27,12 @@ const TRANSLATABLE = ["name", "description", "setting", "field", "option"];
 const BEGIN = "==NTVPlugin==";
 const END = "==/NTVPlugin==";
 
-/** Why a manifest is invalid: the reason, as the app shows it after "Invalid plugin manifest: ". */
-export class ManifestError extends Error {}
+/**
+ * Why a manifest is invalid: the reason, as the app shows it after "Invalid plugin manifest: ".
+ * A {@link CliError}, so every command reports it as the one line it is rather than a stack: an
+ * invalid manifest is the ordinary mistake, not a defect in the SDK.
+ */
+export class ManifestError extends CliError {}
 
 const invalid = (reason) => {
   throw new ManifestError(reason);

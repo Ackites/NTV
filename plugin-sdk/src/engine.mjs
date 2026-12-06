@@ -118,8 +118,10 @@ export function engine() {
   if (resolved) return resolved;
   const given = process.env.NTV_ENGINE;
   if (given) {
-    if (!existsSync(given)) fail(`NTV_ENGINE names ${given}, which does not exist`);
-    return (resolved = given);
+    // Absolute, so a bare name is not looked up on the PATH instead
+    const binary = path.resolve(given);
+    if (!existsSync(binary)) fail(`NTV_ENGINE names ${given}, which does not exist`);
+    return (resolved = binary);
   }
   const crate = nativeCrate(process.cwd()) ?? nativeCrate(sdkDir);
   if (crate) return (resolved = buildInRepository(crate));
@@ -130,6 +132,11 @@ export function engine() {
 
 /**
  * Runs one call of a plugin file in the engine.
+ *
+ * The arguments are JavaScript values and reach the plugin as exactly those values: each is passed
+ * to the engine as JSON. (The engine reads an argument that parses as JSON as that JSON, and any
+ * other as a string, for the command line's sake; so a bare `"1988"` would arrive as a number and
+ * `"true"` as a boolean, which a `--raw` call hands to the plugin as is.)
  * @param {string} file the built plugin file
  * @param {string} call such as "catalog.list", "source.search", "manifest"
  * @param {unknown[]} [args] the call's arguments (JSON values)
@@ -138,7 +145,7 @@ export function engine() {
  * @returns {Promise<{ ok: true, value: any, log: string } | { ok: false, error: string, log: string }>}
  */
 export async function call(file, call, args = [], options = {}) {
-  const argv = [file, call, ...args.map((a) => (typeof a === "string" ? a : JSON.stringify(a)))];
+  const argv = [file, call, ...args.map((a) => JSON.stringify(a) ?? "null")];
   for (const [name, value] of Object.entries(options.config ?? {})) argv.push("--config", `${name}=${value}`);
   for (const set of options.fixtures ?? []) argv.push("--fixtures", set);
   for (const [url, f] of Object.entries(options.fixture ?? {})) argv.push("--fixture", `${url}=${f}`);
