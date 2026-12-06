@@ -1,0 +1,13 @@
+# The chooser shown on "New issue": only these forms, no blank issue, and the links lead where a
+# question or a security report belongs instead.
+#
+# The Question link points at Discussions, which has to be enabled for the repository first
+# (Settings → Features → Discussions); until then it 404s, so it is commented out.
+blank_issues_enabled: false
+contact_links:
+  - name: Writing a plugin
+    url: https://github.com/Ackites/NTV/blob/main/docs/plugins/README.md
+    about: The plugin development guide, the host API and the SDK
+  - name: Security report
+    url: https://github.com/Ackites/NTV/security/advisories/new
+    about: Report a vulnerability privately, not as an issue (SECURITY.md)

@@ -1,0 +1,35 @@
+name: Feature request
+description: Something the app or the plugin API should be able to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to do, and what stops you now
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Playback
+        - Downloads
+        - Casting
+        - Plugins, the plugin API or the SDK
+        - Library
+        - Interface
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you tried or considered
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: This is not a content source (addresses of resource sites and ready-made playback source lists are not accepted, see CONTRIBUTING.md)
+          required: true
