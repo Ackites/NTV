@@ -24,8 +24,9 @@ use crate::{
         runtime::{self, PluginError, PluginRef},
         source, theme,
     },
-    domain::Capability,
+    domain::{Capability, ConfigField, ConfigLevel, FieldKind, LoginKind, PluginManifest},
     infrastructure::{
+        cli_net::Recorder,
         cli_net::{CliFetcher, CliTimer},
         script::{
             CALL_DEADLINE, Memo, NetworkShares, PluginStorage, Services, cancel::CancelToken,
@@ -39,17 +40,21 @@ Usage: ntv-plugin <plugin.js> <call> [arguments...] [options]
 
 Calls:
   catalog.home | catalog.list <ranking> [page] | catalog.detail <id> | catalog.search <keyword> [page] | catalog.related <id>
-  source.search <title> [page] | source.detail <id> | source.validate
+  source.search <title> [page] | source.detail <id> | source.validate | source.resolve <url> | source.browse [path]
   resolver.resolve <url> | theme.get | validate
+  manifest [language]   the parsed and validated manifest (no sandbox; texts of that language, e.g. en)
 
 Arguments that parse as JSON are passed as JSON (1, true, \"x\", [1,2]), the rest as strings.
 
 Options:
   --config name=value  a setting (repeatable; plugin and instance settings together)
   --fixture url=file   answer requests to this URL with the file's content (status 200; repeatable, the URL must match exactly)
-  --offline            only --fixture; every other request fails
+  --fixtures index.json  load a whole fixture set (a url -> file map, as --record writes); files are relative to the index
+  --record dir         save every 200 response from the network into this directory as fixtures with an index.json
+  --offline            only the fixtures loaded; every other request fails
   --storage dir        keep the plugin storage in this directory (by default only in memory, gone after the run)
-  --raw                print the plugin's raw return value (not tidied by the host; not for validate)";
+  --raw                print the plugin's raw return value (not tidied by the host; not for validate)
+  --language tag       run the call in this language (en, zh): the plugin's i18n.language and i18n.pick, and the host's texts (English by default)";
 
 /// The parsed command line.
 #[derive(Debug, Default, PartialEq)]
@@ -59,9 +64,13 @@ struct Options {
     args: Vec<Value>,
     config: BTreeMap<String, String>,
     fixtures: Vec<(String, PathBuf)>,
+    fixture_sets: Vec<PathBuf>,
+    record: Option<PathBuf>,
     offline: bool,
     storage: Option<PathBuf>,
     raw: bool,
+    /// The language the call runs in, as the page making it would give (`None`: the process's, English).
+    language: Option<String>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
@@ -84,9 +93,14 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 let (url, file) = pair("--fixture", value("--fixture")?)?;
                 options.fixtures.push((url, PathBuf::from(file)));
             }
+            "--fixtures" => options
+                .fixture_sets
+                .push(PathBuf::from(value("--fixtures")?)),
+            "--record" => options.record = Some(PathBuf::from(value("--record")?)),
             "--storage" => options.storage = Some(PathBuf::from(value("--storage")?)),
             "--offline" => options.offline = true,
             "--raw" => options.raw = true,
+            "--language" => options.language = Some(value("--language")?),
             "-h" | "--help" => return Err(String::new()),
             flag if flag.starts_with("--") => return Err(format!("unknown option: {flag}")),
             _ => positional.push(arg),
@@ -137,16 +151,33 @@ fn execute(options: &Options) -> Result<Value, String> {
             options.plugin.display()
         )
     })?;
+    // The manifest is read without a sandbox: the plugin SDK (`ntvp check`) uses it as the one
+    // source of truth for manifest validation
+    if options.call == "manifest" {
+        let manifest = match options.args.first() {
+            Some(Value::String(language)) => PluginManifest::parse_in(&source, language),
+            _ => PluginManifest::parse(&source),
+        }
+        .map_err(|e| e.to_string())?;
+        return Ok(manifest_json(&manifest));
+    }
     let mut fixtures = HashMap::new();
+    for index in &options.fixture_sets {
+        load_fixture_set(index, &mut fixtures)?;
+    }
     for (url, file) in &options.fixtures {
         let body = std::fs::read(file)
             .map_err(|e| format!("cannot read the fixture file {}: {e}", file.display()))?;
         fixtures.insert(url.clone(), body);
     }
+    let recorder = match &options.record {
+        Some(dir) => Some(Recorder::new(dir.clone())?),
+        None => None,
+    };
     // With a directory given, plugin-storage/ is created under it and flushed when the run ends
     let storage = PluginStorage::new(options.storage.clone());
     let services = Services {
-        fetcher: Rc::new(CliFetcher::new(fixtures, options.offline)),
+        fetcher: Rc::new(CliFetcher::new(fixtures, options.offline, recorder)),
         shares: Rc::new(NetworkShares),
         storage: storage.clone(),
         memo: Memo::new(),
@@ -158,10 +189,16 @@ fn execute(options: &Options) -> Result<Value, String> {
         source,
         config: options.config.clone(),
         cancel: None,
-        language: None,
+        language: options.language.clone(),
     };
     let started = Instant::now();
-    let result = futures::executor::block_on(dispatch(options, &plugin, services));
+    // In the language given, the way the app runs a call in the language of the page that made it
+    // (lib.rs `invoke`): the plugin's i18n and the host's texts, failure messages included
+    let call = dispatch(options, &plugin, services);
+    let result = match plugin.language.as_deref().map(ntv_i18n::Language::from_tag) {
+        Some(language) => futures::executor::block_on(ntv_i18n::in_language(language, call)),
+        None => futures::executor::block_on(call),
+    };
     storage.flush();
     eprintln!(
         "ntv-plugin: {} took {} ms",
@@ -169,6 +206,29 @@ fn execute(options: &Options) -> Result<Value, String> {
         started.elapsed().as_millis()
     );
     result
+}
+
+/// Loads a fixture set written as `--record`'s `index.json` (a url -> file map) into `fixtures`; the files are relative to the index.
+fn load_fixture_set(
+    index: &PathBuf,
+    fixtures: &mut HashMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let text = std::fs::read_to_string(index)
+        .map_err(|e| format!("cannot read the fixture set {}: {e}", index.display()))?;
+    let map: BTreeMap<String, String> = serde_json::from_str(&text).map_err(|e| {
+        format!(
+            "the fixture set {} is not a url -> file map: {e}",
+            index.display()
+        )
+    })?;
+    let base = index.parent().unwrap_or_else(|| std::path::Path::new("."));
+    for (url, file) in map {
+        let path = base.join(&file);
+        let body = std::fs::read(&path)
+            .map_err(|e| format!("cannot read the fixture file {}: {e}", path.display()))?;
+        fixtures.insert(url, body);
+    }
+    Ok(())
 }
 
 /// Finds the use case by call name, runs it and turns the result into JSON.
@@ -238,6 +298,22 @@ async fn dispatch(
                 .map_err(failed)?,
         ),
         "source.validate" => json(source::validate(plugin, services).await.map_err(failed)?),
+        // A playback source resolving its own episode URL (a `resolve: true` one) into a media URL
+        "source.resolve" => json(
+            source::resolve(plugin, services, &text(0)?)
+                .await
+                .map_err(failed)?,
+        ),
+        // One library directory level; the root is an empty path, so the argument is optional
+        "source.browse" => json(
+            source::browse(
+                plugin,
+                services,
+                options.args.first().and_then(Value::as_str).unwrap_or(""),
+            )
+            .await
+            .map_err(failed)?,
+        ),
         "resolver.resolve" => json(
             resolver::resolve(plugin, services, &text(0)?)
                 .await
@@ -255,6 +331,52 @@ async fn dispatch(
 
 fn json(value: impl Serialize) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|e| e.to_string())
+}
+
+/// The manifest as JSON, with the field names of the manifest lines (`imageReferer`, `matches` for
+/// `@match`): what `ntvp check` reads.
+fn manifest_json(m: &PluginManifest) -> Value {
+    let item = |f: &ConfigField| {
+        let kind = match f.kind {
+            FieldKind::Text => "text",
+            FieldKind::Secret => "secret",
+            FieldKind::Url => "url",
+            FieldKind::Bool => "bool",
+            FieldKind::Select => "select",
+        };
+        let options: Vec<Value> = f
+            .options
+            .iter()
+            .map(|o| serde_json::json!({ "value": o.value, "label": o.label }))
+            .collect();
+        serde_json::json!({
+            "name": f.name, "kind": kind, "label": f.label, "optional": f.optional, "options": options,
+        })
+    };
+    let login = m.login.as_ref().map(|l| {
+        let kind = match l.kind {
+            LoginKind::Qrcode => "qrcode",
+        };
+        let level = match l.level {
+            ConfigLevel::Plugin => "plugin",
+            ConfigLevel::Instance => "instance",
+        };
+        serde_json::json!({ "kind": kind, "field": l.field, "level": level })
+    });
+    serde_json::json!({
+        "id": m.id,
+        "name": m.name,
+        "version": m.version,
+        "api": m.api,
+        "provides": m.provides.iter().map(|c| c.key()).collect::<Vec<_>>(),
+        "description": m.description,
+        "hosts": m.hosts,
+        "imageReferer": m.image_referer,
+        "settings": m.settings.iter().map(item).collect::<Vec<_>>(),
+        "fields": m.fields.iter().map(item).collect::<Vec<_>>(),
+        "matches": m.matches,
+        "login": login,
+    })
 }
 
 /// The log (the plugin's `console` and the request records) goes to standard error and the result to standard output on its own, so it can be redirected to a file.
@@ -302,6 +424,16 @@ mod tests {
             [("https://a.com/x".to_owned(), PathBuf::from("x.json"))]
         );
         assert!(o.offline && !o.raw);
+        let o = parse(args("p.js x --fixtures f/index.json --record rec")).unwrap();
+        assert_eq!(o.fixture_sets, [PathBuf::from("f/index.json")]);
+        assert_eq!(o.record, Some(PathBuf::from("rec")));
+        assert_eq!(
+            parse(args("p.js x --language zh"))
+                .unwrap()
+                .language
+                .as_deref(),
+            Some("zh")
+        );
         assert!(parse(args("p.js")).unwrap_err().contains("no call given"));
         assert!(
             parse(args("p.js x --bogus"))
@@ -334,6 +466,101 @@ mod tests {
             raw,
             ..Options::default()
         })
+    }
+
+    #[test]
+    fn runs_plugin_offline_with_a_fixture_set() {
+        let dir = std::env::temp_dir().join(format!("ntv-fixture-set-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(
+            manifest_dir("tests/fixtures/douban/collection-movie_top250.json"),
+            dir.join("top250.json"),
+        )
+        .unwrap();
+        let index = dir.join("index.json");
+        std::fs::write(
+            &index,
+            r#"{ "https://m.douban.com/rexxar/api/v2/subject_collection/movie_top250/items?start=0&count=20": "top250.json" }"#,
+        )
+        .unwrap();
+        let page = execute(&Options {
+            plugin: manifest_dir("plugins/douban.js"),
+            call: "catalog.list".to_owned(),
+            args: vec![Value::from("movie_top250"), Value::from(1)],
+            fixture_sets: vec![index.clone()],
+            offline: true,
+            ..Options::default()
+        })
+        .unwrap();
+        assert_eq!(page["items"][0]["title"], "肖申克的救赎");
+        // A file the index names but that is missing fails with its path
+        std::fs::write(&index, r#"{ "https://x.example/": "gone.json" }"#).unwrap();
+        let e = execute(&Options {
+            plugin: manifest_dir("plugins/douban.js"),
+            call: "catalog.home".to_owned(),
+            fixture_sets: vec![index],
+            ..Options::default()
+        })
+        .unwrap_err();
+        assert!(e.contains("gone.json"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn runs_the_call_in_the_language_given() {
+        let dir = std::env::temp_dir().join(format!("ntv-language-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plugin = dir.join("p.js");
+        std::fs::write(
+            &plugin,
+            "// ==NTVPlugin==\n// @id lang\n// @name Lang\n// @version 1\n// @api 2\n// @provides catalog\n// ==/NTVPlugin==\n\
+             export const catalog = { home() { return [{ id: 'hot', title: i18n.pick({ en: 'Trending', zh: '热门' }) + ' ' + i18n.language, layout: 'posters', list: 'hot' }]; }, list() { return { items: [] }; }, detail() { return null; }, search() { return { items: [] }; } };\n",
+        )
+        .unwrap();
+        let home = |language: Option<&str>| {
+            execute(&Options {
+                plugin: plugin.clone(),
+                call: "catalog.home".to_owned(),
+                language: language.map(str::to_owned),
+                ..Options::default()
+            })
+            .unwrap()[0]["title"]
+                .clone()
+        };
+        assert_eq!(home(Some("zh")), "热门 zh");
+        assert_eq!(home(Some("en")), "Trending en");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prints_the_manifest_without_a_sandbox() {
+        let run = |args: Vec<Value>| {
+            execute(&Options {
+                plugin: manifest_dir("../../plugin-sdk/examples/quark/src/index.js"),
+                call: "manifest".to_owned(),
+                args,
+                ..Options::default()
+            })
+        };
+        let m = run(vec![]).unwrap();
+        assert_eq!(m["id"], "quark-example");
+        assert_eq!(m["provides"], serde_json::json!(["source"]));
+        assert_eq!(m["settings"][0]["kind"], "secret");
+        assert_eq!(
+            m["login"],
+            serde_json::json!({ "kind": "qrcode", "field": "COOKIE", "level": "plugin" })
+        );
+        assert_eq!(m["name"], "夸克网盘");
+        // The texts of a language its suffixed lines give
+        assert_eq!(run(vec![Value::from("en")]).unwrap()["name"], "Quark Drive");
+        // An invalid manifest fails with the reason the app shows
+        let e = execute(&Options {
+            plugin: manifest_dir("Cargo.toml"),
+            call: "manifest".to_owned(),
+            ..Options::default()
+        })
+        .unwrap_err();
+        assert!(!e.is_empty());
     }
 
     #[test]
