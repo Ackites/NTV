@@ -197,3 +197,55 @@ test("a config name the manifest does not declare is refused, not quietly droppe
   assert.equal(declared.code, 0, declared.output);
   assert.match(declared.output, /TOKEN/, declared.output);
 });
+
+test("a QR sign-in runs through the harness: start, then poll until done", { skip }, async () => {
+  // The app drives a sign-in from the plugin page; here the harness does, against a local service
+  // whose scan moves from waiting to scanned to done
+  let polls = 0;
+  const server = createServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url.startsWith("/qr")) return res.end('{"token":"T1"}');
+    polls++;
+    const state = ["waiting", "scanned"][polls - 1] ?? "done";
+    res.end(JSON.stringify({ state, ticket: state === "done" ? "sid=abc" : null }));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const api = `http://127.0.0.1:${server.address().port}`;
+
+  const root = projectWithHome("return [];", "127.0.0.1");
+  const source = path.join(root, "src", "index.ts");
+  writeFileSync(
+    source,
+    readFileSync(source, "utf8")
+      .replace("// @provides catalog", "// @provides catalog\n// @setting COOKIE secret Cookie\n// @login qrcode COOKIE")
+      .concat(
+        `export const validate = async () => ({ ok: true });
+export const login = {
+  async start() {
+    const r = JSON.parse(await http.get("${api}/qr"));
+    return { qrcode: "https://scan.example/?t=" + r.token, session: r.token };
+  },
+  async poll(session: string) {
+    const r = JSON.parse(await http.get("${api}/status?t=" + session));
+    return r.state === "done" ? { status: "done", values: { COOKIE: r.ticket } } : { status: r.state };
+  },
+};
+`,
+      ),
+  );
+
+  try {
+    const { plugin } = await import("../src/harness.mjs");
+    const site = await plugin({ target: root });
+    const started = await site.call("login.start");
+    assert.equal(started.session, "T1");
+    assert.equal(started.qrcode, "https://scan.example/?t=T1");
+    const statuses = [];
+    for (let i = 0; i < 3; i++) statuses.push((await site.call("login.poll", [started.session])).status);
+    assert.deepEqual(statuses, ["waiting", "scanned", "done"]);
+    // Once done, polling hands back the declared item for the app to save
+    assert.deepEqual((await site.call("login.poll", ["T1"])).values, { COOKIE: "sid=abc" });
+  } finally {
+    server.close();
+  }
+});

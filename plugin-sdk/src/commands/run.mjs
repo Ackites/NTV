@@ -14,11 +14,11 @@ import { project } from "../project.mjs";
 import { color, dropTempDir, fail, log, tempDir } from "../util.mjs";
 
 /**
- * A call name as the engine takes it: `<extension point>.<function>`, the plugin-level `validate`,
- * or `manifest`. Paths never have this shape (`./p`, `p.js`, `../plugins/x.js`), except a plugin
+ * A call name as the engine takes it: `<extension point>.<function>`, the QR sign-in's `login.start`
+ * and `login.poll`, the plugin-level `validate`, or `manifest`. Paths never have this shape (`./p`, `p.js`, `../plugins/x.js`), except a plugin
  * file named after one, such as `theme.js`; that case is settled by what exists on disk.
  */
-const CALL = /^(?:(?:catalog|source|resolver|theme)\.[A-Za-z_$][\w$]*|validate|manifest)$/;
+const CALL = /^(?:(?:catalog|source|resolver|theme|login)\.[A-Za-z_$][\w$]*|validate|manifest)$/;
 
 /** Whether the first positional is the target (a project directory or a plugin file), not the call. */
 export function isTarget(positional) {

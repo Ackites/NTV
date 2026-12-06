@@ -105,7 +105,7 @@ test("a mistyped option fails instead of swallowing the argument after it", () =
 test("run and record tell a target from a call", async () => {
   const { isTarget } = await import("../src/commands/run.mjs");
   // A call first: the project in the current directory
-  for (const call of ["catalog.home", "source.search", "resolver.resolve", "theme.get", "validate", "manifest"]) {
+  for (const call of ["catalog.home", "source.search", "resolver.resolve", "theme.get", "login.start", "login.poll", "validate", "manifest"]) {
     assert.equal(isTarget([call]), false, call);
     assert.equal(isTarget([call, "arg"]), false, call);
   }
