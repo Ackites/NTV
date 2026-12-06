@@ -50,12 +50,8 @@ jobs:
             echo "The tag $TAG is not sdk-v$version (plugin-sdk/package.json)" >&2
             exit 1
           fi
-      # The engine packages are pinned to the SDK's own version, and every platform is listed: the
-      # SDK's own test asserts it, and a mismatch here would publish an SDK nobody can install
-      - run: npm ci
-        working-directory: plugin-sdk
-      - run: node --test "test/engine.test.mjs"
-        working-directory: plugin-sdk
+      # Nothing else here: this job only stops a mistagged release before five platforms build. The
+      # SDK's tests run in `test`, on the engine being released (run here, they would cargo build it)
 
   engine:
     name: Engine (${{ matrix.platform }})
@@ -88,12 +84,8 @@ jobs:
         with:
           workspaces: ext/ntv-native
           key: ${{ matrix.target }}
-      # QuickJS's bindings are generated with bindgen, which needs libclang: Linux and macOS runners
-      # have it on the default paths, the Windows runners keep LLVM here
-      - name: libclang on Windows
-        if: runner.os == 'Windows'
-        shell: bash
-        run: echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+      # QuickJS ships pregenerated bindings for all five targets (quickjs-jit-sys src/bindings/), and
+      # the `bindgen` feature is off, so no libclang is needed on any runner
       - name: Build ntv-plugin
         shell: bash
         working-directory: ext/ntv-native
