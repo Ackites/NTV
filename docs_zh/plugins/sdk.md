@@ -123,7 +123,9 @@ ntvp record source.search 霸王别姬 --config api=https://site.example/api.php
 
 这会用真实网络跑一次调用，把每个 200 响应存进 `fixtures/`，并写出 `fixtures/index.json`（URL → 文件的映射）。之后 `ntvp run ... --offline --fixtures fixtures/index.json`，以及测试夹具的 `{ offline: true, fixtures: "fixtures/index.json" }`，就都从这些文件作答，任何没录到的请求都会失败。再 `record` 一次是往这套里追加。
 
-只有 200 响应会被录制（日志里会说明跳过了什么、为什么）。所以插件如果本来就要处理 404 或 302——探测某个地址、自己跟跳转——那个请求在离线回放时会失败，因为没有录到对应的文件。这种情况把响应文件手写出来、加进 `index.json`，或者给它单独写一个带小夹具的测试：夹具只会以 200 作答，这正是它可复现的原因。
+只有 200 响应会被录制（日志里会说明跳过了什么、为什么）。所以插件如果本来就要处理 404 或 302——探测某个地址、自己跟跳转——那个请求在离线回放时会失败，因为没有录到对应的文件。这种情况把响应文件手写出来、加进 `index.json`，或者给它单独写一个带小夹具的测试：夹具只会以 200 作答，这正是它可复现的原因。夹具是「某个确切 URL 的响应体」，由此还有两个限制：URL 每次都变的请求（带时间戳、随机 request id）永远找不到自己的文件；响应不带响应头，所以读 `Set-Cookie` 或 `Location` 的步骤没法回放。这些就在线跑，或者像 SDK 自己的测试那样，在测试里起一个本地服务器。
+
+扫码登录（`@login`）也这样跑：先 `login.start`，再用它给出的 session 调 `login.poll`，每次轮询返回状态，完成后返回要保存的配置项：`site.call("login.poll", [session])`。
 
 ## 两种语言
 

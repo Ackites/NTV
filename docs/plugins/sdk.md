@@ -171,7 +171,15 @@ Only 200 responses are recorded (a line in the log says what was skipped and why
 goes on from a 404 or a 302 — probing a URL, following a redirect itself — finds that request
 failing on an offline replay, since nothing was recorded for it. Write that response's file by hand
 and add it to `index.json`, or keep such a case in a test with its own small fixture: the fixtures
-only ever answer with 200, which is what makes them reproducible.
+only ever answer with 200, which is what makes them reproducible. Two more limits follow from a
+fixture being a body for one exact URL: a request whose URL changes every run (a timestamp, a random
+request id) never finds its file again, and a reply carries no headers, so a step reading
+`Set-Cookie` or `Location` cannot be replayed. Run those online, or against a local server in the
+test, as the SDK's own tests do.
+
+A QR code sign-in (`@login`) runs the same way, as `login.start` and then `login.poll` with the
+session it gave, each poll returning the status and, once done, the config items to save:
+`site.call("login.poll", [session])`.
 
 ## Two languages
 

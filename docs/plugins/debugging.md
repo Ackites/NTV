@@ -20,6 +20,7 @@ cargo run --features cli --bin ntv-plugin -- plugins/webdav.js source.search 请
 | `source.resolve` | the episode URL (a `resolve: true` one), giving the media URL and headers |
 | `source.browse` | the library path (empty or left out for the root) |
 | `resolver.resolve` | the URL |
+| `login.start` / `login.poll` | none / the session `start` gave: a QR code sign-in (`@login`), the QR content and session, then the status and, once done, the config items to write |
 | `manifest` | the language tag (optional): prints the parsed and validated manifest without running the plugin |
 
 Arguments that parse as JSON are taken as JSON (`1`, `true`, `[1,2]`), everything else as a string.

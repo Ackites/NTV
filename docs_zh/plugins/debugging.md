@@ -20,6 +20,7 @@ cargo run --features cli --bin ntv-plugin -- plugins/webdav.js source.search 请
 | `source.resolve` | 剧集地址（`resolve: true` 的那种），返回媒体地址和请求头 |
 | `source.browse` | 片库路径（根目录为空或省略） |
 | `resolver.resolve` | 地址 |
+| `login.start` / `login.poll` | 无 / `start` 给出的 session：扫码登录（`@login`），先给出二维码内容和 session，再给出状态，完成后给出要写入的配置项 |
 | `manifest` | 语言标签（可选）：不运行插件，打印解析并校验后的清单 |
 
 参数能按 JSON 解析的按 JSON（`1`、`true`、`[1,2]`），否则当作字符串。
