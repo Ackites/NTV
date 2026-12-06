@@ -12,7 +12,7 @@
 | `ntvp build [目标]` | 把工程打包成一个插件文件（`dist/<id>.js`），保留声明块，可指定 `@version` |
 | `ntvp check [目标]` | 类型检查（tsc）、校验清单、把清单和代码对照检查、检查体积——不运行插件 |
 | `ntvp run [目标] <调用> [参数]` | 在真沙箱里跑一次调用，打印宿主归一化后的结果 |
-| `ntvp record [目标] <调用> [参数]` | 同上，并把每个响应存进 `fixtures/`，供离线运行和测试用 |
+| `ntvp record [目标] <调用> [参数]` | 同上，并把每个 200 响应存进 `fixtures/`，供离线运行和测试用 |
 | `ntvp test [目标]` | 先构建、检查，再在真沙箱里跑工程自己的测试 |
 | `ntvp dev [目标]` | 改动即重新构建、递增 `@version`、起服务并自动 `adb reverse` |
 | `ntvp publish [目标]` | 发布前检查清单，以及生成/刷新插件仓库 `index.json` |
@@ -122,6 +122,8 @@ ntvp record source.search 霸王别姬 --config api=https://site.example/api.php
 ```
 
 这会用真实网络跑一次调用，把每个 200 响应存进 `fixtures/`，并写出 `fixtures/index.json`（URL → 文件的映射）。之后 `ntvp run ... --offline --fixtures fixtures/index.json`，以及测试夹具的 `{ offline: true, fixtures: "fixtures/index.json" }`，就都从这些文件作答，任何没录到的请求都会失败。再 `record` 一次是往这套里追加。
+
+只有 200 响应会被录制（日志里会说明跳过了什么、为什么）。所以插件如果本来就要处理 404 或 302——探测某个地址、自己跟跳转——那个请求在离线回放时会失败，因为没有录到对应的文件。这种情况把响应文件手写出来、加进 `index.json`，或者给它单独写一个带小夹具的测试：夹具只会以 200 作答，这正是它可复现的原因。
 
 ## 两种语言
 

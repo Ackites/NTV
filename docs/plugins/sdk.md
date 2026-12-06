@@ -18,7 +18,7 @@ still be written in one plain `.js` file with no SDK at all.
 | `ntvp build [target]` | Bundle the project into one plugin file (`dist/<id>.js`), with the declaration block kept and `@version` settable |
 | `ntvp check [target]` | Type check (tsc), validate the manifest, lint the manifest against the code, and check the size — without running the plugin |
 | `ntvp run [target] <call> [args]` | One call of the plugin in the real sandbox, printing the host's normalized result |
-| `ntvp record [target] <call> [args]` | The same, saving every response into `fixtures/` for offline runs and tests |
+| `ntvp record [target] <call> [args]` | The same, saving every 200 response into `fixtures/` for offline runs and tests |
 | `ntvp test [target]` | Build, check, then run the project's tests in the real sandbox |
 | `ntvp dev [target]` | Rebuild on every change, bump `@version`, serve the plugin and set up `adb reverse` |
 | `ntvp publish [target]` | The pre-publish checklist, and generate or refresh a plugin repository `index.json` |
@@ -164,6 +164,12 @@ This runs the call against the real network and saves every 200 response into `f
 `fixtures/index.json` (a URL → file map). `ntvp run ... --offline --fixtures fixtures/index.json`
 and the harness's `{ offline: true, fixtures: "fixtures/index.json" }` then answer from those files
 and fail any request that was not recorded. A second `record` adds to the set.
+
+Only 200 responses are recorded (a line in the log says what was skipped and why). So a plugin that
+goes on from a 404 or a 302 — probing a URL, following a redirect itself — finds that request
+failing on an offline replay, since nothing was recorded for it. Write that response's file by hand
+and add it to `index.json`, or keep such a case in a test with its own small fixture: the fixtures
+only ever answer with 200, which is what makes them reproducible.
 
 ## Two languages
 
