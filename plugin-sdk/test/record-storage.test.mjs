@@ -69,41 +69,55 @@ function projectWithHome(home, hosts = "") {
   return root;
 }
 
-test("record captures 200s once, skips the rest, and the fixtures replay offline", { skip }, async () => {
+test("record keeps what replays the same, and the whole call replays offline", { skip }, async () => {
   let hits = 0;
   const server = createServer((req, res) => {
     hits++;
-    if (req.url.startsWith("/list")) res.writeHead(200, { "Content-Type": "application/json" }).end('{"items":[{"id":"1","title":"Live"}]}');
-    else if (req.url.startsWith("/gone")) res.writeHead(404).end("missing");
-    else res.writeHead(200).end("{}");
+    if (req.url === "/old") res.writeHead(302, { Location: "/list" }).end();
+    else if (req.url === "/list") res.writeHead(200, { "Content-Type": "application/json" }).end('{"items":[{"id":"1","kind":"movie","title":"Live"}]}');
+    else if (req.url === "/gone") res.writeHead(404, { "Content-Type": "text/plain" }).end("missing");
+    else if (req.url === "/busy") res.writeHead(503).end("later");
+    else res.writeHead(500).end();
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const port = server.address().port;
-  const base = `http://127.0.0.1:${port}`;
+  const base = `http://127.0.0.1:${server.address().port}`;
 
-  const root = projectWithHome(
-    `const a = JSON.parse(await http.get("${base}/list"));
-     await http.request({ url: "${base}/gone" });
+  // A redirect followed to a list, the same list again, and a 404 the plugin reads
+  const home = (busy) => `
+     const a = JSON.parse(await http.get("${base}/old"));
+     const gone = await http.request({ url: "${base}/gone" });
+     ${busy ? `await http.request({ url: "${base}/busy" });` : ""}
      const b = JSON.parse(await http.get("${base}/list"));
-     return [{ title: "x", items: a.items.concat(b.items) }];`,
-    "127.0.0.1",
-  );
+     return [{ id: "s", title: gone.status + " " + gone.body, layout: "posters", media: a.items.concat(b.items) }];`;
+  const root = projectWithHome(home(true), "127.0.0.1");
 
   try {
     const recorded = await ntvp(root, ["record", "catalog.home"]);
     assert.equal(recorded.code, 0, recorded.output);
-    // The /list URL is hit twice but the first response wins and is saved once; /gone is a 404, skipped
     const index = JSON.parse(readFileSync(path.join(root, "fixtures", "index.json"), "utf8"));
-    assert.deepEqual(Object.keys(index), [`${base}/list`], JSON.stringify(index));
-    assert.match(recorded.output, /not recorded \(HTTP 404\)/, recorded.output);
-    assert.equal(hits, 3, "two /list and one /gone reached the server");
+    assert.deepEqual(index, {
+      // A 200 is only its file; the list met twice is saved once
+      [`${base}/list`]: "001-127.0.0.1.json",
+      // The redirect is kept with its target, the error with its status and body
+      [`${base}/old`]: { status: 302, location: "/list" },
+      [`${base}/gone`]: { status: 404, file: "002-127.0.0.1.txt" },
+    });
+    // A server error is left out, since another run may answer it differently
+    assert.match(recorded.output, /not recorded \(HTTP 503, a server error/, recorded.output);
+    assert.equal(hits, 5, "old, list, gone, busy and the list again reached the server");
   } finally {
     server.close();
   }
 
-  // The server is down now: the recorded /list replays, and the unrecorded /gone fails as offline
-  const replay = await ntvp(root, ["run", "catalog.home", "--offline", "--fixtures", "fixtures/index.json", "--quiet"]);
-  assert.match(replay.output, new RegExp(`no --fixture for ${base.replace(/[.]/g, "\\.")}/gone`), replay.output);
+  // The server is down now. Without the transient request, the whole call replays from the files:
+  // the redirect followed to the list, and the 404 with its body
+  writeFileSync(path.join(root, "src", "index.ts"), readFileSync(path.join(root, "src", "index.ts"), "utf8").replace(/await http\.request\(\{ url: "[^"]+\/busy" \}\);/, ""));
+  // Read raw: this is about what the network answered, not how the host tidies a home page
+  const replay = await ntvp(root, ["run", "catalog.home", "--raw", "--offline", "--fixtures", "fixtures/index.json", "--quiet"]);
+  assert.equal(replay.code, 0, replay.output);
+  const sections = JSON.parse(replay.output);
+  assert.equal(sections[0].title, "404 missing");
+  assert.deepEqual(sections[0].media.map((m) => m.title), ["Live", "Live"]);
 });
 
 test("--storage keeps a plugin's storage between separate runs; without it each run is fresh", { skip }, async () => {
