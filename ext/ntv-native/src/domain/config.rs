@@ -74,10 +74,7 @@ impl ConfigField {
     /// manifest field being read (`@setting` or `@field`), named in the error messages.
     pub(super) fn parse(value: &str, what: &str) -> Result<Self, ManifestError> {
         let err = |m: String| ManifestError(m);
-        let mut parts = value.splitn(3, char::is_whitespace);
-        let name = parts.next().unwrap_or_default();
-        let kind = parts.next().unwrap_or_default();
-        let label = parts.next().unwrap_or_default().trim();
+        let (name, kind, label) = columns(value);
         if !valid_name(name) {
             return Err(err(tr!("manifest.setting_name", what = what)));
         }
@@ -155,10 +152,7 @@ impl ConfigField {
 /// One line of `@option name value display name` (the value is used when there is no display name):
 /// the name of the config item it belongs to and the choice.
 pub(super) fn parse_option(value: &str) -> Result<(String, ConfigOption), ManifestError> {
-    let mut parts = value.splitn(3, char::is_whitespace);
-    let name = parts.next().unwrap_or_default();
-    let option = parts.next().unwrap_or_default();
-    let label = parts.next().unwrap_or_default().trim();
+    let (name, option, label) = columns(value);
     if !valid_name(name) || option.is_empty() {
         return Err(ManifestError(tr!("manifest.option_form")));
     }
@@ -210,6 +204,24 @@ pub(super) fn valid_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Splits a line's value into its first two columns and the rest: whitespace *runs* separate them,
+/// so the columns may be aligned with several spaces or a tab (as the manifest examples write them),
+/// while the third column keeps its own spacing (a label may hold several words).
+fn columns(value: &str) -> (&str, &str, &str) {
+    let rest = value.trim_start();
+    let (first, rest) = split_column(rest);
+    let (second, rest) = split_column(rest);
+    (first, second, rest.trim_end())
+}
+
+/// The text up to the next whitespace run and what follows it.
+fn split_column(value: &str) -> (&str, &str) {
+    match value.find(char::is_whitespace) {
+        None => (value, ""),
+        Some(at) => (&value[..at], value[at..].trim_start()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -253,6 +265,22 @@ mod tests {
                     label: "us".into()
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn columns_may_be_aligned_with_several_spaces() {
+        // As docs/plugins/manifest.md writes them: aligned columns, the label keeping its own spacing
+        let f = field("TMDB_TOKEN  secret   API  read token");
+        assert_eq!(
+            (f.name.as_str(), f.kind, f.label.as_str()),
+            ("TMDB_TOKEN", FieldKind::Secret, "API  read token")
+        );
+        assert_eq!(field("PROXY\turl?").label, "PROXY");
+        let (name, option) = parse_option("REGION   cn    Mainland  China").unwrap();
+        assert_eq!(
+            (name.as_str(), option.value.as_str(), option.label.as_str()),
+            ("REGION", "cn", "Mainland  China")
         );
     }
 
