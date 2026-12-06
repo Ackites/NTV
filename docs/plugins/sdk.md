@@ -259,8 +259,13 @@ at publish time ([`tools/platform-package.mjs`](../../plugin-sdk/tools/platform-
 `--dependencies`) and never committed: `package-lock.json` cannot hold packages before they are
 published, and `npm ci` refuses a `package.json` listing what its lock does not.
 
-1. Raise `version` in `plugin-sdk/package.json` (and `ntvApi` when the plugin API itself changes);
-2. Tag `sdk-v<version>` and push it. [`.github/workflows/sdk.yml`](../../.github/workflows/sdk.yml)
+1. Raise `version` in `plugin-sdk/package.json` (and `ntvApi` when the plugin API itself changes),
+   and the Quark example's `ntv-plugin-sdk` dependency to match (`examples/quark/package.json`; a
+   test holds the two together);
+2. Optionally first, and worth it for a first release or after changing the workflow: run **Plugin
+   SDK** from the Actions tab on the branch. It builds every platform's engine and runs the tests on
+   them, publishing nothing, so a broken platform shows before a version number is spent;
+3. Tag `sdk-v<version>` and push it. [`.github/workflows/sdk.yml`](../../.github/workflows/sdk.yml)
    checks the tag against `package.json`, builds `ntv-plugin` for every platform, packs each into
    its platform package ([`tools/platform-package.mjs`](../../plugin-sdk/tools/platform-package.mjs)),
    runs the SDK's tests on the engine it just built, and publishes to npm: the engine packages
@@ -271,10 +276,14 @@ so they have to be on the registry before anyone installs the SDK. **Nothing is 
 Releases page**: that page is the app's APKs, and a release here would take the "Latest" marker the
 README sends users to.
 
+A release that fails part way can be finished with **Re-run failed jobs**: a package whose version is
+already on the registry is skipped ([`.github/scripts/publish.sh`](../../.github/scripts/publish.sh)),
+since npm never takes the same version twice, not even after an unpublish.
+
 Publishing authenticates with [trusted publishing](https://docs.npmjs.com/trusted-publishers)
 (OIDC), so no long-lived token is needed and provenance is attested automatically. Each package
 needs a trusted publisher configured once on npm, with this repository, the workflow filename
-`sdk.yml` and the environment `npm`.
+`sdk.yml` and the environment `npm` (when, below).
 
 ### The first publish
 
@@ -288,12 +297,17 @@ uses whichever is available, and prefers the token when both are):
    individually), Organizations **No access**, no IP ranges, and a short expiry;
 2. `gh secret set NPM_TOKEN --repo Ackites/NTV --env npm`;
 3. Tag and push as above. The run publishes all six packages with the token, without provenance;
-4. Configure a trusted publisher for each of the six packages, then delete the token and the secret
-   (`gh secret delete NPM_TOKEN --repo Ackites/NTV --env npm`). Later releases then need nothing
-   stored, and carry provenance.
-
-A trusted publisher has to be used within two days of being created or it expires and has to be
-made again, so configure them shortly before the next release rather than long in advance.
+4. Once they are out, delete the secret and the token at once
+   (`gh secret delete NPM_TOKEN --repo Ackites/NTV --env npm`, and the token on npm): it can publish
+   any package of the account without 2FA, and nothing needs it any more;
+5. Shortly before the next release, configure a trusted publisher on each of the six packages:
+   **Ackites** / **NTV** / `sdk.yml` / environment `npm`, with **npm publish** allowed (one made
+   after 3 September 2026 otherwise allows only `npm stage publish`, and the workflow publishes
+   directly). A trusted publisher has to be used within two days of being created or it expires, so
+   make them the day of the release, then release. That release carries provenance;
+6. Once it has published, set each package's **Settings → Publishing access** to **Require two-factor
+   authentication and disallow tokens**, as npm recommends: from then on only this workflow, or
+   someone signed in with 2FA, can publish it.
 
 ## Relation to the rest
 
