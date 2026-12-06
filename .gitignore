@@ -1,6 +1,11 @@
 .nsh/
 target/
 build/
+node_modules/
+# What the plugin SDK's tools write: built plugins (ntvp build) and the engine's platform packages
+# (plugin-sdk/tools/platform-package.mjs). Both are made on demand and never committed.
+plugin-sdk/**/dist/
+plugin-sdk/packages/
 # Release signing keys and their passwords are never committed (see docs/release.md)
 keys/
 *.jks

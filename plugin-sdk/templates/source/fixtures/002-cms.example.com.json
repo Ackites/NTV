@@ -1,0 +1,10 @@
+{
+  "list": [
+    {
+      "id": 42,
+      "name": "Farewell My Concubine",
+      "year": "1993",
+      "play_url": "Feature$https://media.example.com/42/index.m3u8$$$Feature$https://backup.example.com/42.mp4"
+    }
+  ]
+}

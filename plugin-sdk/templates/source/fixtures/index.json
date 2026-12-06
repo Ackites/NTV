@@ -1,0 +1,4 @@
+{
+  "https://cms.example.com/api/search?wd=Farewell&pg=1": "001-cms.example.com.json",
+  "https://cms.example.com/api/detail?ids=42": "002-cms.example.com.json"
+}

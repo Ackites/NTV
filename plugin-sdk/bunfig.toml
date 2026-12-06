@@ -1,0 +1,5 @@
+# Bun runs the SDK's own tests the same way Node does. The templates under templates/ carry test
+# files of their own (they are scaffolded into a user's project, where they are the project's tests),
+# and bun's path filter would discover those too: this limits discovery to the SDK's own test/.
+[test]
+root = "./test"

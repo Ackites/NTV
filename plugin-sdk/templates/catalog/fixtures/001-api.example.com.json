@@ -1,0 +1,8 @@
+{
+  "page": 1,
+  "pages": 1,
+  "items": [
+    { "id": 1, "type": "movie", "name": "The Shawshank Redemption", "release_year": 1994, "score": 9.7 },
+    { "id": "s-2", "type": "series", "name": "Breaking Bad", "release_year": "2008", "score": 9.5 }
+  ]
+}

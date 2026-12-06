@@ -1,0 +1,14 @@
+{
+  "name": "__ID__",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "ntvp build",
+    "check": "ntvp check",
+    "test": "ntvp test",
+    "dev": "ntvp dev"
+  },
+  "devDependencies": {
+    "ntv-plugin-sdk": "^__SDK_VERSION__"
+  }
+}

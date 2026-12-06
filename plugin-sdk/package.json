@@ -1,0 +1,42 @@
+{
+  "name": "ntv-plugin-sdk",
+  "version": "1.0.0",
+  "ntvApi": 2,
+  "description": "Scaffolding, build and test tools for NTV plugins (API 2): TypeScript sources bundled into a single plugin file, manifest validation, the real sandbox for tests and fixtures, a dev server, and plugin repository indexes.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ackites/NTV.git",
+    "directory": "plugin-sdk"
+  },
+  "homepage": "https://github.com/Ackites/NTV/blob/main/docs/plugins/sdk.md",
+  "bugs": "https://github.com/Ackites/NTV/issues",
+  "keywords": ["ntv", "plugin", "sdk", "quickjs", "cli"],
+  "type": "module",
+  "bin": {
+    "ntvp": "bin/ntvp.mjs"
+  },
+  "exports": {
+    "./harness": "./src/harness.mjs",
+    "./ntv-plugin.d.ts": "./ntv-plugin.d.ts"
+  },
+  "files": [
+    "bin",
+    "src",
+    "templates",
+    "ntv-plugin.d.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.0",
+    "typescript": "^7.0.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\""
+  }
+}
