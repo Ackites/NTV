@@ -18,7 +18,7 @@ still be written in one plain `.js` file with no SDK at all.
 | `ntvp build [target]` | Bundle the project into one plugin file (`dist/<id>.js`), with the declaration block kept and `@version` settable |
 | `ntvp check [target]` | Type check (tsc), validate the manifest, lint the manifest against the code, and check the size — without running the plugin |
 | `ntvp run [target] <call> [args]` | One call of the plugin in the real sandbox, printing the host's normalized result |
-| `ntvp record [target] <call> [args]` | The same, saving every 200 response into `fixtures/` for offline runs and tests |
+| `ntvp record [target] <call> [args]` | The same, saving the responses into `fixtures/` for offline runs and tests |
 | `ntvp test [target]` | Build, check, then run the project's tests in the real sandbox |
 | `ntvp dev [target]` | Rebuild on every change, bump `@version`, serve the plugin and set up `adb reverse` |
 | `ntvp publish [target]` | The pre-publish checklist, and generate or refresh a plugin repository `index.json` |
@@ -162,20 +162,29 @@ Record the real responses once, then run offline forever after:
 ntvp record source.search 霸王别姬 --config api=https://site.example/api.php/provide/vod/
 ```
 
-This runs the call against the real network and saves every 200 response into `fixtures/`, writing
-`fixtures/index.json` (a URL → file map). `ntvp run ... --offline --fixtures fixtures/index.json`
-and the harness's `{ offline: true, fixtures: "fixtures/index.json" }` then answer from those files
-and fail any request that was not recorded. A second `record` adds to the set.
+This runs the call against the real network and saves its responses into `fixtures/`, writing
+`fixtures/index.json`. `ntvp run ... --offline --fixtures fixtures/index.json` and the harness's
+`{ offline: true, fixtures: "fixtures/index.json" }` then answer from those files and fail any
+request that was not recorded. A second `record` adds to the set.
 
-Only 200 responses are recorded (a line in the log says what was skipped and why). So a plugin that
-goes on from a 404 or a 302 — probing a URL, following a redirect itself — finds that request
-failing on an offline replay, since nothing was recorded for it. Write that response's file by hand
-and add it to `index.json`, or keep such a case in a test with its own small fixture: the fixtures
-only ever answer with 200, which is what makes them reproducible. Two more limits follow from a
-fixture being a body for one exact URL: a request whose URL changes every run (a timestamp, a random
-request id) never finds its file again, and a reply carries no headers, so a step reading
-`Set-Cookie` or `Location` cannot be replayed. Run those online, or against a local server in the
-test, as the SDK's own tests do.
+```json
+{
+  "https://api.example.com/list?page=1": "001-api.example.com.json",
+  "https://api.example.com/item/9": { "status": 404, "file": "002-api.example.com.json" },
+  "http://api.example.com/old": { "status": 301, "location": "https://api.example.com/new" }
+}
+```
+
+A 200 is just its file, which is also how one is written by hand; any other status says so. A
+redirect keeps its target, so an offline run follows it hop by hop as the app does, and an error such
+as a 404 keeps its status and body for a plugin that goes on from it. What another run might answer
+differently is not recorded — a server error, a timeout, a rate limit — so it cannot freeze into the
+tests (the log says what was skipped and why), and a success replaces an error recorded for the same
+URL before it. Two limits remain, from a fixture being one exact URL's response: a request whose URL
+changes every run (a timestamp, a random request id) never finds its file again, and no header but a
+redirect's target is kept — `Set-Cookie` being a session credential that must not be committed with
+the samples — so a step reading cookies cannot be replayed. Run those online, or against a local
+server in the test, as the SDK's own tests do.
 
 A QR code sign-in (`@login`) runs the same way, as `login.start` and then `login.poll` with the
 session it gave, each poll returning the status and, once done, the config items to save:

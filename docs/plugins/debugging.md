@@ -29,8 +29,8 @@ Arguments that parse as JSON are taken as JSON (`1`, `true`, `[1,2]`), everythin
 |---|---|
 | `--config name=value` | A config item, repeatable (plugin level and instance level together) |
 | `--fixture url=file` | Requests to this URL are answered with the file's content (status 200), repeatable; the URL must match exactly what the plugin requests (it is in the log) |
-| `--fixtures index.json` | A whole fixture set at once: a url → file map, as `--record` writes it (the files are relative to the index) |
-| `--record dir` | Save every 200 response from the network into this directory as fixtures, with an `index.json`: record one real run, then replay it offline |
+| `--fixtures index.json` | A whole fixture set at once, as `--record` writes it: url → file for a 200, url → `{ status, file, location }` for anything else (the files are relative to the index) |
+| `--record dir` | Save the network's responses into this directory as fixtures, with an `index.json`: record one real run, then replay it offline. Redirects are kept with their target and errors such as 404 with their status and body; a server error, a timeout or a rate limit is not, since another run may answer it differently |
 | `--offline` | Only the fixtures loaded; every other request fails: reproduce offline and build test samples |
 | `--storage dir` | Keep plugin storage in this directory (by default it only lives in memory and is gone when the run ends): debug login state and caches |
 | `--raw` | Print the plugin's raw return value without the host's normalization (to see which fields were dropped) |
