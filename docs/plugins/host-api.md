@@ -464,7 +464,7 @@ async function shelveWithSubtitles(dir, name) {
 
 `search` and `browse` do not need subtitles and need not list the subtitle folders.
 
-It only computes and never goes online, at most 20000 entries at once. The built-in WebDAV and SMB plugins (`ext/ntv-native/plugins/webdav.js`, `smb.js`) and the `search`, `detail` and `browse` of the example [quark.js](../../plugin-sdk/examples/quark.js) all use it.
+It only computes and never goes online, at most 20000 entries at once. The built-in WebDAV and SMB plugins (`ext/ntv-native/plugins/webdav.js`, `smb.js`) and the `search`, `detail` and `browse` of [the Quark example](../../plugin-sdk/examples/quark/src/index.js) all use it.
 
 ## `console`: logging
 

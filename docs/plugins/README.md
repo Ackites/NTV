@@ -19,7 +19,8 @@ A plugin is **a single JavaScript file** (an ES module) with a declaration block
 | [QR code login `@login`](login.md) | "Sign in with a QR code": the code, polling the result, the credentials written into a config item; plugin level (on the plugin page) or instance level (each playback source signs in on its own) |
 | [Publishing, subscribing and updates](publishing.md) | Hosting the plugin file, versions and permission confirmation, plugin repositories (indexes) |
 | [Debugging and testing](debugging.md) | Run plugins from the command line on a computer, try them on a device, read logs, write automated tests, common errors |
-| [`examples/quark.js`](../../plugin-sdk/examples/quark.js) | Example plugin: the Quark cloud drive (QR code login, the source resolving its own signed direct link, 4 connections with parallel ranges, renewing the link before it expires, transcoded quality lines, the library, external subtitles), kept running by automated tests. Real examples of the other extension points are the built-in plugins (see "Related code" at the end) |
+| [Plugin SDK (`ntvp`)](sdk.md) | TypeScript across several files, bundled into one plugin file; scaffolding, checks, tests in the real sandbox against recorded responses, a dev server for the device, repository indexes |
+| [`examples/quark/src/index.js`](../../plugin-sdk/examples/quark/src/index.js) | Example plugin: the Quark cloud drive (QR code login, the source resolving its own signed direct link, 4 connections with parallel ranges, renewing the link before it expires, transcoded quality lines, the library, external subtitles), kept running by automated tests. Real examples of the other extension points are the built-in plugins (see "Related code" at the end) |
 
 ## What a plugin can do
 
@@ -151,4 +152,4 @@ Put the file anywhere reachable over http(s) (a GitHub repository, object storag
 | `ext/ntv-native/src/infrastructure/script/` | The sandbox runtime (QuickJS) and host capabilities |
 | `ext/ntv-native/src/domain/{media,source,resolve,theme}.rs` | The format and normalization rules of each extension point's return values |
 | `ext/ntv-native/plugins/` | Built-in plugins, also the real examples of each extension point: `douban.js`, `tmdb.js` (media library: home and detail sections, related recommendations, multiple seasons), `maccms.js` (playback source: GBK, XML, big integer ids, API fallback, lenient play string parsing), `webdav.js`, `smb.js` (storage-like playback sources: media recognition and subtitle pairing come from `media.classify`, library `browse`, auth headers), `liquid-glass.js` (theme: WGSL shader) |
-| `plugin-sdk/examples/quark.js` | The example plugin: a cloud drive (private API, QR code login, `source.resolve` turning out a signed direct link, transcoded lines) |
+| `plugin-sdk/examples/quark/src/index.js` | The example plugin: a cloud drive (private API, QR code login, `source.resolve` turning out a signed direct link, transcoded lines) |

@@ -6,7 +6,7 @@
 
 基于 [Native Shell（NSH）](https://github.com/longbridge/nsh) **0.8.0 正式版**的 TSX + nshm（mixed）模式：界面用 TSX，插件运行时与播放器用 Rust nshm。插件是 JavaScript 文件，在 QuickJS 沙箱里执行（与 nsh 运行界面的是同一份引擎）。
 
-**写插件**：看 [docs_zh/plugins/README.md](docs_zh/plugins/README.md)（英文版见 [docs/plugins/README.md](docs/plugins/README.md)）；插件的类型定义与示例插件在 [plugin-sdk/](plugin-sdk/)。
+**写插件**：看 [docs_zh/plugins/README.md](docs_zh/plugins/README.md)（英文版见 [docs/plugins/README.md](docs/plugins/README.md)）。较大的插件可以用[插件 SDK](docs_zh/plugins/sdk.md)（`ntvp`，在 [plugin-sdk/](plugin-sdk/)）：用 TypeScript 多文件写，并在真沙箱里打包、检查、测试。
 
 ## 下载
 
@@ -75,7 +75,7 @@ NTV/
 ├── store/                   # 持久化状态：插件订阅与配置项、播放源实例、首页来源、主题、插件仓库、绑定、历史、收藏
 ├── lib/                     # 不持久化的逻辑（只有缓存与计数这类运行时状态）：插件下载/安装/仓库、能否播放与网页解析、播放源匹配与聚合搜索、套用主题、片名解析与匹配打分、分页、图片加载、播放错误文案
 ├── assets/                  # 自适应图标（SVG 源文件与 PNG）、启动画面
-├── plugin-sdk/              # 插件作者用的东西，与文档语言无关：类型定义（ntv-plugin.d.ts）与示例插件（examples/quark.js，夸克网盘）
+├── plugin-sdk/              # 插件作者用的东西：SDK（ntvp：脚手架、TypeScript 打包、检查、真沙箱测试、开发服务）、类型定义（ntv-plugin.d.ts）与示例插件（examples/quark/src/index.js）
 ├── tools/                   # Node 脚本，各系统通用：发布、第三方声明、打补丁的 nsh 运行时、应用的 Rust 锁文件、图标生成、真机辅助、假资源站与假电视、Referer 代理
 ├── .github/                 # CI、发布与 FFmpeg 扩展的工作流
 ├── rust-toolchain.toml      # Rust 工具链，各台机器与 CI 一致

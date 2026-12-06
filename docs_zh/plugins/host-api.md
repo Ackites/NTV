@@ -462,7 +462,7 @@ async function shelveWithSubtitles(dir, name) {
 
 `search`、`browse` 用不到字幕，不用列字幕文件夹。
 
-只做计算、不联网，一次最多 20000 项。内置的 WebDAV、SMB 插件（`ext/ntv-native/plugins/webdav.js`、`smb.js`）与示例 [quark.js](../../plugin-sdk/examples/quark.js) 的 `search`、`detail`、`browse` 都用它。
+只做计算、不联网，一次最多 20000 项。内置的 WebDAV、SMB 插件（`ext/ntv-native/plugins/webdav.js`、`smb.js`）与示例 [夸克插件](../../plugin-sdk/examples/quark/src/index.js) 的 `search`、`detail`、`browse` 都用它。
 
 ## `console`：日志
 

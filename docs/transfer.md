@@ -23,7 +23,7 @@ When a resolved URL carries `expiresAt` (the expiry time as a millisecond timest
 
 In addition, **resolved URLs can be renewed** (the episode is marked `resolve: true` and resolved by the playback source's own `source.resolve`, or it went through a web resolver): when the direct link expires during playback, download or casting (401 / 403 / 410) the host resolves a new one and continues from where it broke off. Plugins need do nothing for this.
 
-The complete example is [quark.js](../plugin-sdk/examples/quark.js) (the Quark cloud drive: episodes are marked `resolve: true` and its own `source.resolve` turns out the signed direct link before playback, with 4 connections).
+The complete example is [the Quark example](../plugin-sdk/examples/quark/src/index.js) (the Quark cloud drive: episodes are marked `resolve: true` and its own `source.resolve` turns out the signed direct link before playback, with 4 connections).
 
 ## Data flow
 

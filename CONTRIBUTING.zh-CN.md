@@ -18,6 +18,8 @@ nsh build                                       # tsc 看不到的问题（未�
 nsh test                                        # 应用各 crate 的 cargo test + 无头 UI 测试
 node tools/rust-lock.mjs --check                # 编译用的 Rust 依赖版本与 Cargo.lock 一致（改了依赖之后：--save）
 node tools/check-plugins.mjs                    # 插件类型检查
+(cd plugin-sdk && npm ci && npm test)           # 插件 SDK（改动 plugin-sdk/ 或清单规则后）
+node plugin-sdk/tools/packed-smoke.mjs          # 打包后的 SDK 装到仓库外（改动它发布的内容或引擎查找方式后）
 node tools/locales.mjs                          # 翻译齐全且一致
 (cd ext/<crate> && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
 node ext/ntv-player/android/build-glue.mjs      # 改了 android/java 之后：提交重编的 AAR（CI 会比对）

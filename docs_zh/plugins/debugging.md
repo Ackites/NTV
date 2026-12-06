@@ -17,7 +17,10 @@ cargo run --features cli --bin ntv-plugin -- plugins/webdav.js source.search 请
 | `catalog.home`、`theme.get`、`validate`、`source.validate` | 无 |
 | `catalog.list` / `catalog.search` / `source.search` | 榜单 id 或关键词，页码（默认 1） |
 | `catalog.detail` / `catalog.related` / `source.detail` | id |
+| `source.resolve` | 剧集地址（`resolve: true` 的那种），返回媒体地址和请求头 |
+| `source.browse` | 片库路径（根目录为空或省略） |
 | `resolver.resolve` | 地址 |
+| `manifest` | 语言标签（可选）：不运行插件，打印解析并校验后的清单 |
 
 参数能按 JSON 解析的按 JSON（`1`、`true`、`[1,2]`），否则当作字符串。
 
@@ -25,13 +28,17 @@ cargo run --features cli --bin ntv-plugin -- plugins/webdav.js source.search 请
 |---|---|
 | `--config 名称=值` | 配置项，可重复（插件级与实例级写在一起） |
 | `--fixture 地址=文件` | 这个地址的请求用文件内容作响应（状态 200），可重复；地址须与插件请求的完全相同（日志里有） |
-| `--offline` | 只用 `--fixture`，其余请求一律失败：离线复现、写测试样本 |
+| `--fixtures index.json` | 一次加载一整套样本：地址 → 文件的映射，就是 `--record` 写出的格式（文件路径相对索引） |
+| `--record 目录` | 把网络返回的每个 200 响应存进这个目录当样本，并写出 `index.json`：真实跑一次录下来，之后离线重放 |
+| `--offline` | 只用已加载的样本，其余请求一律失败：离线复现、写测试样本 |
 | `--storage 目录` | 插件存储放在这个目录（默认只在内存里，跑完即丢）：调试登录状态、缓存 |
 | `--raw` | 打印插件的原始返回值，不经宿主整理（看看哪些字段被丢了） |
 
 结果（JSON）在标准输出，日志在标准错误：插件的 `console`、每个请求的地址、状态、大小与耗时，最后是总用时。可以 `> out.json` 只留结果。出错时退出码为 1，打印的原因与应用里看到的一样。
 
-先把接口响应存成文件（`curl -o list.json 地址`），再用 `--fixture` 加 `--offline` 反复跑，改插件不用每次联网；这些文件也就是自动测试的样本（见下文）。
+先把接口响应录一次（`--record fixtures`），再用 `--fixtures fixtures/index.json --offline` 反复跑，改插件不用每次联网；这些文件也就是自动测试的样本（见下文）。单个响应也可以用 `--fixture 地址=文件` 手写。
+
+[插件 SDK](sdk.md) 在这个运行器外面包了一层：`ntvp run` 和 `ntvp record` 接受一个工程（会先构建它的 TypeScript）而不是构建好的文件，`ntvp test` 则让工程的测试通过同一个沙箱对着样本跑。
 
 ## 在真机上试
 
@@ -89,7 +96,7 @@ ntv.plugin: 插件的 detail 出错：用户名或密码不对
 |---|---|
 | `src/application/catalog/tests.rs` | 豆瓣插件跑在 `tests/fixtures/douban/` 的真实响应上 |
 | `src/application/catalog/tmdb_tests.rs` | TMDB 插件：令牌、401、混合结果 |
-| `src/application/doc_examples.rs` | 示例插件 `examples/quark.js`：假的夸克接口（全盘搜索、目录、直链、转码、扫码登录、接口出错重试） |
+| `src/application/doc_examples.rs` | 示例插件 `examples/quark/src/index.js`：假的夸克接口（全盘搜索、目录、直链、转码、扫码登录、接口出错重试） |
 | `src/application/source/webdav_tests.rs`、`smb_tests.rs` | 内置 WebDAV、SMB 插件：假的 WebDAV 服务器（认证、Digest、中文路径、往下几层找片、字幕、原盘、缓存）与假的 SMB 共享 |
 | `src/infrastructure/script/host_tests.rs` | 宿主能力：`http.request`、重定向、正文编码（GBK）、`util`（含 `parseJson` 大整数）、`storage` |
 | `src/application/source/maccms_tests.rs` | 内置苹果 CMS 插件跑在 18 份真实资源站样本上：按 `ac` 应答的假资源站、HTTP 错误与网络失败、GBK 正文 |

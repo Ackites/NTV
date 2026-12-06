@@ -2,7 +2,7 @@
 
 网盘这类要账号的插件，凭据（Cookie、令牌）放在配置项里。让用户去电脑浏览器复制 Cookie 很麻烦，过期了还得再复制一遍。声明 `@login qrcode 配置项` 后，界面上多一个“扫码登录”：弹出二维码，用手机上的 App 扫码确认，凭据自动写进那个配置项、保存并测试连接。手动填写照样可以。
 
-完整的例子是 [examples/quark.js](../../plugin-sdk/examples/quark.js)（夸克网盘：用夸克 App 扫码，换出登录 Cookie）。
+完整的例子是 [examples/quark/src/index.js](../../plugin-sdk/examples/quark/src/index.js)（夸克网盘：用夸克 App 扫码，换出登录 Cookie）。
 
 ## 清单
 

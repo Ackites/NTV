@@ -2,7 +2,7 @@
 
 For plugins that need an account, such as cloud drives, the credentials (a cookie, a token) live in a config item. Asking the user to copy a cookie from a desktop browser is tedious, and they have to do it again once it expires. Declaring `@login qrcode item` adds a "Scan to sign in" button to the UI: it shows a QR code, the user scans it with the app on their phone and confirms, and the credentials are written into that config item, saved and tested. Filling them in by hand still works.
 
-The complete example is [examples/quark.js](../../plugin-sdk/examples/quark.js) (the Quark cloud drive: scan with the Quark app and get a login cookie).
+The complete example is [examples/quark/src/index.js](../../plugin-sdk/examples/quark/src/index.js) (the Quark cloud drive: scan with the Quark app and get a login cookie).
 
 ## Manifest
 

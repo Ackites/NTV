@@ -17,7 +17,10 @@ cargo run --features cli --bin ntv-plugin -- plugins/webdav.js source.search 请
 | `catalog.home`, `theme.get`, `validate`, `source.validate` | none |
 | `catalog.list` / `catalog.search` / `source.search` | the list id or the keyword, the page (1 by default) |
 | `catalog.detail` / `catalog.related` / `source.detail` | the id |
+| `source.resolve` | the episode URL (a `resolve: true` one), giving the media URL and headers |
+| `source.browse` | the library path (empty or left out for the root) |
 | `resolver.resolve` | the URL |
+| `manifest` | the language tag (optional): prints the parsed and validated manifest without running the plugin |
 
 Arguments that parse as JSON are taken as JSON (`1`, `true`, `[1,2]`), everything else as a string.
 
@@ -25,13 +28,17 @@ Arguments that parse as JSON are taken as JSON (`1`, `true`, `[1,2]`), everythin
 |---|---|
 | `--config name=value` | A config item, repeatable (plugin level and instance level together) |
 | `--fixture url=file` | Requests to this URL are answered with the file's content (status 200), repeatable; the URL must match exactly what the plugin requests (it is in the log) |
-| `--offline` | Only `--fixture`; every other request fails: reproduce offline and build test samples |
+| `--fixtures index.json` | A whole fixture set at once: a url → file map, as `--record` writes it (the files are relative to the index) |
+| `--record dir` | Save every 200 response from the network into this directory as fixtures, with an `index.json`: record one real run, then replay it offline |
+| `--offline` | Only the fixtures loaded; every other request fails: reproduce offline and build test samples |
 | `--storage dir` | Keep plugin storage in this directory (by default it only lives in memory and is gone when the run ends): debug login state and caches |
 | `--raw` | Print the plugin's raw return value without the host's normalization (to see which fields were dropped) |
 
 The result (JSON) goes to standard output and the log to standard error: the plugin's `console` output, the URL, status, size and duration of every request, and finally the total time. Redirect with `> out.json` to keep only the result. On failure the exit code is 1 and the printed reason is the same as the app shows.
 
-Save the API responses to files first (`curl -o list.json url`), then rerun with `--fixture` and `--offline` so changes to the plugin need no network each time; those files are also the samples of the automated tests (see below).
+Record the API responses once (`--record fixtures`), then rerun with `--fixtures fixtures/index.json --offline` so changes to the plugin need no network each time; those files are also the samples of the automated tests (see below). A single response can be given by hand with `--fixture url=file`.
+
+The [plugin SDK](sdk.md) wraps this runner: `ntvp run` and `ntvp record` take a project (building its TypeScript first) instead of a built file, and `ntvp test` runs a project's tests against the fixtures through the same sandbox.
 
 ## Trying it on a device
 
@@ -89,7 +96,7 @@ A plugin is purely functional ("give arguments, get JSON back"), which suits off
 |---|---|
 | `src/application/catalog/tests.rs` | The Douban plugin against the real responses in `tests/fixtures/douban/` |
 | `src/application/catalog/tmdb_tests.rs` | The TMDB plugin: the token, 401, mixed results |
-| `src/application/doc_examples.rs` | The example plugin `plugin-sdk/examples/quark.js`: a fake Quark API (full-drive search, directories, direct links, transcoding, QR code login, API error retries) |
+| `src/application/doc_examples.rs` | The example plugin `plugin-sdk/examples/quark/src/index.js`: a fake Quark API (full-drive search, directories, direct links, transcoding, QR code login, API error retries) |
 | `src/application/source/webdav_tests.rs`, `smb_tests.rs` | The built-in WebDAV and SMB plugins: a fake WebDAV server (authentication, Digest, Chinese paths, finding videos a few levels down, subtitles, discs, caching) and a fake SMB share |
 | `src/infrastructure/script/host_tests.rs` | Host capabilities: `http.request`, redirects, body decoding (GBK), `util` (including `parseJson` with big integers), `storage` |
 | `src/application/source/maccms_tests.rs` | The built-in Apple CMS plugin against 18 real resource site samples: a fake resource site answering by `ac`, HTTP errors and network failures, GBK bodies |

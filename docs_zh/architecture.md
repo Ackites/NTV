@@ -54,9 +54,9 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `cli.rs`、`infrastructure/cli_net.rs`、`bin/ntv-plugin.rs` | 命令行插件运行器（`--features cli`，应用不打开）：与应用相同的用例与沙箱，网络换成 `ureq`（每个请求一个线程）与按地址指定的本地样本，结果按 TSX 看到的字段名输出 JSON（领域类型为此带 `Serialize`） |
 | `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
 
-插件作者用的类型定义是 `plugin-sdk/ntv-plugin.d.ts`（手写，与宿主一起维护）：应用的 `tsconfig.json` 排除了 `plugin-sdk`（插件的全局对象不能混进应用），`plugin-sdk/tsconfig.json` 单独检查示例与内置插件（`tools/check-plugins.mjs`）。
+插件作者用的东西都在 `plugin-sdk/`，不在应用的构建范围内：类型定义 `ntv-plugin.d.ts`（手写，与宿主一起维护），以及 SDK——它是独立的 npm 包，`ntvp` 命令负责生成工程、打包、检查与测试插件（[docs_zh/plugins/sdk.md](plugins/sdk.md)）。应用的 `tsconfig.json` 排除了 `plugin-sdk`（插件的全局对象不能混进应用），`plugin-sdk/tsconfig.json` 单独检查示例与内置插件（`tools/check-plugins.mjs`）。SDK 用上面那个命令行运行器跑插件，并把它按平台发布成 npm 包 `ntv-plugin-<平台>`；SDK 自己的测试会逐字核对它用 JavaScript 镜像的清单规则与宿主是否一致。
 
-`tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（6 个站，按文件名前缀称 lz、ff、bf、hn、kk、gs，域名已换成保留的 `.example` 名字）。内置插件各有测试（`application/catalog/`、`application/source/` 的 `maccms_tests.rs`、`webdav_tests.rs`、`smb_tests.rs`，`builtins.rs`）；`plugin-sdk/examples/quark.js`（唯一的示例插件，夸克网盘）由 `application/doc_examples.rs` 跑着。
+`tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（6 个站，按文件名前缀称 lz、ff、bf、hn、kk、gs，域名已换成保留的 `.example` 名字）。内置插件各有测试（`application/catalog/`、`application/source/` 的 `maccms_tests.rs`、`webdav_tests.rs`、`smb_tests.rs`，`builtins.rs`）；`plugin-sdk/examples/quark/src/index.js`（唯一的示例插件，夸克网盘）由 `application/doc_examples.rs` 跑着。
 
 ### 插件运行时
 

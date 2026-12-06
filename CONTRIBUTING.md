@@ -18,6 +18,8 @@ nsh build                                       # what tsc cannot see (unknown c
 nsh test                                        # the app's crates' cargo test + the headless UI tests
 node tools/rust-lock.mjs --check                # the Rust dependency versions built are Cargo.lock's (after changing them: --save)
 node tools/check-plugins.mjs                    # plugin types
+(cd plugin-sdk && npm ci && npm test)           # the plugin SDK (after changing plugin-sdk/ or the manifest rules)
+node plugin-sdk/tools/packed-smoke.mjs          # the packed SDK outside the repository (after changing what it ships or how it finds the engine)
 node tools/locales.mjs                          # translations complete and consistent
 (cd ext/<crate> && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
 node ext/ntv-player/android/build-glue.mjs      # after changing android/java: commit the rebuilt AAR (CI compares it)

@@ -11,7 +11,7 @@ Windows、macOS、Linux 都可以开发，命令相同。文档里的命令按 P
 | Android SDK | `platforms;android-36`、`build-tools;36.0.0`、`platform-tools`、`ndk;27.1.12297006` | `ANDROID_HOME` 指向 SDK（装在 Android Studio 默认位置时可不设）；NDK 与发布构建用的一致 |
 | JDK | 17 | `JAVA_HOME`，或 PATH 上有 `java` 与 `javac`：编译播放器的 Java 胶水、签名 |
 | libclang | | QuickJS 的 bindgen 需要（nsh 的界面运行时与插件运行时共用这份 QuickJS，Android 目标没有预生成的绑定）。Linux：`libclang-dev`（Debian、Ubuntu）或 `clang-devel`（Fedora）；macOS：Xcode 命令行工具自带；Windows：LLVM（`winget install LLVM.LLVM`），bindgen 找不到时把 `LIBCLANG_PATH` 设成它的 `bin` |
-| Node | 22 及以上 | 运行 `tools/*.mjs` 与 Java 构建脚本，不用 npm 包 |
+| Node | 22 及以上 | 运行 `tools/*.mjs` 与 Java 构建脚本，不用 npm 包；应用本身没有 npm 依赖。插件 SDK（`plugin-sdk/`）是独立的包，有自己的依赖（esbuild、TypeScript），可用 Node 或 Bun 运行 |
 | nsh-maven | | 仅更换 Android 依赖时需要：`cargo install nsh-maven` |
 | make、bash、CMake | | 仅重编 FFmpeg 音频解码扩展时需要，在 Linux 或 macOS 上（Windows 用 WSL），CMake 用 SDK 的 `cmake;3.22.1` |
 
@@ -31,6 +31,8 @@ nsh check                               # cargo check + tsc，导出给 TSX 的�
 nsh build                               # 打 JS bundle：会报 tsc 看不到的问题（未知类名、View 里的裸文本）
 nsh test                                # 应用各 crate 的 cargo test + *.test.tsx 无头测试
 node tools/check-plugins.mjs            # 内置插件与夸克示例按 plugin-sdk/ntv-plugin.d.ts 做类型检查
+(cd plugin-sdk && npm ci && npm test)   # 插件 SDK 的测试（清单镜像与引擎对照、每个模板端到端；也可以用 bun test）
+node plugin-sdk/tools/packed-smoke.mjs  # 打包后的 SDK 装到仓库外，引擎来自平台包
 node tools/locales.mjs                  # 改了 locales/ 之后：检查翻译（nsh check 按它们给 t() 加类型）
 cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plugin -- <插件.js> <调用> [参数...]   # 在电脑上跑插件（docs_zh/plugins/debugging.md）
 nsh package --target android --run      # 调试签名打包、安装、启动
@@ -94,7 +96,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 - 插件的写法、约定与示例见 [plugins/README.md](plugins/README.md)。
 - 内置脚本插件在 `ext/ntv-native/plugins/`（`douban.js`、`tmdb.js`、`liquid-glass.js`、`maccms.js`），由 `application/builtins.rs` 的 `include_str!` 编进应用；新增内置插件时加到那里的 `SCRIPTS`，并补测试（参考 `application/catalog/tests.rs`、`application/source/maccms_tests.rs`）。
 - 内置插件的 id 不能被订阅的插件占用；改内置插件时同样要增大 `@version`（订阅判断、主题重新套用都看它）。
-- 内置插件（`ext/ntv-native/plugins/`）的测试在 `application/catalog/`、`application/source/`、`builtins.rs`；唯一的示例插件 `plugin-sdk/examples/quark.js` 由 `application/doc_examples.rs` 测试。改了宿主能力或约定，内置插件、示例与文档要一起改。
+- 内置插件（`ext/ntv-native/plugins/`）的测试在 `application/catalog/`、`application/source/`、`builtins.rs`；唯一的示例插件 `plugin-sdk/examples/quark/src/index.js` 由 `application/doc_examples.rs` 测试。改了宿主能力或约定，内置插件、示例与文档要一起改。
 - 宿主新增能力或改了约定：改 `@api` 版本要慎重（`@api` 必须与应用一致，旧插件会被拒绝安装）；只新增可选的能力时不改版本。
 
 ## 主题与图标

@@ -11,7 +11,7 @@ Windows, macOS and Linux all work and run the same commands. The commands in the
 | Android SDK | `platforms;android-36`, `build-tools;36.0.0`, `platform-tools`, `ndk;27.1.12297006` | `ANDROID_HOME` pointing at the SDK (Android Studio's default place is found without it); the NDK is the one the release builds use |
 | JDK | 17 | `JAVA_HOME`, or `java` and `javac` on the PATH: builds the player's Java glue and signs |
 | libclang | | For QuickJS's bindgen (nsh's UI runtime and the plugin runtime share this QuickJS and there are no pregenerated bindings for the Android targets). Linux: `libclang-dev` (Debian, Ubuntu) or `clang-devel` (Fedora); macOS: Xcode's command line tools; Windows: LLVM (`winget install LLVM.LLVM`), with `LIBCLANG_PATH` set to its `bin` when bindgen does not find it |
-| Node | 22 or newer | Runs `tools/*.mjs` and the Java build scripts, with no npm packages |
+| Node | 22 or newer | Runs `tools/*.mjs` and the Java build scripts, with no npm packages; the app itself has none. The plugin SDK (`plugin-sdk/`) is a separate package with its own dependencies (esbuild, TypeScript) and runs on Node or Bun |
 | nsh-maven | | Only when changing Android dependencies: `cargo install nsh-maven` |
 | make, bash, CMake | | Only when rebuilding the FFmpeg audio decoding extension, on Linux or macOS (WSL on Windows), with the SDK's `cmake;3.22.1` |
 
@@ -31,6 +31,8 @@ nsh check                               # cargo check + tsc, the types exported 
 nsh build                               # build the JS bundle: reports what tsc cannot see (unknown class names, bare text inside a View)
 nsh test                                # cargo test of the app's crates + the *.test.tsx headless tests
 node tools/check-plugins.mjs            # type-check the built-in plugins and the Quark example against plugin-sdk/ntv-plugin.d.ts
+(cd plugin-sdk && npm ci && npm test)   # the plugin SDK's tests (the manifest mirror against the engine, every template end to end; `bun test` also works)
+node plugin-sdk/tools/packed-smoke.mjs  # the packed SDK installed outside the repository, with the engine from its platform package
 node tools/locales.mjs                  # after editing locales/: check the translations (nsh check types t() from them)
 cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plugin -- <plugin.js> <call> [args...]   # run a plugin on the computer (docs/plugins/debugging.md)
 nsh package --target android --run      # debug-signed package, install, launch
@@ -94,7 +96,7 @@ The Java part of nsh's Android runtime is a precompiled `classes.dex` in `runtim
 - How plugins are written, the conventions and examples are in [plugins/README.md](plugins/README.md).
 - Built-in script plugins live in `ext/ntv-native/plugins/` (`douban.js`, `tmdb.js`, `liquid-glass.js`, `maccms.js`) and are compiled into the app by `include_str!` in `application/builtins.rs`; add a new built-in to `SCRIPTS` there and add tests (see `application/catalog/tests.rs` and `application/source/maccms_tests.rs`).
 - The ids of built-in plugins cannot be taken by a subscribed plugin; when changing a built-in plugin, increase its `@version` too (subscription decisions and re-applying the theme both look at it).
-- The tests of the built-in plugins (`ext/ntv-native/plugins/`) are in `application/catalog/`, `application/source/` and `builtins.rs`; the only example plugin, `plugin-sdk/examples/quark.js`, is tested by `application/doc_examples.rs`. When a host capability or a convention changes, the built-in plugins, the example and the docs change together.
+- The tests of the built-in plugins (`ext/ntv-native/plugins/`) are in `application/catalog/`, `application/source/` and `builtins.rs`; the only example plugin, `plugin-sdk/examples/quark/src/index.js`, is tested by `application/doc_examples.rs`. When a host capability or a convention changes, the built-in plugins, the example and the docs change together.
 - When the host gains a capability or a convention changes: changing the `@api` version needs care (`@api` must match the app and old plugins are refused at install); adding only optional capabilities does not change the version.
 
 ## Theme and icon

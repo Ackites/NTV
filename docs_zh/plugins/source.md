@@ -160,7 +160,7 @@ export const source = { search, detail, resolve };
 - **找片**：存储没有搜索接口，只能列目录找。只看根目录找不到放在分类文件夹（“电影/肖申克的救赎/”）里的片子；内置插件从根目录往下一层层列（最多 3 层、24 个目录，同一层并发），名字对得上的文件夹展开归类（最多 5 个），这一层认出的影片片名对得上的也算。
 - **认片交给宿主的 [`media.classify`](host-api.md#media认片)**：列出一层目录，连同目录的名字交给它，得到认出的影片（片名、别名、年份、季，几个版本各一条线路、分集按集排）与要往下走的子目录。别自己写片名正则：中英混写、只有年份与画质的文件名、季文件夹、原盘这些写法都在那里认，各插件共用、一起改进。影片 `id` 记下所在目录、影片的 `key` 与归类时用的目录名，`detail` 时列同一个目录、用同样的名字再归类一次，按 `key` 找回那部片；季文件夹（`folder`）的 `id` 记下那个子目录与 `context`。
 - **外挂字幕也交给 `media.classify`**：它把目录里的字幕配给各个视频（同名开头、按集号、Subs / 字幕文件夹、只有一部电影时都归它，认出语言与显示名），插件在 `detail` 里把 `subtitles` 的下标换成地址放进选集；字幕文件夹要在 `detail` 时列出来再归类一次（见[外挂字幕](host-api.md#外挂字幕)）。WebDAV 与 SMB 的字幕地址直接可取（用选集的认证头）；网盘要签名直链的，`detail` 把配上的字幕记进 `cache`，`resolve` 换视频地址时一并换好、放进返回值的 `subtitles`（夸克示例的做法）。
-- 夸克、阿里等网盘本身不提供 WebDAV，可以用 AList / OpenList 挂载后得到 WebDAV 地址；更好的是直接对接网盘自己的接口（`http.request` 发 POST、读 `setCookie`、`util.hmac` 签名），登录状态放 `storage`。完整的例子是 [examples/quark.js](../../plugin-sdk/examples/quark.js)（夸克网盘）：
+- 夸克、阿里等网盘本身不提供 WebDAV，可以用 AList / OpenList 挂载后得到 WebDAV 地址；更好的是直接对接网盘自己的接口（`http.request` 发 POST、读 `setCookie`、`util.hmac` 签名），登录状态放 `storage`。完整的例子是 [examples/quark/src/index.js](../../plugin-sdk/examples/quark/src/index.js)（夸克网盘）：
   - 搜索用夸克自己的全盘搜索，文件放在第几层目录都找得到（按 `_page` 翻页，最多看前 500 条：同名的字幕、截图多时视频可能排在第一页后面）：名字对得上的文件夹列出来交给 `media.classify`（剧集文件夹里的几季、电影文件夹里的几个版本都认得出），散放的视频按所在文件夹归类（“韩剧/机智的医生生活.S01E01.mkv”合成一部剧）；
   - 选集地址是 `fid:文件id`、写 `resolve: true`，播放前由同一个插件的 `source.resolve` 换签名直链（见上文“自己换播放地址”）；直链过期时宿主再换一次，播放不中断；
   - 没有 `@field`：装上就建好它的播放源，填好 Cookie 就能用；
@@ -191,7 +191,7 @@ async function browse(path) {
 - 影片与搜索结果的格式相同：`id` 交回 `detail`，`title` 只写片名本身，能看出年份、类型的写上（刮削时用来比对）；`aliases` 写上英文名、文件夹名等（片名在媒体库里搜不到时再用它们搜）。
 - `path` 是你自己定的写法（网盘的文件夹 id、WebDAV 的地址），要稳定：片库按它记住用户选的目录，扫描时也按它认出“这是另一个已添加的片库目录”（嵌套的目录见下）。目录没了返回 `null`。
 - 列表放进 `cache` 几分钟：扫描会一个个目录列下去。
-- 认影片用 [`media.classify`](host-api.md#media认片)：它给出的 `works` 就是这一层的影片、`folders` 就是要往下走的子目录（季文件夹、原盘文件夹已经认成影片，不在里面）。完整的例子：[examples/quark.js](../../plugin-sdk/examples/quark.js) 与内置的 `webdav.js`、`smb.js` 的 `browse`。
+- 认影片用 [`media.classify`](host-api.md#media认片)：它给出的 `works` 就是这一层的影片、`folders` 就是要往下走的子目录（季文件夹、原盘文件夹已经认成影片，不在里面）。完整的例子：[examples/quark/src/index.js](../../plugin-sdk/examples/quark/src/index.js) 与内置的 `webdav.js`、`smb.js` 的 `browse`。
 - **嵌套的片库目录**由宿主处理，插件不用管：选目录时，已添加的目录下面显示“已包含”、不能再添加；先加了子目录、后加它上面的目录时，上面的目录扫描到子目录就跳过（由子目录自己扫，部数也各算各的）；删掉这样的子目录时，它的影片交给上面的目录（保留添加时间与手动选的影视），再重扫上面的目录。
 
 ## 建议

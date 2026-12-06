@@ -19,7 +19,8 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 | [扫码登录 `@login`](login.md) | “扫码登录”：二维码、查询结果，登录得到的凭据写进配置项；插件级（插件页）或实例级（每个播放源各登各的） |
 | [发布、订阅与更新](publishing.md) | 托管插件文件、版本与权限确认、插件仓库（索引） |
 | [调试与测试](debugging.md) | 在电脑上用命令行跑插件、在真机上试、看日志、写自动测试、常见错误 |
-| [`examples/quark.js`](../../plugin-sdk/examples/quark.js) | 示例插件：夸克网盘（扫码登录、播放源自己换签名直链、4 条连接分段并发、直链到期前自动换新、转码清晰度线路、片库、外挂字幕），有自动测试跑着。其余扩展点的真实例子是内置插件（见文末“相关代码”） |
+| [插件 SDK（`ntvp`）](sdk.md) | 用 TypeScript 多文件写插件，打包成一个插件文件；脚手架、检查、在真沙箱里对照录制响应跑测试、给设备用的开发服务、插件仓库索引 |
+| [`examples/quark/src/index.js`](../../plugin-sdk/examples/quark/src/index.js) | 示例插件：夸克网盘（扫码登录、播放源自己换签名直链、4 条连接分段并发、直链到期前自动换新、转码清晰度线路、片库、外挂字幕），有自动测试跑着。其余扩展点的真实例子是内置插件（见文末“相关代码”） |
 
 ## 插件能做什么
 
@@ -151,4 +152,4 @@ const headers = () => ({ Authorization: `Bearer ${config.API_KEY}` });
 | `ext/ntv-native/src/infrastructure/script/` | 沙箱运行时（QuickJS）与宿主能力 |
 | `ext/ntv-native/src/domain/{media,source,resolve,theme}.rs` | 各扩展点返回值的格式与整理规则 |
 | `ext/ntv-native/plugins/` | 内置插件，也是各扩展点的真实例子：`douban.js`、`tmdb.js`（媒体库：首页与详情页区块、相关推荐、多季）、`maccms.js`（播放源：GBK、XML、大整数 id、接口回退、播放串容错）、`webdav.js`、`smb.js`（存储类播放源：认片与配字幕交给 `media.classify`、片库 `browse`、认证头）、`liquid-glass.js`（主题：WGSL 着色器） |
-| `plugin-sdk/examples/quark.js` | 示例插件：网盘（私有接口、扫码登录、`source.resolve` 换签名直链、转码线路） |
+| `plugin-sdk/examples/quark/src/index.js` | 示例插件：网盘（私有接口、扫码登录、`source.resolve` 换签名直链、转码线路） |
