@@ -111,7 +111,7 @@ test("没填配置项时会说清去哪里填", async () => {
 });
 ```
 
-`plugin(options)` 构建工程一次，返回一个句柄：`call(name, args, overrides)` 跑一次调用并返回归一化结果（失败时抛出应用会显示的那句原因），`tryCall(...)` 返回 `{ ok, value }` 或 `{ ok, error }`，便于对失败做断言。两者都带 `log`——插件的 `console` 输出和每个请求——其中报错的调用栈已映射回源码（`call` 失败时抛出的 `Error` 也带着它）。给 `plugin()` 的选项（`config`、`fixtures`、`offline`、`storage`、`language`）作用于每次调用，调用的第三个参数可以为这一次覆盖它们。`node:test` 这套 API `node --test` 和 `bun test` 都认。
+`plugin(options)` 构建工程一次，返回一个句柄：`call(name, args, overrides)` 跑一次调用并返回归一化结果（失败时抛出应用会显示的那句原因），`tryCall(...)` 返回 `{ ok, value }` 或 `{ ok, error }`，便于对失败做断言。两者都带 `log`——插件的 `console` 输出和每个请求——其中报错的调用栈已映射回源码（`call` 失败时抛出的 `Error` 也带着它）。给 `plugin()` 的选项（`config`、`fixtures`、`offline`、`storage`、`language`）作用于每次调用，调用的第三个参数可以为这一次覆盖它们。`config` 里清单没声明的名称会被拒绝（应用只会把声明过的配置项交给插件，所以测试里拼错的名字本来只会悄无声息地不起作用）。`node:test` 这套 API `node --test` 和 `bun test` 都认。
 
 ### Fixture
 

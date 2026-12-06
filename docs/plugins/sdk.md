@@ -150,7 +150,9 @@ one call and returns the normalized result (throwing the reason the app shows on
 `log` — the plugin's `console` output and every request — with a failure's stack mapped back to the
 sources (a failing `call` throws an `Error` carrying it too). Options given to `plugin()` (`config`,
 `fixtures`, `offline`, `storage`, `language`) apply to every call, and the third argument of a call
-overrides them for that call. The `node:test` API is understood by both `node --test` and `bun test`.
+overrides them for that call. A `config` name the manifest does not declare is refused (the app only
+ever passes a plugin the items it declares, so a mistyped one in a test would otherwise just do
+nothing). The `node:test` API is understood by both `node --test` and `bun test`.
 
 ### Fixtures
 
