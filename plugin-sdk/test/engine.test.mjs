@@ -3,12 +3,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { accessSync, chmodSync, constants, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { accessSync, chmodSync, constants, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { PLATFORMS, binaryName, engine, fromPackage, packageName } from "../src/engine.mjs";
 import { TARGETS, addEngineDependencies, engineDependencies, platformPackage } from "../tools/platform-package.mjs";
-import { sdkDir } from "../src/util.mjs";
+import { sdkDir, tempDir } from "../src/util.mjs";
 
 const manifest = JSON.parse(readFileSync(path.join(sdkDir, "package.json"), "utf8"));
 
@@ -32,7 +31,7 @@ test("every platform becomes an optional dependency on the SDK's own version", (
 });
 
 test("--dependencies writes them into a package.json", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "ntvp-deps-"));
+  const dir = tempDir("ntvp-deps");
   const file = path.join(dir, "package.json");
   writeFileSync(file, JSON.stringify({ name: "x", version: "2.3.4" }));
   const added = addEngineDependencies(file);
@@ -51,7 +50,7 @@ test("the platforms of the SDK and of the package maker agree", () => {
 test("an installed platform package is found and runs", () => {
   // A package made the way the release makes them, from the engine this repository builds, placed
   // where npm installs an optional dependency: the SDK resolves it and the binary in it runs
-  const root = mkdtempSync(path.join(os.tmpdir(), "ntvp-platform-"));
+  const root = tempDir("ntvp-platform");
   writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "probe", version: "1.0.0" }));
   const { dir, name, version } = platformPackage(
     `${process.platform}-${process.arch}`,
@@ -80,7 +79,7 @@ test(
   () => {
     // What a CI artifact round trip does: the mode bits are gone, and npm does not force them
     // either (the engine is deliberately not a package `bin`). Resolving it must repair that.
-    const root = mkdtempSync(path.join(os.tmpdir(), "ntvp-mode-"));
+    const root = tempDir("ntvp-mode");
     writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "probe", version: "1.0.0" }));
     const { dir } = platformPackage(`${process.platform}-${process.arch}`, engine(), path.join(root, "node_modules"));
     const binary = path.join(dir, "bin", binaryName);
@@ -93,7 +92,7 @@ test(
 
 test("a platform package that is not there is null, not a crash", () => {
   // An empty directory has no node_modules: the caller then falls back or explains what is missing
-  const empty = mkdtempSync(path.join(os.tmpdir(), "ntvp-empty-"));
+  const empty = tempDir("ntvp-empty");
   writeFileSync(path.join(empty, "package.json"), "{}");
   assert.equal(fromPackage(empty), null);
   // From the SDK itself it is either not installed yet or a binary that exists, never a dangling path
@@ -105,7 +104,7 @@ test("a call's arguments reach the plugin as the values given, strings included"
   // The engine reads an argument that parses as JSON as that JSON, for the command line's sake; the
   // SDK's own calls must not be read that way, or a search for "1988" reaches a --raw call as a number
   const { call } = await import("../src/engine.mjs");
-  const dir = mkdtempSync(path.join(os.tmpdir(), "ntvp-args-"));
+  const dir = tempDir("ntvp-args");
   const file = path.join(dir, "args.js");
   writeFileSync(
     file,

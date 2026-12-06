@@ -6,12 +6,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer, get as httpGet } from "node:http";
-import { mkdtempSync } from "node:fs";
+
 import os from "node:os";
 import path from "node:path";
 import { create } from "../src/commands/new.mjs";
 import { engine } from "../src/engine.mjs";
-import { sdkDir } from "../src/util.mjs";
+import { sdkDir, tempDir } from "../src/util.mjs";
 
 const bin = path.join(sdkDir, "bin", "ntvp.mjs");
 /** A port unlikely to be taken, different per test so a lingering one cannot confuse the next. */
@@ -20,7 +20,7 @@ const port = () => next++;
 
 /** A theme project to serve. */
 function dir() {
-  const root = mkdtempSync(path.join(os.tmpdir(), "ntvp-dev-"));
+  const root = tempDir("ntvp-dev");
   return create({ name: "Dev probe", dir: path.join(root, "probe"), capability: "theme" }).target;
 }
 

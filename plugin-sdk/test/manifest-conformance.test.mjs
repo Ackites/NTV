@@ -4,9 +4,9 @@
 // unsuffixed texts and for a language. Needs the engine (built on demand); skipped without it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
+import { tempDir } from "../src/util.mjs";
 import { parseManifest, ManifestError } from "../src/manifest.mjs";
 import { call, engine } from "../src/engine.mjs";
 
@@ -55,7 +55,7 @@ try {
   available = false;
 }
 
-const dir = available ? mkdtempSync(path.join(os.tmpdir(), "ntvp-conformance-")) : "";
+const dir = available ? tempDir("ntvp-conformance") : "";
 
 /** The engine's manifest result, as { value } or { error }. */
 async function fromEngine(source, language) {

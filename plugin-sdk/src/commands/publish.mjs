@@ -10,7 +10,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { check } from "./check.mjs";
 import { manifestLanguages, parseManifest } from "../manifest.mjs";
-import { color, fail, humanSize, log } from "../util.mjs";
+import { color, dropTempDir, fail, humanSize, log, tempDir } from "../util.mjs";
 
 /** The index format version the app reads (lib/plugin-index.ts INDEX_FORMAT). */
 export const INDEX_FORMAT = 2;
@@ -111,15 +111,13 @@ export async function cli(argv) {
   if (code !== 0) return code;
   const { project } = await import("../project.mjs");
   const { build } = await import("./build.mjs");
-  const { mkdtempSync, rmSync } = await import("node:fs");
-  const os = await import("node:os");
   const { entry } = project(positional[0]);
-  const outDir = mkdtempSync(path.join(os.tmpdir(), "ntvp-publish-"));
+  const outDir = tempDir("ntvp-publish");
   let built;
   try {
     built = await build({ entry, outDir, sourcemap: false, quiet: true });
   } finally {
-    rmSync(outDir, { recursive: true, force: true });
+    dropTempDir(outDir);
   }
   const m = built.manifest;
   // What the user is shown when adding it, so it can be read before anyone else reads it

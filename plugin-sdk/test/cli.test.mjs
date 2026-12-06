@@ -2,11 +2,10 @@
 // the commands actually accept (a promise in --help that the code does not keep is a bug of its own).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { configOf, main, parseArgs } from "../src/cli.mjs";
-import { sdkDir } from "../src/util.mjs";
+import { sdkDir, tempDir } from "../src/util.mjs";
 
 test("options, flags, repeatable lists and positionals", () => {
   const { options, positional } = parseArgs(["./p", "catalog.list", "hot", "--config", "A=1", "--config", "B=2", "--offline", "--out", "d"], {
@@ -116,7 +115,7 @@ test("run and record tell a target from a call", async () => {
   }
   // A bare file name shaped like a call (`theme.js` in the current directory) is the target only
   // when it exists and a call follows it
-  const dir = mkdtempSync(path.join(os.tmpdir(), "ntvp-target-"));
+  const dir = tempDir("ntvp-target");
   writeFileSync(path.join(dir, "theme.js"), "");
   const cwd = process.cwd();
   process.chdir(dir);

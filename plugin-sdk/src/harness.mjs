@@ -15,12 +15,11 @@
 //     assert.equal(page.items[0].title, "霸王别姬");
 //   });
 import path from "node:path";
-import { mkdtempSync } from "node:fs";
-import os from "node:os";
 import { build } from "./commands/build.mjs";
 import { call as engineCall } from "./engine.mjs";
 import { stackMapper } from "./stack.mjs";
 import { project } from "./project.mjs";
+import { tempDir } from "./util.mjs";
 
 /**
  * Builds a plugin project and returns a handle that runs its calls in the sandbox.
@@ -31,7 +30,8 @@ import { project } from "./project.mjs";
  */
 export async function plugin(options = {}) {
   const { root, entry } = project(options.target);
-  const outDir = mkdtempSync(path.join(os.tmpdir(), "ntvp-harness-"));
+  // The bundle has to outlive this function (every call runs it), so it goes when the process does
+  const outDir = tempDir("ntvp-harness");
   const built = await build({ entry, outDir, sourcemap: true, quiet: true });
   const base = {
     config: options.config,

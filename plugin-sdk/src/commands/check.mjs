@@ -9,15 +9,14 @@
 // bundle is what the app runs and therefore what is linted.
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { build } from "./build.mjs";
 import { lint } from "../lint.mjs";
 import { manifestLanguages, parseManifest } from "../manifest.mjs";
 import { project } from "../project.mjs";
-import { color, fail, log, sdkDir } from "../util.mjs";
+import { color, dropTempDir, fail, log, sdkDir, tempDir } from "../util.mjs";
 
 const run = promisify(execFile);
 
@@ -73,12 +72,12 @@ export async function check({ target, strict = false } = {}) {
 
   // Building validates the manifest and gives the bundle the rest of the checks read
   // Into a temporary directory: checking leaves nothing behind (a single plugin file has no dist/)
-  const outDir = mkdtempSync(path.join(os.tmpdir(), "ntvp-check-"));
+  const outDir = tempDir("ntvp-check");
   let built;
   try {
     built = await build({ entry, outDir, sourcemap: false, quiet: true });
   } finally {
-    rmSync(outDir, { recursive: true, force: true });
+    dropTempDir(outDir);
   }
   log.ok(`manifest   ${color.dim(`${built.manifest.id} v${built.manifest.version}, api ${built.manifest.api}`)}`);
 

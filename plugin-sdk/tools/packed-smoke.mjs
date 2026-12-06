@@ -11,7 +11,7 @@
 // The engine binary is packed into this platform's engine package; by default the repository's
 // cargo build. Needs the registry for esbuild and TypeScript.
 import { execFileSync, execSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,4 +90,7 @@ step("ntvp test");
 const tested = ntvp(["test", "--no-check"], demo);
 if (!/pass [1-9]/.test(tested) || /fail [1-9]/.test(tested)) throw new Error(`test failed:\n${tested}`);
 
-console.log(`✓ the packed SDK works outside the repository (${work})`);
+// Kept only when something above threw (the error shows its path for inspection); the happy path
+// leaves nothing behind, like every other temporary build
+rmSync(work, { recursive: true, force: true });
+console.log("✓ the packed SDK works outside the repository");

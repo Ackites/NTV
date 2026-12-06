@@ -5,13 +5,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
-import os from "node:os";
+import { mkdirSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { create } from "../src/commands/new.mjs";
 import { engine } from "../src/engine.mjs";
 import { CAPABILITIES } from "../src/manifest.mjs";
-import { sdkDir } from "../src/util.mjs";
+import { sdkDir, tempDir } from "../src/util.mjs";
 
 let available = true;
 try {
@@ -20,7 +19,7 @@ try {
   available = false;
 }
 
-const root = mkdtempSync(path.join(os.tmpdir(), "ntvp-templates-"));
+const root = tempDir("ntvp-templates");
 const ntvp = path.join(sdkDir, "bin", "ntvp.mjs");
 
 test("a scaffolded project depends on the SDK that made it, and keeps no placeholder", { skip: available ? false : "engine not available" }, () => {

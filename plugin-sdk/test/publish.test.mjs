@@ -5,11 +5,10 @@
 // Skipped outside the NTV repository, where the app's source is not there to read the rules from.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { INDEX_FORMAT, writeIndex } from "../src/commands/publish.mjs";
-import { sdkDir } from "../src/util.mjs";
+import { sdkDir, tempDir } from "../src/util.mjs";
 
 const appSource = path.join(sdkDir, "..", "lib", "plugin-index.ts");
 const skip = existsSync(appSource) ? false : "outside the repository";
@@ -38,7 +37,7 @@ function asTheAppReads(index, source) {
 }
 
 test("the index written is one the app reads whole", { skip }, () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "ntvp-index-"));
+  const dir = tempDir("ntvp-index");
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     path.join(dir, "one.js"),
@@ -86,7 +85,7 @@ test("the index written is one the app reads whole", { skip }, () => {
 });
 
 test("every language a manifest carries reaches the index, not only en and zh", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "ntvp-index-"));
+  const dir = tempDir("ntvp-index");
   writeFileSync(
     path.join(dir, "a.js"),
     plugin(["// @id a", "// @name 甲", "// @name:en Alpha", "// @name:ja アルファ", "// @version 1", "// @api 2", "// @provides theme"]),
@@ -98,7 +97,7 @@ test("every language a manifest carries reaches the index, not only en and zh", 
 });
 
 test("a file that is not a plugin is named, and a broken index is refused rather than overwritten", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "ntvp-index-"));
+  const dir = tempDir("ntvp-index");
   writeFileSync(path.join(dir, "a.js"), plugin(["// @id a", "// @name A", "// @version 1", "// @api 2", "// @provides theme"]));
   writeFileSync(path.join(dir, "helper.js"), "export const helper = 1;\n");
   assert.throws(() => writeIndex(dir), /helper\.js is not a plugin the index can list/);

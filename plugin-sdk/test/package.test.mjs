@@ -2,12 +2,12 @@
 // is exercised by running the SDK from this repository, so it is checked here.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
-import os from "node:os";
+import { execFileSync, execSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { platformPackage } from "../tools/platform-package.mjs";
-import { sdkDir } from "../src/util.mjs";
+import { sdkDir, tempDir } from "../src/util.mjs";
 
 const repoLicense = path.join(sdkDir, "..", "LICENSE");
 
@@ -18,7 +18,7 @@ test("the SDK's license is the repository's, word for word", { skip: existsSync(
 });
 
 test("a platform package carries the license with its binary", () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "ntvp-license-"));
+  const dir = tempDir("ntvp-license");
   const made = platformPackage("linux-x64", path.join(sdkDir, "bin", "ntvp.mjs"), dir);
   assert.ok(existsSync(path.join(made.dir, "LICENSE")));
   const manifest = JSON.parse(readFileSync(path.join(made.dir, "package.json"), "utf8"));
@@ -54,4 +54,28 @@ test("the published SDK ships every file it imports, and its license", () => {
   const manifest = JSON.parse(readFileSync(path.join(sdkDir, "package.json"), "utf8"));
   for (const target of Object.values(manifest.exports)) assert.ok(files.has(target.replace(/^\.\//, "")), target);
   for (const target of Object.values(manifest.bin)) assert.ok(files.has(target.replace(/^\.\//, "")), target);
+});
+
+test("a temporary build is swept when the process ends", () => {
+  // `ntvp run` and the harness build into a temporary directory on every call. Left behind they
+  // pile up: a few hundred after a day of test runs, which is what this guards against. The probe
+  // is a file run without a shell, so no quoting differs between platforms.
+  const dir = tempDir("ntvp-sweep");
+  const probe = path.join(dir, "probe.mjs");
+  writeFileSync(
+    probe,
+    [
+      `import { tempDir, dropTempDir } from ${JSON.stringify(pathToFileURL(path.join(sdkDir, "src", "util.mjs")).href)};`,
+      'const kept = tempDir("ntvp-selftest-kept");',
+      'const dropped = tempDir("ntvp-selftest-dropped");',
+      "dropTempDir(dropped);",
+      "console.log(JSON.stringify({ kept, dropped }));",
+    ].join("\n"),
+  );
+  const out = execFileSync(process.execPath, [probe], { encoding: "utf8" });
+  const { kept, dropped } = JSON.parse(out.trim());
+  // Dropped at once, and the one still in use went when the process exited
+  assert.equal(existsSync(dropped), false, dropped);
+  assert.equal(existsSync(kept), false, `${kept} outlived the process`);
+  rmSync(dir, { recursive: true, force: true });
 });

@@ -2,9 +2,9 @@
 // blocks a working plugin, a missed one ships a plugin that fails on the user's phone.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { tempDir } from "../src/util.mjs";
 import { MAX_SIZE, build, withVersion } from "../src/commands/build.mjs";
 
 const HEAD = [
@@ -19,7 +19,7 @@ const HEAD = [
 
 /** Builds a project whose entry is `code` (plus `files`, path → source); resolves or rejects as build does. */
 async function built(code, files = {}) {
-  const root = mkdtempSync(path.join(os.tmpdir(), "ntvp-build-"));
+  const root = tempDir("ntvp-build");
   mkdirSync(path.join(root, "src"), { recursive: true });
   for (const [name, source] of Object.entries(files)) writeFileSync(path.join(root, "src", name), source);
   const entry = path.join(root, "src", "index.ts");
@@ -87,7 +87,7 @@ test("--version replaces @version, and a block without one is refused", () => {
 });
 
 test("an invalid manifest is refused before anything is bundled", async () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "ntvp-build-"));
+  const root = tempDir("ntvp-build");
   const entry = path.join(root, "index.ts");
   writeFileSync(entry, `${HEAD.replace("@api 2", "@api 9")}\nexport const theme = {};\n`);
   await assert.rejects(build({ entry, outDir: path.join(root, "dist"), quiet: true }), /api/i);

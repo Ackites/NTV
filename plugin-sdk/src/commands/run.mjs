@@ -5,13 +5,12 @@
 // the project's tests) need no network: `ntvp run ... --offline --fixtures fixtures/index.json`.
 // The fixtures go to <project>/fixtures, or the directory `--into` names; a second recording adds to them.
 import path from "node:path";
-import { existsSync, mkdtempSync } from "node:fs";
-import os from "node:os";
+import { existsSync } from "node:fs";
 import { build } from "./build.mjs";
 import { call } from "../engine.mjs";
 import { stackMapper } from "../stack.mjs";
 import { project } from "../project.mjs";
-import { color, fail, log } from "../util.mjs";
+import { color, dropTempDir, fail, log, tempDir } from "../util.mjs";
 
 /**
  * A call name as the engine takes it: `<extension point>.<function>`, the plugin-level `validate`,
@@ -56,28 +55,33 @@ export async function cli(argv, command) {
   });
 
   const { root, entry } = project(target);
-  const outDir = mkdtempSync(path.join(os.tmpdir(), "ntvp-run-"));
-  const built = await build({ entry, outDir, sourcemap: true, quiet: true });
+  const outDir = tempDir("ntvp-run");
+  try {
+    const built = await build({ entry, outDir, sourcemap: true, quiet: true });
 
-  const record = command === "record" ? path.resolve(options.into ?? path.join(root, "fixtures")) : undefined;
-  const result = await call(built.file, name, args, {
-    config: configOf(options.config),
-    fixtures: (options.fixtures ?? []).map((f) => path.resolve(f)),
-    offline: Boolean(options.offline),
-    storage: options.storage ? path.resolve(options.storage) : undefined,
-    raw: Boolean(options.raw),
-    language: options.language,
-    record,
-  });
+    const record = command === "record" ? path.resolve(options.into ?? path.join(root, "fixtures")) : undefined;
+    const result = await call(built.file, name, args, {
+      config: configOf(options.config),
+      fixtures: (options.fixtures ?? []).map((f) => path.resolve(f)),
+      offline: Boolean(options.offline),
+      storage: options.storage ? path.resolve(options.storage) : undefined,
+      raw: Boolean(options.raw),
+      language: options.language,
+      record,
+    });
 
-  // The sandbox names lines of the bundle: shown as the project's own files and lines
-  const toSource = (built.map && stackMapper(built.map, root)) || ((t) => t);
-  if (!options.quiet) process.stderr.write(toSource(result.log));
-  if (!result.ok) {
-    log.error(toSource(result.error));
-    return 1;
+    // The sandbox names lines of the bundle: shown as the project's own files and lines
+    const toSource = (built.map && stackMapper(built.map, root)) || ((t) => t);
+    if (!options.quiet) process.stderr.write(toSource(result.log));
+    if (!result.ok) {
+      log.error(toSource(result.error));
+      return 1;
+    }
+    console.log(JSON.stringify(result.value, null, 2));
+    if (record) log.ok(`fixtures in ${color.dim(path.relative(process.cwd(), record))}`);
+    return 0;
+  } finally {
+    // The bundle and its map are read by now; nothing waits on them past here
+    dropTempDir(outDir);
   }
-  console.log(JSON.stringify(result.value, null, 2));
-  if (record) log.ok(`fixtures in ${color.dim(path.relative(process.cwd(), record))}`);
-  return 0;
 }

@@ -8,11 +8,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
-import os from "node:os";
+import { cpSync, existsSync, mkdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { engine } from "../src/engine.mjs";
-import { sdkDir } from "../src/util.mjs";
+import { sdkDir, tempDir } from "../src/util.mjs";
 
 let available = true;
 try {
@@ -26,7 +25,7 @@ const ntvp = path.join(sdkDir, "bin", "ntvp.mjs");
 
 /** A copy of the example with the SDK linked in, as installing its dependency would. */
 function copy() {
-  const dir = path.join(mkdtempSync(path.join(os.tmpdir(), "ntvp-quark-")), "quark");
+  const dir = path.join(tempDir("ntvp-quark"), "quark");
   cpSync(path.join(sdkDir, "examples", "quark"), dir, {
     recursive: true,
     filter: (src) => !/[\\/](node_modules|dist)$/.test(src),
