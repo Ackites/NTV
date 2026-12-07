@@ -90,8 +90,11 @@ main(() => {
   checkLock();
   const sums = apks.map((apk) => `${createHash("sha256").update(readFileSync(apk)).digest("hex")}  ${path.basename(apk)}`);
   writeFileSync(path.join(build, "SHA256SUMS"), `${sums.join("\n")}\n`);
+  // The manifest the installed app reads to find this release, beside the APKs it describes
+  const manifest = writeManifest(build);
   console.log("release packages:");
   for (const apk of apks) console.log(`  ${path.relative(repo, apk)} (${(statSync(apk).size / 1024 / 1024).toFixed(1)} MB)`);
+  console.log(`  build/update.json (${manifest.version}, build ${manifest.build}, ${Object.keys(manifest.apks).join(", ")})`);
   if (values.install) install(app, apks, values.abi, values.serial);
 });
 
