@@ -1,12 +1,13 @@
 // The root page: four tabs on a phone (home, library, search, mine with the floating bottom navigation of ui/tab-layout) and the home page with a top bar on a tablet (pages/main/TabletHome:
 // the search box expanding in place and "我的" a separate two column page). No page carries a title and the content starts at the top. An unselected tab is hidden rather than unmounted, keeping its scroll position and the rest when switched back to.
-// The home page and search load only after the media library's settings are read, subscribed plugins are checked for updates once in the background and a chosen theme plugin's theme is applied.
+// The home page and search load only after the media library's settings are read, subscribed plugins and the app itself are checked for updates once in the background and a chosen theme plugin's theme is applied.
 // At start-up a logo cover matching the system splash screen sits on top (ui/launch-cover) and fades out to the home page once its rankings are ready,
 // or 1.5 seconds after the settings are read when a plugin is too slow (the home page showing a spinner), so it never stays on the splash screen.
 import { effect, signal, untracked } from "nsh";
 import { t, uiLanguage } from "../lib/i18n";
 import { applyTheme } from "../lib/theme";
 import { autoScan } from "../lib/library/scan";
+import { autoCheckAppUpdate } from "../store/app-update";
 import { catalogReady, primaryKey } from "../store/catalog";
 import { instancesLoaded } from "../store/instances";
 import { languageLoaded } from "../store/language";
@@ -54,6 +55,7 @@ export function Main() {
     setTimeout(hideLaunchCover, 1500);
     untracked(() => {
       void autoCheckUpdates();
+      void autoCheckAppUpdate();
       // Downloads left unfinished last time carry on natively, so polling starts, which the renewal of expired links needs
       startDownloadPolling();
     });

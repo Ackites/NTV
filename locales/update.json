@@ -1,0 +1,67 @@
+{
+  "_version": 2,
+  "update.title": {
+    "en": "App update",
+    "zh": "应用更新"
+  },
+  "update.check": {
+    "en": "Check for updates",
+    "zh": "检查更新"
+  },
+  "update.checking": {
+    "en": "Checking…",
+    "zh": "检查中…"
+  },
+  "update.up_to_date": {
+    "en": "Up to date",
+    "zh": "已是最新版本"
+  },
+  "update.available": {
+    "en": "Version %{version} available",
+    "zh": "有新版本 %{version}"
+  },
+  "update.new_version": {
+    "en": "New version %{version}",
+    "zh": "新版本 %{version}"
+  },
+  "update.download": {
+    "en": "Update",
+    "zh": "更新"
+  },
+  "update.downloading": {
+    "en": "Downloading %{percent}%",
+    "zh": "下载中 %{percent}%"
+  },
+  "update.install": {
+    "en": "Install",
+    "zh": "安装"
+  },
+  "update.skip": {
+    "en": "Skip this version",
+    "zh": "跳过此版本"
+  },
+  "update.retry": {
+    "en": "Retry",
+    "zh": "重试"
+  },
+  "update.check_failed": {
+    "en": "Could not check for updates: %{reason}",
+    "zh": "检查更新失败：%{reason}"
+  },
+  "update.download_failed": {
+    "en": "Download failed: %{reason}",
+    "zh": "下载失败：%{reason}"
+  },
+  "update.manifest_invalid": {
+    "en": "The update information is unavailable",
+    "zh": "更新信息不可用"
+  },
+  "update.install_failed": {
+    "en": "The installer could not be opened",
+    "zh": "无法打开安装程序"
+  },
+  "update.no_apk": {
+    "en": "This release has no package for this device",
+    "zh": "该版本没有适配此设备的安装包"
+  }
+}

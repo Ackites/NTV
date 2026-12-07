@@ -37,6 +37,9 @@ final class Http {
     /** The connection and read timeouts (ms). */
     private static final int TIMEOUT_MS = 15_000;
 
+    /** The read timeout of the update download (ms): a long single response from a CDN, not a playback read that has to fail fast. */
+    private static final int UPDATE_TIMEOUT_MS = 60_000;
+
     /** The headers dropped when hopping to another origin: credentials only valid for the site the request started at. */
     private static final String[] CREDENTIALS = {"Authorization", "Cookie", "Proxy-Authorization"};
 
@@ -69,7 +72,22 @@ final class Http {
 
     private static TransferHub hub;
 
+    /** The client of the app's own update download ({@link Updater}), built on the first one. */
+    private static OkHttpClient updates;
+
     private Http() {}
+
+    /**
+     * The client the app's update download uses: the shared setup (connection pool, TLS fallback, dropping credentials across origins) with
+     * a longer read timeout, since a release asset comes from GitHub's CDN over one long response and a phone on a slow link may pause
+     * longer than playback would tolerate.
+     */
+    static synchronized OkHttpClient updates() {
+        if (updates == null) {
+            updates = CLIENT.newBuilder().readTimeout(UPDATE_TIMEOUT_MS, TimeUnit.MILLISECONDS).build();
+        }
+        return updates;
+    }
 
     /**
      * The concurrent range transfer (one per process). Its client uses HTTP/1.1 only: HTTP/2 would merge several requests into one TCP connection,

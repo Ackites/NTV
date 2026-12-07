@@ -240,6 +240,27 @@ node tools/fake-cms.mjs http://127.0.0.1:8090/hls/index.m3u8 http://127.0.0.1:80
 - 把假站点加成播放源（`http://127.0.0.1:8090/api.php/provide/vod/`）后，「选择播放源」的「全部结果」里测试片没有海报；
 - 后两项假站点的日志都是 64 MiB 左右再加上途中缓冲的量（比如 `/endless/ 98.8 MiB sent`），`adb shell dumpsys meminfo com.ntv.app` 的 Native Heap 不涨。没有这个补丁时，插件的请求会一直收到 15 秒的请求超时（MuMu 上收了 1.7 GB，Native Heap 超过 1 GB），最后报「请求超时」。
 
+## 应用内更新
+
+清单和 APK 都来自 GitHub，所以用本地服务器代替一个 release（见 `docs_zh/release.md`「应用内更新」）。用同一个签名密钥打两个包，一个是已安装的，一个是「新版本」：
+
+```sh
+node -e "const f='nsh.json',j=require('./'+f);j.version='1.0.1';j.build=2;require('fs').writeFileSync(f,JSON.stringify(j,null,2)+'
+')"
+NSH_RUNTIME=$(node tools/nsh-runtime.mjs) nsh package --target android --abi x86_64 --out /tmp/newer   # 更新包
+git checkout nsh.json
+NSH_RUNTIME=$(node tools/nsh-runtime.mjs) nsh package --target android --abi x86_64 --out /tmp/running # 装在设备上的
+```
+
+把 `/tmp/newer/NTV.apk` 以 `NTV-1.0.1-x86_64.apk` 的名字放到一个目录里，旁边放 `update.json` 指向它并填上真实的 `sha256` 与 `size`（格式见 release.md，`notes` 写 `en` 和 `zh`），用 HTTP 伺服这个目录，`adb reverse tcp:8099 tcp:8099`，把 `lib/app-update.ts` 里的 `RELEASE` 指向 `http://127.0.0.1:8099/`，再装 `/tmp/running/NTV.apk`（设备上若装过发布密钥签名的包，要先卸载：Android 拒绝换了密钥签名的更新，这时 `nsh package --run` 只会把旧应用重新拉起来）。
+
+- 启动检查之后「我的」里写「关于 · 有新版本 1.0.1」，「关于」页多出「应用更新」一行，右侧徽章是版本号；
+- 更新页按界面语言显示更新说明，点「更新」开始下载（按钮上写百分比），下完变成「安装」，点它弹出系统的安装确认（首次还会让你允许安装未知应用）；确认后应用被替换并退出；
+- 重新打开新版本，更新页显示「已是最新版本」；
+- 点「跳过此版本」后，入口回到只写版本号、更新页显示「已是最新版本」，直到出现更高的 build；
+- 清单里的 `sha256` 与 APK 不一致时下载失败，提示「下载失败：更新包的校验和不匹配」，且不留下文件；在系统确认框上点「取消」会显示原因并给出「重试」；
+- 测完把 `RELEASE` 改回去。
+
 ## 回归清单（升级 nsh 或发布前）
 
 1. 首页：有播放历史时第一排为「继续观看」（带进度），其后是分类方块与各榜单海报行；「全部」进入榜单页，滑到底加载更多。插件页把首页来源切到 TMDB（填令牌）后首页与搜索换成 TMDB。
@@ -249,4 +270,4 @@ node tools/fake-cms.mjs http://127.0.0.1:8090/hls/index.m3u8 http://127.0.0.1:80
 5. 断流重试、去广告、音频解码（上面三节）。画面：适应 / 填充 / 16:9 / 4:3 在非全屏与全屏下各看一次（填充不应溢出到视频下方的内容），退到后台再回来画面接着出；HDR 片源只能在有 HDR 屏的真机上看。
 6. 播放一会儿后返回：详情按钮为「继续播放」，首页第一排为「继续观看」；详情页点「收藏」后出现在我的 → 收藏；历史、收藏页「编辑」后可删除。
 7. 插件：按地址订阅一个插件与一个插件仓库（见 [plugins/debugging.md](plugins/debugging.md#在真机上试)），检查更新；选用液态玻璃主题，看底部导航与返回钮的玻璃效果，再恢复默认。
-8. 响应大小上限（上一节）。
+8. 响应大小上限、应用内更新（上面两节）。

@@ -31,6 +31,8 @@ export type Route =
   | { name: "gallery" }
   | { name: "language" }
   | { name: "about" }
+  /** A newer release of the app: its notes, downloading it and handing it to the system installer. */
+  | { name: "app-update" }
   /** The open source licenses, and one component's (its index in lib/licenses' list). */
   | { name: "licenses" }
   | { name: "license"; index: number }
@@ -90,6 +92,7 @@ const PANE_ROUTE_NAMES = [
   "plugin-index",
   "language",
   "about",
+  "app-update",
   "licenses",
   "license",
   "gallery",

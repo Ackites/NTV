@@ -31,8 +31,19 @@ Before building, the workflow runs `node tools/check-release.mjs <tag>`: the tag
 | `NTV-<version>-armeabi-v7a.apk` | Old 32-bit phones |
 | `NTV-<version>-x86_64.apk` | Emulators |
 | `SHA256SUMS` | The checksums, for `sha256sum -c SHA256SUMS` |
+| `update.json` | The manifest the installed app reads to find this release (below) |
 
 Running the Release workflow by hand (Actions → Release → Run workflow) builds and signs the same way without drafting a release: the APKs stay with the run as an artifact, to try a build before tagging it.
+
+## In-app updates
+
+The installed app finds a new release through `update.json`, an asset of the release beside the APKs (`tools/update-manifest.mjs`, which `tools/release-android.mjs` runs after the APKs): the version, the build number, the release notes in English and Chinese (the two halves of the version's `CHANGELOG.md` entry, split at its `---`) and, per ABI, the APK's file name, SHA-256 and size.
+
+- The app reads it from `releases/latest/download/update.json` and resolves each APK name against the same path, so the manifest carries no repository and a fork only changes `RELEASE` in `lib/app-update.ts`. `latest` skips drafts and prereleases, which is why **a draft release offers no update until it is published**.
+- It needs no GitHub API call, so there is no rate limit and no token.
+- It is not signed, and does not need to be: it is fetched over HTTPS from github.com, the APK is checked against the manifest's SHA-256 before it is installed, and Android refuses an APK that is not signed with the release key anyway. A tampered manifest can therefore only name a version that does not install, not get other code installed.
+- Every release must raise `build`: the app offers an update only when the manifest's build is higher, and Android refuses to install one that is not (`tools/check-release.mjs` checks it against the previous release's).
+- A release built for only some ABIs (`--abi`) describes only those, and a device of another ABI is told the release has no package for it.
 
 ## Signing
 

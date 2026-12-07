@@ -2,6 +2,7 @@
 import type { JSX } from "nsh";
 import type { Route } from "../nav";
 import { About } from "./About";
+import { AppUpdate } from "./AppUpdate";
 import { Catalogs } from "./Catalogs";
 import { DownloadDetail } from "./DownloadDetail";
 import { Downloads } from "./Downloads";
@@ -56,6 +57,8 @@ export function renderRoute(route: Route): JSX.Element {
       return <Language />;
     case "about":
       return <About />;
+    case "app-update":
+      return <AppUpdate />;
     case "licenses":
       return <Licenses />;
     case "license":

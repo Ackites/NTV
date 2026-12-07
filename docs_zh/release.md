@@ -31,8 +31,20 @@
 | `NTV-<版本>-armeabi-v7a.apk` | 老的 32 位手机 |
 | `NTV-<版本>-x86_64.apk` | 模拟器 |
 | `SHA256SUMS` | 校验和，用 `sha256sum -c SHA256SUMS` 校验 |
+| `update.json` | 已安装的应用据此发现这个版本的清单（见下） |
 
 手动运行 Release 工作流（Actions → Release → Run workflow）会照样构建、签名，但不建 Release：APK 作为产物留在那次运行里，打标签前可以先试一个包。
+
+
+## 应用内更新
+
+已安装的应用通过 `update.json` 发现新版本，它和 APK 一起作为 release 的附件（`tools/update-manifest.mjs`，由 `tools/release-android.mjs` 在打完 APK 后调用）：版本号、build 号、中英文更新说明（`CHANGELOG.md` 里该版本条目以 `---` 分开的两半），以及每个 ABI 的 APK 文件名、SHA-256 和大小。
+
+- 应用从 `releases/latest/download/update.json` 读取，APK 的名字也按同一路径解析，所以清单里不写仓库地址，分支项目只需要改 `lib/app-update.ts` 里的 `RELEASE`。`latest` 会跳过草稿和预发布，所以**草稿状态的 release 不会被当成更新，发布后才会**。
+- 不用调 GitHub API，没有频率限制，也不需要 token。
+- 清单没有签名，也不需要：它经 HTTPS 从 github.com 取回，APK 安装前要先对上清单里的 SHA-256，而 Android 本来就拒绝不是用发布密钥签名的 APK。所以篡改清单最多只能指向一个装不上的版本，装不进别的代码。
+- 每次发布都必须提高 `build`：只有清单里的 build 更高应用才提示更新，Android 也拒绝安装没提高的（`tools/check-release.mjs` 会与上一个 release 比对）。
+- 只打了部分 ABI（`--abi`）的构建，清单里也只有这些；其他 ABI 的设备会看到「该版本没有适配此设备的安装包」。
 
 ## 签名
 

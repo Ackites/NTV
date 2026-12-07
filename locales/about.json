@@ -15,9 +15,5 @@
   "about.licenses": {
     "en": "Open source licenses",
     "zh": "开源许可"
-  },
-  "about.tmdb": {
-    "en": "This product uses the TMDB API but is not endorsed or certified by TMDB.",
-    "zh": "本产品使用了 TMDB API，但未获得 TMDB 的认可或认证。"
   }
 }

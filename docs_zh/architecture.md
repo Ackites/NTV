@@ -124,6 +124,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `library.ts` | `ntv.library.v1` | 片库目录（播放源实例 + 插件给的目录 path + 显示名 + 包含它的片库目录 `within`）与上次全部扫完的时间；删目录时连同它扫到的影片一起删，在别的片库目录里面的把影片交给那个目录 |
 | `library-index.ts` | 文件 `<应用数据目录>/library/index.json`（ntv-native 的 `LibraryFiles`） | 片库的索引：扫描到的影片（播放源实例 + 影片 id、片名、年份、类型、所在目录、第一次扫到的时间、手动选的匹配）与刮削结果。可能上千条，不放 Storage；启动时读一次，改动后 1 秒内合并写一次（先写临时文件再改名）；读完前已改过时合并 |
 | `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例、清晰度偏好、字幕大小与底色（全局）；跳过片头片尾（按影视，多季的剧各季共用，最多 300 部） |
+| `app-update.ts` | `ntv.update.v1` | 应用自身的更新：只存用户跳过的 build；启动时检查到的新版本放在内存里（能自装更新的平台即 Android，每次启动检查一次），下载/安装状态在下载中或安装确认弹出时从原生 `Update` 轮询 |
 | `downloads.ts` | —（下载列表在原生的下载数据库里） | 离线下载：一集一个，id 为“影视 + 线路名 + 选集下标”，下载的这一集（`PlayMedia`）与元数据（影视快照、播放源实例与影片、下载时的播放源名、线路、选集、原选集）存在下载里；分组标题与离线播放写播放源名：播放源还在用它现在的名字，删了用下载时记下的；读不了的下载（旧格式、数据坏了：原生那边启动时认不出这一集，或这里认不出元数据）连同已下载的数据一起删掉；按影视分组、离线播放的线路（按文件标识读本地缓存）；链接过期的（`renew`）用原选集再解析、`Downloads.renew` 交回新地址。有进行中的下载时，没有页面在看也每 5 秒轮询一次（续期要用） |
 
 存储键带版本号；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
@@ -135,6 +136,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | 模块 | 内容 |
 |---|---|
 | `plugin-source.ts` | 订阅地址整理（GitHub 文件页转原始地址）、下载（≤ 512 KB：一超过就停止下载，`read-limit.ts`；20 秒）、粘贴的脚本的识别（`==NTVPlugin==`）与校验、清单校验、更新判定（新增域名要确认）、权限说明文案 |
+| `app-update.ts` | 应用更新检查（不持久化）：读取 release 清单（`releases/latest/download/` 下的 `update.json`，用 `read-limit.ts` 限 ≤ 64 KB、20 秒超时），校验后与本 build 比较；每个 APK 的名字按该 release 解析（跑出去的名字丢弃），更新说明取界面语言那一份。下载与安装在 ntv-player 的 `Update` |
 | `plugin-install.ts` | 安装：id 冲突检查 → 确认框 → 订阅（添加插件页与仓库页共用）；粘贴的脚本（`installScript`）与已粘贴的插件 id 相同时是更新（新增域名在确认框里列出） |
 | `plugin-index.ts` | 插件仓库（`ntvPluginIndex: 2`）解析：相对地址换成绝对地址，每个插件的 `provides` 只认识的（用于按功能筛选） |
 | `config-fields.ts` | 配置项的取值规则（与 Rust `domain/config.rs` 一致）：必填与可选、开关与选项的默认值、要存下的完整配置 |
@@ -175,7 +177,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `PluginIndex.tsx` | 插件仓库：列出插件，已装的标出，其余逐个添加；删除仓库 |
 | `Sources.tsx`、`SourceAdd.tsx`、`SourceEdit.tsx` | 播放源实例：列表（不可用的标出，缺插件级登录凭据的标“需要登录”，开关启用，长按调整顺序）；添加（先选插件，只有一个能添加的时直接用它，只能有一个播放源、已经有了的标“已添加”、点不了；表单按 `@field` 生成，加名称（没有实例配置项的插件默认用插件名，第一个配置项是选项时默认用选中项的显示名，`lib/config-fields.ts` 的 `defaultInstanceName`），`source.validate` 测试并整理配置项，重复的不加；凭据是实例级的可扫码登录，登录后接着测试并保存）；改名、改开关与选项、重新扫码换凭据（测试通过才换）、删除 |
 | `Mine.tsx`、`Settings.tsx` | “我的”：播放历史、收藏、下载；“功能”：首页来源（写名称）、播放源与网页解析（写启用数；网页解析只在装了这类插件时列出）、主题（写名称）、插件（写数量）；关于（写版本）；组件展示只在开发构建（`appInfo().development`）里有入口。入口清单在 `mine/entries.ts`：手机的 `Mine.tsx` 画成分组列表；平板的 `Settings.tsx` 是左右分栏（左栏 `ui/sidebar.tsx`：粗标题的分组列表，选中项衬底；右栏是 `paneStack`，第一页是左栏选中的项、不显示返回钮——`ui/pane.ts` 提供在右栏导航栈外，`Page` 按创建时右栏的页数判断） |
-| `About.tsx` | 关于：logo、名称、版本（取自构建时的 `nsh.json`），开源许可的入口，以及 TMDB API 条款要求的署名 |
+| `About.tsx` | 关于：logo、名称、版本（取自构建时的 `nsh.json`）、应用更新入口、开源许可的入口 |
 | `Licenses.tsx` | 开源许可：应用分发的每个第三方组件（`lib/licenses.ts` 读一次生成的 `assets/licenses.json`），分原生库、Android 库、Rust 库放在虚拟列表里；点开一项显示它的许可证全文 |
 
 ### 播放源匹配（找片与播放的衔接）
@@ -307,7 +309,7 @@ nsh.json 只能配权限，声明不了服务；但 nsh 打包时会把 AAR 里�
 - **去广告**：Media3 下载器只认它自己那个 final 的列表解析器，所以在数据源这一层做：`AdFreeDataSource` 识别播放列表（Content-Type 含 mpegurl、`.m3u8`、或开头是 `#EXTM3U`），整份读出经 `ads::strip` 过滤再交出。缓存里存的是去过广告的列表，下载器不取广告分片，离线播放也干净（实测 lz 站一集 706 片 → 692 片）。
 - **这一集**：TSX 先经 `playUrlOf` 解析出 `PlayMedia`（网页播放页线路也能下），连同元数据（JSON）存在 `DownloadRequest.data`；下载器按它建数据源（要多条连接或能续期的经分段并发传输）。单个文件的 `customCacheKey` 是 `key`：直链换了，下了一半的接着下、在线播放也读本地。
 - **续期**：链接过期时传输引擎通知 `Downloads`，快照里这一项 `renew` 为真；TSX 用原选集再解析，`Downloads.renew` 交回新地址：正在下的从断开处接着下，没在下的换上新地址重新排队。
-- **TSX ↔ Java**：Rust 模块经 `src/jvm.rs` 调 Java 静态方法（引擎线程上 `FindClass` 找不到应用的类，用主线程的上下文 ClassLoader 加载并缓存）。`add` 先请求通知权限（拒绝也照常下载）。进度由 Java 在主线程维护快照，有下载进行时每秒刷新；TSX 轮询 `list`（`store/downloads.ts`：有页面在看时，进行中每秒、否则每 5 秒）。
+- **TSX ↔ Java**：Rust 模块经 `src/jvm.rs` 调 Java 静态方法（引擎线程上 `FindClass` 找不到应用的类，用主线程的上下文 ClassLoader 加载并缓存）。`add` 先请求通知权限（拒绝也照常下载）。进度由 Java 在主线程维护快照，有下载进行时每秒刷新；TSX 轮询 `list`（`store/downloads.ts`：有页面在看时，进行中每秒、否则每 5 秒）。应用内更新走同一座桥：`Update`（`src/update.rs` → `Updater.java`）报告设备 ABI，在后台线程把 release 的 APK 下到缓存并边收边校验 SHA-256（共用的 OkHttp 客户端），再经 `PackageInstaller` 会话安装，其状态接收器（`NtvInstallReceiver`）弹出系统确认；下载或安装确认进行时 `store/app-update.ts` 轮询 `status`。
 - 其他平台没有下载：`list` 为空，其余报错。
 
 ### 投屏（`Cast` 模块，`src/cast/` + Java `CastProxy`）

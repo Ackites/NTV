@@ -4,7 +4,9 @@
      NtvPlaybackService：后台播放与投屏的前台服务（mediaPlayback，媒体通知）；
      NtvDownloadJob：Android 14 起的离线下载（用户发起的数据传输作业，没有时长限制）；
      NtvDownloadService：Android 13 及以下的离线下载前台服务（dataSync）；
-     组播权限：投屏搜索电视（SSDP）；唤醒锁：息屏时播放与投屏保持 CPU 与 Wi-Fi。 -->
+     组播权限：投屏搜索电视（SSDP）；唤醒锁：息屏时播放与投屏保持 CPU 与 Wi-Fi；
+     NtvInstallReceiver：应用内更新的安装会话回报状态，收到「待用户确认」时弹出系统的安装确认；
+     安装权限：应用内更新把下载好的 APK 交给系统安装器（Updater）。 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.ntv.player">
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -12,6 +14,7 @@
   <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
   <application>
     <provider
       android:name="com.ntv.player.NtvInit"
@@ -30,5 +33,8 @@
       android:name="com.ntv.player.NtvDownloadService"
       android:exported="false"
       android:foregroundServiceType="dataSync" />
+    <receiver
+      android:name="com.ntv.player.NtvInstallReceiver"
+      android:exported="false" />
   </application>
 </manifest>

@@ -1,5 +1,5 @@
 //! This crate's texts in the language the app shows (see ntv-i18n): the areas of `locales/` it reads, its own and the Java side's
-//! (`codec`, `disc`, `notice`), which `Texts.setLanguage` hands over.
+//! (`codec`, `disc`, `notice`, `update`), which `Texts.setLanguage` hands over.
 
 use std::sync::LazyLock;
 
@@ -13,6 +13,7 @@ pub(crate) static TEXTS: LazyLock<Texts> = LazyLock::new(|| {
         include_str!("../../../locales/downloads.json"),
         include_str!("../../../locales/notice.json"),
         include_str!("../../../locales/smb.json"),
+        include_str!("../../../locales/update.json"),
     ])
 });
 

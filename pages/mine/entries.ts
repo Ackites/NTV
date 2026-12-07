@@ -5,6 +5,7 @@ import { appInfo } from "nsh";
 import { downloadCaption } from "../../lib/download-label";
 import { t, tn } from "../../lib/i18n";
 import type { PaneRoute } from "../../nav";
+import { appUpdateToOffer } from "../../store/app-update";
 import { primaryCatalog } from "../../store/catalog";
 import { allDownloads } from "../../store/downloads";
 import { allFavorites } from "../../store/favorites";
@@ -88,6 +89,12 @@ const RESOLVERS: MineEntry = {
   caption: () => enabledCaption(activeResolvers().length, orderedResolvers().length),
 };
 
+/** About's caption: a newer release found by the start-up check (until skipped), otherwise this build's version. */
+function aboutCaption(): string | undefined {
+  const update = appUpdateToOffer();
+  return update ? t("update.available", { version: update.version }) : versionLabel() || undefined;
+}
+
 /** Other: the language and about, plus the component gallery in a development build (nsh run / dev / test) which a release does not have. */
 export function otherGroups(): MineGroup[] {
   const groups: MineGroup[] = [
@@ -96,7 +103,7 @@ export function otherGroups(): MineGroup[] {
       title: () => t("mine.group.others"),
       entries: [
         { route: { name: "language" }, title: () => t("mine.language"), icon: "globe", color: "blue", caption: () => languageName(languageChoice()) },
-        { route: { name: "about" }, title: () => t("mine.about"), icon: "info", color: "gray", caption: () => versionLabel() || undefined },
+        { route: { name: "about" }, title: () => t("mine.about"), icon: "info", color: "gray", caption: aboutCaption },
       ],
     },
   ];

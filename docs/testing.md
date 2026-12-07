@@ -241,6 +241,27 @@ node tools/fake-cms.mjs http://127.0.0.1:8090/hls/index.m3u8 http://127.0.0.1:80
 - with the fake site added as a playback source (`http://127.0.0.1:8090/api.php/provide/vod/`), the clip under "All results" of "Choose a playback source" shows no poster;
 - for those two, the fake site's log reads about 64 MiB plus what was on the way (`/endless/ 98.8 MiB sent`, say) and the native heap of `adb shell dumpsys meminfo com.ntv.app` stays where it was. Without the patch the plugin's request runs until the 15 second request timeout instead (on MuMu 1.7 GB arrived and the native heap passed 1 GB) and fails with "The request timed out".
 
+## In-app updates
+
+The release manifest and the APK come from GitHub, so a local server stands in for a release (`docs/release.md` "In-app updates"). Build two APKs with the same signing key, the installed one and the "newer" one:
+
+```sh
+node -e "const f='nsh.json',j=require('./'+f);j.version='1.0.1';j.build=2;require('fs').writeFileSync(f,JSON.stringify(j,null,2)+'
+')"
+NSH_RUNTIME=$(node tools/nsh-runtime.mjs) nsh package --target android --abi x86_64 --out /tmp/newer   # the update
+git checkout nsh.json
+NSH_RUNTIME=$(node tools/nsh-runtime.mjs) nsh package --target android --abi x86_64 --out /tmp/running # what is installed
+```
+
+Put `/tmp/newer/NTV.apk` in a directory as `NTV-1.0.1-x86_64.apk` beside an `update.json` naming it with its real `sha256` and `size` (the format is in release.md; `notes` in `en` and `zh`), serve that directory over HTTP, `adb reverse tcp:8099 tcp:8099`, point `RELEASE` in `lib/app-update.ts` at `http://127.0.0.1:8099/` and install `/tmp/running/NTV.apk` (uninstall first when the device carries a release-signed build: Android refuses an update signed with another key, and `nsh package --run` then only relaunches the old app).
+
+- "Mine" reads "About · New version 1.0.1" after the start-up check, and "About" has an "App update" row with the version as a badge;
+- the update page shows the notes in the language the app runs in, "Update" downloads (the button writing the percent) and becomes "Install", which brings up the system's install confirmation ("Allow installing unknown apps" the first time); confirming replaces the app and it closes;
+- starting the new version again, the update page reads "Up to date";
+- "Skip this version" leaves the row at the plain version and the page at "Up to date" until a higher build appears;
+- a manifest whose `sha256` does not match the APK fails the download with "Download failed: the update's checksum does not match" and keeps nothing; refusing the system confirmation shows the reason with "Retry";
+- restore `RELEASE` afterwards.
+
 ## Regression checklist (before upgrading nsh or releasing)
 
 1. Home: with playback history the first row is "Continue watching" (with progress), followed by the category tiles and the poster rows of each list; "All" opens the list page and scrolling to the bottom loads more. After switching the home source to TMDB on the plugin page (filling in the token) the home page and search use TMDB.
@@ -250,4 +271,4 @@ node tools/fake-cms.mjs http://127.0.0.1:8090/hls/index.m3u8 http://127.0.0.1:80
 5. Stream drops and retries, ad stripping, audio decoding (the three sections above). Picture: fit / fill / 16:9 / 4:3 once outside fullscreen and once in fullscreen (fill must not spill onto the content below the video), and the picture comes back after going to the background and returning; HDR sources can only be checked on a real device with an HDR screen.
 6. After playing a while and going back: the detail button reads "Resume" and the first home row is "Continue watching"; favoriting on the detail page shows up in Mine → Favorites; the history and favorites pages can delete after "Edit".
 7. Plugins: subscribe to a plugin and a plugin repository by URL (see [plugins/debugging.md](plugins/debugging.md#trying-it-on-a-device)), check for updates; choose the Liquid Glass theme and look at the glass of the bottom navigation and the back button, then restore the default.
-8. The response size limit (the section above).
+8. The response size limit, and the in-app update (the two sections above).
