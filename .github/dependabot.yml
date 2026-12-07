@@ -5,3 +5,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # The plugin SDK's npm dependencies (esbuild, typescript): caret ranges catch minor versions on
+  # their own, so this is for major versions and security advisories
+  - package-ecosystem: npm
+    directory: /plugin-sdk
+    schedule:
+      interval: weekly
