@@ -8,10 +8,6 @@
     "en": "Check for updates",
     "zh": "检查更新"
   },
-  "update.checking": {
-    "en": "Checking…",
-    "zh": "检查中…"
-  },
   "update.up_to_date": {
     "en": "Up to date",
     "zh": "已是最新版本"

@@ -35,7 +35,6 @@
 
 手动运行 Release 工作流（Actions → Release → Run workflow）会照样构建、签名，但不建 Release：APK 作为产物留在那次运行里，打标签前可以先试一个包。
 
-
 ## 应用内更新
 
 已安装的应用通过 `update.json` 发现新版本，它和 APK 一起作为 release 的附件（`tools/update-manifest.mjs`，由 `tools/release-android.mjs` 在打完 APK 后调用）：版本号、build 号、中英文更新说明（`CHANGELOG.md` 里该版本条目以 `---` 分开的两半），以及每个 ABI 的 APK 文件名、SHA-256 和大小。
