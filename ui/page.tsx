@@ -1,4 +1,4 @@
-// The page skeleton: the system title bar is hidden and replaced by a transparent top bar (a frosted glass back button on the left, the title in the middle and frosted glass actions on the right).
+// The page skeleton: the system title bar is hidden and replaced by a transparent top bar (a frosted glass back button on the left, the title between the two sides and frosted glass actions on the right).
 // Every navigation stack page uses it rather than NavPage directly. List and form pages put their body in PageBody (centered into a readable width column on a tablet).
 // The pages of a tablet's "我的" side column use it too (ui/pane): the column's first page has nothing to go back to and shows no back button.
 import { type JSX, Scroll, Text, untracked, View } from "nsh";
@@ -10,7 +10,7 @@ import { PaneLevel } from "./pane";
 import { t } from "../lib/i18n";
 
 export interface PageProps {
-  /** The page title, shown in the middle of the top bar and used as the name in the screen reader and the system's task switcher. */
+  /** The page title, shown in the top bar between the back button and the actions, and used as the name in the screen reader and the system's task switcher. */
   title: string;
   /** A back button is shown; usually `() => nav.pop()`. */
   onBack?: () => void;
@@ -73,21 +73,28 @@ export function Page(props: PageProps) {
   );
 }
 
-/** The top bar: 56 points tall with the title centered (unaffected by the widths of the buttons either side). */
+/**
+ * The top bar: 56 points tall, the back button on the left, the actions on the right and the title between them.
+ * Both sides are at least one round button wide (44 points), so the title stays exactly centered on the usual pages
+ * (a back button and at most one action) and, when the actions are wider than that, moves aside and clips rather
+ * than ending up underneath them.
+ */
 function TopBar(props: { title?: string; onBack?: () => void; actions?: JSX.Element }) {
   return (
-    <View class="h-14 flex-row items-center justify-between px-4" style={{ pointerEvents: "box-none" }}>
-      <If when={props.title}>
-        {(title) => (
-          <View class="absolute inset-x-16 inset-y-0 items-center justify-center" style={{ pointerEvents: "none" }}>
-            <Text class="text-[17px] font-semibold text-foreground line-clamp-1">{title()}</Text>
-          </View>
-        )}
-      </If>
-      <If when={props.onBack} else={<View />}>
-        {(onBack) => <IconButton icon="back" label={t("common.back")} variant="glass" onPress={() => onBack()()} />}
-      </If>
-      <View class="flex-row items-center gap-2">{props.actions}</View>
+    <View class="h-14 flex-row items-center gap-2 px-4" style={{ pointerEvents: "box-none" }}>
+      <View class="min-w-11 flex-none flex-row items-center" style={{ pointerEvents: "box-none" }}>
+        <If when={props.onBack}>
+          {(onBack) => <IconButton icon="back" label={t("common.back")} variant="glass" onPress={() => onBack()()} />}
+        </If>
+      </View>
+      <View class="min-w-0 flex-1 items-center justify-center" style={{ pointerEvents: "none" }}>
+        <If when={props.title}>
+          {(title) => <Text class="text-[17px] font-semibold text-foreground line-clamp-1">{title()}</Text>}
+        </If>
+      </View>
+      <View class="min-w-11 flex-none flex-row items-center justify-end gap-2" style={{ pointerEvents: "box-none" }}>
+        {props.actions}
+      </View>
     </View>
   );
 }
