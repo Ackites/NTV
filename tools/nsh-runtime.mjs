@@ -4,7 +4,7 @@
 //
 // The Java sources come from the nsh-platform-android crate of the same version in the cargo cache: the prebuilt classes.dex is built from
 // them, which the script checks before patching (the unpatched sources must declare exactly the prebuilt dex's classes, methods and fields:
-// 3566 on 0.8.0, the compilers' lambda classes aside). They are compiled with javac and d8 (min API 26, as nsh does).
+// 3597 on 0.8.1, the compilers' lambda classes aside). They are compiled with javac and d8 (min API 26, as nsh does).
 // Only Java changes: libnsh.so calls it over JNI by class and method signatures, which a patch must not alter.
 // The result is reused while the nsh version and the patches stay the same (.nsh/nsh-runtime/stamp); its classes.dex is dated anew on
 // every call, since nsh replaces its own copy of the runtime only with a newer file.

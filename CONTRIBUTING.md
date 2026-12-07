@@ -6,7 +6,7 @@ Issues and pull requests are welcome, in English or Chinese. For a larger change
 
 ## Setting up
 
-Windows, macOS and Linux all work. [docs/development.md](docs/development.md) lists the environment (nsh 0.8.0, rustup, the Android SDK, JDK 17, Node 22+) and the commands; [docs/architecture.md](docs/architecture.md) explains how the app is put together. After cloning, run `node tools/rust-lock.mjs` once before the first nsh command, so the app builds with the Rust dependency versions of `Cargo.lock`.
+Windows, macOS and Linux all work. [docs/development.md](docs/development.md) lists the environment (nsh 0.8.1, rustup, the Android SDK, JDK 17, Node 22+) and the commands; [docs/architecture.md](docs/architecture.md) explains how the app is put together. After cloning, run `node tools/rust-lock.mjs` once before the first nsh command, so the app builds with the Rust dependency versions of `Cargo.lock`.
 
 ## Before opening a pull request
 

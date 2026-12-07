@@ -5,7 +5,7 @@
 // the lock of the workspace it builds and no other. Without a .nsh/rust/Cargo.lock (a fresh clone, a deleted .nsh/, every CI run) nsh
 // resolves the newest compatible versions, so a build could ship dependencies nobody tested and one tag built twice could differ.
 // Cargo.lock is that lock without nsh's own runner packages (nsh-app-*: nsh generates them and Cargo adds their entries again); put in
-// .nsh/rust/ before nsh builds, it keeps every version. nsh 0.8.0 has no setting for this and reads no Cargo.lock beside nsh.json; once it
+// .nsh/rust/ before nsh builds, it keeps every version. nsh 0.8.1 has no setting for this and reads no Cargo.lock beside nsh.json; once it
 // does, this script goes. See "The app's Rust lock" in docs/development.md.
 //
 // Usage: node tools/rust-lock.mjs            puts Cargo.lock in .nsh/rust/ (nothing to do when the versions there are its own already)
