@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108" role="img" aria-label="NTV">
+<!-- The NTV mark for documentation and the web: the app's adaptive icon flattened into one self-contained rounded square
+     (the launcher shows the middle 72dp of the 108dp canvas, so the square is scaled up by 1.5 and centred here).
+     The artwork is the same as assets/icon/background.svg and assets/icon/foreground.svg; change those first, then mirror the change here. -->
+<defs>
+  <clipPath id="squircle"><rect x="4" y="4" width="100" height="100" rx="24"/></clipPath>
+  <linearGradient id="base" gradientUnits="userSpaceOnUse" x1="103" y1="183" x2="731" y2="1301">
+    <stop offset="0" stop-color="#52ee58"/><stop offset="0.1" stop-color="#40e657"/><stop offset="0.2" stop-color="#25d457"/>
+    <stop offset="0.3" stop-color="#12c95a"/><stop offset="0.4" stop-color="#08c15f"/><stop offset="0.5" stop-color="#03b061"/>
+    <stop offset="0.6" stop-color="#03a565"/><stop offset="0.7" stop-color="#029960"/><stop offset="0.8" stop-color="#02875a"/>
+    <stop offset="1" stop-color="#018354"/>
+  </linearGradient>
+  <radialGradient id="card1" cx="0.95" cy="0" r="0.75">
+    <stop offset="0" stop-color="#a0f8ae"/><stop offset="0.4" stop-color="#7feb98"/><stop offset="0.85" stop-color="#5ee37e"/><stop offset="1" stop-color="#58df7e"/>
+  </radialGradient>
+  <linearGradient id="card2" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#74ee93"/><stop offset="0.6" stop-color="#3dcc79"/><stop offset="1" stop-color="#31c477"/>
+  </linearGradient>
+  <linearGradient id="card3" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#4ae07b"/><stop offset="0.55" stop-color="#1dbf6c"/><stop offset="1" stop-color="#03a767"/>
+  </linearGradient>
+  <radialGradient id="face" gradientUnits="userSpaceOnUse" cx="390" cy="420" r="520" gradientTransform="translate(390 420) scale(1.35 1) translate(-390 -420)">
+    <stop offset="0" stop-color="#fcfffd"/><stop offset="0.45" stop-color="#eefdf5"/><stop offset="1" stop-color="#c9f5dd"/>
+  </radialGradient>
+  <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="430" y1="800" x2="840" y2="600">
+    <stop offset="0" stop-color="#78e0ab"/><stop offset="0.18" stop-color="#80e4b0"/><stop offset="0.43" stop-color="#96ecbf"/>
+    <stop offset="0.68" stop-color="#bff3d9"/><stop offset="0.85" stop-color="#d9fae9"/><stop offset="1" stop-color="#e6fcef"/>
+  </linearGradient>
+  <linearGradient id="fold-sheen" gradientUnits="userSpaceOnUse" x1="600" y1="685" x2="649" y2="790">
+    <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0.42"/>
+  </linearGradient>
+  <path id="play-shape" d="M445.1 378.8 L830.1 577.0 A72 72 0 0 1 827.6 706.2 L431.4 891.5 A60 60 0 0 1 346.0 837.1 L346.0 439.3 A68 68 0 0 1 445.1 378.8 Z"/>
+  <clipPath id="play"><use href="#play-shape"/></clipPath>
+  <path id="fold-shape" d="M358 884 C483 742 660 583 836 582 L1000 560 L1000 1000 L300 1000 Z"/>
+  <filter id="card-shadow" x="-30%" y="-30%" width="160%" height="160%">
+    <feDropShadow dx="6" dy="20" stdDeviation="26" flood-color="#00592f" flood-opacity="0.65"/>
+  </filter>
+  <filter id="play-shadow" x="-30%" y="-30%" width="160%" height="160%">
+    <feDropShadow dx="0" dy="28" stdDeviation="32" flood-color="#004d2a" flood-opacity="0.65"/>
+  </filter>
+</defs>
+<g clip-path="url(#squircle)">
+  <!-- 1.5× of the icon's own transform, so the launcher's middle 72dp fills this 100dp square -->
+  <g transform="translate(54 54) scale(0.114285) translate(-626 -624.5)">
+    <rect x="-200" y="-200" width="1654" height="1654" fill="url(#base)"/>
+    <g filter="url(#card-shadow)"><rect x="484.6" y="458.2" width="520" height="448.2" rx="76" fill="url(#card3)" transform="rotate(9.0 744.6 682.3)"/></g>
+    <g filter="url(#card-shadow)"><rect x="398.9" y="411.8" width="540" height="470.9" rx="76" fill="url(#card2)" transform="rotate(-3 668.9 647.3)"/></g>
+    <g filter="url(#card-shadow)"><rect x="383.7" y="354.5" width="420" height="355.7" rx="72" fill="url(#card1)" transform="rotate(-13.5 593.7 532.4)"/></g>
+    <use href="#play-shape" fill="url(#face)" filter="url(#play-shadow)"/>
+    <g clip-path="url(#play)">
+      <use href="#fold-shape" fill="url(#fold)"/>
+      <use href="#fold-shape" fill="url(#fold-sheen)"/>
+    </g>
+  </g>
+</g>
+</svg>

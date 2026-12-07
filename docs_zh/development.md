@@ -104,6 +104,12 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 - 颜色只写在 `theme.json`（`light` / `dark` 两套，色值相同、只有深色；额外 token：`highlight`（唯一强调色）、`success`、`warning`、`scrim`、`scrim-foreground`、`glass`、`glass-border`、`glass-active`（玻璃上的选中块）、`player`、分类方块的 `tile-*`），格式为 `#rrggbb` / `#rrggbbaa`。主题插件在它之上覆盖颜色（`lib/theme.ts`），新增 token 时同步更新 [plugins/theme.md](plugins/theme.md) 的 token 表。
 - 应用图标是 Android 自适应图标（绿色渐变底，前面是一枚左下角翻起的白色圆角播放键，后面斜开一叠绿色卡片）。SVG 按设计稿逐像素对齐重绘：组内坐标就是设计稿（1254px，圆角方块约 945px 见方）的像素，缩放到启动器显示的中间 72dp。设计源文件是 `assets/icon/` 下的三个 SVG（108×108dp 画布，主体在中心半径 33dp 的安全圆内）：`foreground.svg`、`background.svg`、`monochrome.svg`（Android 13+ 主题图标，只取透明度）。改了 SVG 后运行 `node tools/gen-icon.mjs`：用 Chromium 内核浏览器（Edge 或 Chrome）的无头模式渲染成同名 864×864 PNG（`nsh.json` 引用的就是这三张），同时生成启动画面的 logo `assets/launch/logo@3x.png`（288×288，圆角方形的图标，由应用的启动遮罩 `ui/launch-cover.tsx` 显示；系统启动屏只有底色，改了底色要同时改 `nsh.json` 的 `android.launchScreen.background` 与 `theme.json` 的 `background`），并输出合成预览 `.nsh/icon-preview.png`；找不到浏览器时用环境变量 `NTV_BROWSER` 指定。图标配色独立于应用主题，不读 `theme.json`。
 
+## README 配图
+
+README 的图片在 `docs/images/`：`logo.svg`（应用标志：把自适应图标压平成一个独立的圆角方块；改了 `assets/icon/` 要同步改这里）、`banner.png` / `banner.zh-CN.png`（两个 README 的头图）、`showcase.png`（一排四台手机）。头图和 showcase 由 `node tools/gen-promo.mjs` 用 `docs/images/screens/` 里的截图（`home`、`detail`、`player`、`plugins`）生成，渲染用的是和图标相同的无头浏览器（`tools/lib/browser.mjs`）。
+
+更新截图时，在手机形态的真机或模拟器上用英文界面（我的 → 语言），清空播放历史和收藏，让首页第一行是大剧照卡片，截图后缩到 720 像素宽：`ffmpeg -i shot.png -vf scale=720:-1 -q:v 3 docs/images/screens/home.jpg`。播放页截图通过假资源站（`docs_zh/testing.md`）播放一部开放许可的影片，比如 Sintel 预告片（豆瓣条目是“寻龙记”），并像 README 那样在 showcase 下方注明出处。模拟器上 `screencap` 有时截不到视频层（SurfaceView），画面是黑的；点一下画面调出控件再截一次。之后运行 `node tools/gen-promo.mjs`，把截图和生成的图片一起提交。
+
 ## 约定
 
 - `"rust"` 里的每个 crate 都要有 `#[native_module]`；`ntv-player` 只注册原生组件，导出一个空的 UI 集。
