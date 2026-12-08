@@ -7,6 +7,7 @@ import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
 import { dismissKeyboard } from "./keyboard";
 import { PRESS_TRANSITION, pressSink, touchSlop } from "./press";
 import { Spinner, type SpinnerTone } from "./spinner";
+import { TABULAR } from "./typography";
 
 /**
  * primary is the screen's single main action (play, continue playing) and secondary an ordinary one;
@@ -264,6 +265,7 @@ export function Chip(props: {
     >
       <Text
         class="text-[15px] line-clamp-1"
+        style={TABULAR}
         classList={{ "font-semibold text-primary-foreground": !!props.selected, "text-foreground": !props.selected }}
       >
         {props.label}

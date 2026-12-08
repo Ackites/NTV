@@ -2,7 +2,7 @@
 // The corner radii come from the theme: radius-artwork for a poster and radius for a landscape card and a category tile.
 import { Text, View } from "nsh";
 import type { Media } from "ntv-native";
-import { Artwork, GlassBackdrop, Icon, type IconName, Pressable, ProgressRing, TABLET } from "../ui";
+import { Artwork, GlassBackdrop, Icon, type IconName, Pressable, ProgressRing, TABLET, TABULAR } from "../ui";
 import { t } from "../lib/i18n";
 
 /** The fields a card needs, satisfied both by a media library plugin's item (Media) and by a snapshot in the history or the favorites. */
@@ -78,9 +78,11 @@ export function PosterTile(props: {
       <View class="gap-0.5">
         <Text class="text-[15px] text-foreground line-clamp-1">{props.media.title}</Text>
         <If when={props.caption}>
+          {/* The caption carries the year and rating, or the remaining time while watching, so its digits are equal width */}
           {(caption) => (
             <Text
               class="text-[13px] line-clamp-1"
+              style={TABULAR}
               classList={{ "text-highlight": !!props.selected, "text-muted-foreground": !props.selected }}
             >
               {caption()}
@@ -120,7 +122,7 @@ export function BackdropTile(props: {
       </Artwork>
       <View class="gap-0.5">
         <Text class="text-[15px] text-foreground line-clamp-1">{props.media.title}</Text>
-        <Text class="text-[13px] text-muted-foreground line-clamp-1">
+        <Text class="text-[13px] text-muted-foreground line-clamp-1" style={TABULAR}>
           {props.caption ?? (props.media.subtitle && props.media.subtitle.length <= 12 ? props.media.subtitle : mediaCaption(props.media) || " ")}
         </Text>
       </View>

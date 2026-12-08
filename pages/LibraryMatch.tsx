@@ -11,7 +11,7 @@ import { nav } from "../nav";
 import { fetchSearch, primaryCatalog } from "../store/catalog";
 import { updateLibraryIndex } from "../store/library-index";
 import { imageReferer } from "../store/plugins";
-import { Centered, Empty, GUTTER_X, Page, PAGE_END, Spinner, TextField } from "../ui";
+import { Centered, Empty, GUTTER_X, Page, PAGE_END, TextField } from "../ui";
 import { View } from "nsh";
 import { t } from "../lib/i18n";
 
@@ -65,24 +65,24 @@ export function LibraryMatch(props: { title: string; entries: { instance: string
         when={!results.error()}
         else={<Centered><Empty icon="alert" title={t("common.search_failed")} description={errorMessage(results.error())} /></Centered>}
       >
-        <If when={!results.loading()} else={<Centered><Spinner /></Centered>}>
-          <PosterGrid
-            each={results()?.items ?? []}
-            keyExtractor={(m) => m.id}
-            contentClass={`pt-2 ${PAGE_END}`}
-            dismissKeyboard
-            empty={<Empty icon="search" title={t("common.not_found")} />}
-          >
-            {(m) => (
-              <PosterTile
-                media={{ title: m().title, poster: m().poster ?? null, backdrop: null, year: m().year ?? null, rating: m().rating ?? null }}
-                referer={imageReferer(plugin)}
-                caption={m().year ?? " "}
-                onPress={() => choose(m())}
-              />
-            )}
-          </PosterGrid>
-        </If>
+        {/* Searching keeps the grid's shape: PosterGrid fills it with poster skeletons, and the results land where those were */}
+        <PosterGrid
+          each={results.loading() ? [] : (results()?.items ?? [])}
+          keyExtractor={(m) => m.id}
+          contentClass={`pt-2 ${PAGE_END}`}
+          dismissKeyboard
+          loading={results.loading()}
+          empty={<Empty icon="search" title={t("common.not_found")} />}
+        >
+          {(m) => (
+            <PosterTile
+              media={{ title: m().title, poster: m().poster ?? null, backdrop: null, year: m().year ?? null, rating: m().rating ?? null }}
+              referer={imageReferer(plugin)}
+              caption={m().year ?? " "}
+              onPress={() => choose(m())}
+            />
+          )}
+        </PosterGrid>
       </If>
     </Page>
   );

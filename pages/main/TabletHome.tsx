@@ -14,15 +14,13 @@ import { nav, openSettings, rootStack } from "../../nav";
 import { primaryCatalog } from "../../store/catalog";
 import { activeProgress, watchDownloads } from "../../store/downloads";
 import { imageReferer } from "../../store/plugins";
-import { Button, GUTTER_X, IconButton, ProgressRing, SearchField } from "../../ui";
+import { Button, ENTER, EXIT, GUTTER_X, IconButton, ProgressRing, SearchField } from "../../ui";
 import { Home } from "../Home";
 import { t } from "../../lib/i18n";
 
 /** The height (points) of the top bar. */
 const BAR = 64;
 
-/** How long (ms) the home page fades out and back in. */
-const FADE = { duration: 200, easing: "easeOut" } as const;
 
 export function TabletHome(props: { onReady: () => void }) {
   const plugin = primaryCatalog();
@@ -54,12 +52,14 @@ export function TabletHome(props: { onReady: () => void }) {
     }
     untracked(() => {
       if (on) {
-        void curtain.play({ keyframes: { opacity: [0, 1] }, ...FADE }).then(({ finished }) => {
+        // The home page is leaving: the curtain comes up on the exit rhythm (shorter, easing in), getting it out of the way
+        void curtain.play({ keyframes: { opacity: [0, 1] }, ...EXIT }).then(({ finished }) => {
           if (finished && searching()) homeHidden.set(true);
         });
       } else {
+        // The home page is coming back: the curtain leaves on the entrance rhythm
         homeHidden.set(false);
-        void curtain.play({ keyframes: { opacity: [1, 0] }, ...FADE });
+        void curtain.play({ keyframes: { opacity: [1, 0] }, ...ENTER });
       }
     });
   });

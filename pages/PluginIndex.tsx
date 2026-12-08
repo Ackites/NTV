@@ -10,7 +10,7 @@ import { downloadPlugin, downloadText } from "../lib/plugin-source";
 import { nav } from "../nav";
 import { indexByUrl, removeIndex, saveIndex } from "../store/indexes";
 import { subscriptionByUrl } from "../store/subscriptions";
-import { Badge, Button, Card, confirm, Empty, ListItem, ListSection, Page, PageBody, Separator, Spinner } from "../ui";
+import { Badge, Button, Card, confirm, Empty, ListItem, ListSection, ListSkeleton, Page, PageBody, Separator } from "../ui";
 import { t, tn } from "../lib/i18n";
 
 export function PluginIndexPage(props: { url: string }) {
@@ -53,7 +53,8 @@ export function PluginIndexPage(props: { url: string }) {
             </Empty>
           }
         >
-          <If when={index()} else={<View class="items-center p-8"><Spinner /></View>}>
+          {/* The repository's plugin list is a grouped list, so its first load shows that list's own shape (rows with a logo and two lines) rather than a spinner */}
+          <If when={index()} else={<ListSkeleton rows={4} leading title />}>
             {(i) => (
               <View class="gap-6">
                 <If when={i().description}>

@@ -4,12 +4,12 @@ import { Scroll, View } from "nsh";
 import type { Media } from "ntv-native";
 import { openMedia } from "../nav";
 import { imageReferer, type Plugin } from "../store/plugins";
-import { GUTTER_X, SectionHeader, Skeleton, TABLET } from "../ui";
+import { GUTTER_X, PosterSkeleton, SectionHeader, TABLET } from "../ui";
 import { PosterTile } from "./MediaTiles";
 import { FailedRow } from "./sections/media-rows";
 
-/** The poster width: w-28 on a phone and w-36 on a tablet. */
-const TILE = TABLET ? "w-36" : "w-28";
+/** The poster width: w-28 on a phone and w-36 on a tablet (shared with the home page's skeleton, so the placeholders are the posters' own size). */
+export const POSTER_TILE = TABLET ? "w-36" : "w-28";
 
 export function MediaRow(props: {
   title: string;
@@ -30,7 +30,7 @@ export function MediaRow(props: {
         <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
           <If
             when={props.items}
-            else={<Each of={[0, 1, 2, 3]}>{() => <Skeleton class={`${TILE} h-48 rounded-(--radius-artwork)`} />}</Each>}
+            else={<Each of={[0, 1, 2, 3]}>{() => <PosterSkeleton class={POSTER_TILE} />}</Each>}
           >
             {(items) => (
               <Each of={items()} key={(m) => m.id}>
@@ -38,7 +38,7 @@ export function MediaRow(props: {
                   <PosterTile
                     media={media()}
                     referer={imageReferer(props.plugin)}
-                    class={TILE}
+                    class={POSTER_TILE}
                     onPress={() => openMedia(props.plugin.manifest.id, media())}
                   />
                 )}

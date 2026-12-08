@@ -167,5 +167,17 @@
   "common.http_status": {
     "en": "The server returned HTTP %{status}",
     "zh": "服务器返回 HTTP %{status}"
+  },
+  "common.undo": {
+    "en": "Undo",
+    "zh": "撤销"
+  },
+  "common.copied": {
+    "en": "Copied",
+    "zh": "已复制"
+  },
+  "common.removed": {
+    "en": "Removed",
+    "zh": "已移除"
   }
 }

@@ -2,8 +2,10 @@
 import { type JSX, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "./icon";
+import { innerRadius } from "./layout";
 import { PRESS_TRANSITION } from "./press";
 import { TabBarSpacer } from "./tab-layout";
+import { TABULAR } from "./typography";
 
 /** A card: a dark grey background and the theme's radii, with `padded` adding padding. */
 export function Card(props: { children: JSX.Element; padded?: boolean; class?: string }) {
@@ -37,7 +39,8 @@ const TILE_BG: Record<TileColor, string> = {
 /** A colored rounded tile with a white icon before a list row (the SMB / FTP icons of the settings page). */
 export function IconTile(props: { icon: IconName; color: TileColor }) {
   return (
-    <View class={`size-7 items-center justify-center rounded-[7px] ${TILE_BG[props.color]}`}>
+    // Inner radius = card's --radius minus the row's inset (nested corners stay concentric)
+    <View class={`size-7 items-center justify-center ${TILE_BG[props.color]}`} style={{ borderRadius: innerRadius("radius", 4) }}>
       <Icon name={props.icon} size="sm" />
     </View>
   );
@@ -73,7 +76,8 @@ export function ListItem(props: ListItemProps) {
           {props.title}
         </Text>
         <If when={props.subtitle}>
-          {(subtitle) => <Text class="text-[13px] text-muted-foreground line-clamp-2">{subtitle()}</Text>}
+          {/* A row's caption is where the counts, sizes and states live, so its digits are equal width (ui/typography's TABULAR) */}
+          {(subtitle) => <Text class="text-[13px] text-muted-foreground line-clamp-2" style={TABULAR}>{subtitle()}</Text>}
         </If>
       </View>
       {props.trailing}
@@ -123,19 +127,43 @@ export function Badge(props: { label: string; variant?: BadgeVariant; class?: st
   const look = () => BADGE[props.variant ?? "neutral"];
   return (
     <View class={`rounded-[5px] px-1.5 py-px ${look().frame} ${props.class ?? ""}`}>
-      <Text class={`text-[12px] font-semibold line-clamp-1 ${look().label}`}>{props.label}</Text>
+      {/* Badges mostly carry numbers (a rating, an episode count, a title count) and sit in a column: equal-width digits keep them from jittering as they update */}
+      <Text class={`text-[12px] font-semibold line-clamp-1 ${look().label}`} style={TABULAR}>
+        {props.label}
+      </Text>
     </View>
   );
 }
 
-/** An empty state: an icon, a title, a caption and optional actions (children). */
+/**
+ * An empty state.
+ *
+ * - **Default** (no `mini`): a full-page pattern — large icon in a circle, 20 pt bold title, optional description and actions.
+ *   For entire pages and large areas.
+ * - **Mini** (`mini`): a single horizontal row — small icon, title and optional action. For sidebars, panel sections and
+ *   anything too narrow for the full pattern. Never shows a description; pass children as the inline action button.
+ */
 export function Empty(props: {
   icon: IconName;
   title: string;
-  /** Information only (an error reason, say), without instructions or feature descriptions. */
+  /** Information only (an error reason, say), without instructions or feature descriptions. Only shown in the default size. */
   description?: string;
+  /** A button or two: in the default size they stack below the title; in mini they sit at the row's right. */
   children?: JSX.Element;
+  /** Compact single-row layout for tight spaces. */
+  mini?: boolean;
 }) {
+  if (props.mini) {
+    return (
+      <View class="flex-row items-center gap-3 px-4 py-3">
+        <View class="size-9 items-center justify-center rounded-full bg-secondary">
+          <Icon name={props.icon} size="sm" tone="muted" />
+        </View>
+        <Text class="flex-1 text-[15px] text-muted-foreground line-clamp-1">{props.title}</Text>
+        {props.children}
+      </View>
+    );
+  }
   return (
     <View class="items-center justify-center gap-3 p-8">
       <View class="size-16 items-center justify-center rounded-full bg-secondary">

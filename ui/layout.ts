@@ -5,7 +5,24 @@
 // - The page margins are 16 on a phone and 48 on a tablet (which gets more breathing room); the horizontal rows, section titles and body text share one margin so the content's left edges line up.
 // - The readable width: list, form and explanatory pages center into one column on a tablet (720 at most) instead of filling the screen.
 // - A tablet has no navigation bar: the home page carries a search box and buttons at the top (pages/main/TabletHome) and "我的" is a two column settings page (pages/Settings).
-import { platform, windowSize } from "nsh";
+import { platform, token, windowSize } from "nsh";
+
+/**
+ * The inner radius for a rounded child that sits inside a rounded parent (the continuous-corners rule):
+ *   inner = outer - inset
+ * where inset is the padding between the parent's edge and the child.
+ * When both are equal the inner corners look glued in; reducing the inner radius by the gap keeps them
+ * concentrically smooth — the same calculation Apple's SF Symbols, iOS widgets and the iPad home screen use.
+ * Pass the outer radius token name and the inset in points; the result is a CSS length string.
+ *
+ * @example
+ *   // A list card (--radius, 12 pt) contains a 4 pt inset icon tile: its radius should be 12 - 4 = 8 pt, not 7 px hard-coded
+ *   style={{ borderRadius: innerRadius("radius", 4) }}
+ */
+export function innerRadius(outer: "radius" | "radius-artwork", inset: number): number {
+  const r = Number(token(outer));
+  return Math.max(2, r - inset);
+}
 
 /** A tablet, which does not change while running. */
 export const TABLET = platform.idiom === "pad";

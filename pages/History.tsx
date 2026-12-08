@@ -3,8 +3,8 @@
 import { signal } from "nsh";
 import { EditActions, SnapshotGrid } from "../components/SnapshotGrid";
 import { nav } from "../nav";
-import { allHistory, clearHistory, progressOf, removeHistory } from "../store/history";
-import { confirm, Empty, Page } from "../ui";
+import { allHistory, clearHistory, progressOf, recordHistory, removeHistory } from "../store/history";
+import { confirm, Empty, Page, showUndoToast } from "../ui";
 import { t } from "../lib/i18n";
 
 export function History() {
@@ -33,7 +33,11 @@ export function History() {
         caption={(e) => e.episodeName}
         progress={progressOf}
         removeLabel={(e) => t("history.remove_label", { name: e.media.title })}
-        onRemove={(e) => removeHistory(e.media)}
+        onRemove={(e) => {
+          removeHistory(e.media);
+          // recordHistory already stamps updatedAt; pass the saved fields to restore the entry
+          showUndoToast(t("common.removed"), () => recordHistory(e));
+        }}
         empty={<Empty icon="history" title={t("history.empty")} />}
       />
     </Page>

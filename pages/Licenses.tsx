@@ -6,7 +6,7 @@ import { errorMessage } from "../lib/error";
 import { t } from "../lib/i18n";
 import { type Component, type ComponentGroup, loadNotices } from "../lib/licenses";
 import { nav } from "../nav";
-import { Card, Centered, Empty, ListItem, Page, PAGE_END, PageBody, READABLE, Separator, Spinner, TAP_THROUGH } from "../ui";
+import { Card, Centered, Empty, ListItem, Page, PAGE_END, PageBody, pending, READABLE, Separator, Spinner, TAP_THROUGH } from "../ui";
 
 /** The title of each group. */
 const groupTitle = (group: ComponentGroup) =>
@@ -31,13 +31,15 @@ function rowsOf(components: Component[]): Row[] {
 export function Licenses() {
   const notices = resource(() => true, () => loadNotices());
   const rows = () => rowsOf(notices()?.components ?? []);
+  // A local file loads fast; a spinner shows only if it is slow (ui/pending), so the usual case opens straight onto the list without a flash
+  const slow = pending(() => !notices() && !notices.error());
   return (
     <Page title={t("licenses.title")} onBack={() => nav.pop()}>
       <If
         when={!notices.error()}
         else={<Centered><Empty icon="alert" title={t("common.load_failed")} description={errorMessage(notices.error())} /></Centered>}
       >
-        <If when={notices()} else={<Centered><Spinner /></Centered>}>
+        <If when={notices()} else={<If when={slow()}><Centered><Spinner /></Centered></If>}>
           <List
             scrollbar={false}
             each={rows()}
@@ -82,13 +84,14 @@ function LicenseRow(props: { row: Row }) {
 export function LicenseDetail(props: { index: number }) {
   const notices = resource(() => true, () => loadNotices());
   const component = () => notices()?.components[props.index];
+  const slow = pending(() => !component() && !notices.error());
   return (
     <Page title={component()?.name ?? t("licenses.title")} onBack={() => nav.pop()}>
       <If
         when={!notices.error()}
         else={<Centered><Empty icon="alert" title={t("common.load_failed")} description={errorMessage(notices.error())} /></Centered>}
       >
-        <If when={component()} else={<Centered><Spinner /></Centered>}>
+        <If when={component()} else={<If when={slow()}><Centered><Spinner /></Centered></If>}>
           {(c) => (
             <PageBody class="gap-4">
               <Card padded class="gap-1.5">

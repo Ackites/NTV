@@ -8,6 +8,7 @@ import { Tab, Tabs } from "nsh/base";
 import { GlassBackdrop } from "./glass";
 import { Icon, type IconName } from "./icon";
 import { TABLET } from "./layout";
+import { ENTER } from "./motion";
 import { t } from "../lib/i18n";
 
 export interface TabItem<T extends string> {
@@ -51,9 +52,9 @@ export function TabPane(props: { active: boolean; children: JSX.Element }) {
       return;
     }
     if (!active) return;
-    const transition = { duration: 220, easing: "easeOut" } as const;
-    void motion.play({ keyframes: { scale: [0.98, 1] }, ...transition });
-    void curtain.play({ keyframes: { opacity: [1, 0] }, ...transition });
+    // The tab's content is arriving: the entrance rhythm (ui/motion)
+    void motion.play({ keyframes: { scale: [0.98, 1] }, ...ENTER });
+    void curtain.play({ keyframes: { opacity: [1, 0] }, ...ENTER });
   });
   return (
     <View class="flex-1" classList={{ hidden: !props.active }} style={motion.style}>

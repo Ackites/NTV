@@ -1,10 +1,10 @@
 // A poster grid of media snapshots (playback history, favorites, downloads; the column count is in PosterGrid) where a poster tap opens the detail (or the caller's onPress).
 // In edit mode every poster carries a delete button at its top right, stacked outside the poster rather than nested inside the poster's button. The top bar's "编辑 / 完成 / 清空" is in EditActions.
-import { type JSX, View } from "nsh";
+import { type JSX, LayoutAnimation, View } from "nsh";
 import { openMedia } from "../nav";
 import { refererFor } from "../store/plugins";
 import { type MediaSnapshot, mediaKeyOf } from "../store/snapshot";
-import { Button, IconButton, PAGE_END } from "../ui";
+import { Button, IconButton, PAGE_END, SPRING } from "../ui";
 import { PosterTile } from "./MediaTiles";
 import { PosterGrid } from "./PosterGrid";
 import { t } from "../lib/i18n";
@@ -49,7 +49,15 @@ export function SnapshotGrid<T extends { media: MediaSnapshot }>(props: {
                 label={props.removeLabel(item())}
                 variant="glass"
                 size="sm"
-                onPress={() => props.onRemove(item())}
+                onPress={() => {
+                  // Animate the gap closing after the item is removed: neighbors spring into place instead of jumping
+                  LayoutAnimation.configureNext({
+                    duration: 320,
+                    update: { type: "spring", stiffness: SPRING.reflow.stiffness, damping: SPRING.reflow.damping },
+                    delete: { type: "easeIn", property: "opacity", duration: 160 },
+                  });
+                  props.onRemove(item());
+                }}
               />
             </View>
           </If>

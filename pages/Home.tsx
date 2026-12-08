@@ -6,6 +6,7 @@ import { effect, resource, Scroll, untracked, View } from "nsh";
 import { BackdropTile } from "../components/MediaTiles";
 import { MediaRow } from "../components/MediaRow";
 import { SectionBlock } from "../components/sections/SectionBlock";
+import { SectionsSkeleton } from "../components/sections/SectionsSkeleton";
 import { wideWidth } from "../components/sections/media-rows";
 import { errorMessage } from "../lib/error";
 import { nav, openMedia } from "../nav";
@@ -15,7 +16,7 @@ import { allFavorites } from "../store/favorites";
 import { allHistory, progressCaption, progressOf } from "../store/history";
 import { type Plugin, refererFor } from "../store/plugins";
 import { mediaKeyOf } from "../store/snapshot";
-import { Button, Empty, GUTTER_X, SectionHeader, Spinner, TabBarSpacer } from "../ui";
+import { Button, Empty, GUTTER_X, SectionHeader, TabBarSpacer } from "../ui";
 import { t } from "../lib/i18n";
 
 /**
@@ -48,7 +49,8 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
             </View>
           </Empty>
         }>
-          <If when={sections()} else={<View class="items-center p-8"><Spinner /></View>}>
+          {/* The first load shows the page's own shape as placeholders (the hero row only where it would be drawn), not a spinner in an empty screen */}
+          <If when={sections()} else={<SectionsSkeleton hero={!continuing()} />}>
             <If when={hero()}>{(section) => <SectionBlock plugin={plugin} section={section()} wide />}</If>
             <Each of={rest()} key={(s) => s.id}>
               {(section) => <SectionBlock plugin={plugin} section={section()} />}

@@ -9,10 +9,11 @@ import { Input } from "nsh/base";
 import { IconButton } from "./button";
 import { GlassBackdrop } from "./glass";
 import { Icon } from "./icon";
+import { SPRING } from "./motion";
 import { t } from "../lib/i18n";
 
-/** The spring of expanding and collapsing: slightly bouncy, settling in about 0.35 seconds. */
-const SPRING = { type: "spring", stiffness: 260, damping: 28 } as const;
+/** The spring of expanding and collapsing a small box: slightly bouncy, settling in about 0.35 seconds (ui/motion). */
+const EXPAND = { type: "spring", ...SPRING.box } as const;
 
 export function SearchField(props: {
   value: string;
@@ -39,7 +40,7 @@ export function SearchField(props: {
       return;
     }
     untracked(() => {
-      if (!reduceMotion()) frame?.animateLayout(SPRING);
+      if (!reduceMotion()) frame?.animateLayout(EXPAND);
       if (!expanded) input?.blur();
     });
   });

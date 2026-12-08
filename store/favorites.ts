@@ -32,6 +32,14 @@ export function removeFavorite(m: MediaKey) {
   state.update((list) => list.filter((f) => !sameShow(f.media, m)));
 }
 
+/** Re-inserts a removed entry at the front (undo a remove). */
+export function addFavoriteBack(entry: Favorite) {
+  // Only re-add when the user hasn't favorited it again in the meantime
+  if (!isFavorite(entry.media)) {
+    state.update((list) => [entry, ...list].slice(0, MAX_ENTRIES));
+  }
+}
+
 export function clearFavorites() {
   state.set([]);
 }

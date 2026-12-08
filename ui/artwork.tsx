@@ -1,7 +1,11 @@
 // A media image (poster, still, avatar): a dark grey placeholder until it loads, then filling and cropped; an image needing a Referer loads through lib/remote-image.
 // The size, ratio and corner radius come from the caller's `class` / `ratio` and `children` stack over the image (the play button, the progress bar, a gradient).
-import { Image, type JSX, resource, View } from "nsh";
+// The box always takes its final size before the image arrives (`ratio` or the caller's `class`), so a poster wall never reflows as pictures land, and the picture
+// itself fades in over the placeholder (the platform's own fade, at the app's entrance duration) instead of snapping in: with a screen full of posters,
+// snapping reads as the page flickering while they trickle in. The fade is native, so hundreds of images cost no JS.
+import { Image, type JSX, reduceMotion, resource, View } from "nsh";
 import { imageSource } from "../lib/remote-image";
+import { DURATION } from "./motion";
 
 export function Artwork(props: {
   src?: string | null;
@@ -32,6 +36,7 @@ export function Artwork(props: {
         {(url) => <Image
             src={url()}
             blurRadius={props.blur}
+            fadeDuration={reduceMotion() ? 0 : DURATION.enter}
             class="absolute inset-0 size-full"
             style={{ objectFit: props.fit ?? "cover", objectPosition: props.position }}
           />}

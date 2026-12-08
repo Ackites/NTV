@@ -2,8 +2,8 @@
 import { signal } from "nsh";
 import { EditActions, SnapshotGrid } from "../components/SnapshotGrid";
 import { nav } from "../nav";
-import { allFavorites, clearFavorites, removeFavorite } from "../store/favorites";
-import { confirm, Empty, Page } from "../ui";
+import { addFavoriteBack, allFavorites, clearFavorites, removeFavorite } from "../store/favorites";
+import { confirm, Empty, Page, showUndoToast } from "../ui";
 import { t } from "../lib/i18n";
 
 export function Favorites() {
@@ -30,7 +30,11 @@ export function Favorites() {
         items={allFavorites()}
         editing={isEditing()}
         removeLabel={(e) => t("favorites.remove_label", { name: e.media.title })}
-        onRemove={(e) => removeFavorite(e.media)}
+        onRemove={(e) => {
+          const { media, addedAt } = e;
+          removeFavorite(media);
+          showUndoToast(t("common.removed"), () => addFavoriteBack({ media, addedAt }));
+        }}
         empty={<Empty icon="star" title={t("favorites.empty")} />}
       />
     </Page>
