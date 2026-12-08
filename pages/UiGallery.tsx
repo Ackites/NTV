@@ -15,18 +15,23 @@ import {
   IconTile,
   ListItem,
   ListSection,
+  ListSkeleton,
   Page,
   PageBody,
   Panel,
+  PosterSkeleton,
   ProgressRing,
   SearchField,
   SectionHeader,
   SelectRow,
   Separator,
+  showToast,
+  showUndoToast,
   SidebarItem,
   SidebarSection,
   Skeleton,
   Spinner,
+  TABULAR,
   TextField,
   Toggle,
 } from "../ui";
@@ -297,11 +302,41 @@ export function UiGallery() {
               <Skeleton class="h-4 w-1/2" />
             </View>
           </View>
+          {/* The two shapes a page actually loads in: poster cells and grouped list rows */}
+          <View class="flex-row gap-3">
+            <Each of={[0, 1, 2]}>{(i) => <PosterSkeleton class="w-24" />}</Each>
+          </View>
+          <ListSkeleton rows={3} leading title />
+        </Section>
+
+        <Section title="轻提示">
+          <View class="flex-row flex-wrap gap-3">
+            <Button label="状态" variant="secondary" onPress={() => showToast("已复制", { icon: "check" })} />
+            <Button label="撤销" variant="secondary" onPress={() => showUndoToast("已移除", () => showToast("已恢复"))} />
+          </View>
+        </Section>
+
+        <Section title="等宽数字">
+          <View class="flex-row gap-6">
+            <View class="gap-1">
+              <Text class="text-[13px] text-muted-foreground">默认</Text>
+              <Text class="text-[17px] text-foreground">12:34:56</Text>
+              <Text class="text-[17px] text-foreground">45%</Text>
+            </View>
+            <View class="gap-1">
+              <Text class="text-[13px] text-muted-foreground">TABULAR</Text>
+              <Text class="text-[17px] text-foreground" style={TABULAR}>12:34:56</Text>
+              <Text class="text-[17px] text-foreground" style={TABULAR}>45%</Text>
+            </View>
+          </View>
         </Section>
 
         <Section title="空状态">
           <Empty icon="film" title="还没有播放源">
             <Button label="添加播放源" icon="plus" onPress={() => {}} />
+          </Empty>
+          <Empty mini icon="search" title="没有找到">
+            <Button label="重试" size="sm" variant="secondary" onPress={() => {}} />
           </Empty>
         </Section>
 

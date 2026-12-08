@@ -1,10 +1,10 @@
 // The landscape rows of a media layout: hero (the home page's first row of large still cards, about 80% of a phone's screen width, with more than two per screen on a sideways tablet and more than one upright) and backdrops (a row of smaller still cards).
 // A row of posters uses components/MediaRow. An undefined items shows skeletons while both error and onRetry show "这一排加载失败" with a retry.
-import { type JSX, Scroll, Text, View, windowSize } from "nsh";
+import { type JSX, Scroll, View, windowSize } from "nsh";
 import type { Media } from "ntv-native";
 import { openMedia } from "../../nav";
 import { imageReferer, type Plugin } from "../../store/plugins";
-import { Button, GUTTER, GUTTER_X, SectionHeader, Skeleton, TABLET, wideLayout } from "../../ui";
+import { Button, Empty, GUTTER, GUTTER_X, SectionHeader, Skeleton, TABLET, wideLayout } from "../../ui";
 import { BackdropTile } from "../MediaTiles";
 import { t } from "../../lib/i18n";
 
@@ -67,10 +67,17 @@ export function BackdropRow(props: {
 
 /** A failed row: the explanation and a retry (shared by the poster and landscape rows). */
 export function FailedRow(props: { onRetry: () => void }) {
+  // A row inside a page is a tight space, so this is the mini empty state (icon, title and the action in one line):
+  // a full-page empty state would push the sections below it around every time a row fails.
   return (
-    <View class={`flex-row items-center gap-3 ${GUTTER_X}`}>
-      <Text class="flex-1 text-[15px] text-muted-foreground">{t("sections.row_failed")}</Text>
-      <Button label={t("common.retry")} size="sm" variant="secondary" onPress={() => props.onRetry()} />
+    <View class={GUTTER_X}>
+      <Empty
+        mini
+        icon="alert"
+        title={t("sections.row_failed")}
+      >
+        <Button label={t("common.retry")} size="sm" variant="secondary" onPress={() => props.onRetry()} />
+      </Empty>
     </View>
   );
 }
