@@ -135,6 +135,12 @@ jobs:
         run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" > /dev/null
       - name: The committed glue AAR matches its sources
         run: node ext/ntv-player/android/build-glue.mjs --check
+      - name: Upload the rebuilt AAR for committing (only when the check above failed)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ntv-player-glue-aar
+          path: ext/ntv-player/android/glue/ntv-player-glue.aar
       - name: Disc format, text and Range header tests
         run: node ext/ntv-player/android/test-disc.mjs
       - name: Transfer engine tests
