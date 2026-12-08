@@ -13,8 +13,10 @@ const manifest = JSON.parse(readFileSync(path.join(sdkDir, "package.json"), "utf
 
 test("the platform package is named after the platform", () => {
   assert.equal(packageName("linux-x64"), "ntv-plugin-linux-x64");
-  assert.equal(packageName("win32-x64"), "ntv-plugin-win32-x64");
-  assert.equal(packageName(), `ntv-plugin-${process.platform}-${process.arch}`);
+  // npm's spam filter rejects a new unscoped name ending in win32, so the Windows one is windows-x64
+  assert.equal(packageName("win32-x64"), "ntv-plugin-windows-x64");
+  // The default is the running platform
+  assert.equal(packageName(), packageName(`${process.platform}-${process.arch}`));
   assert.equal(binaryName, process.platform === "win32" ? "ntv-plugin.exe" : "ntv-plugin");
 });
 

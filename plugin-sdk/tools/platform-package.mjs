@@ -19,6 +19,7 @@
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { packageName } from "../src/engine.mjs";
 
 const sdk = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -39,7 +40,7 @@ export function platformPackage(platform, binary, outDir) {
   const target = TARGETS[platform];
   if (!target) throw new Error(`unknown platform ${platform} (there are: ${Object.keys(TARGETS).join(", ")})`);
   const sdkPackage = JSON.parse(readFileSync(path.join(sdk, "package.json"), "utf8"));
-  const name = `ntv-plugin-${platform}`;
+  const name = packageName(platform);
   const exe = target.os === "win32" ? ".exe" : "";
   const dir = path.join(outDir, name);
   mkdirSync(path.join(dir, "bin"), { recursive: true });
@@ -87,7 +88,7 @@ export function platformPackage(platform, binary, outDir) {
 
 /** The SDK's optionalDependencies on every engine package, pinned to the SDK's own version. */
 export function engineDependencies(version) {
-  return Object.fromEntries(Object.keys(TARGETS).map((platform) => [`ntv-plugin-${platform}`, version]));
+  return Object.fromEntries(Object.keys(TARGETS).map((platform) => [packageName(platform), version]));
 }
 
 /** Adds the engine packages to the SDK's package.json as optionalDependencies, for publishing. */

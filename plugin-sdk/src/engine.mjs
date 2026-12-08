@@ -22,9 +22,17 @@ const exe = process.platform === "win32" ? ".exe" : "";
 /** The platforms a platform package is published for (`<platform>-<arch>`, as Node names them). */
 export const PLATFORMS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64"];
 
-/** The platform package name for a platform: `ntv-plugin-linux-x64`. */
+/**
+ * The platform suffixes whose package name is not the platform name: npm's spam filter rejects a new unscoped name
+ * ending in `win32` (`403 Package name triggered spam detection`, which it does not do for the other four), so the
+ * Windows engine ships as `ntv-plugin-windows-x64`. Only the name differs: its manifest still declares `os: win32`,
+ * which is what npm installs by, and code asks for it through [`packageName`].
+ */
+const PACKAGE_NAME = { "win32-x64": "windows-x64" };
+
+/** The platform package name for a platform: `ntv-plugin-linux-x64` (`ntv-plugin-windows-x64` for Windows). */
 export function packageName(platform = `${process.platform}-${process.arch}`) {
-  return `ntv-plugin-${platform}`;
+  return `ntv-plugin-${PACKAGE_NAME[platform] ?? platform}`;
 }
 
 /** The binary's name inside a platform package. */
