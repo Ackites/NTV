@@ -2,7 +2,7 @@
 
 The release notes of each version, newest first. A version's section here becomes its GitHub release notes (`tools/release-notes.mjs`, used by the release workflow); a version without an entry falls back to the notes GitHub generates from the commits. Format: [Keep a Changelog](https://keepachangelog.com), [semantic versions](https://semver.org).
 
-## 1.0.0 - 2026-12-05
+## 1.0.0 - 2026-12-08
 
 The first release. NTV is a video-on-demand aggregator for Android phones and tablets: the app is a minimal framework and the media library, playback sources, web play page resolution and themes all come from plugins. English and Simplified Chinese.
 
