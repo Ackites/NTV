@@ -36,7 +36,10 @@ still be written in one plain `.js` file with no SDK at all.
   way esbuild and biome ship their binaries — an installed user needs neither Rust nor `NTV_ENGINE`,
   and a registry mirror works without any setup. The Windows package is named
   `ntv-plugin-windows-x64` rather than `ntv-plugin-win32-x64`: npm's spam filter refuses the `win32`
-  suffix on a new unscoped package name. `build` and `check` need no engine at all and run
+  suffix on a new unscoped package name. npm skips an optional dependency it cannot fetch rather
+  than failing the install, so an install run in the minutes after a release, before the registry
+  has caught up, can leave the engine package out: `ntvp run` and `ntvp test` then say it is not
+  installed, and installing again picks it up. `build` and `check` need no engine at all and run
   anywhere Node or Bun does.
 
 ## Write a plugin in TypeScript
