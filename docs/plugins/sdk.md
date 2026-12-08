@@ -34,7 +34,9 @@ still be written in one plain `.js` file with no SDK at all.
   SDK (Linux, macOS and Windows on x64, plus arm64 on Linux and macOS). The packages are listed as
   `optionalDependencies`, so npm installs only the one matching the machine and skips the rest, the
   way esbuild and biome ship their binaries — an installed user needs neither Rust nor `NTV_ENGINE`,
-  and a registry mirror works without any setup. `build` and `check` need no engine at all and run
+  and a registry mirror works without any setup. The Windows package is named
+  `ntv-plugin-windows-x64` rather than `ntv-plugin-win32-x64`: npm's spam filter refuses the `win32`
+  suffix on a new unscoped package name. `build` and `check` need no engine at all and run
   anywhere Node or Bun does.
 
 ## Write a plugin in TypeScript

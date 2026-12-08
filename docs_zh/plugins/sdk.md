@@ -20,7 +20,7 @@
 ## 环境要求
 
 - **Node 22+ 或 Bun**。SDK 只用标准 API，两者都能跑；`ntvp test` 会按启动它的运行时自动选 `node --test` 或 `bun test`。
-- **引擎**，只有 `run`、`record`、`test` 需要（`new`、`build`、`check`、`publish` 不需要）。它就是宿主的命令行插件运行器（`ntv-plugin`，`ext/ntv-native` 的 `cli` feature）。查找顺序：`NTV_ENGINE`（二进制路径）；在 NTV 仓库里则用 cargo 构建；否则用随 SDK 一起装上的平台包 `ntv-plugin-<平台>`（Linux、macOS、Windows 的 x64，以及 Linux、macOS 的 arm64）。这些包写在 `optionalDependencies` 里，npm 只装匹配本机的那一个、其余跳过，和 esbuild、biome 分发二进制的做法一样——通过 npm 安装的用户既不需要 Rust 也不需要设 `NTV_ENGINE`，注册表镜像也无需任何配置就生效。`build` 和 `check` 完全不需要引擎，有 Node 或 Bun 就能跑。
+- **引擎**，只有 `run`、`record`、`test` 需要（`new`、`build`、`check`、`publish` 不需要）。它就是宿主的命令行插件运行器（`ntv-plugin`，`ext/ntv-native` 的 `cli` feature）。查找顺序：`NTV_ENGINE`（二进制路径）；在 NTV 仓库里则用 cargo 构建；否则用随 SDK 一起装上的平台包 `ntv-plugin-<平台>`（Linux、macOS、Windows 的 x64，以及 Linux、macOS 的 arm64）。这些包写在 `optionalDependencies` 里，npm 只装匹配本机的那一个、其余跳过，和 esbuild、biome 分发二进制的做法一样——通过 npm 安装的用户既不需要 Rust 也不需要设 `NTV_ENGINE`，注册表镜像也无需任何配置就生效。Windows 的包名是 `ntv-plugin-windows-x64` 而不是 `ntv-plugin-win32-x64`：npm 的反垃圾规则不接受新包名以 `win32` 结尾。`build` 和 `check` 完全不需要引擎，有 Node 或 Bun 就能跑。
 
 ## 用 TypeScript 写插件
 
