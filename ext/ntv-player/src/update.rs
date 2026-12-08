@@ -191,7 +191,10 @@ mod tests {
 
     #[test]
     fn an_unknown_state_and_a_malformed_snapshot_count_as_idle() {
-        assert_eq!(parse_status(r#"{"state":"paused"}"#).state, UpdateState::Idle);
+        assert_eq!(
+            parse_status(r#"{"state":"paused"}"#).state,
+            UpdateState::Idle
+        );
         assert_eq!(parse_status("not json").state, UpdateState::Idle);
     }
 }
