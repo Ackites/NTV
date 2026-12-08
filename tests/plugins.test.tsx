@@ -1,7 +1,7 @@
 // Flow tests (phone form): subscribing, updating, configuring and uninstalling plugins, the home source, web resolving, the theme and the plugin repositories.
 // The shared fake data and stand-ins are in fixtures.ts.
 import { expect, test } from "nsh/test";
-import { cmsInstances, demoPlugin, DOUBAN_NETWORK, DRIVE_PLUGIN, DRIVE_URL, fakeDownloads, openApp, PLUGIN_URL, RESOLVER_PLUGIN, RESOLVER_URL, sharedOnly, SITE_A, subscribed } from "./fixtures";
+import { cmsInstances, demoPlugin, DOUBAN_NETWORK, DRIVE_PLUGIN, DRIVE_URL, fakeDownloads, openApp, pasted, PLUGIN_URL, RESOLVER_PLUGIN, RESOLVER_URL, sharedOnly, SITE_A, subscribed } from "./fixtures";
 
 test("首页来源：填写 TMDB 令牌、测试连接后选为首页来源", async () => {
   const app = await openApp({
@@ -360,7 +360,21 @@ test("粘贴脚本：与按地址订阅的插件 id 相同时不顶替它", asyn
   await app.press("role:button[添加插件]");
   await app.type("label:插件地址或脚本", demoPlugin(2));
   await app.press("role:button[添加脚本]");
-  await app.waitFor("已经订阅过 id 为「demo」的插件");
+  await app.waitFor("已经有 id 为「demo」的插件");
+});
+
+test("插件订阅：与粘贴的插件 id 相同时同样不顶替它，提示不说成订阅过", async () => {
+  const app = await openApp({ storage: pasted(demoPlugin(1)), network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(2) } } });
+  await app.press("role:tab[我的]");
+  await app.press("插件");
+  await app.press("role:button[添加插件]");
+  await app.type("label:插件地址或脚本", PLUGIN_URL);
+  await app.press("role:button[下载并添加]");
+  await app.waitFor("已经有 id 为「demo」的插件");
+  // The pasted plugin is left as it was
+  await app.back();
+  await app.waitFor("媒体库 · 本地 · 版本 1");
+  expect(app.count("媒体库 · 订阅 · 版本 2")).toBe(0);
 });
 
 test("插件订阅：取消确认不添加；重名、不是插件、API 版本太新、下载失败都给出原因", async () => {

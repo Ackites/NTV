@@ -132,10 +132,13 @@ export function demoPlugin(version: number, hosts = "api.demo.example", id = "de
 }
 
 /** Presets one subscription (matching the key and shape of store/subscriptions.ts). */
-export const subscribed = (source: string, extra: Record<string, string> = {}, url = PLUGIN_URL) => ({
+export const subscribed = (source: string, extra: Record<string, string> = {}, url: string | null = PLUGIN_URL) => ({
   "ntv.plugins.v1": JSON.stringify([{ url, source, addedAt: 1, checkedAt: 0, pendingVersion: null }]),
   ...extra,
 });
+
+/** Presets one plugin added by pasting its script: the same entry without a URL, so it is never checked for updates. */
+export const pasted = (source: string) => subscribed(source, {}, null);
 
 /** An example plugin whose detail carries sections: the information, the synopsis (built in), an on-demand same-series section, a failing section and a passage of text. */
 export function sectionsPlugin() {

@@ -12,7 +12,8 @@ import { t } from "./i18n";
 export async function installPlugin(downloaded: Downloaded): Promise<boolean> {
   const { id, name } = downloaded.manifest;
   if (isBuiltinId(id)) throw new Error(t("plugins.builtin_id", { id }));
-  if (pluginById(id)) throw new Error(t("plugins.already_subscribed", { id }));
+  // Whatever its origin: a pasted plugin holds the id as firmly as a subscribed one
+  if (pluginById(id)) throw new Error(t("plugins.existing_id", { id }));
   const ok = await confirm({ title: t("plugins.add_confirm", { name }), description: describeAccess(downloaded.manifest), confirmLabel: t("common.add") });
   if (!ok) return false;
   addSubscription(downloaded);

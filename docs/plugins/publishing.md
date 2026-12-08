@@ -22,7 +22,7 @@ The plugin's script runs in a sandbox on this device and can only reach the host
 
 After confirming it is subscribed (the source is stored on the device, so it works offline) and the plugin page opens: fill in the config items; a playback source plugin adds its playback source from the "capabilities → playback source" row (a playback source plugin with nothing to fill in has its playback source created on install); the home source and the theme are chosen on their pages under "Mine", and a web resolver plugin is enabled as soon as it is installed ("Mine → Web resolver" can disable it and reorder priorities).
 
-Adding is refused when: the URL is not http(s), the download fails ("Download failed: The server returned HTTP 404"), the file is too large, the manifest is invalid ("Not a valid NTV plugin: Invalid plugin manifest: …"), the `@id` collides with a built-in plugin or an already subscribed one, or the URL has already been subscribed.
+Adding is refused when: the URL is not http(s), the download fails ("Download failed: The server returned HTTP 404"), the file is too large, the manifest is invalid ("Not a valid NTV plugin: Invalid plugin manifest: …"), the `@id` collides with a built-in plugin or one already added (subscribed or pasted), or the URL has already been subscribed.
 
 ## Updates
 

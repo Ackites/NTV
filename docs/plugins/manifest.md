@@ -30,7 +30,7 @@ Format rules:
 
 | Field | Required | Description |
 |---|---|---|
-| `@id` | yes | Lowercase letters, digits, `-`, `_`, `.`. The same id means the same plugin: updates are recognized by it and storage and config items are kept under it. It must not collide with a built-in plugin (`douban`, `tmdb`, `liquid-glass`, `maccms`) or an already subscribed plugin. Do not change it after publishing |
+| `@id` | yes | Lowercase letters, digits, `-`, `_`, `.`. The same id means the same plugin: updates are recognized by it and storage and config items are kept under it. It must not collide with a built-in plugin (`douban`, `tmdb`, `liquid-glass`, `maccms`, `webdav`, `smb`) or one already added, subscribed or pasted. Do not change it after publishing |
 | `@name` | yes | Display name |
 | `@version` | yes | Positive integer. Compared when updating a subscription, **a new release must increase it** |
 | `@api` | yes | Plugin API version, currently `2`, which must match the app's: a larger one asks the user to update the app, a smaller one asks to update the plugin (old API versions are no longer supported) |

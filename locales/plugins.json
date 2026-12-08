@@ -196,9 +196,9 @@
     "en": "The plugin id “%{id}” belongs to a built-in plugin",
     "zh": "插件 id「%{id}」与内置插件重名"
   },
-  "plugins.already_subscribed": {
-    "en": "A plugin with the id “%{id}” is already subscribed",
-    "zh": "已经订阅过 id 为「%{id}」的插件"
+  "plugins.existing_id": {
+    "en": "There is already a plugin with the id “%{id}”",
+    "zh": "已经有 id 为「%{id}」的插件"
   },
   "plugins.add_confirm": {
     "en": "Add “%{name}”?",
