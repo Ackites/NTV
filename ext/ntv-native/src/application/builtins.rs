@@ -73,7 +73,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(t.colors["glass"], "#ffffff0f");
-        assert_eq!(t.glass.uniforms["strength"], 9);
+        assert_eq!(t.glass.uniforms["strength"], 8);
     }
 
     #[test]

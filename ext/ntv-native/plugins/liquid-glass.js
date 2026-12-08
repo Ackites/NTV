@@ -2,7 +2,7 @@
 // @id          liquid-glass
 // @name        液态玻璃
 // @name:en     Liquid Glass
-// @version     4
+// @version     5
 // @api         2
 // @provides    theme
 // @description 浮在画面上的导航栏、返回钮、工具组换成液态玻璃：边缘像透镜一样折射背后的画面，带一圈高光。设备不支持着色器时仍是毛玻璃
@@ -67,9 +67,12 @@ fn shade(uv: vec2f) -> vec4f {
 
 function get() {
   return {
-    // Clearer glass: the base color barely tints and the edge is a little brighter
-    colors: { glass: "#ffffff0f", "glass-border": "#ffffff33" },
-    glass: { blur: 20, shader: SHADER, uniforms: { tint: "#ffffff10", strength: 9 } },
+    // Clearer glass: the base color barely tints and the edge is a little brighter.
+    // glass-active: the selected block of the bottom navigation gets a frosted white rather than the
+    // default opaque dark grey, so under the lens the selection reads as lit glass, not a hole.
+    colors: { glass: "#ffffff0f", "glass-border": "#ffffff33", "glass-active": "#ffffff2e" },
+    // A gentler bend (strength 8) keeps the refraction visible on small capsules without smearing
+    glass: { blur: 20, shader: SHADER, uniforms: { tint: "#ffffff10", strength: 8 } },
   };
 }
 
