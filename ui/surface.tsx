@@ -181,13 +181,21 @@ export function Empty(props: {
 
 /**
  * Fills the remaining space and centers its content (a page's empty state, a spinner) in the available area.
- * The bottom first keeps clear of the system gesture bar or navigation bar (the safe area) and a phone tab root page (`tabBar`) then of the floating bottom bar,
- * since otherwise the centering covers the whole content area including the part that is covered and looks too low.
+ * The bottom keeps clear of the system gesture bar or navigation bar (the safe area) and, on a phone tab root page (`tabBar`),
+ * of the floating bottom bar, since otherwise the centering would cover the whole content area including the part that is covered.
+ *
+ * The centering is **optical**, not geometric: the free space above and below is split 42 / 58 rather than evenly. Two things make exact centering read as
+ * sitting low: the page's content area starts below the status bar and the top bar (so its middle is already below the screen's middle), and a block whose
+ * mass is a small icon over one line of text looks lower than it is when placed on the exact middle. The result lands a little above the screen's middle,
+ * which is where it looks centered.
  */
 export function Centered(props: { tabBar?: boolean; children: JSX.Element }) {
   return (
     <View class="flex-1">
-      <View class="flex-1 items-center justify-center">{props.children}</View>
+      {/* Weighted spacers rather than one centered box: the ratio is what puts the block above the middle */}
+      <View style={{ flexGrow: 42 }} />
+      <View class="items-center px-4">{props.children}</View>
+      <View style={{ flexGrow: 58 }} />
       <If when={props.tabBar} else={<View class="pb-[env(safe-area-inset-bottom)]" />}>
         <TabBarSpacer />
       </If>
