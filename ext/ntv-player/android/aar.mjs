@@ -55,10 +55,14 @@ export function classesJar(dir, { deflate = false } = {}) {
 /**
  * Writes the AAR `out`: AndroidManifest.xml from `manifest`, an empty R.txt, `classes` (classes.jar's bytes) and `extra`
  * entries such as `{ name: "jni/arm64-v8a/libx.so", data }`, sorted by name.
+ *
+ * The manifest is copied with its line endings normalized to LF: `.gitattributes` keeps it LF in the repository, but a working tree
+ * that was checked out before that rule (or written by a tool that uses CRLF on Windows) still has CRLF on disk, and copying those
+ * bytes would make the AAR differ between a Windows and a Linux build of the same sources.
  */
 export function writeAar({ out, manifest, classes, extra = [], deflate = false }) {
   const entries = [
-    { name: "AndroidManifest.xml", data: readFileSync(manifest) },
+    { name: "AndroidManifest.xml", data: lf(readFileSync(manifest)) },
     { name: "R.txt", data: Buffer.alloc(0) },
     { name: "classes.jar", data: classes },
     ...extra,
@@ -69,4 +73,15 @@ export function writeAar({ out, manifest, classes, extra = [], deflate = false }
   mkdirSync(path.dirname(out), { recursive: true });
   writeFileSync(out, bytes);
   return bytes;
+}
+
+/** `bytes` with every CRLF turned into LF (a lone CR is left alone). */
+function lf(bytes) {
+  const out = Buffer.alloc(bytes.length);
+  let n = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] === 0x0d && bytes[i + 1] === 0x0a) continue;
+    out[n++] = bytes[i];
+  }
+  return out.subarray(0, n);
 }
