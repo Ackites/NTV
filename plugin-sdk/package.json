@@ -1,6 +1,6 @@
 {
   "name": "ntv-plugin-sdk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "ntvApi": 2,
   "description": "Scaffolding, build and test tools for NTV plugins (API 2): TypeScript sources bundled into a single plugin file, manifest validation, the real sandbox for tests and fixtures, a dev server, and plugin repository indexes.",
   "license": "Apache-2.0",

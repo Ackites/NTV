@@ -9,6 +9,6 @@
     "dev": "ntvp dev"
   },
   "devDependencies": {
-    "ntv-plugin-sdk": "^1.0.0"
+    "ntv-plugin-sdk": "^1.0.1"
   }
 }
