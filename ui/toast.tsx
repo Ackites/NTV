@@ -41,6 +41,15 @@ interface ToastContent {
   timeout: number;
 }
 
+/**
+ * The toasts' content by id.
+ *
+ * The manager holds its values across the Rust boundary, so whatever goes into `push` is converted to JSON and a function does not survive it:
+ * the messages and icons are passed there (they are what the manager measures and orders), while the Undo callbacks stay in this Map, keyed by id,
+ * and are looked up when the toast is drawn.
+ */
+const contents = new Map<string, ToastContent>();
+
 const manager = new ToastManager({ duration: DURATION.enter, exitDuration: DURATION.exit });
 
 /** Bumped whenever the manager changes, since it is not reactive itself: the host re-reads `visible` on every bump. */
@@ -57,6 +66,8 @@ function run() {
   if (timer !== undefined) return;
   timer = setInterval(() => {
     const step = manager.advance(untracked(held));
+    // A toast that is gone for good takes its content (and so its Undo callback) with it
+    for (const gone of step.removed) contents.delete(gone.id);
     if (step.changed) version.set(version() + 1);
     if (manager.isEmpty()) {
       clearInterval(timer);
@@ -67,7 +78,9 @@ function run() {
 
 function push(content: ToastContent): string {
   const id = `toast-${++next}`;
-  manager.push(id, content, { timeout: content.timeout });
+  contents.set(id, content);
+  // Only the serializable part goes to the manager (see `contents`)
+  manager.push(id, { message: content.message, icon: content.icon ?? null, timeout: content.timeout }, { timeout: content.timeout });
   version.set(version() + 1);
   run();
   return id;
@@ -125,14 +138,16 @@ export function ToastHost() {
       >
         <Each of={entries()} key={(e) => e.id}>
           {(entry) => {
-            const content = entry().value as ToastContent;
+            // The Undo callback lives here, not in the manager's value (see `contents`)
+            const content = contents.get(entry().id);
+            if (!content) return null;
             return (
               <Toast
                 transitionStatus={entry().status}
                 accessibilityLabel={content.message}
                 swipeDirection="down"
                 onDismissRequest={() => dismiss(entry().id)}
-                class="transition-[opacity,transform] duration-200 ease-out"
+                class="transition duration-200 ease-out"
                 startingClass={reduceMotion() ? "opacity-0" : "opacity-0 translate-y-3"}
                 endingClass="opacity-0 ease-in"
               >
