@@ -3,7 +3,7 @@
 import { Scroll, View } from "nsh";
 import type { Season } from "ntv-native";
 import { seasonLabel } from "../../store/snapshot";
-import { Chip, GUTTER_X, SectionHeader } from "../../ui";
+import { Chip, createSelector, GUTTER_X, SectionHeader } from "../../ui";
 import type { PlaybackController } from "./controller";
 import { t } from "../../lib/i18n";
 
@@ -14,6 +14,8 @@ export function EpisodeRows(props: {
   onSeason: (season: number) => void;
 }) {
   const p = props.playback;
+  const isSeason = createSelector(() => p.media().season);
+  const isEpisode = createSelector(() => p.resume()?.episode ?? -1);
   return (
     <>
       <If when={props.seasons.length > 0}>
@@ -24,7 +26,7 @@ export function EpisodeRows(props: {
               {(season) => (
                 <Chip
                   label={seasonLabel(season())}
-                  selected={p.media().season === season().number}
+                  selected={isSeason(season().number)}
                   class="max-w-56"
                   onPress={() => props.onSeason(season().number)}
                 />
@@ -39,7 +41,7 @@ export function EpisodeRows(props: {
           <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-2 ${GUTTER_X}`}>
             <Each of={p.episodes()} key={(e, i) => `${i}-${e.name}`}>
               {(episode, i) => (
-                <Chip label={episode().name} selected={p.resume()?.episode === i()} class="max-w-56" onPress={() => p.play(i(), 0)} />
+                <Chip label={episode().name} selected={isEpisode(i())} class="max-w-56" onPress={() => p.play(i(), 0)} />
               )}
             </Each>
           </Scroll>

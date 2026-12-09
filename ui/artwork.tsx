@@ -3,9 +3,23 @@
 // The box always takes its final size before the image arrives (`ratio` or the caller's `class`), so a poster wall never reflows as pictures land, and the picture
 // itself fades in over the placeholder (the platform's own fade, at the app's entrance duration) instead of snapping in: with a screen full of posters,
 // snapping reads as the page flickering while they trickle in. The fade is native, so hundreds of images cost no JS.
-import { Image, type JSX, reduceMotion, resource, View } from "nsh";
+import { computed, Image, type JSX, reduceMotion, resource, View } from "nsh";
 import { cachedImageSource, imageSource } from "../lib/remote-image";
 import { DURATION } from "./motion";
+
+const STYLE_COVER = { objectFit: "cover" } as const;
+const STYLE_CONTAIN = { objectFit: "contain" } as const;
+const RATIO_POSTER = { aspectRatio: 2 / 3 } as const;
+const RATIO_WIDE = { aspectRatio: 16 / 9 } as const;
+const RATIO_SQUARE = { aspectRatio: 1 } as const;
+
+function ratioStyle(ratio: number | undefined) {
+  if (!ratio) return undefined;
+  if (ratio === 2 / 3) return RATIO_POSTER;
+  if (ratio === 16 / 9) return RATIO_WIDE;
+  if (ratio === 1) return RATIO_SQUARE;
+  return { aspectRatio: ratio };
+}
 
 export function Artwork(props: {
   src?: string | null;
@@ -29,20 +43,25 @@ export function Artwork(props: {
   /** Only for the layout and the corner radius (such as `w-28 rounded-(--radius)`). */
   class?: string;
 }) {
-  // Reuse already-resolved blob URLs (and direct URLs without a Referer) synchronously so shared-bounds views mount their Image in the same commit
-  const immediate = () => (props.src ? cachedImageSource(props.src, props.referer) : null);
+  // Reuse already-resolved blob URLs (and direct URLs without a Referer) synchronously; pass resource AbortSignal to cancel stale queued fetches on scroll/unmount.
+  const immediate = computed(() => (props.src ? cachedImageSource(props.src, props.referer) : null));
   const loaded = resource(
     () => (props.src && !immediate() ? { src: props.src, referer: props.referer ?? null } : null),
-    ({ src, referer }) => imageSource(src, referer),
+    ({ src, referer }, { signal }) => imageSource(src, referer, signal),
   );
-  const url = () => immediate() ?? loaded();
-  const fadeDuration = () => (props.fade === false || reduceMotion() ? 0 : DURATION.enter);
+  const url = computed(() => (props.src ? (immediate() ?? loaded() ?? null) : null));
+  const fadeDuration = computed(() => (props.fade === false || reduceMotion() ? 0 : DURATION.enter));
+  const imageStyle = computed(() => {
+    const fit = props.fit ?? "cover";
+    if (!props.position) return fit === "contain" ? STYLE_CONTAIN : STYLE_COVER;
+    return { objectFit: fit, objectPosition: props.position };
+  });
   return (
     <View
       class={`overflow-hidden ${props.fit === "contain" || props.blur ? "" : "bg-card"} ${props.class ?? ""}`}
-      style={props.ratio ? { aspectRatio: props.ratio } : undefined}
+      style={ratioStyle(props.ratio)}
     >
-      <If when={props.src && url()}>
+      <If when={url()}>
         {(src) => (
           <Image
             src={src()}
@@ -51,7 +70,7 @@ export function Artwork(props: {
             onLoad={props.onLoad ? (e) => props.onLoad?.(e.size) : undefined}
             onLoadEnd={props.onLoadEnd}
             class="absolute inset-0 size-full"
-            style={{ objectFit: props.fit ?? "cover", objectPosition: props.position }}
+            style={imageStyle()}
           />
         )}
       </If>

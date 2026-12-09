@@ -10,11 +10,54 @@ export type SpinnerSize = "sm" | "md" | "lg";
 export type SpinnerTone = "foreground" | "muted" | "on-primary" | "on-scrim";
 
 /** The diameter and the line width (points). */
-const SIZE: Record<SpinnerSize, { diameter: number; stroke: number }> = {
-  sm: { diameter: 16, stroke: 2 },
-  md: { diameter: 24, stroke: 2.5 },
-  lg: { diameter: 36, stroke: 3 },
+const SIZE: Record<SpinnerSize, { diameter: number; stroke: number; box: ViewStyle; canvas: ViewStyle }> = {
+  sm: {
+    diameter: 16,
+    stroke: 2,
+    box: { width: 16, height: 16 },
+    canvas: {
+      width: 16,
+      height: 16,
+      pointerEvents: "none",
+      animationName: "spin",
+      animationDuration: 800,
+      animationTimingFunction: "linear",
+      animationIterationCount: "infinite",
+    },
+  },
+  md: {
+    diameter: 24,
+    stroke: 2.5,
+    box: { width: 24, height: 24 },
+    canvas: {
+      width: 24,
+      height: 24,
+      pointerEvents: "none",
+      animationName: "spin",
+      animationDuration: 800,
+      animationTimingFunction: "linear",
+      animationIterationCount: "infinite",
+    },
+  },
+  lg: {
+    diameter: 36,
+    stroke: 3,
+    box: { width: 36, height: 36 },
+    canvas: {
+      width: 36,
+      height: 36,
+      pointerEvents: "none",
+      animationName: "spin",
+      animationDuration: 800,
+      animationTimingFunction: "linear",
+      animationIterationCount: "infinite",
+    },
+  },
 };
+
+const POSTER_RATIO: ViewStyle = { aspectRatio: 2 / 3 };
+const TITLE_WIDTHS: readonly ViewStyle[] = [{ width: "56%" }, { width: "44%" }, { width: "62%" }, { width: "50%" }];
+const SUB_WIDTHS: readonly ViewStyle[] = [{ width: "34%" }, { width: "40%" }, { width: "28%" }, { width: "36%" }];
 
 const TONE_TOKEN = {
   foreground: "foreground",
@@ -27,17 +70,9 @@ const TONE_TOKEN = {
 export function Spinner(props: { size?: SpinnerSize; tone?: SpinnerTone }) {
   const size = () => SIZE[props.size ?? "md"];
   return (
-    <View accessibilityLabel={t("common.loading")} style={{ width: size().diameter, height: size().diameter }}>
+    <View accessibilityLabel={t("common.loading")} style={size().box}>
       <Canvas
-        style={{
-          width: size().diameter,
-          height: size().diameter,
-          pointerEvents: "none",
-          animationName: "spin",
-          animationDuration: 800,
-          animationTimingFunction: "linear",
-          animationIterationCount: "infinite",
-        }}
+        style={size().canvas}
         draw={(cx, { width }) => {
           // The tokens are read in draw, so switching light and dark redraws it by itself
           const color = token(TONE_TOKEN[props.tone ?? "foreground"]);
@@ -82,7 +117,7 @@ export function Skeleton(props: { class?: string; round?: boolean; inset?: boole
 export function PosterSkeleton(props: { class?: string }) {
   return (
     <View class={`gap-1.5 ${props.class ?? ""}`} accessibilityElementsHidden>
-      <Skeleton class="rounded-(--radius-artwork)" style={{ aspectRatio: 2 / 3 }} />
+      <Skeleton class="rounded-(--radius-artwork)" style={POSTER_RATIO} />
       {/* A 15 point title line is 20 points tall: the bar sits in a box of that height */}
       <View class="h-5 justify-center">
         <Skeleton class="h-3 w-3/4" round />
@@ -118,9 +153,9 @@ export function ListSkeleton(props: { rows: number; leading?: boolean; title?: b
                 </If>
                 <View class="flex-1 gap-2">
                   {/* Widths vary by row so the block reads as text, not as a grid of bars */}
-                  <Skeleton inset round class="h-3.5" style={{ width: `${[56, 44, 62, 50][i() % 4]}%` }} />
+                  <Skeleton inset round class="h-3.5" style={TITLE_WIDTHS[i() % 4]} />
                   <If when={props.leading}>
-                    <Skeleton inset round class="h-2.5" style={{ width: `${[34, 40, 28, 36][i() % 4]}%` }} />
+                    <Skeleton inset round class="h-2.5" style={SUB_WIDTHS[i() % 4]} />
                   </If>
                 </View>
               </View>

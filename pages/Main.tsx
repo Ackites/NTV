@@ -3,7 +3,7 @@
 // The home page and search load only after the media library's settings are read, subscribed plugins and the app itself are checked for updates once in the background and a chosen theme plugin's theme is applied.
 // At start-up a logo cover matching the system splash screen sits on top (ui/launch-cover) and fades out to the home page once its rankings are ready,
 // or 1.5 seconds after the settings are read when a plugin is too slow (the home page showing a spinner), so it never stays on the splash screen.
-import { effect, signal, untracked } from "nsh";
+import { computed, effect, signal, untracked } from "nsh";
 import { t, uiLanguage } from "../lib/i18n";
 import { applyTheme } from "../lib/theme";
 import { autoScan } from "../lib/library/scan";
@@ -38,8 +38,11 @@ export function Main() {
    * The key rebuilding the home page and search by source and language (a plugin answers in the language shown); empty until the settings
    * and the language are read (nothing loads), so the first screen already shows in the chosen language.
    */
-  const ready = () => catalogReady() && languageLoaded();
-  const keys = () => (ready() ? [`${primaryKey()} ${uiLanguage()}`] : []);
+  const ready = computed(() => catalogReady() && languageLoaded());
+  const keys = computed(
+    () => (ready() ? [`${primaryKey()} ${uiLanguage()}`] : []),
+    { equals: (a, b) => a.length === b.length && a[0] === b[0] },
+  );
   // The theme is reapplied only when the plugin, the version or the settings change, falling back to the default on an error
   effect(() => {
     if (!catalogReady() || !themeLoaded()) return;
@@ -83,10 +86,14 @@ export function Main() {
 /** A phone: four tabs. */
 function PhoneTabs(props: { keys: string[] }) {
   const tab = signal<TabId>("home");
-  const title = () => tabs().find((item) => item.id === tab())?.label ?? "";
+  const tabItems = computed(() => {
+    uiLanguage();
+    return tabs();
+  });
+  const title = computed(() => tabItems().find((item) => item.id === tab())?.label ?? "");
   return (
     <Page title={title()} bar="none">
-      <TabLayout items={tabs()} selected={tab()} onSelect={(id) => tab.set(id)}>
+      <TabLayout items={tabItems()} selected={tab()} onSelect={(id) => tab.set(id)}>
         <TabPane active={tab() === "home"}>
           {/* Changing the home source (or its settings) rebuilds the whole page, loading it again */}
           <Each of={props.keys} key={(k) => k}>
@@ -94,7 +101,7 @@ function PhoneTabs(props: { keys: string[] }) {
           </Each>
         </TabPane>
         <TabPane active={tab() === "library"}>
-          <Library />
+          <Library active={tab() === "library"} />
         </TabPane>
         <TabPane active={tab() === "search"}>
           <Each of={props.keys} key={(k) => k}>
@@ -102,7 +109,7 @@ function PhoneTabs(props: { keys: string[] }) {
           </Each>
         </TabPane>
         <TabPane active={tab() === "mine"}>
-          <Mine />
+          <Mine active={tab() === "mine"} />
         </TabPane>
       </TabLayout>
     </Page>

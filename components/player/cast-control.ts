@@ -42,17 +42,22 @@ export function castControl(deps: {
     void startCast({ device, media: media.media, title: media.title, start, local: media.local });
   };
 
-  cleanup(watchCast());
+  // Poll cast status only while actively casting (zero overhead during local playback).
+  effect(() => {
+    if (!castingTo()) return;
+    return watchCast();
+  });
   // Leaving the playback page ends the cast: nothing else can control it
   cleanup(() => {
     if (untracked(castingTo)) stopCast();
   });
 
-  // A cast starting or an episode changing (a new URL): it is cast. Casting happens only here, so starting a cast does not cast separately and twice
+  // A cast starting or an episode changing (a new URL): it is cast. Short-circuit before reading `deps.current()` when idle.
   effect(() => {
     const device = castingTo();
+    if (!device) return;
     const media = deps.current();
-    if (!device || !media || media.media.key === castKey) return;
+    if (!media || media.media.key === castKey) return;
     untracked(() => cast(device, media, nextStart));
     nextStart = 0;
   });

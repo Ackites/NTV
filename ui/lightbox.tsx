@@ -12,7 +12,7 @@
 //
 // LightboxHost is mounted once at the app's root (App.tsx, beside ToastHost), so its Overlay sits above every navigation bar and tab bar,
 // its core parent sits at window origin (0, 0) for accurate shared-bounds coordinates, and the leaving lightbox image flies back unclipped above all pages.
-import { cleanup, createMotion, effect, keymap, Overlay, PanResponder, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, createMotion, effect, keymap, Overlay, PanResponder, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "../lib/i18n";
 import { Artwork } from "./artwork";
@@ -26,6 +26,7 @@ import { TABULAR } from "./typography";
 
 /** Critically damped spring (no overshoot for a full-screen media surface, ui/motion). */
 const SHARED_TRANSITION = { type: "spring", ...SPRING.reflow } as const;
+const POINTER_NONE = { pointerEvents: "none" } as const;
 
 /** Movement below this many points counts as a tap rather than a swipe. */
 const SWIPE_SLOP = 12;
@@ -272,24 +273,25 @@ function LightboxOverlay() {
     onShouldBlockNativeResponder: () => true,
   });
 
-  const insets = () => safeArea();
-  const box = () => stageBox(naturalRatio(currentSrc(), session()?.ratio ?? 16 / 9));
+  const insetsStyle = computed(() => {
+    const insets = safeArea();
+    return {
+      pointerEvents: "none" as const,
+      paddingTop: insets.top,
+      paddingBottom: insets.bottom,
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+    };
+  });
+  const box = computed(() => stageBox(naturalRatio(currentSrc(), session()?.ratio ?? 16 / 9)));
+  const chromeBarStyle = { ...chrome.style, pointerEvents: "box-none" } as const;
 
   return (
     <Overlay class="inset-0" onCancel={closeLightbox}>
       {/* Full-screen gesture layer sits outside the sharedBounds subtree so shared-element z-lifting never covers the chrome buttons */}
       <View class="absolute inset-0" {...pan.panHandlers} />
 
-      <View
-        class="absolute inset-0 items-center justify-center"
-        style={{
-          pointerEvents: "none",
-          paddingTop: insets().top,
-          paddingBottom: insets().bottom,
-          paddingLeft: insets().left,
-          paddingRight: insets().right,
-        }}
-      >
+      <View class="absolute inset-0 items-center justify-center" style={insetsStyle()}>
         <View
           sharedBounds={lightboxKey() ?? undefined}
           sharedTransition={SHARED_TRANSITION}
@@ -302,7 +304,7 @@ function LightboxOverlay() {
           }}
         >
           <If when={showSpinner()}>
-            <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
+            <View class="absolute inset-0 items-center justify-center" style={POINTER_NONE}>
               <Spinner size="lg" tone="on-scrim" />
             </View>
           </If>
@@ -321,7 +323,7 @@ function LightboxOverlay() {
       {/* Top bar: close button, clear of the status bar and display cutouts */}
       <View
         class="absolute inset-x-0 top-0 flex-row items-center justify-end pt-[calc(env(safe-area-inset-top)+8px)] pl-[calc(env(safe-area-inset-left)+16px)] pr-[calc(env(safe-area-inset-right)+16px)]"
-        style={{ ...chrome.style, pointerEvents: "box-none" }}
+        style={chromeBarStyle}
       >
         <ScrimIconButton icon="close" label={t("common.close")} onPress={closeLightbox} />
       </View>
@@ -330,10 +332,10 @@ function LightboxOverlay() {
       <If when={total() > 1}>
         <View
           class="absolute inset-x-0 bottom-0 flex-row items-center justify-center gap-4 pb-[calc(env(safe-area-inset-bottom)+16px)] pl-[calc(env(safe-area-inset-left)+16px)] pr-[calc(env(safe-area-inset-right)+16px)]"
-          style={{ ...chrome.style, pointerEvents: "box-none" }}
+          style={chromeBarStyle}
         >
           <ScrimIconButton icon="back" label={t("common.previous")} disabled={index() === 0} onPress={() => stepLightbox(-1)} />
-          <View class="min-w-16 items-center justify-center rounded-full border border-scrim-foreground/15 bg-scrim px-3 py-1.5" style={{ pointerEvents: "none" }}>
+          <View class="min-w-16 items-center justify-center rounded-full border border-scrim-foreground/15 bg-scrim px-3 py-1.5" style={POINTER_NONE}>
             <Text class="text-[15px] font-medium text-scrim-foreground" style={TABULAR}>
               {`${index() + 1} / ${total()}`}
             </Text>

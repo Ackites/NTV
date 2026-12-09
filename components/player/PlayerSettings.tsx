@@ -1,10 +1,10 @@
 // The playback settings: speed, quality (when the source has several levels), aspect, skipping the intro and the end credits (remembered per media), audio tracks and audio delay, subtitles and subtitle style, subtitle delay and the video information.
 // It goes in a panel (ui/sheet) with one PanelSection per item. Subtitles list only the tracks the source really carries (the player no longer invents a CEA-608 track for an HLS without declared subtitles).
 // After "自动" in the quality list comes the level playing now (which one the adaptation switched to).
-import { type JSX, Text, View } from "nsh";
+import { computed, type JSX, Text, View } from "nsh";
 import { formatDuration } from "../../lib/time";
 import { type Quality, RATES, RESIZE_MODES, type ResizeMode, type Skip, SUBTITLE_SIZES, type SubtitleSize } from "../../store/player-prefs";
-import { Button, Chip, PanelSection } from "../../ui";
+import { Button, Chip, createSelector, PanelSection, TABULAR } from "../../ui";
 import type { StreamInfo, Track } from "../VideoPlayer";
 import { DELAY_STEPS, formatDelay, stepDelay } from "./delay";
 import { preferenceFor, tierLabel, tierOf } from "./quality";
@@ -39,14 +39,18 @@ export function PlayerSettings(props: {
   audioDelay: number;
   onAudioDelay: (seconds: number) => void;
 }) {
-  const tier = () => tierOf(props.quality, props.heights);
-  const playing = () => props.info?.video?.height ?? 0;
-  const facts = () => infoFacts(props.info);
+  const tier = computed(() => tierOf(props.quality, props.heights));
+  const playing = computed(() => props.info?.video?.height ?? 0);
+  const facts = computed(() => infoFacts(props.info));
+  const isRate = createSelector(() => props.rate);
+  const isTier = createSelector(tier);
+  const isResize = createSelector(() => props.resizeMode);
+  const isSubSize = createSelector(() => props.subtitleSize);
   return (
     <>
       <Row title={t("player.speed")}>
-        <Each of={[...RATES]}>
-          {(rate) => <Chip label={`${rate()}×`} selected={props.rate === rate()} onPress={() => props.onRate(rate())} />}
+        <Each of={RATES}>
+          {(rate) => <Chip label={`${rate()}×`} selected={isRate(rate())} onPress={() => props.onRate(rate())} />}
         </Each>
       </Row>
       <If when={props.heights.length > 1}>
@@ -58,14 +62,14 @@ export function PlayerSettings(props: {
           />
           <Each of={props.heights}>
             {(h) => (
-              <Chip label={tierLabel(h())} selected={tier() === h()} onPress={() => props.onQuality(preferenceFor(h(), props.heights))} />
+              <Chip label={tierLabel(h())} selected={isTier(h())} onPress={() => props.onQuality(preferenceFor(h(), props.heights))} />
             )}
           </Each>
         </Row>
       </If>
       <Row title={t("player.aspect")}>
         <Each of={RESIZE_MODES}>
-          {(r) => <Chip label={r().label()} selected={props.resizeMode === r().mode} onPress={() => props.onResizeMode(r().mode)} />}
+          {(r) => <Chip label={r().label()} selected={isResize(r().mode)} onPress={() => props.onResizeMode(r().mode)} />}
         </Each>
       </Row>
       <SkipRow
@@ -99,7 +103,7 @@ export function PlayerSettings(props: {
         </Row>
         <Row title={t("player.subtitle_size")}>
           <Each of={SUBTITLE_SIZES}>
-            {(s) => <Chip label={s().label()} selected={props.subtitleSize === s().size} onPress={() => props.onSubtitleSize(s().size)} />}
+            {(s) => <Chip label={s().label()} selected={isSubSize(s().size)} onPress={() => props.onSubtitleSize(s().size)} />}
           </Each>
         </Row>
         <Row title={t("player.subtitle_background")}>
@@ -154,7 +158,7 @@ function DelayRow(props: { title: string; value: number; onChange: (seconds: num
       <View class="flex-row flex-wrap items-center gap-2 px-4">
         {step(-DELAY_STEPS[1], `−${DELAY_STEPS[1]}`)}
         {step(-DELAY_STEPS[0], `−${DELAY_STEPS[0]}`)}
-        <Text class="min-w-20 text-center text-[17px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+        <Text class="min-w-20 text-center text-[17px] text-foreground" style={TABULAR}>
           {formatDelay(props.value)}
         </Text>
         {step(DELAY_STEPS[0], `+${DELAY_STEPS[0]}`)}
@@ -172,7 +176,7 @@ function SkipRow(props: { title: string; value: number; disabled: boolean; onSet
   return (
     <PanelSection title={props.title}>
       <View class="flex-row items-center gap-2 px-4">
-        <Text class="min-w-16 text-[17px] text-foreground" style={{ fontVariant: ["tabular-nums"] }}>
+        <Text class="min-w-16 text-[17px] text-foreground" style={TABULAR}>
           {props.value > 0 ? formatDuration(props.value) : t("player.skip_off")}
         </Text>
         <Button

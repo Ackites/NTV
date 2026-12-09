@@ -1,0 +1,502 @@
+android: Dirty-track shader BACKDROP captures and eliminate per-draw allocations
+
+Shader boxes reading BACKDROP (such as theme liquid-glass controls) previously
+re-recorded, HardwareRenderer-synced, GPU->CPU ImageReader read back, and
+uploaded their backdrop picture on every window frame even when nothing behind
+them changed.
+
+1. Track active BACKDROP shader boxes in Box.backdropShaders and dirty them via
+   onDescendantInvalidated / changedAnywhere (skipping self/descendant changes
+   and bounding FILL shaderFrame invalidations via invalidateInside), mirroring
+   Backdrop.java's dirty-tracking semantics across all API levels (29+).
+   Also mark backdropStale when shaderOverflow changes in shaderFrame and cancel
+   any queued askBackdrop callback in onDetachedFromWindow.
+2. Reuse per-view/UI-thread scratch objects in ImageBox.draw (clipBounds),
+   Backdrop.onPreDraw/coveredFrom/movesOnly (chain, coveredBox, MATRIX_VALUES),
+   Box.takePictures (wantsFrame), and Pictures.drawBehind (CHAIN, AT, ROOT_AT).
+---
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Backdrop.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Backdrop.java
+index 76566e8..fd6abd3 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Backdrop.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Backdrop.java
+@@ -78,6 +78,9 @@ final class Backdrop implements ViewTreeObserver.OnPreDrawListener, View.OnAttac
+     private static final float SIGMA = 4;
+     private final int[] at = new int[2], rootAt = new int[2];
+     private final android.graphics.Rect visible = new android.graphics.Rect();
++    private final java.util.ArrayList<View> chain = new java.util.ArrayList<>(16);
++    private final android.graphics.RectF coveredBox = new android.graphics.RectF();
++    private static final float[] MATRIX_VALUES = new float[9];
+     private java.util.Set<WebBox> webViews = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+     private java.util.Set<WebBox> sampledWebViews = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+     /**
+@@ -136,6 +139,7 @@ final class Backdrop implements ViewTreeObserver.OnPreDrawListener, View.OnAttac
+         view.removeOnAttachStateChangeListener(this);
+         view.getViewTreeObserver().removeOnPreDrawListener(this);
+         node.discardDisplayList();
++        chain.clear();
+         releaseWebViews();
+     }
+ 
+@@ -153,6 +157,7 @@ final class Backdrop implements ViewTreeObserver.OnPreDrawListener, View.OnAttac
+         attached.remove(this);
+         window = null;
+         node.discardDisplayList();
++        chain.clear();
+         releaseWebViews();
+     }
+ 
+@@ -196,17 +201,20 @@ final class Backdrop implements ViewTreeObserver.OnPreDrawListener, View.OnAttac
+             return true;
+         }
+         // The chain from the root down to the view.
+-        java.util.ArrayList<View> chain = new java.util.ArrayList<>();
++        chain.clear();
+         for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+-            chain.add(0, v);
++            chain.add(v);
+         }
+-        if (chain.get(0) != root) {
++        if (chain.isEmpty() || chain.get(chain.size() - 1) != root) {
++            chain.clear();
+             releaseWebViews();
+             return true;
+         }
++        java.util.Collections.reverse(chain);
+         // Off screen (a pager's other pages, a drawer slid out), the node would still be drawn into
+         // its layer and blurred on every frame.
+         if (!view.isShown() || !view.getGlobalVisibleRect(visible)) {
++            chain.clear();
+             node.discardDisplayList();
+             releaseWebViews();
+             return true;
+@@ -223,6 +231,7 @@ final class Backdrop implements ViewTreeObserver.OnPreDrawListener, View.OnAttac
+         if (pictured && observed && this.observed && !stale && node.hasDisplayList() && start == recordedFrom
+                 && scale == recordedScale && recordedAt[0] == at[0] && recordedAt[1] == at[1]
+                 && recordedAt[2] == w && recordedAt[3] == h) {
++            chain.clear();
+             return true;
+         }
+         int sw = Math.max(1, (int) Math.ceil(w * scale)), sh = Math.max(1, (int) Math.ceil(h * scale));
+@@ -270,6 +279,7 @@ final class Backdrop implements ViewTreeObserver.OnPreDrawListener, View.OnAttac
+         webViews = sampledWebViews;
+         sampledWebViews = previous;
+         sampledWebViews.clear();
++        chain.clear();
+         if (!had) view.invalidate();
+         return true;
+     }
+@@ -432,7 +442,8 @@ final class Backdrop implements ViewTreeObserver.OnPreDrawListener, View.OnAttac
+         for (View v : chain) {
+             if (!movesOnly(v.getMatrix())) return 0;
+         }
+-        android.graphics.RectF box = new android.graphics.RectF(0, 0, view.getWidth(), view.getHeight());
++        coveredBox.set(0, 0, view.getWidth(), view.getHeight());
++        android.graphics.RectF box = coveredBox;
+         int covered = 0;
+         // The view's box in each group's space, from its parent up.
+         for (int k = last - 1; k >= 1; k--) {
+@@ -456,7 +467,7 @@ final class Backdrop implements ViewTreeObserver.OnPreDrawListener, View.OnAttac
+     /** Whether `matrix` only moves (a translation, or nothing). */
+     private static boolean movesOnly(android.graphics.Matrix matrix) {
+         if (matrix.isIdentity()) return true;
+-        float[] m = new float[9];
++        float[] m = MATRIX_VALUES;
+         matrix.getValues(m);
+         return m[android.graphics.Matrix.MSCALE_X] == 1 && m[android.graphics.Matrix.MSCALE_Y] == 1
+                 && m[android.graphics.Matrix.MSKEW_X] == 0 && m[android.graphics.Matrix.MSKEW_Y] == 0
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
+index a852974..378cecb 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
+@@ -119,6 +119,19 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+     private int shaderOverflow;
+     /** The children changed since their picture was taken. */
+     private boolean stale;
++    /** Attached boxes with a shader reading `BACKDROP`, dirtied by same-window invalidations. */
++    private static final java.util.ArrayList<Box> backdropShaders = new java.util.ArrayList<>();
++    /** The box invalidating for a change inside its bounds (all API levels, for shader backdrops). */
++    private static View shaderInside;
++    private static final Rect shaderChangedRect = new Rect();
++    private boolean backdropRegistered;
++    private boolean backdropStale = true;
++    private boolean backdropObserved;
++    private View backdropWindow;
++    private final Rect backdropRecorded = new Rect();
++    private final int[] backdropLoc = new int[2];
++    private final int[] backdropRecordedAt = new int[4];
++    private final boolean[] wantsFrame = new boolean[1];
+     /** Until when (`uptimeMillis`) a transition started here runs. */
+     private long transitionEnd;
+     private Pictures pictures, backdropPictures;
+@@ -281,6 +294,7 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+         if (shader && !screen()) {
+             shaderSize();
+             stale = true;
++            backdropStale = true;
+         }
+     }
+ 
+@@ -298,6 +312,8 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+         shaderInputs = on ? inputs : 0;
+         shaderOverflow = Math.round(Math.max(0, overflow) * mounter.density);
+         stale = true;
++        backdropStale = true;
++        backdropObserved = false;
+         // A screen shader draws over the surface while it is in the window;
+         // one not in it yet takes the surface once attached.
+         if (on && screen()) {
+@@ -475,6 +491,7 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+     /** What its pictures show changed (`SHADER_INPUT`). */
+     void picturesChanged() {
+         stale = true;
++        backdropStale = true;
+         if (watching) shown().invalidate();
+     }
+ 
+@@ -493,7 +510,42 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+         // The children it draws stay inside its shape, which clips them.
+         if (culledCorners) invalidateInside();
+         // Each invalidation reaches the outermost box once: the backdrops it may show in record anew.
+-        if (BACKDROPS && !(getParent() instanceof Box)) Backdrop.changed(this, target);
++        if (!(getParent() instanceof Box)) {
++            if (BACKDROPS) Backdrop.changed(this, target);
++            shaderBackdropChanged(this, target);
++        }
++    }
++
++    /** Marks shader backdrops in the same window stale when something outside them invalidates. */
++    private static void shaderBackdropChanged(View outer, View target) {
++        if (backdropShaders.isEmpty()) return;
++        boolean insideTarget = target == shaderInside || (BACKDROPS && target == Backdrop.inside);
++        boolean bounded = insideTarget && target.getGlobalVisibleRect(shaderChangedRect);
++        if (insideTarget && !bounded) return;
++        View window = outer.getRootView();
++        for (int i = 0; i < backdropShaders.size(); i++) {
++            Box box = backdropShaders.get(i);
++            if (box.backdropStale || box.backdropWindow != window) continue;
++            if (target == box || withinBox(target, box, outer)) continue;
++            if (!bounded || Rect.intersects(shaderChangedRect, box.backdropRecorded)) {
++                box.backdropStale = true;
++            }
++        }
++    }
++
++    private static boolean withinBox(View view, View group, View outer) {
++        for (ViewParent p = view.getParent(); p instanceof View; p = p.getParent()) {
++            if (p == group) return true;
++            if (p == outer) return false;
++        }
++        return false;
++    }
++
++    private static boolean hasBoxAncestor(View v) {
++        for (ViewParent p = v.getParent(); p instanceof View; p = p.getParent()) {
++            if (p instanceof Box) return true;
++        }
++        return false;
+     }
+ 
+     /** Whether boxes can blur their backdrop ({@link Backdrop}, API 31). */
+@@ -505,8 +557,15 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+      * only backdrops over its bounds record anew ({@link Backdrop#changed}).
+      */
+     void invalidateInside() {
++        View reportingShader = shaderInside;
++        shaderInside = this;
+         if (!BACKDROPS) {
+-            invalidate();
++            try {
++                invalidate();
++            } finally {
++                shaderInside = reportingShader;
++            }
++            insideOnly = true;
+             return;
+         }
+         // A box clipping its children invalidates inside while a child's report is on its way.
+@@ -516,6 +575,7 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+             invalidate();
+         } finally {
+             Backdrop.inside = reporting;
++            shaderInside = reportingShader;
+         }
+         insideOnly = true;
+     }
+@@ -530,7 +590,7 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+ 
+     @Override
+     public void invalidate() {
+-        if (insideOnly && Backdrop.inside != this) changedAnywhere();
++        if (insideOnly && shaderInside != this) changedAnywhere();
+         super.invalidate();
+     }
+ 
+@@ -544,7 +604,8 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+         insideOnly = false;
+         View outer = this;
+         while (outer.getParent() instanceof Box) outer = (View) outer.getParent();
+-        Backdrop.changed(outer, this);
++        if (BACKDROPS) Backdrop.changed(outer, this);
++        shaderBackdropChanged(outer, this);
+     }
+ 
+     /** Whether a transition started here still runs. */
+@@ -565,10 +626,29 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+     /** Starts or stops taking pictures before window frames, as needed. */
+     private void watch() {
+         boolean want = needsPictures() && isAttachedToWindow();
+-        if (want == watching) return;
+-        watching = want;
+-        if (want) getViewTreeObserver().addOnPreDrawListener(picturing);
+-        else getViewTreeObserver().removeOnPreDrawListener(picturing);
++        if (want != watching) {
++            watching = want;
++            if (want) getViewTreeObserver().addOnPreDrawListener(picturing);
++            else getViewTreeObserver().removeOnPreDrawListener(picturing);
++        }
++        syncBackdropShader();
++    }
++
++    /** Registers this box for backdrop invalidation notifications while watching a `BACKDROP` shader. */
++    private void syncBackdropShader() {
++        boolean wantBackdrop = watching && reads(BACKDROP);
++        if (wantBackdrop == backdropRegistered) return;
++        backdropRegistered = wantBackdrop;
++        if (wantBackdrop) {
++            backdropWindow = getRootView();
++            backdropShaders.add(this);
++            backdropStale = true;
++            backdropObserved = false;
++        } else {
++            backdropShaders.remove(this);
++            backdropWindow = null;
++            backdropObserved = false;
++        }
+     }
+ 
+     @Override
+@@ -581,6 +661,7 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+     @Override
+     public void onVisibilityAggregated(boolean isVisible) {
+         super.onVisibilityAggregated(isVisible);
++        if (isVisible) backdropStale = true;
+         mounter.keyframeVisibility(id, isVisible);
+     }
+ 
+@@ -593,6 +674,11 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+             getViewTreeObserver().removeOnPreDrawListener(picturing);
+             watching = false;
+         }
++        if (backdropAsked) {
++            removeCallbacks(askBackdrop);
++            backdropAsked = false;
++        }
++        syncBackdropShader();
+         // Each holds a HardwareRenderer and an ImageReader: they go now and
+         // are made again for the first picture once it is back, which is
+         // due then (what it shows may have changed out of the window).
+@@ -600,14 +686,15 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+         if (backdropPictures != null) backdropPictures.release();
+         pictures = backdropPictures = null;
+         stale = true;
++        backdropStale = true;
+         super.onDetachedFromWindow();
+     }
+ 
+     /**
+      * Before a window frame: the pictures that changed go to libnsh. The
+      * children (a screen shader's surface: `NshView.onDescendantInvalidated`)
+-     * are pictured only after they drew anew; the backdrop before every
+-     * frame, libnsh dropping one equal to the last.
++     * are pictured only after they drew anew; the backdrop only when
++     * something outside this box invalidated or its window frame changed.
+      */
+     private void takePictures() {
+         long handle = mounter.handle();
+@@ -615,18 +702,30 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+             watch();
+             return;
+         }
+-        boolean[] wants = new boolean[1];
++        wantsFrame[0] = false;
+         if (stale) {
+             int input = shaderRole == EFFECT || shaderRole == SCREEN ? CONTENT : TO;
+-            if (reads(input)) picture(input, false, wants);
++            if (reads(input)) picture(input, false, wantsFrame);
+             stale = false;
+         }
+         // After this frame synced (askBackdrop()).
+-        if (reads(BACKDROP) && !backdropAsked) {
++        if (reads(BACKDROP) && !backdropAsked && !backdropUpToDate()) {
+             backdropAsked = true;
+             post(askBackdrop);
+         }
+-        if (wants[0]) mounter.host.requestFrames();
++        if (wantsFrame[0]) mounter.host.requestFrames();
++    }
++
++    /** Whether the last backdrop picture is still valid (nothing outside this box changed or moved it). */
++    private boolean backdropUpToDate() {
++        if (backdropStale || !backdropObserved || backdropPictures == null || screen()) return false;
++        View v = shown();
++        if (!hasBoxAncestor(v)) return false;
++        v.getLocationInWindow(backdropLoc);
++        return backdropRecordedAt[0] == backdropLoc[0]
++                && backdropRecordedAt[1] == backdropLoc[1]
++                && backdropRecordedAt[2] == v.getWidth()
++                && backdropRecordedAt[3] == v.getHeight();
+     }
+ 
+     /** {@link #askBackdrop()} is posted. */
+@@ -648,7 +747,25 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+ 
+     private void askBackdrop() {
+         backdropAsked = false;
+-        if (watching && mounter.handle() != 0 && reads(BACKDROP) && onScreen()) backdrop();
++        if (!watching || mounter.handle() == 0 || !reads(BACKDROP)) return;
++        if (!onScreen()) {
++            backdropStale = true;
++            return;
++        }
++        if (backdropUpToDate()) return;
++        View v = shown();
++        v.getLocationInWindow(backdropLoc);
++        int w = v.getWidth(), h = v.getHeight();
++        int m = screen() ? 0 : shaderOverflow;
++        backdropRecorded.set(visibleArea);
++        backdropRecorded.inset(-m, -m);
++        backdropObserved = !screen() && hasBoxAncestor(v);
++        backdropStale = false;
++        backdropRecordedAt[0] = backdropLoc[0];
++        backdropRecordedAt[1] = backdropLoc[1];
++        backdropRecordedAt[2] = w;
++        backdropRecordedAt[3] = h;
++        if (!backdrop()) backdropStale = true;
+     }
+ 
+     private final Rect visibleArea = new Rect();
+@@ -661,7 +778,7 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+ 
+     /**
+      * Asks for the backdrop's picture, covering the box and its overflow.
+-     * Taken before every window frame, it is drawn by the render thread while
++     * Taken when dirty, it is drawn by the render thread while
+      * the UI thread goes on ({@link Pictures#takeLater}), and goes to libnsh
+      * once it came, before the next frame renders the shader: waiting for it
+      * here held each frame for the render thread's previous frame and the
+@@ -671,15 +788,15 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+      * (`sample_backdrop` reads it over the box, filtered), with a quarter of
+      * the pixels to draw, read back, compare and upload.
+      */
+-    private void backdrop() {
++    private boolean backdrop() {
+         View v = shown();
+         int m = screen() ? 0 : shaderOverflow;
+         int w = v.getWidth() + 2 * m, h = v.getHeight() + 2 * m;
+-        if (w <= 0 || h <= 0) return;
++        if (w <= 0 || h <= 0) return false;
+         float s = backdropScale();
+         int tw = Math.max(1, Math.round(w * s)), th = Math.max(1, Math.round(h * s));
+         if (backdropPictures == null) backdropPictures = new Pictures();
+-        backdropPictures.takeLater(tw, th, canvas -> {
++        return backdropPictures.takeLater(tw, th, canvas -> {
+             canvas.scale(tw / (float) w, th / (float) h);
+             canvas.translate(m, m);
+             Pictures.drawBehind(canvas, v);
+@@ -689,7 +806,10 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+             if (handle == 0 || !watching) return;
+             if (Native.shaderInput(handle, id, BACKDROP, pixels, pw, ph, stride)) mounter.host.requestFrames();
+         }, () -> {
+-            if (watching) shown().invalidate();
++            if (watching) {
++                backdropStale = true;
++                shown().invalidate();
++            }
+         });
+     }
+ 
+@@ -778,10 +898,13 @@ class Box extends ViewGroup implements Node, NshView.ShaderFrames {
+             }
+             shaderBitmap.copyPixelsFromBuffer(pixels);
+         }
++        int oldOverflow = shaderOverflow;
+         shaderOverflow = Math.round(Math.max(0, overflow) * mounter.density);
++        if (shaderOverflow != oldOverflow) backdropStale = true;
+         replaced = replaces && shaderBitmap != null;
+         if (replaced || !transitioning()) fromBitmap = null;
+-        shown().invalidate();
++        if (shaderRole == FILL) invalidateInside();
++        else shown().invalidate();
+         watch();
+     }
+ 
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/ImageBox.java b/crates/nsh-platform-android/java/com/longbridge/nsh/ImageBox.java
+index 5c905ab..984e875 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/ImageBox.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/ImageBox.java
+@@ -73,6 +73,7 @@ final class ImageBox extends View implements Node {
+         return path;
+     }
+     private final android.graphics.RectF dest = new android.graphics.RectF();
++    private final Rect clipBounds = new Rect();
+ 
+     ImageBox(Context context, int id, Images.Callback callback, Images.Callback placeholderCallback) {
+         super(context);
+@@ -297,7 +298,8 @@ final class ImageBox extends View implements Node {
+         canvas.save();
+         canvas.clipRect(dest);
+         if (decor.rounded()) {
+-            Path shape = decor.shape(new Rect(0, 0, getWidth(), getHeight()), 0, path());
++            clipBounds.set(0, 0, getWidth(), getHeight());
++            Path shape = decor.shape(clipBounds, 0, path());
+             if (image instanceof Bitmap) {
+                 paint.getShader().setLocalMatrix(matrix);
+                 paint.setAlpha(alpha);
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Pictures.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Pictures.java
+index 7097970..6bc9164 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Pictures.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Pictures.java
+@@ -173,6 +173,9 @@ final class Pictures {
+         again = null;
+     }
+ 
++    private static final java.util.ArrayList<View> CHAIN = new java.util.ArrayList<>(16);
++    private static final int[] AT = new int[2], ROOT_AT = new int[2];
++
+     /**
+      * Draws what lies behind `view` (`Backdrop.behind`: the window's root down
+      * to it), `view`'s top-left at the origin.
+@@ -180,18 +183,22 @@ final class Pictures {
+     static void drawBehind(Canvas canvas, View view) {
+         View root = view.getRootView();
+         if (!(root instanceof android.view.ViewGroup) || root == view) return;
+-        java.util.ArrayList<View> chain = new java.util.ArrayList<>();
+-        for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+-            chain.add(0, v);
++        CHAIN.clear();
++        try {
++            for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
++                CHAIN.add(v);
++            }
++            if (CHAIN.isEmpty() || CHAIN.get(CHAIN.size() - 1) != root) return;
++            java.util.Collections.reverse(CHAIN);
++            view.getLocationInWindow(AT);
++            root.getLocationInWindow(ROOT_AT);
++            int saved = canvas.save();
++            canvas.translate(ROOT_AT[0] - AT[0], ROOT_AT[1] - AT[1]);
++            Backdrop.behind(canvas, CHAIN, 0);
++            canvas.restoreToCount(saved);
++        } finally {
++            CHAIN.clear();
+         }
+-        if (chain.get(0) != root) return;
+-        int[] at = new int[2], rootAt = new int[2];
+-        view.getLocationInWindow(at);
+-        root.getLocationInWindow(rootAt);
+-        int saved = canvas.save();
+-        canvas.translate(rootAt[0] - at[0], rootAt[1] - at[1]);
+-        Backdrop.behind(canvas, chain, 0);
+-        canvas.restoreToCount(saved);
+     }
+ 
+     /**

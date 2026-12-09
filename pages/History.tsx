@@ -3,21 +3,21 @@
 import { signal } from "nsh";
 import { EditActions, SnapshotGrid } from "../components/SnapshotGrid";
 import { nav } from "../nav";
-import { allHistory, clearHistory, progressOf, recordHistory, removeHistory } from "../store/history";
+import { allHistory, clearHistory, hasHistory, historyCount, progressOf, recordHistory, removeHistory } from "../store/history";
 import { confirm, Empty, Page, showUndoToast } from "../ui";
 import { t } from "../lib/i18n";
 
 export function History() {
   const editing = signal(false);
   /** Deleting everything leaves edit mode by itself. */
-  const isEditing = () => editing() && allHistory().length > 0;
+  const isEditing = () => editing() && hasHistory();
   const clear = async () => {
     const ok = await confirm({ title: t("history.clear_confirm"), confirmLabel: t("common.clear_all"), destructive: true });
     if (ok) clearHistory();
   };
   const actions = () => (
     <EditActions
-      count={allHistory().length}
+      count={historyCount()}
       editing={isEditing()}
       clearLabel={t("history.clear")}
       onToggle={() => editing.update((e) => !e)}

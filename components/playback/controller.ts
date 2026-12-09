@@ -6,7 +6,7 @@
 // and a small line below gives the reason for no match and for a failure.
 // A media with a remembered source (watched or picked before) loads that source as it opens, so the episodes list and "继续播放" shows; with no source at all "添加播放源" is offered at once.
 // Changing the season starts over with the new one: the earlier search is cancelled and a season without a remembered source waits for another tap on play (the source binding and the resume position are per season).
-import { effect, resource, signal, untracked } from "nsh";
+import { computed, effect, resource, signal, untracked } from "nsh";
 import { errorMessage } from "../../lib/error";
 import { type MatchTarget, titleTarget } from "../../lib/match/target";
 import { firstPlayableLine } from "../../lib/playability";
@@ -37,10 +37,13 @@ export function createPlaybackController(source: {
   target: () => MatchTarget | null;
 }) {
   /** The key of this media (of this season of a multi-season show), used for the binding, the history and the downloads. */
-  const key = (): MediaKey => {
-    const m = source.media();
-    return { catalog: m.catalog, id: m.id, season: m.season ?? null };
-  };
+  const key = computed<MediaKey>(
+    () => {
+      const m = source.media();
+      return { catalog: m.catalog, id: m.id, season: m.season ?? null };
+    },
+    { equals: (a, b) => a.catalog === b.catalog && a.id === b.id && a.season === b.season },
+  );
   /** The user tapped "播放": a search by title starts. */
   const requested = signal(false);
   /** "播放" or "下载" was tapped before a source was ready: it carries on once one is. */
@@ -48,7 +51,7 @@ export function createPlaybackController(source: {
   /** The download panel is open. */
   const downloading = signal(false);
   /** Whether to load the sources: the user asked, a source is remembered, or no source is available (a result that needs no network). */
-  const started = () => requested() || !!bindingOf(key()) || (instancesLoaded() && activeInstances().length === 0);
+  const started = computed(() => requested() || !!bindingOf(key()) || (instancesLoaded() && activeInstances().length === 0));
   // The last result found: writing the binding after an automatic match changes the playback below, so it is reused instead of requested again
   let last: Ready | null = null;
   // A season change discards the earlier requests and results (the search itself is cancelled when the playback's source changes)
@@ -84,22 +87,25 @@ export function createPlaybackController(source: {
     },
   );
 
-  const ready = (): Ready | null => {
+  const ready = computed<Ready | null>(() => {
     const p = playback();
     return p?.state === "ready" ? p : null;
-  };
+  });
   /** This media's history (kept across a source change, the line and episode being found again by name). */
-  const entry = () => historyOf(key());
-  const resume = (): ResumeTarget | null => {
-    const r = ready();
-    const e = entry();
-    return r && e ? resumeTarget(r.detail.lines, e) : null;
-  };
-  const line = () => {
+  const entry = computed(() => historyOf(key()));
+  const resume = computed<ResumeTarget | null>(
+    () => {
+      const r = ready();
+      const e = entry();
+      return r && e ? resumeTarget(r.detail.lines, e) : null;
+    },
+    { equals: (a, b) => a === b || (!!a && !!b && a.line === b.line && a.episode === b.episode && a.position === b.position) },
+  );
+  const line = computed(() => {
     const r = ready();
     return r ? (resume()?.line ?? Math.max(0, firstPlayableLine(r.detail.lines))) : 0;
-  };
-  const episodes = () => ready()?.detail.lines[line()]?.episodes ?? [];
+  });
+  const episodes = computed(() => ready()?.detail.lines[line()]?.episodes ?? []);
 
   /** Opens "选择播放源". */
   const choose = () => {
@@ -147,10 +153,10 @@ export function createPlaybackController(source: {
     });
   });
 
-  const searching = () => started() && (!source.target() || playback.loading() || (!playback() && !playback.error()));
+  const searching = computed(() => started() && (!source.target() || playback.loading() || (!playback() && !playback.error())));
 
   /** The play button's text. */
-  const label = () => {
+  const label = computed(() => {
     const p = playback();
     if (searching()) return t("playback.finding");
     if (playback.error()) return t("playback.find_again");
@@ -169,18 +175,19 @@ export function createPlaybackController(source: {
       case "ready": {
         const r = resume();
         if (!r) return t("playback.play");
-        const name = episodes().length > 1 ? (episodes()[r.episode]?.name ?? "") : "";
+        const eps = episodes();
+        const name = eps.length > 1 ? (eps[r.episode]?.name ?? "") : "";
         const time = r.position > 0 ? formatDuration(r.position) : "";
         if (name || time) return t("playback.resume_episode", { episode: name, time }).replace(/\s+/g, " ").trim();
         return t("playback.resume");
       }
     }
-  };
+  });
   /** The progress on the button, shown only when resuming partway into this episode. */
-  const progress = () => {
+  const progress = computed(() => {
     const e = entry();
     return e && (resume()?.position ?? 0) > 0 ? progressOf(e) : 0;
-  };
+  });
   /** A tap on the play button: search when nothing was searched, search again after a failure and play once found. */
   const press = () => {
     if (!started()) {
@@ -199,17 +206,18 @@ export function createPlaybackController(source: {
   };
 
   /** The playback source button's screen reader text, reading out the current site and line when found. */
-  const sourceLabel = () => {
+  const sourceLabel = computed(() => {
     const r = ready();
     if (!r) return t("playback.change_source");
     const lineName = r.detail.lines[line()]?.name;
     return t("playback.change_source_current", { name: `${r.source.instance.name}${lineName ? ` · ${lineName}` : ""}` });
-  };
+  });
   /** Without a source there is nothing to choose and during a search it waits for the result. */
-  const canChoose = () => !searching() && playback()?.state !== "no-sources";
+  const canChoose = computed(() => !searching() && playback()?.state !== "no-sources");
   /** Downloads: the panel opens when a source is found, a search comes first otherwise (opening it on a hit) and a failed search is retried. It is unavailable without a same-named match or without any source (the button and the caption already guide). */
-  const canDownload = () =>
-    !searching() && (!playback() || playback()?.state === "ready" || playback()?.state === "error" || !!playback.error());
+  const canDownload = computed(
+    () => !searching() && (!playback() || playback()?.state === "ready" || playback()?.state === "error" || !!playback.error()),
+  );
   const download = () => {
     if (ready()) return downloading.set(true);
     pending.set("download");
@@ -218,7 +226,7 @@ export function createPlaybackController(source: {
   };
 
   /** The small line under the play button, giving the reason only for no match or a failure; without any source the button itself asks to add one and nothing extra is written. */
-  const note = () => {
+  const note = computed(() => {
     const p = playback();
     if (searching()) return "";
     if (playback.error()) return t("playback.find_failed", { reason: errorMessage(playback.error()) });
@@ -232,7 +240,7 @@ export function createPlaybackController(source: {
       case "error":
         return t("playback.find_failed", { reason: p.message });
     }
-  };
+  });
 
   return {
     media: source.media,

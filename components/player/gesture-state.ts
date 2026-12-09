@@ -20,7 +20,11 @@ export function gestureState(deps: {
   const hud = signal<Hud | null>(null);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let seekBase: number | null = null;
+  let lastSeekSec = Number.NaN;
+  let lastSeekDeltaSec = Number.NaN;
   let levelBase: number | null = null;
+  let lastLevelKind: "brightness" | "volume" | null = null;
+  let lastLevelPct = -1;
 
   const show = (next: Hud) => {
     clearTimeout(hideTimer);
@@ -39,12 +43,20 @@ export function gestureState(deps: {
       if (seekBase === null) seekBase = deps.time();
       const duration = deps.duration();
       const target = clamp(seekBase + delta, duration);
-      show({ kind: "seek", target, delta: target - seekBase, duration });
-      if (!done) {
-        deps.preview(target);
-        return;
+      const actualDelta = target - seekBase;
+      const targetSec = Math.floor(target);
+      const deltaSec = Math.trunc(actualDelta);
+      // Quantize drag previews and HUD updates to whole seconds (matching GestureHud's integer display).
+      if (done || targetSec !== lastSeekSec || deltaSec !== lastSeekDeltaSec) {
+        lastSeekSec = targetSec;
+        lastSeekDeltaSec = deltaSec;
+        show({ kind: "seek", target, delta: actualDelta, duration });
+        if (!done) deps.preview(target);
       }
+      if (!done) return;
       seekBase = null;
+      lastSeekSec = Number.NaN;
+      lastSeekDeltaSec = Number.NaN;
       deps.preview(null);
       if (delta !== 0) deps.commitSeek(target);
       linger();
@@ -52,17 +64,25 @@ export function gestureState(deps: {
     /** Brightness and volume: delta relative to the start (a full screen height being 1). */
     level(kind: "brightness" | "volume", delta: number, done: boolean) {
       if (levelBase === null) levelBase = deps.levels()[kind];
-      const value = clamp(levelBase + delta, 1);
-      deps.setLevel(kind, value);
-      show({ kind, value });
+      const pct = Math.round(clamp(levelBase + delta, 1) * 100);
+      // Quantize to 1% integer steps to eliminate redundant native Binder IPCs and HUD redraws during drags.
+      if (kind !== lastLevelKind || pct !== lastLevelPct) {
+        lastLevelKind = kind;
+        lastLevelPct = pct;
+        const value = pct / 100;
+        deps.setLevel(kind, value);
+        show({ kind, value });
+      }
       if (done) {
         levelBase = null;
+        lastLevelKind = null;
+        lastLevelPct = -1;
         linger();
       }
     },
     /** One keyboard (↑ / ↓) step: delta added to what the player last reported, with the hint going away shortly. */
     nudge(kind: "brightness" | "volume", delta: number) {
-      const value = clamp(deps.levels()[kind] + delta, 1);
+      const value = Math.round(clamp(deps.levels()[kind] + delta, 1) * 100) / 100;
       deps.setLevel(kind, value);
       show({ kind, value });
       linger();

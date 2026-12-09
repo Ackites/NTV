@@ -4,10 +4,13 @@
 // Before this episode's duration is loaded (or on an error) the bottom bar holds only the full screen button with a spinner in the middle (or the error message in its place). Locked, only the unlock button remains.
 // The back button: here when full screen; when not, the playback page pins a permanent back button to the video's top left and this leaves its place.
 // It only displays and reports actions while the playback page holds the playback state.
-import { type JSX, Text, View } from "nsh";
+import { computed, type JSX, Text, View } from "nsh";
 import { formatDuration } from "../../lib/time";
-import { IconButton, SeekBar, Spinner } from "../../ui";
+import { IconButton, SeekBar, Spinner, TABULAR } from "../../ui";
 import { t } from "../../lib/i18n";
+
+const BOX_NONE = { pointerEvents: "box-none" } as const;
+const POINTER_NONE = { pointerEvents: "none" } as const;
 
 export function PlayerControls(props: {
   title: string;
@@ -41,10 +44,15 @@ export function PlayerControls(props: {
   onSeeking: (seconds: number) => void;
   onSeek: (seconds: number) => void;
 }) {
-  const seekable = () => props.duration > 0;
+  const seekable = computed(() => props.duration > 0);
+  // Quantize displayed timestamps to integer seconds so 4Hz progress ticks only reformat text once per second.
+  const elapsedSec = computed(() => Math.floor(Math.max(0, props.time)));
+  const remainingSec = computed(() => Math.floor(Math.max(0, props.duration - props.time)));
+  const elapsedText = computed(() => formatDuration(elapsedSec()));
+  const remainingText = computed(() => `-${formatDuration(remainingSec())}`);
   return (
     <If when={!props.locked} else={<LockButton locked onPress={props.onToggleLock} />}>
-    <View class="absolute inset-0" style={{ pointerEvents: "box-none" }}>
+    <View class="absolute inset-0" style={BOX_NONE}>
       {/* The lock only in full screen: the upright video area has no room for it on the left */}
       <If when={props.fullscreen}>
         <LockButton locked={false} onPress={props.onToggleLock} />
@@ -56,7 +64,7 @@ export function PlayerControls(props: {
           "pl-[calc(env(safe-area-inset-left)+12px)] pr-[calc(env(safe-area-inset-right)+12px)] pt-[calc(env(safe-area-inset-top)+8px)]": props.fullscreen,
           "px-3 pt-2": !props.fullscreen,
         }}
-        style={{ pointerEvents: "box-none" }}
+        style={BOX_NONE}
       >
         <If when={(props.back ?? "button") === "button"}>
           <IconButton icon="back" label={t("common.back")} variant="video" size="sm" onPress={props.onBack} />
@@ -64,7 +72,7 @@ export function PlayerControls(props: {
         <If when={props.back === "slot"}>
           <View class="size-9" />
         </If>
-        <View class="flex-1 gap-0.5" style={{ pointerEvents: "none" }}>
+        <View class="flex-1 gap-0.5" style={POINTER_NONE}>
           <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
           <Text class="text-[13px] text-scrim-foreground/70 line-clamp-1">{props.subtitle}</Text>
         </View>
@@ -81,7 +89,7 @@ export function PlayerControls(props: {
 
       {/* Middle: back, play / pause, forward */}
       <If when={!props.error}>
-        <View class="absolute inset-0 flex-row items-center justify-center gap-10" style={{ pointerEvents: "box-none" }}>
+        <View class="absolute inset-0 flex-row items-center justify-center gap-10" style={BOX_NONE}>
           <If when={seekable()}>
             <IconButton icon="skip-back" label={t("player.skip_back")} variant="video" onPress={() => props.onSkip(-10)} />
           </If>
@@ -114,11 +122,11 @@ export function PlayerControls(props: {
           "pl-[calc(env(safe-area-inset-left)+16px)] pr-[calc(env(safe-area-inset-right)+8px)] pb-[calc(env(safe-area-inset-bottom)+4px)]": props.fullscreen,
           "pl-4 pr-2 pb-1": !props.fullscreen,
         }}
-        style={{ pointerEvents: "box-none" }}
+        style={BOX_NONE}
       >
         <If when={seekable()}>
-          <Text class="min-w-11 text-[13px] text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-            {formatDuration(props.time)}
+          <Text class="min-w-11 text-[13px] text-scrim-foreground" style={TABULAR}>
+            {elapsedText()}
           </Text>
           <SeekBar
             value={props.time}
@@ -127,8 +135,8 @@ export function PlayerControls(props: {
             onSeeking={props.onSeeking}
             onSeek={props.onSeek}
           />
-          <Text class="min-w-11 text-right text-[13px] text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
-            {`-${formatDuration(Math.max(0, props.duration - props.time))}`}
+          <Text class="min-w-11 text-right text-[13px] text-scrim-foreground" style={TABULAR}>
+            {remainingText()}
           </Text>
         </If>
         <IconButton
@@ -146,7 +154,7 @@ export function PlayerControls(props: {
 /** The lock button, centered on the left (clear of a landscape camera cutout). Locked, it is all the controls leave. */
 function LockButton(props: { locked: boolean; onPress: () => void }) {
   return (
-    <View class="absolute inset-y-0 left-0 justify-center pl-[calc(env(safe-area-inset-left)+12px)]" style={{ pointerEvents: "box-none" }}>
+    <View class="absolute inset-y-0 left-0 justify-center pl-[calc(env(safe-area-inset-left)+12px)]" style={BOX_NONE}>
       <IconButton
         icon={props.locked ? "lock" : "unlock"}
         label={props.locked ? t("player.unlock") : t("player.lock")}

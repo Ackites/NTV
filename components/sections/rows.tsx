@@ -23,7 +23,8 @@ const IMAGE = TABLET ? "w-80" : "w-60";
 /** Used in rotation when a plugin gives no icon or one the framework does not recognize. */
 const FALLBACK_ICONS: IconName[] = ["film", "clapper", "tv", "sparkles", "globe", "heart"];
 
-const isIconName = (name: string | null | undefined): name is IconName => !!name && (ICON_NAMES as string[]).includes(name);
+const ICON_SET: ReadonlySet<string> = new Set(ICON_NAMES);
+const isIconName = (name: string | null | undefined): name is IconName => !!name && ICON_SET.has(name);
 
 /** The look of category tile i: the colors rotate by position and the icon is the plugin's. */
 function lookOf(tile: Tile, i: number): TileLook {
@@ -39,7 +40,7 @@ export function TileRow(props: { title: string; tiles: readonly Tile[]; onOpen: 
     <View class="gap-3">
       <SectionHeader title={props.title} />
       <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
-        <Each of={props.tiles as Tile[]} key={(tile) => tile.list}>
+        <Each of={props.tiles} key={(tile) => tile.list}>
           {(tile, i) => (
             <CategoryTile
               title={tile().title}
@@ -66,7 +67,7 @@ export function PeopleRow(props: { title: string; people: readonly Person[]; ref
     <View class="gap-3">
       <SectionHeader title={props.title} />
       <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-4 ${GUTTER_X}`}>
-        <Each of={props.people as Person[]} key={(p, i) => `${p.name}-${i}`}>
+        <Each of={props.people} key={(p, i) => `${p.name}-${i}`}>
           {(person) => (
             <View class={`${AVATAR} items-center gap-1.5`}>
               <Artwork src={person().avatar} referer={props.referer} ratio={1} class={`${AVATAR} rounded-full`} />
@@ -87,7 +88,7 @@ export function ImageRow(props: { title: string; images: readonly string[]; refe
     <View class="gap-3">
       <SectionHeader title={props.title} />
       <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
-        <Each of={props.images as string[]} key={(src, i) => `${src}-${i}`}>
+        <Each of={props.images} key={(src, i) => `${src}-${i}`}>
           {(_, i) => (
             <LightboxImage
               images={props.images}

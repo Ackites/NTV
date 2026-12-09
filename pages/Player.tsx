@@ -16,7 +16,7 @@
 // In the background the player hooks up the system media session (controllable from the notification bar and the lock screen), local playback and casting both continue in the background and with the screen off, an episode ending moves on as usual
 // and the actions on the notification (media events) land on the local or the casting side as it stands (components/player/media-actions).
 // The hardware keyboard: space / K play and pause, ← / → back and forward 10 seconds, ↑ / ↓ the volume and F full screen (components/player/player-keys).
-import { cleanup, effect, type NativeComponentRef, resource, Scroll, type ScrollRef, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, type NativeComponentRef, resource, Scroll, type ScrollRef, signal, Text, untracked, View, windowSize } from "nsh";
 import { NavPage } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import { lineCanPlay } from "../lib/playability";
@@ -70,6 +70,11 @@ const SUBTITLE_INSET_CONTROLS = 56;
 
 /** Not full screen on a phone locks portrait, since merely releasing a landscape lock would leave it sideways without a gravity sensor (or with auto-rotate turned off). A tablet is not locked. */
 const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = TABLET ? undefined : ["portrait"];
+const LANDSCAPE_ORIENTATIONS: ("portrait" | "landscape")[] = ["landscape"];
+const ASPECT_VIDEO = { aspectRatio: 16 / 9 } as const;
+const FILL_ABSOLUTE = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
+const POINTER_NONE = { pointerEvents: "none" } as const;
+const BOX_NONE = { pointerEvents: "box-none" } as const;
 
 /**
  * The video's size (points) on a sideways tablet not full screen: the width always fills between the page margins (lining up with the content, no gap at the right) and the height follows 16:9 without exceeding the first screen less the status bar,
@@ -111,11 +116,11 @@ export function Player(props: {
   });
   const fullscreen = signal(false);
   /** A landscape window: a sideways tablet not full screen (the page scrolls and the video with it). */
-  const landscape = () => !fullscreen() && wideLayout();
+  const landscape = computed(() => !fullscreen() && wideLayout());
   /** A portrait window: a phone or an upright tablet not full screen (the video stays at the top while the content below scrolls). */
-  const portrait = () => !fullscreen() && !wideLayout();
+  const portrait = computed(() => !fullscreen() && !wideLayout());
   /** Which side the panel comes from: the right in full screen and on a tablet (covering no video) and the bottom on an upright phone. */
-  const panelSide = () => (fullscreen() || TABLET ? "right" : "bottom");
+  const panelSide = computed<"right" | "bottom">(() => (fullscreen() || TABLET ? "right" : "bottom"));
   const controls = signal(true);
   const locked = signal(false);
   const panel = signal<"settings" | "episodes" | "download" | "cast" | null>(null);
@@ -137,11 +142,11 @@ export function Player(props: {
     () => (catalog ? props.media.id : null),
     (id, { signal }) => fetchDetail(catalog!, id, signal),
   );
-  const detail = () => (detailRes.error() ? null : (detailRes() ?? null));
-  const people = () => {
+  const detail = computed(() => (detailRes.error() ? null : (detailRes() ?? null)));
+  const people = computed(() => {
     const d = detail();
     return d ? creditsOf(d) : [];
-  };
+  });
 
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -211,20 +216,26 @@ export function Player(props: {
    * The "source · episode name" under the title: the source is the name the user gave (such as "我的资源站") and a resource site's line names are mostly codes (lzm3u8),
    * so a line name is only written with several playable lines to tell apart.
    */
-  const subtitle = () => {
-    const multiLine = props.lines.filter(lineCanPlay).length > 1;
+  const multiLine = computed(() => props.lines.filter(lineCanPlay).length > 1);
+  const subtitle = computed(() => {
     // The source is deleted (playing a downloaded episode offline): the name recorded at download time is used
-    return [instanceById(props.instance)?.name ?? downloadedSourceName(props.media, props.instance), multiLine ? session.line()?.name : null, session.episode()?.name]
+    return [instanceById(props.instance)?.name ?? downloadedSourceName(props.media, props.instance), multiLine() ? session.line()?.name : null, session.episode()?.name]
       .filter(Boolean)
       .join(" · ");
-  };
+  });
 
   /** The casting TV's state (handed to the player's media session); null for local playback. */
-  const castInfo = () => {
+  const castInfo = computed(() => {
     if (!casting.castingTo()) return null;
     const s = castStatus();
     return { state: s.state, position: s.position, duration: s.duration, deviceName: s.deviceName };
-  };
+  });
+
+  const mediaSession = computed(() => ({
+    title: props.media.title,
+    subtitle: subtitle(),
+    hasNext: session.hasNext(),
+  }));
 
   /** What the notification and lock screen actions apply to: the TV while casting and the local player otherwise. */
   const mediaTarget = (): MediaTarget =>
@@ -258,12 +269,12 @@ export function Player(props: {
   });
 
   /** The video's size: filling the screen in full screen, fixed in a landscape window and full width at 16:9 in portrait. */
-  const videoStyle = () => {
+  const videoStyle = computed(() => {
     if (fullscreen()) return undefined;
-    if (!landscape()) return { aspectRatio: 16 / 9 };
-    const { width, height } = windowedVideo();
-    return { width, height };
-  };
+    if (!landscape()) return ASPECT_VIDEO;
+    return windowedVideo();
+  });
+  const fullscreenBoxStyle = computed(() => (fullscreen() ? { height: windowSize().height } : undefined));
 
   /** The content below the video (in its own scroll view in portrait and right after the video in landscape; the two never appear together). */
   const below = () => (
@@ -306,7 +317,7 @@ export function Player(props: {
         if (fullscreen()) fullscreen.set(false);
       }}
       statusBar={{ hidden: fullscreen(), foreground: "light" }}
-      android={{ supportedOrientations: fullscreen() ? ["landscape"] : WINDOWED_ORIENTATIONS }}
+      android={{ supportedOrientations: fullscreen() ? LANDSCAPE_ORIENTATIONS : WINDOWED_ORIENTATIONS }}
     >
       <View class="flex-1" classList={{ "bg-background": !fullscreen(), "bg-player": fullscreen() }}>
         {/* Outside full screen the ambient backdrop fills the page */}
@@ -318,7 +329,7 @@ export function Player(props: {
           {/* The video: the whole screen in full screen; at the top and full width upright; on a sideways tablet a large rounded block inside the page margins, scrolling with the page */}
           <View
             classList={{ "pt-[env(safe-area-inset-top)]": !fullscreen(), "bg-player": portrait(), [GUTTER_X]: landscape() }}
-            style={fullscreen() ? { height: windowSize().height } : undefined}
+            style={fullscreenBoxStyle()}
           >
             {/* Sideways tablet: a little space between the rounded block and the status bar */}
             <If when={landscape()}>
@@ -340,9 +351,9 @@ export function Player(props: {
                 subtitleStyle={subtitleStyle()}
                 subtitleDelay={subtitleDelay()}
                 audioDelay={audioDelay()}
-                session={{ title: props.media.title, subtitle: subtitle(), hasNext: session.hasNext() }}
+                session={mediaSession()}
                 cast={castInfo()}
-                style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+                style={FILL_ABSOLUTE}
                 onLoad={session.onLoad}
                 onProgress={session.onProgress}
                 onBuffer={session.onBuffer}
@@ -359,28 +370,28 @@ export function Player(props: {
                 duration={session.error() ? 0 : session.duration()}
                 pageScroll={landscape()}
                 onTap={() => {
-                  if (controls()) controls.set(false);
+                  if (untracked(controls)) controls.set(false);
                   else poke();
                 }}
                 onDoubleTap={session.togglePaused}
                 onBoost={(on) => {
                   session.boost(on);
-                  if (on) controls.set(false);
+                  if (on && untracked(controls)) controls.set(false);
                   gestures.boost(on ? boostOf(playbackRate()) : null);
                 }}
                 onSeek={(delta, done) => {
                   // During a gesture only the hint stays (the target time and the duration) and the controls fold away rather than overlapping it
-                  controls.set(false);
+                  if (untracked(controls)) controls.set(false);
                   gestures.seek(delta, done);
                 }}
                 onLevel={(kind, delta, done) => {
-                  controls.set(false);
+                  if (untracked(controls)) controls.set(false);
                   gestures.level(kind, delta, done);
                 }}
               />
               {/* The buffering spinner shows while the controls are hidden too */}
               <If when={session.stalled() && !session.error() && !controls()}>
-                <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
+                <View class="absolute inset-0 items-center justify-center" style={POINTER_NONE}>
                   <Spinner size="lg" />
                 </View>
               </If>
@@ -393,14 +404,20 @@ export function Player(props: {
                 )}
               </If>
               <If when={gestures.hud()}>{(hud) => <GestureHud hud={hud()} />}</If>
-              <If when={controls()}>
+              {/* Keep PlayerControls mounted to avoid native view teardown/recreation on toggles, while gating time/buffering so hidden controls cost zero ticks. */}
+              <View
+                class="absolute inset-0"
+                classList={{ hidden: !controls() }}
+                style={controls() ? BOX_NONE : POINTER_NONE}
+                accessibilityElementsHidden={!controls()}
+              >
                 <PlayerControls
                   title={props.media.title}
                   subtitle={subtitle()}
                   paused={session.paused()}
-                  buffering={session.stalled()}
+                  buffering={controls() ? session.stalled() : false}
                   error={!!session.error()}
-                  time={session.position()}
+                  time={controls() ? session.position() : 0}
                   duration={session.duration()}
                   hasNext={session.hasNext()}
                   fullscreen={fullscreen()}
@@ -425,12 +442,12 @@ export function Player(props: {
                   onToggleFullscreen={toggleFullscreen}
                   onSeeking={(seconds) => {
                     session.preview(seconds);
-                    controls.set(true);
+                    if (!untracked(controls)) controls.set(true);
                     clearTimeout(hideTimer);
                   }}
                   onSeek={session.seekTo}
                 />
-              </If>
+              </View>
               <If when={casting.castingTo()}>
                 <CastOverlay
                   status={castStatus()}

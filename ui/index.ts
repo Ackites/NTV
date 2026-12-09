@@ -37,3 +37,4 @@ export { createLightboxPrefix, LightboxHost, LightboxImage, closeLightbox, light
 export type { LightboxOptions } from "./lightbox";
 export { HoldMenu } from "./menu";
 export type { MenuAction } from "./menu";
+export { createSelector } from "./selector";

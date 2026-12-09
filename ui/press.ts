@@ -6,8 +6,11 @@ import { transition } from "./motion";
 export const PRESS_TRANSITION: ViewStyle = transition("transform, background-color, border-color, opacity", "snap");
 
 /** The pressed style (for `activeStyle`), shrinking to 97% and empty under reduced animation. It is called in a binding to follow the system setting. */
+const EMPTY_STYLE: ViewStyle = {};
+const SINK_STYLE: ViewStyle = { transform: [{ scale: 0.97 }] };
+
 export function pressSink(): ViewStyle {
-  return reduceMotion() ? {} : { transform: [{ scale: 0.97 }] };
+  return reduceMotion() ? EMPTY_STYLE : SINK_STYLE;
 }
 
 /** The minimum side of a touch target (48dp on Android). */

@@ -12,7 +12,7 @@
 // - The history is recorded on starting, pausing, seeking, changing episodes, finishing and leaving, at most every 5 seconds during playback, and an episode is marked watched before moving on (so resuming starts at the next one).
 // - Changing the line tries to stay on the same episode.
 // It has to be created inside a component (the URL resolving resources and timers die with the component, which records the history once on unmount).
-import { batch, cleanup, effect, type NativeComponentRef, resource, signal, untracked } from "nsh";
+import { batch, cleanup, computed, effect, type NativeComponentRef, resource, signal, untracked } from "nsh";
 import type { PlayLine } from "ntv-native";
 import { errorMessage } from "../../lib/error";
 import { describePlaybackError, type PlaybackError } from "../../lib/playback-error";
@@ -86,15 +86,19 @@ export function playerSession(deps: {
   /** This episode's audio tracks, subtitles and quality levels. */
   const tracks = signal<Tracks>({ audio: [], text: [], textOff: true, video: [] });
 
-  const line = () => deps.lines[lineIndex()];
-  const episode = () => line()?.episodes[episodeIndex()];
-  const hasNext = () => episodeIndex() + 1 < (line()?.episodes.length ?? 0);
-  const skip = () => skipOf(deps.media);
+  const line = computed(() => deps.lines[lineIndex()]);
+  const episode = computed(() => line()?.episodes[episodeIndex()]);
+  const hasNext = computed(() => episodeIndex() + 1 < (line()?.episodes.length ?? 0));
+  const skip = computed(() => skipOf(deps.media));
   /** The URL and headers handed to the player for this episode (resolved again on a retry). */
   const playUrl = resource(
     () => (reloading() ? null : (episode() ?? null)),
     (e, { signal }) => playUrlOf(e, deps.instance, signal),
   );
+  const media = computed(() => (reloading() || playUrl.error() ? null : (playUrl() ?? null)));
+  const rate = computed(() => (boosting() ? boostOf(playbackRate()) : playbackRate()));
+  const position = computed(() => scrub() ?? time());
+  const scrubbing = computed(() => scrub() !== null);
 
   /** The position to seek to: seeked once after this episode loads (resuming, retrying, skipping the intro). */
   let pendingSeek = deps.start;
@@ -366,17 +370,17 @@ export function playerSession(deps: {
      * and leaving it would keep the player on the previous line (still making sound under the error layer), while switching back to that line would find the same URL identity, which the player takes for a renewal
      * without reloading, so it never reports "loaded" and the spinner keeps turning.
      */
-    media: () => (reloading() || playUrl.error() ? null : (playUrl() ?? null)),
+    media,
     paused: () => paused(),
     /** The speed handed to the player, raised temporarily by a long press speed up. */
-    rate: () => (boosting() ? boostOf(playbackRate()) : playbackRate()),
+    rate,
     /** This media's intro and end credits skipping settings. */
     skip,
     time: () => time(),
     duration: () => duration(),
     /** The position shown on the controls: the preview one while dragging. */
-    position: () => scrub() ?? time(),
-    scrubbing: () => scrub() !== null,
+    position,
+    scrubbing,
     /** Shows the spinner. */
     stalled: () => stalled(),
     error: () => error(),

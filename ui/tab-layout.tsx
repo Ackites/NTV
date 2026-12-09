@@ -3,13 +3,16 @@
 // while the newly shown tab's content fades in (`TabPane`). Both land at once where the system asks for reduced animation.
 // The system TabBar is not used, since its icons on Android need drawable resources while ours are drawn on a Canvas.
 // The bottom bar sits over the content, so a scrollable page puts a `TabBarSpacer` at the end of its content to let the last row scroll above it.
-import { createMotion, effect, type JSX, View } from "nsh";
+import { createMotion, effect, type JSX, signal, untracked, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { GlassBackdrop } from "./glass";
 import { Icon, type IconName } from "./icon";
 import { TABLET } from "./layout";
 import { ENTER } from "./motion";
+import { createSelector } from "./selector";
 import { t } from "../lib/i18n";
+
+const BOX_NONE = { pointerEvents: "box-none" } as const;
 
 export interface TabItem<T extends string> {
   id: T;
@@ -42,11 +45,15 @@ export function TabLayout<T extends string>(props: NavProps<T> & { children: JSX
  * with the whole page fading in from transparent, a glass button inside first shows the almost black background sampled at the start of the fade (a black flash). A cover over the content is not behind the glass and never gets sampled.
  */
 export function TabPane(props: { active: boolean; children: JSX.Element }) {
+  // Mount lazily on first activation, then keep mounted while hidden to preserve scroll and state.
+  const mounted = signal(untracked(() => props.active));
   const motion = createMotion();
   const curtain = createMotion({ initial: { opacity: 0 } });
+  const curtainStyle = { ...curtain.style, pointerEvents: "none" } as const;
   let first = true;
   effect(() => {
     const active = props.active;
+    if (active && !untracked(mounted)) mounted.set(true);
     if (first) {
       first = false;
       return;
@@ -58,19 +65,17 @@ export function TabPane(props: { active: boolean; children: JSX.Element }) {
   });
   return (
     <View class="flex-1" classList={{ hidden: !props.active }} style={motion.style}>
-      {props.children}
-      <View class="absolute inset-0 bg-background" style={{ ...curtain.style, pointerEvents: "none" }} accessibilityElementsHidden />
+      <If when={mounted()}>{props.children}</If>
+      <View class="absolute inset-0 bg-background" style={curtainStyle} accessibilityElementsHidden />
     </View>
   );
 }
 
 /** The bottom navigation: a glass capsule centered over the bottom of the page with icons only, the selected one in the accent color over a sliding background block (glass-active, following the theme). */
 function BottomBar<T extends string>(props: NavProps<T>) {
+  const isSelected = createSelector(() => props.selected);
   return (
-    <View
-      class="absolute inset-x-0 bottom-0 items-center pb-[env(safe-area-inset-bottom)]"
-      style={{ pointerEvents: "box-none" }}
-    >
+    <View class="absolute inset-x-0 bottom-0 items-center pb-[env(safe-area-inset-bottom)]" style={BOX_NONE}>
       <View class="mb-3 rounded-full p-1">
         <GlassBackdrop />
         <Tabs
@@ -79,15 +84,15 @@ function BottomBar<T extends string>(props: NavProps<T>) {
           class="flex-row gap-1"
           indicatorClass="inset-y-0 rounded-full bg-glass-active"
         >
-          <Each of={[...props.items]} key={(item) => item.id}>
+          <Each of={props.items} key={(item) => item.id}>
             {(item) => (
               <Tab
-                selected={props.selected === item().id}
+                selected={isSelected(item().id)}
                 accessibilityLabel={item().label}
                 onPress={() => props.onSelect(item().id)}
                 class="h-12 w-16 items-center justify-center rounded-full"
               >
-                <Icon name={item().icon} size="lg" tone={props.selected === item().id ? "highlight" : "foreground"} />
+                <Icon name={item().icon} size="lg" tone={isSelected(item().id) ? "highlight" : "foreground"} />
               </Tab>
             )}
           </Each>

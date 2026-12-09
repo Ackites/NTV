@@ -6,7 +6,7 @@
 //   and the page's scroll view takes the vertical drag (a terminate arrives here), so the brightness and volume only follow vertical swipes in full screen while taps, double taps, long presses and horizontal swipes work as before.
 // - otherwise a gesture, once started, is not given to the page's scrolling.
 // Locked, only a tap counts (showing the unlock button) and the other gestures do nothing. It only reports gestures while the playback page holds the state.
-import { cleanup, PanResponder, signal, View } from "nsh";
+import { cleanup, PanResponder, View } from "nsh";
 import { t } from "../../lib/i18n";
 
 /** Moving more than this many points makes it a swipe, otherwise it is a tap or a long press. */
@@ -37,7 +37,8 @@ export function PlayerGestures(props: {
   /** A vertical swipe: the change relative to where it started (up positive, a full screen height being 1), with `done` on release. */
   onLevel: (kind: "brightness" | "volume", delta: number, done: boolean) => void;
 }) {
-  const size = signal({ width: 1, height: 1 });
+  let width = 1;
+  let height = 1;
   let mode: Mode = "none";
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
   let lastTap = 0;
@@ -47,8 +48,8 @@ export function PlayerGestures(props: {
   cleanup(() => clearTimeout(pressTimer));
 
   /** The seconds of a horizontal swipe: a full width standing for the smaller of this episode's duration and the limit. */
-  const seekDelta = (dx: number) => (dx / size().width) * Math.min(props.duration, SEEK_SPAN_MAX);
-  const levelDelta = (dy: number) => -dy / size().height;
+  const seekDelta = (dx: number) => (dx / width) * Math.min(props.duration, SEEK_SPAN_MAX);
+  const levelDelta = (dy: number) => -dy / height;
 
   const finish = (dx: number, dy: number, cancelled: boolean) => {
     clearTimeout(pressTimer);
@@ -89,7 +90,7 @@ export function PlayerGestures(props: {
         if (Math.abs(g.dx) < SLOP && Math.abs(g.dy) < SLOP) return;
         clearTimeout(pressTimer);
         if (Math.abs(g.dx) > Math.abs(g.dy)) mode = props.duration > 0 ? "seek" : "none";
-        else mode = props.pageScroll ? "none" : startX < size().width / 2 ? "brightness" : "volume";
+        else mode = props.pageScroll ? "none" : startX < width / 2 ? "brightness" : "volume";
         if (mode === "none") return;
       }
       if (mode === "seek") props.onSeek(seekDelta(g.dx), false);
@@ -107,7 +108,8 @@ export function PlayerGestures(props: {
       accessibilityLabel={t("player.picture")}
       class="absolute inset-0"
       onLayout={(e) => {
-        size.set({ width: Math.max(1, e.bounds.size.width), height: Math.max(1, e.bounds.size.height) });
+        width = Math.max(1, e.bounds.size.width);
+        height = Math.max(1, e.bounds.size.height);
       }}
       {...pan.panHandlers}
     />

@@ -8,8 +8,8 @@ import type { PaneRoute } from "../../nav";
 import { appUpdateToOffer } from "../../store/app-update";
 import { primaryCatalog } from "../../store/catalog";
 import { allDownloads } from "../../store/downloads";
-import { allFavorites } from "../../store/favorites";
-import { allHistory } from "../../store/history";
+import { favoritesCount } from "../../store/favorites";
+import { historyCount } from "../../store/history";
 import { activeInstances, allInstances } from "../../store/instances";
 import { languageChoice } from "../../store/language";
 import { allPlugins } from "../../store/plugins";
@@ -47,8 +47,8 @@ export const CONTENT: MineGroup = {
   id: "content",
   title: () => t("mine.group.content"),
   entries: [
-    { route: { name: "history" }, title: () => t("mine.history"), icon: "history", color: "blue", caption: () => countCaption(allHistory().length) },
-    { route: { name: "favorites" }, title: () => t("mine.favorites"), icon: "star", color: "orange", caption: () => countCaption(allFavorites().length) },
+    { route: { name: "history" }, title: () => t("mine.history"), icon: "history", color: "blue", caption: () => countCaption(historyCount()) },
+    { route: { name: "favorites" }, title: () => t("mine.favorites"), icon: "star", color: "orange", caption: () => countCaption(favoritesCount()) },
     { route: { name: "downloads" }, title: () => t("mine.downloads"), icon: "download", color: "teal", caption: () => downloadCaption(allDownloads()) },
   ],
 };

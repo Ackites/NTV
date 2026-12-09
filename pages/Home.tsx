@@ -2,7 +2,7 @@
 // The first row is "继续观看" (the playback history as landscape cards with progress) and without a history the first hero section's large still cards take its place (with a history it becomes a row of small landscape cards);
 // with a history or favorites a row of "猜你喜欢" follows (composed from the related items) and the other sections come in the plugin's order (poster rows, landscape rows, category tiles and so on),
 // a section with a ranking offering "查看全部" to the ranking page.
-import { effect, resource, Scroll, untracked, View } from "nsh";
+import { computed, effect, resource, Scroll, untracked, View } from "nsh";
 import { BackdropTile } from "../components/MediaTiles";
 import { MediaRow } from "../components/MediaRow";
 import { SectionBlock } from "../components/sections/SectionBlock";
@@ -13,7 +13,7 @@ import { nav, openMedia } from "../nav";
 import { mergeRelated } from "../lib/recommend";
 import { fetchHome, fetchRelated, primaryCatalog } from "../store/catalog";
 import { allFavorites } from "../store/favorites";
-import { allHistory, progressCaption, progressOf } from "../store/history";
+import { allHistory, hasHistory, progressCaption, progressOf } from "../store/history";
 import { type Plugin, refererFor } from "../store/plugins";
 import { mediaKeyOf } from "../store/snapshot";
 import { Button, Empty, GUTTER_X, SectionHeader, TabBarSpacer } from "../ui";
@@ -30,14 +30,17 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
     if (sections() || sections.error()) untracked(() => props.onReady?.());
   });
   /** With a playback history the first row is "继续观看" and the hero sections fall back to rows of small landscape cards. */
-  const continuing = () => allHistory().length > 0;
-  const hero = () => (continuing() ? undefined : (sections() ?? []).find((s) => s.layout === "hero"));
-  const rest = () => (sections() ?? []).filter((s) => s.id !== hero()?.id);
+  const hero = computed(() => (hasHistory() ? undefined : (sections() ?? []).find((s) => s.layout === "hero")));
+  const rest = computed(() => {
+    const h = hero();
+    return (sections() ?? []).filter((s) => s.id !== h?.id);
+  });
+  const containerStyle = computed(() => ({ paddingTop: props.topInset ?? 12 }));
 
   return (
     <Scroll class="flex-1" scrollbar={false}>
-      <View class="gap-7" style={{ paddingTop: props.topInset ?? 12 }}>
-        <If when={continuing()}>
+      <View class="gap-7" style={containerStyle()}>
+        <If when={hasHistory()}>
           <ContinueRow />
         </If>
         <GuessRow plugin={plugin} />
@@ -50,7 +53,7 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
           </Empty>
         }>
           {/* The first load shows the page's own shape as placeholders (the hero row only where it would be drawn), not a spinner in an empty screen */}
-          <If when={sections()} else={<SectionsSkeleton hero={!continuing()} />}>
+          <If when={sections()} else={<SectionsSkeleton hero={!hasHistory()} />}>
             <If when={hero()}>{(section) => <SectionBlock plugin={plugin} section={section()} wide />}</If>
             <Each of={rest()} key={(s) => s.id}>
               {(section) => <SectionBlock plugin={plugin} section={section()} />}
@@ -65,13 +68,15 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
 
 /** Continue watching: the recently watched media as landscape cards carrying this episode's progress with the episode name and the remaining time as the caption, a tap opening the detail (whose button is "继续播放"). */
 function ContinueRow() {
+  const recent = computed(() => allHistory().slice(0, 10));
+  const cardStyle = computed(() => ({ width: wideWidth() }));
   return (
     <View class="gap-3">
       <SectionHeader title={t("home.continue")} action={t("common.all")} onAction={() => nav.push({ name: "history" })} />
       <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
-        <Each of={allHistory().slice(0, 10)} key={(e) => mediaKeyOf(e.media)}>
+        <Each of={recent()} key={(e) => mediaKeyOf(e.media)}>
           {(entry) => (
-            <View style={{ width: wideWidth() }}>
+            <View style={cardStyle()}>
               <BackdropTile
                 media={entry().media}
                 referer={refererFor(entry().media.catalog)}
@@ -94,9 +99,21 @@ const GUESS_SEEDS = 3;
 const GUESS_LIMIT = 20;
 
 /** The ids of the watched and favorited media in the home source, most recently watched first and the favorites after. */
-function watchedIds(catalog: string): string[] {
-  const ids = [...allHistory(), ...allFavorites()].filter((e) => e.media.catalog === catalog).map((e) => e.media.id);
-  return [...new Set(ids)];
+function watchedIds(catalog: string, limit?: number): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const collect = (list: readonly { media: { catalog: string; id: string } }[]) => {
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i].media;
+      if (m.catalog !== catalog || seen.has(m.id)) continue;
+      seen.add(m.id);
+      out.push(m.id);
+      if (limit !== undefined && out.length >= limit) return true;
+    }
+    return false;
+  };
+  if (!collect(allHistory())) collect(allFavorites());
+  return out;
 }
 
 /**
@@ -106,7 +123,7 @@ function watchedIds(catalog: string): string[] {
 function GuessRow(props: { plugin: Plugin }) {
   const catalog = props.plugin.manifest.id;
   /** The seeds joined into one string as the resource's key, so only a change to the first few reloads it and progress updates while watching one film do not. */
-  const seeds = () => watchedIds(catalog).slice(0, GUESS_SEEDS).join("\n");
+  const seeds = computed(() => watchedIds(catalog, GUESS_SEEDS).join("\n"));
   const items = resource(
     () => seeds() || null,
     async (key, { signal }) => {

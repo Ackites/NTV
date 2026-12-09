@@ -4,7 +4,7 @@
 //
 // Usage: the glass control itself is a rounded capsule or a circle (rounded-full) whose first child is <GlassBackdrop />, filling it and taking no touches.
 // Small controls appearing in rows on cards (the play buttons on posters and stills) use <GlassBackdrop frosted />, which stays frosted glass even under a shader theme.
-import { type JSX, Shader, type ShaderUniform, shadersAvailable, signal, View } from "nsh";
+import { computed, type JSX, Shader, type ShaderUniform, shadersAvailable, signal, View } from "nsh";
 
 /** The glass look: the blur radius (points), the shader (WGSL, with only the blur without one) and its uniforms. */
 export interface GlassLook {
@@ -45,21 +45,24 @@ export const glassLook = () => look();
  * sample the picture behind it every frame (nsh recording on the UI thread, handing it to the render thread and reading it back), and with a dozen play buttons on screen
  * scrolling sideways drops frames on a 120 Hz screen, while frosted glass is blurred by the render thread without touching the UI thread.
  */
+const FRAME = "absolute inset-0 rounded-full border border-glass-border";
+const POINTER_NONE = { pointerEvents: "none" } as const;
+const frostedStyle = computed(() => ({ backdropFilter: `blur(${look().blur}px)`, pointerEvents: "none" as const }));
+
 export function GlassBackdrop(props: { frosted?: boolean }) {
-  const frame = "absolute inset-0 rounded-full border border-glass-border";
-  const shader = () => {
+  const shader = computed(() => {
     const source = look().shader;
     return !props.frosted && source && shadersAvailable() && !refused().has(source) ? source : null;
-  };
+  });
   return (
     <If
       when={shader()}
-      else={<View class={`${frame} bg-glass`} style={{ backdropFilter: `blur(${look().blur}px)`, pointerEvents: "none" }} />}
+      else={<View class={`${FRAME} bg-glass`} style={frostedStyle()} />}
     >
       {(source) => (
-        <View class="absolute inset-0" style={{ pointerEvents: "none" }}>
+        <View class="absolute inset-0" style={POINTER_NONE}>
           <View class="absolute inset-0 rounded-full bg-glass" />
-          <Shader source={source()} uniforms={look().uniforms ?? undefined} onError={(e) => markRefused(source(), e.message)} class={frame} />
+          <Shader source={source()} uniforms={look().uniforms ?? undefined} onError={(e) => markRefused(source(), e.message)} class={FRAME} />
         </View>
       )}
     </If>
@@ -76,7 +79,7 @@ export function GlassTint(props: { class?: string }) {
   return (
     <View
       class={`absolute inset-0 border border-glass-border bg-glass ${props.class ?? "rounded-full"}`}
-      style={{ pointerEvents: "none" }}
+      style={POINTER_NONE}
     />
   );
 }

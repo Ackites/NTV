@@ -2,21 +2,21 @@
 import { signal } from "nsh";
 import { EditActions, SnapshotGrid } from "../components/SnapshotGrid";
 import { nav } from "../nav";
-import { addFavoriteBack, allFavorites, clearFavorites, removeFavorite } from "../store/favorites";
+import { addFavoriteBack, allFavorites, clearFavorites, favoritesCount, removeFavorite } from "../store/favorites";
 import { confirm, Empty, Page, showUndoToast } from "../ui";
 import { t } from "../lib/i18n";
 
 export function Favorites() {
   const editing = signal(false);
   /** Deleting everything leaves edit mode by itself. */
-  const isEditing = () => editing() && allFavorites().length > 0;
+  const isEditing = () => editing() && favoritesCount() > 0;
   const clear = async () => {
     const ok = await confirm({ title: t("favorites.clear_confirm"), confirmLabel: t("common.clear_all"), destructive: true });
     if (ok) clearFavorites();
   };
   const actions = () => (
     <EditActions
-      count={allFavorites().length}
+      count={favoritesCount()}
       editing={isEditing()}
       clearLabel={t("favorites.clear")}
       onToggle={() => editing.update((e) => !e)}

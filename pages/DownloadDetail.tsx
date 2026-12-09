@@ -1,12 +1,12 @@
 // One media's downloads: the episodes and their states grouped by line with the group title holding the source name (the name the user gave, such as "我的资源站"; a resource site's line names are mostly
 // codes such as lzm3u8, added after it only to tell several downloaded lines apart; the name recorded at download time once the source is deleted). A tap on a downloaded episode plays it offline (resuming from the playback history),
 // a downloading one can be paused and a paused or failed one resumed, and every episode can be deleted. Deleting everything goes back.
-import { cleanup, effect, View } from "nsh";
+import { cleanup, computed, effect, View } from "nsh";
 import { formatBytes, stateLabel } from "../lib/download-label";
 import { nav } from "../nav";
 import {
   type Download,
-  downloadGroups,
+  downloadGroupOf,
   offlineLines,
   pauseDownload,
   removeDownload,
@@ -15,28 +15,31 @@ import {
   watchDownloads,
 } from "../store/downloads";
 import { historyOf } from "../store/history";
-import { sameMedia } from "../store/snapshot";
 import { IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
 import { t } from "../lib/i18n";
 
 export function DownloadDetail(props: { catalog: string; id: string; season: number | null }) {
   cleanup(watchDownloads());
   const key = { catalog: props.catalog, id: props.id, season: props.season };
-  const group = () => downloadGroups().find((g) => sameMedia(g.media, key));
+  const group = computed(() => downloadGroupOf(key));
   /** Grouped by line: name is the line name (the group's key) and title the group's title. */
-  const lines = () => {
-    const out: { name: string; title: string; items: Download[] }[] = [];
+  const lines = computed(() => {
+    const byName = new Map<string, { name: string; title: string; items: Download[] }>();
     for (const d of group()?.items ?? []) {
-      const line = out.find((l) => l.name === d.meta.lineName);
-      if (line) line.items.push(d);
-      else out.push({ name: d.meta.lineName, title: "", items: [d] });
+      let line = byName.get(d.meta.lineName);
+      if (!line) {
+        line = { name: d.meta.lineName, title: "", items: [] };
+        byName.set(d.meta.lineName, line);
+      }
+      line.items.push(d);
     }
+    const out = [...byName.values()];
     for (const line of out) {
       const source = sourceNameOf(line.items[0].meta);
       line.title = !source ? line.name : out.length > 1 ? `${source} · ${line.name}` : source;
     }
     return out;
-  };
+  });
   // Everything deleted goes back
   let seen = false;
   effect(() => {

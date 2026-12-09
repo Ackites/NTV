@@ -4,22 +4,23 @@
 // - a poster tap opens the detail of the media matched, recording this source's film as the source (straight in with one source, and choosing which one plays with several);
 //   an unmatched one goes to picking the media by hand, and a long press offers choosing the source and correcting the match;
 // - opening it scrapes whatever is unscraped (against the new home source after a change).
-import { signal, untracked, View } from "nsh";
+import { computed, signal, untracked, View } from "nsh";
 import { PosterTile } from "../components/MediaTiles";
 import { PosterGrid } from "../components/PosterGrid";
 import { queryOf, scanLibrary, scanning, scrapePending } from "../lib/library/scan";
-import { scraped } from "../lib/library/scrape";
+import { scrapeKey } from "../lib/library/scrape";
 import { buildWall, type Resolution, type WallTile } from "../lib/library/wall";
 import { nav, openMedia } from "../nav";
 import { bindingOf, sameBinding } from "../store/bindings";
 import { primaryCatalog } from "../store/catalog";
 import { activeInstances, instanceById } from "../store/instances";
-import { type LibraryEntry, libraryIndex } from "../store/library-index";
+import { libraryEntries, type LibraryEntry, peekScrape, trackScrapes } from "../store/library-index";
 import { libraryRoots } from "../store/library";
 import { refererFor } from "../store/plugins";
 import {
   Button,
   Chip,
+  createSelector,
   Empty,
   GUTTER_X,
   HoldMenu,
@@ -43,22 +44,15 @@ const kinds = (): { id: Kind; label: string }[] => [
   { id: "tv", label: t("library.series") },
 ];
 
-export function Library() {
+export function Library(props: { active?: boolean } = {}) {
   if (TABLET) {
     return (
       <Page title={t("main.library")} onBack={() => nav.pop()}>
-        <LibraryWall />
+        <LibraryWall active />
       </Page>
     );
   }
-  return <LibraryWall />;
-}
-
-/** The media a film matched: the one picked by hand (from the same home source) first and the scrape result otherwise. */
-function resolve(entry: LibraryEntry): Resolution {
-  const catalog = primaryCatalog().manifest.id;
-  if (entry.manual && entry.manual.catalog === catalog) return entry.manual;
-  return scraped(queryOf(entry));
+  return <LibraryWall active={props.active ?? true} />;
 }
 
 /** Opens a film: the detail of the media matched, recording this source's film as the source. */
@@ -75,19 +69,31 @@ function openEntry(tile: WallTile, entry: LibraryEntry) {
 const correct = (tile: WallTile) =>
   nav.push({ name: "library-match", title: tile.entries[0].title, entries: tile.entries.map((e) => ({ instance: e.instance, itemId: e.itemId })) });
 
-function LibraryWall() {
+function LibraryWall(props: { active: boolean }) {
   const kind = signal<Kind>("all");
+  const isKind = createSelector(kind);
   /** The poster whose source is being chosen. */
   const choosing = signal<WallTile | null>(null);
   untracked(scrapePending);
-  const tiles = () => {
+  // Defer wall rebuilds while the Library tab is hidden; track entries + coarse scrapes once and use untracked O(1) peekScrape per entry.
+  const allTiles = computed<WallTile[]>((prev) => {
+    if (!props.active && prev) return prev;
+    const catalog = primaryCatalog().manifest.id;
+    trackScrapes();
+    const resolveFor = (entry: LibraryEntry): Resolution =>
+      entry.manual && entry.manual.catalog === catalog ? entry.manual : peekScrape(scrapeKey(catalog, queryOf(entry)));
     const alive = new Set(activeInstances().map((a) => a.instance.id));
-    const all = buildWall(
-      libraryIndex().entries.filter((e) => alive.has(e.instance)),
-      resolve,
+    return buildWall(
+      libraryEntries().filter((e) => alive.has(e.instance)),
+      resolveFor,
     );
-    return kind() === "all" ? all : all.filter((tile) => tile.kind === kind());
-  };
+  });
+  const tiles = computed(() => {
+    const all = allTiles();
+    const k = kind();
+    return k === "all" ? all : all.filter((tile) => tile.kind === k);
+  });
+  const hasRoots = computed(() => libraryRoots().length > 0);
   const press = (tile: WallTile) => {
     if (!tile.match) return correct(tile);
     if (tile.entries.length === 1) return openEntry(tile, tile.entries[0]);
@@ -103,11 +109,11 @@ function LibraryWall() {
     <View class="flex-1">
       <View class={`flex-row items-center gap-2 pt-3 pb-1 ${GUTTER_X}`}>
         <Each of={kinds()} key={(k) => k.id}>
-          {(k) => <Chip label={k().label} selected={kind() === k().id} onPress={() => kind.set(k().id)} />}
+          {(k) => <Chip label={k().label} selected={isKind(k().id)} onPress={() => kind.set(k().id)} />}
         </Each>
         <View class="flex-1" />
         <If when={!scanning()} else={<View class="size-11 items-center justify-center"><Spinner size="sm" /></View>}>
-          <IconButton icon="refresh" label={t("library.rescan")} variant="glass" disabled={libraryRoots().length === 0} onPress={() => void scanLibrary()} />
+          <IconButton icon="refresh" label={t("library.rescan")} variant="glass" disabled={!hasRoots()} onPress={() => void scanLibrary()} />
         </If>
         <IconButton icon="folder" label={t("library.folders")} variant="glass" onPress={() => nav.push({ name: "library-folders" })} />
       </View>
@@ -118,7 +124,7 @@ function LibraryWall() {
         tabBar={!TABLET}
         empty={
           <If
-            when={libraryRoots().length > 0}
+            when={hasRoots()}
             else={
               <Empty icon="film" title={t("library.empty")}>
                 <Button label={t("library.add_folder")} icon="plus" onPress={pick} />
@@ -131,22 +137,33 @@ function LibraryWall() {
           </If>
         }
       >
-        {(tile) => (
-          <HoldMenu
-            actions={[
-              ...(tile().entries.length > 1 && tile().match ? [{ id: "sources", label: t("playback.choose_source") }] : []),
+        {(tile) => {
+          const media = computed(() => {
+            const cur = tile();
+            return { title: cur.title, poster: cur.poster, backdrop: null, year: cur.year, rating: cur.match?.media.rating ?? null };
+          });
+          const actions = computed(() => {
+            const cur = tile();
+            return [
+              ...(cur.entries.length > 1 && cur.match ? [{ id: "sources", label: t("playback.choose_source") }] : []),
               { id: "correct", label: t("library.correct") },
-            ]}
-            onSelect={(id) => hold(tile(), id)}
-          >
-            <PosterTile
-              media={{ title: tile().title, poster: tile().poster, backdrop: null, year: tile().year, rating: tile().match?.media.rating ?? null }}
-              referer={tile().posterCatalog ? refererFor(tile().posterCatalog!) : null}
-              caption={tile().entries.length > 1 ? tn("library.sources", tile().entries.length) : (tile().year ?? tile().entries[0].remarks ?? " ")}
-              onPress={() => press(tile())}
-            />
-          </HoldMenu>
-        )}
+            ];
+          });
+          const caption = computed(() => {
+            const cur = tile();
+            return cur.entries.length > 1 ? tn("library.sources", cur.entries.length) : (cur.year ?? cur.entries[0].remarks ?? " ");
+          });
+          return (
+            <HoldMenu actions={actions()} onSelect={(id) => hold(tile(), id)}>
+              <PosterTile
+                media={media()}
+                referer={tile().posterCatalog ? refererFor(tile().posterCatalog!) : null}
+                caption={caption()}
+                onPress={() => press(tile())}
+              />
+            </HoldMenu>
+          );
+        }}
       </PosterGrid>
       <SourceSheet tile={choosing()} onClose={() => choosing.set(null)} />
     </View>

@@ -1,11 +1,20 @@
 // The "下载" panel (shared by the playback and detail pages): the current line's episodes with the download state on each chip, a tap on an undownloaded episode adding it and a tap on a failed one downloading it again;
 // "全部下载" at the right of the section title adds every playable one. Downloads in progress and finished are managed on the downloads page (pause, delete).
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, computed, signal, Text, View } from "nsh";
 import type { Episode, PlayLine } from "ntv-native";
 import { stateLabel } from "../../lib/download-label";
 import { errorMessage } from "../../lib/error";
 import { canPlay } from "../../lib/playability";
-import { type DownloadMeta, downloadOf, removeDownload, startDownload, watchDownloads } from "../../store/downloads";
+import {
+  downloadGroupOf,
+  downloadId,
+  downloadItemOf,
+  type DownloadMeta,
+  downloadOf,
+  removeDownload,
+  startDownload,
+  watchDownloads,
+} from "../../store/downloads";
 import { instanceById } from "../../store/instances";
 import type { MediaSnapshot } from "../../store/snapshot";
 import { Button, Chip, PanelSection } from "../../ui";
@@ -15,6 +24,19 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
   cleanup(watchDownloads());
   const error = signal<string | null>(null);
   const busy = signal(false);
+
+  /** Indices already downloaded on this exact media and line, scoped via O(1) downloadGroupOf. */
+  const lineDownloaded = computed(() => {
+    const lineName = props.line.name;
+    const set = new Set<number>();
+    const group = downloadGroupOf(props.media);
+    if (group) {
+      for (const d of group.items) {
+        if (d.meta.lineName === lineName) set.add(d.meta.episodeIndex);
+      }
+    }
+    return set;
+  });
 
   const metaOf = (index: number, episode: Episode): DownloadMeta => ({
     media: props.media,
@@ -30,7 +52,8 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
   const download = async (index: number) => {
     const episode = props.line.episodes[index];
     if (!episode) return;
-    const existing = downloadOf(props.media, props.line.name, index);
+    const raw = downloadOf(props.media, props.line.name, index);
+    const existing = raw && raw.meta.lineName === props.line.name ? raw : undefined;
     if (existing && existing.state !== "failed") return;
     error.set(null);
     try {
@@ -47,14 +70,17 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
     busy.set(true);
     try {
       for (let i = 0; i < props.line.episodes.length; i++) {
-        if (canPlay(props.line.episodes[i]) && !downloadOf(props.media, props.line.name, i)) await download(i);
+        if (canPlay(props.line.episodes[i]) && !lineDownloaded().has(i)) await download(i);
       }
     } finally {
       busy.set(false);
     }
   };
 
-  const pending = () => props.line.episodes.some((e, i) => canPlay(e) && !downloadOf(props.media, props.line.name, i));
+  const pending = computed(() => {
+    const existing = lineDownloaded();
+    return props.line.episodes.some((e, i) => canPlay(e) && !existing.has(i));
+  });
 
   return (
     <PanelSection
@@ -64,13 +90,21 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
       }
     >
       <View class="flex-row flex-wrap gap-2 px-4">
-        <Each of={props.line.episodes}>
+        <Each of={props.line.episodes} key={(e, i) => `${i}-${e.name}`}>
           {(e, index) => {
-            const d = () => downloadOf(props.media, props.line.name, index());
+            // Subscribe per-episode via downloadItemOf so 1Hz progress ticks only re-render the actively downloading chip.
+            const d = computed(() => {
+              const cur = downloadItemOf(downloadId(props.media, props.line.name, index()));
+              return cur && cur.meta.lineName === props.line.name ? cur : undefined;
+            });
+            const status = computed(() => {
+              const cur = d();
+              return cur ? stateLabel(cur) : null;
+            });
             return (
               <Chip
-                label={d() ? `${e().name} · ${stateLabel(d()!)}` : e().name}
-                accessibilityLabel={d() ? t("common.label_value", { label: e().name, value: stateLabel(d()!) }) : t("downloads.episode_label", { name: e().name })}
+                label={status() ? `${e().name} · ${status()}` : e().name}
+                accessibilityLabel={status() ? t("common.label_value", { label: e().name, value: status()! }) : t("downloads.episode_label", { name: e().name })}
                 selected={d()?.state === "done"}
                 disabled={!canPlay(e())}
                 class="max-w-64"

@@ -7,7 +7,7 @@
 //
 // The body holds the sections the media library plugin gives in the detail: the built-in ones (synopsis, credits, stills, related) are drawn where the plugin places them (with the side column layout's synopsis already on the left)
 // and the plugin's own through components/sections, with an on-demand section failing or coming up empty left out.
-import { effect, type JSX, resource, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, type JSX, resource, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { MediaDetail as Detail, Season, Section } from "ntv-native";
 import { createPlaybackController } from "../components/playback/controller";
 import { EpisodeRows } from "../components/playback/EpisodeRows";
@@ -34,6 +34,8 @@ const MAX_STILLS = 12;
 /** The side column layout: the share of the screen height the information column takes on the first screen, with the start of the episodes or the body showing below it as a hint that there is more to scroll. */
 const SIDE_HERO_HEIGHT = 0.84;
 
+const POINTER_NONE = { pointerEvents: "none" } as const;
+
 export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
   const show = { catalog: props.catalog, id: props.id };
   const plugin = pluginById(props.catalog);
@@ -42,35 +44,35 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
     () => (plugin ? props.id : null),
     (id, { signal }) => fetchDetail(plugin!, id, signal),
   );
-  const media = () => detail()?.media;
-  const title = () => media()?.title ?? props.title;
-  const backdrop = () => media()?.backdrop ?? props.backdrop ?? media()?.poster ?? props.poster ?? null;
+  const media = computed(() => detail()?.media);
+  const title = computed(() => media()?.title ?? props.title);
+  const backdrop = computed(() => media()?.backdrop ?? props.backdrop ?? media()?.poster ?? props.poster ?? null);
   /** The seasons of a multi-season show (a single season does not count as one). */
-  const seasons = (): Season[] => {
+  const seasons = computed<Season[]>(() => {
     const list = detail()?.seasons ?? [];
     return list.length > 1 ? list : [];
-  };
+  });
   /** The season the user picked. */
   const chosen = signal<number | null>(null);
   /** The current season: the one picked, otherwise the one named on opening (continue watching, the history), otherwise the one last watched and otherwise the first; null without seasons. */
-  const season = (): Season | null => {
+  const season = computed<Season | null>(() => {
     const list = seasons();
     if (list.length === 0) return null;
     const want = chosen() ?? props.season ?? lastSeasonOf(show);
     return list.find((s) => s.number === want) ?? list[0];
-  };
+  });
   /** The snapshot of this season (of the film without seasons), for the history, the downloads and the binding, using the card's information before the details load. */
-  const snapshot = (): MediaSnapshot => {
+  const snapshot = computed<MediaSnapshot>(() => {
     const m = media();
     if (m) return snapshotOf(props.catalog, m, season());
     return { catalog: props.catalog, id: props.id, title: props.title, poster: props.poster ?? null, backdrop: props.backdrop ?? null, year: null, rating: null };
-  };
+  });
   /** The information used to match a source (title, alternative titles, year, kind, external ids, credits and this season of a multi-season show): null while loading and only the title after a failure or with the plugin gone. */
-  const target = (): MatchTarget | null => {
+  const target = computed<MatchTarget | null>(() => {
     const d = detail();
     if (d) return matchTargetOf(d, season());
     return detail.loading() ? null : titleTarget(props.title);
-  };
+  });
   // Opened from the library: the chosen source film becomes this media's (this season's) source. It waits for the details, since whether there are seasons comes from them (bindings being per season)
   let preferred = false;
   effect(() => {
@@ -167,7 +169,7 @@ interface HeroProps {
 function StackedHero(props: HeroProps) {
   return (
     <Artwork src={props.backdrop()} referer={props.referer} ratio={TABLET ? 1 : 4 / 5} class="w-full">
-      <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={{ pointerEvents: "none" }} />
+      <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={POINTER_NONE} />
       <View class="absolute inset-x-0 bottom-0 items-center gap-1.5 px-6 pb-3">
         <TitleArt {...props} align="center" />
         <MetaLines {...props} align="center" />
@@ -281,7 +283,7 @@ function DetailBody(props: { plugin: Plugin; id: string; detail: Detail; referer
 function DetailSection(props: { plugin: Plugin; id: string; detail: Detail; referer: string | null; overview: boolean; section: Section }) {
   const d = props.detail;
   const title = (fallback: string) => props.section.title || fallback;
-  const people = () => creditsOf(d);
+  const people = computed(() => creditsOf(props.detail));
   switch (props.section.builtin) {
     case "overview":
       return (

@@ -8,6 +8,8 @@ import { t } from "../lib/i18n";
 /** The fields a card needs, satisfied both by a media library plugin's item (Media) and by a snapshot in the history or the favorites. */
 export type TileMedia = Pick<Media, "title" | "poster" | "backdrop" | "year" | "rating"> & { subtitle?: string | null };
 
+const POINTER_NONE = { pointerEvents: "none" } as const;
+
 /** The caption under a card: the year and the rating (also used under the title on the playback page). */
 export function mediaCaption(media: TileMedia): string {
   return [media.year, media.rating ? media.rating.toFixed(1) : null].filter(Boolean).join(" · ");
@@ -19,7 +21,7 @@ export function mediaCaption(media: TileMedia): string {
  */
 function PlayBadge(props: { progress?: number; class: string; icon: "sm" | "lg"; stroke: number }) {
   return (
-    <View class={`items-center justify-center rounded-full ${props.class}`} style={{ pointerEvents: "none" }}>
+    <View class={`items-center justify-center rounded-full ${props.class}`} style={POINTER_NONE}>
       <GlassBackdrop frosted />
       <If when={(props.progress ?? 0) > 0}>
         <ProgressRing value={props.progress ?? 0} stroke={props.stroke} />
@@ -57,19 +59,19 @@ export function PosterTile(props: {
       >
         {/* No poster (a cloud drive video with only a file name): the title is drawn where the poster would be */}
         <If when={!props.media.poster}>
-          <View class="absolute inset-0 items-center justify-center p-3" style={{ pointerEvents: "none" }}>
+          <View class="absolute inset-0 items-center justify-center p-3" style={POINTER_NONE}>
             <Text class="text-center text-[15px] font-semibold text-muted-foreground line-clamp-4">{props.media.title}</Text>
           </View>
         </If>
         <If when={(props.progress ?? 0) > 0}>
-          <View class="absolute right-1.5 bottom-1.5" style={{ pointerEvents: "none" }}>
+          <View class="absolute right-1.5 bottom-1.5" style={POINTER_NONE}>
             <PlayBadge progress={props.progress} class="size-8" icon="sm" stroke={2.5} />
           </View>
         </If>
         <If when={props.selected}>
           <View
             class="absolute top-1.5 right-1.5 size-6 items-center justify-center rounded-full border-[1.5px] border-player/40 bg-highlight"
-            style={{ pointerEvents: "none" }}
+            style={POINTER_NONE}
           >
             <Icon name="check" size="sm" tone="on-highlight" />
           </View>
@@ -116,7 +118,7 @@ export function BackdropTile(props: {
         ratio={16 / 9}
         class="rounded-(--radius)"
       >
-        <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
+        <View class="absolute inset-0 items-center justify-center" style={POINTER_NONE}>
           <PlayBadge progress={props.progress} class="size-14" icon="lg" stroke={3} />
         </View>
       </Artwork>

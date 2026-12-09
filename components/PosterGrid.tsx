@@ -8,11 +8,13 @@
 // Loading more (onLoadMore) fires LOAD_AHEAD screens early: a page is about two screens, so a fast flick brings the next page before the momentum reaches the bottom
 // instead of hitting the bottom and bouncing. The row height is estimated from the real cell width (EST_EXTRA), so unmeasured rows differ little and the total height does not jump while scrolling.
 // With the keyboard up a poster tap still opens it (ui's TAP_THROUGH) without a first tap to dismiss the keyboard.
-import { type JSX, List, signal, View, windowSize } from "nsh";
+import { computed, type JSX, List, signal, View, windowSize } from "nsh";
 import { Centered, compactGrid, PosterSkeleton, posterColumns, TABLET, TabBarSpacer, TAP_THROUGH } from "../ui";
 
 /** The horizontal padding of the list content and of a cell, adding up to the page margin (10 + 6 = 16 on a phone and a narrow grid, 40 + 8 = 48 on a tablet). */
-const spacing = (width: number) => (compactGrid(width) ? { content: "px-2.5", cell: "p-1.5" } : { content: "px-10", cell: "p-2" });
+const COMPACT_SPACING = { content: "px-2.5", cell: "p-1.5" } as const;
+const WIDE_SPACING = { content: "px-10", cell: "p-2" } as const;
+const spacing = (width: number) => (compactGrid(width) ? COMPACT_SPACING : WIDE_SPACING);
 
 /** How many screens from the end the next page loads (nsh defaults to 1, where a fast flick reaches the bottom and only carries on after the bounce). */
 const LOAD_AHEAD = 3;
@@ -30,6 +32,7 @@ function estimatedRow(width: number, columns: number): number {
 
 /** How many skeleton cells fill the grid while the first page loads: enough to cover a tall screen without laying out a page's worth of them. */
 const SKELETON_ROWS = 4;
+const SKELETON_ROW_INDICES = Array.from({ length: SKELETON_ROWS }, (_, i) => i);
 
 export function PosterGrid<T>(props: {
   each: readonly T[];
@@ -51,20 +54,28 @@ export function PosterGrid<T>(props: {
   children: (item: () => T) => JSX.Element;
 }) {
   const width = signal(0);
+  /** Memoized once per update so expensive caller-side `each` getters are not invoked 3x per update. */
+  const items = computed(() => props.each);
+  const hasItems = computed(() => items().length > 0);
   /** The column count: always 3 on a phone and on a tablet it waits for the measured width (nothing is drawn while it is 0). */
-  const columns = () => (TABLET ? (width() > 0 ? posterColumns(width()) : 0) : posterColumns(0));
+  const columns = computed(() => (TABLET ? (width() > 0 ? posterColumns(width()) : 0) : posterColumns(0)));
+  const columnList = computed(() => (columns() > 0 ? [columns()] : []), {
+    equals: (a, b) => a.length === b.length && a[0] === b[0],
+  });
+  const gridSpacing = computed(() => spacing(width()));
+  const estRow = computed(() => estimatedRow(TABLET ? width() : windowSize().width, Math.max(1, columns())));
   /** The real list: used both when items exist and when items just arrived after showing skeletons. */
   const realList = (n: number) => (
     <List
       scrollbar={false}
-      each={props.each}
+      each={items()}
       numColumns={n}
       keyExtractor={props.keyExtractor}
-      estimatedItemSize={estimatedRow(TABLET ? width() : windowSize().width, n)}
+      estimatedItemSize={estRow()}
       loadMoreThreshold={LOAD_AHEAD}
       keyboardShouldPersistTaps={TAP_THROUGH}
       class="flex-1"
-      contentClass={`${spacing(width()).content} ${props.contentClass ?? ""}`}
+      contentClass={`${gridSpacing().content} ${props.contentClass ?? ""}`}
       keyboardDismissMode={props.dismissKeyboard ? "on-drag" : undefined}
       footer={
         <>
@@ -76,46 +87,47 @@ export function PosterGrid<T>(props: {
       }
       onLoadMore={props.onLoadMore}
     >
-      {(item) => <View class={`flex-1 ${spacing(width()).cell}`}>{props.children(item)}</View>}
+      {(item) => <View class={`flex-1 ${gridSpacing().cell}`}>{props.children(item)}</View>}
     </List>
   );
   /** The skeleton placeholder rows shown before the first page arrives: not virtualized and not scrollable. */
-  const skeletonRows = (n: number) => (
-    <View class={`${spacing(width()).content} ${props.contentClass ?? ""}`} accessibilityElementsHidden>
-      <Each of={Array.from({ length: SKELETON_ROWS }, (_, i) => i)}>
-        {() => (
-          <View class="flex-row">
-            <Each of={Array.from({ length: n }, (_, i) => i)}>
-              {() => (
-                <View class={`flex-1 ${spacing(width()).cell}`}>
-                  <PosterSkeleton />
-                </View>
-              )}
-            </Each>
-          </View>
-        )}
-      </Each>
-    </View>
-  );
+  const skeletonRows = (n: number) => {
+    const colIndices = Array.from({ length: n }, (_, i) => i);
+    return (
+      <View class={`${gridSpacing().content} ${props.contentClass ?? ""}`} accessibilityElementsHidden>
+        <Each of={SKELETON_ROW_INDICES}>
+          {() => (
+            <View class="flex-row">
+              <Each of={colIndices}>
+                {() => (
+                  <View class={`flex-1 ${gridSpacing().cell}`}>
+                    <PosterSkeleton />
+                  </View>
+                )}
+              </Each>
+            </View>
+          )}
+        </Each>
+      </View>
+    );
+  };
   return (
     <View class="flex-1" onLayout={TABLET ? (e) => width.set(Math.round(e.bounds.size.width)) : undefined}>
       {/* The three states branch on `If`, which re-evaluates when the items or the loading flag change (the branch must not be
           chosen inside the `Each` callback, which only re-runs when the column count changes): the real list whenever items
           exist (it then stays mounted while more pages load), the skeleton rows while the first page is on its way, and the
           empty state only once loading has finished with nothing. */}
-      <If when={props.each.length > 0}>
-        <Each of={columns() > 0 ? [columns()] : []} key={(n) => String(n)}>
+      <If when={hasItems()}>
+        <Each of={columnList()} key={(n) => String(n)}>
           {(n) => realList(n())}
         </Each>
       </If>
-      <If when={props.loading}>
-        <If when={props.each.length === 0}>
-          <Each of={columns() > 0 ? [columns()] : []} key={(n) => String(n)}>
-            {(n) => skeletonRows(n())}
-          </Each>
-        </If>
+      <If when={props.loading && !hasItems()}>
+        <Each of={columnList()} key={(n) => String(n)}>
+          {(n) => skeletonRows(n())}
+        </Each>
       </If>
-      <If when={!props.loading && props.each.length === 0}>
+      <If when={!props.loading && !hasItems()}>
         <Centered tabBar={props.tabBar}>{props.empty}</Centered>
       </If>
     </View>

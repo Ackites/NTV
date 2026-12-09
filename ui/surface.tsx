@@ -189,13 +189,16 @@ export function Empty(props: {
  * mass is a small icon over one line of text looks lower than it is when placed on the exact middle. The result lands a little above the screen's middle,
  * which is where it looks centered.
  */
+const FLEX_42 = { flexGrow: 42 } as const;
+const FLEX_58 = { flexGrow: 58 } as const;
+
 export function Centered(props: { tabBar?: boolean; children: JSX.Element }) {
   return (
     <View class="flex-1">
       {/* Weighted spacers rather than one centered box: the ratio is what puts the block above the middle */}
-      <View style={{ flexGrow: 42 }} />
+      <View style={FLEX_42} />
       <View class="items-center px-4">{props.children}</View>
-      <View style={{ flexGrow: 58 }} />
+      <View style={FLEX_58} />
       <If when={props.tabBar} else={<View class="pb-[env(safe-area-inset-bottom)]" />}>
         <TabBarSpacer />
       </If>

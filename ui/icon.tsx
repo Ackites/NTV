@@ -416,13 +416,14 @@ const TONE_TOKEN = {
 export type IconSize = "sm" | "md" | "lg" | "xl";
 
 const SIZE_CLASS: Record<IconSize, string> = { sm: "size-4", md: "size-5", lg: "size-6", xl: "size-8" };
+const POINTER_NONE = { pointerEvents: "none" } as const;
 
 /** A line icon. Purely decorative and taking no taps; use `IconButton` for a tappable icon. */
 export function Icon(props: { name: IconName; size?: IconSize; tone?: IconTone }) {
   return (
     <Canvas
       class={SIZE_CLASS[props.size ?? "md"]}
-      style={{ pointerEvents: "none" }}
+      style={POINTER_NONE}
       draw={(cx, { width }) => {
         // The tokens and props are read in draw, so a theme or icon change redraws it by itself
         const color = token(TONE_TOKEN[props.tone ?? "foreground"]);

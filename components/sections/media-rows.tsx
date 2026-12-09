@@ -1,6 +1,6 @@
 // The landscape rows of a media layout: hero (the home page's first row of large still cards, about 80% of a phone's screen width, with more than two per screen on a sideways tablet and more than one upright) and backdrops (a row of smaller still cards).
 // A row of posters uses components/MediaRow. An undefined items shows skeletons while both error and onRetry show "这一排加载失败" with a retry.
-import { type JSX, Scroll, View, windowSize } from "nsh";
+import { computed, type JSX, Scroll, View, windowSize } from "nsh";
 import type { Media } from "ntv-native";
 import { openMedia } from "../../nav";
 import { imageReferer, type Plugin } from "../../store/plugins";
@@ -23,6 +23,7 @@ const MAX_CARDS = 10;
 
 /** The width of a small landscape card: w-64 on a phone and w-72 on a tablet. */
 const SMALL = TABLET ? "w-72" : "w-64";
+const ASPECT_WIDE = { aspectRatio: 16 / 9 } as const;
 
 export function BackdropRow(props: {
   title: string;
@@ -34,8 +35,11 @@ export function BackdropRow(props: {
   error?: unknown;
   onRetry?: () => void;
 }) {
+  const referer = computed(() => imageReferer(props.plugin));
+  const wideStyle = computed(() => ({ width: wideWidth() }));
+  const capped = computed(() => props.items?.slice(0, MAX_CARDS) ?? []);
   const card = (child: () => JSX.Element) =>
-    props.wide ? <View style={{ width: wideWidth() }}>{child()}</View> : <View class={SMALL}>{child()}</View>;
+    props.wide ? <View style={wideStyle()}>{child()}</View> : <View class={SMALL}>{child()}</View>;
   return (
     <View class="gap-3">
       <SectionHeader title={props.title} onAction={props.onMore} />
@@ -43,21 +47,19 @@ export function BackdropRow(props: {
         <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
           <If
             when={props.items}
-            else={card(() => <Skeleton class="rounded-(--radius)" style={{ aspectRatio: 16 / 9 }} />)}
+            else={card(() => <Skeleton class="rounded-(--radius)" style={ASPECT_WIDE} />)}
           >
-            {(items) => (
-              <Each of={items().slice(0, MAX_CARDS)} key={(m) => m.id}>
-                {(media) =>
-                  card(() => (
-                    <BackdropTile
-                      media={media()}
-                      referer={imageReferer(props.plugin)}
-                      onPress={() => openMedia(props.plugin.manifest.id, media())}
-                    />
-                  ))
-                }
-              </Each>
-            )}
+            <Each of={capped()} key={(m) => m.id}>
+              {(media) =>
+                card(() => (
+                  <BackdropTile
+                    media={media()}
+                    referer={referer()}
+                    onPress={() => openMedia(props.plugin.manifest.id, media())}
+                  />
+                ))
+              }
+            </Each>
           </If>
         </Scroll>
       </If>

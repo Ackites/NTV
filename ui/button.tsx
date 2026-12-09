@@ -88,28 +88,34 @@ export interface ButtonProps {
 
 /** The spinner and busyLabel show for at least this long (ms). */
 const MIN_BUSY = 600;
+const CHIP_HIT_SLOP = touchSlop(36);
+const NEVER_BUSY = () => false;
 
 /** A capsule button with text. */
 export function Button(props: ButtonProps) {
-  /** Shows the spinner and busyLabel: while busy, or just finished with MIN_BUSY not yet served. */
-  const showBusy = signal(false);
-  let since = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  cleanup(() => clearTimeout(timer));
-  effect(() => {
-    const busy = !!props.busy;
-    untracked(() => {
-      clearTimeout(timer);
-      if (busy) {
-        if (!showBusy()) since = Date.now();
-        showBusy.set(true);
-        return;
-      }
-      const left = MIN_BUSY - (Date.now() - since);
-      if (left <= 0) showBusy.set(false);
-      else timer = setTimeout(() => showBusy.set(false), left);
+  /** Shows the spinner and busyLabel: skip signal/effect/cleanup setup when `busy` is not passed. */
+  let showBusy: () => boolean = NEVER_BUSY;
+  if ("busy" in props) {
+    const busyState = signal(false);
+    let since = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    cleanup(() => clearTimeout(timer));
+    effect(() => {
+      const busy = !!props.busy;
+      untracked(() => {
+        clearTimeout(timer);
+        if (busy) {
+          if (!busyState()) since = Date.now();
+          busyState.set(true);
+          return;
+        }
+        const left = MIN_BUSY - (Date.now() - since);
+        if (left <= 0) busyState.set(false);
+        else timer = setTimeout(() => busyState.set(false), left);
+      });
     });
-  });
+    showBusy = busyState;
+  }
   const variant = () => props.variant ?? "primary";
   const size = () => SIZE[props.size ?? "md"];
   const progress = () => Math.min(1, Math.max(0, props.progress ?? 0));
@@ -253,7 +259,7 @@ export function Chip(props: {
       selected={props.selected}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
-      hitSlop={touchSlop(36)}
+      hitSlop={CHIP_HIT_SLOP}
       onPress={() => props.onPress()}
       class={`h-9 min-w-16 items-center justify-center rounded-full px-4 disabled:opacity-35 ${props.class ?? ""}`}
       classList={{

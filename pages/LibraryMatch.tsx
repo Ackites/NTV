@@ -9,7 +9,7 @@ import { errorMessage } from "../lib/error";
 import { parseTitle } from "../lib/match/title";
 import { nav } from "../nav";
 import { fetchSearch, primaryCatalog } from "../store/catalog";
-import { updateLibraryIndex } from "../store/library-index";
+import { updateLibraryEntries } from "../store/library-index";
 import { imageReferer } from "../store/plugins";
 import { Centered, Empty, GUTTER_X, Page, PAGE_END, TextField } from "../ui";
 import { View } from "nsh";
@@ -40,10 +40,7 @@ export function LibraryMatch(props: { title: string; entries: { instance: string
       season: season && season > 0 && m.kind === "tv" ? season : null,
     };
     const picked = new Set(props.entries.map((e) => `${e.instance}|${e.itemId}`));
-    updateLibraryIndex((index) => ({
-      ...index,
-      entries: index.entries.map((e) => (picked.has(`${e.instance}|${e.itemId}`) ? { ...e, manual } : e)),
-    }));
+    updateLibraryEntries((entries) => entries.map((e) => (picked.has(`${e.instance}|${e.itemId}`) ? { ...e, manual } : e)));
     nav.pop();
   };
 

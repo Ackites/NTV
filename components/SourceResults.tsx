@@ -2,13 +2,15 @@
 // By default only the matches are listed (by confidence) and all the results can be listed too.
 // The one in use is always listed (even when it does not match, such as a differently named film picked by hand) and comes first, so it is clear which one is in use before switching.
 // A result without a poster (a cloud drive or WebDAV source that only has file names) gets one scraped by title from the home source (lib/library/scrape).
-import { effect, List, Text, View } from "nsh";
+import { computed, effect, List, Text, View } from "nsh";
 import type { SourceItem } from "ntv-native";
-import { scrape, scraped } from "../lib/library/scrape";
+import { scrape, scrapeKey } from "../lib/library/scrape";
 import type { SourceResult } from "../lib/source-search";
+import { primaryCatalog } from "../store/catalog";
+import { peekScrape, scrapeOf } from "../store/library-index";
 import { refererFor } from "../store/plugins";
 import type { ActiveInstance } from "../store/instances";
-import { Badge, GUTTER_X, Spinner } from "../ui";
+import { Badge, createSelector, GUTTER_X, Spinner } from "../ui";
 import { PosterTile } from "./MediaTiles";
 import { t, tn } from "../lib/i18n";
 
@@ -19,11 +21,13 @@ const queryOf = (item: SourceItem) => ({
   kind: item.kind === "movie" || item.kind === "tv" ? item.kind : null,
 });
 
-/** The poster: the source's own or, without one, the scraped one (with the Referer of the media library plugin that provided it). */
+const NO_POSTER = { poster: null, referer: null } as const;
+
+/** The poster: the source's own or, without one, the scraped one subscribed strictly to its own scrape key. */
 function posterOf(item: SourceItem): { poster: string | null; referer: string | null } {
   if (item.poster) return { poster: item.poster, referer: null };
-  const s = scraped(queryOf(item));
-  return s?.media?.poster ? { poster: s.media.poster, referer: refererFor(s.catalog) } : { poster: null, referer: null };
+  const s = scrapeOf(scrapeKey(primaryCatalog().manifest.id, queryOf(item)));
+  return s?.media?.poster ? { poster: s.media.poster, referer: refererFor(s.catalog) } : NO_POSTER;
 }
 
 export function SourceSection(props: {
@@ -35,21 +39,40 @@ export function SourceSection(props: {
   rank?: (items: readonly SourceItem[]) => SourceItem[];
   onOpen: (item: SourceItem) => void;
 }) {
-  const all = () => (props.result?.state === "ready" ? props.result.items : []);
-  /** What was picked (the state badge counts by it). */
-  const matched = () => (props.rank ? props.rank(all()) : all());
+  const all = computed(() => (props.result?.state === "ready" ? props.result.items : []));
+  /** What was picked (the state badge counts by it), memoized so `props.rank` runs once per source/rank change. */
+  const matched = computed(() => (props.rank ? props.rank(all()) : all()));
   /** What is listed: the one in use (picked or not) first and the rest in the picked order. */
-  const items = () => {
-    const selected = all().find((item) => item.id === props.selectedId);
-    return selected ? [selected, ...matched().filter((item) => item !== selected)] : matched();
-  };
-  // The listed films without a poster that were never scraped are scraped (the result goes into the library index, which is what displays below)
+  const items = computed(() => {
+    const list = matched();
+    const selId = props.selectedId;
+    if (!selId) return list;
+    const selected = all().find((item) => item.id === selId);
+    return selected ? [selected, ...list.filter((item) => item !== selected)] : list;
+  });
+  const isSelected = createSelector(() => props.selectedId);
+  // Queue missing posters for scraping once per result/catalog without re-scanning on unrelated libraryIndex writes.
+  const queued = new Set<string>();
+  let lastResult: SourceResult | undefined;
+  let lastCatalog: string | undefined;
   effect(() => {
+    const curResult = props.result;
+    const curCatalog = primaryCatalog().manifest.id;
+    if (curResult !== lastResult || curCatalog !== lastCatalog) {
+      queued.clear();
+      lastResult = curResult;
+      lastCatalog = curCatalog;
+    }
     for (const item of items()) {
-      if (!item.poster && !scraped(queryOf(item))) scrape(queryOf(item)).catch(() => {});
+      if (item.poster) continue;
+      const dedupKey = `${item.id}\0${item.title}\0${item.year ?? ""}`;
+      if (queued.has(dedupKey)) continue;
+      queued.add(dedupKey);
+      const q = queryOf(item);
+      if (!peekScrape(scrapeKey(curCatalog, q))) scrape(q).catch(() => {});
     }
   });
-  const failure = () => (props.result?.state === "error" ? props.result.message : null);
+  const failure = computed(() => (props.result?.state === "error" ? props.result.message : null));
   const status = () => {
     const r = props.result;
     if (!r || r.state === "pending") return null;
@@ -80,17 +103,24 @@ export function SourceSection(props: {
           contentClass={`gap-3 ${GUTTER_X}`}
           scrollbar={false}
         >
-          {(item) => (
-            <View class="w-28">
-              <PosterTile
-                media={{ title: item().title, poster: posterOf(item()).poster, backdrop: null, year: item().year ?? null, rating: null }}
-                referer={posterOf(item()).referer}
-                caption={item().remarks ?? item().year ?? " "}
-                selected={props.selectedId === item().id}
-                onPress={() => props.onOpen(item())}
-              />
-            </View>
-          )}
+          {(item) => {
+            const art = computed(() => posterOf(item()));
+            const media = computed(() => {
+              const cur = item();
+              return { title: cur.title, poster: art().poster, backdrop: null, year: cur.year ?? null, rating: null };
+            });
+            return (
+              <View class="w-28">
+                <PosterTile
+                  media={media()}
+                  referer={art().referer}
+                  caption={item().remarks ?? item().year ?? " "}
+                  selected={isSelected(item().id)}
+                  onPress={() => props.onOpen(item())}
+                />
+              </View>
+            );
+          }}
         </List>
       </If>
     </View>
