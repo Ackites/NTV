@@ -11,11 +11,13 @@
 //!
 //! When no title can be recognized `title` is empty (as with "2026.2160p.WEB-DL.mkv") and directory classification fills it in from the folder's name.
 
+use std::borrow::Cow;
+
 use serde::Serialize;
 
 use super::words::{
-    OTHER_EXTENSIONS, VIDEO_EXTENSIONS, has_cjk, is_ad, is_bracket_label, is_cjk, is_cjk_tag,
-    is_extra_word, is_release_tag, resolution_of,
+    ascii_lower, has_cjk, is_ad, is_bracket_label, is_cjk, is_cjk_tag, is_extra_word,
+    is_other_extension, is_release_tag, is_video_extension, resolution_of,
 };
 use crate::i18n::tr;
 
@@ -78,30 +80,39 @@ impl Quality {
     }
 
     fn label(&self) -> String {
-        let resolution = match self.resolution {
-            0 => String::new(),
-            r if r >= 4320 => "8K".into(),
-            r if r >= 2160 => "4K".into(),
-            r if r >= 1440 => "2K".into(),
-            r if r >= 1080 => "1080P".into(),
-            r if r >= 720 => "720P".into(),
-            _ => tr!("media.quality_sd"),
+        let res: Cow<'static, str> = match self.resolution {
+            0 => Cow::Borrowed(""),
+            r if r >= 4320 => Cow::Borrowed("8K"),
+            r if r >= 2160 => Cow::Borrowed("4K"),
+            r if r >= 1440 => Cow::Borrowed("2K"),
+            r if r >= 1080 => Cow::Borrowed("1080P"),
+            r if r >= 720 => Cow::Borrowed("720P"),
+            _ => Cow::Owned(tr!("media.quality_sd")),
         };
-        let hdr = match self.hdr {
-            Hdr::Sdr => String::new(),
-            Hdr::Hdr10 => "HDR".into(),
-            Hdr::Hdr10Plus => "HDR10+".into(),
-            Hdr::DolbyVision => tr!("media.dolby_vision"),
+        let hdr: Cow<'static, str> = match self.hdr {
+            Hdr::Sdr => Cow::Borrowed(""),
+            Hdr::Hdr10 => Cow::Borrowed("HDR"),
+            Hdr::Hdr10Plus => Cow::Borrowed("HDR10+"),
+            Hdr::DolbyVision => Cow::Owned(tr!("media.dolby_vision")),
         };
-        let label = [resolution, hdr]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        if label.is_empty() && self.iso {
-            tr!("media.disc")
-        } else {
-            label
+
+        match (res.is_empty(), hdr.is_empty()) {
+            (true, true) => {
+                if self.iso {
+                    tr!("media.disc")
+                } else {
+                    String::new()
+                }
+            }
+            (false, true) => res.into_owned(),
+            (true, false) => hdr.into_owned(),
+            (false, false) => {
+                let mut out = String::with_capacity(res.len() + 1 + hdr.len());
+                out.push_str(&res);
+                out.push(' ');
+                out.push_str(&hdr);
+                out
+            }
         }
     }
 }
@@ -134,32 +145,35 @@ const BRACKETS: &[(char, char)] = &[
 /// Recognizes one name.
 pub fn parse_name(raw: &str) -> ParsedName {
     let text = clean(raw);
-    let (stem, extension) = split_extension(&text);
+    let (stem, is_video, is_iso) = split_extension(&text);
     let mut out = ParsedName {
-        video: extension
-            .as_ref()
-            .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.as_str())),
+        video: is_video,
         ..Default::default()
     };
-    out.quality.iso = extension.as_deref() == Some("iso");
+    out.quality.iso = is_iso;
 
     let mut book: Option<String> = None;
     let mut bracket_year: Option<String> = None;
-    let mut pieces: Vec<Piece> = Vec::new();
-    for segment in split_brackets(&remove_urls(stem)) {
-        match segment {
-            Segment::Plain(text) => tokenize(&text, &mut pieces),
-            Segment::Bracket(open, content) => {
-                let content = content.trim();
-                if content.is_empty() {
-                    continue;
-                }
-                if open == '《' {
-                    book.get_or_insert_with(|| content.to_string());
-                } else if is_year(content) {
-                    bracket_year.get_or_insert_with(|| content.to_string());
-                } else if let Some(piece) = bracket_piece(content) {
-                    pieces.push(piece);
+    let mut pieces: Vec<Piece> = Vec::with_capacity(12);
+    let stem_clean = remove_urls(stem);
+    if !has_open_bracket(&stem_clean) {
+        tokenize(&stem_clean, &mut pieces);
+    } else {
+        for segment in split_brackets(&stem_clean) {
+            match segment {
+                Segment::Plain(text) => tokenize(&text, &mut pieces),
+                Segment::Bracket(open, content) => {
+                    let content = content.trim();
+                    if content.is_empty() {
+                        continue;
+                    }
+                    if open == '《' {
+                        book.get_or_insert_with(|| content.to_string());
+                    } else if is_year(content) {
+                        bracket_year.get_or_insert_with(|| content.to_string());
+                    } else if let Some(piece) = bracket_piece(content) {
+                        pieces.push(piece);
+                    }
                 }
             }
         }
@@ -283,9 +297,35 @@ fn is_year(s: &str) -> bool {
 }
 
 /// Drops zero-width characters; full-width letters, digits and spaces become half-width (brackets and Chinese punctuation are kept).
-fn clean(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{00ad}'))
+/// Pure-ASCII inputs borrow directly with zero allocation.
+fn clean(raw: &str) -> Cow<'_, str> {
+    if raw.is_ascii() {
+        return Cow::Borrowed(raw.trim());
+    }
+    let needs_clean = raw.chars().any(|c| {
+        matches!(
+            c,
+            '\u{200b}'..='\u{200f}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{feff}'
+                | '\u{00ad}'
+                | '\u{3000}'
+                | '０'..='９'
+                | 'Ａ'..='Ｚ'
+                | 'ａ'..='ｚ'
+        )
+    });
+    if !needs_clean {
+        return Cow::Borrowed(raw.trim());
+    }
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| {
+            !matches!(
+                c,
+                '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}' | '\u{00ad}'
+            )
+        })
         .map(|c| match c {
             '\u{3000}' => ' ',
             '０'..='９' | 'Ａ'..='Ｚ' | 'ａ'..='ｚ' => {
@@ -293,43 +333,70 @@ fn clean(raw: &str) -> String {
             }
             c => c,
         })
-        .collect::<String>()
-        .trim()
-        .to_string()
+        .collect();
+    Cow::Owned(cleaned.trim().to_owned())
 }
 
-/// Strips the recognized extension, returning (the stem, the lowercase extension).
-fn split_extension(text: &str) -> (&str, Option<String>) {
+/// Strips the recognized extension without heap allocation, returning `(stem, is_video, is_iso)`.
+fn split_extension(text: &str) -> (&str, bool, bool) {
     if let Some(dot) = text.rfind('.')
         && dot > 0
     {
-        let extension = text[dot + 1..].to_ascii_lowercase();
-        if VIDEO_EXTENSIONS.contains(&extension.as_str())
-            || OTHER_EXTENSIONS.contains(&extension.as_str())
-        {
-            return (&text[..dot], Some(extension));
+        let ext = &text[dot + 1..];
+        if is_video_extension(ext) {
+            return (&text[..dot], true, ext.eq_ignore_ascii_case("iso"));
+        }
+        if is_other_extension(ext) {
+            return (&text[..dot], false, false);
         }
     }
-    (text, None)
+    (text, false, false)
 }
 
-/// Drops URLs (a run of letters, digits and . - / : starting with www. or http), replacing them with a space; a bracket left holding only a site name is then dropped as an advert.
-fn remove_urls(text: &str) -> String {
+/// Finds the byte index of the first ASCII case-insensitive `"www."` or `"http"` in `s`.
+fn find_url_start(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    if b.len() < 4 {
+        return None;
+    }
+    for i in 0..=b.len() - 4 {
+        match b[i] {
+            b'w' | b'W' if b[i..i + 4].eq_ignore_ascii_case(b"www.") => return Some(i),
+            b'h' | b'H' if b[i..i + 4].eq_ignore_ascii_case(b"http") => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Drops URLs (a run of letters, digits and . - / : starting with www. or http), replacing them with a space.
+/// Borrows with zero allocation when no URL marker is present (the common case).
+fn remove_urls(text: &str) -> Cow<'_, str> {
+    let Some(first) = find_url_start(text) else {
+        return Cow::Borrowed(text);
+    };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    loop {
-        let lower = rest.to_ascii_lowercase();
-        let Some(at) = lower.find("www.").or_else(|| lower.find("http")) else {
-            out.push_str(rest);
-            return out;
-        };
+    let mut next = Some(first);
+    while let Some(at) = next {
         out.push_str(&rest[..at]);
         let url = rest[at..]
             .find(|c: char| !(c.is_ascii_alphanumeric() || "./:-_%?=&".contains(c)))
             .unwrap_or(rest.len() - at);
         out.push(' ');
         rest = &rest[at + url..];
+        next = find_url_start(rest);
     }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
+#[inline]
+fn has_open_bracket(text: &str) -> bool {
+    if text.is_ascii() {
+        return text.bytes().any(|b| matches!(b, b'[' | b'(' | b'{'));
+    }
+    text.chars().any(|c| BRACKETS.iter().any(|(o, _)| *o == c))
 }
 
 enum Segment {
@@ -428,48 +495,59 @@ fn join_dotted(content: &str) -> String {
     }
 }
 
-/// Tokenizes, appending to `out`.
+/// Tokenizes directly via `char_indices` without allocating a `Vec<char>`.
 fn tokenize(text: &str, out: &mut Vec<Piece>) {
-    let chars: Vec<char> = text.chars().collect();
     let mut current = String::new();
+    let mut prev: Option<char> = None;
     let flush = |current: &mut String, out: &mut Vec<Piece>| {
         if !current.is_empty() {
-            for word in split_glued(current) {
-                out.push(Piece::Word(word));
+            if current.is_ascii() {
+                out.push(Piece::Word(std::mem::take(current)));
+            } else {
+                for word in split_glued(current) {
+                    out.push(Piece::Word(word));
+                }
+                current.clear();
             }
-            current.clear();
         }
     };
-    for (i, &c) in chars.iter().enumerate() {
+    for (i, c) in text.char_indices() {
         if matches!(
             c,
             '.' | '_' | '&' | '+' | ',' | '，' | '、' | '|' | '~' | '!' | '！' | '?' | '？' | '#'
         ) || c.is_whitespace()
         {
             // The plus of "HDR10+" belongs to the tag
-            if c == '+' && current.to_ascii_lowercase().ends_with("hdr10") {
+            if c == '+'
+                && current.len() >= 5
+                && current[current.len() - 5..].eq_ignore_ascii_case("hdr10")
+            {
                 current.push(c);
+                prev = Some(c);
                 continue;
             }
             flush(&mut current, out);
+            prev = Some(c);
             continue;
         }
         if c == '-' {
-            let previous = i.checked_sub(1).map(|j| chars[j]);
-            let next = chars.get(i + 1).copied();
-            if previous.is_some_and(|p| p.is_ascii_alphabetic())
+            let next = text[i + 1..].chars().next();
+            if prev.is_some_and(|p| p.is_ascii_alphabetic())
                 && next.is_some_and(|n| n.is_ascii_alphabetic())
             {
                 current.push(c);
+                prev = Some(c);
                 continue;
             }
             flush(&mut current, out);
-            if previous.is_none_or(char::is_whitespace) && next.is_none_or(char::is_whitespace) {
+            if prev.is_none_or(char::is_whitespace) && next.is_none_or(char::is_whitespace) {
                 out.push(Piece::Dash);
             }
+            prev = Some(c);
             continue;
         }
         current.push(c);
+        prev = Some(c);
     }
     flush(&mut current, out);
 }
@@ -544,17 +622,25 @@ enum Marker {
 
 /// Whether a word is a season, episode or part notation.
 fn marker(word: &str) -> Option<Marker> {
-    if let Some(m) = cjk_marker(word) {
-        return Some(m);
+    if !word.is_ascii() {
+        if let Some(m) = cjk_marker(word) {
+            return Some(m);
+        }
+        match word {
+            "上" | "上集" | "上部" | "上篇" => return Some(Marker::Part(1)),
+            "中" | "中集" | "中部" | "中篇" => return Some(Marker::Part(2)),
+            "下" | "下集" | "下部" | "下篇" => return Some(Marker::Part(3)),
+            _ => {}
+        }
     }
-    match word {
-        "上" | "上集" | "上部" | "上篇" => return Some(Marker::Part(1)),
-        "中" | "中集" | "中部" | "中篇" => return Some(Marker::Part(2)),
-        "下" | "下集" | "下部" | "下篇" => return Some(Marker::Part(3)),
-        _ => {}
-    }
-    let lower = word.to_ascii_lowercase();
-    match lower.as_str() {
+    let mut buf = [0u8; 32];
+    let lower_cow: Cow<'_, str> = match ascii_lower(word, &mut buf) {
+        Some(s) => Cow::Borrowed(s),
+        None if word.is_ascii() => Cow::Owned(word.to_ascii_lowercase()),
+        None => return None,
+    };
+    let lower = lower_cow.as_ref();
+    match lower {
         "ep" | "episode" => return Some(Marker::EpisodePrefix),
         "season" | "series" => return Some(Marker::SeasonPrefix),
         "part" | "pt" | "cd" | "disc" | "disk" => return Some(Marker::PartPrefix),
@@ -595,7 +681,7 @@ fn marker(word: &str) -> Option<Marker> {
         }
     }
     // 1x02
-    if let Some((season, rest)) = digits(&lower, 1, 2)
+    if let Some((season, rest)) = digits(lower, 1, 2)
         && let Some(rest) = rest.strip_prefix('x')
         && let Some((episode, "")) = digits(rest, 2, 3)
     {
@@ -805,41 +891,54 @@ fn collect_info(pieces: &[Piece], stop: usize, out: &mut ParsedName, year: &mut 
 
 /// Reads the quality from a tag word. `dolby`: the previous word was "Dolby" (the next "Vision" is what makes it Dolby Vision).
 fn quality(word: &str, q: &mut Quality, dolby: &mut bool) {
-    let lower = word.to_ascii_lowercase();
-    if let Some(r) = resolution_of(&lower) {
-        q.resolution = q.resolution.max(r);
-    }
-    let vision = *dolby && lower == "vision";
-    *dolby = lower == "dolby";
-    if vision || lower == "dv" || lower == "dovi" || word.contains("杜比视界") {
-        q.hdr = Hdr::DolbyVision;
-    } else if q.hdr != Hdr::DolbyVision {
-        match lower.as_str() {
-            "hdr10+" => q.hdr = Hdr::Hdr10Plus,
-            "hdr" | "hdr10" | "hlg" if q.hdr == Hdr::Sdr => q.hdr = Hdr::Hdr10,
-            _ => {}
+    let mut buf = [0u8; 24];
+    if let Some(lower) = ascii_lower(word, &mut buf) {
+        if let Some(r) = resolution_of(lower) {
+            q.resolution = q.resolution.max(r);
         }
+        let vision = *dolby && lower == "vision";
+        *dolby = lower == "dolby";
+        if vision || lower == "dv" || lower == "dovi" {
+            q.hdr = Hdr::DolbyVision;
+        } else if q.hdr != Hdr::DolbyVision {
+            match lower {
+                "hdr10+" => q.hdr = Hdr::Hdr10Plus,
+                "hdr" | "hdr10" | "hlg" if q.hdr == Hdr::Sdr => q.hdr = Hdr::Hdr10,
+                _ => {}
+            }
+        }
+        let source = match lower {
+            "remux" | "bdremux" => Some("REMUX"),
+            "bluray" | "blu-ray" | "bdrip" | "brrip" => Some("BluRay"),
+            "web-dl" | "webdl" | "webrip" => Some("WEB-DL"),
+            "hdtv" | "uhdtv" => Some("HDTV"),
+            _ => None,
+        };
+        // REMUX is more specific than BluRay
+        if let Some(s) = source
+            && (q.source.is_none() || s == "REMUX")
+        {
+            q.source = Some(s);
+        }
+        return;
     }
-    let source = match lower.as_str() {
-        "remux" | "bdremux" => Some("REMUX"),
-        "bluray" | "blu-ray" | "bdrip" | "brrip" => Some("BluRay"),
-        "web-dl" | "webdl" | "webrip" => Some("WEB-DL"),
-        "hdtv" | "uhdtv" => Some("HDTV"),
-        _ => None,
-    };
-    // REMUX is more specific than BluRay
-    if let Some(s) = source
-        && (q.source.is_none() || s == "REMUX")
-    {
-        q.source = Some(s);
-    }
-    if word.contains("原盘") {
-        q.iso = true;
+    *dolby = false;
+    if !word.is_ascii() {
+        if word.contains("杜比视界") {
+            q.hdr = Hdr::DolbyVision;
+        }
+        if word.contains("原盘") {
+            q.iso = true;
+        }
     }
 }
 
 /// Splits mixed Chinese and English: with one run of East Asian characters and one run of Latin letters (at least 3), the East Asian run is the title and the other is the alias; otherwise it is left as it is.
 fn split_languages(words: &[String]) -> (Vec<String>, Option<String>) {
+    // Fast path: if no word contains CJK (pure Latin/digits), there is nothing to split.
+    if !words.iter().any(|w| has_cjk(w)) {
+        return (words.to_vec(), None);
+    }
     #[derive(PartialEq, Clone, Copy)]
     enum Script {
         Cjk,
@@ -848,7 +947,7 @@ fn split_languages(words: &[String]) -> (Vec<String>, Option<String>) {
     let script = |w: &str| {
         if has_cjk(w) {
             Some(Script::Cjk)
-        } else if w.chars().any(|c| c.is_ascii_alphabetic()) {
+        } else if w.bytes().any(|b| b.is_ascii_alphabetic()) {
             Some(Script::Latin)
         } else {
             None
@@ -874,7 +973,7 @@ fn split_languages(words: &[String]) -> (Vec<String>, Option<String>) {
         };
         let letters: usize = latin
             .iter()
-            .map(|w| w.chars().filter(char::is_ascii_alphabetic).count())
+            .map(|w| w.bytes().filter(u8::is_ascii_alphabetic).count())
             .sum();
         if letters >= 3 {
             return (cjk.clone(), Some(join_words(latin)));
@@ -885,7 +984,8 @@ fn split_languages(words: &[String]) -> (Vec<String>, Option<String>) {
 
 /// Joins the title back: no space between characters, or between a character and a digit ("流浪地球2"), and one space otherwise.
 fn join_words<S: AsRef<str>>(words: &[S]) -> String {
-    let mut out = String::new();
+    let total: usize = words.iter().map(|w| w.as_ref().len() + 1).sum();
+    let mut out = String::with_capacity(total);
     for w in words {
         let w = w.as_ref();
         if let (Some(a), Some(b)) = (out.chars().last(), w.chars().next()) {
@@ -900,11 +1000,22 @@ fn join_words<S: AsRef<str>>(words: &[S]) -> String {
     out
 }
 
-/// Drops punctuation and spaces around the title.
+/// Drops punctuation and spaces around the title and collapses internal whitespace in one pass.
 fn tidy(title: &str) -> String {
-    title
-        .trim_matches(|c: char| c.is_whitespace() || "-_.:：,，·~/\\'\"“”".contains(c))
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let trimmed =
+        title.trim_matches(|c: char| c.is_whitespace() || "-_.:：,，·~/\\'\"“”".contains(c));
+    let mut out = String::with_capacity(trimmed.len());
+    let mut pending_space = false;
+    for c in trimmed.chars() {
+        if c.is_whitespace() {
+            pending_space = true;
+        } else {
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            out.push(c);
+        }
+    }
+    out
 }

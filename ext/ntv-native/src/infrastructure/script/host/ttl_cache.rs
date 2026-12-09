@@ -1,11 +1,12 @@
-//! An LRU cache with a time to live and a byte limit, shared by the HTTP response cache ([`super::http_cache`]) and the plugin's in-memory cache ([`super::memo`]),
+//! An O(1) LRU cache with a time to live and a byte limit, shared by the HTTP response cache ([`super::http_cache`]) and the plugin's in-memory cache ([`super::memo`]),
 //! which also share the rules for the time to live ([`ttl_of`], [`MAX_TTL`]).
 //!
-//! A lookup is one hash; beyond the total, expired entries go first and then the least recently used (one sort, dropping down to nine tenths of
-//! the total so a full cache does not sort again on every store).
-//! It does not lock itself: the places using it put it in a `Mutex` shared by all plugin threads.
+//! Backed by a `HashMap<K, usize>` pointing into a slab of intrusive doubly-linked list nodes:
+//! lookups, promotions, insertions, and LRU evictions are all O(1) with zero key cloning and zero sorting.
+//! Supports borrowed key lookups (`K: Borrow<Q>`) so callers like `Memo` avoid heap allocations on cache hits/misses.
 
 use std::{
+    borrow::Borrow,
     collections::HashMap,
     hash::Hash,
     time::{Duration, Instant},
@@ -21,18 +22,24 @@ pub fn ttl_of(seconds: f64) -> Option<Duration> {
         .then(|| Duration::from_secs_f64(seconds.min(MAX_TTL.as_secs_f64())))
 }
 
-struct Slot<V> {
+struct Node<K, V> {
+    key: K,
     value: V,
     size: usize,
     expires: Instant,
-    /// The sequence number of its last use (higher is newer).
-    used: u64,
+    prev: Option<usize>,
+    next: Option<usize>,
 }
 
 pub struct TtlCache<K, V> {
-    slots: HashMap<K, Slot<V>>,
+    index: HashMap<K, usize>,
+    nodes: Vec<Option<Node<K, V>>>,
+    free: Vec<usize>,
+    /// Most recently used node.
+    head: Option<usize>,
+    /// Least recently used node.
+    tail: Option<usize>,
     bytes: usize,
-    tick: u64,
     /// The total limit (bytes).
     budget: usize,
     /// The limit of one item: larger ones are not cached.
@@ -42,25 +49,32 @@ pub struct TtlCache<K, V> {
 impl<K: Hash + Eq + Clone, V: Clone> TtlCache<K, V> {
     pub fn new(budget: usize, max_entry: usize) -> Self {
         Self {
-            slots: HashMap::new(),
+            index: HashMap::new(),
+            nodes: Vec::new(),
+            free: Vec::new(),
+            head: None,
+            tail: None,
             bytes: 0,
-            tick: 0,
             budget,
             max_entry,
         }
     }
 
-    /// The value while it is valid; an expired one is dropped on the way.
-    pub fn get(&mut self, key: &K) -> Option<V> {
+    /// The value while it is valid; an expired one is dropped on the way in O(1).
+    pub fn get<Q>(&mut self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        let idx = *self.index.get(key)?;
         let now = Instant::now();
-        let slot = self.slots.get_mut(key)?;
-        if slot.expires <= now {
-            self.remove(key);
+        let expired = self.nodes[idx].as_ref().is_some_and(|n| n.expires <= now);
+        if expired {
+            self.remove_index(idx);
             return None;
         }
-        self.tick += 1;
-        slot.used = self.tick;
-        Some(slot.value.clone())
+        self.move_to_front(idx);
+        self.nodes[idx].as_ref().map(|n| n.value.clone())
     }
 
     /// Stores one item (`size` being its bytes); too large or with a zero `ttl` nothing is stored and `false` is returned.
@@ -70,51 +84,142 @@ impl<K: Hash + Eq + Clone, V: Clone> TtlCache<K, V> {
         }
         self.remove(&key);
         if self.bytes + size > self.budget {
-            // Down to nine tenths at once: dropping only what this item needs would sort the whole cache again on every store once it is full
+            // Free down to nine tenths at once so a full cache does not sweep on every subsequent store.
             let room = self.budget - self.budget / 10;
             self.evict_to(room.saturating_sub(size));
         }
-        self.tick += 1;
+        let idx = self.alloc_node(Node {
+            key: key.clone(),
+            value,
+            size,
+            expires: Instant::now() + ttl,
+            prev: None,
+            next: None,
+        });
+        self.push_front(idx);
+        self.index.insert(key, idx);
         self.bytes += size;
-        self.slots.insert(
-            key,
-            Slot {
-                value,
-                size,
-                expires: Instant::now() + ttl,
-                used: self.tick,
-            },
-        );
         true
     }
 
-    pub fn remove(&mut self, key: &K) {
-        if let Some(slot) = self.slots.remove(key) {
-            self.bytes -= slot.size;
+    pub fn remove<Q>(&mut self, key: &Q)
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        if let Some(idx) = self.index.remove(key) {
+            self.unlink_and_free(idx);
         }
     }
 
-    /// Drops entries until at most `target` bytes are left: expired ones first, then the least recently used.
+    fn alloc_node(&mut self, node: Node<K, V>) -> usize {
+        if let Some(idx) = self.free.pop() {
+            self.nodes[idx] = Some(node);
+            idx
+        } else {
+            let idx = self.nodes.len();
+            self.nodes.push(Some(node));
+            idx
+        }
+    }
+
+    fn push_front(&mut self, idx: usize) {
+        let old_head = self.head;
+        if let Some(node) = self.nodes[idx].as_mut() {
+            node.prev = None;
+            node.next = old_head;
+        }
+        if let Some(h) = old_head {
+            if let Some(head_node) = self.nodes[h].as_mut() {
+                head_node.prev = Some(idx);
+            }
+        } else {
+            self.tail = Some(idx);
+        }
+        self.head = Some(idx);
+    }
+
+    fn unlink(&mut self, idx: usize) {
+        let (prev, next) = match self.nodes[idx].as_ref() {
+            Some(n) => (n.prev, n.next),
+            None => return,
+        };
+        if let Some(p) = prev {
+            if let Some(pn) = self.nodes[p].as_mut() {
+                pn.next = next;
+            }
+        } else {
+            self.head = next;
+        }
+        if let Some(n) = next {
+            if let Some(nn) = self.nodes[n].as_mut() {
+                nn.prev = prev;
+            }
+        } else {
+            self.tail = prev;
+        }
+        if let Some(node) = self.nodes[idx].as_mut() {
+            node.prev = None;
+            node.next = None;
+        }
+    }
+
+    fn move_to_front(&mut self, idx: usize) {
+        if self.head == Some(idx) {
+            return;
+        }
+        self.unlink(idx);
+        self.push_front(idx);
+    }
+
+    fn unlink_and_free(&mut self, idx: usize) {
+        self.unlink(idx);
+        if let Some(node) = self.nodes[idx].take() {
+            self.bytes -= node.size;
+            self.free.push(idx);
+        }
+    }
+
+    fn remove_index(&mut self, idx: usize) {
+        self.unlink(idx);
+        if let Some(node) = self.nodes[idx].take() {
+            self.index.remove(&node.key);
+            self.bytes -= node.size;
+            self.free.push(idx);
+        }
+    }
+
+    /// Drops entries until at most `target` bytes are left: expired ones first (zero key clones, zero sorting),
+    /// then O(1) pops from the LRU tail.
     fn evict_to(&mut self, target: usize) {
         let now = Instant::now();
-        let mut order: Vec<(bool, u64, K)> = self
-            .slots
-            .iter()
-            .map(|(k, s)| (s.expires > now, s.used, k.clone()))
-            .collect();
-        // Expired ones (false) come first and each kind follows its order of use
-        order.sort_unstable_by_key(|(alive, used, _)| (*alive, *used));
-        for (_, _, key) in order {
-            if self.bytes <= target {
-                break;
+        // Pass 1: sweep expired nodes walking from tail to head without cloning any keys.
+        let mut cursor = self.tail;
+        while let Some(idx) = cursor {
+            let (prev, expired) = match self.nodes[idx].as_ref() {
+                Some(n) => (n.prev, n.expires <= now),
+                None => break,
+            };
+            if expired {
+                self.remove_index(idx);
+                if self.bytes <= target {
+                    return;
+                }
             }
-            self.remove(&key);
+            cursor = prev;
+        }
+        // Pass 2: pop least recently used entries from the tail in O(1) each.
+        while self.bytes > target {
+            let Some(tail) = self.tail else {
+                break;
+            };
+            self.remove_index(tail);
         }
     }
 
     #[cfg(test)]
     pub fn len(&self) -> usize {
-        self.slots.len()
+        self.index.len()
     }
 }
 

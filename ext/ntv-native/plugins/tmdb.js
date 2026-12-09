@@ -17,6 +17,9 @@
 const API = "https://api.themoviedb.org/3";
 const IMAGE = "https://image.tmdb.org/t/p";
 const KINDS = ["movie", "tv"];
+const DIGITS = /^\d+$/;
+const COLLECTION_RE = /^collection\/(\d+)$/;
+const CJK_RE = /[\u4e00-\u9fff]/;
 
 /**
  * A list: path is the API path and kind the entry type (for a mixed trending/all it comes from each result's own media_type).
@@ -47,6 +50,9 @@ const LISTS = [
     kind: "movie",
   })),
 ];
+
+/** O(1) lookup table for built-in list definitions. */
+const LIST_BY_ID = new Map(LISTS.map((l) => [l.id, l]));
 
 /** The series genres TMDB itself has no Chinese name for (in Chinese only; TMDB's English names are kept). */
 const GENRES = { 10765: "科幻奇幻", 10768: "战争政治" };
@@ -127,14 +133,14 @@ export async function validate() {
 
 async function list(id, page) {
   // Collection works (a detail page section): collection/<id>, all at once
-  const collection = /^collection\/(\d+)$/.exec(String(id));
+  const collection = COLLECTION_RE.exec(String(id));
   if (collection) {
     if (page > 1) return { items: [], hasMore: false };
     const data = await get(`/collection/${collection[1]}`);
     const parts = (data.parts || []).sort((a, b) => (a.release_date || "9999").localeCompare(b.release_date || "9999"));
     return { items: parts.map((r) => media(r, "movie")), hasMore: false };
   }
-  const def = LISTS.find((l) => l.id === id);
+  const def = LIST_BY_ID.get(id);
   if (!def) throw new Error(i18n.pick({ en: `No such list: ${id}`, zh: `没有这个榜单：${id}` }));
   const data = await get(`${def.path}${def.path.includes("?") ? "&" : "?"}page=${page}`);
   return pageOf(data, def.kind);
@@ -147,7 +153,7 @@ async function search(keyword, page) {
 
 async function detail(id) {
   const [kind, tid] = String(id).split("/");
-  if (!KINDS.includes(kind) || !/^\d+$/.test(tid || "")) return null;
+  if (!KINDS.includes(kind) || !DIGITS.test(tid || "")) return null;
   let d;
   try {
     d = await get(`/${kind}/${tid}?append_to_response=credits,images,translations,external_ids&include_image_language=zh,en,null`);
@@ -162,14 +168,28 @@ async function detail(id) {
   }
   const images = d.images || {};
   // Backdrops: textless ones (an empty language) come first
-  const backdrops = (images.backdrops || [])
-    .filter((b) => !b.iso_639_1)
-    .slice(0, 12)
-    .map((b) => image(b.file_path, "w1280"));
+  const backdrops = [];
+  for (const b of images.backdrops || []) {
+    if (!b.iso_639_1) {
+      backdrops.push(image(b.file_path, "w1280"));
+      if (backdrops.length >= 12) break;
+    }
+  }
   const logos = images.logos || [];
   // The title logo in the language shown, else in the other one
   const [first, second] = chinese() ? ["zh", "en"] : ["en", "zh"];
-  const logo = logos.find((l) => l.iso_639_1 === first) || logos.find((l) => l.iso_639_1 === second);
+  /** @type {any} */
+  let firstLogo = null;
+  /** @type {any} */
+  let secondLogo = null;
+  for (const l of logos) {
+    if (l.iso_639_1 === first) {
+      firstLogo = l;
+      break;
+    }
+    if (!secondLogo && l.iso_639_1 === second) secondLogo = l;
+  }
+  const logo = firstLogo || secondLogo;
   const credits = d.credits || {};
   const directors =
     kind === "movie"
@@ -181,15 +201,16 @@ async function detail(id) {
       : (d.origin_country || []).map((c) => (chinese() && COUNTRIES[c]) || ((d.production_countries || []).find((p) => p.iso_3166_1 === c) || {}).name || c);
   const runtime = kind === "movie" ? d.runtime : (d.episode_run_time || [])[0];
   const base = media(d, kind);
-  // In Chinese a missing Simplified title is filled from another region's; in English the API's title is the one shown
-  const title = (chinese() && chineseTitle(d)) || base.title;
+  // Single pass over translations for both the fallback Simplified title and regional Chinese aliases.
+  const zhTitles = chineseTitles(d);
+  const title = (chinese() && !CJK_RE.test(base.title || "") && zhTitles[0]) || base.title;
   const imdb = d.imdb_id || (d.external_ids && d.external_ids.imdb_id);
   return {
     ...base,
     title,
     // Chinese titles (every region's, in English too, since resource sites title in Chinese) and the external ids are used to match playback sources;
     // the original title is the media's originalTitle
-    aliases: chineseTitles(d).filter((t) => t !== title),
+    aliases: zhTitles.filter((t) => t !== title),
     ids: { tmdb: String(d.id), ...(imdb ? { imdb } : {}) },
     // The seasons of a series: the detail page picks one and matches playback sources per season (a resource site has one work per season); the host does not list season 0 (specials)
     seasons:
@@ -229,7 +250,7 @@ async function detail(id) {
 /** Related: TMDB's recommendations, falling back to "similar" when there are none. */
 async function related(id) {
   const [kind, tid] = String(id).split("/");
-  if (!KINDS.includes(kind) || !/^\d+$/.test(tid || "")) return [];
+  if (!KINDS.includes(kind) || !DIGITS.test(tid || "")) return [];
   const recommended = pageOf(await get(`/${kind}/${tid}/recommendations?page=1`), kind).items;
   if (recommended.length > 0) return recommended;
   return pageOf(await get(`/${kind}/${tid}/similar?page=1`), kind).items;
@@ -254,10 +275,11 @@ async function get(path, language = apiLanguage()) {
 
 /** A paged result; a mixed result keeps only movies and series. */
 function pageOf(data, kind) {
-  const items = (data.results || [])
-    .map((r) => [r, kind || r.media_type])
-    .filter(([, k]) => KINDS.includes(k))
-    .map(([r, k]) => media(r, k));
+  const items = [];
+  for (const r of data.results || []) {
+    const k = kind || r.media_type;
+    if (k === "movie" || k === "tv") items.push(media(r, k));
+  }
   return { items, hasMore: (data.page || 0) < Math.min(data.total_pages || 0, 500) };
 }
 
@@ -278,30 +300,29 @@ function media(r, kind) {
   };
 }
 
-/**
- * The Chinese title: when zh-CN has none the API falls back to the original (often English), so a Chinese title from another region is filled in.
- * The title is used to match resource sites, where Chinese is far more useful than the original. It is null when it is already Chinese or no translation is found.
- */
-function chineseTitle(d) {
-  const title = d.title || d.name || "";
-  if (/[\u4e00-\u9fff]/.test(title)) return null;
-  const zh = ((d.translations && d.translations.translations) || []).filter((t) => t.iso_639_1 === "zh");
-  for (const region of TITLE_REGIONS) {
-    const t = zh.find((x) => x.iso_3166_1 === region);
-    const name = t && t.data && (t.data.title || t.data.name);
-    if (name) return name;
-  }
-  return null;
-}
-
-/** The Chinese titles of each region (Simplified, Singapore, Taiwan and Hong Kong, in order), deduplicated. */
+/** The Chinese titles of each region (Simplified, Singapore, Taiwan and Hong Kong, in order), deduplicated in a single pass. */
 function chineseTitles(d) {
-  const zh = ((d.translations && d.translations.translations) || []).filter((t) => t.iso_639_1 === "zh");
-  const names = TITLE_REGIONS.map((region) => {
-    const t = zh.find((x) => x.iso_3166_1 === region);
-    return t && t.data && (t.data.title || t.data.name);
-  });
-  return [...new Set(names.filter(Boolean))];
+  const list = d.translations && d.translations.translations;
+  if (!Array.isArray(list) || list.length === 0) return [];
+  /** @type {(string | undefined)[]} */
+  const byRegion = [undefined, undefined, undefined, undefined];
+  let seen = 0;
+  for (const t of list) {
+    if (t.iso_639_1 !== "zh") continue;
+    const idx = TITLE_REGIONS.indexOf(t.iso_3166_1);
+    if (idx >= 0 && !(seen & (1 << idx))) {
+      seen |= 1 << idx;
+      const name = t.data && (t.data.title || t.data.name);
+      if (name) byRegion[idx] = name;
+      if (seen === 0b1111) break;
+    }
+  }
+  /** @type {string[]} */
+  const out = [];
+  for (const name of byRegion) {
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
 }
 
 function person(p, role) {

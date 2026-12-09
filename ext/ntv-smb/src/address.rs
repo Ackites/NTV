@@ -3,6 +3,8 @@
 //! An address may not carry an account (as in `smb://user@host/share`): the address ends up in playback history, download records and logs,
 //! so the credentials go into an episode's `Authorization: Basic` header ([`crate::Credentials`]).
 
+use std::borrow::Cow;
+
 use url::Url;
 
 use crate::{SmbError, i18n::tr};
@@ -48,7 +50,8 @@ impl SmbAddress {
             Some(port) => format!("{host}:{port}"),
             None => host.clone(),
         };
-        let mut segments = Vec::new();
+        let mut share: Option<String> = None;
+        let mut path = String::new();
         for raw in parsed.path_segments().into_iter().flatten() {
             if raw.is_empty() {
                 continue;
@@ -60,13 +63,16 @@ impl SmbAddress {
             if segment.contains(['\\', '/']) || segment == ".." || segment == "." {
                 return Err(invalid(tr!("smb.address.bad_name")));
             }
-            segments.push(segment);
+            if share.is_none() {
+                share = Some(segment.into_owned());
+            } else {
+                if !path.is_empty() {
+                    path.push('/');
+                }
+                path.push_str(&segment);
+            }
         }
-        let mut segments = segments.into_iter();
-        let share = segments
-            .next()
-            .ok_or_else(|| invalid(tr!("smb.address.no_share")))?;
-        let path = segments.collect::<Vec<_>>().join("/");
+        let share = share.ok_or_else(|| invalid(tr!("smb.address.no_share")))?;
         Ok(Self {
             host,
             server,
@@ -93,24 +99,33 @@ impl SmbAddress {
 }
 
 /// Percent decoding (`%E5%BD%B1` → "影"); `None` when the result is not UTF-8. A `+` in a path is not a space and is kept.
-fn percent_decode(text: &str) -> Option<String> {
+fn percent_decode(text: &str) -> Option<Cow<'_, str>> {
     let bytes = text.as_bytes();
+    let Some(first) = bytes.iter().position(|&b| b == b'%') else {
+        return Some(Cow::Borrowed(text));
+    };
     let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
+    out.extend_from_slice(&bytes[..first]);
+    let mut i = first;
     while i < bytes.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
+        let hex = |b: u8| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        };
         if bytes[i] == b'%'
             && i + 2 < bytes.len()
             && let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
         {
-            out.push((hi * 16 + lo) as u8);
+            out.push((hi << 4) | lo);
             i += 3;
         } else {
             out.push(bytes[i]);
             i += 1;
         }
     }
-    String::from_utf8(out).ok()
+    String::from_utf8(out).ok().map(Cow::Owned)
 }
 
 #[cfg(test)]

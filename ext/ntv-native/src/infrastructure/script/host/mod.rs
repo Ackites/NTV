@@ -35,10 +35,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rquickjs::{Ctx, Exception, JsLifetime, Object};
+use rquickjs::{Ctx, Exception, Function, JsLifetime, Object, Value as JsValue, object::Property};
 use serde_json::Value;
 
 pub use http::{FetchFuture, Fetcher, allowed_url};
+pub use http_cache::HttpCache;
 pub use memo::Memo;
 pub use smb::{NetworkShares, Shares};
 pub use storage::PluginStorage;
@@ -68,6 +69,8 @@ pub struct Services {
     pub storage: PluginStorage,
     /// The plugin's in-memory cache (`cache`).
     pub memo: Memo,
+    /// The HTTP response cache & single-flight coordinator (`http` `cache: seconds`).
+    pub http_cache: HttpCache,
     pub timer: Rc<dyn Timer>,
     /// This call's cancellation token.
     pub cancel: CancelToken,
@@ -84,6 +87,7 @@ impl Services {
             shares: Rc::new(NetworkShares),
             storage: PluginStorage::memory(),
             memo: Memo::new(),
+            http_cache: HttpCache::new(),
             timer: Rc::new(ThreadTimer),
             cancel: CancelToken::default(),
             deadline: CALL_DEADLINE,
@@ -241,13 +245,17 @@ pub(super) fn install<'js>(
     }
     let values = Object::new(ctx.clone())?;
     for (name, value) in config {
-        values.set(name.as_str(), super::to_js(ctx, value)?)?;
+        values.prop(
+            name.as_str(),
+            Property::from(super::to_js(ctx, value)?).enumerable(),
+        )?;
     }
-    ctx.globals().set("config", values)?;
-    // Config items are read-only: the object is frozen and the global name cannot be reassigned either (a module is in strict mode, so that throws a TypeError)
-    ctx.eval::<(), _>(
-        "Object.freeze(globalThis.config); Object.defineProperty(globalThis, 'config', { writable: false, configurable: false });",
-    )?;
+    // Config items are read-only: freeze the object via native `Object.freeze` and define `globalThis.config`
+    // as non-writable / non-configurable directly, avoiding `ctx.eval` JS parsing on every call.
+    let freeze: Function<'js> = ctx.globals().get::<_, Object>("Object")?.get("freeze")?;
+    let _: JsValue<'js> = freeze.call((values.clone(),))?;
+    ctx.globals()
+        .prop("config", Property::from(values).enumerable())?;
     http::install(ctx)?;
     language::install(ctx)?;
     crypto::install(ctx)?;

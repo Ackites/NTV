@@ -42,8 +42,8 @@ use std::{
 use super::{
     http::{HttpError, Reply, Request},
     script::{
-        CALL_DEADLINE, FetchFuture, Fetcher, Memo, NetworkShares, PluginStorage, Services,
-        SleepFuture, Timer, cancel::CancelToken,
+        CALL_DEADLINE, FetchFuture, Fetcher, HttpCache, Memo, NetworkShares, PluginStorage,
+        Services, SleepFuture, Timer, cancel::CancelToken,
     },
 };
 use crate::i18n::tr;
@@ -83,6 +83,7 @@ enum Io {
 struct Shared {
     storage: PluginStorage,
     memo: Memo,
+    http_cache: HttpCache,
 }
 
 /// One job handed to a plugin thread: it gets the shared host data and returns the future to run.
@@ -111,6 +112,7 @@ pub fn start(data_dir: Option<PathBuf>) {
             Shared {
                 storage: PluginStorage::new(data_dir),
                 memo: Memo::new(),
+                http_cache: HttpCache::new(),
             },
         )
     });
@@ -169,8 +171,8 @@ fn spawn(index: usize, shared: Shared) -> Worker {
                         if outcome.is_err() {
                             log::error!("ntv.plugin: a plugin call panicked and was dropped");
                         }
-                        // The plugin storage this call changed is written (once per call)
-                        storage.flush();
+                        // Offload dirty plugin storage writes off the worker's `LocalPool` thread.
+                        storage.flush_async();
                         counter.fetch_sub(1, Ordering::Relaxed);
                     };
                     if spawner.spawn_local(task).is_err() {
@@ -210,11 +212,12 @@ where
         let proxy = Rc::new(Proxy(io_tx));
         let services = Services {
             fetcher: proxy.clone(),
-            // SMB does not go through the engine thread: ntv-smb opens its own thread and connects directly (nsh's fetch only covers HTTP)
+            // SMB does not go through the engine thread: ntv-smb runs on its own smol reactor (nsh's fetch only covers HTTP)
             shares: Rc::new(NetworkShares),
             timer: proxy,
             storage: shared.storage,
             memo: shared.memo,
+            http_cache: shared.http_cache,
             cancel,
             deadline: CALL_DEADLINE,
         };
@@ -380,6 +383,7 @@ mod tests {
         Shared {
             storage,
             memo: Memo::new(),
+            http_cache: HttpCache::new(),
         }
     }
 

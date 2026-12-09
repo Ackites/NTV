@@ -9,3 +9,11 @@ description = "The texts of NTV's Rust crates in the language the app shows: the
 
 [dependencies]
 serde_json = "1.0.154"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

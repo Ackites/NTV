@@ -72,6 +72,32 @@ impl From<ScriptError> for PluginError {
     }
 }
 
+/// Calls the function `export` on `capability` and deserializes the QuickJS return value directly into `T`
+/// in a single pass (bypassing intermediate `serde_json::Value` DOM allocation).
+pub async fn call_typed<T: DeserializeOwned + 'static>(
+    plugin: &PluginRef,
+    capability: Capability,
+    export: &str,
+    args: &[Value],
+    services: Services,
+) -> Result<T, PluginError> {
+    let manifest = script::manifest(&plugin.source)?;
+    if !manifest.provides(capability) {
+        return Err(PluginError::Unsupported(capability));
+    }
+    let path = format!("{}.{export}", capability.key());
+    let config = declared_config(&manifest, &plugin.config);
+    let sandbox = Sandbox {
+        plugin: &manifest.id,
+        hosts: &manifest.hosts,
+        config: &config,
+        services,
+    };
+    script::call_typed::<T>(&plugin.source, &sandbox, &path, args)
+        .await?
+        .map_err(|e| PluginError::Invalid(tr!("plugin_error.detail", what = export, reason = e)))
+}
+
 /// Calls the function `export` the plugin exports on the extension point `capability` (that is, `extension point.export`); the return value is unnormalized JSON.
 pub async fn call(
     plugin: &PluginRef,
@@ -80,7 +106,7 @@ pub async fn call(
     args: &[Value],
     services: Services,
 ) -> Result<Value, PluginError> {
-    let manifest = PluginManifest::parse(&plugin.source)?;
+    let manifest = script::manifest(&plugin.source)?;
     if !manifest.provides(capability) {
         return Err(PluginError::Unsupported(capability));
     }
@@ -95,7 +121,7 @@ pub async fn call_login(
     args: &[Value],
     services: Services,
 ) -> Result<(PluginManifest, Value), PluginError> {
-    let manifest = PluginManifest::parse(&plugin.source)?;
+    let manifest = script::manifest(&plugin.source)?;
     if manifest.login.is_none() {
         return Err(PluginError::Invalid(tr!("plugin_error.no_login")));
     }
@@ -107,7 +133,7 @@ pub async fn call_login(
         services,
     )
     .await?;
-    Ok((manifest, value))
+    Ok(((*manifest).clone(), value))
 }
 
 /// The plugin-level config items a plugin hands back (shared by `validate` and login): only declared ones whose types match are adopted, stored as strings.
@@ -137,7 +163,7 @@ pub async fn validate(
     scope: Scope,
     services: Services,
 ) -> Result<Option<BTreeMap<String, String>>, PluginError> {
-    let manifest = PluginManifest::parse(&plugin.source)?;
+    let manifest = script::manifest(&plugin.source)?;
     let (export, fields) = match scope {
         Scope::Plugin => ("validate".to_owned(), &manifest.settings),
         Scope::Instance => {

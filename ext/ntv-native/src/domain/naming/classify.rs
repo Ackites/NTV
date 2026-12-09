@@ -94,6 +94,9 @@ pub struct WorkFile {
     pub name: String,
     /// The external subtitles paired with it (Chinese first).
     pub subtitles: Vec<WorkSubtitle>,
+    /// Parsed episode number carried forward from `group_videos` so subtitle pairing never re-parses filenames.
+    #[serde(skip)]
+    pub(super) episode: Option<u32>,
 }
 
 /// The folder name as context.
@@ -271,7 +274,9 @@ fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
             groups.len() - 1
         });
         let group = &mut groups[slot];
-        merge_aliases(&mut group.aliases, &group.title.clone(), &aliases);
+        if !aliases.is_empty() {
+            merge_aliases(&mut group.aliases, &group.title, &aliases);
+        }
         if group.year.is_none() {
             group.year = year;
         }
@@ -302,8 +307,13 @@ fn merge_undated(groups: Vec<Group>) -> Vec<Group> {
 }
 
 fn merge_aliases(into: &mut Vec<String>, title: &str, more: &[String]) {
+    if more.is_empty() {
+        return;
+    }
+    let norm_title = normalize(title);
     for a in more {
-        if normalize(a) != normalize(title) && !into.iter().any(|x| normalize(x) == normalize(a)) {
+        let norm_a = normalize(a);
+        if norm_a != norm_title && !into.iter().any(|x| normalize(x) == norm_a) {
             into.push(a.clone());
         }
     }
@@ -463,6 +473,7 @@ fn movie_lines(mut files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
                     .part
                     .map_or_else(|| tr!("media.feature"), |n| tr!("media.part", number = n)),
                 subtitles: Vec::new(),
+                episode: None,
             })
             .collect();
         return vec![WorkLine { name, files }];
@@ -483,46 +494,52 @@ fn movie_lines(mut files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
                 index,
                 name: tr!("media.feature"),
                 subtitles: Vec::new(),
+                episode: None,
             }],
         })
         .collect()
 }
 
-/// Deduplicates version names: a repeated one gains its source, then an index; a single one is left as it is (possibly empty).
+/// Deduplicates version names in O(V): a repeated one gains its source, then an index; a single one is left as it is (possibly empty).
 fn distinct_names(versions: Vec<(String, Quality)>) -> Vec<String> {
     if versions.len() <= 1 {
         return versions.into_iter().map(|(n, _)| n).collect();
     }
-    let count =
-        |name: &str, list: &[(String, Quality)]| list.iter().filter(|(n, _)| n == name).count();
-    let with_source: Vec<(String, Quality)> = versions
+    let mut raw_counts: HashMap<&str, usize> = HashMap::with_capacity(versions.len());
+    for (name, _) in &versions {
+        *raw_counts.entry(name.as_str()).or_insert(0) += 1;
+    }
+    let with_source: Vec<String> = versions
         .iter()
         .map(|(name, q)| match q.source {
-            Some(source) if count(name, &versions) > 1 => (
+            Some(source) if raw_counts[name.as_str()] > 1 => {
                 if name.is_empty() {
                     source.to_string()
                 } else {
                     format!("{name} {source}")
-                },
-                *q,
-            ),
-            _ => (
+                }
+            }
+            _ => {
                 if name.is_empty() {
                     tr!("media.version")
                 } else {
                     name.clone()
-                },
-                *q,
-            ),
+                }
+            }
         })
         .collect();
-    let mut seen: Vec<String> = Vec::new();
+    let mut final_counts: HashMap<&str, usize> = HashMap::with_capacity(with_source.len());
+    for name in &with_source {
+        *final_counts.entry(name.as_str()).or_insert(0) += 1;
+    }
+    let mut seen: HashMap<&str, usize> = HashMap::with_capacity(with_source.len());
     with_source
         .iter()
-        .map(|(name, _)| {
-            let n = seen.iter().filter(|s| *s == name).count();
-            seen.push(name.clone());
-            if n == 0 && count(name, &with_source) == 1 {
+        .map(|name| {
+            let entry = seen.entry(name.as_str()).or_insert(0);
+            let n = *entry;
+            *entry += 1;
+            if n == 0 && final_counts[name.as_str()] == 1 {
                 name.clone()
             } else {
                 format!("{name} {}", n + 1)
@@ -532,32 +549,44 @@ fn distinct_names(versions: Vec<(String, Quality)>) -> Vec<String> {
 }
 
 /// A series: one line per version (higher quality first) with the episodes ordered inside.
-fn episode_lines(files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
-    let mut versions: Vec<(String, Quality)> = Vec::new();
-    let mut sorted = files;
-    sorted.sort_by(by_quality);
-    for (_, p, _) in &sorted {
-        if !versions.iter().any(|(v, _)| *v == p.version) {
-            versions.push((p.version.clone(), p.quality));
+fn episode_lines(mut files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
+    struct VersionBucket {
+        version: String,
+        items: Vec<(usize, Option<u32>)>,
+    }
+
+    files.sort_by(by_quality);
+    let mut by_version: HashMap<String, usize> = HashMap::new();
+    let mut buckets: Vec<VersionBucket> = Vec::new();
+    for (index, parsed, _) in files {
+        if let Some(&slot) = by_version.get(&parsed.version) {
+            buckets[slot].items.push((index, parsed.episode));
+        } else {
+            let slot = buckets.len();
+            by_version.insert(parsed.version.clone(), slot);
+            buckets.push(VersionBucket {
+                version: parsed.version,
+                items: vec![(index, parsed.episode)],
+            });
         }
     }
-    versions
+    buckets
         .into_iter()
-        .map(|(version, _)| {
-            let mut files: Vec<&(usize, ParsedName, u64)> =
-                sorted.iter().filter(|f| f.1.version == version).collect();
-            files.sort_by_key(|f| (f.1.episode, f.0));
+        .map(|mut bucket| {
+            bucket.items.sort_by_key(|&(index, ep)| (ep, index));
             WorkLine {
-                name: version,
-                files: files
+                name: bucket.version,
+                files: bucket
+                    .items
                     .into_iter()
-                    .map(|(index, p, _)| WorkFile {
-                        index: *index,
-                        name: p.episode.map_or_else(
+                    .map(|(index, episode)| WorkFile {
+                        index,
+                        name: episode.map_or_else(
                             || tr!("media.feature"),
                             |n| tr!("media.episode_default", number = n),
                         ),
                         subtitles: Vec::new(),
+                        episode,
                     })
                     .collect(),
             }

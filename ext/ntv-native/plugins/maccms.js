@@ -35,6 +35,12 @@ const LINE_SEPARATOR = "$$$";
  */
 const DETAIL_TTL = 600;
 const detailKey = (api, id) => `detail ${api} ${id}`;
+/** Sites that reject `ac=detail` and require `ac=videolist` (V8, MaxCMS) stay remembered to skip a wasted round trip. */
+const V8_TTL = 3600;
+const v8Key = (api) => `v8 ${api}`;
+const INT_RE = /^-?\d+$/;
+const DOUBAN_ID_RE = /^[1-9]\d*$/;
+const ENCODE_SPACE_RE = /%20/g;
 
 // ---------- The API URL ----------
 
@@ -67,7 +73,7 @@ function normalizeEndpoint(input) {
 
 /** Appends query parameters to the base URL (application/x-www-form-urlencoded: a space becomes +). */
 function endpointUrl(base, params) {
-  const encode = (s) => encodeURIComponent(s).replace(/%20/g, "+");
+  const encode = (s) => encodeURIComponent(s).replace(ENCODE_SPACE_RE, "+");
   return `${base}?${params.map(([k, v]) => `${encode(k)}=${encode(v)}`).join("&")}`;
 }
 
@@ -83,13 +89,21 @@ const unsupported = (e) => e.kind === "status" || e.kind === "unrecognized" || e
 
 /** A short piece from the start of the response, for error messages. */
 function head(body) {
-  const chars = Array.from(body);
+  const chars = Array.from(body.slice(0, 80));
   return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : body;
 }
 
 /** Parses one API response, detecting JSON or XML from the content → { page, pageCount, items }. */
-function parse(text) {
-  const body = text.replace(/^\uFEFF/, "").trimStart();
+function parse(rawText) {
+  // Fast path: avoid copying 250KB+ JSON/XML payloads when there is no leading BOM or whitespace.
+  let startIdx = rawText.charCodeAt(0) === 0xfeff ? 1 : 0;
+  while (startIdx < rawText.length && isAsciiWs(rawText.charCodeAt(startIdx))) startIdx++;
+  const body =
+    startIdx === 0
+      ? rawText.charCodeAt(0) > 127
+        ? rawText.trimStart()
+        : rawText
+      : rawText.slice(startIdx).trimStart();
   const unrecognized = () => failure("unrecognized", i18n.pick({ en: `Not an Apple CMS API response: ${head(body)}`, zh: `不是苹果 CMS 接口的响应：${head(body)}` }));
   if (body.startsWith("{")) return parseJsonResponse(body);
   if (body.startsWith("<")) {
@@ -111,8 +125,9 @@ function text(value) {
 
 /** A non-negative integer (a number or a numeric string). */
 function integer(value) {
+  if (typeof value === "number") return Number.isInteger(value) ? value : null;
   const s = text(value);
-  return s !== null && /^-?\d+$/.test(s) ? Number(s) : null;
+  return s !== null && INT_RE.test(s) ? Number(s) : null;
 }
 
 /** JSON: { code, msg, page, pagecount, limit, total, list }; the field types differ between sites, so every field is read leniently. */
@@ -128,12 +143,19 @@ function parseJsonResponse(body) {
     const message = text(root.msg) ?? `code ${code}`;
     throw failure("api", i18n.pick({ en: `The site returned an error: ${message}`, zh: `资源站返回错误：${message}` }), message);
   }
-  const items = (Array.isArray(root.list) ? root.list : []).map(jsonVod).filter(Boolean);
+  const items = [];
+  if (Array.isArray(root.list)) {
+    for (const entry of root.list) {
+      const item = jsonVod(entry);
+      if (item) items.push(item);
+    }
+  }
   return { page: integer(root.page) ?? 1, pageCount: integer(root.pagecount) ?? 1, items };
 }
 
 function jsonVod(v) {
   if (!v || typeof v !== "object") return null;
+  const urls = text(v.vod_play_url);
   return vod({
     id: text(v.vod_id),
     title: text(v.vod_name),
@@ -145,7 +167,8 @@ function jsonVod(v) {
     doubanId: text(v.vod_douban_id),
     actors: text(v.vod_actor),
     directors: text(v.vod_director),
-    lines: jsonLines(text(v.vod_play_from), text(v.vod_play_url)),
+    // Defer splitting play strings until `detail()` needs this exact video.
+    rawLines: urls ? { from: text(v.vod_play_from), urls } : null,
   });
 }
 
@@ -161,27 +184,76 @@ function parseXmlResponse(body, unrecognized) {
   if (root.tag !== "rss") throw unrecognized();
   const list = child(root, "list");
   const attr = (name) => integer(list?.attrs?.[name]);
-  const items = (list?.children ?? []).filter((n) => n.tag === "video").map(xmlVideo).filter(Boolean);
+  const items = [];
+  for (const node of list?.children ?? []) {
+    if (node.tag !== "video") continue;
+    const item = xmlVideo(node);
+    if (item) items.push(item);
+  }
   return { page: attr("page") ?? 1, pageCount: attr("pagecount") ?? 1, items };
 }
 
 function xmlVideo(node) {
-  const field = (tag) => text(child(node, tag)?.text);
-  const dds = (child(node, "dl")?.children ?? []).filter((n) => n.tag === "dd");
-  const lines = dds.map((dd, i) => line(dd.attrs?.flag ?? "", dd.text ?? "", i)).filter(Boolean);
+  /** @type {string | null} */ let id = null;
+  /** @type {string | null} */ let title = null;
+  /** @type {string | null} */ let poster = null;
+  /** @type {string | null} */ let remarks = null;
+  /** @type {string | null} */ let year = null;
+  /** @type {string | null} */ let category = null;
+  /** @type {string | null} */ let actors = null;
+  /** @type {string | null} */ let directors = null;
+  /** @type {[string, string][] | null} */
+  let dds = null;
+  // Single pass over `<video>` children (replaces 10 linear child() scans per item).
+  for (const c of node.children) {
+    switch (c.tag) {
+      case "id":
+        if (id === null) id = text(c.text);
+        break;
+      case "name":
+        if (title === null) title = text(c.text);
+        break;
+      case "pic":
+        if (poster === null) poster = text(c.text);
+        break;
+      case "note":
+        if (remarks === null) remarks = text(c.text);
+        break;
+      case "year":
+        if (year === null) year = text(c.text);
+        break;
+      case "type":
+        if (category === null) category = text(c.text);
+        break;
+      case "actor":
+        if (actors === null) actors = text(c.text);
+        break;
+      case "director":
+        if (directors === null) directors = text(c.text);
+        break;
+      case "dl":
+        if (dds === null) {
+          dds = [];
+          for (const dd of c.children) {
+            if (dd.tag === "dd") dds.push([dd.attrs?.flag ?? "", dd.text ?? ""]);
+          }
+        }
+        break;
+    }
+  }
   return vod({
-    id: field("id"),
-    title: field("name"),
-    poster: field("pic"),
-    remarks: field("note"),
-    year: field("year"),
-    category: field("type"),
+    id,
+    title,
+    poster,
+    remarks,
+    year,
+    category,
     // XML carries no aliases and no Douban id
     aliases: null,
     doubanId: null,
-    actors: field("actor"),
-    directors: field("director"),
-    lines,
+    actors,
+    directors,
+    rawLines: dds && dds.length > 0 ? { dds } : null,
   });
 }
 
@@ -191,8 +263,21 @@ const child = (node, tag) => (node?.children ?? []).find((n) => n.tag === tag);
  * One video; null without an id or title. A year of 0 counts as absent.
  * The information matching uses: the category name becomes the kind, vod_sub is split into aliases, the Douban id (0 meaning none) and the director and actors are split into names.
  */
-function vod({ id, title, poster, remarks, year, category, aliases, doubanId, actors, directors, lines }) {
+function vod({ id, title, poster, remarks, year, category, aliases, doubanId, actors, directors, rawLines }) {
   if (!id || !title) return null;
+  const people = [];
+  if (directors) {
+    for (const s of directors.split(PEOPLE_SEPARATOR)) {
+      const n = s.trim();
+      if (n && !UNKNOWN_PERSON.test(n)) people.push(n);
+    }
+  }
+  if (actors) {
+    for (const s of actors.split(PEOPLE_SEPARATOR)) {
+      const n = s.trim();
+      if (n && !UNKNOWN_PERSON.test(n)) people.push(n);
+    }
+  }
   return {
     id,
     title,
@@ -201,9 +286,9 @@ function vod({ id, title, poster, remarks, year, category, aliases, doubanId, ac
     year: year === "0" ? null : year,
     kind: kindOf(category),
     aliases: splitNames(aliases, ALIAS_SEPARATOR),
-    ids: doubanId && /^[1-9]\d*$/.test(doubanId) ? { douban: doubanId } : {},
-    people: [...splitNames(directors, PEOPLE_SEPARATOR), ...splitNames(actors, PEOPLE_SEPARATOR)].filter((n) => !UNKNOWN_PERSON.test(n)),
-    lines,
+    ids: doubanId && DOUBAN_ID_RE.test(doubanId) ? { douban: doubanId } : {},
+    people,
+    rawLines,
   };
 }
 
@@ -237,25 +322,99 @@ function kindOf(category) {
 
 // ---------- Play strings ----------
 
+/** ASCII whitespace check matching JS String.prototype.trim() for ASCII code units. */
+function isAsciiWs(c) {
+  return c === 32 || (c >= 9 && c <= 13);
+}
+
+/** Trims [start, end) without intermediate allocations on the ASCII fast path. */
+function trimSlice(s, start, end) {
+  while (start < end && isAsciiWs(s.charCodeAt(start))) start++;
+  while (end > start && isAsciiWs(s.charCodeAt(end - 1))) end--;
+  if (start >= end) return "";
+  const sub = s.slice(start, end);
+  return sub.charCodeAt(0) > 127 || sub.charCodeAt(sub.length - 1) > 127 ? sub.trim() : sub;
+}
+
+/** Whether s[start..end] holds "://" or starts with "//" (after leading whitespace). */
+function looksLikeUrlSlice(s, start, end) {
+  const proto = s.indexOf("://", start);
+  if (proto >= 0 && proto + 3 <= end) return true;
+  while (start < end && isAsciiWs(s.charCodeAt(start))) start++;
+  if (start < end && s.charCodeAt(start) > 127) {
+    return s.slice(start, end).trimStart().startsWith("//");
+  }
+  return start + 1 < end && s.charCodeAt(start) === 47 && s.charCodeAt(start + 1) === 47;
+}
+
+/** Materializes play lines lazily from raw JSON or XML play-string payloads. */
+function materializeLines(rawLines) {
+  if (!rawLines) return [];
+  if (rawLines.urls !== undefined) return jsonLines(rawLines.from, rawLines.urls);
+  if (rawLines.dds) {
+    const out = [];
+    for (let i = 0; i < rawLines.dds.length; i++) {
+      const parsed = line(rawLines.dds[i][0], rawLines.dds[i][1], i);
+      if (parsed) out.push(parsed);
+    }
+    return out;
+  }
+  return [];
+}
+
 /** JSON's play strings: vod_play_from and vod_play_url correspond one to one by $$$; when the counts differ they are matched by index. */
 function jsonLines(from, urls) {
   if (!urls) return [];
   const names = from ? from.split(LINE_SEPARATOR) : [];
-  return urls
-    .split(LINE_SEPARATOR)
-    .map((raw, i) => line(names[i] ?? "", raw, i))
-    .filter(Boolean);
+  const rawList = urls.split(LINE_SEPARATOR);
+  const out = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const parsed = line(names[i] ?? "", rawList[i], i);
+    if (parsed) out.push(parsed);
+  }
+  return out;
 }
 
 /** One line's episode string; null without a single valid episode. A nameless line is called "Line N" in the app's language. */
 function line(name, raw, index) {
   const episodes = [];
-  for (const item of raw.split("#")) {
-    const trimmed = item.trim();
-    if (!trimmed) continue;
-    const [label, url] = splitEpisode(trimmed);
+  const len = raw.length;
+  let pos = 0;
+  // Index-based scan avoids allocating raw.split("#") arrays and per-episode [label, url] tuples.
+  while (pos <= len) {
+    let end = raw.indexOf("#", pos);
+    if (end < 0) end = len;
+    let start = pos;
+    pos = end + 1;
+    while (start < end && isAsciiWs(raw.charCodeAt(start))) start++;
+    while (end > start && isAsciiWs(raw.charCodeAt(end - 1))) end--;
+    if (start >= end) continue;
+
+    const first = raw.indexOf("$", start);
+    let label;
+    let url;
+    if (first < 0 || first >= end) {
+      label = "";
+      url = trimSlice(raw, start, end);
+    } else {
+      const second = raw.indexOf("$", first + 1);
+      if (
+        (second < 0 || second >= end) &&
+        (looksLikeUrlSlice(raw, first + 1, end) || !looksLikeUrlSlice(raw, start, first))
+      ) {
+        label = trimSlice(raw, start, first);
+        url = trimSlice(raw, first + 1, end);
+      } else {
+        const pair = splitEpisodeSlow(raw.slice(start, end));
+        label = pair[0];
+        url = pair[1];
+      }
+    }
     if (!url) continue;
-    episodes.push({ name: label, url: url.startsWith("//") ? `https:${url}` : url });
+    episodes.push({
+      name: label,
+      url: url.charCodeAt(0) === 47 && url.charCodeAt(1) === 47 ? `https:${url}` : url,
+    });
   }
   if (episodes.length === 0) return null;
   return { name: name.trim() || i18n.pick({ en: `Line ${index + 1}`, zh: `线路${index + 1}` }), episodes };
@@ -265,17 +424,10 @@ function line(name, raw, index) {
 const looksLikeUrl = (segment) => segment.includes("://") || segment.trimStart().startsWith("//");
 
 /**
- * Splits one episode into [name, url]: the URL is the last URL-like piece, what comes before it is the name (which may hold a $) and appended pieces after it (a line name) are dropped;
- * without a URL-like piece it splits at the last $.
+ * Fallback for episodes with multiple `$` (such as Ocean CMS `name$url$line` or `$` inside a title)
+ * or a URL before a trailing `$`: the URL is the last URL-like piece, what comes before it is the name.
  */
-function splitEpisode(item) {
-  // The most common "name$url" (with one $): no array is built (a long series has thousands of episodes and this is the hot path)
-  const first = item.indexOf("$");
-  if (first >= 0 && item.indexOf("$", first + 1) < 0) {
-    const label = item.slice(0, first);
-    const url = item.slice(first + 1);
-    if (looksLikeUrl(url) || !looksLikeUrl(label)) return [label.trim(), url.trim()];
-  }
+function splitEpisodeSlow(item) {
   const segments = item.split("$");
   let at = -1;
   for (let i = 0; i < segments.length; i++) {
@@ -283,7 +435,7 @@ function splitEpisode(item) {
   }
   if (at >= 0) return [segments.slice(0, at).join("$").trim(), segments[at].trim()];
   const cut = item.lastIndexOf("$");
-  return cut >= 0 ? [item.slice(0, cut).trim(), item.slice(cut + 1).trim()] : ["", item];
+  return cut >= 0 ? [item.slice(0, cut).trim(), item.slice(cut + 1).trim()] : ["", item.trim()];
 }
 
 // ---------- Requests ----------
@@ -295,14 +447,26 @@ async function fetchApi(base, params) {
   return parse(r.body);
 }
 
-/** A video list carrying play strings (detail, search): ac=detail (V10) first, falling back to ac=videolist (V8, MaxCMS and so on) when the API does not take it. */
+/** A video list carrying play strings (detail, search): ac=detail (V10) first, falling back to ac=videolist (V8, MaxCMS) and caching V8 sites to skip repeated probes. */
 async function vodList(base, params) {
+  const key = v8Key(base);
+  if (cache.get(key)) {
+    try {
+      return await fetchApi(base, [["ac", "videolist"], ...params]);
+    } catch (e) {
+      if (!unsupported(e)) throw e;
+      cache.remove(key);
+      return await fetchApi(base, [["ac", "detail"], ...params]);
+    }
+  }
   try {
     return await fetchApi(base, [["ac", "detail"], ...params]);
   } catch (e) {
     if (!unsupported(e)) throw e;
     try {
-      return await fetchApi(base, [["ac", "videolist"], ...params]);
+      const res = await fetchApi(base, [["ac", "videolist"], ...params]);
+      cache.set(key, "1", V8_TTL);
+      return res;
     } catch (retry) {
       console.info(`ac=detail failed (${e.message}), ac=videolist failed too (${retry.message}): ${base}`);
       throw retry;
@@ -339,23 +503,37 @@ export const source = {
     return { api };
   },
 
-  /** Searches by title: only the video information is handed out while the full videos with their lines stay in the memory cache for `detail`. */
+  /** Searches by title: only the video information is handed out while raw play strings stay cached lazily for `detail`. */
   async search(keyword, page) {
     const api = base();
     const r = await vodList(api, [["wd", String(keyword)], ["pg", String(Math.max(1, page || 1))]]);
     for (const v of r.items) {
-      if (v.lines?.length) cache.set(detailKey(api, v.id), JSON.stringify(v), DETAIL_TTL);
+      if (v.rawLines) cache.set(detailKey(api, v.id), JSON.stringify(v), DETAIL_TTL);
+      delete v.rawLines;
     }
-    const items = r.items.map(({ lines: _lines, ...item }) => item);
-    return { items, hasMore: r.page < r.pageCount };
+    return { items: r.items, hasMore: r.page < r.pageCount };
   },
 
   /** A video detail (its lines and episodes); null when the site does not have it. */
   async detail(id) {
     const api = base();
-    const cached = cache.get(detailKey(api, String(id)));
-    if (cached) return JSON.parse(cached);
-    const r = await vodList(api, [["ids", String(id)]]);
-    return pick(r.items, String(id));
+    const sid = String(id);
+    const cached = cache.get(detailKey(api, sid));
+    if (cached) {
+      const v = JSON.parse(cached);
+      const lines = materializeLines(v.rawLines);
+      if (lines.length > 0) {
+        delete v.rawLines;
+        v.lines = lines;
+        return v;
+      }
+    }
+    const r = await vodList(api, [["ids", sid]]);
+    const picked = pick(r.items, sid);
+    if (!picked) return null;
+    const lines = materializeLines(picked.rawLines);
+    delete picked.rawLines;
+    picked.lines = lines;
+    return picked;
   },
 };

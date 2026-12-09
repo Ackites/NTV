@@ -67,7 +67,7 @@ where
 {
     let registration = cancel::register(plugin.cancel);
     let token = registration.token.clone();
-    let label = match PluginManifest::parse(&plugin.source) {
+    let label = match infrastructure::script::manifest(&plugin.source) {
         Ok(manifest) => format!("{} {what}", manifest.id),
         Err(_) => what.to_owned(),
     };

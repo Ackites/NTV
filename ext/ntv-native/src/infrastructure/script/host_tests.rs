@@ -543,7 +543,24 @@ fn json_parse_keeps_big_integers() {
 #[test]
 fn cached_requests_go_online_once_per_plugin() {
     let storage = PluginStorage::memory();
-    let (result, drive) = run(&storage, "cache-a", "cached", &[]);
+    let http_cache = super::HttpCache::new();
+    let run_cached = |plugin: &str| {
+        let drive = Rc::new(Drive::default());
+        let hosts = ["pan.example".to_owned()];
+        let sandbox = Sandbox {
+            plugin,
+            hosts: &hosts,
+            config: &[],
+            services: Services {
+                storage: storage.clone(),
+                http_cache: http_cache.clone(),
+                ..Services::with_fetcher(drive.clone())
+            },
+        };
+        let result = block_on(call(SCRIPT, &sandbox, "cached", &[])).map_err(|e| e.to_string());
+        (result, drive)
+    };
+    let (result, drive) = run_cached("cache-a");
     assert_eq!(
         result.unwrap(),
         json!(["arrived", "arrived", "arrived", "arrived"])
@@ -551,10 +568,10 @@ fn cached_requests_go_online_once_per_plugin() {
     // The first three are one request (a GET through http.request being the same as http.get) sent once, while one without cache is always sent
     assert_eq!(drive.sent.borrow().len(), 2, "{:?}", drive.sent.borrow());
     // Another plugin on the same thread does not see cache-a's cache
-    let (_, other) = run(&storage, "cache-b", "cached", &[]);
+    let (_, other) = run_cached("cache-b");
     assert_eq!(other.sent.borrow().len(), 2);
     // The same plugin calling again hits every cache, so only the call without cache goes out
-    let (_, again) = run(&storage, "cache-a", "cached", &[]);
+    let (_, again) = run_cached("cache-a");
     assert_eq!(again.sent.borrow().len(), 1);
 }
 

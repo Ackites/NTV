@@ -23,6 +23,11 @@ const HEADERS = { Referer: "https://m.douban.com/movie/" };
 const PAGE_SIZE = 20;
 /** An entry id is written "kind/douban id" and `detail` picks its API by it. */
 const KINDS = ["movie", "tv"];
+const DIGITS = /^\d+$/;
+const YEAR_PREFIX = /^(\d{4})\b/;
+const ROLE_PREFIX = /^饰\s*/;
+const PHOTO_FULL = /^(https:\/\/img\d\.doubanio\.com)\/view\/photo\/[^/]+\/public\/(p\d+)\.\w+/;
+const PHOTO_ID = /\/public\/(p\d+)\./;
 
 /** The list rows of the home page (Douban's subject_collection) in order; the first is the hero (the first row of landscape still cards when there is no playback history). */
 /** @type {[string, { en: string, zh: string }][]} */
@@ -81,25 +86,36 @@ async function search(keyword, page) {
 
 async function detail(id) {
   const [kind, sid] = String(id).split("/");
-  if (!KINDS.includes(kind) || !/^\d+$/.test(sid || "")) return null;
+  if (!KINDS.includes(kind) || !DIGITS.test(sid || "")) return null;
   const path = `/${kind}/${sid}`;
-  let subject;
-  try {
-    subject = await get(path);
-  } catch (e) {
-    if (e?.code === "HTTP" && e.status === 404) return null;
-    throw e;
-  }
-  // The cast and the stills are nice to have: a failure does not affect the detail
-  const [credits, photos] = await Promise.all([
+  // Fetch subject, credits and stills in parallel (1 RTT instead of 2); cast and stills are optional.
+  const [subjectRes, credits, photos] = await Promise.all([
+    get(path).then(
+      (value) => ({ value, error: null }),
+      (error) => ({ value: null, error }),
+    ),
     get(`${path}/credits`).catch(() => null),
     get(`${path}/photos?start=0&count=30`).catch(() => null),
   ]);
+  if (subjectRes.error) {
+    if (subjectRes.error?.code === "HTTP" && subjectRes.error.status === 404) return null;
+    throw subjectRes.error;
+  }
+  const subject = subjectRes.value;
   const people = (credits && credits.items) || [];
-  const backdrops = ((photos && photos.photos) || [])
-    .filter((p) => p.image && p.image.large && p.image.large.width > p.image.large.height)
-    .map((p) => photo(p.image.large.url, "l"))
-    .filter(Boolean);
+  const directors = [];
+  const cast = [];
+  for (const p of people) {
+    if (p.category === "导演") directors.push(person(p));
+    else if (p.category === "演员" && cast.length < 20) cast.push(person(p));
+  }
+  const backdrops = [];
+  for (const p of (photos && photos.photos) || []) {
+    if (p.image && p.image.large && p.image.large.width > p.image.large.height) {
+      const url = photo(p.image.large.url, "l");
+      if (url) backdrops.push(url);
+    }
+  }
   const base = media(subject, kind);
   // Facts: aliases, the release date (the first airing for a series) and the language; missing ones are left out
   const facts = [
@@ -121,8 +137,8 @@ async function detail(id) {
     countries: subject.countries || [],
     runtime: (subject.durations || [])[0] || null,
     episodeCount: subject.episodes_count || null,
-    directors: people.filter((p) => p.category === "导演").map(person),
-    cast: people.filter((p) => p.category === "演员").slice(0, 20).map(person),
+    directors,
+    cast,
     backdrops,
     // The detail body: synopsis, cast, facts, stills and related (the built-in sections referred to by their reserved ids)
     sections: [
@@ -138,7 +154,7 @@ async function detail(id) {
 /** Related: Douban's "people who like this also like". A few entries have none (the API answers 404), which gives an empty list. */
 async function related(id) {
   const [kind, sid] = String(id).split("/");
-  if (!KINDS.includes(kind) || !/^\d+$/.test(sid || "")) return [];
+  if (!KINDS.includes(kind) || !DIGITS.test(sid || "")) return [];
   let data;
   try {
     data = await get(`/${kind}/${sid}/recommendations`);
@@ -160,7 +176,7 @@ function media(s, kind) {
     title: s.title,
     originalTitle: s.original_title || null,
     // Some lists (Top250 for one) have no year, only a subtitle starting with it: "1994 / 美国 / …"
-    year: s.year || ((/^(\d{4})\b/.exec(s.card_subtitle || "") || [])[1] || null),
+    year: s.year || ((YEAR_PREFIX.exec(s.card_subtitle || "") || [])[1] || null),
     rating,
     poster: photo(pic, "m_ratio_poster"),
     backdrop: photo((s.photos || [])[0], "l"),
@@ -177,7 +193,7 @@ function stripRegion(name) {
 }
 
 function person(p) {
-  const role = (p.simple_character || "").replace(/^饰\s*/, "");
+  const role = (p.simple_character || "").replace(ROLE_PREFIX, "");
   return { name: p.name, role: role && role !== p.category ? role : null, avatar: (p.avatar && p.avatar.large) || null };
 }
 
@@ -187,9 +203,9 @@ function person(p) {
  */
 function photo(url, size) {
   if (!url) return null;
-  const m = /^(https:\/\/img\d\.doubanio\.com)\/view\/photo\/[^/]+\/public\/(p\d+)\.\w+/.exec(url);
+  const m = PHOTO_FULL.exec(url);
   if (m) return `${m[1]}/view/photo/${size}/public/${m[2]}.jpg`;
-  const id = /\/public\/(p\d+)\./.exec(url);
+  const id = PHOTO_ID.exec(url);
   return id ? `https://img3.doubanio.com/view/photo/${size}/public/${id[1]}.jpg` : url;
 }
 

@@ -1,26 +1,24 @@
 //! The plugin HTTP response cache: a response is only cached when the plugin writes `cache: seconds` on the request (`http.get(url, headers, { cache: 600 })`,
 //! `http.request({ ..., cache: 600 })`), and an identical request within that window uses the previous response without going online.
 //!
-//! - Only 2xx responses are cached; they are isolated per plugin (the plugin id is part of the key), so plugins cannot see each other's cache;
-//! - The key is the plugin, method, URL, headers (sorted), body and whether redirects are followed: any difference means no hit;
-//! - It lives in memory, shared by all plugin threads, staying within [`BUDGET`] in total; a response over [`MAX_ENTRY`] is not cached and the least recently used go first;
-//!   the window is at most [`MAX_TTL`] (the rules for the seconds are in [`super::ttl_cache::ttl_of`]). The cache is empty after the app restarts;
-//! - **An identical request in flight is sent once** ([`join`]): the first one requests and the rest wait for its result. While matching playback sources one plugin requesting
-//!   the same directory from several calls at once (a WebDAV root, a resource site's categories) goes online once. When the leader is cancelled, times out
-//!   or fails, the waiters each start over (one of them becoming the leader).
-//!
-//! Typical uses: fetching one directory several times during one playback session, and not refetching the home lists within a few minutes.
+//! - Scoped per [`HttpCache`] instance (shared across all plugin worker threads in the app, fresh per unit test so parallel tests never collide);
+//! - Only 2xx responses are cached; isolated per plugin id;
+//! - Lazily caches the charset-decoded UTF-8 text (`Arc<str>`) on [`CachedResponse`] so cache hits skip redundant body decoding;
+//! - Deduplicates identical in-flight requests via [`HttpCache::join`] (single-flight).
 
 use std::{
     collections::HashMap,
-    sync::{Arc, LazyLock, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::Duration,
 };
 
 use futures::channel::oneshot;
 
 use super::ttl_cache::{MAX_TTL, TtlCache};
-use crate::infrastructure::http::{Reply, Request};
+use crate::infrastructure::{
+    charset,
+    http::{Reply, Request},
+};
 
 /// The total limit of the cache (body bytes).
 const BUDGET: usize = 16 * 1024 * 1024;
@@ -40,12 +38,17 @@ pub struct Key {
 
 impl Key {
     pub fn new(plugin: &str, request: &Request, follow: bool) -> Self {
-        let mut headers: Vec<(String, String)> = request
-            .headers
-            .iter()
-            .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
-            .collect();
-        headers.sort();
+        let headers = if request.headers.is_empty() {
+            Vec::new()
+        } else {
+            let mut h: Vec<(String, String)> = request
+                .headers
+                .iter()
+                .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
+                .collect();
+            h.sort();
+            h
+        };
         Self {
             plugin: plugin.to_owned(),
             method: request.method.clone(),
@@ -57,32 +60,94 @@ impl Key {
     }
 }
 
-/// A response with its last hop's URL (shared, so a hit does not copy the body).
-pub type Hit = Arc<(Reply, String)>;
-
-static CACHE: LazyLock<Mutex<TtlCache<Key, Hit>>> =
-    LazyLock::new(|| Mutex::new(TtlCache::new(BUDGET, MAX_ENTRY)));
-
-/// The requests in flight → the parties waiting for their result.
-static IN_FLIGHT: LazyLock<Mutex<HashMap<Key, Vec<oneshot::Sender<Hit>>>>> =
-    LazyLock::new(Mutex::default);
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // Only in-memory work happens while holding the lock; even a poisoned one leaves the data intact
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
+/// A cached HTTP response along with its final URL and lazily decoded UTF-8 body text.
+pub struct CachedResponse {
+    pub reply: Reply,
+    pub url: String,
+    decoded: OnceLock<Arc<str>>,
 }
 
-/// The cache entry while it is valid; `None` when absent or expired.
-pub fn get(key: &Key) -> Option<Hit> {
-    lock(&CACHE).get(key)
-}
-
-/// Caches a response for `ttl` (capped at [`MAX_TTL`]); a non-2xx or an oversized body is not cached.
-pub fn put(key: Key, hit: &Hit, ttl: Duration) {
-    if !(200..300).contains(&hit.0.status) {
-        return;
+impl CachedResponse {
+    pub fn new(reply: Reply, url: String) -> Self {
+        Self {
+            reply,
+            url,
+            decoded: OnceLock::new(),
+        }
     }
-    lock(&CACHE).put(key, hit.clone(), hit.0.body.len(), ttl.min(MAX_TTL));
+
+    /// Returns the charset-decoded text, decoding once and reusing the shared `Arc<str>` on every subsequent hit.
+    pub fn text(&self) -> &str {
+        self.decoded
+            .get_or_init(|| {
+                let text = charset::decode(&self.reply.body, self.reply.header("content-type"));
+                Arc::from(text)
+            })
+            .as_ref()
+    }
+}
+
+/// A shared response hit (zero-copy across concurrent waiters and cache hits).
+pub type Hit = Arc<CachedResponse>;
+
+struct Inner {
+    cache: Mutex<TtlCache<Key, Hit>>,
+    in_flight: Mutex<HashMap<Key, Vec<oneshot::Sender<Hit>>>>,
+}
+
+/// Shared HTTP response cache and single-flight coordinator (`Clone` is a cheap `Arc` increment).
+#[derive(Clone)]
+pub struct HttpCache(Arc<Inner>);
+
+impl HttpCache {
+    pub fn new() -> Self {
+        Self(Arc::new(Inner {
+            cache: Mutex::new(TtlCache::new(BUDGET, MAX_ENTRY)),
+            in_flight: Mutex::default(),
+        }))
+    }
+
+    fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The cache entry while it is valid; `None` when absent or expired.
+    pub fn get(&self, key: &Key) -> Option<Hit> {
+        Self::lock(&self.0.cache).get(key)
+    }
+
+    /// Caches a response for `ttl` (capped at [`MAX_TTL`]); a non-2xx or an oversized body is not cached.
+    pub fn put(&self, key: Key, hit: &Hit, ttl: Duration) {
+        if !(200..300).contains(&hit.reply.status) {
+            return;
+        }
+        Self::lock(&self.0.cache).put(key, hit.clone(), hit.reply.body.len(), ttl.min(MAX_TTL));
+    }
+
+    /// Joins this request: leads when nobody else is requesting, otherwise waits for the leader's result.
+    pub fn join(&self, key: &Key) -> Turn {
+        let mut in_flight = Self::lock(&self.0.in_flight);
+        match in_flight.get_mut(key) {
+            Some(waiting) => {
+                let (tx, rx) = oneshot::channel();
+                waiting.push(tx);
+                Turn::Follower(rx)
+            }
+            None => {
+                in_flight.insert(key.clone(), Vec::new());
+                Turn::Leader(Leader {
+                    cache: self.clone(),
+                    key: Some(key.clone()),
+                })
+            }
+        }
+    }
+}
+
+impl Default for HttpCache {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// The role of one cacheable request: request it as the leader or wait for someone else's result.
@@ -94,17 +159,22 @@ pub enum Turn {
 }
 
 /// The leader's token: dropping it withdraws the request from "in flight".
-pub struct Leader(Option<Key>);
+pub struct Leader {
+    cache: HttpCache,
+    key: Option<Key>,
+}
 
 impl Leader {
     /// The request finished: cache it (by the rules) and hand it to the waiters.
     pub fn finish(mut self, hit: &Hit, ttl: Duration) {
-        let Some(key) = self.0.take() else {
+        let Some(key) = self.key.take() else {
             return;
         };
         // Cached before withdrawing, so a later one either waits for the result or hits the cache and never sends again
-        put(key.clone(), hit, ttl);
-        let waiting = lock(&IN_FLIGHT).remove(&key).unwrap_or_default();
+        self.cache.put(key.clone(), hit, ttl);
+        let waiting = HttpCache::lock(&self.cache.0.in_flight)
+            .remove(&key)
+            .unwrap_or_default();
         for waiter in waiting {
             let _ = waiter.send(hit.clone());
         }
@@ -113,25 +183,9 @@ impl Leader {
 
 impl Drop for Leader {
     fn drop(&mut self) {
-        if let Some(key) = self.0.take() {
+        if let Some(key) = self.key.take() {
             // The sender is dropped with it, so the waiters get `Canceled` and start over
-            lock(&IN_FLIGHT).remove(&key);
-        }
-    }
-}
-
-/// Joins this request: you lead it when nobody else is requesting, otherwise you wait for the result.
-pub fn join(key: &Key) -> Turn {
-    let mut in_flight = lock(&IN_FLIGHT);
-    match in_flight.get_mut(key) {
-        Some(waiting) => {
-            let (tx, rx) = oneshot::channel();
-            waiting.push(tx);
-            Turn::Follower(rx)
-        }
-        None => {
-            in_flight.insert(key.clone(), Vec::new());
-            Turn::Leader(Leader(Some(key.clone())))
+            HttpCache::lock(&self.cache.0.in_flight).remove(&key);
         }
     }
 }
@@ -141,7 +195,7 @@ mod tests {
     use super::*;
 
     fn hit(status: u16, body: &[u8]) -> Hit {
-        Arc::new((
+        Arc::new(CachedResponse::new(
             Reply {
                 status,
                 headers: Vec::new(),
@@ -163,63 +217,70 @@ mod tests {
 
     #[test]
     fn hits_expiry_and_plugin_isolation() {
+        let cache = HttpCache::new();
         let k = key("a", "https://x.com/1");
-        put(k.clone(), &hit(200, b"ok"), MINUTE);
-        assert_eq!(get(&k).map(|h| h.0.body.clone()), Some(b"ok".to_vec()));
-        assert!(get(&key("b", "https://x.com/1")).is_none());
+        cache.put(k.clone(), &hit(200, b"ok"), MINUTE);
+        assert_eq!(
+            cache.get(&k).map(|h| h.reply.body.clone()),
+            Some(b"ok".to_vec())
+        );
+        assert_eq!(cache.get(&k).unwrap().text(), "ok");
+        assert!(cache.get(&key("b", "https://x.com/1")).is_none());
         // Different headers do not hit (a difference in name case does not count)
         let other = Key::new(
             "a",
             &Request::get("https://x.com/1", vec![("x-a".to_owned(), "2".to_owned())]),
             true,
         );
-        assert!(get(&other).is_none());
+        assert!(cache.get(&other).is_none());
         let same = Key::new(
             "a",
             &Request::get("https://x.com/1", vec![("x-a".to_owned(), "1".to_owned())]),
             true,
         );
-        assert!(get(&same).is_some());
+        assert!(cache.get(&same).is_some());
         // Expired
         let short = key("a", "https://x.com/2");
-        put(short.clone(), &hit(200, b"x"), Duration::from_millis(1));
+        cache.put(short.clone(), &hit(200, b"x"), Duration::from_millis(1));
         std::thread::sleep(Duration::from_millis(5));
-        assert!(get(&short).is_none());
+        assert!(cache.get(&short).is_none());
     }
 
     #[test]
     fn caches_only_2xx_within_entry_limit() {
+        let cache = HttpCache::new();
         let k = key("c", "https://x.com/404");
-        put(k.clone(), &hit(404, b"no"), MINUTE);
-        assert!(get(&k).is_none());
+        cache.put(k.clone(), &hit(404, b"no"), MINUTE);
+        assert!(cache.get(&k).is_none());
         let big = key("c", "https://x.com/big");
-        put(big.clone(), &hit(200, &vec![0; MAX_ENTRY + 1]), MINUTE);
-        assert!(get(&big).is_none());
+        cache.put(big.clone(), &hit(200, &vec![0; MAX_ENTRY + 1]), MINUTE);
+        assert!(cache.get(&big).is_none());
     }
 
     #[test]
     fn concurrent_identical_requests_are_joined() {
+        let cache = HttpCache::new();
         let k = key("sf", "https://x.com/dir");
-        let Turn::Leader(leader) = join(&k) else {
+        let Turn::Leader(leader) = cache.join(&k) else {
             panic!("第一个应当领头");
         };
-        let Turn::Follower(mut waiting) = join(&k) else {
+        let Turn::Follower(mut waiting) = cache.join(&k) else {
             panic!("第二个应当等");
         };
         leader.finish(&hit(200, b"dir"), MINUTE);
-        assert_eq!(waiting.try_recv().unwrap().unwrap().0.body, b"dir");
-        assert!(get(&k).is_some(), "结果同时进了缓存");
+        assert_eq!(waiting.try_recv().unwrap().unwrap().reply.body, b"dir");
+        assert!(cache.get(&k).is_some(), "结果同时进了缓存");
 
         // The leader gave up (cancellation, failure): the waiters get `Canceled` and the next one becomes the leader
         let k = key("sf", "https://x.com/gone");
-        let Turn::Leader(leader) = join(&k) else {
+        let Turn::Leader(leader) = cache.join(&k) else {
             panic!()
         };
-        let Turn::Follower(mut waiting) = join(&k) else {
+        let Turn::Follower(mut waiting) = cache.join(&k) else {
             panic!()
         };
         drop(leader);
         assert!(waiting.try_recv().is_err());
-        assert!(matches!(join(&k), Turn::Leader(_)));
+        assert!(matches!(cache.join(&k), Turn::Leader(_)));
     }
 }

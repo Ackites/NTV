@@ -36,9 +36,20 @@ const SEARCH_DEPTH = 3;
 const SEARCH_LISTS = 24;
 const MAX_EXPAND = 5;
 
+const TRAILING_SLASHES = /\/*$/;
+const TRAILING_SLASHES_PLUS = /\/+$/;
+const NORM_RE = /[\s·:：,，.!！?？'"“”-]/g;
+const M2TS_RE = /\.(m2ts|mts)$/i;
+
+/** Per-call memoized credentials (each call runs in a fresh context with frozen `config`). */
+/** @type {Record<string, string> | null} */
+let cachedHeaders = null;
+/** @type {string | null} */
+let cachedAccountKey = null;
+
 /** The share URL, guaranteed to end with /. */
 function root() {
-  return normalizeUrl(config.url).replace(/\/*$/, "/");
+  return normalizeUrl(config.url).replace(TRAILING_SLASHES, "/");
 }
 
 /** Normalizes the URL the user wrote into smb://: the Windows \\host\share\dir becomes smb://host/share/dir and the ends are trimmed. */
@@ -53,15 +64,21 @@ function account() {
 }
 
 /**
- * The episode headers: the account the player reads SMB with, absent for a guest.
+ * The episode headers: the account the player reads SMB with, absent for a guest (memoized per call).
  * @returns {Record<string, string>}
  */
 function headers() {
-  return config.username ? { Authorization: "Basic " + util.base64Encode(`${config.username}:${config.password ?? ""}`) } : {};
+  if (!cachedHeaders) {
+    cachedHeaders = config.username
+      ? { Authorization: "Basic " + util.base64Encode(`${config.username}:${config.password ?? ""}`) }
+      : {};
+  }
+  return cachedHeaders;
 }
 
 /** Percent decoding; a malformed escape (a bare % in the URL the user filled in) is left as it is. */
 function decode(s) {
+  if (!s.includes("%")) return s;
   try {
     return decodeURIComponent(s);
   } catch {
@@ -69,11 +86,11 @@ function decode(s) {
   }
 }
 
-/** The URL of one entry in a directory: a directory ends with /. */
-const join = (dir, e) => dir.replace(/\/*$/, "/") + encodeURIComponent(e.name) + (e.dir ? "/" : "");
-
 /** The last level of the URL (decoded). */
-const nameOf = (url) => decode(url.replace(/\/+$/, "").split("/").pop() ?? "");
+const nameOf = (url) => {
+  const trimmed = url.replace(TRAILING_SLASHES_PLUS, "");
+  return decode(trimmed.slice(trimmed.lastIndexOf("/") + 1));
+};
 
 /**
  * Account part of the listing cache key. Instances of one plugin share `cache`, and the same share is often added
@@ -81,7 +98,12 @@ const nameOf = (url) => decode(url.replace(/\/+$/, "").split("/").pop() ?? "");
  * served to another one (or to a guest or wrong-password instance). Stores a digest, never the password.
  */
 function accountKey() {
-  return config.username ? util.hash("sha256", `${config.username}\n${config.password ?? ""}`).slice(0, 16) : "guest";
+  if (cachedAccountKey === null) {
+    cachedAccountKey = config.username
+      ? util.hash("sha256", `${config.username}\n${config.password ?? ""}`).slice(0, 16)
+      : "guest";
+  }
+  return cachedAccountKey;
 }
 
 /**
@@ -93,12 +115,24 @@ async function list(url) {
   const key = `list ${accountKey()} ${url}`;
   const hit = cache.get(key);
   if (hit) return JSON.parse(hit);
-  const entries = (await smb.list(url, account())).map((e) => ({ ...e, url: join(url, e) }));
+  const raw = await smb.list(url, account());
+  const base = url.replace(TRAILING_SLASHES, "/");
+  /** @type {{ name: string, dir: boolean, size: number, url: string }[]} */
+  const entries = new Array(raw.length);
+  for (let i = 0; i < raw.length; i++) {
+    const e = raw[i];
+    entries[i] = {
+      name: e.name,
+      dir: e.dir,
+      size: e.size,
+      url: base + encodeURIComponent(e.name) + (e.dir ? "/" : ""),
+    };
+  }
   cache.set(key, JSON.stringify(entries), LIST_TTL);
   return entries;
 }
 
-const normalize = (s) => s.toLowerCase().replace(/[\s·:：,，.!！?？'"“”-]/g, "");
+const normalize = (s) => s.toLowerCase().replace(NORM_RE, "");
 
 /** A video id: [the directory it is in, its identity within it, the directory name used when classifying]; an empty identity means "the whole directory is one work" (a season folder). */
 const workId = (dir, key, name) => JSON.stringify([dir, key, name]);
@@ -217,10 +251,15 @@ async function shelveWithSubtitles(dir, name) {
   const entries = await list(dir);
   const shelf = media.classify(name, entries);
   if (shelf.subtitleFolders.length === 0) return { entries, works: shelf.works };
+  // List all subtitle folders concurrently instead of serially.
+  const subLists = await Promise.all(
+    shelf.subtitleFolders.map((i) => list(entries[i].url).catch(() => [])),
+  );
   /** @type {(typeof entries[number] & { folder?: number })[]} */
   const all = [...entries];
-  for (const i of shelf.subtitleFolders) {
-    for (const e of await list(entries[i].url).catch(() => [])) if (!e.dir) all.push({ ...e, folder: i });
+  for (let k = 0; k < shelf.subtitleFolders.length; k++) {
+    const folder = shelf.subtitleFolders[k];
+    for (const e of subLists[k]) if (!e.dir) all.push({ ...e, folder });
   }
   return { entries: all, works: media.classify(name, all).works };
 }
@@ -232,13 +271,14 @@ async function detail(id) {
   const work = ref.key ? works.find((w) => w.key === ref.key) : primary(works);
   if (!work) return null;
   const base = { id, title: work.title, year: work.year, kind: work.kind, aliases: work.aliases };
+  const epHeaders = headers();
   // smb:// is not http and the host does not judge playability by extension, so it is told explicitly (a disc's m2ts too)
   /** @param {{ url: string }} file @param {string} name @param {NTV.WorkSubtitle[]} [subtitles] */
   const episode = (file, name, subtitles = []) => ({
     name,
     url: file.url,
     playable: true,
-    headers: headers(),
+    headers: epHeaders,
     subtitles: subtitles.map((s) => ({ url: entries[s.index].url, format: s.format, name: s.name, language: s.language })),
   });
   if (work.disc) {
@@ -260,7 +300,7 @@ async function discMain(entries) {
   const bdmv = dir(entries, "BDMV");
   const stream = bdmv && dir(await list(bdmv.url), "STREAM");
   if (!stream) return null;
-  const clips = (await list(stream.url)).filter((e) => !e.dir && /\.(m2ts|mts)$/i.test(e.name));
+  const clips = (await list(stream.url)).filter((e) => !e.dir && M2TS_RE.test(e.name));
   return clips.sort((a, b) => b.size - a.size)[0] ?? null;
 }
 

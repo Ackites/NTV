@@ -13,7 +13,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Condvar, Mutex, MutexGuard, Weak},
 };
 
 use rquickjs::{Coerced, Ctx, Exception, Function, Object, Value as JsValue};
@@ -69,12 +69,85 @@ struct State {
     dirty: HashSet<String>,
 }
 
+struct FlushWake {
+    pending: bool,
+    started: bool,
+    closed: bool,
+}
+
 struct Inner {
     /// `<app data dir>/plugin-storage`; when empty everything stays in memory (tests, the command line).
     dir: Option<PathBuf>,
     state: Mutex<State>,
     /// Held while writing: two flushes never interleave and a later snapshot is always written later.
     writer: Mutex<()>,
+    /// Coordinates lazy background flushing without pinning `Arc<Inner>` across `Condvar::wait`.
+    flusher: Arc<(Mutex<FlushWake>, Condvar)>,
+}
+
+impl Inner {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // Only in-memory work happens while holding the lock; even a poisoned one (a panic elsewhere) leaves the data intact and usable
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn flush_dirty(&self) {
+        let Some(dir) = &self.dir else {
+            self.lock().dirty.clear();
+            return;
+        };
+        if self.lock().dirty.is_empty() {
+            return;
+        }
+        let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        // The snapshot is taken while holding the flush lock, so a later flush always gets a newer snapshot and the file is never overwritten with old content
+        let pending: Vec<(String, Option<String>)> = {
+            let mut state = self.lock();
+            let dirty: Vec<String> = state.dirty.drain().collect();
+            dirty
+                .into_iter()
+                .map(|plugin| {
+                    let text = state
+                        .buckets
+                        .get(&plugin)
+                        .filter(|b| !b.entries.is_empty())
+                        .map(|b| serde_json::to_string(&b.entries).unwrap_or_default());
+                    (plugin, text)
+                })
+                .collect()
+        };
+        for (plugin, text) in pending {
+            // A plugin id only holds lowercase letters, digits and -_. (the manifest is validated), so it can be a file name directly
+            let path = dir.join(format!("{plugin}.json"));
+            let result = match text {
+                None => std::fs::remove_file(&path).or_else(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound => Ok(()),
+                    _ => Err(e),
+                }),
+                Some(text) => {
+                    let temp = dir.join(format!("{plugin}.json.tmp"));
+                    std::fs::create_dir_all(dir)
+                        .and_then(|()| std::fs::write(&temp, text))
+                        .and_then(|()| std::fs::rename(&temp, &path))
+                }
+            };
+            if let Err(e) = result {
+                log::warn!("ntv.plugin[{plugin}]: saving the plugin storage failed: {e}");
+            }
+        }
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Persist any dirty writes that were queued right before the last handle dropped,
+        // then wake the background thread so it exits without ever holding a strong Arc.
+        self.flush_dirty();
+        let (lock, cv) = &*self.flusher;
+        let mut wake = lock.lock().unwrap_or_else(|e| e.into_inner());
+        wake.closed = true;
+        cv.notify_all();
+    }
 }
 
 /// The plugin storage: shared by all plugin threads (a clone is only one more reference).
@@ -88,6 +161,14 @@ impl PluginStorage {
             dir: data_dir.map(|d| d.join("plugin-storage")),
             state: Mutex::default(),
             writer: Mutex::default(),
+            flusher: Arc::new((
+                Mutex::new(FlushWake {
+                    pending: false,
+                    started: false,
+                    closed: false,
+                }),
+                Condvar::new(),
+            )),
         }))
     }
 
@@ -127,67 +208,86 @@ impl PluginStorage {
 
     /// Writes the changed plugins to disk (the plugin thread calls it when a call ends); it does nothing when nothing changed.
     pub fn flush(&self) {
-        let Some(dir) = &self.0.dir else {
-            self.lock().dirty.clear();
+        self.0.flush_dirty();
+    }
+
+    /// Signals a background writer thread to flush dirty plugin buckets off the worker `LocalPool`.
+    /// Returns immediately with zero I/O when nothing changed (the common case).
+    pub fn flush_async(&self) {
+        if self.0.dir.is_none() {
+            let mut st = self.lock();
+            if !st.dirty.is_empty() {
+                st.dirty.clear();
+            }
             return;
-        };
+        }
         if self.lock().dirty.is_empty() {
             return;
         }
-        let _writer = self.0.writer.lock().unwrap_or_else(|e| e.into_inner());
-        // The snapshot is taken while holding the flush lock, so a later flush always gets a newer snapshot and the file is never overwritten with old content
-        let pending: Vec<(String, Option<String>)> = {
-            let mut state = self.lock();
-            let dirty: Vec<String> = state.dirty.drain().collect();
-            dirty
-                .into_iter()
-                .map(|plugin| {
-                    let text = state
-                        .buckets
-                        .get(&plugin)
-                        .filter(|b| !b.entries.is_empty())
-                        .map(|b| serde_json::to_string(&b.entries).unwrap_or_default());
-                    (plugin, text)
-                })
-                .collect()
-        };
-        for (plugin, text) in pending {
-            // A plugin id only holds lowercase letters, digits and -_. (the manifest is validated), so it can be a file name directly
-            let path = dir.join(format!("{plugin}.json"));
-            let result = match text {
-                None => std::fs::remove_file(&path).or_else(|e| match e.kind() {
-                    std::io::ErrorKind::NotFound => Ok(()),
-                    _ => Err(e),
-                }),
-                Some(text) => {
-                    let temp = dir.join(format!("{plugin}.json.tmp"));
-                    std::fs::create_dir_all(dir)
-                        .and_then(|()| std::fs::write(&temp, text))
-                        .and_then(|()| std::fs::rename(&temp, &path))
-                }
-            };
-            if let Err(e) = result {
-                log::warn!("ntv.plugin[{plugin}]: saving the plugin storage failed: {e}");
+        let (lock, cv) = &*self.0.flusher;
+        let mut wake = lock.lock().unwrap_or_else(|e| e.into_inner());
+        wake.pending = true;
+        if !wake.started {
+            wake.started = true;
+            let flusher = self.0.flusher.clone();
+            let weak: Weak<Inner> = Arc::downgrade(&self.0);
+            let spawn_res = std::thread::Builder::new()
+                .name("ntv-storage-io".into())
+                .spawn(move || {
+                    loop {
+                        {
+                            let (lock, cv) = &*flusher;
+                            let mut wake = lock.lock().unwrap_or_else(|e| e.into_inner());
+                            while !wake.pending && !wake.closed {
+                                wake = cv.wait(wake).unwrap_or_else(|e| e.into_inner());
+                            }
+                            if wake.closed && !wake.pending {
+                                break;
+                            }
+                            wake.pending = false;
+                        }
+                        // Upgrade only after waking and drop strong Arc before waiting again.
+                        let Some(inner) = weak.upgrade() else {
+                            break;
+                        };
+                        inner.flush_dirty();
+                    }
+                });
+            if spawn_res.is_err() {
+                wake.started = false;
+                wake.pending = false;
+                drop(wake);
+                self.flush();
+                return;
             }
         }
+        cv.notify_one();
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        // Only in-memory work happens while holding the lock; even a poisoned one (a panic elsewhere) leaves the data intact and usable
-        self.0.state.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.lock()
     }
 
     /// Does one thing to a plugin's key-values (reading the file first when the plugin is first used, without holding the lock while reading); the second argument of `f` being set means it changed.
     fn with<T>(&self, plugin: &str, f: impl FnOnce(&mut Bucket, &mut bool) -> T) -> T {
-        let loaded = self.lock().buckets.contains_key(plugin);
-        let from_file = (!loaded).then(|| Bucket::new(self.read(plugin)));
+        // Fast path: bucket is already loaded in memory (single mutex lock, zero extra lookup).
+        {
+            let mut guard = self.lock();
+            let state = &mut *guard;
+            if let Some(bucket) = state.buckets.get_mut(plugin) {
+                let mut dirty = false;
+                let value = f(bucket, &mut dirty);
+                if dirty {
+                    state.dirty.insert(plugin.to_owned());
+                }
+                return value;
+            }
+        }
+        // Cold path: read file without holding lock, then insert if another thread didn't win.
+        let from_file = Bucket::new(self.read(plugin));
         let mut guard = self.lock();
         let state = &mut *guard;
-        // Another thread read the file in the meantime: the in-memory copy wins (it may already have been changed)
-        let bucket = state
-            .buckets
-            .entry(plugin.to_owned())
-            .or_insert_with(|| from_file.unwrap_or_default());
+        let bucket = state.buckets.entry(plugin.to_owned()).or_insert(from_file);
         let mut dirty = false;
         let value = f(bucket, &mut dirty);
         if dirty {
@@ -314,6 +414,38 @@ mod tests {
         }
         let again = PluginStorage::new(Some(dir.clone()));
         assert_eq!(again.keys("p").len(), 400);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flush_async_persists_and_exits_cleanly_on_drop() {
+        let dir = temp_dir("async-drop");
+        let storage = PluginStorage::new(Some(dir.clone()));
+        let weak = Arc::downgrade(&storage.0);
+        let flusher = storage.0.flusher.clone();
+        assert!(storage.set("p", "k", "v"));
+        storage.flush_async();
+        // Wait for the background thread to persist while `storage` is still alive.
+        let file = dir.join("plugin-storage/p.json");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !file.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"k":"v"}"#);
+        // Dropping `storage` must not leak `Inner` or the background thread.
+        drop(storage);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while (weak.strong_count() > 0 || Arc::strong_count(&flusher) > 1)
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(weak.strong_count(), 0, "Inner leaked after drop");
+        assert_eq!(
+            Arc::strong_count(&flusher),
+            1,
+            "background flush thread did not exit after drop"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

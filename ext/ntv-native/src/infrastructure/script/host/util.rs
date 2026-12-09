@@ -17,7 +17,7 @@ use std::time::Duration;
 use base64::Engine;
 use hmac::{Hmac, KeyInit, Mac};
 use rquickjs::{
-    Coerced, Ctx, Function, Object, Value as JsValue,
+    Atom, CString, Coerced, Ctx, FromJs, Function, Object, Value as JsValue,
     function::{Async, Opt},
 };
 use serde_json::Value;
@@ -25,7 +25,6 @@ use sha2::Digest;
 
 use super::{crypto::Encoding, js_error};
 use crate::i18n::tr;
-use crate::infrastructure::script::from_js;
 
 /// The `sleep` limit.
 const MAX_SLEEP: Duration = Duration::from_secs(10);
@@ -140,16 +139,50 @@ fn base64_decode(ctx: Ctx<'_>, text: Coerced<String>) -> rquickjs::Result<String
     Ok(Encoding::Utf8.encode(&bytes))
 }
 
+/// Borrows a JS string directly when already a string, avoiding heap allocation on hot host calls.
+enum JsStr<'js> {
+    Borrowed(CString<'js>),
+    Owned(String),
+}
+
+impl<'js> JsStr<'js> {
+    fn from_value(ctx: &Ctx<'js>, val: JsValue<'js>) -> rquickjs::Result<Self> {
+        if let Some(s) = val.as_string() {
+            return Ok(Self::Borrowed(s.clone().to_cstring()?));
+        }
+        Ok(Self::Owned(Coerced::<String>::from_js(ctx, val)?.0))
+    }
+
+    #[inline]
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Borrowed(c) => c.as_str(),
+            Self::Owned(s) => s.as_str(),
+        }
+    }
+}
+
 /// `util.hash(algorithm, text, { input?, output? })`: the input is taken as utf8 bytes and the output is hexadecimal by default.
 fn hash<'js>(
     ctx: Ctx<'js>,
-    algorithm: Coerced<String>,
-    text: Coerced<String>,
+    algorithm: JsValue<'js>,
+    text: JsValue<'js>,
     options: Opt<JsValue<'js>>,
 ) -> rquickjs::Result<String> {
+    let algorithm = JsStr::from_value(&ctx, algorithm)?;
+    let text = JsStr::from_value(&ctx, text)?;
     let run = || -> Result<String, String> {
-        let (input, output) = io_encodings(&ctx, options.0)?;
-        Ok(output.encode(&digest(&algorithm.0, &input.decode(&text.0)?)?))
+        let obj = options
+            .0
+            .and_then(JsValue::into_object)
+            .filter(|o| !o.is_array());
+        let (input, output) = io_encodings(obj.as_ref())?;
+        let raw = if matches!(input, Encoding::Utf8) {
+            digest(algorithm.as_str(), text.as_str().as_bytes())?
+        } else {
+            digest(algorithm.as_str(), &input.decode(text.as_str())?)?
+        };
+        Ok(output.encode(&raw))
     };
     run().map_err(|e| js_error(&ctx, e))
 }
@@ -157,31 +190,42 @@ fn hash<'js>(
 /// `util.hmac(algorithm, key, text, { key?, input?, output? })`: the key and input are utf8 and the output hexadecimal by default.
 fn hmac<'js>(
     ctx: Ctx<'js>,
-    algorithm: Coerced<String>,
-    key: Coerced<String>,
-    text: Coerced<String>,
+    algorithm: JsValue<'js>,
+    key: JsValue<'js>,
+    text: JsValue<'js>,
     options: Opt<JsValue<'js>>,
 ) -> rquickjs::Result<String> {
+    let algorithm = JsStr::from_value(&ctx, algorithm)?;
+    let key = JsStr::from_value(&ctx, key)?;
+    let text = JsStr::from_value(&ctx, text)?;
     let run = || -> Result<String, String> {
-        let key_encoding = option_encoding(&ctx, options.0.clone(), "key")?;
-        let (input, output) = io_encodings(&ctx, options.0)?;
-        let mac = sign(
-            &algorithm.0,
-            &key_encoding.decode(&key.0)?,
-            &input.decode(&text.0)?,
-        )?;
+        let obj = options
+            .0
+            .and_then(JsValue::into_object)
+            .filter(|o| !o.is_array());
+        let key_encoding = option_encoding(obj.as_ref(), "key")?;
+        let (input, output) = io_encodings(obj.as_ref())?;
+        let mac = match (key_encoding, input) {
+            (Encoding::Utf8, Encoding::Utf8) => sign(
+                algorithm.as_str(),
+                key.as_str().as_bytes(),
+                text.as_str().as_bytes(),
+            )?,
+            _ => sign(
+                algorithm.as_str(),
+                &key_encoding.decode(key.as_str())?,
+                &input.decode(text.as_str())?,
+            )?,
+        };
         Ok(output.encode(&mac))
     };
     run().map_err(|e| js_error(&ctx, e))
 }
 
 /// The encodings of `input` (utf8 by default) and `output` (hex by default) in the options.
-fn io_encodings<'js>(
-    ctx: &Ctx<'js>,
-    options: Option<JsValue<'js>>,
-) -> Result<(Encoding, Encoding), String> {
-    let input = option_encoding(ctx, options.clone(), "input")?;
-    let output = match option_text(ctx, options, "output") {
+fn io_encodings(options: Option<&Object<'_>>) -> Result<(Encoding, Encoding), String> {
+    let input = option_encoding(options, "input")?;
+    let output = match option_text(options, "output") {
         Some(name) => Encoding::parse(&name)?,
         None => Encoding::Hex,
     };
@@ -189,19 +233,14 @@ fn io_encodings<'js>(
 }
 
 /// The encoding of one option entry, utf8 by default.
-fn option_encoding<'js>(
-    ctx: &Ctx<'js>,
-    options: Option<JsValue<'js>>,
-    name: &str,
-) -> Result<Encoding, String> {
-    option_text(ctx, options, name).map_or(Ok(Encoding::Utf8), |n| Encoding::parse(&n))
+fn option_encoding(options: Option<&Object<'_>>, name: &str) -> Result<Encoding, String> {
+    option_text(options, name).map_or(Ok(Encoding::Utf8), |n| Encoding::parse(&n))
 }
 
-fn option_text<'js>(ctx: &Ctx<'js>, options: Option<JsValue<'js>>, name: &str) -> Option<String> {
-    match from_js(ctx, options?) {
-        Ok(Value::Object(map)) => map.get(name)?.as_str().map(str::to_owned),
-        _ => None,
-    }
+fn option_text(options: Option<&Object<'_>>, name: &str) -> Option<String> {
+    let val: JsValue<'_> = options?.get(name).ok()?;
+    let s = val.into_string()?;
+    s.to_cstring().ok().map(|c| c.as_str().to_owned())
 }
 
 fn resolve_url(
@@ -227,8 +266,9 @@ fn resolve_url(
 
 /// `util.parseXml(text)`: builds the element tree in JS directly (without a JSON text round trip).
 /// A DTD is accepted (an HTML error page starts with `<!DOCTYPE html>`), within the limits of [`check_xml`].
-fn parse_xml<'js>(ctx: Ctx<'js>, text: Coerced<String>) -> rquickjs::Result<JsValue<'js>> {
-    let text = text.0.trim_start_matches('\u{feff}');
+fn parse_xml<'js>(ctx: Ctx<'js>, text: JsValue<'js>) -> rquickjs::Result<JsValue<'js>> {
+    let input = JsStr::from_value(&ctx, text)?;
+    let text = input.as_str().trim_start_matches('\u{feff}');
     check_xml(text).map_err(|e| js_error(&ctx, e))?;
     let options = roxmltree::ParsingOptions {
         allow_dtd: true,
@@ -255,40 +295,92 @@ fn check_xml(text: &str) -> Result<(), String> {
     if text.len() > MAX_XML_INPUT {
         return Err(tr!("host.xml_size", max = MAX_XML_INPUT / 1024 / 1024));
     }
-    if text.contains("<!ENTITY") {
+    let (has_entity, max_attrs) = scan_xml(text);
+    if has_entity {
         return Err(tr!("host.xml_entity"));
     }
-    if most_attributes(text) > MAX_XML_ATTRIBUTES {
+    if max_attrs > MAX_XML_ATTRIBUTES {
         return Err(tr!("host.xml_attributes", max = MAX_XML_ATTRIBUTES));
     }
     Ok(())
 }
 
-/// The most attributes one tag of `text` can hold: the `=` signs inside a tag outside quoted values (every XML attribute has one).
-/// Comments, CDATA, processing instructions and declarations are skipped; one pass over the text.
-fn most_attributes(text: &str) -> usize {
+/// Single-pass XML pre-scan: detects `<!ENTITY` declarations and computes the maximum attribute count
+/// on any tag (skipping comments, CDATA, processing instructions, and declarations).
+fn scan_xml(text: &str) -> (bool, usize) {
+    let mut has_entity = false;
     let mut most = 0;
     let mut rest = text;
     while let Some(start) = rest.find('<') {
         rest = &rest[start..];
-        let skip_to = [
-            ("<!--", "-->"),
-            ("<![CDATA[", "]]>"),
-            ("<?", "?>"),
-            ("<!", ">"),
-        ]
-        .into_iter()
-        .find(|(open, _)| rest.starts_with(open))
-        .map(|(_, close)| close);
-        if let Some(close) = skip_to {
-            match rest.find(close) {
-                Some(end) => rest = &rest[end + close.len()..],
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[1] == b'!' {
+            if rest.starts_with("<!--") {
+                match rest.find("-->") {
+                    Some(end) => {
+                        if !has_entity && rest[..end].contains("<!ENTITY") {
+                            has_entity = true;
+                        }
+                        rest = &rest[end + 3..];
+                        continue;
+                    }
+                    None => {
+                        if rest.contains("<!ENTITY") {
+                            has_entity = true;
+                        }
+                        break;
+                    }
+                }
+            } else if rest.starts_with("<![CDATA[") {
+                match rest.find("]]>") {
+                    Some(end) => {
+                        if !has_entity && rest[..end].contains("<!ENTITY") {
+                            has_entity = true;
+                        }
+                        rest = &rest[end + 3..];
+                        continue;
+                    }
+                    None => {
+                        if rest.contains("<!ENTITY") {
+                            has_entity = true;
+                        }
+                        break;
+                    }
+                }
+            } else {
+                if rest.starts_with("<!ENTITY") {
+                    has_entity = true;
+                }
+                match rest.find('>') {
+                    Some(end) => {
+                        if !has_entity && rest[..end].contains("<!ENTITY") {
+                            has_entity = true;
+                        }
+                        rest = &rest[end + 1..];
+                        continue;
+                    }
+                    None => {
+                        if rest.contains("<!ENTITY") {
+                            has_entity = true;
+                        }
+                        break;
+                    }
+                }
+            }
+        } else if bytes.len() >= 2 && bytes[1] == b'?' {
+            match rest.find("?>") {
+                Some(end) => {
+                    if !has_entity && rest[..end].contains("<!ENTITY") {
+                        has_entity = true;
+                    }
+                    rest = &rest[end + 2..];
+                    continue;
+                }
                 None => break,
             }
-            continue;
         }
         let (mut count, mut quote, mut end) = (0, None, rest.len());
-        for (i, b) in rest.bytes().enumerate().skip(1) {
+        for (i, b) in bytes.iter().copied().enumerate().skip(1) {
             match quote {
                 Some(q) if b == q => quote = None,
                 Some(_) => {}
@@ -306,43 +398,82 @@ fn most_attributes(text: &str) -> usize {
         most = most.max(count);
         rest = &rest[end..];
     }
-    most
+    (has_entity, most)
+}
+
+#[cfg(test)]
+fn most_attributes(text: &str) -> usize {
+    scan_xml(text).1
+}
+
+struct XmlAtoms<'js> {
+    tag: Atom<'js>,
+    attrs: Atom<'js>,
+    text: Atom<'js>,
+    children: Atom<'js>,
+}
+
+impl<'js> XmlAtoms<'js> {
+    fn new(ctx: &Ctx<'js>) -> rquickjs::Result<Self> {
+        Ok(Self {
+            tag: Atom::from_str(ctx.clone(), "tag")?,
+            attrs: Atom::from_str(ctx.clone(), "attrs")?,
+            text: Atom::from_str(ctx.clone(), "text")?,
+            children: Atom::from_str(ctx.clone(), "children")?,
+        })
+    }
 }
 
 /// The element tree as objects `{ tag, attrs, text, children }`, built level by level in a loop rather than a Rust call per level:
 /// recursing, a deeply nested document overflowed the plugin thread's stack and took the whole app down.
 fn js_tree<'js>(ctx: &Ctx<'js>, root: roxmltree::Node<'_, '_>) -> rquickjs::Result<Object<'js>> {
-    let top = js_element(ctx, root)?;
+    let atoms = XmlAtoms::new(ctx)?;
+    let top = js_element(ctx, root, &atoms)?;
     // The elements whose children are still to be added, with their objects
     let mut pending = vec![(root, top.clone())];
     while let Some((node, object)) = pending.pop() {
         let children = rquickjs::Array::new(ctx.clone())?;
         for (i, child) in node.children().filter(|c| c.is_element()).enumerate() {
-            let child_object = js_element(ctx, child)?;
+            let child_object = js_element(ctx, child, &atoms)?;
             children.set(i, child_object.clone())?;
             pending.push((child, child_object));
         }
-        object.set("children", children)?;
+        object.set(atoms.children.clone(), children)?;
     }
     Ok(top)
 }
 
 /// One element → `{ tag, attrs, text }` (its `children` are added by [`js_tree`]): `tag` has no namespace prefix and `text` is the direct
-/// text (CDATA included) trimmed.
-fn js_element<'js>(ctx: &Ctx<'js>, node: roxmltree::Node<'_, '_>) -> rquickjs::Result<Object<'js>> {
+/// text (CDATA included) trimmed. Borrows directly with zero allocation for the common 0- or 1-text-child case.
+fn js_element<'js>(
+    ctx: &Ctx<'js>,
+    node: roxmltree::Node<'_, '_>,
+    atoms: &XmlAtoms<'js>,
+) -> rquickjs::Result<Object<'js>> {
     let object = Object::new(ctx.clone())?;
-    object.set("tag", node.tag_name().name())?;
+    object.set(atoms.tag.clone(), node.tag_name().name())?;
     let attrs = Object::new(ctx.clone())?;
     for attr in node.attributes() {
         attrs.set(attr.name(), attr.value())?;
     }
-    object.set("attrs", attrs)?;
-    let text: String = node
+    object.set(atoms.attrs.clone(), attrs)?;
+    let mut text_iter = node
         .children()
         .filter(|c| c.is_text())
-        .filter_map(|c| c.text())
-        .collect();
-    object.set("text", text.trim())?;
+        .filter_map(|c| c.text());
+    match (text_iter.next(), text_iter.next()) {
+        (None, _) => object.set(atoms.text.clone(), "")?,
+        (Some(only), None) => object.set(atoms.text.clone(), only.trim())?,
+        (Some(first), Some(second)) => {
+            let mut combined = String::with_capacity(first.len() + second.len());
+            combined.push_str(first);
+            combined.push_str(second);
+            for more in text_iter {
+                combined.push_str(more);
+            }
+            object.set(atoms.text.clone(), combined.trim())?;
+        }
+    }
     Ok(object)
 }
 
@@ -357,16 +488,19 @@ async fn sleep<'js>(ctx: Ctx<'js>, ms: Opt<f64>) -> rquickjs::Result<()> {
 
 /// A digest.
 pub(crate) fn digest(algorithm: &str, input: &[u8]) -> Result<Vec<u8>, String> {
-    Ok(match algorithm.to_ascii_lowercase().as_str() {
-        "md5" => md5::Md5::digest(input).to_vec(),
-        "sha1" => sha1::Sha1::digest(input).to_vec(),
-        "sha256" => sha2::Sha256::digest(input).to_vec(),
-        "sha384" => sha2::Sha384::digest(input).to_vec(),
-        "sha512" => sha2::Sha512::digest(input).to_vec(),
-        other => {
-            return Err(tr!("host.digest", name = other));
-        }
-    })
+    if algorithm.eq_ignore_ascii_case("md5") {
+        Ok(md5::Md5::digest(input).to_vec())
+    } else if algorithm.eq_ignore_ascii_case("sha1") {
+        Ok(sha1::Sha1::digest(input).to_vec())
+    } else if algorithm.eq_ignore_ascii_case("sha256") {
+        Ok(sha2::Sha256::digest(input).to_vec())
+    } else if algorithm.eq_ignore_ascii_case("sha384") {
+        Ok(sha2::Sha384::digest(input).to_vec())
+    } else if algorithm.eq_ignore_ascii_case("sha512") {
+        Ok(sha2::Sha512::digest(input).to_vec())
+    } else {
+        Err(tr!("host.digest", name = algorithm))
+    }
 }
 
 /// HMAC.
@@ -376,16 +510,19 @@ pub(crate) fn sign(algorithm: &str, key: &[u8], input: &[u8]) -> Result<Vec<u8>,
         mac.update(input);
         mac.finalize().into_bytes().to_vec()
     }
-    Ok(match algorithm.to_ascii_lowercase().as_str() {
-        "md5" => mac::<Hmac<md5::Md5>>(key, input),
-        "sha1" => mac::<Hmac<sha1::Sha1>>(key, input),
-        "sha256" => mac::<Hmac<sha2::Sha256>>(key, input),
-        "sha384" => mac::<Hmac<sha2::Sha384>>(key, input),
-        "sha512" => mac::<Hmac<sha2::Sha512>>(key, input),
-        other => {
-            return Err(tr!("host.hmac", name = other));
-        }
-    })
+    if algorithm.eq_ignore_ascii_case("md5") {
+        Ok(mac::<Hmac<md5::Md5>>(key, input))
+    } else if algorithm.eq_ignore_ascii_case("sha1") {
+        Ok(mac::<Hmac<sha1::Sha1>>(key, input))
+    } else if algorithm.eq_ignore_ascii_case("sha256") {
+        Ok(mac::<Hmac<sha2::Sha256>>(key, input))
+    } else if algorithm.eq_ignore_ascii_case("sha384") {
+        Ok(mac::<Hmac<sha2::Sha384>>(key, input))
+    } else if algorithm.eq_ignore_ascii_case("sha512") {
+        Ok(mac::<Hmac<sha2::Sha512>>(key, input))
+    } else {
+        Err(tr!("host.hmac", name = algorithm))
+    }
 }
 
 #[cfg(test)]

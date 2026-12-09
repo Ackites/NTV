@@ -392,3 +392,109 @@ fn call_memory_limit_explains_why() {
     // Later calls work as usual
     assert_eq!(block_on(call(HOG, &sandbox, "ok", &[])).unwrap(), json!(1));
 }
+
+#[test]
+fn orphaned_pending_job_does_not_leak_across_pooled_runtimes() {
+    const LEAKY: &str = r#"
+export async function race() {
+  // Start a request that never settles and return without awaiting it.
+  http.get("https://m.douban.com/slow").catch(() => null);
+  return "fast";
+}
+export function ok(n) { return n + 1; }
+"#;
+    let hosts = ["douban.com".to_owned()];
+    let sandbox = Sandbox {
+        plugin: "leaky",
+        hosts: &hosts,
+        config: &[],
+        services: Services::with_fetcher(Rc::new(Hang)),
+    };
+    assert_eq!(
+        block_on(call(LEAKY, &sandbox, "race", &[])).unwrap(),
+        json!("fast")
+    );
+    // Subsequent call on the same thread must run cleanly without polling the orphaned future.
+    assert_eq!(
+        block_on(call(LEAKY, &sandbox, "ok", &[json!(41)])).unwrap(),
+        json!(42)
+    );
+}
+
+#[test]
+fn bridge_handles_non_finite_undefined_and_cycles() {
+    const EDGE: &str = r#"
+export function values() {
+  return { a: undefined, b: 1, c: NaN, d: Infinity, e: [undefined, -Infinity, 2] };
+}
+export function cycle() {
+  const o = {};
+  o.self = o;
+  return o;
+}
+"#;
+    let sandbox = Sandbox {
+        plugin: "edge",
+        hosts: &[],
+        config: &[],
+        services: Services::with_fetcher(Rc::new(Fake::default())),
+    };
+    assert_eq!(
+        block_on(call(EDGE, &sandbox, "values", &[])).unwrap(),
+        json!({ "b": 1, "c": null, "d": null, "e": [null, null, 2] })
+    );
+    assert!(block_on(call(EDGE, &sandbox, "cycle", &[])).is_err());
+}
+
+#[test]
+fn bridge_to_json_date_enum_and_getter_error() {
+    #[derive(Debug, PartialEq, serde::Deserialize)]
+    enum Choice {
+        Picked(i32),
+    }
+
+    const CASES: &str = r#"
+export function dateAndCustom() {
+  return {
+    when: new Date("2026-01-02T03:04:05.000Z"),
+    invalid: new Date(NaN),
+    custom: { toJSON() { return { ok: true }; } },
+  };
+}
+export function enumWithUndefined() {
+  return { skip: undefined, Picked: 7 };
+}
+export function throwingGetter() {
+  return { get boom() { throw new Error("getter exploded"); } };
+}
+"#;
+    let sandbox = Sandbox {
+        plugin: "bridge-parity",
+        hosts: &[],
+        config: &[],
+        services: Services::with_fetcher(Rc::new(Fake::default())),
+    };
+    assert_eq!(
+        block_on(call(CASES, &sandbox, "dateAndCustom", &[])).unwrap(),
+        json!({
+            "when": "2026-01-02T03:04:05.000Z",
+            "invalid": null,
+            "custom": { "ok": true }
+        })
+    );
+    assert_eq!(
+        block_on(super::call_typed::<Choice>(
+            CASES,
+            &sandbox,
+            "enumWithUndefined",
+            &[]
+        ))
+        .unwrap()
+        .unwrap(),
+        Choice::Picked(7)
+    );
+    let err = block_on(call(CASES, &sandbox, "throwingGetter", &[]))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("getter exploded"), "{err}");
+}

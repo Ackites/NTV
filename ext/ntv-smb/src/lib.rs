@@ -11,11 +11,16 @@ mod client;
 mod credentials;
 mod error;
 mod i18n;
+mod reader;
+mod sync;
 
 pub use address::SmbAddress;
-pub use client::{Entry, MAX_ENTRIES, SmbFile, list};
+pub use client::{Entry, MAX_ENTRIES, list, list_async};
 pub use credentials::Credentials;
 pub use error::{Kind, SmbError};
+pub use reader::SmbFile;
 
+#[cfg(test)]
+mod bench;
 #[cfg(test)]
 mod live_tests;

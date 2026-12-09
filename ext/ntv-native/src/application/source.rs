@@ -6,9 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::runtime::{self, PluginError, PluginRef, decode, page_parts};
+use super::runtime::{self, PluginError, PluginRef, page_parts};
 use crate::i18n::tr;
 use crate::{
     domain::{BrowsePage, Capability, RawBrowse, Resolved, SourceDetail, SourceItem, SourcePage},
@@ -51,7 +51,7 @@ pub async fn browse(
     services: Services,
     path: &str,
 ) -> Result<Option<BrowsePage>, PluginError> {
-    let value = match runtime::call(
+    let raw = match runtime::call_typed::<Option<RawBrowse>>(
         plugin,
         Capability::Source,
         "browse",
@@ -63,10 +63,9 @@ pub async fn browse(
         Err(PluginError::Script(ScriptError::MissingExport(_))) => return Ok(None),
         other => other?,
     };
-    if value.is_null() {
-        return Ok(Some(BrowsePage::default()));
-    }
-    Ok(Some(decode::<RawBrowse>(value, "browse")?.normalize()))
+    Ok(Some(
+        raw.map_or_else(BrowsePage::default, RawBrowse::normalize),
+    ))
 }
 
 /// The detail of the video `id`; `None` when the plugin returns null.
@@ -75,15 +74,20 @@ pub async fn detail(
     services: Services,
     id: &str,
 ) -> Result<Option<SourceDetail>, PluginError> {
-    match runtime::call(plugin, Capability::Source, "detail", &[json!(id)], services).await? {
-        Value::Null => Ok(None),
-        value => {
-            let detail: SourceDetail = decode(value, "detail")?;
-            detail
-                .normalize()
-                .map(Some)
-                .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.source_detail")))
-        }
+    match runtime::call_typed::<Option<SourceDetail>>(
+        plugin,
+        Capability::Source,
+        "detail",
+        &[json!(id)],
+        services,
+    )
+    .await?
+    {
+        None => Ok(None),
+        Some(detail) => detail
+            .normalize()
+            .map(Some)
+            .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.source_detail"))),
     }
 }
 
@@ -93,7 +97,7 @@ pub async fn resolve(
     services: Services,
     url: &str,
 ) -> Result<Option<Resolved>, PluginError> {
-    match runtime::call(
+    match runtime::call_typed::<Option<Resolved>>(
         plugin,
         Capability::Source,
         "resolve",
@@ -102,8 +106,8 @@ pub async fn resolve(
     )
     .await?
     {
-        Value::Null => Ok(None),
-        value => decode::<Resolved>(value, "resolve")?
+        None => Ok(None),
+        Some(resolved) => resolved
             .normalize()
             .map(Some)
             .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.resolve_url"))),

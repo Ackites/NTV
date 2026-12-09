@@ -45,7 +45,8 @@ fn shade(uv: vec2f) -> vec4f {
   let toward = p - clamp(p, -core, core);
   let dir = toward / max(length(toward), 0.001);
   // The edge refracts inwards: the sample point moves towards the center, so the backdrop is magnified and bent at the edge
-  let bend = rim * rim * uniforms.strength;
+  let rim2 = rim * rim;
+  let bend = rim2 * uniforms.strength;
   let base = uv - dir * bend / size;
   // A slight five point blur so the glass is not too clear (premultiplied accumulation: a transparent sample does not darken the color)
   let px = vec2f(1.25, 1.25) / size;
@@ -58,9 +59,9 @@ fn shade(uv: vec2f) -> vec4f {
     return vec4f(0.0, 0.0, 0.0, 0.0);
   }
   let tinted = mix(acc.rgb / acc.a, uniforms.tint.rgb, uniforms.tint.a);
-  // Light from the upper left: a highlight ring at the edge, brighter on the side facing the light
-  let light = max(dot(dir, normalize(vec2f(-0.6, -0.8))), 0.0);
-  let glow = pow(rim, 4.0) * (0.16 + 0.5 * light);
+  // Light from the upper left (vec2f(-0.6, -0.8) is already unit length): a highlight ring at the edge, brighter on the side facing the light
+  let light = max(dot(dir, vec2f(-0.6, -0.8)), 0.0);
+  let glow = rim2 * rim2 * (0.16 + 0.5 * light);
   return vec4f(min(tinted + vec3f(glow, glow, glow), vec3f(1.0, 1.0, 1.0)), acc.a);
 }
 `;

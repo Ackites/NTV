@@ -1,26 +1,28 @@
 //! The connection pool and its operations: listing directories (a plugin's `smb.list`, library scans) and opening files for positional reads (the player, downloads, the casting relay).
 //!
-//! - One [`SmbClient`] per "server + account" (one TCP connection, one session; see [`pool_key`]), together with the shares connected ([`Tree`]), shared by the whole app:
-//!   the player's several reader threads and plugin listings all reuse that connection without signing in again;
-//! - Listing and opening need the client exclusively (those smb2 methods take `&mut`), so they happen under the lock; the [`FileReader`] an open yields does not borrow the client,
-//!   so reading holds no lock and several readers read on the same session at once (smb2 routes responses by message id);
-//! - On a dropped connection smb2 reconnects by itself (`auto_reconnect`, replaying only reads, listings and other harmless repeats); when that still fails and the error is of the dropped or timed out kind
-//!   ([`SmbError::retryable`]) the client is dropped and one new connection is tried; a login failure, a missing file and the like are not retried;
-//! - A refused sign-in is remembered for [`LOGIN_COOLDOWN`] per server, user name and password and answered without going online, so a
-//!   source with a wrong password does not lock the account (Windows locks it after 10 failures in 10 minutes by default);
-//! - smb2 is asynchronous and uses the smol runtime (its own reactor thread moves the data), so `futures::executor::block_on` waits for the result here:
-//!   every function blocks, so the caller puts it on its own thread (a plugin on a separate thread, the player on ExoPlayer's loading thread).
+//! - One [`Session`] per "server + account" (one TCP connection, one authenticated session; see [`pool_key`]), together with connected shares (`Arc<Tree>`), shared across the whole app;
+//! - Directory listings and file opens run **lock-free** in parallel over cheap `Connection::clone()` + `Arc<Tree>` handles (`Tree::open_directory_reader`, `Tree::open_file_reader`),
+//!   falling back to the async-locked `&mut SmbClient` only on initial share connection or DFS referrals (`STATUS_PATH_NOT_COVERED`);
+//! - Directory enumeration streams batches via [`DirectoryReader`] and closes the handle immediately once [`MAX_ENTRIES`] entries are collected;
+//! - On a dropped connection or invalidated tree handle after `auto_reconnect`, stale share/session entries are evicted and retried once;
+//! - A refused sign-in is remembered for [`LOGIN_COOLDOWN`] per server, user name and password and answered without going online (with single-flight login deduplication so concurrent calls never trigger Windows account lockout).
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
+    future::Future,
+    pin::Pin,
     sync::{Arc, Mutex},
+    task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
 
 use futures::executor::block_on;
-use smb2::{ClientConfig, FileReader, SmbClient, Tree};
+use smb2::{
+    ClientConfig, DirectoryReader, ErrorKind, FileReader, SmbClient, Tree, client::Connection,
+};
 
-use crate::{Credentials, Kind, SmbAddress, SmbError};
+use crate::{Credentials, SmbAddress, SmbError, sync::AsyncMutex};
 
 /// The connection timeout.
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -38,15 +40,22 @@ pub struct Entry {
     pub size: u64,
 }
 
-/// The connection of one server and account: the client plus the shares connected (keyed by the lowercased share name).
+/// Share lookup state inside a session: deduplicates concurrent `connect_share` calls on the same share.
+enum ShareState {
+    Connecting(Vec<Waker>),
+    Ready(Arc<Tree>),
+}
+
+/// The connection of one server and account: a lock-free `Connection` clone, connected shares, and
+/// an async-locked `SmbClient` reserved for initial `connect_share` and DFS referral fallbacks.
 struct Session {
-    client: SmbClient,
-    trees: HashMap<String, Tree>,
+    conn: Connection,
+    client: AsyncMutex<SmbClient>,
+    trees: Mutex<HashMap<String, ShareState>>,
 }
 
 /// Server, user name (lowercased: case insensitive on Windows and Samba) and password. Never printed.
 type PoolKey = (String, String, String);
-type Pooled = Arc<Mutex<Session>>;
 type Pool = Mutex<HashMap<PoolKey, Arc<Account>>>;
 
 /// How long a refused sign-in stands: no new attempt with the same server, user name and password until then.
@@ -54,9 +63,8 @@ type Pool = Mutex<HashMap<PoolKey, Arc<Account>>>;
 /// password would otherwise try again on every search and every playback.
 const LOGIN_COOLDOWN: Duration = Duration::from_secs(10 * 60);
 
-/// One server and account in the pool. Signing in happens under `state`'s lock, so concurrent callers (a search runs
-/// several keywords at once) wait for one sign-in instead of each trying: with a wrong password every try counts
-/// towards the lockout.
+/// One server and account in the pool. Concurrent callers share one single-flight sign-in without
+/// blocking any executor thread across network awaits.
 #[derive(Default)]
 struct Account {
     state: Mutex<State>,
@@ -67,7 +75,9 @@ enum State {
     /// Not signed in: never yet, or the connection broke.
     #[default]
     Idle,
-    Ready(Pooled),
+    /// One caller is signing in right now; concurrent callers wait here and wake when it finishes.
+    Connecting(Vec<Waker>),
+    Ready(Arc<Session>),
     /// The server refused this user name and password at this time.
     Refused(Instant),
 }
@@ -84,9 +94,7 @@ fn pool() -> &'static Pool {
     POOL.get_or_init(Pool::default)
 }
 
-/// The password is part of the key so a session is only reused by a caller that could sign in by itself. Keyed by the user
-/// name alone, any caller naming that user with any password (another plugin whose `@hosts` covers the server, an instance
-/// with a wrong password) would list and read the share over a session someone else signed in.
+/// The password is part of the key so a session is only reused by a caller that could sign in by itself.
 fn pool_key(address: &SmbAddress, credentials: &Credentials) -> PoolKey {
     (
         address.server().to_owned(),
@@ -114,53 +122,156 @@ fn socket_address(address: &SmbAddress) -> String {
     }
 }
 
-/// The connection of this server and account: the pooled one when there is one, otherwise sign in and keep it.
-/// A refusal is remembered for [`LOGIN_COOLDOWN`] and answered without going online.
-fn session(address: &SmbAddress, credentials: &Credentials) -> Result<Pooled, SmbError> {
-    let account = account(address, credentials);
-    let mut state = account.state.lock().unwrap_or_else(|e| e.into_inner());
-    if let State::Ready(pooled) = &*state {
-        return Ok(pooled.clone());
+/// Returns a lowercased share key without allocating when `share` is already lowercase ASCII.
+fn share_key(share: &str) -> Cow<'_, str> {
+    if share
+        .bytes()
+        .all(|b| b.is_ascii() && !b.is_ascii_uppercase())
+    {
+        Cow::Borrowed(share)
+    } else {
+        Cow::Owned(share.to_lowercase())
     }
-    if state.refused() {
-        return Err(SmbError::Login);
+}
+
+/// Cancel-safe guard ensuring an in-flight login resets `State::Connecting` back to `State::Idle`
+/// and wakes parked waiters if the connecting future is dropped mid-handshake.
+struct ConnectGuard<'a> {
+    account: &'a Account,
+    armed: bool,
+}
+
+impl<'a> ConnectGuard<'a> {
+    fn disarm(&mut self) {
+        self.armed = false;
     }
-    let config = ClientConfig {
-        addr: socket_address(address),
-        timeout: TIMEOUT,
-        username: credentials.user.clone(),
-        password: credentials.password.clone(),
-        auto_reconnect: true,
-        // Video does not compress, so the attempt is skipped
-        compression: false,
-        ..Default::default()
-    };
-    match block_on(SmbClient::connect(config)).map_err(SmbError::from) {
-        Ok(client) => {
-            let pooled = Arc::new(Mutex::new(Session {
-                client,
-                trees: HashMap::new(),
-            }));
-            *state = State::Ready(pooled.clone());
-            Ok(pooled)
+}
+
+impl Drop for ConnectGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
         }
-        Err(e) => {
-            if e == SmbError::Login {
-                log::info!(
-                    "ntv.smb: {} refused the login of user {}; this password is not tried again for {} minutes",
-                    address.server(),
-                    credentials.user,
-                    LOGIN_COOLDOWN.as_secs() / 60
-                );
-                *state = State::Refused(Instant::now());
+        let waiters = {
+            let mut st = self.account.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let State::Connecting(w) = std::mem::replace(&mut *st, State::Idle) {
+                w
+            } else {
+                Vec::new()
             }
-            Err(e)
+        };
+        for w in waiters {
+            w.wake();
         }
     }
 }
 
+/// Waits while `account.state` is `State::Connecting`, returning once the state transitions.
+struct WaitAccount<'a>(&'a Account);
+
+impl Future for WaitAccount<'_> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let mut st = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        match &mut *st {
+            State::Connecting(waiters) => {
+                if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
+                    waiters.push(cx.waker().clone());
+                }
+                Poll::Pending
+            }
+            _ => Poll::Ready(()),
+        }
+    }
+}
+
+/// The connection of this server and account: returns the pooled session immediately when ready,
+/// or performs one single-flight async sign-in.
+async fn session(
+    address: &SmbAddress,
+    credentials: &Credentials,
+) -> Result<Arc<Session>, SmbError> {
+    let account = account(address, credentials);
+    loop {
+        let should_connect = {
+            let mut state = account.state.lock().unwrap_or_else(|e| e.into_inner());
+            match &*state {
+                State::Ready(pooled) => return Ok(pooled.clone()),
+                s if s.refused() => return Err(SmbError::Login),
+                State::Connecting(_) => false,
+                State::Idle | State::Refused(_) => {
+                    *state = State::Connecting(Vec::new());
+                    true
+                }
+            }
+        };
+        if !should_connect {
+            WaitAccount(&account).await;
+            continue;
+        }
+
+        let mut guard = ConnectGuard {
+            account: &account,
+            armed: true,
+        };
+        let config = ClientConfig {
+            addr: socket_address(address),
+            timeout: TIMEOUT,
+            username: credentials.user.clone(),
+            password: credentials.password.clone(),
+            auto_reconnect: true,
+            // Video does not compress, so the attempt is skipped
+            compression: false,
+            ..Default::default()
+        };
+        let connected = SmbClient::connect(config).await.map_err(SmbError::from);
+        let (result, waiters) = {
+            let mut state = account.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.disarm();
+            let prev = match connected {
+                Ok(client) => {
+                    let conn = client.connection().clone();
+                    let pooled = Arc::new(Session {
+                        conn,
+                        client: AsyncMutex::new(client),
+                        trees: Mutex::new(HashMap::new()),
+                    });
+                    let res = Ok(pooled.clone());
+                    let old = std::mem::replace(&mut *state, State::Ready(pooled));
+                    (res, old)
+                }
+                Err(e) => {
+                    let next = if e == SmbError::Login {
+                        log::info!(
+                            "ntv.smb: {} refused the login of user {}; this password is not tried again for {} minutes",
+                            address.server(),
+                            credentials.user,
+                            LOGIN_COOLDOWN.as_secs() / 60
+                        );
+                        State::Refused(Instant::now())
+                    } else {
+                        State::Idle
+                    };
+                    let old = std::mem::replace(&mut *state, next);
+                    (Err(e), old)
+                }
+            };
+            let waiters = match prev.1 {
+                State::Connecting(w) => w,
+                _ => Vec::new(),
+            };
+            (prev.0, waiters)
+        };
+        for w in waiters {
+            w.wake();
+        }
+        return result;
+    }
+}
+
 /// Drops a broken connection (only this one: another caller may have signed in again already).
-fn evict(address: &SmbAddress, credentials: &Credentials, broken: &Pooled) {
+fn evict(address: &SmbAddress, credentials: &Credentials, broken: &Arc<Session>) {
     let account = account(address, credentials);
     let mut state = account.state.lock().unwrap_or_else(|e| e.into_inner());
     if matches!(&*state, State::Ready(p) if Arc::ptr_eq(p, broken)) {
@@ -168,106 +279,279 @@ fn evict(address: &SmbAddress, credentials: &Credentials, broken: &Pooled) {
     }
 }
 
-impl Session {
-    /// Connects the share (on first use) and returns its key in `trees`.
-    fn connect(&mut self, share: &str) -> Result<String, SmbError> {
-        let key = share.to_lowercase();
-        if !self.trees.contains_key(&key) {
-            let tree = block_on(self.client.connect_share(share))?;
-            self.trees.insert(key.clone(), tree);
+/// Cancel-safe guard cleaning up a pending `ShareState::Connecting` slot on drop.
+struct ShareGuard<'a> {
+    session: &'a Session,
+    key: String,
+    armed: bool,
+}
+
+impl Drop for ShareGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
         }
-        Ok(key)
+        let waiters = {
+            let mut trees = self.session.trees.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(ShareState::Connecting(w)) = trees.remove(&self.key) {
+                w
+            } else {
+                Vec::new()
+            }
+        };
+        for w in waiters {
+            w.wake();
+        }
     }
 }
 
-/// Does one thing on the connected session (holding this connection's lock); on a drop or a timeout one new connection is tried.
-fn with_session<T>(
+struct WaitShare<'a> {
+    session: &'a Session,
+    key: &'a str,
+}
+
+impl Future for WaitShare<'_> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let mut trees = self.session.trees.lock().unwrap_or_else(|e| e.into_inner());
+        match trees.get_mut(self.key) {
+            Some(ShareState::Connecting(waiters)) => {
+                if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
+                    waiters.push(cx.waker().clone());
+                }
+                Poll::Pending
+            }
+            _ => Poll::Ready(()),
+        }
+    }
+}
+
+impl Session {
+    /// Returns the cached `Arc<Tree>` for `share` without locking the SMB client on hits, or
+    /// performs one single-flight `connect_share` on first use.
+    async fn tree(&self, share: &str) -> Result<Arc<Tree>, SmbError> {
+        let key = share_key(share);
+        loop {
+            let should_connect = {
+                let mut trees = self.trees.lock().unwrap_or_else(|e| e.into_inner());
+                match trees.get(key.as_ref()) {
+                    Some(ShareState::Ready(tree)) => return Ok(tree.clone()),
+                    Some(ShareState::Connecting(_)) => false,
+                    None => {
+                        trees.insert(key.clone().into_owned(), ShareState::Connecting(Vec::new()));
+                        true
+                    }
+                }
+            };
+            if !should_connect {
+                WaitShare {
+                    session: self,
+                    key: key.as_ref(),
+                }
+                .await;
+                continue;
+            }
+
+            let key_owned = key.clone().into_owned();
+            let mut guard = ShareGuard {
+                session: self,
+                key: key_owned.clone(),
+                armed: true,
+            };
+            let connected = {
+                let mut client = self.client.lock().await;
+                client.connect_share(share).await.map_err(SmbError::from)
+            };
+            let (result, waiters) = {
+                let mut trees = self.trees.lock().unwrap_or_else(|e| e.into_inner());
+                guard.armed = false;
+                match connected {
+                    Ok(tree) => {
+                        let tree = Arc::new(tree);
+                        let old = trees.insert(key_owned, ShareState::Ready(tree.clone()));
+                        let w = match old {
+                            Some(ShareState::Connecting(w)) => w,
+                            _ => Vec::new(),
+                        };
+                        (Ok(tree), w)
+                    }
+                    Err(e) => {
+                        let old = trees.remove(&key_owned);
+                        let w = match old {
+                            Some(ShareState::Connecting(w)) => w,
+                            _ => Vec::new(),
+                        };
+                        (Err(e), w)
+                    }
+                }
+            };
+            for w in waiters {
+                w.wake();
+            }
+            return result;
+        }
+    }
+
+    /// Evicts a cached `Tree` if it is still the exact instance `stale` (e.g. after `auto_reconnect`
+    /// invalidated handles from the previous session).
+    fn evict_tree(&self, share: &str, stale: &Arc<Tree>) {
+        let key = share_key(share);
+        let mut trees = self.trees.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(trees.get(key.as_ref()), Some(ShareState::Ready(t)) if Arc::ptr_eq(t, stale)) {
+            trees.remove(key.as_ref());
+        }
+    }
+}
+
+/// Runs an async operation on a pooled session; retries once on a retryable network drop/timeout.
+async fn with_session_async<T, F, Fut>(
     address: &SmbAddress,
     credentials: &Credentials,
-    work: impl Fn(&mut Session) -> Result<T, SmbError>,
-) -> Result<T, SmbError> {
-    let attempt = || {
-        let pooled = session(address, credentials)?;
-        let result = work(&mut pooled.lock().unwrap_or_else(|e| e.into_inner()));
+    work: F,
+) -> Result<T, SmbError>
+where
+    F: Fn(Arc<Session>) -> Fut,
+    Fut: Future<Output = Result<T, SmbError>>,
+{
+    let attempt = || async {
+        let pooled = session(address, credentials).await?;
+        let result = work(pooled.clone()).await;
         if result.as_ref().is_err_and(SmbError::retryable) {
             evict(address, credentials, &pooled);
         }
         result
     };
-    match attempt() {
+    match attempt().await {
         Err(e) if e.retryable() => {
             log::info!(
                 "ntv.smb: {} connection failed, reconnecting once: {e}",
                 address.server()
             );
-            attempt()
+            attempt().await
         }
         other => other,
     }
 }
 
-/// Lists a directory (without `.` and `..`), sorted by name.
-pub fn list(address: &SmbAddress, credentials: &Credentials) -> Result<Vec<Entry>, SmbError> {
-    with_session(address, credentials, |session| {
+/// Opens a [`DirectoryReader`] lock-free on `tree` + `conn`, falling back to `&mut SmbClient` on
+/// DFS referrals (`STATUS_PATH_NOT_COVERED`) and reconnecting the share once on `HandleInvalidated`.
+async fn open_directory_reader(
+    session: &Session,
+    share: &str,
+    path: &str,
+) -> Result<DirectoryReader, SmbError> {
+    let mut tree = session.tree(share).await?;
+    for attempt in 0..2 {
+        match tree.open_directory_reader(session.conn.clone(), path).await {
+            Ok(reader) => return Ok(reader),
+            Err(e) if e.kind() == ErrorKind::DfsReferral => {
+                let mut client = session.client.lock().await;
+                let mut tree_copy = (*tree).clone();
+                return client
+                    .open_directory_reader(&mut tree_copy, path)
+                    .await
+                    .map_err(SmbError::from);
+            }
+            Err(smb2::Error::HandleInvalidated { .. }) if attempt == 0 => {
+                session.evict_tree(share, &tree);
+                tree = session.tree(share).await?;
+            }
+            Err(e) => return Err(SmbError::from(e)),
+        }
+    }
+    unreachable!("loop returns on second attempt")
+}
+
+/// Opens a [`FileReader`] lock-free on `Arc<Tree>` + `conn`, returning the reader and negotiated
+/// `MaxReadSize`. Falls back to `&mut SmbClient` only on DFS referrals.
+pub(crate) async fn open_file_reader_async(
+    address: &SmbAddress,
+    credentials: &Credentials,
+) -> Result<(FileReader, u32), SmbError> {
+    with_session_async(address, credentials, |pooled| async move {
+        let share = address.share();
         let path = address.path();
-        let key = session.connect(address.share())?;
-        // list_directory needs `&mut` on the client and on the tree: the two fields are borrowed separately
-        let tree = session.trees.get_mut(&key).expect("just connected");
-        let mut entries: Vec<Entry> = block_on(session.client.list_directory(tree, path))?
-            .into_iter()
-            .filter(|e| e.name != "." && e.name != "..")
-            .take(MAX_ENTRIES)
-            .map(|e| Entry {
-                size: if e.is_directory { 0 } else { e.size },
-                dir: e.is_directory,
-                name: e.name,
-            })
-            .collect();
+        let mut tree = pooled.tree(share).await?;
+        for attempt in 0..2 {
+            match tree.open_file_reader(pooled.conn.clone(), path).await {
+                Ok(reader) => {
+                    let max_read = pooled
+                        .conn
+                        .params()
+                        .map(|p| p.max_read_size)
+                        .unwrap_or(65_536);
+                    return Ok((reader, max_read));
+                }
+                Err(e) if e.kind() == ErrorKind::DfsReferral => {
+                    let mut client = pooled.client.lock().await;
+                    let reader = client
+                        .open_file_reader(&tree, path)
+                        .await
+                        .map_err(SmbError::from)?;
+                    let max_read = client.params().map(|p| p.max_read_size).unwrap_or(65_536);
+                    return Ok((reader, max_read));
+                }
+                Err(smb2::Error::HandleInvalidated { .. }) if attempt == 0 => {
+                    pooled.evict_tree(share, &tree);
+                    tree = pooled.tree(share).await?;
+                }
+                Err(e) => return Err(SmbError::from(e)),
+            }
+        }
+        unreachable!("loop returns on second attempt")
+    })
+    .await
+}
+
+/// Lists a directory asynchronously (without `.` and `..`), sorted by name, stopping as soon as
+/// [`MAX_ENTRIES`] entries are collected.
+pub async fn list_async(
+    address: &SmbAddress,
+    credentials: &Credentials,
+) -> Result<Vec<Entry>, SmbError> {
+    with_session_async(address, credentials, |pooled| async move {
+        let mut reader = open_directory_reader(&pooled, address.share(), address.path()).await?;
+        let mut entries = Vec::new();
+        let mut hit_cap = false;
+        while let Some(batch) = reader.next_batch().await.map_err(SmbError::from)? {
+            for e in batch {
+                if e.name == "." || e.name == ".." {
+                    continue;
+                }
+                entries.push(Entry {
+                    size: if e.is_directory { 0 } else { e.size },
+                    dir: e.is_directory,
+                    name: e.name,
+                });
+                if entries.len() >= MAX_ENTRIES {
+                    hit_cap = true;
+                    break;
+                }
+            }
+            if hit_cap {
+                break;
+            }
+        }
+        if hit_cap {
+            // Close the directory handle early instead of fetching remaining server batches.
+            let _ = reader.close().await;
+        }
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
     })
+    .await
 }
 
-/// An open file: positional reads, possibly from several threads at once. Dropping it closes the handle on the server through smb2.
-pub struct SmbFile {
-    reader: FileReader,
-}
-
-impl SmbFile {
-    /// Opens the file the address points at (read only).
-    pub fn open(address: &SmbAddress, credentials: &Credentials) -> Result<Self, SmbError> {
-        if address.path().is_empty() {
-            return Err(SmbError::WrongKind(Kind::Share));
-        }
-        with_session(address, credentials, |session| {
-            let key = session.connect(address.share())?;
-            let tree = &session.trees[&key];
-            let reader = block_on(session.client.open_file_reader(tree, address.path()))?;
-            Ok(Self { reader })
-        })
-    }
-
-    /// The file length (bytes).
-    pub fn len(&self) -> u64 {
-        self.reader.size()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// Reads `buf` from `position` (smb2 splitting it into requests of the size the server allows) up to the end of the file, returning the bytes read.
-    pub fn read_at(&self, buf: &mut [u8], position: u64) -> Result<usize, SmbError> {
-        let data = block_on(self.reader.read_at(position, buf.len() as u64))?;
-        let n = data.len().min(buf.len());
-        buf[..n].copy_from_slice(&data[..n]);
-        Ok(n)
-    }
+/// Lists a directory synchronously (without `.` and `..`), sorted by name.
+pub fn list(address: &SmbAddress, credentials: &Credentials) -> Result<Vec<Entry>, SmbError> {
+    block_on(list_async(address, credentials))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SmbFile;
 
     #[test]
     fn pool_key_includes_password_and_ignores_user_name_case() {

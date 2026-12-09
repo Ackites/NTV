@@ -1,14 +1,10 @@
 //! External subtitle pairing: the subtitle files in a directory (.srt / .ass / .ssa / .vtt) paired with the recognized videos (called once classify has grouped the works).
 //!
-//! A subtitle looks for its video by the rules below in order, stopping at the first one that pairs it:
-//! 1. Same name prefix: the subtitle's file name starts with the video's file name (without the extension) followed by a separator or nothing
-//!    ("电影.mkv" pairs "电影.chs.ass" and "电影.srt"); when several videos match, the longest name wins ("S01E01" over "S01E01.Extended");
-//! 2. Episode number: the episode number read after dropping the trailing tags ("Show.S01E02.chs.srt", "第02集.ass", "05.srt"), paired with the episodes of the same season and number
-//!    (all versions of that episode are paired); with several shows in the directory the title has to match as well;
-//! 3. The only movie: when exactly one movie (not split into parts) is recognized in the directory, all remaining subtitles go to every version of it ("Subs/2_English.srt").
-//!
-//! Subtitles inside a subtitle folder (Subs, 字幕): the plugin lists that folder and hands its files back to classify with `folder` (the index of the subtitle folder), and they are paired just like the ones on this level.
-//! The subtitle's name and language come from the tags at the end of its file name ([`subtitle_label`](super::subtitle_label)).
+//! Uses pre-built O(1) hash indices (`by_stem` for Rule 1 prefix matching from longest separator
+//! boundary backwards, and `by_episode` for Rule 2 episode matching) plus episode numbers carried
+//! directly from `group_videos` (zero duplicate `parse_name` calls).
+
+use std::collections::HashMap;
 
 use serde::Serialize;
 
@@ -52,10 +48,8 @@ struct Candidate<'a> {
 type Position = (usize, usize, usize);
 
 /// One video in a line: where it sits in `works` plus the information pairing needs.
-struct Video<'a> {
+struct Video {
     at: Position,
-    stem: &'a str,
-    episode: Option<u32>,
     season: Option<u32>,
 }
 
@@ -77,41 +71,97 @@ pub(super) fn attach(works: &mut [Work], entries: &[ShelfEntry]) {
     if candidates.is_empty() {
         return;
     }
-    let videos = videos_of(works, entries);
+
+    // Build O(1) stem and episode lookup indices in a single pass over `works` (zero re-parsing).
+    let mut videos: Vec<Video> = Vec::new();
+    let mut by_stem: HashMap<String, Vec<Position>> = HashMap::new();
+    let mut by_episode: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (w, work) in works.iter().enumerate() {
+        for (l, line) in work.lines.iter().enumerate() {
+            for (f, file) in line.files.iter().enumerate() {
+                let name = entries[file.index].name.as_str();
+                let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+                let at = (w, l, f);
+                let v_idx = videos.len();
+                videos.push(Video {
+                    at,
+                    season: work.season,
+                });
+                if !stem.is_empty() {
+                    by_stem
+                        .entry(stem.to_ascii_lowercase())
+                        .or_default()
+                        .push(at);
+                }
+                if work.kind == WorkKind::Tv
+                    && let Some(ep) = file.episode
+                {
+                    by_episode.entry(ep).or_default().push(v_idx);
+                }
+            }
+        }
+    }
     if videos.is_empty() {
         return;
     }
-    let shows: Vec<&Work> = works
+
+    let show_count = works
         .iter()
         .filter(|w| w.kind == WorkKind::Tv && w.folder.is_none() && !w.lines.is_empty())
-        .collect();
+        .count();
     let lone_movie = lone_movie(works);
+    // Pre-normalize show titles/aliases once only when multiple shows exist (needed for Rule 2 disambiguation).
+    let show_titles: Vec<Vec<String>> = if show_count > 1 {
+        works
+            .iter()
+            .map(|w| {
+                std::iter::once(&w.title)
+                    .chain(&w.aliases)
+                    .map(|n| normalize(n))
+                    .filter(|n| !n.is_empty())
+                    .collect()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let mut found: Vec<(Position, WorkSubtitle)> = Vec::new();
+    let mut lower_buf = String::new();
     for c in &candidates {
-        let (hits, label) = match by_prefix(c, &videos) {
-            Some(hit) => hit,
+        let (hits, label) = match by_prefix_indexed(c, &by_stem, &mut lower_buf) {
+            Some((hits, label)) => (hits.to_vec(), label),
             None => {
                 let (core, label) = split_label(c.stem);
                 let parsed = parse_name(core);
                 let hits: Vec<Position> = match (parsed.episode, lone_movie) {
-                    (Some(episode), _) if !shows.is_empty() => {
-                        let title_ok = |v: &Video| {
-                            shows.len() == 1 || {
-                                let work = &works[v.at.0];
-                                !parsed.title.is_empty() && same_title(&parsed.title, work)
-                            }
-                        };
-                        videos
-                            .iter()
-                            .filter(|v| v.episode == Some(episode))
-                            .filter(|v| {
-                                parsed.season.is_none()
+                    (Some(episode), _) if show_count > 0 => {
+                        let norm_title = (show_count > 1 && !parsed.title.is_empty())
+                            .then(|| normalize(&parsed.title));
+                        by_episode
+                            .get(&episode)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|&v_idx| {
+                                let v = &videos[v_idx];
+                                let season_ok = parsed.season.is_none()
                                     || v.season.is_none()
-                                    || parsed.season == v.season
+                                    || parsed.season == v.season;
+                                if !season_ok {
+                                    return None;
+                                }
+                                if show_count > 1 {
+                                    let t = norm_title.as_deref()?;
+                                    let titles = &show_titles[v.at.0];
+                                    if !titles
+                                        .iter()
+                                        .any(|n| n.contains(t) || t.contains(n.as_str()))
+                                    {
+                                        return None;
+                                    }
+                                }
+                                Some(v.at)
                             })
-                            .filter(|v| title_ok(v))
-                            .map(|v| v.at)
                             .collect()
                     }
                     (_, Some(movie)) => videos
@@ -147,49 +197,31 @@ pub(super) fn attach(works: &mut [Work], entries: &[ShelfEntry]) {
     for work in works.iter_mut() {
         for line in &mut work.lines {
             for file in &mut line.files {
-                file.subtitles.sort_by(|a, b| {
-                    (rank(a.language), &entries[a.index].name)
-                        .cmp(&(rank(b.language), &entries[b.index].name))
-                });
+                if file.subtitles.len() > 1 {
+                    file.subtitles.sort_by(|a, b| {
+                        (rank(a.language), &entries[a.index].name)
+                            .cmp(&(rank(b.language), &entries[b.index].name))
+                    });
+                }
             }
         }
     }
 }
 
 /// A subtitle file: its name without the extension and its format; None for subtitles the player cannot use (including image subtitles such as sub / idx / sup).
+#[inline]
 fn subtitle_of(name: &str) -> Option<(&str, SubtitleFormat)> {
     let (stem, extension) = name.rsplit_once('.')?;
-    let format = match extension.to_ascii_lowercase().as_str() {
-        "srt" => SubtitleFormat::Srt,
-        "ass" | "ssa" => SubtitleFormat::Ass,
-        "vtt" => SubtitleFormat::Vtt,
-        _ => return None,
+    let format = if extension.eq_ignore_ascii_case("srt") {
+        SubtitleFormat::Srt
+    } else if extension.eq_ignore_ascii_case("ass") || extension.eq_ignore_ascii_case("ssa") {
+        SubtitleFormat::Ass
+    } else if extension.eq_ignore_ascii_case("vtt") {
+        SubtitleFormat::Vtt
+    } else {
+        return None;
     };
     Some((stem, format))
-}
-
-/// The videos of each line (only ones outside subtitle folders end up in a line, so `folder` need not be checked here).
-fn videos_of<'a>(works: &[Work], entries: &'a [ShelfEntry]) -> Vec<Video<'a>> {
-    let mut videos = Vec::new();
-    for (w, work) in works.iter().enumerate() {
-        for (l, line) in work.lines.iter().enumerate() {
-            for (f, file) in line.files.iter().enumerate() {
-                let name = entries[file.index].name.as_str();
-                let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
-                let episode = match work.kind {
-                    WorkKind::Tv => parse_name(name).episode,
-                    WorkKind::Movie => None,
-                };
-                videos.push(Video {
-                    at: (w, l, f),
-                    stem,
-                    episode,
-                    season: work.season,
-                });
-            }
-        }
-    }
-    videos
 }
 
 /// The index in `works` of the only movie recognized in the directory when it is not split into parts.
@@ -208,30 +240,31 @@ fn lone_movie(works: &[Work]) -> Option<usize> {
     }
 }
 
-/// Rule 1: the name starts with a video's name (ASCII case insensitive, followed by a separator or the end); the longest such name wins, and every video of that name is paired.
-/// Returns the paired videos and what is left (the subtitle's tags).
-fn by_prefix<'c>(c: &Candidate<'c>, videos: &[Video]) -> Option<(Vec<Position>, &'c str)> {
-    let matched = |v: &Video| {
-        !v.stem.is_empty()
-            && c.stem
-                .get(..v.stem.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(v.stem))
-            && c.stem[v.stem.len()..]
-                .chars()
-                .next()
-                .is_none_or(is_separator)
-    };
-    let longest = videos
-        .iter()
-        .filter(|v| matched(v))
-        .map(|v| v.stem.len())
-        .max()?;
-    let hits = videos
-        .iter()
-        .filter(|v| v.stem.len() == longest && matched(v))
-        .map(|v| v.at)
-        .collect();
-    Some((hits, &c.stem[longest..]))
+/// Rule 1 (O(separators) indexed): checks the full stem first, then walks backwards across every
+/// separator boundary so the first match in `by_stem` is guaranteed to be the longest matching video stem.
+fn by_prefix_indexed<'c, 'm>(
+    c: &Candidate<'c>,
+    by_stem: &'m HashMap<String, Vec<Position>>,
+    lower_buf: &mut String,
+) -> Option<(&'m [Position], &'c str)> {
+    if c.stem.is_empty() {
+        return None;
+    }
+    lower_buf.clear();
+    lower_buf.push_str(c.stem);
+    lower_buf.make_ascii_lowercase();
+    if let Some(hits) = by_stem.get(lower_buf.as_str()) {
+        return Some((hits.as_slice(), ""));
+    }
+    for (idx, ch) in c.stem.char_indices().rev() {
+        if idx > 0
+            && is_separator(ch)
+            && let Some(hits) = by_stem.get(&lower_buf[..idx])
+        {
+            return Some((hits.as_slice(), &c.stem[idx..]));
+        }
+    }
+    None
 }
 
 /// Cuts the tag words (languages, notes) off the end of a name: (what comes before, the tags). "Show.S01E02.chs&eng" → ("Show.S01E02", ".chs&eng").
@@ -247,15 +280,6 @@ fn split_label(stem: &str) -> (&str, &str) {
         cut = sep.map_or(0, |(i, _)| i);
     }
     (&stem[..cut], &stem[cut..])
-}
-
-/// Whether the title inside the subtitle's name matches this show (its title or an alias, one containing the other).
-fn same_title(title: &str, work: &Work) -> bool {
-    let t = normalize(title);
-    std::iter::once(&work.title)
-        .chain(&work.aliases)
-        .map(|n| normalize(n))
-        .any(|n| !n.is_empty() && (n.contains(&t) || t.contains(&n)))
 }
 
 /// Ordering: Simplified, Traditional, Chinese, other languages, no language.

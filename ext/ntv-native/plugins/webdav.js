@@ -47,22 +47,45 @@ const SEARCH_LISTS = 24;
 const MAX_EXPAND = 5;
 const PROPFIND =
   '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/></d:prop></d:propfind>';
+const TRAILING_SLASHES = /\/*$/;
+const TRAILING_SLASHES_PLUS = /\/+$/;
+const STRIP_ORIGIN = /^[a-z][a-z\d+.-]*:\/\/[^/]*/i;
+const STRIP_QUERY = /[?#].*$/;
+const NORM_RE = /[\s·:：,，.!！?？'"“”-]/g;
+const HTTP_SCHEME_RE = /^https?:\/\//i;
+const M2TS_RE = /\.(m2ts|mts)$/i;
+/** Already-canonical percent-encoded root-relative hrefs that can be joined with `origin + href` without WHATWG URL parsing. */
+const SAFE_ABS_HREF = /^\/(?!\/)[A-Za-z0-9\-._~!$&'()*+,;=:@/%]+$/;
+/** Reject raw or percent-encoded dot segments (`/.`, `/..`, `/%2e`) from the string-concat fast path. */
+const DOT_SEGMENT_RE = /\/(?:\.|%2e)/i;
+
+/** Per-call memoized credentials (each call runs in a fresh context with frozen `config`). */
+/** @type {Record<string, string> | null} */
+let cachedAuth = null;
+/** @type {string | null} */
+let cachedAccountKey = null;
 
 /** The directory URL, guaranteed to end with /. */
 function root() {
-  return config.url.trim().replace(/\/*$/, "/");
+  return config.url.trim().replace(TRAILING_SLASHES, "/");
 }
 
 /**
- * The auth header: absent when no user name is filled in.
+ * The auth header: absent when no user name is filled in (memoized per call to avoid redundant Base64 FFI).
  * @returns {Record<string, string>}
  */
 function auth() {
-  return config.username ? { Authorization: "Basic " + util.base64Encode(`${config.username}:${config.password ?? ""}`) } : {};
+  if (!cachedAuth) {
+    cachedAuth = config.username
+      ? { Authorization: "Basic " + util.base64Encode(`${config.username}:${config.password ?? ""}`) }
+      : {};
+  }
+  return cachedAuth;
 }
 
 /** Percent decoding; a malformed escape (a bare % in a file name) is left as it is so the whole directory is not lost. */
 function decode(s) {
+  if (!s.includes("%")) return s;
   try {
     return decodeURIComponent(s);
   } catch {
@@ -71,22 +94,28 @@ function decode(s) {
 }
 
 /** The path of a URL (decoded, without the trailing /): used to tell whether two URLs are the same directory. */
-const pathOf = (url) => decode(url.replace(/^[a-z][a-z\d+.-]*:\/\/[^/]*/i, "").replace(/[?#].*$/, "")).replace(/\/+$/, "");
+const pathOf = (url) => decode(url.replace(STRIP_ORIGIN, "").replace(STRIP_QUERY, "")).replace(TRAILING_SLASHES_PLUS, "");
 
 /** The last level of the URL (decoded). */
-const nameOf = (url) => pathOf(url).split("/").pop() ?? "";
+const nameOf = (url) => {
+  const p = pathOf(url);
+  return p.slice(p.lastIndexOf("/") + 1);
+};
 
 /**
  * Lists a directory (Depth: 1): [{ name, url, dir, size }] without the directory itself; a directory's URL ends with /.
  * @param {string} url
+ * @param {boolean} [useHttpCache]
  */
-async function listDir(url) {
-  const r = await http.request({
+async function listDir(url, useHttpCache = false) {
+  const req = {
     method: "PROPFIND",
     url,
     headers: { ...auth(), Depth: "1", "Content-Type": "application/xml" },
     body: PROPFIND,
-  });
+    ...(useHttpCache ? { cache: LIST_TTL } : {}),
+  };
+  const r = await http.request(req);
   if (r.status === 401) {
     const challenge = (r.headers["www-authenticate"] ?? "").toLowerCase();
     if (challenge && !challenge.includes("basic")) throw new Error(i18n.pick({ en: "This WebDAV server only takes Digest authentication: turn on Basic authentication on the server", zh: "这个 WebDAV 服务器只接受 Digest 认证，请在服务器上打开 Basic 认证" }));
@@ -101,18 +130,35 @@ async function listDir(url) {
   if (r.status === 405 || r.status === 501) throw new Error(i18n.pick({ en: "This address is not a WebDAV directory", zh: "这个地址不是 WebDAV 目录" }));
   if (r.status !== 207) throw new Error(i18n.pick({ en: `WebDAV returned HTTP ${r.status}`, zh: `WebDAV 返回 HTTP ${r.status}` }));
   const self = pathOf(url);
+  const schemeEnd = url.indexOf("://");
+  const originEnd = schemeEnd >= 0 ? url.indexOf("/", schemeEnd + 3) : -1;
+  const origin = originEnd >= 0 ? url.slice(0, originEnd) : url;
   /** @type {{ name: string, url: string, dir: boolean, size: number }[]} */
   const entries = [];
   for (const n of util.parseXml(r.body).children) {
     if (n.tag !== "response") continue;
-    const href = child(n, "href").text;
-    if (!href) continue;
-    const full = util.resolveUrl(url, href);
+    /** @type {{ href: string, dir: boolean, sizeText: string | null }} */
+    const state = { href: "", dir: false, sizeText: null };
+    for (const c of n.children) {
+      if (c.tag === "href" && !state.href) state.href = c.text;
+      else extractProps(c, state);
+    }
+    if (!state.href) continue;
+    const href = state.href;
+    const full =
+      SAFE_ABS_HREF.test(href) && !DOT_SEGMENT_RE.test(href)
+        ? origin + href
+        : util.resolveUrl(url, href);
     const path = pathOf(full);
     if (path === self) continue;
-    const dir = !!find(n, "collection");
-    const size = Number(find(n, "getcontentlength")?.text ?? 0) || 0;
-    entries.push({ name: path.slice(path.lastIndexOf("/") + 1), url: dir ? full.replace(/\/*$/, "/") : full, dir, size });
+    const dir = state.dir;
+    const size = Number(state.sizeText ?? 0) || 0;
+    entries.push({
+      name: path.slice(path.lastIndexOf("/") + 1),
+      url: dir ? full.replace(TRAILING_SLASHES, "/") : full,
+      dir,
+      size,
+    });
   }
   return entries;
 }
@@ -123,23 +169,28 @@ async function listDir(url) {
  * served to another one (or to an instance with no or wrong credentials). Stores a digest, never the password.
  */
 function accountKey() {
-  return config.username ? util.hash("sha256", `${config.username}\n${config.password ?? ""}`).slice(0, 16) : "guest";
+  if (cachedAccountKey === null) {
+    cachedAccountKey = config.username
+      ? util.hash("sha256", `${config.username}\n${config.password ?? ""}`).slice(0, 16)
+      : "guest";
+  }
+  return cachedAccountKey;
 }
 
 /**
- * Lists a directory, cached for a few minutes (separated by account).
+ * Lists a directory, cached for a few minutes (separated by account, with HTTP-level single-flight coalescing).
  * @param {string} url
  */
 async function list(url) {
   const key = `list ${accountKey()} ${url}`;
   const hit = cache.get(key);
   if (hit) return /** @type {Awaited<ReturnType<typeof listDir>>} */ (JSON.parse(hit));
-  const entries = await listDir(url);
+  const entries = await listDir(url, true);
   cache.set(key, JSON.stringify(entries), LIST_TTL);
   return entries;
 }
 
-const normalize = (s) => s.toLowerCase().replace(/[\s·:：,，.!！?？'"“”-]/g, "");
+const normalize = (s) => s.toLowerCase().replace(NORM_RE, "");
 
 /** A video id: [the directory it is in, its identity within it, the directory name used when classifying]; an empty identity means "the whole directory is one work" (a season folder). */
 const workId = (dir, key, name) => JSON.stringify([dir, key, name]);
@@ -191,10 +242,10 @@ function primary(works) {
   return shows[0] ?? own[0] ?? null;
 }
 
-/** Tests the connection: lists the directory once; the URL is normalized to end with /. */
+/** Tests the connection: lists the directory once (uncached); the URL is normalized to end with /. */
 async function validate() {
-  if (!/^https?:\/\//i.test(config.url.trim())) throw new Error(i18n.pick({ en: "The address should start with http:// or https://", zh: "地址应以 http:// 或 https:// 开头" }));
-  await listDir(root());
+  if (!HTTP_SCHEME_RE.test(config.url.trim())) throw new Error(i18n.pick({ en: "The address should start with http:// or https://", zh: "地址应以 http:// 或 https:// 开头" }));
+  await listDir(root(), false);
   return { url: root() };
 }
 
@@ -259,10 +310,15 @@ async function shelveWithSubtitles(dir, name) {
   const entries = await list(dir);
   const shelf = media.classify(name, entries);
   if (shelf.subtitleFolders.length === 0) return { entries, works: shelf.works };
+  // List all subtitle folders concurrently instead of serially.
+  const subLists = await Promise.all(
+    shelf.subtitleFolders.map((i) => list(entries[i].url).catch(() => [])),
+  );
   /** @type {(typeof entries[number] & { folder?: number })[]} */
   const all = [...entries];
-  for (const i of shelf.subtitleFolders) {
-    for (const e of await list(entries[i].url).catch(() => [])) if (!e.dir) all.push({ ...e, folder: i });
+  for (let k = 0; k < shelf.subtitleFolders.length; k++) {
+    const folder = shelf.subtitleFolders[k];
+    for (const e of subLists[k]) if (!e.dir) all.push({ ...e, folder });
   }
   return { entries: all, works: media.classify(name, all).works };
 }
@@ -274,14 +330,16 @@ async function detail(id) {
   const work = ref.key ? works.find((w) => w.key === ref.key) : primary(works);
   if (!work) return null;
   const base = { id, title: work.title, year: work.year, kind: work.kind, aliases: work.aliases };
+  const epHeaders = auth();
+  const epConnections = Number(config.connections) || 1;
   // A file on a cloud drive mount does not always carry a .mp4-style extension to judge by, so the host is told it is directly playable
   /** @param {string} url @param {string} name @param {NTV.WorkSubtitle[]} [subtitles] */
   const episode = (url, name, subtitles = []) => ({
     name,
     url,
     playable: true,
-    headers: auth(),
-    connections: Number(config.connections) || 1,
+    headers: epHeaders,
+    connections: epConnections,
     subtitles: subtitles.map((s) => ({ url: entries[s.index].url, format: s.format, name: s.name, language: s.language })),
   });
   if (work.disc) {
@@ -303,7 +361,7 @@ async function discMain(entries) {
   const bdmv = dir(entries, "BDMV");
   const stream = bdmv && dir(await list(bdmv.url), "STREAM");
   if (!stream) return null;
-  const clips = (await list(stream.url)).filter((e) => !e.dir && /\.(m2ts|mts)$/i.test(e.name));
+  const clips = (await list(stream.url)).filter((e) => !e.dir && M2TS_RE.test(e.name));
   return clips.sort((a, b) => b.size - a.size)[0] ?? null;
 }
 
@@ -317,17 +375,23 @@ async function browse(path) {
   return { items, folders: folders.map((e) => ({ path: e.url, name: e.name })) };
 }
 
-function child(node, tag) {
-  return node.children.find((c) => c.tag === tag) || { text: "", children: [] };
-}
-
-function find(node, tag) {
-  if (node.tag === tag) return node;
-  for (const c of node.children) {
-    const hit = find(c, tag);
-    if (hit) return hit;
+/**
+ * Single-pass DFS extraction of WebDAV `collection` and `getcontentlength` properties within a `<response>` subtree.
+ * @param {NTV.XmlElement} node
+ * @param {{ href: string, dir: boolean, sizeText: string | null }} state
+ */
+function extractProps(node, state) {
+  if (node.tag === "collection") {
+    state.dir = true;
+    return;
   }
-  return null;
+  if (node.tag === "getcontentlength") {
+    if (state.sizeText === null) state.sizeText = node.text;
+    return;
+  }
+  for (const c of node.children) {
+    extractProps(c, state);
+  }
 }
 
 /** @type {NTV.Source} */

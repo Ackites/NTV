@@ -13,8 +13,9 @@ mod subtitle_label;
 mod subtitles;
 mod words;
 
-pub use classify::{ShelfEntry, classify};
-pub use parse::parse_name;
+pub use classify::{Shelf, ShelfEntry, Work, WorkFile, WorkKind, WorkLine, classify};
+pub use parse::{ParsedName, parse_name};
+pub use subtitles::{SubtitleFormat, WorkSubtitle};
 
 #[cfg(test)]
 mod classify_tests;

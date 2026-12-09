@@ -184,6 +184,7 @@ fn execute(options: &Options) -> Result<Value, String> {
         shares: Rc::new(NetworkShares),
         storage: storage.clone(),
         memo: Memo::new(),
+        http_cache: crate::infrastructure::script::HttpCache::new(),
         timer: Rc::new(CliTimer),
         cancel: CancelToken::default(),
         deadline: CALL_DEADLINE,

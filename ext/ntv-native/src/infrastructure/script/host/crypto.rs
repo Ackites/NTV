@@ -24,11 +24,9 @@ use base64::Engine;
 use num_bigint::BigUint;
 use pkcs1::der::{Decode, asn1::UintRef};
 use rquickjs::{Coerced, Ctx, Function, Object, Value as JsValue, function::Opt};
-use serde_json::{Map, Value};
 
 use super::js_error;
 use crate::i18n::tr;
-use crate::infrastructure::script::from_js;
 
 /// At most this many bytes per `randomBytes` call.
 const MAX_RANDOM: usize = 1024;
@@ -56,15 +54,17 @@ pub(crate) enum Encoding {
 
 impl Encoding {
     pub(crate) fn parse(name: &str) -> Result<Self, String> {
-        Ok(match name.to_ascii_lowercase().as_str() {
-            "utf8" | "utf-8" => Self::Utf8,
-            "hex" => Self::Hex,
-            "base64" | "base64url" => Self::Base64,
-            "latin1" | "binary" => Self::Latin1,
-            other => {
-                return Err(tr!("host.crypto.encoding", name = other));
-            }
-        })
+        if name.eq_ignore_ascii_case("utf8") || name.eq_ignore_ascii_case("utf-8") {
+            Ok(Self::Utf8)
+        } else if name.eq_ignore_ascii_case("hex") {
+            Ok(Self::Hex)
+        } else if name.eq_ignore_ascii_case("base64") || name.eq_ignore_ascii_case("base64url") {
+            Ok(Self::Base64)
+        } else if name.eq_ignore_ascii_case("latin1") || name.eq_ignore_ascii_case("binary") {
+            Ok(Self::Latin1)
+        } else {
+            Err(tr!("host.crypto.encoding", name = name))
+        }
     }
 
     pub(crate) fn decode(self, text: &str) -> Result<Vec<u8>, String> {
@@ -72,6 +72,16 @@ impl Encoding {
             Self::Utf8 => Ok(text.as_bytes().to_vec()),
             Self::Hex => hex::decode(text.trim()).map_err(|e| tr!("host.crypto.hex", reason = e)),
             Self::Base64 => {
+                let trimmed = text.trim().trim_end_matches('=');
+                // Fast path: standard unpadded base64 without URL-safe chars or embedded whitespace.
+                if !trimmed
+                    .bytes()
+                    .any(|b| matches!(b, b'-' | b'_' | b'=') || b.is_ascii_whitespace())
+                {
+                    return base64::engine::general_purpose::STANDARD_NO_PAD
+                        .decode(trimmed)
+                        .map_err(|e| tr!("host.crypto.base64", reason = e));
+                }
                 let cleaned: String = text
                     .trim()
                     .chars()
@@ -144,7 +154,7 @@ fn symmetric<'js>(
         "crypto.decrypt"
     };
     let run = || -> Result<String, String> {
-        let options = object(ctx, options, what)?;
+        let options = object(options, what)?;
         let encodings = Encodings::read(
             &options,
             if encrypting {
@@ -153,29 +163,29 @@ fn symmetric<'js>(
                 ("base64", "utf8")
             },
         )?;
-        let text = |key: &str| options.get(key).and_then(Value::as_str);
-        let cipher = text("cipher")
+        let cipher = opt_str(&options, "cipher")
             .ok_or_else(|| tr!("host.crypto.missing", what = what, field = "cipher"))?
             .to_ascii_lowercase();
-        let pad = match text("padding").map(str::to_ascii_lowercase).as_deref() {
-            None | Some("pkcs7") | Some("pkcs5") => Pad::Pkcs7,
-            Some("zero") => Pad::Zero,
-            Some("none") => Pad::None,
+        let pad = match opt_str(&options, "padding").as_deref() {
+            None => Pad::Pkcs7,
+            Some(s) if s.eq_ignore_ascii_case("pkcs7") || s.eq_ignore_ascii_case("pkcs5") => {
+                Pad::Pkcs7
+            }
+            Some(s) if s.eq_ignore_ascii_case("zero") => Pad::Zero,
+            Some(s) if s.eq_ignore_ascii_case("none") => Pad::None,
             Some(other) => return Err(tr!("host.crypto.padding", name = other)),
         };
+        let key_text = opt_str(&options, "key")
+            .ok_or_else(|| tr!("host.crypto.missing", what = what, field = "key"))?;
+        let data_text = opt_str(&options, "data")
+            .ok_or_else(|| tr!("host.crypto.missing", what = what, field = "data"))?;
         let job = Job {
-            key: encodings.key.decode(
-                text("key")
-                    .ok_or_else(|| tr!("host.crypto.missing", what = what, field = "key"))?,
-            )?,
-            iv: match text("iv") {
-                Some(iv) => encodings.iv.decode(iv)?,
+            key: encodings.key.decode(&key_text)?,
+            iv: match opt_str(&options, "iv") {
+                Some(iv) => encodings.iv.decode(&iv)?,
                 None => Vec::new(),
             },
-            data: encodings.data.decode(
-                text("data")
-                    .ok_or_else(|| tr!("host.crypto.missing", what = what, field = "data"))?,
-            )?,
+            data: encodings.data.decode(&data_text)?,
             cipher,
             pad,
         };
@@ -194,15 +204,15 @@ struct Encodings {
 }
 
 impl Encodings {
-    fn read(options: &Map<String, Value>, (data, output): (&str, &str)) -> Result<Self, String> {
-        let given = options.get("encoding").and_then(Value::as_object);
+    fn read(options: &Object<'_>, (data, output): (&str, &str)) -> Result<Self, String> {
+        let given = options
+            .get::<_, JsValue>("encoding")
+            .ok()
+            .and_then(JsValue::into_object)
+            .filter(|o| !o.is_array());
         let pick = |name: &str, default: &str| {
-            Encoding::parse(
-                given
-                    .and_then(|g| g.get(name))
-                    .and_then(Value::as_str)
-                    .unwrap_or(default),
-            )
+            let val = given.as_ref().and_then(|g| opt_str(g, name));
+            Encoding::parse(val.as_deref().unwrap_or(default))
         };
         Ok(Self {
             key: pick("key", "utf8")?,
@@ -362,27 +372,31 @@ fn run_cipher(job: &Job, encrypting: bool) -> Result<Vec<u8>, String> {
 /// or just the Base64 key body (as login pages often give it). Padding: `pkcs1` (the default, which is what JSEncrypt uses), `oaep-sha1` and `oaep-sha256`.
 fn rsa_encrypt<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<String> {
     let run = || -> Result<String, String> {
-        let options = object(&ctx, options, "crypto.rsaEncrypt")?;
+        let options = object(options, "crypto.rsaEncrypt")?;
         let encodings = Encodings::read(&options, ("utf8", "base64"))?;
-        let text = |key: &str| options.get(key).and_then(Value::as_str);
-        let key = public_key(text("publicKey").ok_or_else(|| {
+        let pub_key = opt_str(&options, "publicKey").ok_or_else(|| {
             tr!(
                 "host.crypto.missing",
                 what = "crypto.rsaEncrypt",
                 field = "publicKey"
             )
-        })?)?;
-        let data = encodings.data.decode(text("data").ok_or_else(|| {
+        })?;
+        let key = public_key(&pub_key)?;
+        let data_text = opt_str(&options, "data").ok_or_else(|| {
             tr!(
                 "host.crypto.missing",
                 what = "crypto.rsaEncrypt",
                 field = "data"
             )
-        })?)?;
-        let padded = match text("padding").map(str::to_ascii_lowercase).as_deref() {
-            None | Some("pkcs1") => pkcs1_pad(&data, key.size)?,
-            Some("oaep-sha1") => oaep_pad(&data, key.size, "sha1")?,
-            Some("oaep-sha256") => oaep_pad(&data, key.size, "sha256")?,
+        })?;
+        let data = encodings.data.decode(&data_text)?;
+        let padded = match opt_str(&options, "padding").as_deref() {
+            None => pkcs1_pad(&data, key.size)?,
+            Some(s) if s.eq_ignore_ascii_case("pkcs1") => pkcs1_pad(&data, key.size)?,
+            Some(s) if s.eq_ignore_ascii_case("oaep-sha1") => oaep_pad(&data, key.size, "sha1")?,
+            Some(s) if s.eq_ignore_ascii_case("oaep-sha256") => {
+                oaep_pad(&data, key.size, "sha256")?
+            }
             Some(other) => {
                 return Err(tr!("host.crypto.rsa_padding", name = other));
             }
@@ -557,15 +571,17 @@ fn convert(
     run().map_err(|e| js_error(&ctx, e))
 }
 
-fn object<'js>(
-    ctx: &Ctx<'js>,
-    value: JsValue<'js>,
-    what: &str,
-) -> Result<Map<String, Value>, String> {
-    match from_js(ctx, value) {
-        Ok(Value::Object(map)) => Ok(map),
-        _ => Err(tr!("host.crypto.object", what = what)),
-    }
+fn object<'js>(value: JsValue<'js>, what: &str) -> Result<Object<'js>, String> {
+    value
+        .into_object()
+        .filter(|o| !o.is_array())
+        .ok_or_else(|| tr!("host.crypto.object", what = what))
+}
+
+fn opt_str(obj: &Object<'_>, key: &str) -> Option<String> {
+    let val: JsValue<'_> = obj.get(key).ok()?;
+    let s = val.into_string()?;
+    s.to_cstring().ok().map(|c| c.as_str().to_owned())
 }
 
 #[cfg(test)]

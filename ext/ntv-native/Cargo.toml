@@ -22,7 +22,7 @@ hmac = "0.13.0"
 hex = "0.4.3"
 log = "0.4.35"
 # The same crate and version as the QuickJS nsh uses to run TSX (changed together with nsh): the app carries only one engine
-rquickjs = { version = "=0.14.2", package = "quickjs-jit", default-features = false, features = ["std", "futures", "allocator"] }
+rquickjs = { version = "=0.14.2", package = "quickjs-jit", default-features = false, features = ["std", "futures", "allocator", "disable-assertions"] }
 encoding_rs = "0.8"
 futures = { version = "0.3", default-features = false, features = ["std", "executor"] }
 futures-timer = "3"
@@ -57,4 +57,15 @@ required-features = ["cli"]
 [dev-dependencies]
 nsh-core = { version = "=0.9.0", features = ["shader"] }
 ureq = "3.5"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.quickjs-jit-sys]
+opt-level = 3
 

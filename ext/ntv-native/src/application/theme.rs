@@ -3,22 +3,24 @@
 //! A shader is first checked with nsh's compiler here: one that does not compile is dropped (with a log line) and the glass falls back to the backdrop blur.
 //! Otherwise the shader view in the UI would only draw the background color and the glass would turn transparent.
 
-use super::runtime::{self, PluginError, PluginRef, decode};
+use super::runtime::{self, PluginError, PluginRef};
 use crate::{
-    domain::{Capability, PluginManifest, ThemeSpec},
+    domain::{Capability, ThemeSpec},
     infrastructure::script::Services,
 };
 
 /// The theme `theme.get()` gave.
 pub async fn theme(plugin: &PluginRef, services: Services) -> Result<ThemeSpec, PluginError> {
-    let value = runtime::call(plugin, Capability::Theme, "get", &[], services).await?;
-    let mut spec = decode::<ThemeSpec>(value, "theme.get")?.normalize();
+    let mut spec =
+        runtime::call_typed::<ThemeSpec>(plugin, Capability::Theme, "get", &[], services)
+            .await?
+            .normalize();
     if let Some(source) = &spec.glass.shader
         && let Err(e) = nsh_core::shader::Shader::compile(source)
     {
         // The theme was obtained, so the manifest was certainly readable
-        let id = PluginManifest::parse(&plugin.source)
-            .map(|m| m.id)
+        let id = crate::infrastructure::script::manifest(&plugin.source)
+            .map(|m| m.id.clone())
             .unwrap_or_default();
         log::warn!(
             "ntv.plugin[{id}]: compiling the glass shader failed, falling back to a background blur: {e}"

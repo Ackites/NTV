@@ -521,3 +521,18 @@ fn detail_after_search_with_lines_sends_no_request() {
     block_on(detail(&other, services, &id)).unwrap();
     assert_eq!(site.log.borrow().len(), 3);
 }
+
+#[test]
+fn v8_site_caches_videolist_preference() {
+    let site = Site::new(&[("videolist", body(ONE))]);
+    let shared = services(&site);
+    // First search tries ac=detail (404), falls back to ac=videolist (200), and remembers V8.
+    let first = block_on(search(&plugin(API), shared.clone(), "甲", 1)).unwrap();
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(site.log.borrow().len(), 2);
+    // Subsequent search skips ac=detail and goes straight to ac=videolist (1 request).
+    let second = block_on(search(&plugin(API), shared, "乙", 1)).unwrap();
+    assert_eq!(second.items.len(), 1);
+    assert_eq!(site.log.borrow().len(), 3);
+    assert!(site.log.borrow()[2].contains("ac=videolist"));
+}

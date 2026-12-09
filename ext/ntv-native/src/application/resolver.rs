@@ -1,9 +1,9 @@
 //! The web resolver use cases (the `resolver` extension point): handing a web play page and the like to a plugin that declares it can resolve it, getting a directly playable media URL back.
 //! Which plugin can resolve which URL is decided by the manifest's `@match` (TSX picks with `Plugins.hostAllowed`).
 
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::runtime::{self, PluginError, PluginRef, decode};
+use super::runtime::{self, PluginError, PluginRef};
 use crate::i18n::tr;
 use crate::{
     domain::{Capability, Resolved},
@@ -16,7 +16,7 @@ pub async fn resolve(
     services: Services,
     url: &str,
 ) -> Result<Option<Resolved>, PluginError> {
-    match runtime::call(
+    match runtime::call_typed::<Option<Resolved>>(
         plugin,
         Capability::Resolver,
         "resolve",
@@ -25,8 +25,8 @@ pub async fn resolve(
     )
     .await?
     {
-        Value::Null => Ok(None),
-        value => decode::<Resolved>(value, "resolve")?
+        None => Ok(None),
+        Some(resolved) => resolved
             .normalize()
             .map(Some)
             .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.resolve_url"))),

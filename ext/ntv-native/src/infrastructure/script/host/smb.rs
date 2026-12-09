@@ -4,24 +4,20 @@
 //! |---|---|
 //! | `list(url, { username?, password? }?)` | Lists the directory `smb://host[:port]/share/path`: `[{ name, dir, size }]`, sorted by name, without `.` and `..`, at most ten thousand entries; a guest without a user name |
 //!
-//! The host must be among the plugin's declared `@hosts` (the same rules as `http`). Reading files does not happen here: an episode writes an `smb://` URL and
-//! an `Authorization: Basic` header and the player reads it itself (ntv-player's `SmbDataSource`).
-//!
-//! SMB is synchronous (blocking), so every listing runs on its own thread while the plugin thread only waits for the result; on cancellation or at the deadline it stops waiting
-//! (that thread ends by itself within ntv-smb's timeout).
+//! The host must be among the plugin's declared `@hosts` (the same rules as `http`). Listings run
+//! asynchronously via `ntv_smb::list_async` (polled directly on the worker's `LocalPool` via `smb2`'s
+//! `smol` reactor, spawning zero OS threads and cancelling cleanly on drop).
 
 use std::{future::Future, pin::Pin};
 
 use ntv_smb::{Credentials, Entry, SmbAddress, SmbError};
 use rquickjs::{
-    Coerced, Ctx, Function, Object, Value as JsValue,
+    Array, Atom, Coerced, Ctx, Function, Object, Value as JsValue,
     function::{Async, Opt},
 };
-use serde_json::{Value, json};
 
 use super::{host, http::host_allowed, js_error, stop_error};
 use crate::i18n::tr;
-use crate::infrastructure::script::{from_js, to_js};
 
 pub type ShareFuture = Pin<Box<dyn Future<Output = Result<Vec<Entry>, SmbError>>>>;
 
@@ -30,24 +26,12 @@ pub trait Shares {
     fn list(&self, address: SmbAddress, credentials: Credentials) -> ShareFuture;
 }
 
-/// Real SMB: a separate thread calls ntv-smb.
+/// Real SMB: polls `ntv_smb::list_async` directly on the worker executor (zero OS threads spawned).
 pub struct NetworkShares;
 
 impl Shares for NetworkShares {
     fn list(&self, address: SmbAddress, credentials: Credentials) -> ShareFuture {
-        let (tx, rx) = futures::channel::oneshot::channel();
-        let spawned = std::thread::Builder::new()
-            .name("ntv-smb-list".to_owned())
-            .spawn(move || {
-                let _ = tx.send(ntv_smb::list(&address, &credentials));
-            });
-        Box::pin(async move {
-            if let Err(e) = spawned {
-                return Err(SmbError::Other(tr!("host.thread", reason = e)));
-            }
-            rx.await
-                .unwrap_or_else(|_| Err(SmbError::Other(tr!("host.thread_ended"))))
-        })
+        Box::pin(async move { ntv_smb::list_async(&address, &credentials).await })
     }
 }
 
@@ -55,6 +39,15 @@ pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
     let smb = Object::new(ctx.clone())?;
     smb.set("list", Function::new(ctx.clone(), Async(list))?)?;
     ctx.globals().set("smb", smb)
+}
+
+fn opt_str(obj: &Object<'_>, key: &str) -> String {
+    obj.get::<_, JsValue>(key)
+        .ok()
+        .and_then(JsValue::into_string)
+        .and_then(|s| s.to_cstring().ok())
+        .map(|c| c.as_str().to_owned())
+        .unwrap_or_default()
 }
 
 /// `smb.list(url, { username?, password? }?)`.
@@ -68,26 +61,35 @@ async fn list<'js>(
     if !host_allowed(address.host(), &host.allowed_hosts) {
         return Err(js_error(&ctx, tr!("host.not_allowed", url = url.0.trim())));
     }
-    let credentials = match options.0.map(|v| from_js(&ctx, v)) {
-        Some(Ok(Value::Object(map))) => {
-            let text = |key: &str| {
-                map.get(key)
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned()
-            };
-            Credentials::new(&text("username"), &text("password"))
-        }
-        _ => Credentials::guest(),
+    let credentials = match options
+        .0
+        .and_then(JsValue::into_object)
+        .filter(|o| !o.is_array())
+    {
+        Some(obj) => Credentials::new(&opt_str(&obj, "username"), &opt_str(&obj, "password")),
+        None => Credentials::guest(),
     };
     let entries = host
         .guarded(host.services.shares.list(address, credentials))
         .await
         .map_err(|stop| stop_error(&ctx, stop))?
         .map_err(|e| js_error(&ctx, e.to_string()))?;
-    let value: Vec<Value> = entries
-        .into_iter()
-        .map(|e| json!({ "name": e.name, "dir": e.dir, "size": e.size }))
-        .collect();
-    to_js(&ctx, &Value::Array(value))
+
+    // Build the JS entry array directly with pre-interned Atoms (zero JSON roundtrip).
+    let a_name = Atom::from_str(ctx.clone(), "name")?;
+    let a_dir = Atom::from_str(ctx.clone(), "dir")?;
+    let a_size = Atom::from_str(ctx.clone(), "size")?;
+    let out = Array::new(ctx.clone())?;
+    for (i, e) in entries.into_iter().enumerate() {
+        let obj = Object::new(ctx.clone())?;
+        obj.set(a_name.clone(), e.name)?;
+        obj.set(a_dir.clone(), e.dir)?;
+        if let Ok(small) = i32::try_from(e.size) {
+            obj.set(a_size.clone(), small)?;
+        } else {
+            obj.set(a_size.clone(), e.size as f64)?;
+        }
+        out.set(i, obj)?;
+    }
+    Ok(out.into_value())
 }

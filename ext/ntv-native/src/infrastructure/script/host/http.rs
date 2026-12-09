@@ -15,19 +15,18 @@
 //! the credential headers are dropped ([`CREDENTIAL_HEADERS`]: the Fetch standard drops `Authorization` and curl drops `Cookie` as well),
 //! so a cloud drive's token never follows a redirect to a CDN or another site.
 
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use base64::Engine;
 use rquickjs::{
-    Coerced, Ctx, Function, Object, Value as JsValue,
+    Array, Coerced, Ctx, Function, Object, Value as JsValue,
     function::{Async, Opt},
 };
-use serde_json::{Map, Value, json};
 use url::Url;
 
 use super::{
     coded_error, host,
-    http_cache::{self, Hit, Turn},
+    http_cache::{self, CachedResponse, Hit, Turn},
     js_error, stop_error,
     ttl_cache::ttl_of,
 };
@@ -35,7 +34,6 @@ use crate::i18n::tr;
 use crate::infrastructure::{
     charset,
     http::{HttpError, Reply, Request},
-    script::{from_js, to_js},
 };
 
 /// The result of one request: the response (without following redirects) or why it failed.
@@ -66,18 +64,21 @@ async fn get<'js>(
     url: Coerced<String>,
     headers: Opt<JsValue<'js>>,
     options: Opt<JsValue<'js>>,
-) -> rquickjs::Result<String> {
-    let object = |value: Option<JsValue<'js>>| match value.map(|v| from_js(&ctx, v)) {
-        Some(Ok(Value::Object(map))) => map,
-        _ => Map::new(),
-    };
-    let headers = string_pairs(&object(headers.0));
-    let ttl = object(options.0)
-        .get("cache")
-        .and_then(Value::as_f64)
+) -> rquickjs::Result<rquickjs::String<'js>> {
+    let headers = headers
+        .0
+        .and_then(JsValue::into_object)
+        .filter(|o| !o.is_array())
+        .map(js_string_pairs)
+        .unwrap_or_default();
+    let ttl = options
+        .0
+        .and_then(JsValue::into_object)
+        .filter(|o| !o.is_array())
+        .and_then(|o| js_opt_f64(&o, "cache"))
         .and_then(ttl_of);
     let hit = cached(&ctx, Request::get(url.0, headers), true, ttl).await?;
-    let status = hit.0.status;
+    let status = hit.reply.status;
     if !(200..300).contains(&status) {
         return Err(coded_error(
             &ctx,
@@ -86,79 +87,103 @@ async fn get<'js>(
             Some(status),
         ));
     }
-    Ok(text_of(hit))
+    text_to_js(&ctx, hit)
 }
 
-/// Decodes the response body into text by encoding; when nobody else shares the response (it is not cached) the body is taken over instead of copied.
-fn text_of(hit: Hit) -> String {
+/// Decodes the response body into a QuickJS string; unshared responses move their buffer directly,
+/// while cached responses pass the lazily decoded `Arc<str>` straight to QuickJS without an extra Rust `String` copy.
+fn text_to_js<'js>(ctx: &Ctx<'js>, hit: Hit) -> rquickjs::Result<rquickjs::String<'js>> {
     match Arc::try_unwrap(hit) {
-        Ok((reply, _)) => {
-            let content_type = reply.header("content-type").map(str::to_owned);
-            charset::decode_owned(reply.body, content_type.as_deref())
+        Ok(resp) => {
+            let content_type = resp.reply.header("content-type").map(str::to_owned);
+            let decoded = charset::decode_owned(resp.reply.body, content_type.as_deref());
+            rquickjs::String::from_str(ctx.clone(), &decoded)
         }
-        Err(shared) => charset::decode(&shared.0.body, shared.0.header("content-type")),
+        Err(shared) => rquickjs::String::from_str(ctx.clone(), shared.text()),
     }
 }
 
 /// `http.request(options)`.
 async fn request<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<JsValue<'js>> {
     let usage = tr!("host.request_usage");
-    let Ok(Value::Object(options)) = from_js(&ctx, options) else {
+    let Some(options) = options.into_object().filter(|o| !o.is_array()) else {
         return Err(js_error(&ctx, usage));
     };
-    let text = |key: &str| options.get(key).and_then(Value::as_str).map(str::to_owned);
-    let url = text("url").ok_or_else(|| js_error(&ctx, tr!("host.request_url")))?;
-    let method = text("method")
+    let url = js_opt_str(&options, "url").ok_or_else(|| js_error(&ctx, tr!("host.request_url")))?;
+    let method = js_opt_str(&options, "method")
         .unwrap_or_else(|| "GET".to_owned())
         .to_ascii_uppercase();
     if method.is_empty() || !method.chars().all(|c| c.is_ascii_alphabetic()) {
         return Err(js_error(&ctx, tr!("host.method", method = method)));
     }
-    let headers = match options.get("headers") {
-        Some(Value::Object(map)) => string_pairs(map),
-        _ => Vec::new(),
-    };
+    let headers = options
+        .get::<_, JsValue>("headers")
+        .ok()
+        .and_then(JsValue::into_object)
+        .filter(|o| !o.is_array())
+        .map(js_string_pairs)
+        .unwrap_or_default();
     let request = Request {
         method,
         url,
         headers,
-        body: text("body").map(String::into_bytes),
+        body: js_opt_str(&options, "body").map(String::into_bytes),
     };
-    let follow = text("redirect").as_deref() != Some("manual");
-    let base64 = text("responseType").as_deref() == Some("base64");
-    let ttl = options
-        .get("cache")
-        .and_then(Value::as_f64)
-        .and_then(ttl_of);
+    let follow = js_opt_str(&options, "redirect").as_deref() != Some("manual");
+    let base64 = js_opt_str(&options, "responseType").as_deref() == Some("base64");
+    let ttl = js_opt_f64(&options, "cache").and_then(ttl_of);
     let hit = cached(&ctx, request, follow, ttl).await?;
-    let (status, url) = (hit.0.status, hit.1.clone());
-    let mut headers = Map::new();
-    let mut cookies = Vec::new();
-    for (name, value) in &hit.0.headers {
+    let status = hit.reply.status;
+    let final_url = hit.url.clone();
+
+    let js_headers = Object::new(ctx.clone())?;
+    let js_cookies = Array::new(ctx.clone())?;
+    let mut cookie_idx = 0usize;
+    // Track merged multi-value headers without allocating when names are unique (common case).
+    let mut merged: HashMap<&str, String> = HashMap::new();
+    let mut seen_names: Vec<&str> = Vec::with_capacity(hit.reply.headers.len());
+    for (name, value) in &hit.reply.headers {
         if name == "set-cookie" {
-            cookies.push(Value::String(value.clone()));
+            js_cookies.set(cookie_idx, value.as_str())?;
+            cookie_idx += 1;
             continue;
         }
-        // Same-named response headers are joined with ", " as the standard says
-        let merged = match headers.get(name).and_then(Value::as_str) {
-            Some(prev) => format!("{prev}, {value}"),
-            None => value.clone(),
-        };
-        headers.insert(name.clone(), Value::String(merged));
+        if let Some(prev) = merged.get_mut(name.as_str()) {
+            prev.push_str(", ");
+            prev.push_str(value);
+        } else {
+            seen_names.push(name.as_str());
+            merged.insert(name.as_str(), value.clone());
+        }
     }
-    let body = if base64 {
-        base64::engine::general_purpose::STANDARD.encode(&hit.0.body)
+    for name in seen_names {
+        if let Some(val) = merged.remove(name) {
+            js_headers.set(name, val)?;
+        }
+    }
+
+    let out = Object::new(ctx.clone())?;
+    out.set("status", status)?;
+    out.set("url", final_url)?;
+    out.set("headers", js_headers)?;
+    out.set("setCookie", js_cookies)?;
+    if base64 {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&hit.reply.body);
+        out.set("body", encoded)?;
     } else {
-        text_of(hit)
-    };
-    let result = json!({
-        "status": status,
-        "url": url,
-        "headers": headers,
-        "setCookie": cookies,
-        "body": body,
-    });
-    to_js(&ctx, &result)
+        match Arc::try_unwrap(hit) {
+            Ok(resp) => {
+                let content_type = resp.reply.header("content-type").map(str::to_owned);
+                let decoded = charset::decode_owned(resp.reply.body, content_type.as_deref());
+                out.set("body", decoded)?;
+            }
+            Err(shared) => {
+                // Pass cached decoded `&str` straight to QuickJS without an extra Rust String copy.
+                out.set("body", shared.text())?;
+            }
+        }
+    }
+    Ok(out.into_value())
 }
 
 /// Sends a request, checking the cache first when `ttl` is set and storing the result on success (the key holds the plugin id, so plugins cannot see each other's);
@@ -170,22 +195,25 @@ async fn cached(
     ttl: Option<Duration>,
 ) -> rquickjs::Result<Hit> {
     let Some(ttl) = ttl else {
-        return exchange(ctx, request, follow).await.map(Arc::new);
+        let (reply, url) = exchange(ctx, request, follow).await?;
+        return Ok(Arc::new(CachedResponse::new(reply, url)));
     };
     let host = host(ctx)?;
+    let cache = &host.services.http_cache;
     let key = http_cache::Key::new(&host.plugin, &request, follow);
     loop {
-        if let Some(hit) = http_cache::get(&key) {
+        if let Some(hit) = cache.get(&key) {
             return Ok(hit);
         }
-        match http_cache::join(&key) {
+        match cache.join(&key) {
             Turn::Leader(leader) => {
                 // The previous leader finished right in between: the cache already has it
-                if let Some(hit) = http_cache::get(&key) {
+                if let Some(hit) = cache.get(&key) {
                     return Ok(hit);
                 }
                 // On failure or interruption the leader is dropped and the waiters each start over
-                let hit = Arc::new(exchange(ctx, request, follow).await?);
+                let (reply, url) = exchange(ctx, request, follow).await?;
+                let hit = Arc::new(CachedResponse::new(reply, url));
                 leader.finish(&hit, ttl);
                 return Ok(hit);
             }
@@ -251,10 +279,28 @@ fn is_redirect(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
 
-fn string_pairs(map: &Map<String, Value>) -> Vec<(String, String)> {
-    map.iter()
-        .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
-        .collect()
+fn js_opt_str(obj: &Object<'_>, key: &str) -> Option<String> {
+    let val: JsValue<'_> = obj.get(key).ok()?;
+    let s = val.into_string()?;
+    s.to_cstring().ok().map(|c| c.as_str().to_owned())
+}
+
+fn js_opt_f64(obj: &Object<'_>, key: &str) -> Option<f64> {
+    let val: JsValue<'_> = obj.get(key).ok()?;
+    val.as_int().map(f64::from).or_else(|| val.as_float())
+}
+
+fn js_string_pairs<'js>(obj: Object<'js>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for prop in obj.props::<rquickjs::String<'js>, JsValue<'js>>() {
+        if let Ok((k, v)) = prop
+            && let Some(vs) = v.into_string()
+            && let (Ok(kc), Ok(vc)) = (k.to_cstring(), vs.to_cstring())
+        {
+            out.push((kc.as_str().to_owned(), vc.as_str().to_owned()));
+        }
+    }
+    out
 }
 
 /// Checks the URL a plugin wants to reach: it must be http / https and its host must be a declared host itself or a subdomain of one (a declaration may be written `*.example.com`;

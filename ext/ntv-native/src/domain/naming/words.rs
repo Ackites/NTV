@@ -1,118 +1,197 @@
 //! The word lists and character checks used to read names: release tags (resolution, source, codec, audio, HDR), Chinese tags, adverts, category words and extra words.
 //! All comparisons are lowercase; Chinese tags are compared as "starts with" ("中英双字", "国语中字", "全16集").
+//!
+//! Uses stack-allocated ASCII lowercasing and compiled `match` tables instead of per-word heap
+//! `to_ascii_lowercase()` allocations and linear array scans, with O(1) ASCII fast paths to skip
+//! CJK checks on ASCII tokens.
 
-/// Video file extensions (including Blu-ray's m2ts and the ISO image).
-pub(super) const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "ts", "m2ts", "mts", "rmvb", "rm",
-    "mpg", "mpeg", "vob", "iso", "3gp", "f4v", "divx", "ogv",
-];
+/// Lowercases an ASCII slice into a fixed stack buffer without heap allocation.
+/// Returns `None` if `s` is longer than `N` bytes or contains non-ASCII bytes.
+#[inline]
+pub(super) fn ascii_lower<'a, const N: usize>(s: &str, buf: &'a mut [u8; N]) -> Option<&'a str> {
+    let bytes = s.as_bytes();
+    if bytes.len() > N {
+        return None;
+    }
+    for (dst, &b) in buf[..bytes.len()].iter_mut().zip(bytes) {
+        if !b.is_ascii() {
+            return None;
+        }
+        *dst = b.to_ascii_lowercase();
+    }
+    // SAFETY: All copied bytes are verified ASCII, hence valid UTF-8.
+    Some(unsafe { std::str::from_utf8_unchecked(&buf[..bytes.len()]) })
+}
 
-/// The other extensions recognized and stripped (subtitles, images, notes): those files are not videos.
-pub(super) const OTHER_EXTENSIONS: &[&str] = &[
-    "srt", "ass", "ssa", "vtt", "sub", "idx", "sup", "nfo", "txt", "jpg", "jpeg", "png", "webp",
-    "torrent", "url", "md", "zip", "rar", "7z", "strm",
-];
+/// Whether `ext` (case-insensitive ASCII) is a recognized video file extension (including m2ts and iso).
+#[inline]
+pub(super) fn is_video_extension(ext: &str) -> bool {
+    let mut buf = [0u8; 8];
+    let Some(lower) = ascii_lower(ext, &mut buf) else {
+        return false;
+    };
+    matches!(
+        lower,
+        "mp4"
+            | "mkv"
+            | "avi"
+            | "mov"
+            | "wmv"
+            | "flv"
+            | "webm"
+            | "m4v"
+            | "ts"
+            | "m2ts"
+            | "mts"
+            | "rmvb"
+            | "rm"
+            | "mpg"
+            | "mpeg"
+            | "vob"
+            | "iso"
+            | "3gp"
+            | "f4v"
+            | "divx"
+            | "ogv"
+    )
+}
 
-/// Release tags (whole words): their presence means the title ends there. Words that would hit titles by mistake (max, web, it, cam, ma) are left out.
-const RELEASE_TAGS: &[&str] = &[
-    // Source
-    "bluray",
-    "blu-ray",
-    "bdrip",
-    "brrip",
-    "bdremux",
-    "remux",
-    "web-dl",
-    "webdl",
-    "webrip",
-    "hdtv",
-    "dvdrip",
-    "dvd",
-    "hdrip",
-    "hdtc",
-    "tvrip",
-    "dvdscr",
-    "uhdtv",
-    // Codec
-    "x264",
-    "x265",
-    "h264",
-    "h265",
-    "hevc",
-    "avc",
-    "av1",
-    "vp9",
-    "xvid",
-    "divx",
-    "10bit",
-    "8bit",
-    "12bit",
-    "hi10p",
-    // Audio
-    "aac",
-    "ac3",
-    "eac3",
-    "dd",
-    "ddp",
-    "dd+",
-    "dts",
-    "dts-hd",
-    "dts-x",
-    "dtsx",
-    "truehd",
-    "atmos",
-    "flac",
-    "mp3",
-    "opus",
-    "lpcm",
-    // HDR
-    "hdr",
-    "hdr10",
-    "hdr10+",
-    "hlg",
-    "dv",
-    "dovi",
-    "sdr",
-    "dolby",
-    // Editions, platforms, subtitles
-    "imax",
-    "extended",
-    "unrated",
-    "uncut",
-    "remastered",
-    "proper",
-    "repack",
-    "internal",
-    "criterion",
-    "3d",
-    "hsbs",
-    "multi",
-    "subbed",
-    "dubbed",
-    "chs",
-    "cht",
-    "gb",
-    "big5",
-    "amzn",
-    "nf",
-    "netflix",
-    "dsnp",
-    "hmax",
-    "atvp",
-    "itunes",
-    "hq",
-    "hfr",
-    "60fps",
-    "120fps",
-    // Resolution aliases
-    "uhd",
-    "fhd",
-    "hd",
-    "sd",
-    "4k",
-    "8k",
-    "2k",
-];
+/// Whether `ext` (case-insensitive ASCII) is another recognized non-video extension to strip.
+#[inline]
+pub(super) fn is_other_extension(ext: &str) -> bool {
+    let mut buf = [0u8; 12];
+    let Some(lower) = ascii_lower(ext, &mut buf) else {
+        return false;
+    };
+    matches!(
+        lower,
+        "srt"
+            | "ass"
+            | "ssa"
+            | "vtt"
+            | "sub"
+            | "idx"
+            | "sup"
+            | "nfo"
+            | "txt"
+            | "jpg"
+            | "jpeg"
+            | "png"
+            | "webp"
+            | "torrent"
+            | "url"
+            | "md"
+            | "zip"
+            | "rar"
+            | "7z"
+            | "strm"
+    )
+}
+
+/// Exact-match release tags (lowercase ASCII). Words that hit titles by mistake (max, web, it, cam, ma) are excluded.
+#[inline]
+fn is_release_tag_lower(w: &str) -> bool {
+    matches!(
+        w,
+        // Source
+        "bluray"
+            | "blu-ray"
+            | "bdrip"
+            | "brrip"
+            | "bdremux"
+            | "remux"
+            | "web-dl"
+            | "webdl"
+            | "webrip"
+            | "hdtv"
+            | "dvdrip"
+            | "dvd"
+            | "hdrip"
+            | "hdtc"
+            | "tvrip"
+            | "dvdscr"
+            | "uhdtv"
+            // Codec
+            | "x264"
+            | "x265"
+            | "h264"
+            | "h265"
+            | "hevc"
+            | "avc"
+            | "av1"
+            | "vp9"
+            | "xvid"
+            | "divx"
+            | "10bit"
+            | "8bit"
+            | "12bit"
+            | "hi10p"
+            // Audio
+            | "aac"
+            | "ac3"
+            | "eac3"
+            | "dd"
+            | "ddp"
+            | "dd+"
+            | "dts"
+            | "dts-hd"
+            | "dts-x"
+            | "dtsx"
+            | "truehd"
+            | "atmos"
+            | "flac"
+            | "mp3"
+            | "opus"
+            | "lpcm"
+            // HDR
+            | "hdr"
+            | "hdr10"
+            | "hdr10+"
+            | "hlg"
+            | "dv"
+            | "dovi"
+            | "sdr"
+            | "dolby"
+            // Editions, platforms, subtitles
+            | "imax"
+            | "extended"
+            | "unrated"
+            | "uncut"
+            | "remastered"
+            | "proper"
+            | "repack"
+            | "internal"
+            | "criterion"
+            | "3d"
+            | "hsbs"
+            | "multi"
+            | "subbed"
+            | "dubbed"
+            | "chs"
+            | "cht"
+            | "gb"
+            | "big5"
+            | "amzn"
+            | "nf"
+            | "netflix"
+            | "dsnp"
+            | "hmax"
+            | "atvp"
+            | "itunes"
+            | "hq"
+            | "hfr"
+            | "60fps"
+            | "120fps"
+            // Resolution aliases
+            | "uhd"
+            | "fhd"
+            | "hd"
+            | "sd"
+            | "4k"
+            | "8k"
+            | "2k"
+    )
+}
 
 /// Audio tag prefixes that carry a number (DDP5, AAC2, DTS5 and so on, whose trailing .1 got split off).
 const AUDIO_PREFIXES: &[&str] = &[
@@ -175,42 +254,6 @@ const CJK_TAGS: &[&str] = &[
     "每周",
 ];
 
-/// Category words and subtitle notes inside brackets: the whole bracket is dropped ("[国漫]", "[GB]", "[内封]").
-const BRACKET_LABELS: &[&str] = &[
-    "国漫",
-    "日漫",
-    "美漫",
-    "动漫",
-    "动画",
-    "番剧",
-    "新番",
-    "美剧",
-    "韩剧",
-    "日剧",
-    "英剧",
-    "国产剧",
-    "港剧",
-    "台剧",
-    "泰剧",
-    "电影",
-    "剧集",
-    "综艺",
-    "纪录片",
-    "国语",
-    "粤语",
-    "中字",
-    "简体",
-    "繁体",
-    "简中",
-    "繁中",
-    "简日",
-    "繁日",
-    "内封",
-    "外挂",
-    "完结",
-    "合集",
-];
-
 /// Adverts and release group marks: a bracket containing one of these is a site or a fansub group, not a title.
 const AD_MARKS: &[&str] = &[
     "www.",
@@ -242,84 +285,11 @@ const AD_MARKS: &[&str] = &[
     "fansub",
 ];
 
-/// Extras, trailers and samples (whole words, lowercase).
-const EXTRA_WORDS: &[&str] = &[
-    "sample",
-    "trailer",
-    "teaser",
-    "featurette",
-    "featurettes",
-    "ncop",
-    "nced",
-];
-
 /// Chinese extra words (a word containing one counts).
 const CJK_EXTRA_WORDS: &[&str] = &["预告", "花絮", "片花", "特辑", "幕后"];
 
-/// Folder names that are not taken as titles (compared after normalization): filing folders such as categories, downloads and shares.
-const GENERIC_FOLDERS: &[&str] = &[
-    "电影",
-    "影视",
-    "影片",
-    "视频",
-    "剧集",
-    "电视剧",
-    "动漫",
-    "动画",
-    "综艺",
-    "纪录片",
-    "下载",
-    "新建文件夹",
-    "我的资源",
-    "分享",
-    "美剧",
-    "韩剧",
-    "日剧",
-    "英剧",
-    "国产剧",
-    "港剧",
-    "台剧",
-    "泰剧",
-    "4k电影",
-    "高清电影",
-    "movies",
-    "movie",
-    "films",
-    "film",
-    "videos",
-    "video",
-    "tv",
-    "tvshows",
-    "shows",
-    "series",
-    "anime",
-    "downloads",
-    "download",
-    "media",
-    "4k",
-];
-
-/// Subfolders that are neither descended into nor counted as a work (lowercase).
-const SKIPPED_FOLDERS: &[&str] = &[
-    "extras",
-    "extra",
-    "featurettes",
-    "sample",
-    "samples",
-    "trailers",
-    "behind the scenes",
-    "花絮",
-    "特典",
-    "预告",
-    "@eadir",
-    "#recycle",
-    "$recycle.bin",
-    "video_ts",
-    "audio_ts",
-    "certificate",
-];
-
 /// Han characters, kana and hangul (East Asian scripts: used to detect mixed Chinese and English and when joining words).
+#[inline]
 pub(super) fn is_cjk(c: char) -> bool {
     matches!(c,
         '\u{4e00}'..='\u{9fff}'
@@ -331,24 +301,41 @@ pub(super) fn is_cjk(c: char) -> bool {
     )
 }
 
+#[inline]
 pub(super) fn has_cjk(s: &str) -> bool {
+    if s.is_ascii() {
+        return false;
+    }
     s.chars().any(is_cjk)
 }
 
 /// Release tags (whole words): the listed ones, resolutions (2160p, 1080i), bit depths and audio tags carrying a number (DDP5, AAC2).
+#[inline]
 pub(super) fn is_release_tag(word: &str) -> bool {
-    let w = word.to_ascii_lowercase();
-    if RELEASE_TAGS.contains(&w.as_str()) || resolution_of(&w).is_some() {
+    let mut buf = [0u8; 24];
+    let Some(w) = ascii_lower(word, &mut buf) else {
+        return false;
+    };
+    if is_release_tag_lower(w) || resolution_of(w).is_some() {
         return true;
+    }
+    // Quick check: audio tags with numbers always end in an ASCII digit.
+    if !w.as_bytes().last().is_some_and(u8::is_ascii_digit) {
+        return false;
     }
     AUDIO_PREFIXES.iter().any(|p| {
         w.strip_prefix(p)
-            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
     })
 }
 
 /// Chinese tags (starting with a tag) and episode count notes such as "全16集" and "共16集".
+#[inline]
 pub(super) fn is_cjk_tag(word: &str) -> bool {
+    // Fast path: every CJK tag starts with a non-ASCII UTF-8 lead byte.
+    if word.as_bytes().first().is_none_or(u8::is_ascii) {
+        return false;
+    }
     if CJK_TAGS.iter().any(|t| word.starts_with(t)) {
         return true;
     }
@@ -360,6 +347,7 @@ pub(super) fn is_cjk_tag(word: &str) -> bool {
 }
 
 /// The resolution (pixel height): 2160p, 1080i, 4k, uhd and so on; None when it is not a resolution.
+#[inline]
 pub(super) fn resolution_of(lower: &str) -> Option<u32> {
     match lower {
         "4k" | "uhd" => return Some(2160),
@@ -371,13 +359,53 @@ pub(super) fn resolution_of(lower: &str) -> Option<u32> {
     let digits = lower
         .strip_suffix('p')
         .or_else(|| lower.strip_suffix('i'))?;
+    if digits.len() < 3 || digits.len() > 4 {
+        return None;
+    }
     let n: u32 = digits.parse().ok()?;
     (240..=4320).contains(&n).then_some(n)
 }
 
 pub(super) fn is_bracket_label(content: &str) -> bool {
-    let lower = content.trim().to_lowercase();
-    BRACKET_LABELS.contains(&lower.as_str())
+    let trimmed = content.trim();
+    if trimmed.is_ascii() {
+        return false;
+    }
+    matches!(
+        trimmed,
+        "国漫"
+            | "日漫"
+            | "美漫"
+            | "动漫"
+            | "动画"
+            | "番剧"
+            | "新番"
+            | "美剧"
+            | "韩剧"
+            | "日剧"
+            | "英剧"
+            | "国产剧"
+            | "港剧"
+            | "台剧"
+            | "泰剧"
+            | "电影"
+            | "剧集"
+            | "综艺"
+            | "纪录片"
+            | "国语"
+            | "粤语"
+            | "中字"
+            | "简体"
+            | "繁体"
+            | "简中"
+            | "繁中"
+            | "简日"
+            | "繁日"
+            | "内封"
+            | "外挂"
+            | "完结"
+            | "合集"
+    )
 }
 
 pub(super) fn is_ad(content: &str) -> bool {
@@ -385,34 +413,128 @@ pub(super) fn is_ad(content: &str) -> bool {
     AD_MARKS.iter().any(|m| lower.contains(m)) || lower.trim_end().ends_with('网')
 }
 
+#[inline]
 pub(super) fn is_extra_word(word: &str) -> bool {
-    let lower = word.to_ascii_lowercase();
-    EXTRA_WORDS.contains(&lower.as_str()) || CJK_EXTRA_WORDS.iter().any(|w| word.contains(w))
+    let mut buf = [0u8; 16];
+    if let Some(lower) = ascii_lower(word, &mut buf) {
+        return matches!(
+            lower,
+            "sample" | "trailer" | "teaser" | "featurette" | "featurettes" | "ncop" | "nced"
+        );
+    }
+    if word.is_ascii() {
+        return false;
+    }
+    CJK_EXTRA_WORDS.iter().any(|w| word.contains(w))
 }
 
 pub(super) fn is_generic_folder(normalized: &str) -> bool {
-    GENERIC_FOLDERS.contains(&normalized) || normalized.starts_with("来自")
+    matches!(
+        normalized,
+        "电影"
+            | "影视"
+            | "影片"
+            | "视频"
+            | "剧集"
+            | "电视剧"
+            | "动漫"
+            | "动画"
+            | "综艺"
+            | "纪录片"
+            | "下载"
+            | "新建文件夹"
+            | "我的资源"
+            | "分享"
+            | "美剧"
+            | "韩剧"
+            | "日剧"
+            | "英剧"
+            | "国产剧"
+            | "港剧"
+            | "台剧"
+            | "泰剧"
+            | "4k电影"
+            | "高清电影"
+            | "movies"
+            | "movie"
+            | "films"
+            | "film"
+            | "videos"
+            | "video"
+            | "tv"
+            | "tvshows"
+            | "shows"
+            | "series"
+            | "anime"
+            | "downloads"
+            | "download"
+            | "media"
+            | "4k"
+    ) || normalized.starts_with("来自")
 }
-
-/// Subtitle folders (lowercase): not descended into; the plugin lists them in `detail` and their subtitles are handed to classify to pair with the videos.
-const SUBTITLE_FOLDERS: &[&str] = &["subs", "sub", "subtitles", "subtitle", "字幕"];
 
 /// Subfolders not descended into: extras, system folders and subtitle folders.
 pub(super) fn is_skipped_folder(name: &str) -> bool {
-    let lower = name.trim().to_lowercase();
-    lower.starts_with('.')
-        || SKIPPED_FOLDERS.contains(&lower.as_str())
-        || SUBTITLE_FOLDERS.contains(&lower.as_str())
+    let trimmed = name.trim();
+    if trimmed.starts_with('.') {
+        return true;
+    }
+    let mut buf = [0u8; 24];
+    if let Some(lower) = ascii_lower(trimmed, &mut buf) {
+        return matches!(
+            lower,
+            "extras"
+                | "extra"
+                | "featurettes"
+                | "sample"
+                | "samples"
+                | "trailers"
+                | "behind the scenes"
+                | "@eadir"
+                | "#recycle"
+                | "$recycle.bin"
+                | "video_ts"
+                | "audio_ts"
+                | "certificate"
+                | "subs"
+                | "sub"
+                | "subtitles"
+                | "subtitle"
+        );
+    }
+    matches!(trimmed, "花絮" | "特典" | "预告" | "字幕")
 }
 
 pub(super) fn is_subtitle_folder(name: &str) -> bool {
-    SUBTITLE_FOLDERS.contains(&name.trim().to_lowercase().as_str())
+    let trimmed = name.trim();
+    let mut buf = [0u8; 16];
+    if let Some(lower) = ascii_lower(trimmed, &mut buf) {
+        return matches!(lower, "subs" | "sub" | "subtitles" | "subtitle");
+    }
+    trimmed == "字幕"
 }
 
 /// Normalization (for grouping and comparison): lowercase, keeping only letters, digits and characters.
 pub fn normalize(s: &str) -> String {
-    s.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
+    let mut out = String::with_capacity(s.len());
+    if s.is_ascii() {
+        for b in s.bytes() {
+            if b.is_ascii_alphanumeric() {
+                out.push(b.to_ascii_lowercase() as char);
+            }
+        }
+        return out;
+    }
+    for c in s.chars() {
+        if c.is_alphanumeric() {
+            if c.is_ascii() {
+                out.push(c.to_ascii_lowercase());
+            } else {
+                for lc in c.to_lowercase() {
+                    out.push(lc);
+                }
+            }
+        }
+    }
+    out
 }
