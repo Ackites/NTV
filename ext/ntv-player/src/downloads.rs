@@ -29,8 +29,8 @@ pub struct DownloadTask {
 }
 
 /// How far one download has got (the name Java's `Downloads.stateName` writes; an unrecognized one counts as queued).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase", from = "String")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum DownloadState {
     /// Queued (including one waiting to resume after a restart).
     #[default]
@@ -44,16 +44,26 @@ pub enum DownloadState {
     Removing,
 }
 
-impl From<String> for DownloadState {
-    fn from(name: String) -> Self {
-        match name.as_str() {
-            "downloading" => Self::Downloading,
-            "paused" => Self::Paused,
-            "done" => Self::Done,
-            "failed" => Self::Failed,
-            "removing" => Self::Removing,
-            _ => Self::Queued,
+impl<'de> Deserialize<'de> for DownloadState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = DownloadState;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a download state string")
+            }
+            fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<Self::Value, E> {
+                Ok(match name {
+                    "downloading" => DownloadState::Downloading,
+                    "paused" => DownloadState::Paused,
+                    "done" => DownloadState::Done,
+                    "failed" => DownloadState::Failed,
+                    "removing" => DownloadState::Removing,
+                    _ => DownloadState::Queued,
+                })
+            }
         }
+        deserializer.deserialize_str(Visitor)
     }
 }
 
@@ -119,9 +129,13 @@ impl Downloads {
     }
 }
 
-/// The download list Java wrote: an unreadable entry (broken data) is skipped on its own with a log line so the whole list is not lost.
+/// The download list Java wrote: fast single-pass direct deserialization when well-formed, falling back to per-entry
+/// recovery so one unreadable entry (broken data) is skipped with a log line instead of losing the whole list.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn parse_list(json: &str) -> Vec<DownloadItem> {
+pub(crate) fn parse_list(json: &str) -> Vec<DownloadItem> {
+    if let Ok(items) = serde_json::from_str::<Vec<DownloadItem>>(json) {
+        return items;
+    }
     let items: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_else(|e| {
         log::warn!("ntv.downloads: the download list is malformed: {e}");
         Vec::new()

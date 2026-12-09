@@ -345,3 +345,47 @@ fn file_name_patterns_and_numbers() {
     assert_eq!(number("17932819848870000001.ts"), None);
     assert_eq!(number("index.ts"), None);
 }
+
+#[test]
+fn has_endlist_handles_utf8_and_tail_boundary() {
+    // Live playlist (no #EXT-X-ENDLIST) with multi-byte UTF-8 straddling byte `len - 256` must not panic.
+    let prefix = "#EXTM3U\n#EXTINF:4,中文标题\n";
+    let mut live = String::from(prefix);
+    while live.len() < 400 {
+        live.push_str("#EXTINF:4,测试字幕\nseg.ts\n");
+    }
+    // Try every 1-byte shift across a 3-byte Chinese character so at least one lands mid-char at `len - 256`.
+    for pad in 0..8 {
+        let mut s = live.clone();
+        for _ in 0..pad {
+            s.push('a');
+        }
+        assert!(!has_endlist(&s));
+        assert!(strip("https://h/v/index.m3u8", &s).is_none());
+    }
+
+    // #EXT-X-ENDLIST straddling byte `len - 256` (followed by ~250 trailing bytes) must still be detected.
+    let trailing = format!("\n#{}", "x".repeat(249));
+    let vod_straddle = format!(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n{}#EXT-X-CUE-OUT:DURATION=12\n{}#EXT-X-CUE-IN\n{}#EXT-X-ENDLIST{trailing}",
+        segs("a", 100, 4.0),
+        segs("a", 3, 4.0),
+        segs("b", 100, 4.0),
+    );
+    assert!(has_endlist(&vod_straddle));
+    let r =
+        strip("https://h/v/index.m3u8", &vod_straddle).expect("straddling ENDLIST must be found");
+    assert_eq!(r.segments, 3);
+
+    // #EXT-X-ENDLIST before the 256-byte tail, with multi-byte UTF-8 straddling `len - 256`.
+    let utf8_tail = format!("\n#{}", "中".repeat(120));
+    let vod_utf8_tail = format!(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n{}#EXT-X-CUE-OUT:DURATION=12\n{}#EXT-X-CUE-IN\n{}#EXT-X-ENDLIST{utf8_tail}",
+        segs("a", 100, 4.0),
+        segs("a", 3, 4.0),
+        segs("b", 100, 4.0),
+    );
+    assert!(has_endlist(&vod_utf8_tail));
+    let r2 = strip("https://h/v/index.m3u8", &vod_utf8_tail).expect("ENDLIST before UTF-8 tail");
+    assert_eq!(r2.segments, 3);
+}

@@ -82,9 +82,8 @@ public final class DiscLayout {
             throw new DiscException(Texts.get("disc.not_bluray"));
         }
         Udf.Entry main = null;
-        for (Udf.Entry e : udf.list(stream)) {
-            if (!e.directory && ("m2ts".equals(Udf.extension(e.name)) || "mts".equals(Udf.extension(e.name)))
-                    && (main == null || e.size > main.size)) {
+        for (Udf.Entry e : udf.listByExtensions(stream, "m2ts", "mts")) {
+            if (!e.directory && (main == null || e.size > main.size)) {
                 main = e;
             }
         }

@@ -4,8 +4,9 @@
 
 use crate::i18n::tr;
 use std::{
+    fmt::Write as FmtWrite,
     io::{self, BufRead, BufReader, Read, Write},
-    net::{SocketAddr, TcpStream, ToSocketAddrs},
+    net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs},
     time::{Duration, Instant},
 };
 
@@ -24,9 +25,9 @@ const MAX_BODY: usize = 1024 * 1024;
 const MAX_RESPONSE: u64 = MAX_BODY as u64 + 64 * 1024;
 
 #[derive(Debug)]
-pub(super) struct Response {
-    pub(super) status: u16,
-    pub(super) body: String,
+pub(crate) struct Response {
+    pub(crate) status: u16,
+    pub(crate) body: String,
 }
 
 /// Splits `http://host:port/path`.
@@ -47,7 +48,7 @@ pub(super) fn get(url: &str) -> Result<Response, String> {
 }
 
 /// POSTs a SOAP request.
-pub(super) fn soap(url: &str, action: &str, body: &str) -> Result<Response, String> {
+pub(crate) fn soap(url: &str, action: &str, body: &str) -> Result<Response, String> {
     request(
         "POST",
         url,
@@ -66,28 +67,34 @@ fn request(
     body: &str,
 ) -> Result<Response, String> {
     let (host, port, path) = split_url(url).ok_or_else(|| tr!("cast.bad_address", url = url))?;
-    let addr: SocketAddr = (host.as_str(), port)
-        .to_socket_addrs()
-        .map_err(|e| e.to_string())?
-        .next()
-        .ok_or_else(|| tr!("cast.host_not_found", host = host))?;
+    // Fast path for LAN IP literals (nearly all DLNA devices) avoiding OS DNS resolution
+    let addr: SocketAddr = match host.parse::<IpAddr>() {
+        Ok(ip) => SocketAddr::new(ip, port),
+        Err(_) => (host.as_str(), port)
+            .to_socket_addrs()
+            .map_err(|e| e.to_string())?
+            .next()
+            .ok_or_else(|| tr!("cast.host_not_found", host = host))?,
+    };
     let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| e.to_string())?;
+    let _ = stream.set_nodelay(true);
     stream
         .set_write_timeout(Some(TIMEOUT))
         .map_err(|e| e.to_string())?;
-    let mut head = format!(
+    // Coalesce headers and body into a single buffer to send in one write syscall (avoiding Nagle + delayed-ACK stalls)
+    let mut packet = String::with_capacity(192 + path.len() + host.len() + body.len());
+    let _ = write!(
+        packet,
         "{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nContent-Length: {}\r\nUser-Agent: Android UPnP/1.1 NTV/1.0\r\n",
         body.len()
     );
     for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
+        let _ = write!(packet, "{name}: {value}\r\n");
     }
-    head.push_str("\r\n");
+    packet.push_str("\r\n");
+    packet.push_str(body);
     stream
-        .write_all(head.as_bytes())
-        .map_err(|e| e.to_string())?;
-    stream
-        .write_all(body.as_bytes())
+        .write_all(packet.as_bytes())
         .map_err(|e| e.to_string())?;
     read_response(BufReader::new(Deadline {
         stream,
@@ -113,7 +120,7 @@ impl Read for Deadline {
 }
 
 /// Reads one HTTP response, at most [`MAX_RESPONSE`] bytes in all.
-pub(super) fn read_response(reader: impl BufRead) -> Result<Response, String> {
+pub(crate) fn read_response(reader: impl BufRead) -> Result<Response, String> {
     let mut reader = reader.take(MAX_RESPONSE);
     let mut line = String::new();
     reader.read_line(&mut line).map_err(|e| e.to_string())?;
@@ -159,9 +166,11 @@ pub(super) fn read_response(reader: impl BufRead) -> Result<Response, String> {
             if size == 0 || size > MAX_BODY - body.len() {
                 break;
             }
-            let mut chunk = vec![0; size];
-            reader.read_exact(&mut chunk).map_err(|e| e.to_string())?;
-            body.extend_from_slice(&chunk);
+            let prev = body.len();
+            body.resize(prev + size, 0);
+            reader
+                .read_exact(&mut body[prev..])
+                .map_err(|e| e.to_string())?;
             line.clear();
             reader.read_line(&mut line).map_err(|e| e.to_string())?;
         }
@@ -174,10 +183,9 @@ pub(super) fn read_response(reader: impl BufRead) -> Result<Response, String> {
             .read_to_end(&mut body)
             .map_err(|e| e.to_string())?;
     }
-    Ok(Response {
-        status,
-        body: String::from_utf8_lossy(&body).into_owned(),
-    })
+    let body = String::from_utf8(body)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    Ok(Response { status, body })
 }
 
 #[cfg(test)]

@@ -1,20 +1,23 @@
 //! The Android implementation: the native component `ntv.player`.
 //!
 //! The view is the Java glue class `com.ntv.player.NtvPlayerView` (see `android/java`), which wraps Media3's
-//! ExoPlayer. Rust creates the view, turns props and commands into JNI calls and hands the events Java sends to NSH.
+//! ExoPlayer. Rust creates the view, turns props and commands into JNI calls (with cached method IDs) and hands the events Java sends to NSH.
 //!
 //! Lifecycle contract: every call happens on the Android UI thread; `destroy` first has Java release the player
 //! (zeroing the handle it holds at the same time) and then frees the [`ComponentContext`] the handle points at.
 
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc, sync::Mutex};
 
 use nsh::{
     ComponentContext, NativeComponent,
     jni::{
         JNIEnv,
         errors::Result as JniResult,
-        objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue},
-        sys::{jboolean, jint, jlong, jlongArray, jobjectArray, jstring},
+        objects::{
+            GlobalRef, JByteArray, JByteBuffer, JClass, JMethodID, JObject, JString, JValue,
+        },
+        signature::{Primitive, ReturnType},
+        sys::{jboolean, jbyteArray, jdouble, jint, jlong, jlongArray, jvalue},
     },
 };
 use nsh_core::JsonValue;
@@ -24,6 +27,12 @@ pub(crate) const NAME: &str = "ntv.player";
 
 /// The Java glue class (compiled into `android/glue/ntv-player-glue.aar` by `android/build-glue.mjs`).
 const GLUE_CLASS: &str = "com.ntv.player.NtvPlayerView";
+
+/// Cached `NtvPlayerView` class reference (retains the class so cached `JMethodID`s remain valid for process lifetime).
+static VIEW_CLASS: Mutex<Option<GlobalRef>> = Mutex::new(None);
+/// Cached instance method IDs on `NtvPlayerView`, eliminating per-call signature parsing and `GetMethodID` lookups.
+static VIEW_METHODS: Mutex<Option<HashMap<(&'static str, &'static str), JMethodID>>> =
+    Mutex::new(None);
 
 /// Registers `ntv.player`.
 pub(crate) fn register(components: &nsh::Components) {
@@ -112,12 +121,12 @@ impl NativeComponent for Player {
                 let rate = value
                     .and_then(JsonValue::as_f64)
                     .filter(|r| r.is_finite() && *r > 0.0);
-                call(
+                call_void(
                     env,
                     view,
                     "setRate",
                     "(D)V",
-                    &[JValue::Double(rate.unwrap_or(1.0))],
+                    &[JValue::Double(rate.unwrap_or(1.0)).as_jni()],
                 );
             }
             // The height (dp) subtitles must keep clear of the component's bottom edge; 0 (no avoidance) when absent or invalid
@@ -126,12 +135,12 @@ impl NativeComponent for Player {
                     .and_then(JsonValue::as_f64)
                     .filter(|v| v.is_finite() && *v > 0.0)
                     .unwrap_or(0.0);
-                call(
+                call_void(
                     env,
                     view,
                     "setSubtitleInset",
                     "(D)V",
-                    &[JValue::Double(inset)],
+                    &[JValue::Double(inset).as_jni()],
                 );
             }
             // The subtitle and audio delay (seconds, positive meaning later); 0 when absent or invalid, with Java clamping the range
@@ -145,7 +154,13 @@ impl NativeComponent for Player {
                 } else {
                     "setAudioDelay"
                 };
-                call(env, view, method, "(D)V", &[JValue::Double(seconds)]);
+                call_void(
+                    env,
+                    view,
+                    method,
+                    "(D)V",
+                    &[JValue::Double(seconds).as_jni()],
+                );
             }
             // The quality preference: "auto", "highest" or a height (a number); Java parses the string and falls back to auto when absent or unrecognized
             "quality" => {
@@ -185,12 +200,12 @@ impl NativeComponent for Player {
             }
             "paused" => {
                 let paused = value.and_then(JsonValue::as_bool).unwrap_or(false);
-                call(
+                call_void(
                     env,
                     view,
                     "setPaused",
                     "(Z)V",
-                    &[JValue::Bool(u8::from(paused))],
+                    &[JValue::Bool(u8::from(paused)).as_jni()],
                 );
             }
             _ => {}
@@ -205,7 +220,13 @@ impl NativeComponent for Player {
         match name {
             "seek" => {
                 if let Some(seconds) = seconds_of(args) {
-                    call(env, view, "seekTo", "(D)V", &[JValue::Double(seconds)]);
+                    call_void(
+                        env,
+                        view,
+                        "seekTo",
+                        "(D)V",
+                        &[JValue::Double(seconds).as_jni()],
+                    );
                 }
             }
             // { type: "audio" | "text", id }: parsed by Java
@@ -220,7 +241,7 @@ impl NativeComponent for Player {
                     } else {
                         "setVolume"
                     };
-                    call(env, view, method, "(D)V", &[JValue::Double(level)]);
+                    call_void(env, view, method, "(D)V", &[JValue::Double(level).as_jni()]);
                 }
             }
             _ => {}
@@ -229,7 +250,7 @@ impl NativeComponent for Player {
 
     fn destroy(&mut self, env: &mut JNIEnv<'_>) {
         if self.is_ready() {
-            call(env, self.view.as_obj(), "release", "()V", &[]);
+            call_void(env, self.view.as_obj(), "release", "()V", &[]);
         }
         // Java has zeroed the handle and no longer calls back, so freeing the event outlet now is safe
         self.sink = None;
@@ -261,13 +282,27 @@ fn level_of(args: &JsonValue) -> Option<f64> {
         .filter(|v| v.is_finite())
 }
 
-/// Loads the glue class with the app's ClassLoader and creates the view (the system ClassLoader cannot see the app's own classes).
+/// Loads (and caches) `NtvPlayerView` with the app's ClassLoader and creates the view.
 fn new_glue_view(
     env: &mut JNIEnv<'_>,
     context: &ComponentContext,
     handle: jlong,
 ) -> JniResult<GlobalRef> {
     let android = context.android_context().as_obj();
+    let cls_ref = glue_class(env, android)?;
+    let class: &JClass<'_> = cls_ref.as_obj().into();
+    let view = env.new_object(
+        class,
+        "(Landroid/content/Context;J)V",
+        &[JValue::Object(android), JValue::Long(handle)],
+    )?;
+    env.new_global_ref(view)
+}
+
+fn glue_class(env: &mut JNIEnv<'_>, android: &JObject<'_>) -> JniResult<GlobalRef> {
+    if let Some(cached) = VIEW_CLASS.lock().ok().and_then(|c| c.clone()) {
+        return Ok(cached);
+    }
     let loader = env
         .call_method(android, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
         .l()?;
@@ -280,13 +315,37 @@ fn new_glue_view(
             &[JValue::from(&class_name)],
         )?
         .l()?;
-    let class = JClass::from(class);
-    let view = env.new_object(
-        &class,
-        "(Landroid/content/Context;J)V",
-        &[JValue::Object(android), JValue::Long(handle)],
-    )?;
-    env.new_global_ref(view)
+    let global = env.new_global_ref(class)?;
+    if let Ok(mut cache) = VIEW_CLASS.lock() {
+        *cache = Some(global.clone());
+    }
+    Ok(global)
+}
+
+fn view_method_id(
+    env: &mut JNIEnv<'_>,
+    method: &'static str,
+    sig: &'static str,
+) -> JniResult<JMethodID> {
+    let key = (method, sig);
+    if let Some(id) = VIEW_METHODS
+        .lock()
+        .ok()
+        .and_then(|cache| cache.as_ref()?.get(&key).copied())
+    {
+        return Ok(id);
+    }
+    let cls_ref = VIEW_CLASS
+        .lock()
+        .ok()
+        .and_then(|c| c.clone())
+        .ok_or(nsh::jni::errors::Error::NullPtr("VIEW_CLASS"))?;
+    let class: &JClass<'_> = cls_ref.as_obj().into();
+    let id = env.get_method_id(class, method, sig)?;
+    if let Ok(mut cache) = VIEW_METHODS.lock() {
+        cache.get_or_insert_with(HashMap::new).insert(key, id);
+    }
+    Ok(id)
 }
 
 /// The placeholder view used when the glue class is unavailable.
@@ -303,9 +362,19 @@ fn placeholder_view(context: &ComponentContext) -> GlobalRef {
         .unwrap_or_else(|_| context.android_context().clone())
 }
 
-/// Calls a Java method; on failure the pending Java exception is cleared so later JNI calls are not affected.
-fn call(env: &mut JNIEnv<'_>, obj: &JObject<'_>, method: &str, sig: &str, args: &[JValue<'_, '_>]) {
-    if let Err(err) = env.call_method(obj, method, sig, args) {
+/// Calls a void method on `NtvPlayerView` using a cached `JMethodID`; on failure clears any pending Java exception.
+fn call_void(
+    env: &mut JNIEnv<'_>,
+    obj: &JObject<'_>,
+    method: &'static str,
+    sig: &'static str,
+    args: &[jvalue],
+) {
+    let res = view_method_id(env, method, sig).and_then(|id| {
+        // SAFETY: `id` was looked up on `VIEW_CLASS` (pinned for process lifetime) and matches `sig` / `args`.
+        unsafe { env.call_method_unchecked(obj, id, ReturnType::Primitive(Primitive::Void), args) }
+    });
+    if let Err(err) = res {
         log::warn!("ntv.player: calling {method} failed: {err}");
         if env.exception_check().unwrap_or(false) {
             let _ = env.exception_describe();
@@ -314,34 +383,35 @@ fn call(env: &mut JNIEnv<'_>, obj: &JObject<'_>, method: &str, sig: &str, args: 
     }
 }
 
-fn call_with_string(env: &mut JNIEnv<'_>, obj: &JObject<'_>, method: &str, value: &str) {
+fn call_with_string(env: &mut JNIEnv<'_>, obj: &JObject<'_>, method: &'static str, value: &str) {
     match env.new_string(value) {
-        Ok(text) => call(
+        Ok(text) => call_void(
             env,
             obj,
             method,
             "(Ljava/lang/String;)V",
-            &[JValue::from(&text)],
+            &[JValue::Object(&text).as_jni()],
         ),
         Err(err) => log::warn!("ntv.player: cannot create a Java string: {err}"),
     }
 }
 
-/// `AdFilter.nativeStrip`: removes the ad segments from an HLS on-demand playlist (the rules are in [`crate::ads`]); null when there is nothing to remove.
-/// Called on ExoPlayer's loading thread: only text processing, no component state is touched.
+/// `AdFilter.nativeStrip`: removes the ad segments from raw UTF-8 playlist bytes; returns null when nothing is removed.
+/// Passing raw UTF-8 `byte[]` avoids four UTF-8 <-> UTF-16 transcodes and intermediate Java `String` allocations.
 #[unsafe(no_mangle)]
 extern "system" fn Java_com_ntv_player_AdFilter_nativeStrip<'local>(
     mut env: JNIEnv<'local>,
     _: JClass<'local>,
     uri: JString<'local>,
-    text: JString<'local>,
-) -> jstring {
+    input: JByteArray<'local>,
+) -> jbyteArray {
     let Ok(uri) = env.get_string(&uri).map(String::from) else {
         return std::ptr::null_mut();
     };
-    let Ok(text) = env.get_string(&text).map(String::from) else {
+    let Ok(raw) = env.convert_byte_array(&input) else {
         return std::ptr::null_mut();
     };
+    let text = String::from_utf8_lossy(&raw);
     let Some(stripped) = crate::ads::strip(&uri, &text) else {
         return std::ptr::null_mut();
     };
@@ -351,34 +421,49 @@ extern "system" fn Java_com_ntv_player_AdFilter_nativeStrip<'local>(
         stripped.segments,
         stripped.seconds
     );
-    env.new_string(stripped.playlist)
-        .map(JString::into_raw)
+    env.byte_array_from_slice(stripped.playlist.as_bytes())
+        .map(JByteArray::into_raw)
         .unwrap_or(std::ptr::null_mut())
 }
 
-/// `CastProxy.nativeRewrite`: rewrites the playlist handed to the TV (the rules are in [`crate::cast::rewrite`]).
-/// It returns a `String[]`: the first item is the rewritten playlist and the rest are the URLs in it that go through the proxy ("path original URL", such as `s https://...`),
-/// which the proxy adds to the session's allow list; null on failure. Called on the casting proxy's worker thread: only text processing.
+/// `CastProxy.nativeRewrite`: rewrites raw UTF-8 HLS playlist bytes for the TV (`crate::cast::rewrite`).
+/// Returns a single packed `byte[]`: `[u32 BE playlist_len][playlist UTF-8][route + ' ' + target1 UTF-8]\0[...]`
+/// so thousands of relayed segments cross JNI in one bulk copy instead of thousands of `NewStringUTF` calls.
 #[unsafe(no_mangle)]
 extern "system" fn Java_com_ntv_player_CastProxy_nativeRewrite<'local>(
     mut env: JNIEnv<'local>,
     _: JClass<'local>,
     url: JString<'local>,
-    text: JString<'local>,
+    input: JByteArray<'local>,
     base: JString<'local>,
     relay: jboolean,
-) -> jobjectArray {
+) -> jbyteArray {
     let mut read = |s: &JString<'local>| env.get_string(s).map(String::from).ok();
-    let (Some(url), Some(text), Some(base)) = (read(&url), read(&text), read(&base)) else {
+    let (Some(url), Some(base)) = (read(&url), read(&base)) else {
         return std::ptr::null_mut();
     };
+    let Ok(raw) = env.convert_byte_array(&input) else {
+        return std::ptr::null_mut();
+    };
+    let text = String::from_utf8_lossy(&raw);
     let out = crate::cast::rewrite::rewrite(&url, &text, &base, relay != 0);
-    let targets = out
-        .targets
-        .iter()
-        .map(|(route, target)| format!("{} {target}", route.path()));
-    let items: Vec<String> = std::iter::once(out.playlist).chain(targets).collect();
-    string_array(&mut env, &items).unwrap_or(std::ptr::null_mut())
+
+    let targets_bytes: usize = out.targets.iter().map(|(_, t)| t.len() + 3).sum();
+    let Ok(playlist_len) = u32::try_from(out.playlist.len()) else {
+        return std::ptr::null_mut();
+    };
+    let mut packed = Vec::with_capacity(4 + out.playlist.len() + targets_bytes);
+    packed.extend_from_slice(&playlist_len.to_be_bytes());
+    packed.extend_from_slice(out.playlist.as_bytes());
+    for (route, target) in &out.targets {
+        packed.extend_from_slice(route.path().as_bytes());
+        packed.push(b' ');
+        packed.extend_from_slice(target.as_bytes());
+        packed.push(0);
+    }
+    env.byte_array_from_slice(&packed)
+        .map(JByteArray::into_raw)
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// The exception thrown on an SMB failure: the message is a reason for the user in the app's language (Java's `Smb.reasonOf` finds it along the cause chain).
@@ -420,32 +505,36 @@ extern "system" fn Java_com_ntv_player_Smb_nativeOpen<'local>(
     }
 }
 
-/// `Smb.nativeRead`: reads `length` bytes from `position` into `buffer[offset..]`, returning the bytes read or -1 at the end of the file.
-/// A failure throws an `IOException`. It blocks and is called on the loading thread.
+/// `Smb.nativeReadDirect`: zero-copy read of up to `length` bytes from `position` straight into a Java `DirectByteBuffer`,
+/// returning bytes read or -1 at EOF. Eliminates intermediate Rust `Vec<u8>` allocation, zero-fill and JNI array copying.
 #[unsafe(no_mangle)]
-extern "system" fn Java_com_ntv_player_Smb_nativeRead<'local>(
+extern "system" fn Java_com_ntv_player_Smb_nativeReadDirect<'local>(
     mut env: JNIEnv<'local>,
     _: JClass<'local>,
     handle: jlong,
     position: jlong,
-    buffer: JByteArray<'local>,
-    offset: jint,
+    buffer: JByteBuffer<'local>,
     length: jint,
 ) -> jint {
-    if position < 0 || offset < 0 || length <= 0 {
+    if position < 0 || length <= 0 {
         return 0;
     }
-    let mut bytes = vec![0u8; length as usize];
-    match crate::smb::read(handle, position as u64, &mut bytes) {
+    let (Ok(ptr), Ok(cap)) = (
+        env.get_direct_buffer_address(&buffer),
+        env.get_direct_buffer_capacity(&buffer),
+    ) else {
+        let _ = env.throw_new(SMB_EXCEPTION, "SMB buffer must be a direct ByteBuffer");
+        return -1;
+    };
+    let want = (length as usize).min(cap);
+    if want == 0 {
+        return 0;
+    }
+    // SAFETY: `buffer` is a live JNI direct buffer owned exclusively by the calling `SmbDataSource` thread for the duration of this call.
+    let slice = unsafe { std::slice::from_raw_parts_mut(ptr, want) };
+    match crate::smb::read(handle, position as u64, slice) {
         Ok(0) => -1,
-        Ok(n) => {
-            // SAFETY: u8 and i8 have the same size and alignment, so this only reinterprets the same memory as Java's byte
-            let signed = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<i8>(), n) };
-            match env.set_byte_array_region(&buffer, offset, signed) {
-                Ok(()) => n as jint,
-                Err(_) => -1,
-            }
-        }
+        Ok(n) => n as jint,
         Err(e) => {
             let _ = env.throw_new(SMB_EXCEPTION, e.to_string());
             -1
@@ -463,16 +552,24 @@ extern "system" fn Java_com_ntv_player_Smb_nativeClose<'local>(
     crate::smb::close(handle);
 }
 
-/// A Java `String[]`. Items are built one by one and each local reference is released right away: a long series has over a thousand segments and must not fill the local reference table.
-fn string_array(env: &mut JNIEnv<'_>, items: &[String]) -> JniResult<jobjectArray> {
-    let length = i32::try_from(items.len()).unwrap_or(i32::MAX);
-    let array = env.new_object_array(length, "java/lang/String", JObject::null())?;
-    for (i, item) in items.iter().take(length as usize).enumerate() {
-        let text = env.new_string(item)?;
-        env.set_object_array_element(&array, i as i32, &text)?;
-        env.delete_local_ref(text)?;
+/// `NtvPlayerView.nativeProgress`: typed fast path for periodic playback progress events without Java `JSONObject` or Rust JSON parsing.
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeProgress<'local>(
+    _: JNIEnv<'local>,
+    _: JClass<'local>,
+    handle: jlong,
+    current_time: jdouble,
+    duration: jdouble,
+) {
+    if handle == 0 {
+        return;
     }
-    Ok(array.into_raw())
+    // SAFETY: `handle` comes from `EventSink::handle`; Java zeroes it before releasing in `release()` on the UI thread.
+    let context = unsafe { &*(handle as *const ComponentContext) };
+    context.emit(
+        "progress",
+        serde_json::json!({ "currentTime": current_time, "duration": duration }),
+    );
 }
 
 /// `NtvPlayerView.nativeEvent`: a player event Java sends on the UI thread.

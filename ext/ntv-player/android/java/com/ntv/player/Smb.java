@@ -5,6 +5,7 @@ import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.TransferListener;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 
@@ -63,8 +64,8 @@ final class Smb {
     /** Opens a file, returning {handle, length}; a failure throws {@link SmbException}. It blocks (signing in, opening). */
     static native long[] nativeOpen(String url, String authorization) throws IOException;
 
-    /** Reads up to `length` bytes from `position` into `buffer[offset..]`, giving -1 at the end of the file. It blocks. */
-    static native int nativeRead(long handle, long position, byte[] buffer, int offset, int length) throws IOException;
+    /** Zero-copy read of up to `length` bytes from `position` straight into a direct {@link ByteBuffer}, giving -1 at EOF. It blocks. */
+    static native int nativeReadDirect(long handle, long position, ByteBuffer buffer, int length) throws IOException;
 
     static native void nativeClose(long handle);
 

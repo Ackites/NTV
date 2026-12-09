@@ -25,9 +25,16 @@ public final class TransferHubTest {
 
     public static void main(String[] args) throws Exception {
         int failed = 0;
+        boolean runBench = args.length == 1 && "bench".equals(args[0]);
         List<Method> tests = new ArrayList<>();
         for (Method m : TransferHubTest.class.getDeclaredMethods()) {
-            if (m.getName().startsWith("test") && (args.length == 0 || Arrays.asList(args).contains(m.getName()))) tests.add(m);
+            if (runBench) {
+                if (m.getName().startsWith("bench")) tests.add(m);
+            } else if (m.getName().startsWith("test") && (args.length == 0 || Arrays.asList(args).contains(m.getName()))) {
+                tests.add(m);
+            } else if (!runBench && args.length > 0 && Arrays.asList(args).contains(m.getName())) {
+                tests.add(m);
+            }
         }
         tests.sort((a, b) -> a.getName().compareTo(b.getName()));
         for (Method m : tests) {
@@ -380,6 +387,181 @@ public final class TransferHubTest {
             Reader second = hub.open(spec(drive, "ok", 2, false, target, 256 * KB));
             check(readAll(second, target) == 256 * KB, "没读完");
             second.close();
+        }
+    }
+
+    /** A 302 redirect target is cached across subsequent range requests and falls back cleanly if the CDN token expires. */
+    public void testRedirectCachingAndFallback() throws Exception {
+        try (FakeDrive drive = new FakeDrive(4 * MB)) {
+            TransferConfig cfg = new TransferConfig(256 * KB, 2, 32, 300, 1_500, 4, 20, 64 * KB);
+            TransferHub hub = new TransferHub(client(), cfg);
+            Reader r = hub.open(new TransferSpec("redir", drive.redirectUrl("ok"), Collections.emptyMap(), 4, false, 0, -1));
+            check(readAll(r, 0) == drive.size, "short read");
+            r.close();
+            check(drive.redirectHits.get() == 1, "expected 1 redirect hit, got " + drive.redirectHits.get());
+        }
+    }
+
+    /** A bounded 40 KiB probe only fetches 40 KiB from the server, and a later unbounded read resumes seamlessly from byte 40 KiB. */
+    public void testBoundedProbeDoesNotOverfetchAndResumesCleanly() throws Exception {
+        try (FakeDrive drive = new FakeDrive(8 * MB)) {
+            TransferConfig cfg = new TransferConfig(2 * MB, 4, 16, 300, 1_500, 4, 20, 256 * KB);
+            TransferHub hub = new TransferHub(client(), cfg);
+            Reader probe = hub.open(new TransferSpec("probe", drive.url("ok"), Collections.emptyMap(), 4, false, 0, 40 * KB));
+            check(readAll(probe, 0) == 40 * KB, "short probe");
+            probe.close();
+            Thread.sleep(100);
+            check(drive.bytesSent.get() == 40 * KB, "over-fetched wireBytes=" + drive.bytesSent.get());
+            // Follow-up read starting at 0 must reuse the first 40 KiB and fetch from 40 KiB onward cleanly
+            Reader full = hub.open(new TransferSpec("probe", drive.url("ok"), Collections.emptyMap(), 4, false, 0, 256 * KB));
+            check(readAll(full, 0) == 256 * KB, "short follow-up");
+            full.close();
+        }
+    }
+
+    /** Closing a stream with multiple active fetches must not return still-owned blocks to BlockPool while workers are reading into them. */
+    public void testConcurrentShutdownDoesNotReleaseInUseBlocks() throws Exception {
+        try (FakeDrive drive = new FakeDrive(4 * MB)) {
+            drive.bytesPerSecond = 256 * KB;
+            TransferConfig tight = new TransferConfig(64 * KB, 2, 8, 40, 1_500, 4, 20, 16 * KB);
+            TransferHub hub = new TransferHub(client(), tight);
+            // Stream A starts at 1 MiB with 4 active fetches; different byte values from offset 0 expose any premature pool reuse.
+            Reader a = hub.open(new TransferSpec("stream-a", drive.url("ok"), Collections.emptyMap(), 4, false, MB, -1));
+            byte[] scratch = new byte[16 * KB];
+            long readA = 0;
+            while (readA < 128 * KB) readA += a.read(scratch, 0, scratch.length);
+            a.close();
+            // Wait for linger expiry to trigger shutdown() while A's fetches are unwinding, then immediately allocate from the same pool.
+            Thread.sleep(55);
+            drive.bytesPerSecond = 0;
+            Reader b = hub.open(new TransferSpec("stream-b", drive.url("ok"), Collections.emptyMap(), 4, false, 0, 512 * KB));
+            check(readAll(b, 0) == 512 * KB, "stream-b short read");
+            b.close();
+            eventually(2_000, "pool blocks leaked after shutdown", () -> hub.blocksInUse() == 0);
+        }
+    }
+
+    /** A late 206 from an in-flight pre-renewal fetch must not poison resolvedUrl with the expired URL after proactive renewal. */
+    public void testProactiveRenewalNotPoisonedByInFlightFetch() throws Exception {
+        try (FakeDrive drive = new FakeDrive(2 * MB)) {
+            drive.validToken = "v1";
+            drive.extraValidToken = "v2";
+            drive.firstByteDelayMs = 120;
+            TransferConfig cfg = new TransferConfig(64 * KB, 2, 32, 300, 1_500, 4, 20, 16 * KB);
+            TransferHub hub = new TransferHub(client(), cfg);
+            Reader r = hub.open(new TransferSpec("renew-race", drive.url("v1"), Collections.emptyMap(), 4, false, 0, -1));
+            byte[] buf = new byte[16 * KB];
+            long read = 0;
+            // Ramp up so multiple v1 fetches are in flight waiting in firstByteDelayMs
+            while (read < 64 * KB) {
+                int n = r.read(buf, 0, buf.length);
+                check(n > 0, "unexpected EOF");
+                for (int i = 0; i < n; i++) check(buf[i] == FakeDrive.byteAt(read + i), "byte mismatch");
+                read += n;
+            }
+            // Proactively renew to v2 while v1 fetches are still awaiting their 206 headers
+            hub.renew("renew-race", drive.url("v2"), Collections.emptyMap());
+            Thread.sleep(200);
+            // Expire v1 completely: if v1's late 206 poisoned resolvedUrl, subsequent reads would hit /f/v1 and get 403
+            drive.validToken = "v2";
+            drive.extraValidToken = null;
+            drive.firstByteDelayMs = 0;
+            long rest = readAll(r, read);
+            check(read + rest == drive.size, "did not finish reading after proactive renewal");
+            check(drive.forbiddenHits.get() == 0, "stale pre-renewal URL was reused after renewal (403 hits=" + drive.forbiddenHits.get() + ")");
+            r.close();
+        }
+    }
+
+    // ---------------------------------------------------------------- Benchmarks (run with `bench` arg)
+
+    /** 64 MiB unthrottled 4-connection transfer throughput & lock-contention stress (reads in 16 KiB ExoPlayer-sized chunks). */
+    public void benchThroughput64MiB() throws Exception {
+        long size = 64L * MB;
+        try (FakeDrive drive = new FakeDrive(size)) {
+            TransferConfig cfg = new TransferConfig(2 * MB, 4, 32, 300, 1_500, 4, 20, 256 * KB);
+            TransferHub hub = new TransferHub(client(), cfg);
+            byte[] buf = new byte[16 * KB];
+            // Warm up JIT
+            try (AutoCloseable ignored = () -> {}) {
+                Reader w = hub.open(spec(drive, "ok", 4, false, 0, 8 * MB));
+                while (w.read(buf, 0, buf.length) >= 0) {}
+                w.close();
+            }
+            long began = System.nanoTime();
+            Reader r = hub.open(new TransferSpec("bench-64m", drive.url("ok"), Collections.emptyMap(), 4, false, 0, -1));
+            long got = 0;
+            for (int n; (n = r.read(buf, 0, buf.length)) >= 0; ) got += n;
+            r.close();
+            double ms = (System.nanoTime() - began) / 1e6;
+            check(got == size, "short read: " + got);
+            System.out.printf("      [bench] transfer 64MiB 4-conn: %.1f ms (%.1f MiB/s)%n", ms, 64.0 / (ms / 1000.0));
+        }
+    }
+
+    /** 16 MiB transfer via a 302-redirecting origin (50 ms redirect RTT): measures redirect hit count & wall time. */
+    public void benchRedirect302() throws Exception {
+        long size = 16L * MB;
+        try (FakeDrive drive = new FakeDrive(size)) {
+            drive.redirectDelayMs = 50;
+            TransferConfig cfg = new TransferConfig(512 * KB, 4, 32, 300, 1_500, 4, 20, 64 * KB);
+            TransferHub hub = new TransferHub(client(), cfg);
+            byte[] buf = new byte[32 * KB];
+            long began = System.nanoTime();
+            Reader r = hub.open(new TransferSpec("bench-302", drive.redirectUrl("ok"), Collections.emptyMap(), 4, false, 0, -1));
+            long got = 0;
+            for (int n; (n = r.read(buf, 0, buf.length)) >= 0; ) got += n;
+            r.close();
+            double ms = (System.nanoTime() - began) / 1e6;
+            check(got == size, "short read: " + got);
+            System.out.printf("      [bench] transfer 302-redirect 16MiB: %.1f ms, originRedirects=%d, cdnRequests=%d%n",
+                    ms, drive.redirectHits.get(), drive.requests.get());
+        }
+    }
+
+    /** 40 KiB bounded probe on a 2 MiB/s throttled drive: measures wire bytes transferred & probe latency. */
+    public void benchBoundedProbe40KiB() throws Exception {
+        try (FakeDrive drive = new FakeDrive(32L * MB)) {
+            drive.bytesPerSecond = 2 * MB;
+            TransferConfig cfg = new TransferConfig(2 * MB, 8, 16, 300, 1_500, 4, 20, 256 * KB);
+            TransferHub hub = new TransferHub(client(), cfg);
+            byte[] buf = new byte[40 * KB];
+            long began = System.nanoTime();
+            Reader r = hub.open(new TransferSpec("bench-probe", drive.url("ok"), Collections.emptyMap(), 4, false, 0, 40 * KB));
+            int got = 0;
+            while (got < buf.length) {
+                int n = r.read(buf, got, buf.length - got);
+                if (n < 0) break;
+                got += n;
+            }
+            r.close();
+            double ms = (System.nanoTime() - began) / 1e6;
+            // Let any stray over-fetch settle so wireBytes reflects true server bytes sent
+            Thread.sleep(200);
+            check(got == 40 * KB, "short probe: " + got);
+            System.out.printf("      [bench] transfer 40KiB bounded probe: %.1f ms, wireBytes=%d (%.1fx requested)%n",
+                    ms, drive.bytesSent.get(), drive.bytesSent.get() / (40.0 * KB));
+        }
+    }
+
+    /** Transient 503 throttle recovery: a single 503 on request #2 should recover concurrency instead of sticking at 1 connection forever. */
+    public void benchThrottleRecovery() throws Exception {
+        long size = 24L * MB;
+        try (FakeDrive drive = new FakeDrive(size)) {
+            drive.bytesPerSecond = 2 * MB;
+            drive.throttleRequestIndex = 2;
+            TransferConfig cfg = new TransferConfig(256 * KB, 2, 64, 300, 1_500, 4, 20, 16 * KB);
+            TransferHub hub = new TransferHub(client(), cfg);
+            byte[] buf = new byte[32 * KB];
+            long began = System.nanoTime();
+            Reader r = hub.open(new TransferSpec("bench-throttle", drive.url("ok"), Collections.emptyMap(), 4, false, 0, -1));
+            long got = 0;
+            for (int n; (n = r.read(buf, 0, buf.length)) >= 0; ) got += n;
+            r.close();
+            double ms = (System.nanoTime() - began) / 1e6;
+            check(got == size, "short read: " + got);
+            System.out.printf("      [bench] transfer 24MiB after transient 503: %.1f ms (%.1f MiB/s), peakConns=%d%n",
+                    ms, 24.0 / (ms / 1000.0), drive.peakConcurrent.get());
         }
     }
 }

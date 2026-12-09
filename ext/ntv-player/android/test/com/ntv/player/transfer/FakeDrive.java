@@ -21,15 +21,23 @@ final class FakeDrive implements AutoCloseable {
     volatile long bytesPerSecond;
     /** The valid tokens (everything else gets a 403). */
     volatile String validToken = "ok";
+    /** Optional second valid token accepted simultaneously during proactive-renewal tests. */
+    volatile String extraValidToken;
     /** How many bytes of a response are sent before the connection is cut; 0 for never. */
     volatile long dropAfter;
     /** Ignores Range and answers 200 with the whole file. */
     volatile boolean ignoreRange;
     /** How long (ms) to wait before the first byte. */
     volatile long firstByteDelayMs;
+    /** How long (ms) to wait before answering a 302 redirect on /r/. */
+    volatile long redirectDelayMs;
+    /** When > 0, returns 503 on that 1-based /f/ request index (once) to simulate a transient throttle. */
+    volatile int throttleRequestIndex;
 
     /** The requests received, the body bytes sent and the peak number of responses in flight. */
     final AtomicInteger requests = new AtomicInteger();
+    final AtomicInteger redirectHits = new AtomicInteger();
+    final AtomicInteger forbiddenHits = new AtomicInteger();
     final java.util.concurrent.atomic.AtomicLong bytesSent = new java.util.concurrent.atomic.AtomicLong();
     final AtomicInteger concurrent = new AtomicInteger();
     final AtomicInteger peakConcurrent = new AtomicInteger();
@@ -41,6 +49,7 @@ final class FakeDrive implements AutoCloseable {
         this.size = size;
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 64);
         server.createContext("/f/", this::handle);
+        server.createContext("/r/", this::handleRedirect);
         server.setExecutor(pool);
         server.start();
     }
@@ -49,18 +58,39 @@ final class FakeDrive implements AutoCloseable {
         return "http://127.0.0.1:" + server.getAddress().getPort() + "/f/" + token;
     }
 
+    String redirectUrl(String token) {
+        return "http://127.0.0.1:" + server.getAddress().getPort() + "/r/" + token;
+    }
+
+    private void handleRedirect(HttpExchange ex) throws IOException {
+        redirectHits.incrementAndGet();
+        try {
+            if (redirectDelayMs > 0) sleep(redirectDelayMs);
+            String token = ex.getRequestURI().getPath().substring(3);
+            ex.getResponseHeaders().set("Location", url(token));
+            ex.sendResponseHeaders(302, -1);
+        } finally {
+            ex.close();
+        }
+    }
+
     static byte byteAt(long position) {
         return (byte) ((position * 31 + (position >>> 11) * 7 + 13) & 0xFF);
     }
 
     private void handle(HttpExchange exchange) throws IOException {
-        requests.incrementAndGet();
+        int reqNo = requests.incrementAndGet();
         int now = concurrent.incrementAndGet();
         peakConcurrent.accumulateAndGet(now, Math::max);
         HttpExchange ex = exchange;
         try {
+            if (throttleRequestIndex > 0 && reqNo == throttleRequestIndex) {
+                ex.sendResponseHeaders(503, -1);
+                return;
+            }
             String token = ex.getRequestURI().getPath().substring(3);
-            if (!token.equals(validToken)) {
+            if (!token.equals(validToken) && !token.equals(extraValidToken)) {
+                forbiddenHits.incrementAndGet();
                 ex.sendResponseHeaders(403, -1);
                 return;
             }

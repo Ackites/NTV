@@ -1,4 +1,4 @@
-//! Rebuilds the playlist without the ad units.
+//! Rebuilds the playlist without the ad units directly into a pre-sized output buffer.
 
 use super::{
     DISCONTINUITY, Stripped,
@@ -23,14 +23,15 @@ const GLOBAL_TAGS: &[&str] = &[
 ///
 /// A kept content unit gets a fence before it when the original playlist already had one there, or when something was removed between it and the previous kept content
 /// (the timestamps on the two sides need not be continuous); nothing is added before the first output segment. A key or initialization segment a removed unit changed is carried over before the next kept segment.
-pub(super) fn rebuild(lines: &[&str], units: &[Unit], ads: &[bool]) -> Stripped {
-    let mut out: Vec<&str> = Vec::with_capacity(lines.len());
+pub(super) fn rebuild(text: &str, units: &[Unit], ads: &[bool]) -> Stripped {
+    let mut playlist = String::with_capacity(text.len() + 64);
     // The key and initialization segment in effect in the source playlist, and the one last written to the output
     let (mut key, mut map): (Option<&str>, Option<&str>) = (None, None);
     let (mut out_key, mut out_map): (Option<&str>, Option<&str>) = (None, None);
     let mut has_segment = false;
     let mut removed_since_kept = false;
     let (mut groups, mut segments, mut seconds) = (0, 0, 0.0);
+
     for (unit, &ad) in units.iter().zip(ads) {
         if ad {
             groups += 1;
@@ -39,43 +40,74 @@ pub(super) fn rebuild(lines: &[&str], units: &[Unit], ads: &[bool]) -> Stripped 
             removed_since_kept = true;
         } else if unit.segments > 0 {
             if has_segment && (unit.after_discontinuity || removed_since_kept) {
-                out.push(DISCONTINUITY);
+                playlist.push_str(DISCONTINUITY);
+                playlist.push('\n');
             }
             removed_since_kept = false;
         }
-        for &line in &lines[unit.start..unit.end] {
+        for raw in text[unit.start..unit.end].lines() {
+            let line = raw.trim();
+            if line.is_empty() {
+                if !ad {
+                    playlist.push('\n');
+                }
+                continue;
+            }
+            if line.as_bytes()[0] != b'#' {
+                if !ad {
+                    has_segment = true;
+                    playlist.push_str(line);
+                    playlist.push('\n');
+                }
+                continue;
+            }
+            // Fast path: `#EXTINF:` accounts for ~50% of lines and is never a global/key/map tag
+            if line.starts_with("#EXTINF:") {
+                if !ad {
+                    if key != out_key {
+                        if let Some(k) = key {
+                            playlist.push_str(k);
+                            playlist.push('\n');
+                        }
+                        out_key = key;
+                    }
+                    if map != out_map {
+                        if let Some(m) = map {
+                            playlist.push_str(m);
+                            playlist.push('\n');
+                        }
+                        out_map = map;
+                    }
+                    playlist.push_str(line);
+                    playlist.push('\n');
+                }
+                continue;
+            }
             if is_global(line) {
-                out.push(line);
+                playlist.push_str(line);
+                playlist.push('\n');
             } else if line.starts_with("#EXT-X-KEY") {
                 key = Some(line);
                 if !ad {
-                    out.push(line);
+                    playlist.push_str(line);
+                    playlist.push('\n');
                     out_key = key;
                 }
             } else if line.starts_with("#EXT-X-MAP") {
                 map = Some(line);
                 if !ad {
-                    out.push(line);
+                    playlist.push_str(line);
+                    playlist.push('\n');
                     out_map = map;
                 }
             } else if !ad {
-                if line.starts_with("#EXTINF:") {
-                    if key != out_key {
-                        out.extend(key);
-                        out_key = key;
-                    }
-                    if map != out_map {
-                        out.extend(map);
-                        out_map = map;
-                    }
-                }
                 has_segment |= is_segment(line);
-                out.push(line);
+                playlist.push_str(line);
+                playlist.push('\n');
             }
         }
     }
-    let mut playlist = out.join("\n");
-    playlist.push('\n');
+
     Stripped {
         playlist,
         groups,
@@ -84,7 +116,11 @@ pub(super) fn rebuild(lines: &[&str], units: &[Unit], ads: &[bool]) -> Stripped 
     }
 }
 
+#[inline]
 fn is_global(line: &str) -> bool {
+    if !line.starts_with("#EXT") {
+        return false;
+    }
     GLOBAL_TAGS.iter().any(|tag| {
         line.strip_prefix(tag)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))

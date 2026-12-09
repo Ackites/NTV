@@ -17,15 +17,18 @@ import android.view.WindowManager;
 final class Levels {
     private final Context context;
     private final AudioManager audio;
+    private final Window window;
+    private final int maxVolume;
 
     Levels(Context context) {
         this.context = context;
         this.audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        this.window = findWindow(context);
+        this.maxVolume = audio == null ? 0 : audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
     }
 
     /** The current brightness: the one set for this window when there is one, otherwise the system brightness (0 to 255) converted. */
     double brightness() {
-        Window window = window();
         if (window != null) {
             float value = window.getAttributes().screenBrightness;
             if (value >= 0) return value;
@@ -39,7 +42,6 @@ final class Levels {
 
     /** Sets this window's brightness; a negative value follows the system again. */
     void setBrightness(double value) {
-        Window window = window();
         if (window == null) return;
         WindowManager.LayoutParams attrs = window.getAttributes();
         attrs.screenBrightness = value < 0
@@ -49,20 +51,18 @@ final class Levels {
     }
 
     double volume() {
-        if (audio == null) return 0;
-        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        return max <= 0 ? 0 : audio.getStreamVolume(AudioManager.STREAM_MUSIC) / (double) max;
+        if (audio == null || maxVolume <= 0) return 0;
+        return audio.getStreamVolume(AudioManager.STREAM_MUSIC) / (double) maxVolume;
     }
 
     void setVolume(double value) {
-        if (audio == null) return;
-        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        int level = (int) Math.round(Math.max(0, Math.min(1, value)) * max);
+        if (audio == null || maxVolume <= 0) return;
+        int level = (int) Math.round(Math.max(0, Math.min(1, value)) * maxVolume);
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, level, 0);
     }
 
     /** The window of the Activity the view lives in (the Context may be wrapped a few layers deep). */
-    private Window window() {
+    private static Window findWindow(Context context) {
         for (Context c = context; c instanceof ContextWrapper; c = ((ContextWrapper) c).getBaseContext()) {
             if (c instanceof Activity) return ((Activity) c).getWindow();
         }

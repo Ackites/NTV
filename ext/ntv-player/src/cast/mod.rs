@@ -10,11 +10,11 @@
 //! Every network call happens on a background thread; the module functions only send commands and read snapshots while TSX polls `status` every second.
 
 mod device;
-mod http;
+pub(crate) mod http;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) mod rewrite;
 mod session;
-mod soap;
+pub(crate) mod soap;
 mod ssdp;
 
 use std::{
@@ -280,38 +280,40 @@ fn send(command: Command) {
     }
 }
 
-/// The search thread: after SSDP turns up description document URLs they are fetched and parsed one by one (concurrently) and added in the order they arrived.
+/// The search thread: fetches each device description immediately as SSDP responses arrive and publishes renderers live
+/// so fast LAN TVs appear in ~50–150 ms instead of waiting the full 4-second discovery window.
 fn discover() {
     platform::multicast(true);
-    let result = ssdp::search(SEARCH_TIME);
-    platform::multicast(false);
-    let locations = match result {
-        Ok(locations) => locations,
-        Err(e) => {
-            if let Ok(mut d) = DISCOVERY.lock() {
-                d.searching = false;
-                d.error = Some(tr!("cast.search_failed", reason = e));
+    let mut handles = Vec::new();
+    let result = ssdp::search_streaming(SEARCH_TIME, |location| {
+        handles.push(thread::spawn(move || {
+            let response = http::get(&location).ok()?;
+            let renderer = (response.status == 200)
+                .then(|| device::parse(&location, &response.body))
+                .flatten()?;
+            if let Ok(mut d) = DISCOVERY.lock()
+                && !d.renderers.iter().any(|x| x.id == renderer.id)
+            {
+                d.renderers.push(renderer.clone());
             }
-            return;
+            Some(renderer)
+        }));
+    });
+    platform::multicast(false);
+    if let Err(e) = result {
+        if let Ok(mut d) = DISCOVERY.lock() {
+            d.searching = false;
+            d.error = Some(tr!("cast.search_failed", reason = e));
         }
-    };
-    let found: Vec<Renderer> = locations
-        .into_iter()
-        .map(|location| {
-            thread::spawn(move || {
-                let response = http::get(&location).ok()?;
-                (response.status == 200)
-                    .then(|| device::parse(&location, &response.body))
-                    .flatten()
-            })
-        })
-        .collect::<Vec<_>>()
+        return;
+    }
+    let found: Vec<Renderer> = handles
         .into_iter()
         .filter_map(|h| h.join().ok().flatten())
         .collect();
     if let Ok(mut d) = DISCOVERY.lock() {
         d.searching = false;
-        let mut renderers: Vec<Renderer> = Vec::new();
+        let mut renderers: Vec<Renderer> = Vec::with_capacity(found.len());
         for r in found {
             if !renderers.iter().any(|x| x.id == r.id) {
                 renderers.push(r);

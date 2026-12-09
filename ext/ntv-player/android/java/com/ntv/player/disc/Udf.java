@@ -6,8 +6,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * A read-only UDF file system (ECMA-167 / OSTA UDF) just enough to find a file inside a Blu-ray ISO and compute its byte extents in the image:
@@ -69,7 +71,70 @@ public final class Udf {
     private static final int MAP_METADATA = 2;
 
     private Udf(Bytes bytes) {
-        this.bytes = bytes;
+        this.bytes = new SectorCache(bytes);
+    }
+
+    /**
+     * Bounded LRU aligned-window cache (256 KiB windows, up to 2 MiB RAM) for UDF metadata parsing.
+     * Collapses dozens to hundreds of serial 2 KiB descriptor/ICB reads across HTTP/SMB into 1–3 bulk range reads.
+     */
+    private static final class SectorCache implements Bytes {
+        private static final int WINDOW = 256 * 1024;
+        private static final int MAX_WINDOWS = 8;
+
+        private final Bytes inner;
+        private final Map<Long, byte[]> pages = new LinkedHashMap<Long, byte[]>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<Long, byte[]> eldest) {
+                return size() > MAX_WINDOWS;
+            }
+        };
+
+        SectorCache(Bytes inner) {
+            this.inner = inner;
+        }
+
+        @Override
+        public int read(long position, byte[] buffer, int offset, int length) throws IOException {
+            if (position < 0 || length <= 0) return 0;
+            int total = 0;
+            long pos = position;
+            while (total < length) {
+                long index = pos / WINDOW;
+                byte[] page = pages.get(index);
+                if (page == null) {
+                    page = fetch(index * WINDOW);
+                    pages.put(index, page);
+                }
+                int inPage = (int) (pos - index * WINDOW);
+                if (inPage >= page.length) break;
+                int copy = Math.min(length - total, page.length - inPage);
+                System.arraycopy(page, inPage, buffer, offset + total, copy);
+                pos += copy;
+                total += copy;
+                if (page.length < WINDOW) break;
+            }
+            return total;
+        }
+
+        private byte[] fetch(long start) throws IOException {
+            long len = inner.length();
+            int want = WINDOW;
+            if (len >= 0) {
+                if (start >= len) return new byte[0];
+                want = (int) Math.min(WINDOW, len - start);
+            }
+            byte[] buf = new byte[want];
+            // Bytes.read already fills up to `want` or EOF in one call, so never issue a second past-EOF request.
+            int n = inner.read(start, buf, 0, want);
+            if (n <= 0) return new byte[0];
+            return n == want ? buf : Arrays.copyOf(buf, n);
+        }
+
+        @Override
+        public long length() {
+            return inner.length();
+        }
     }
 
     /** Reads the image's UDF file system; a non-UDF one (a disc with only ISO 9660, say) is an error. */
@@ -103,20 +168,49 @@ public final class Udf {
         Entry current = root;
         for (String name : path) {
             if (current == null || !current.directory) return null;
-            Entry next = null;
-            for (Entry e : list(current)) {
-                if (e.name.equalsIgnoreCase(name)) {
-                    next = e;
-                    break;
-                }
-            }
-            current = next;
+            current = findChild(current, name);
         }
         return current;
     }
 
+    /** Matches a child by FID name first so only the matching entry's File Entry sector is read. */
+    private Entry findChild(Entry directory, String target) throws IOException {
+        byte[] data = content(directory, MAX_DIRECTORY);
+        int pos = 0;
+        while (pos + 38 <= data.length) {
+            int tag = u16(data, pos);
+            if (tag != TAG_FID) break;
+            int characteristics = data[pos + 18] & 0xFF;
+            int nameLength = data[pos + 19] & 0xFF;
+            long icbLength = u32(data, pos + 20) & 0x3FFFFFFFL;
+            long icbBlock = u32(data, pos + 24);
+            int icbPartition = u16(data, pos + 28);
+            int implUseLength = u16(data, pos + 36);
+            int nameStart = pos + 38 + implUseLength;
+            boolean parent = (characteristics & 0x08) != 0;
+            boolean deleted = (characteristics & 0x04) != 0;
+            if (!parent && !deleted && icbLength > 0 && nameStart + nameLength <= data.length) {
+                String name = dString(data, nameStart, nameLength);
+                if (name.equalsIgnoreCase(target)) {
+                    return entry(name, icbBlock, icbPartition);
+                }
+            }
+            pos += (38 + implUseLength + nameLength + 3) & ~3;
+        }
+        return null;
+    }
+
     /** The files and subdirectories of a directory (without the parent entry). */
     public List<Entry> list(Entry directory) throws IOException {
+        return listFiltered(directory, null);
+    }
+
+    /** Lists only directory entries whose extension matches one of {@code extensions} (lowercase), avoiding File Entry reads for unrelated files. */
+    List<Entry> listByExtensions(Entry directory, String... extensions) throws IOException {
+        return listFiltered(directory, extensions);
+    }
+
+    private List<Entry> listFiltered(Entry directory, String[] extensions) throws IOException {
         List<Entry> result = new ArrayList<>();
         byte[] data = content(directory, MAX_DIRECTORY);
         int pos = 0;
@@ -134,11 +228,19 @@ public final class Udf {
             boolean deleted = (characteristics & 0x04) != 0;
             if (!parent && !deleted && icbLength > 0 && nameStart + nameLength <= data.length) {
                 String name = dString(data, nameStart, nameLength);
-                result.add(entry(name, icbBlock, icbPartition));
+                if (extensions == null || matchesExtension(name, extensions)) {
+                    result.add(entry(name, icbBlock, icbPartition));
+                }
             }
             pos += (38 + implUseLength + nameLength + 3) & ~3;
         }
         return result;
+    }
+
+    private static boolean matchesExtension(String name, String[] extensions) {
+        String ext = extension(name);
+        for (String want : extensions) if (want.equals(ext)) return true;
+        return false;
     }
 
     // ---------------------------------------------------------------- Mounting
@@ -147,15 +249,21 @@ public final class Udf {
         byte[] avdp = anchor();
         long vdsLength = u32(avdp, 16);
         long vdsSector = u32(avdp, 20);
+        int vdsSectors = (int) Math.min(64, Math.max(1, vdsLength / SECTOR));
+        byte[] vds = new byte[vdsSectors * SECTOR];
+        int got = bytes.read(vdsSector * SECTOR, vds, 0, vds.length);
         byte[] lvd = null;
-        for (long s = vdsSector; s < vdsSector + Math.max(1, vdsLength / SECTOR) && s < vdsSector + 64; s++) {
-            byte[] d = bytes.readFully(s * SECTOR, SECTOR);
-            int tag = u16(d, 0);
+        for (int s = 0; s < vdsSectors; s++) {
+            int off = s * SECTOR;
+            if (off + SECTOR > got) {
+                throw new DiscException(Texts.get("disc.incomplete", "position", (vdsSector + s) * SECTOR, "length", SECTOR));
+            }
+            int tag = u16(vds, off);
             if (tag == TAG_PD && physicalPartition < 0) {
-                physicalPartition = u16(d, 22);
-                physicalStart = u32(d, 188);
+                physicalPartition = u16(vds, off + 22);
+                physicalStart = u32(vds, off + 188);
             } else if (tag == TAG_LVD && lvd == null) {
-                lvd = d;
+                lvd = Arrays.copyOfRange(vds, off, off + SECTOR);
             } else if (tag == TAG_TD) {
                 break;
             }

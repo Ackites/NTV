@@ -38,6 +38,8 @@ final class BdLpcmReader implements ElementaryStreamReader {
     private Format format;
     private long timeUs = C.TIME_UNSET;
     private byte[] packet = new byte[8 * 1024];
+    private byte[] pcmOut = new byte[8 * 1024];
+    private final ParsableByteArray sampleView = new ParsableByteArray();
     private int size;
     /** The current format: the source's channel count (even), the bytes per sample and the output channel order. */
     private int sourceChannels;
@@ -106,13 +108,15 @@ final class BdLpcmReader implements ElementaryStreamReader {
         int frame = sourceChannels * sampleBytes;
         int frames = (size - 4) / frame;
         if (frames == 0) return;
-        byte[] out = new byte[frames * order.length * sampleBytes];
+        int outSize = frames * order.length * sampleBytes;
+        if (pcmOut.length < outSize) pcmOut = new byte[Math.max(pcmOut.length * 2, outSize)];
+        byte[] out = pcmOut;
         int o = 0;
         for (int f = 0; f < frames; f++) {
             int base = 4 + f * frame;
             for (int ch : order) {
                 if (ch < 0) {
-                    o += sampleBytes;
+                    for (int b = 0; b < sampleBytes; b++) out[o++] = 0;
                     continue;
                 }
                 int s = base + ch * sampleBytes;
@@ -120,7 +124,8 @@ final class BdLpcmReader implements ElementaryStreamReader {
                 for (int b = sampleBytes - 1; b >= 0; b--) out[o++] = packet[s + b];
             }
         }
-        output.sampleData(new ParsableByteArray(out), out.length);
-        output.sampleMetadata(timeUs, C.BUFFER_FLAG_KEY_FRAME, out.length, 0, null);
+        sampleView.reset(out, outSize);
+        output.sampleData(sampleView, outSize);
+        output.sampleMetadata(timeUs, C.BUFFER_FLAG_KEY_FRAME, outSize, 0, null);
     }
 }

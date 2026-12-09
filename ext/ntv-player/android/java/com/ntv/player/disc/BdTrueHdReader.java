@@ -36,6 +36,8 @@ final class BdTrueHdReader implements ElementaryStreamReader {
     private int pendingSize;
     /** The sample being accumulated. */
     private byte[] sample = new byte[64 * 1024];
+    private final byte[] ac3Header = new byte[8];
+    private final ParsableByteArray sampleView = new ParsableByteArray();
     private int sampleSize;
     private int sampleUnits;
     private long sampleTimeUs = C.TIME_UNSET;
@@ -88,7 +90,8 @@ final class BdTrueHdReader implements ElementaryStreamReader {
         int pos = 0;
         while (pendingSize - pos >= 8) {
             if ((pending[pos] & 0xFF) == 0x0B && (pending[pos + 1] & 0xFF) == 0x77) {
-                int frame = Ac3Util.parseAc3SyncframeSize(Arrays.copyOfRange(pending, pos, pos + 8));
+                System.arraycopy(pending, pos, ac3Header, 0, 8);
+                int frame = Ac3Util.parseAc3SyncframeSize(ac3Header);
                 if (frame <= 0) {
                     pos++;
                     continue;
@@ -130,7 +133,8 @@ final class BdTrueHdReader implements ElementaryStreamReader {
 
     private void flush() {
         if (sampleUnits == 0) return;
-        output.sampleData(new ParsableByteArray(sample, sampleSize), sampleSize);
+        sampleView.reset(sample, sampleSize);
+        output.sampleData(sampleView, sampleSize);
         output.sampleMetadata(sampleTimeUs, C.BUFFER_FLAG_KEY_FRAME, sampleSize, 0, null);
         sampleSize = 0;
         sampleUnits = 0;

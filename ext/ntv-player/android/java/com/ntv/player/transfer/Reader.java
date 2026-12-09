@@ -11,22 +11,27 @@ import java.util.Map;
  */
 public final class Reader {
     private final Stream stream;
-    /** The next byte to read (an absolute position); the fields below are protected by the stream's lock. */
-    long position;
+    /** The next byte to read (an absolute position); volatile so Stream.plan() sees progress without per-read locking. */
+    volatile long position;
     /** Reading up to here (exclusive); -1 at open (to the end of the file) and settled once the length is known. */
     long end;
     /** The bytes read in order since opening (which decides the prefetch amount). */
     long consumed;
     /** The prefetch step (see {@link Stream}). */
     int level;
-    boolean closed;
+    /** Next {@link #consumed} byte count that raises {@link #level}, avoiding recomputing on every read. */
+    long nextRampAt;
+    /** Currently pinned block for lock-free intra-block reads (pin count maintained under Stream.lock). */
+    Stream.Block pinned;
+    volatile boolean closed;
     private long available;
 
-    Reader(Stream stream, long position, long end, int level) {
+    Reader(Stream stream, long position, long end, int level, long nextRampAt) {
         this.stream = stream;
         this.position = position;
         this.end = end;
         this.level = level;
+        this.nextRampAt = nextRampAt;
     }
 
     /** Waits for the first response (the file length), throwing the reason on failure. */

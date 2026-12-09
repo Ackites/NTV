@@ -2,6 +2,7 @@ package com.ntv.player;
 
 import android.content.Context;
 import android.hardware.display.DisplayManager;
+import android.os.SystemClock;
 import android.view.Display;
 import androidx.media3.common.Format;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
@@ -18,6 +19,9 @@ import org.json.JSONObject;
  * while every adaptive level in the track list is marked "selected", so the track list does not show which one is playing. On a change {@code changed} is called (on the player's application thread, that is the UI thread).
  */
 final class MediaInfo implements AnalyticsListener {
+    /** Minimum interval (ms) between dropped-frame info updates so decode stalls do not trigger event storms. */
+    private static final long DROPPED_NOTIFY_INTERVAL_MS = 1_000;
+
     private final Context context;
     private final Runnable changed;
     private Format video;
@@ -25,6 +29,11 @@ final class MediaInfo implements AnalyticsListener {
     private String videoDecoder;
     private String audioDecoder;
     private long droppedFrames;
+    private long lastDroppedNotifyAtMs;
+    /** Cached display HDR capability types (queried once lazily to avoid per-update DisplayManager IPC). */
+    private int[] supportedHdrTypes;
+    private String cachedDvLabel;
+    private JSONArray cachedHdr;
 
     MediaInfo(Context context, Runnable changed) {
         this.context = context;
@@ -36,6 +45,7 @@ final class MediaInfo implements AnalyticsListener {
         video = null;
         audio = null;
         droppedFrames = 0;
+        lastDroppedNotifyAtMs = 0;
         changed.run();
     }
 
@@ -82,7 +92,11 @@ final class MediaInfo implements AnalyticsListener {
     @Override
     public void onDroppedVideoFrames(EventTime eventTime, int count, long elapsedMs) {
         droppedFrames += count;
-        changed.run();
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastDroppedNotifyAtMs >= DROPPED_NOTIFY_INTERVAL_MS) {
+            lastDroppedNotifyAtMs = now;
+            changed.run();
+        }
     }
 
     /**
@@ -125,20 +139,26 @@ final class MediaInfo implements AnalyticsListener {
     /** The HDR the screen supports: Dolby Vision, HDR10, HLG, HDR10+; empty when none. */
     @SuppressWarnings("deprecation") // getHdrCapabilities: from API 34 the display mode is recommended instead, but the old call still gives the same result on every version
     private JSONArray displayHdr() {
+        if (supportedHdrTypes == null) {
+            DisplayManager dm = context.getSystemService(DisplayManager.class);
+            Display display = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
+            Display.HdrCapabilities caps = display == null ? null : display.getHdrCapabilities();
+            supportedHdrTypes = caps == null ? new int[0] : caps.getSupportedHdrTypes();
+        }
+        String dvLabel = Texts.get("codec.dolby_vision");
+        if (cachedHdr != null && dvLabel.equals(cachedDvLabel)) return cachedHdr;
         JSONArray result = new JSONArray();
-        DisplayManager dm = context.getSystemService(DisplayManager.class);
-        Display display = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
-        Display.HdrCapabilities caps = display == null ? null : display.getHdrCapabilities();
-        if (caps == null) return result;
-        for (int type : caps.getSupportedHdrTypes()) {
+        for (int type : supportedHdrTypes) {
             switch (type) {
-                case Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION: result.put(Texts.get("codec.dolby_vision")); break;
+                case Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION: result.put(dvLabel); break;
                 case Display.HdrCapabilities.HDR_TYPE_HDR10: result.put("HDR10"); break;
                 case Display.HdrCapabilities.HDR_TYPE_HLG: result.put("HLG"); break;
                 case Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS: result.put("HDR10+"); break;
                 default: break;
             }
         }
+        cachedDvLabel = dvLabel;
+        cachedHdr = result;
         return result;
     }
 

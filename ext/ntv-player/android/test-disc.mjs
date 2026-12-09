@@ -26,7 +26,12 @@ main(() => {
     javac({ sources, out: work, work });
     const fixtures = path.join(android, "..", "tests", "fixtures", "disc");
     const run = (main, ...args) => spawnSync(jdk("java"), ["-Dstdout.encoding=UTF-8", "-cp", work, main, ...args], { stdio: "inherit" }).status ?? 1;
-    const discStatus = run("com.ntv.player.disc.DiscTest", fixtures);
+    const extra = process.argv.slice(2);
+    const discStatus = run("com.ntv.player.disc.DiscTest", fixtures, ...extra);
+    if (extra.includes("bench")) {
+      process.exitCode = discStatus;
+      return;
+    }
     const textsStatus = run("com.ntv.player.TextsTest");
     const rangeStatus = run("com.ntv.player.ByteRangeTest");
     process.exitCode = discStatus || textsStatus || rangeStatus;

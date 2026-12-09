@@ -8,19 +8,21 @@ import androidx.media3.datasource.DataSourceException;
 import androidx.media3.datasource.DataSpec;
 import java.io.EOFException;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 
 /**
- * Reads one file in an SMB share (over JNI to Rust through {@link Smb}). ExoPlayer reads only tens of KB at a time and a network round trip per read would be too slow,
- * so a block (1 MiB, no more than what is left to read) is asked of Rust and handed out bit by bit; a seek (a reopen) discards the block.
+ * Reads one file in an SMB share over JNI through {@link Smb} using a reusable 1 MiB direct {@link ByteBuffer}.
+ * Rust writes directly into the direct buffer via {@code GetDirectBufferAddress}, avoiding intermediate Rust buffer allocations,
+ * zero-initialization and JNI {@code SetByteArrayRegion} copies while delegating SMB2 pipelining & read-ahead to {@code ntv-smb}.
  * One instance is used on one thread at a time (Media3's contract).
  */
 final class SmbDataSource extends BaseDataSource {
-    /** How much is asked of Rust at once: a round trip on the LAN is about 1 ms and 1 MiB blocks saturate a gigabit. */
+    /** How much is asked of Rust at once: 1 MiB chunks match SMB2 multi-credit reads and saturate gigabit LAN / Wi-Fi. */
     private static final int CHUNK = 1 << 20;
 
     private final String authorization;
-    private byte[] chunk;
-    /** What is left of the block is [chunkStart, chunkEnd). */
+    private ByteBuffer chunk;
+    /** Valid unread bytes live in [chunkStart, chunkEnd) of {@link #chunk}. */
     private int chunkStart;
     private int chunkEnd;
     private long handle;
@@ -63,16 +65,17 @@ final class SmbDataSource extends BaseDataSource {
         if (length == 0) return 0;
         if (bytesRemaining == 0) return C.RESULT_END_OF_INPUT;
         if (chunkStart == chunkEnd) {
-            if (chunk == null) chunk = new byte[CHUNK];
+            if (chunk == null) chunk = ByteBuffer.allocateDirect(CHUNK);
             int want = (int) Math.min(CHUNK, bytesRemaining);
-            int n = Smb.nativeRead(handle, position, chunk, 0, want);
+            int n = Smb.nativeReadDirect(handle, position, chunk, want);
             // The length was known at open and the end came before enough was read: the file shrank while being read
             if (n < 0) throw new EOFException("the SMB file is shorter than when it was opened: " + uri);
             chunkStart = 0;
             chunkEnd = n;
         }
         int n = (int) Math.min(Math.min(length, chunkEnd - chunkStart), bytesRemaining);
-        System.arraycopy(chunk, chunkStart, buffer, offset, n);
+        chunk.position(chunkStart);
+        chunk.get(buffer, offset, n);
         chunkStart += n;
         position += n;
         bytesRemaining -= n;

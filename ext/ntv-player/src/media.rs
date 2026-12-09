@@ -67,39 +67,67 @@ fn one() -> u32 {
 impl PlayMedia {
     /// An HLS playlist (decided by the URL, the same as Java's `Media.isHls`).
     pub fn is_hls(&self) -> bool {
-        self.url.to_ascii_lowercase().contains(".m3u8")
+        contains_ascii_ignore_case(&self.url, b".m3u8")
     }
 
     /// A Blu-ray image (the URL or the file identity ending in .iso): the player parses the UDF inside itself and the TV cannot, so it cannot be cast.
     /// A cloud drive URL without an extension cannot be told apart (the player probes it when playback starts).
     pub fn is_disc_image(&self) -> bool {
-        let ends_iso = |s: &str| {
-            s.split(['?', '#'])
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-                .ends_with(".iso")
-        };
-        ends_iso(&self.url) || ends_iso(&self.key)
+        ends_with_iso(&self.url) || ends_with_iso(&self.key)
     }
 
     /// A file in an SMB share (`smb://`): the player reads it itself and the TV cannot, so casting always relays it through the proxy.
     pub fn is_smb(&self) -> bool {
         self.url
             .trim()
+            .as_bytes()
             .get(..6)
-            .is_some_and(|s| s.eq_ignore_ascii_case("smb://"))
+            .is_some_and(|s| s.eq_ignore_ascii_case(b"smb://"))
     }
 
     /// A DASH manifest (decided by the URL, the same as Java's `Media.isDash`).
     pub fn is_dash(&self) -> bool {
-        self.url.to_ascii_lowercase().contains(".mpd")
+        contains_ascii_ignore_case(&self.url, b".mpd")
     }
 
     /// It uses the concurrent range transfer: a single file (not an HLS or DASH playlist) needing several connections or renewal (the same as Java's `Media.transfers`).
     pub fn transfers(&self) -> bool {
         !self.is_hls() && !self.is_dash() && (self.connections > 1 || self.renewable)
     }
+}
+
+/// Zero-allocation ASCII case-insensitive substring check (`needle` must be lowercase ASCII; fast-paths non-alphabetic first byte like `.`).
+#[inline]
+fn contains_ascii_ignore_case(haystack: &str, needle: &[u8]) -> bool {
+    let h = haystack.as_bytes();
+    let nlen = needle.len();
+    if h.len() < nlen {
+        return false;
+    }
+    let first = needle[0];
+    let mut pos = 0usize;
+    let limit = h.len() - nlen;
+    while pos <= limit {
+        let Some(rel) = h[pos..=limit].iter().position(|&b| b == first) else {
+            return false;
+        };
+        let at = pos + rel;
+        if h[at + 1..at + nlen].eq_ignore_ascii_case(&needle[1..]) {
+            return true;
+        }
+        pos = at + 1;
+    }
+    false
+}
+
+#[inline]
+fn ends_with_iso(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let end = bytes
+        .iter()
+        .position(|&b| b == b'?' || b == b'#')
+        .unwrap_or(bytes.len());
+    end >= 4 && bytes[end - 4..end].eq_ignore_ascii_case(b".iso")
 }
 
 #[cfg(test)]

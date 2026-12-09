@@ -45,6 +45,7 @@ public final class NtvPlaybackService extends Service {
 
     /** The last notification's content: the notification is only posted again when it changes (the progress is extrapolated by the session itself). */
     private String shown;
+    private NotificationManager notifications;
 
     /** Makes `session` the current session, starting the service when needed. */
     static void show(Context context, PlaybackSession session) {
@@ -77,12 +78,12 @@ public final class NtvPlaybackService extends Service {
     public void onCreate() {
         super.onCreate();
         instance = this;
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        // Created or renamed every time, so the name follows the app's language
-        if (nm != null) {
+        notifications = getSystemService(NotificationManager.class);
+        // Created or renamed every time the service starts, so the name follows the app's language
+        if (notifications != null) {
             NotificationChannel channel = new NotificationChannel(CHANNEL, Texts.get("notice.playback_channel"), NotificationManager.IMPORTANCE_LOW);
             channel.setShowBadge(false);
-            nm.createNotificationChannel(channel);
+            notifications.createNotificationChannel(channel);
         }
     }
 
@@ -93,6 +94,7 @@ public final class NtvPlaybackService extends Service {
         String action = intent == null ? null : intent.getAction();
         if (action != null && active != null) active.dispatch(action);
         // startForeground must follow startForegroundService even when the session has ended (stopping right after)
+        shown = contentKey();
         Notification notification = build();
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, notification, TYPE_MEDIA_PLAYBACK);
         else startForeground(NOTIFICATION_ID, notification);
@@ -117,13 +119,17 @@ public final class NtvPlaybackService extends Service {
         return null;
     }
 
+    private String contentKey() {
+        PlaybackSession s = active;
+        return s == null ? "" : s.title() + "\n" + s.text() + "\n" + s.playing() + "\n" + s.hasNext();
+    }
+
     private void refresh() {
-        Notification notification = build();
-        String key = active == null ? "" : active.title() + "\n" + active.text() + "\n" + active.playing() + "\n" + active.hasNext();
+        // Deduplicate BEFORE build() so unchanged state skips PendingIntent / Notification allocations and Binder IPC.
+        String key = contentKey();
         if (key.equals(shown)) return;
         shown = key;
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm != null) nm.notify(NOTIFICATION_ID, notification);
+        if (notifications != null) notifications.notify(NOTIFICATION_ID, build());
     }
 
     private void stop() {

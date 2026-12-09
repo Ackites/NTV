@@ -11,8 +11,8 @@ use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 /// How far the update download has got (the name Java's snapshot writes; an unrecognized one counts as idle).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase", from = "String")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum UpdateState {
     /// Nothing has been downloaded (or it was forgotten).
     #[default]
@@ -23,14 +23,24 @@ pub enum UpdateState {
     Failed,
 }
 
-impl From<String> for UpdateState {
-    fn from(name: String) -> Self {
-        match name.as_str() {
-            "downloading" => Self::Downloading,
-            "ready" => Self::Ready,
-            "failed" => Self::Failed,
-            _ => Self::Idle,
+impl<'de> Deserialize<'de> for UpdateState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = UpdateState;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an update state string")
+            }
+            fn visit_str<E: serde::de::Error>(self, name: &str) -> Result<Self::Value, E> {
+                Ok(match name {
+                    "downloading" => UpdateState::Downloading,
+                    "ready" => UpdateState::Ready,
+                    "failed" => UpdateState::Failed,
+                    _ => UpdateState::Idle,
+                })
+            }
         }
+        deserializer.deserialize_str(Visitor)
     }
 }
 

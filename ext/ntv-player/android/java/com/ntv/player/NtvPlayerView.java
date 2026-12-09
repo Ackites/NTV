@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.SurfaceView;
 import android.widget.FrameLayout;
@@ -53,6 +54,8 @@ import org.json.JSONObject;
 public final class NtvPlayerView extends FrameLayout implements Player.Listener {
     /** The interval (ms) at which progress is reported during playback. */
     private static final long PROGRESS_INTERVAL_MS = 500;
+    /** Minimum interval (ms) between coalesced brightness/volume events during gesture drags. */
+    private static final long LEVELS_INTERVAL_MS = 100;
 
     private final ExoPlayer player;
     /** The picture container: laid out to the picture's aspect ratio and holding the picture and the subtitles. */
@@ -73,6 +76,10 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable progressTick = this::reportProgress;
     private final Runnable applySource = this::applySource;
+    private final Runnable flushLevels = this::reportLevels;
+    private final Runnable fitVideoTask = this::fitVideo;
+    private long lastLevelsAtMs;
+    private boolean levelsPending;
     private final Levels levels;
     private final PlaybackSession session;
     /** The expired-link notice (arriving on the transfer engine's thread): passed to TSX when it is this episode. */
@@ -113,8 +120,16 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         ass = new AssHandler(AssRenderType.OVERLAY_OPEN_GL,
                 new AssHandlerConfig(/* glyphSize= */ 10000, /* cacheSize= */ 128, /* maxRenderPixels= */ 1920 * 1080));
         delays = new Delays(AssPlayerKt.withAssSupport(renderers, ass));
-        // The buffers are capped by the heap (Http.playerBufferBytes): Media3's default 130 MB of video buffer plus range transfers would burst a 256 MiB heap
+        // Tune startup and rebuffer thresholds for faster TTFF (750 ms vs Media3's 2500 ms default),
+        // keep a 5 s back buffer for instant small rewinds, and cap total bytes to the heap budget
+        // (Media3's default 130 MB video buffer plus range transfers would burst a 256 MiB heap).
         DefaultLoadControl load = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                        /* minBufferMs= */ 15_000,
+                        /* maxBufferMs= */ 50_000,
+                        /* bufferForPlaybackMs= */ 750,
+                        /* bufferForPlaybackAfterRebufferMs= */ 1_500)
+                .setBackBuffer(/* backBufferDurationMs= */ 5_000, /* retainBackBufferFromKeyframe= */ false)
                 .setTargetBufferBytes(Http.playerBufferBytes())
                 .build();
         player = new ExoPlayer.Builder(context, delays)
@@ -241,13 +256,13 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     /** This window's brightness, 0 to 1; a negative value follows the system again. */
     public void setBrightness(double value) {
         levels.setBrightness(value);
-        reportLevels();
+        scheduleLevels();
     }
 
     /** The media volume, 0 to 1. */
     public void setVolume(double value) {
         levels.setVolume(value);
-        reportLevels();
+        scheduleLevels();
     }
 
     /** Releases the player; this object is not used afterwards. Calling it again is harmless. */
@@ -258,6 +273,8 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         ui.removeCallbacks(progressTick);
         ui.removeCallbacks(applySource);
         ui.removeCallbacks(reportInfo);
+        ui.removeCallbacks(flushLevels);
+        removeCallbacks(fitVideoTask);
         player.removeAnalyticsListener(info);
         player.removeListener(this);
         session.release();
@@ -416,7 +433,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w, h, oldW, oldH);
         // Layout cannot be requested during layout, so it is deferred to the next pass
-        post(this::fitVideo);
+        post(fitVideoTask);
     }
 
     /** Hands the picture rectangle to the subtitle layer after every layout (which does nothing when it has not changed). */
@@ -478,15 +495,30 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         if (!released) emit("info", info.describe());
     }
 
-    private void reportLevels() {
+    /** Coalesces rapid brightness/volume drag updates to at most once per {@link #LEVELS_INTERVAL_MS}, with a trailing flush. */
+    private void scheduleLevels() {
         if (released) return;
+        long elapsed = SystemClock.elapsedRealtime() - lastLevelsAtMs;
+        if (!levelsPending && elapsed >= LEVELS_INTERVAL_MS) {
+            reportLevels();
+            return;
+        }
+        if (!levelsPending) {
+            levelsPending = true;
+            ui.postDelayed(flushLevels, Math.max(0L, LEVELS_INTERVAL_MS - elapsed));
+        }
+    }
+
+    private void reportLevels() {
+        levelsPending = false;
+        if (released) return;
+        lastLevelsAtMs = SystemClock.elapsedRealtime();
         emit("levels", put(put(new JSONObject(), "brightness", levels.brightness()), "volume", levels.volume()));
     }
 
     private void reportProgress() {
         if (released) return;
-        double current = player.getCurrentPosition() / 1000.0;
-        emit("progress", put(put(new JSONObject(), "currentTime", current), "duration", durationSeconds()));
+        if (handle != 0) nativeProgress(handle, player.getCurrentPosition() / 1000.0, durationSeconds());
         ui.postDelayed(progressTick, PROGRESS_INTERVAL_MS);
     }
 
@@ -507,6 +539,9 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         }
         return object;
     }
+
+    /** Implemented in Rust (ntv-player's android.rs): typed fast path for periodic playback progress events. */
+    private static native void nativeProgress(long handle, double currentTime, double duration);
 
     /** Implemented in Rust (ntv-player's android.rs): hands an event to the NSH app the component lives in. */
     private static native void nativeEvent(long handle, String name, String json);

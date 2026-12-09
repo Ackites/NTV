@@ -52,8 +52,9 @@ struct Found {
 }
 
 impl Found {
-    /// Takes one answer from `sender`; returns whether there is room for more.
-    fn add(&mut self, sender: IpAddr, answer: &str) -> bool {
+    /// Takes one answer from `sender`; returns `(accepted_location, has_room)`.
+    fn add_streaming(&mut self, sender: IpAddr, answer: &str) -> (Option<String>, bool) {
+        let mut accepted = None;
         if self.locations.len() < MAX_LOCATIONS
             && let Some(location) = location_of(answer)
             && !self.locations.contains(&location)
@@ -61,16 +62,25 @@ impl Found {
             let taken = self.per_sender.entry(sender).or_default();
             if *taken < PER_SENDER {
                 *taken += 1;
+                accepted = Some(location.clone());
                 self.locations.push(location);
             }
         }
-        self.locations.len() < MAX_LOCATIONS
+        (accepted, self.locations.len() < MAX_LOCATIONS)
+    }
+
+    #[cfg(test)]
+    fn add(&mut self, sender: IpAddr, answer: &str) -> bool {
+        self.add_streaming(sender, answer).1
     }
 }
 
-/// Searches for `timeout` and returns the deduplicated description document URLs in the order they arrived ([`PER_SENDER`]
-/// from one address, [`MAX_LOCATIONS`] in all). Every target is sent twice (UDP may drop packets).
-pub(super) fn search(timeout: Duration) -> std::io::Result<Vec<String>> {
+/// Searches for `timeout`, invoking `on_location` immediately as each new deduplicated description document URL arrives
+/// ([`PER_SENDER`] from one address, [`MAX_LOCATIONS`] in all). Every target is sent twice (UDP may drop packets).
+pub(super) fn search_streaming(
+    timeout: Duration,
+    mut on_location: impl FnMut(String),
+) -> std::io::Result<()> {
     let socket = UdpSocket::bind("0.0.0.0:0")?;
     socket.set_multicast_ttl_v4(4)?;
     for _ in 0..2 {
@@ -89,7 +99,12 @@ pub(super) fn search(timeout: Duration) -> std::io::Result<Vec<String>> {
         socket.set_read_timeout(Some(left))?;
         match socket.recv_from(&mut buffer) {
             Ok((n, from)) => {
-                if !found.add(from.ip(), &String::from_utf8_lossy(&buffer[..n])) {
+                let (accepted, has_room) =
+                    found.add_streaming(from.ip(), &String::from_utf8_lossy(&buffer[..n]));
+                if let Some(loc) = accepted {
+                    on_location(loc);
+                }
+                if !has_room {
                     break;
                 }
             }
@@ -97,7 +112,7 @@ pub(super) fn search(timeout: Duration) -> std::io::Result<Vec<String>> {
             Err(e) => return Err(e),
         }
     }
-    Ok(found.locations)
+    Ok(())
 }
 
 #[cfg(test)]

@@ -123,6 +123,7 @@ final class MediaSources {
      */
     private static MediaSource.Factory hls(CacheDataSource.Factory source) {
         return new HlsMediaSource.Factory(source)
+                .setAllowChunklessPreparation(true)
                 .setPlaylistParserFactory(new AdFilter())
                 .setExtractorFactory(new DefaultHlsExtractorFactory(/* payloadReaderFactoryFlags= */ 0, /* exposeCea608WhenMissingDeclarations= */ false));
     }

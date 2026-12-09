@@ -30,6 +30,9 @@ public final class NtvInit extends ContentProvider implements Application.Activi
     private static volatile Context app;
     /** Where the texts handed over last are kept, for processes started without the app's UI (see {@link Texts}). */
     private static final String TEXTS = "ntv.texts";
+    private static final Object TEXTS_LOCK = new Object();
+    /** Set once live texts arrive from Rust so the async cold-start disk load cannot overwrite newer translations. */
+    private static volatile boolean textsProvided;
     /** The number of started Activities (after onStart, before onStop); read and written on the main thread only. */
     private static int started;
 
@@ -47,7 +50,10 @@ public final class NtvInit extends ContentProvider implements Application.Activi
     static void texts(String json) {
         Map<String, String> texts = parseTexts(json);
         if (texts == null) return;
-        Texts.use(texts);
+        synchronized (TEXTS_LOCK) {
+            textsProvided = true;
+            Texts.use(texts);
+        }
         Context c = app;
         if (c != null) c.getSharedPreferences(TEXTS, Context.MODE_PRIVATE).edit().putString(TEXTS, json).apply();
     }
@@ -79,11 +85,19 @@ public final class NtvInit extends ContentProvider implements Application.Activi
         Context c = getContext();
         if (c == null) return false;
         app = c.getApplicationContext();
-        // The texts kept last time, until the app hands over the current ones (or for good in a process without the UI)
-        Map<String, String> kept = parseTexts(app.getSharedPreferences(TEXTS, Context.MODE_PRIVATE).getString(TEXTS, null));
-        if (kept != null) Texts.use(kept);
         ((Application) app).registerActivityLifecycleCallbacks(this);
-        new Thread(() -> Downloads.cache(app), "ntv-cache-init").start();
+        new Thread(() -> {
+            // Load persisted texts off the UI thread so SharedPreferences XML I/O does not stall cold start.
+            if (!textsProvided) {
+                Map<String, String> kept = parseTexts(app.getSharedPreferences(TEXTS, Context.MODE_PRIVATE).getString(TEXTS, null));
+                if (kept != null) {
+                    synchronized (TEXTS_LOCK) {
+                        if (!textsProvided) Texts.use(kept);
+                    }
+                }
+            }
+            Downloads.cache(app);
+        }, "ntv-cache-init").start();
         return true;
     }
 

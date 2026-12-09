@@ -53,6 +53,7 @@ final class Http {
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
             .connectTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .readTimeout(TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .connectionPool(new ConnectionPool(16, 2, TimeUnit.MINUTES))
             .connectionSpecs(Arrays.asList(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS, ConnectionSpec.CLEARTEXT))
             .addNetworkInterceptor(Http::dropCredentialsAcrossOrigins)
             .build();

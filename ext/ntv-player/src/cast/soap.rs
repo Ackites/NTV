@@ -1,5 +1,8 @@
 //! UPnP SOAP control: AVTransport (setting the URL, play, pause, stop, seek, progress and state) and RenderingControl (volume).
 
+use std::borrow::Cow;
+use std::fmt::Write as FmtWrite;
+
 use roxmltree::Document;
 
 use super::http;
@@ -20,16 +23,20 @@ pub(super) enum Transport {
 }
 
 /// One control call: the service, the action name and the arguments.
-pub(super) fn envelope(service: &str, action: &str, args: &[(&str, &str)]) -> String {
-    let mut body = String::new();
-    for (name, value) in args {
-        body.push_str(&format!("<{name}>{}</{name}>", escape(value)));
-    }
-    format!(
+pub(crate) fn envelope(service: &str, action: &str, args: &[(&str, &str)]) -> String {
+    let args_len: usize = args.iter().map(|(k, v)| k.len() * 2 + v.len() + 8).sum();
+    let mut out = String::with_capacity(240 + service.len() + action.len() * 2 + args_len);
+    let _ = write!(
+        out,
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
 <s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">\
-<s:Body><u:{action} xmlns:u=\"{service}\">{body}</u:{action}></s:Body></s:Envelope>"
-    )
+<s:Body><u:{action} xmlns:u=\"{service}\">"
+    );
+    for (name, value) in args {
+        let _ = write!(out, "<{name}>{}</{name}>", escape(value));
+    }
+    let _ = write!(out, "</u:{action}></s:Body></s:Envelope>");
+    out
 }
 
 /// Calls and takes the answer; on a non-200 the UPnP error description is handed out.
@@ -42,7 +49,7 @@ fn call(url: &str, service: &str, action: &str, args: &[(&str, &str)]) -> Result
     if response.status == 200 {
         Ok(response.body)
     } else {
-        let detail = field(&response.body, "errorDescription").unwrap_or_default();
+        let detail = field_owned(&response.body, "errorDescription").unwrap_or_default();
         Err(if detail.is_empty() {
             tr!("cast.refused", action = action, status = response.status)
         } else {
@@ -99,26 +106,34 @@ pub(super) fn seek(url: &str, seconds: f64) -> Result<(), String> {
 }
 
 /// (current position, duration) in seconds; 0 when the TV does not know.
-pub(super) fn position(url: &str) -> Result<(f64, f64), String> {
+pub(crate) fn position(url: &str) -> Result<(f64, f64), String> {
     let body = call(url, AV, "GetPositionInfo", &[("InstanceID", "0")])?;
-    let seconds = |tag| {
-        field(&body, tag)
-            .as_deref()
-            .and_then(parse_clock)
-            .unwrap_or(0.0)
-    };
-    Ok((seconds("RelTime"), seconds("TrackDuration")))
+    Ok(with_two_fields(
+        &body,
+        "RelTime",
+        "TrackDuration",
+        |rel, dur| {
+            (
+                rel.and_then(parse_clock).unwrap_or(0.0),
+                dur.and_then(parse_clock).unwrap_or(0.0),
+            )
+        },
+    ))
 }
 
 pub(super) fn transport(url: &str) -> Result<Transport, String> {
     let body = call(url, AV, "GetTransportInfo", &[("InstanceID", "0")])?;
-    Ok(match field(&body, "CurrentTransportState").as_deref() {
-        Some("PLAYING") => Transport::Playing,
-        Some("PAUSED_PLAYBACK") | Some("PAUSED_RECORDING") => Transport::Paused,
-        Some("TRANSITIONING") => Transport::Loading,
-        Some("NO_MEDIA_PRESENT") => Transport::NoMedia,
-        _ => Transport::Stopped,
-    })
+    Ok(with_field(
+        &body,
+        "CurrentTransportState",
+        |state| match state {
+            Some("PLAYING") => Transport::Playing,
+            Some("PAUSED_PLAYBACK") | Some("PAUSED_RECORDING") => Transport::Paused,
+            Some("TRANSITIONING") => Transport::Loading,
+            Some("NO_MEDIA_PRESENT") => Transport::NoMedia,
+            _ => Transport::Stopped,
+        },
+    ))
 }
 
 /// The volume, 0 to 100.
@@ -129,9 +144,9 @@ pub(super) fn volume(url: &str) -> Result<u32, String> {
         "GetVolume",
         &[("InstanceID", "0"), ("Channel", "Master")],
     )?;
-    Ok(field(&body, "CurrentVolume")
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(0))
+    Ok(with_field(&body, "CurrentVolume", |v| {
+        v.and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+    }))
 }
 
 pub(super) fn set_volume(url: &str, volume: u32) -> Result<(), String> {
@@ -150,7 +165,7 @@ pub(super) fn set_volume(url: &str, volume: u32) -> Result<(), String> {
 }
 
 /// DIDL-Lite metadata: one video item whose `res` carries the protocol information.
-pub(super) fn didl(media: &str, title: &str, mime: &str) -> String {
+pub(crate) fn didl(media: &str, title: &str, mime: &str) -> String {
     format!(
         "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">\
 <item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>{}</dc:title><upnp:class>object.item.videoItem</upnp:class>\
@@ -160,17 +175,69 @@ pub(super) fn didl(media: &str, title: &str, mime: &str) -> String {
     )
 }
 
-/// The text of one element in an answer (whatever the namespace). Some TVs answer with non-conforming XML (an undeclared prefix and the like), so when it does not parse the text is searched for `<tag>...</` or `:tag>...</`.
-fn field(xml: &str, tag: &str) -> Option<String> {
+/// Borrows the text of one element in a SOAP answer without heap allocation. Falls back to `<tag>...</` or `:tag>...</` for non-conforming TV XML.
+fn with_field<R>(xml: &str, tag: &str, f: impl FnOnce(Option<&str>) -> R) -> R {
     if let Ok(doc) = Document::parse(xml) {
-        let node = doc.descendants().find(|n| n.tag_name().name() == tag)?;
-        return Some(node.text().unwrap_or_default().trim().to_owned());
+        let value = doc
+            .descendants()
+            .find(|n| n.tag_name().name() == tag)
+            .map(|n| n.text().unwrap_or_default().trim());
+        return f(value);
     }
-    let start = [format!("<{tag}>"), format!(":{tag}>")]
-        .iter()
-        .find_map(|open| xml.find(open.as_str()).map(|i| i + open.len()))?;
-    let end = xml[start..].find("</")?;
-    Some(xml[start..start + end].trim().to_owned())
+    f(sloppy_field(xml, tag))
+}
+
+/// Convenience helper returning an owned `String` for error descriptions and tests.
+fn field_owned(xml: &str, tag: &str) -> Option<String> {
+    with_field(xml, tag, |v| v.map(str::to_owned))
+}
+
+/// Extracts two fields in a single XML parse without heap allocation.
+fn with_two_fields<R>(
+    xml: &str,
+    tag_a: &str,
+    tag_b: &str,
+    f: impl FnOnce(Option<&str>, Option<&str>) -> R,
+) -> R {
+    if let Ok(doc) = Document::parse(xml) {
+        let (mut a, mut b) = (None, None);
+        for node in doc.descendants() {
+            let name = node.tag_name().name();
+            if a.is_none() && name == tag_a {
+                a = Some(node.text().unwrap_or_default().trim());
+                if b.is_some() {
+                    break;
+                }
+            } else if b.is_none() && name == tag_b {
+                b = Some(node.text().unwrap_or_default().trim());
+                if a.is_some() {
+                    break;
+                }
+            }
+        }
+        return f(a, b);
+    }
+    f(sloppy_field(xml, tag_a), sloppy_field(xml, tag_b))
+}
+
+fn sloppy_field<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    let bytes = xml.as_bytes();
+    let tag_bytes = tag.as_bytes();
+    let mut pos = 0usize;
+    while let Some(rel) = xml[pos..].find(tag) {
+        let at = pos + rel;
+        let after = at + tag_bytes.len();
+        if at > 0
+            && (bytes[at - 1] == b'<' || bytes[at - 1] == b':')
+            && bytes.get(after) == Some(&b'>')
+        {
+            let start = after + 1;
+            let end = xml[start..].find("</")?;
+            return Some(xml[start..start + end].trim());
+        }
+        pos = after;
+    }
+    None
 }
 
 /// Writes seconds as `H:MM:SS`.
@@ -195,11 +262,27 @@ pub(super) fn parse_clock(text: &str) -> Option<f64> {
     (parts >= 2 && total.is_finite()).then_some(total)
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+/// Single-pass XML escaper: returns `Cow::Borrowed` with zero allocations when no special character is present.
+fn escape(s: &str) -> Cow<'_, str> {
+    let bytes = s.as_bytes();
+    let Some(first) = bytes
+        .iter()
+        .position(|&b| matches!(b, b'&' | b'<' | b'>' | b'"'))
+    else {
+        return Cow::Borrowed(s);
+    };
+    let mut out = String::with_capacity(s.len() + 16);
+    out.push_str(&s[..first]);
+    for c in s[first..].chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -255,16 +338,16 @@ mod tests {
             <u:GetPositionInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
             <Track>1</Track><TrackDuration>0:46:06</TrackDuration><RelTime>0:01:30</RelTime>
             </u:GetPositionInfoResponse></s:Body></s:Envelope>"#;
-        assert_eq!(field(body, "RelTime").as_deref(), Some("0:01:30"));
-        assert_eq!(field(body, "Nope"), None);
+        assert_eq!(field_owned(body, "RelTime").as_deref(), Some("0:01:30"));
+        assert_eq!(field_owned(body, "Nope"), None);
         // A non-conforming answer with an undeclared prefix
         let sloppy = "<s:Envelope><s:Body><u:GetTransportInfoResponse><CurrentTransportState>PLAYING</CurrentTransportState></u:GetTransportInfoResponse></s:Body></s:Envelope>";
         assert_eq!(
-            field(sloppy, "CurrentTransportState").as_deref(),
+            field_owned(sloppy, "CurrentTransportState").as_deref(),
             Some("PLAYING")
         );
         assert_eq!(
-            field(
+            field_owned(
                 "<a:Volume><n:CurrentVolume>12</n:CurrentVolume>",
                 "CurrentVolume"
             )

@@ -169,6 +169,7 @@ public final class TransferHub {
 
     /** Whether the site of this URL supports ranges (it is not recorded as unsupported). */
     public boolean supports(String url) {
+        if (unsupported.isEmpty()) return true;
         String origin = originOf(url);
         return origin == null || !unsupported.contains(origin);
     }
@@ -215,7 +216,7 @@ public final class TransferHub {
         });
     }
 
-    private static String originOf(String url) {
+    static String originOf(String url) {
         HttpUrl parsed = HttpUrl.parse(url);
         return parsed == null ? null : parsed.scheme() + "://" + parsed.host() + ":" + parsed.port();
     }

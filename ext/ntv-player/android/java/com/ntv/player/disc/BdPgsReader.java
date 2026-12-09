@@ -22,6 +22,7 @@ final class BdPgsReader implements ElementaryStreamReader {
     private final String language;
     private TrackOutput output;
     private byte[] buffer = new byte[16 * 1024];
+    private final ParsableByteArray sampleView = new ParsableByteArray();
     private int size;
     private long timeUs = C.TIME_UNSET;
 
@@ -68,7 +69,8 @@ final class BdPgsReader implements ElementaryStreamReader {
     @Override
     public void packetFinished() {
         if (!endsWithEnd() || timeUs == C.TIME_UNSET) return;
-        output.sampleData(new ParsableByteArray(buffer, size), size);
+        sampleView.reset(buffer, size);
+        output.sampleData(sampleView, size);
         output.sampleMetadata(timeUs, C.BUFFER_FLAG_KEY_FRAME, size, 0, null);
         size = 0;
         timeUs = C.TIME_UNSET;

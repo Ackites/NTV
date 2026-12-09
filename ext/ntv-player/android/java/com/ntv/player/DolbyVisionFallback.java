@@ -21,8 +21,8 @@ import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.text.SubtitleParser;
 import java.io.IOException;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Dolby Vision profile 7 (nearly all Blu-ray UHD discs and REMUXes use it: dual layer, the base layer being HEVC Main10 HDR10 and the enhancement layer with the dynamic metadata in
@@ -39,6 +39,8 @@ import java.util.Map;
 final class DolbyVisionFallback implements ExtractorsFactory {
     /** The profile rewritten: 7 (dvhe.07). Profile 5 has no compatibility layer and cannot be played this way while Media3 falls back by itself for 4 and 8. */
     private static final int PROFILE_DUAL_LAYER = 7;
+    /** Cached MediaCodec capability query results keyed by codec+dimensions to avoid repeated MediaCodecList scans. */
+    private static final ConcurrentHashMap<String, Boolean> DECODER_CACHE = new ConcurrentHashMap<>();
 
     private final ExtractorsFactory inner;
     private final Context context;
@@ -113,26 +115,42 @@ final class DolbyVisionFallback implements ExtractorsFactory {
 
     /** The profile in a codec string: dvhe.07.06 → 7; -1 when it is not written as Dolby Vision. */
     static int profileOf(String codecs) {
-        if (codecs == null) return -1;
-        String[] parts = codecs.toLowerCase(Locale.ROOT).split("\\.");
-        if (parts.length < 2 || !(parts[0].equals("dvhe") || parts[0].equals("dvh1"))) return -1;
-        try {
-            return Integer.parseInt(parts[1]);
-        } catch (NumberFormatException e) {
+        if (codecs == null || codecs.length() < 6) return -1;
+        if (!(codecs.regionMatches(true, 0, "dvhe.", 0, 5) || codecs.regionMatches(true, 0, "dvh1.", 0, 5))) {
             return -1;
         }
+        int end = codecs.indexOf('.', 5);
+        int limit = end < 0 ? codecs.length() : end;
+        if (limit <= 5) return -1;
+        int value = 0;
+        for (int i = 5; i < limit; i++) {
+            char c = codecs.charAt(i);
+            if (c < '0' || c > '9') return -1;
+            value = value * 10 + (c - '0');
+            if (value > 1000) return -1;
+        }
+        return value;
     }
 
     /** Whether the device has a Dolby Vision decoder declaring support for this format (profile, level). A failed query counts as none. */
     private boolean hasDecoder(Format format) {
+        String key = (format.codecs == null ? "" : format.codecs) + "|" + format.width + "x" + format.height + "@" + format.frameRate;
+        Boolean cached = DECODER_CACHE.get(key);
+        if (cached != null) return cached;
         try {
+            boolean supported = false;
             for (MediaCodecInfo info : MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_DOLBY_VISION, false, false)) {
-                if (info.isFormatSupported(context, format)) return true;
+                if (info.isFormatSupported(context, format)) {
+                    supported = true;
+                    break;
+                }
             }
+            DECODER_CACHE.put(key, supported);
+            return supported;
         } catch (MediaCodecUtil.DecoderQueryException ignored) {
-            // The query failed: treated as none
+            // Transient query failure: treated as none without poisoning the cache
+            return false;
         }
-        return false;
     }
 
     /** The extractor: the one swapping the output for the rewritten format, with everything else passed through. */
