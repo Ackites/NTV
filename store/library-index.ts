@@ -7,11 +7,8 @@
 //   so a rescan does not request again; the "选择播放源" page filling in posters for films without one uses it as well.
 import { LibraryFiles, type MediaKind } from "ntv-native";
 import { signal, untracked } from "nsh";
-import process from "process";
 
 const VERSION = 1;
-/** The app data directory, passed to LibraryFiles (which does not fetch it itself, since a timer callback cannot). */
-const DATA_DIR = process.dataDir;
 /** The delay (ms) before the merged write. */
 const SAVE_DELAY = 1000;
 
@@ -78,7 +75,7 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
  */
 function load() {
   Promise.resolve()
-    .then(() => LibraryFiles.load(DATA_DIR))
+    .then(() => LibraryFiles.load())
     .then((text) => {
       const parsed = typeof text === "string" && text ? parseIndex(JSON.parse(text)) : null;
       if (!parsed) return;
@@ -106,7 +103,7 @@ export function updateLibraryIndex(fn: (current: LibraryIndex) => LibraryIndex) 
   saveTimer = setTimeout(() => {
     saveTimer = undefined;
     Promise.resolve()
-      .then(() => LibraryFiles.save(DATA_DIR, JSON.stringify({ version: VERSION, ...untracked(state) })))
+      .then(() => LibraryFiles.save(JSON.stringify({ version: VERSION, ...untracked(state) })))
       .catch((e) => console.warn("saving the library index failed", e));
   }, SAVE_DELAY);
 }

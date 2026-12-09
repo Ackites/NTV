@@ -24,7 +24,7 @@ function libraryFiles() {
   const saved: string[] = [];
   return {
     saved,
-    module: { "LibraryFiles.load": () => null, "LibraryFiles.save": (_dir: string | null, text: string) => void saved.push(text) },
+    module: { "LibraryFiles.load": () => null, "LibraryFiles.save": (text: string) => void saved.push(text) },
   };
 }
 

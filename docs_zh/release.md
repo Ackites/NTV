@@ -89,6 +89,6 @@ node tools/release-android.mjs --install               # 同时把与所连设�
 node tools/release-android.mjs --install --serial <id> # adb 连着多台设备时指定（或设 ANDROID_SERIAL）
 ```
 
-每种 ABI 先打到 `.nsh/release/<abi>`，取出 APK 后整个删掉（失败时也删）；Rust 的构建缓存（`.nsh/rust`、`target/`）保留，下次增量构建。
+每种 ABI 先打到 `.nsh/release/<abi>`，取出 APK 后整个删掉（失败时也删）；Rust 的构建缓存（`.nsh/rust-describe`、`.nsh/rust`、`target/`）保留，下次增量构建。
 
 调试签名的应用（`nsh package`、`nsh run`）和正式包不能互相覆盖安装（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）：先 `adb uninstall com.ntv.app`，这会清空应用数据。日常开发用调试包，验证发布用正式包。

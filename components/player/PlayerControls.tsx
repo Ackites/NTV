@@ -49,9 +49,13 @@ export function PlayerControls(props: {
       <If when={props.fullscreen}>
         <LockButton locked={false} onPress={props.onToggleLock} />
       </If>
-      {/* Top: back, the title and the actions at the right, over a gradient scrim */}
+      {/* Top: back, the title and the actions at the right, over a gradient scrim. Fullscreen reaches under the display cutout on Android 11+, so clear the safe-area edges */}
       <View
-        class="absolute inset-x-0 top-0 flex-row items-center gap-3 bg-linear-to-b from-player/80 to-transparent px-3 pt-2 pb-8"
+        class="absolute inset-x-0 top-0 flex-row items-center gap-3 bg-linear-to-b from-player/80 to-transparent pb-8"
+        classList={{
+          "pl-[calc(env(safe-area-inset-left)+12px)] pr-[calc(env(safe-area-inset-right)+12px)] pt-[calc(env(safe-area-inset-top)+8px)]": props.fullscreen,
+          "px-3 pt-2": !props.fullscreen,
+        }}
         style={{ pointerEvents: "box-none" }}
       >
         <If when={(props.back ?? "button") === "button"}>
@@ -105,7 +109,11 @@ export function PlayerControls(props: {
 
       {/* Bottom: the times and the progress bar (once the duration is known), the full screen button at the far right (always) */}
       <View
-        class="absolute inset-x-0 bottom-0 flex-row items-center justify-end gap-3 bg-linear-to-t from-player/80 to-transparent pl-4 pr-2 pt-8 pb-1"
+        class="absolute inset-x-0 bottom-0 flex-row items-center justify-end gap-3 bg-linear-to-t from-player/80 to-transparent pt-8"
+        classList={{
+          "pl-[calc(env(safe-area-inset-left)+16px)] pr-[calc(env(safe-area-inset-right)+8px)] pb-[calc(env(safe-area-inset-bottom)+4px)]": props.fullscreen,
+          "pl-4 pr-2 pb-1": !props.fullscreen,
+        }}
         style={{ pointerEvents: "box-none" }}
       >
         <If when={seekable()}>
@@ -135,10 +143,10 @@ export function PlayerControls(props: {
   );
 }
 
-/** The lock button, centered on the left. Locked, it is all the controls leave. */
+/** The lock button, centered on the left (clear of a landscape camera cutout). Locked, it is all the controls leave. */
 function LockButton(props: { locked: boolean; onPress: () => void }) {
   return (
-    <View class="absolute inset-y-0 left-3 justify-center" style={{ pointerEvents: "box-none" }}>
+    <View class="absolute inset-y-0 left-0 justify-center pl-[calc(env(safe-area-inset-left)+12px)]" style={{ pointerEvents: "box-none" }}>
       <IconButton
         icon={props.locked ? "lock" : "unlock"}
         label={props.locked ? t("player.unlock") : t("player.lock")}

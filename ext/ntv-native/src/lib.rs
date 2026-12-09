@@ -79,7 +79,7 @@ where
             None => Box::pin(call),
         }
     };
-    worker::start(data_dir());
+    worker::start(nsh_core::data_dir());
     worker::run(label, net::engine(), token, work).await?
 }
 
@@ -144,7 +144,7 @@ impl Plugins {
 
     /// Deletes a plugin's storage (on uninstalling it).
     pub async fn clear_storage(id: String) {
-        worker::start(data_dir());
+        worker::start(nsh_core::data_dir());
         worker::post(move |storage| storage.clear(&id));
     }
 }

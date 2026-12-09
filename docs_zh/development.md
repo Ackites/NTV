@@ -6,7 +6,7 @@ Windows、macOS、Linux 都可以开发，命令相同。文档里的命令按 P
 
 | 工具 | 版本 | 说明 |
 |---|---|---|
-| nsh | 严格 0.8.1 | CLI、它的 Android 运行时与 nsh 的 crate 版本必须一致（见下） |
+| nsh | 严格 0.9.0 | CLI、它的 Android 运行时与 nsh 的 crate 版本必须一致（见下） |
 | Rust | 由 `rust-toolchain.toml` 锁定 | 装好 [rustup](https://rustup.rs) 即可：在仓库里第一次运行 cargo 时会自动装上这个工具链，连同 rustfmt、clippy 和三个 Android 目标 |
 | Android SDK | `platforms;android-36`、`build-tools;36.0.0`、`platform-tools`、`ndk;27.1.12297006` | `ANDROID_HOME` 指向 SDK（装在 Android Studio 默认位置时可不设）；NDK 与发布构建用的一致 |
 | JDK | 17 | `JAVA_HOME`，或 PATH 上有 `java` 与 `javac`：编译播放器的 Java 胶水、签名 |
@@ -15,11 +15,11 @@ Windows、macOS、Linux 都可以开发，命令相同。文档里的命令按 P
 | nsh-maven | | 仅更换 Android 依赖时需要：`cargo install nsh-maven` |
 | make、bash、CMake | | 仅重编 FFmpeg 音频解码扩展时需要，在 Linux 或 macOS 上（Windows 用 WSL），CMake 用 SDK 的 `cmake;3.22.1` |
 
-安装 nsh 0.8.1 与它的 Android 运行时（Linux 上预编译的 CLI 需要 glibc 2.39，即 Ubuntu 24.04 及以上）：
+安装 nsh 0.9.0 与它的 Android 运行时（Linux 上预编译的 CLI 需要 glibc 2.39，即 Ubuntu 24.04 及以上）：
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.8.1 sh                          # macOS、Linux
-# Windows 的 PowerShell：$env:NSH_VERSION = 'v0.8.1'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh                          # macOS、Linux
+# Windows 的 PowerShell：$env:NSH_VERSION = 'v0.9.0'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
 nsh component add android
 ```
 
@@ -46,32 +46,33 @@ CI（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）在每次推送
 
 CLI、宿主与 crate 必须是同一版本：
 
-- `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.8.1` 严格锁定；
-- `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.8.1 与 0.8.0、0.7.2 一样是 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
+- `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.9.0` 严格锁定；
+- `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.9.0 与 0.8.x、0.7.2 一样是 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
 - CI 从 `.github/actions/setup-nsh` 安装 CLI（里面写着版本与压缩包的 SHA-256），`rust-toolchain.toml` 锁定 Rust 版本（不低于 nsh-core 的 `rust-version`）：两处都随 nsh 一起改；
-- 升级时先装新 CLI（`nsh update stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，各 crate 里 `cargo update`，更新应用的锁文件（`node tools/rust-lock.mjs`、`nsh check`、`node tools/rust-lock.mjs --save`：Cargo 只挪 nsh 的 crate 和它们要求的依赖，其余版本不变），然后跑一遍检查、测试（含 `cargo test --release bench -- --ignored --nocapture` 对比插件运行时的耗时）和真机回归（见 testing.md）。
+- 升级时先装新 CLI（`nsh upgrade stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，各 crate 里 `cargo update`，更新应用的锁文件（`node tools/rust-lock.mjs`、`nsh check`、`node tools/rust-lock.mjs --save`：Cargo 只挪 nsh 的 crate 和它们要求的依赖，其余版本不变），然后跑一遍检查、测试（含 `cargo test --release bench -- --ignored --nocapture` 对比插件运行时的耗时）和真机回归（见 testing.md）。
 - 0.6.x 正式版的 `#[native_components]` 不支持 `android`，所以最低 0.7.0。
 
 ## 应用的 Rust 锁文件
 
-nsh 把 `nsh.json` `"rust"` 里的 crate 放进它在 `.nsh/rust/` 生成的 Cargo 工作区里编译，应用打包进去的每个 Rust 依赖是什么版本，由这个工作区的 `Cargo.lock` 决定。各 crate 自己的 `ext/*/Cargo.lock` 只在单独编那个 crate 时（`cargo test`、`clippy`）才算数：Cargo 只认它正在编的工作区的锁文件。没有 `.nsh/rust/Cargo.lock` 时（刚 clone、删了 `.nsh/`、CI 每次运行），nsh 会按最新的兼容版本重新解析，于是编出来的包可能带着没人测过的依赖，同一个版本打两次也可能不一样：删过一次 `.nsh/`，打进应用的依赖就有 38 个换了新版本。nsh 0.8.1 没有这方面的设置，也不读 `nsh.json` 旁边的 `Cargo.lock`，所以这份锁文件放在仓库根目录的 `Cargo.lock`，去掉了 nsh 自己的运行器包（`nsh-app-*`，Cargo 会自动补回），由 `tools/rust-lock.mjs` 放到位：
+nsh 把 `nsh.json` `"rust"` 里的 crate 放进它在 `.nsh/` 生成的 Cargo 工作区里编译（`nsh check`、`nsh build`、`nsh package` 用 `.nsh/rust-describe/`，`nsh test`、`nsh dev`、`nsh run` 用 `.nsh/rust/`），应用构建与打包进去的每个 Rust 依赖是什么版本，由各自工作区的 `Cargo.lock` 决定。各 crate 自己的 `ext/*/Cargo.lock` 只在单独编那个 crate 时（`cargo test`、`clippy`）才算数：Cargo 只认它正在编的工作区的锁文件。没有这些锁文件时（刚 clone、删了 `.nsh/`、CI 每次运行），nsh 会按最新的兼容版本重新解析，于是编出来的包可能带着没人测过的依赖，同一个版本打两次也可能不一样：删过一次 `.nsh/`，打进应用的依赖就有 38 个换了新版本。nsh 0.9.0 没有这方面的设置，也不读 `nsh.json` 旁边的 `Cargo.lock`，所以这份锁文件放在仓库根目录的 `Cargo.lock`，去掉了 nsh 自己的运行器包（`nsh-app-*`，Cargo 会自动补回），由 `tools/rust-lock.mjs` 放到位：
 
-- `node tools/rust-lock.mjs`：把它复制到 `.nsh/rust/`，nsh 之后就沿用里面的版本。刚 clone 或删了 `.nsh/` 之后、跑 nsh 的命令之前运行一次；CI 和发布工作流在 `nsh check` 之前会跑。那里已经是这些版本时它什么也不做。
-- `node tools/rust-lock.mjs --check`：`.nsh/rust/Cargo.lock` 的版本与 `Cargo.lock` 不同时报错，并列出差别。CI 在测试之后跑，`tools/release-android.mjs` 在打包前后各跑一次。
-- 改依赖要有意为之：在 `.nsh/rust/` 里 `cargo update -p <crate>`（全部升级就 `cargo update`），或者在 `ext/*/Cargo.toml` 里加了新依赖后跑 `nsh check`；然后测试，跑 `node tools/rust-lock.mjs --save` 和 `node tools/licenses.mjs`，把 `Cargo.lock` 和第三方声明一起提交。
+- `node tools/rust-lock.mjs`：把它复制到 `.nsh/rust-describe/` 和 `.nsh/rust/`，nsh 之后就沿用里面的版本。刚 clone 或删了 `.nsh/` 之后、跑 nsh 的命令之前运行一次；CI 和发布工作流在 `nsh check` 之前会跑。那里已经是这些版本时它什么也不做。
+- `node tools/rust-lock.mjs --check`：任一已存在工作区的 `Cargo.lock` 与仓库根目录 `Cargo.lock` 不同时报错，并列出差别。CI 在测试之后跑，`tools/release-android.mjs` 在打包前后各跑一次。
+- 改依赖要有意为之：在 `.nsh/rust-describe/` 里 `cargo update -p <crate>`（全部升级就 `cargo update`），或者在 `ext/*/Cargo.toml` 里加了新依赖后跑 `nsh check`；然后测试，跑 `node tools/rust-lock.mjs --save`（会同步更新 `.nsh/rust/`）和 `node tools/licenses.mjs`，把 `Cargo.lock` 和第三方声明一起提交。
 
 ## nsh 补丁
 
 nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 nsh 安装目录的 `runtime/android/{release,dev}`（与 `bin/` 并列）。等不及上游发版的修复放在 `tools/nsh-patches/`（按 nsh 仓库的路径写的 diff，开头是提给上游的说明），由 `tools/nsh-runtime.mjs` 打进去：
 
-- 取 cargo 缓存里同版本 `nsh-platform-android` 的 Java 源码（与预编译的 `classes.dex` 是同一份，脚本会先核对：不打补丁编出来，声明的类、方法与字段必须与 `dexdump` 列出的预编译版完全一致，0.8.1 上共 3597 项，编译器为 lambda 生成的部分不算，否则停下），打上补丁，`javac` + `d8`（min-api 26）编成 `classes.dex`；`libnsh.so` 原样复制。补丁不能改 JNI 调用的类名与方法签名。
+- 取 cargo 缓存里同版本 `nsh-platform-android` 的 Java 源码（与预编译的 `classes.dex` 是同一份，脚本会先核对：不打补丁编出来，声明的类、方法与字段必须与 `dexdump` 列出的预编译版完全一致，0.9.0 上共 4480 项，编译器为 lambda 生成的部分不算，否则停下），打上补丁，`javac` + `d8`（min-api 26）编成 `classes.dex`；`libnsh.so` 原样复制。补丁不能改 JNI 调用的类名与方法签名。
 - 输出 `.nsh/nsh-runtime`，打包时设成 `NSH_RUNTIME`：`NSH_RUNTIME=$(node tools/nsh-runtime.mjs) nsh package …`（PowerShell：`$env:NSH_RUNTIME = node tools/nsh-runtime.mjs`）。`tools/release-android.mjs` 已经这样做；自己打调试包时也要设，否则打进去的是 nsh 上次复制的那份运行时（刚检出的仓库里是原版的）。nsh 版本与补丁没变时直接用上次的结果。
-- nsh 在 `.nsh/rust/android-<profile>/` 里留着自己复制的一份运行时 `classes.dex`，只用更新的文件替换它（0.7.2 上实测），所以沿用的结果可能比那里的原版旧，打出的包就悄悄不带补丁：脚本每次调用都把结果的 `classes.dex` 标成当前时间，`tools/release-android.mjs` 也逐字节核对每个 APK 的 `classes.dex` 是打过补丁的那份。要和原版运行时对比，把 `NSH_RUNTIME` 指向 nsh 的 `runtime` 目录新复制的一份（复制出来的文件是当前时间）。
+- nsh 在 `.nsh/rust-describe/android-<profile>/` 里留着自己复制的一份运行时 `classes.dex`，只用更新的文件替换它（0.7.2 上实测），所以沿用的结果可能比那里的原版旧，打出的包就悄悄不带补丁：脚本每次调用都把结果的 `classes.dex` 标成当前时间，`tools/release-android.mjs` 也逐字节核对每个 APK 的 `classes.dex` 是打过补丁的那份。要和原版运行时对比，把 `NSH_RUNTIME` 指向 nsh 的 `runtime` 目录新复制的一份（复制出来的文件是当前时间）。
 - 升级 nsh 时脚本先拿新源码核对新的预编译 `classes.dex`（对不上说明 crate 与运行时不是同一个版本），再按新源码打补丁，打不上就报错：上游已经修了就删掉那个补丁，没修就按新源码重做。全部补丁都删了以后，删掉 `tools/nsh-runtime.mjs` 与打包脚本里设 `NSH_RUNTIME` 的几行。
 - 现有补丁：`0001-box-backdrop-only-on-screen.patch`：着色器读背后画面（`sample_backdrop`，液态玻璃主题）的控件在屏幕外时也逐帧取画面（`Box.takePictures`），首页每张横版卡上的玻璃播放钮滑出屏幕后照样在算；改成与毛玻璃（`Backdrop`）一样只在看得见时取。
 - `0002-backdrop-off-ui-thread-half-resolution.patch`：看得见的控件原先在 UI 线程上同步等背后画面画完、读回（`Pictures.take` 的 `setWaitForPresent(true)`），每帧都等渲染线程与 GPU；改成交给渲染线程去画（`Pictures.takeLater`），画好后由 `ImageReader` 的回调交给 libnsh，通常在下一帧渲染着色器之前就到（手机上每秒 150～230 次里只有 2～7 次遇上上一张还没画完）。同时按控件一半的分辨率取（不低于每点一像素），着色器按比例坐标线性采样，读回与上传的像素只剩 1/4。
 - `0003-backdrop-after-window-sync.patch`：取背后画面的 `HardwareRenderer` 也要画背后那些视图的渲染节点，谁先同步节点谁拿走它的改动；原先在窗口这一帧之前取，窗口那边看不到改动、不标脏区，屏幕只局部重画（Adreno 等的 EGL partial update）时，只在那里动的东西（搜索页的加载圈）就停住了。改成这一帧交给渲染线程之后再取（`post`）。
 - `0004-response-bodies-at-most-64-mib.patch`：`fetch` 把响应体逐块交给内核，Rust 任务发的请求（插件的每个请求）由内核攒成完整的一份直到请求结束；图片加载也把整张图读进内存；两处都没有上限，所以超大或不会结束的响应（插件请求的地址、资源站给的海报）会让应用一直涨到被系统杀掉：MuMu 上插件对一个不会结束的响应发一次请求，超时前的 15 秒收了 1.7 GB，Native Heap 超过 1 GB。现在响应体超过 64 MiB 的请求直接失败：Content-Length 已经声明超出的立即失败（HEAD、204、304 的回应除外），否则收到这么多时失败；`fetch` 报「the response body is larger than 64 MiB」（插件的请求前面是「网络错误：」），图片不显示。真机按 testing.md「响应大小上限」验证。
+- `0005-box-no-shader-window.patch`：nsh 0.9.0 把 `FILL` 着色器直接呈现到 `TextureView` 的 `Surface`（`Box.windowShader`），在走 OpenGL ES / EGL 后端的 Android 设备与模拟器（MuMu Android 15、PowerVR Rogue 回退路径）上会触发 `EGL_BAD_ALLOC`（`BufferQueueProducer: connect: already connected`），而 `nsh-engine` 的 `configure_window` 未检查 `Surface::configure` 验证错误，紧接着 `get_current_texture()` 触发 panic 导致进程 `SIGABRT`（开启液态玻璃后每次启动即崩）。跳过 `windowShader`，让填充着色器继续走其他着色器角色与 nsh 0.8.1 已验证稳定的回读位图路径。
 
 ## 播放器（Java 胶水与 Android 依赖）
 
@@ -87,7 +88,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 
 ## 第三方声明
 
-- `THIRD_PARTY_NOTICES.md`（清单）与 `assets/licenses.json`（清单连同所有许可证全文，显示在「我的 → 关于 → 开源许可」）由 `node tools/licenses.mjs` 按应用实际分发的内容生成：nsh 在 `.nsh/rust` 写出的 Android 运行器工作区里的 Rust crate（所以要在 `nsh check` 之后跑）、`android/maven/maven.json` 的 Maven 依赖，以及脚本里列出的原生库（FFmpeg、libass 及它链接的库、libc++、Rust 标准库）。
+- `THIRD_PARTY_NOTICES.md`（清单）与 `assets/licenses.json`（清单连同所有许可证全文，显示在「我的 → 关于 → 开源许可」）由 `node tools/licenses.mjs` 按应用实际分发的内容生成：nsh 在 `.nsh/rust-describe` 写出的 Android 运行器工作区里的 Rust crate（所以要在 `nsh check` 之后跑）、`android/maven/maven.json` 的 Maven 依赖，以及脚本里列出的原生库（FFmpeg、libass 及它链接的库、libc++、Rust 标准库）。
 - 改了依赖就跑一次并提交这两个文件；发布构建会再跑一次，所以 APK 里列的总是它构建时的依赖（运行器工作区的锁文件由 nsh 自己解析，不同机器上可能略有出入）。
 - 遇到脚本不认识的 Maven 组会停下：查清那个库的许可证后加进 `MAVEN`。没有许可证文件的 crate 用 `tools/licenses/spdx-*.txt` 里的标准文本（SPDX license-list-data v3.29.0）；原生库的上游许可证文件也放在那里，标准文本会把版权人留空的 Maven 组（checker-qual、ass-kt）自己的许可证文本也是（`MAVEN` 的第四列）。
 

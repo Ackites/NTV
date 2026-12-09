@@ -14,8 +14,8 @@ display lists are clean by then (nothing is recorded twice).
 ---
 --- a/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
 +++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
-@@ -384,12 +384,36 @@
-             if (reads(input)) more |= picture(input, false);
+@@ -618,12 +618,36 @@
+             if (reads(input)) picture(input, false, wants);
              stale = false;
          }
 -        // Only while it shows: off screen (scrolled away, a page under the top one, a hidden tab) a backdrop
@@ -26,7 +26,7 @@ display lists are clean by then (nothing is recorded twice).
 +            backdropAsked = true;
 +            post(askBackdrop);
 +        }
-         if (more) mounter.host.requestFrames();
+         if (wants[0]) mounter.host.requestFrames();
      }
  
 +    /** {@link #askBackdrop()} is posted. */

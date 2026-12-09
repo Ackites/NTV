@@ -7,7 +7,7 @@
   <a href="https://github.com/Ackites/NTV/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Ackites/NTV/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white">
-  <img alt="nsh 0.8.1" src="https://img.shields.io/badge/nsh-0.8.1-5ee37e?style=flat-square">
+  <img alt="nsh 0.9.0" src="https://img.shields.io/badge/nsh-0.9.0-5ee37e?style=flat-square">
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 A video-on-demand aggregator for Android phones and tablets. The app itself is a **minimal framework** (navigation, the player, playback history and favorites, its own design system, the plugin runtime) and **the media library, playback sources, web play page resolution and UI themes are all provided by plugins**: the built-in Douban and TMDB (media library), Apple CMS, WebDAV and SMB shares (playback sources) and Liquid Glass (theme) are scripts just like third-party ones, and third-party plugins or plugin repositories can be subscribed by URL (or a script can be pasted directly) without changing the app.
 
-Built on [Native Shell (NSH)](https://github.com/longbridge/nsh) **0.8.1 stable** in TSX + nshm (mixed) mode: the UI in TSX, the plugin runtime and the player in Rust nshm. Plugins are JavaScript files executed in a QuickJS sandbox (the same engine nsh runs the UI with).
+Built on [Native Shell (NSH)](https://github.com/longbridge/nsh) **0.9.0 stable** in TSX + nshm (mixed) mode: the UI in TSX, the plugin runtime and the player in Rust nshm. Plugins are JavaScript files executed in a QuickJS sandbox (the same engine nsh runs the UI with).
 
 ## Download
 
@@ -56,7 +56,7 @@ NTV is a player and a plugin framework: it ships no video and points to no sourc
 Windows, macOS and Linux work alike; the whole environment (Rust, the Android SDK, JDK 17, Node 22+) is described in [docs/development.md](docs/development.md).
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.8.1 sh   # nsh 0.8.1 on macOS and Linux (Windows: docs/development.md)
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh   # nsh 0.9.0 on macOS and Linux (Windows: docs/development.md)
 nsh component add android                                       # its Android runtime
 
 nsh check                                # type check (cargo check + tsc)

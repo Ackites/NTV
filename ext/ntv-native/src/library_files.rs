@@ -1,8 +1,7 @@
 //! The library index file: the films scanned and the scrape results, possibly thousands, kept out of the 5 MB Storage (read and written by `store/library-index.ts`).
 //!
-//! It lives in `<app data dir>/library/index.json`, written to a temporary file and then renamed (so an exit halfway leaves it intact).
-//! The app data directory is passed in by the caller (TSX's `process.dataDir`), since nsh's `data_dir()` only works while the engine is entering a component's reactive runtime
-//! and fails in a timer callback, where the library writes after merging. Without an app data directory (`null`, in the headless tests and on the web) it stays in memory.
+//! It lives in `<app data dir>/library/index.json` (from [`nsh_core::data_dir`], which is available in synchronous native module calls and timer callbacks alike),
+//! written to a temporary file and then renamed (so an exit halfway leaves it intact). Without an app data directory (`None`, in the headless tests and on the web) it stays in memory.
 //! Reading and writing are quick (a few MB of JSON text) and done on the caller's thread.
 
 use std::{
@@ -20,48 +19,56 @@ const MAX_BYTES: usize = 32 << 20;
 /// The copy in memory when there is no app data directory.
 static MEMORY: Mutex<Option<String>> = Mutex::new(None);
 
-/// The index file under the app data directory, an empty directory counting as none.
-fn file(data_dir: Option<String>) -> Option<PathBuf> {
+/// The index file under the app data directory, an empty path counting as none.
+fn file(data_dir: Option<PathBuf>) -> Option<PathBuf> {
     data_dir
-        .filter(|d| !d.is_empty())
-        .map(|d| Path::new(&d).join("library").join("index.json"))
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(|d| d.join("library").join("index.json"))
 }
 
-/// The library index file (the films scanned and the scrape results), read out and written whole. `data_dir` is the app data directory (`process.dataDir`).
+fn load_from(data_dir: Option<PathBuf>) -> Result<Option<String>, String> {
+    match file(data_dir) {
+        Some(path) => match fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(tr!("library.read_failed", reason = e)),
+        },
+        None => Ok(MEMORY
+            .lock()
+            .map_err(|_| tr!("library.memory_damaged"))?
+            .clone()),
+    }
+}
+
+fn save_to(data_dir: Option<PathBuf>, text: String) -> Result<(), String> {
+    if text.len() > MAX_BYTES {
+        return Err(tr!("library.too_large"));
+    }
+    match file(data_dir) {
+        Some(path) => {
+            write_atomic(&path, &text).map_err(|e| tr!("library.save_failed", reason = e))
+        }
+        None => {
+            *MEMORY.lock().map_err(|_| tr!("library.memory_damaged"))? = Some(text);
+            Ok(())
+        }
+    }
+}
+
+/// The library index file (the films scanned and the scrape results), read out and written whole.
 #[module]
 pub struct LibraryFiles;
 
 #[module]
 impl LibraryFiles {
     /// Reads the index (JSON text); null before there is one.
-    pub fn load(data_dir: Option<String>) -> Result<Option<String>, String> {
-        match file(data_dir) {
-            Some(path) => match fs::read_to_string(&path) {
-                Ok(text) => Ok(Some(text)),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(e) => Err(tr!("library.read_failed", reason = e)),
-            },
-            None => Ok(MEMORY
-                .lock()
-                .map_err(|_| tr!("library.memory_damaged"))?
-                .clone()),
-        }
+    pub fn load() -> Result<Option<String>, String> {
+        load_from(nsh_core::data_dir())
     }
 
     /// Writes the index (replacing it whole).
-    pub fn save(data_dir: Option<String>, text: String) -> Result<(), String> {
-        if text.len() > MAX_BYTES {
-            return Err(tr!("library.too_large"));
-        }
-        match file(data_dir) {
-            Some(path) => {
-                write_atomic(&path, &text).map_err(|e| tr!("library.save_failed", reason = e))
-            }
-            None => {
-                *MEMORY.lock().map_err(|_| tr!("library.memory_damaged"))? = Some(text);
-                Ok(())
-            }
-        }
+    pub fn save(text: String) -> Result<(), String> {
+        save_to(nsh_core::data_dir(), text)
     }
 }
 
@@ -82,12 +89,11 @@ mod tests {
     #[test]
     fn writes_temp_file_then_renames() {
         let dir = std::env::temp_dir().join(format!("ntv-library-{}", std::process::id()));
-        let data_dir = Some(dir.to_string_lossy().into_owned());
-        assert_eq!(LibraryFiles::load(data_dir.clone()).unwrap(), None);
-        LibraryFiles::save(data_dir.clone(), "{\"a\":1}".into()).unwrap();
-        LibraryFiles::save(data_dir.clone(), "{\"a\":2}".into()).unwrap();
+        assert_eq!(load_from(Some(dir.clone())).unwrap(), None);
+        save_to(Some(dir.clone()), "{\"a\":1}".into()).unwrap();
+        save_to(Some(dir.clone()), "{\"a\":2}".into()).unwrap();
         assert_eq!(
-            LibraryFiles::load(data_dir).unwrap().as_deref(),
+            load_from(Some(dir.clone())).unwrap().as_deref(),
             Some("{\"a\":2}")
         );
         assert!(!dir.join("library").join("index.json.tmp").exists());
@@ -96,7 +102,7 @@ mod tests {
 
     #[test]
     fn falls_back_to_memory_without_data_dir() {
-        LibraryFiles::save(Some(String::new()), "x".into()).unwrap();
-        assert_eq!(LibraryFiles::load(None).unwrap().as_deref(), Some("x"));
+        save_to(Some(PathBuf::new()), "x".into()).unwrap();
+        assert_eq!(load_from(None).unwrap().as_deref(), Some("x"));
     }
 }

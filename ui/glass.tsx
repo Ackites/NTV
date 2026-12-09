@@ -16,6 +16,16 @@ export interface GlassLook {
 const DEFAULT_LOOK: GlassLook = { blur: 24, shader: null, uniforms: null };
 
 const look = signal<GlassLook>(DEFAULT_LOOK);
+/** Shader sources this device's GPU pipeline refused at runtime (`Shader.onError`): keep them on frosted glass instead of an unblurred base. */
+const refused = signal<ReadonlySet<string>>(new Set());
+
+function markRefused(source: string, message: string) {
+  if (refused().has(source)) return;
+  console.warn("glass shader refused, falling back to frosted glass:", message);
+  const next = new Set(refused());
+  next.add(source);
+  refused.set(next);
+}
 
 /** Changes the glass look (a theme plugin); null returns to the default frosted glass. */
 export function setGlassLook(next: GlassLook | null) {
@@ -37,7 +47,10 @@ export const glassLook = () => look();
  */
 export function GlassBackdrop(props: { frosted?: boolean }) {
   const frame = "absolute inset-0 rounded-full border border-glass-border";
-  const shader = () => (!props.frosted && look().shader && shadersAvailable() ? look().shader : null);
+  const shader = () => {
+    const source = look().shader;
+    return !props.frosted && source && shadersAvailable() && !refused().has(source) ? source : null;
+  };
   return (
     <If
       when={shader()}
@@ -46,7 +59,7 @@ export function GlassBackdrop(props: { frosted?: boolean }) {
       {(source) => (
         <View class="absolute inset-0" style={{ pointerEvents: "none" }}>
           <View class="absolute inset-0 rounded-full bg-glass" />
-          <Shader source={source()} uniforms={look().uniforms ?? undefined} class={frame} />
+          <Shader source={source()} uniforms={look().uniforms ?? undefined} onError={(e) => markRefused(source(), e.message)} class={frame} />
         </View>
       )}
     </If>

@@ -28,22 +28,23 @@ page with a glass tab bar and glass play buttons on its cards
 ---
 --- a/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
 +++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
-@@ -386,7 +386,7 @@
+@@ -620,7 +620,7 @@
          }
          // Only while it shows: off screen (scrolled away, a page under the top one, a hidden tab) a backdrop
          // would still be recorded, read back and rendered before every window frame, as Backdrop skips it.
--        if (reads(BACKDROP) && onScreen()) more |= picture(BACKDROP, false);
+-        if (reads(BACKDROP) && onScreen()) picture(BACKDROP, false, wants);
 +        if (reads(BACKDROP) && onScreen()) backdrop();
-         if (more) mounter.host.requestFrames();
+         if (wants[0]) mounter.host.requestFrames();
      }
  
-@@ -399,23 +399,59 @@
+@@ -633,23 +633,59 @@
      }
  
      /**
 -     * Takes picture `input` (the backdrop, or what the children draw: `now`,
 -     * what shows on screen, the frame where it replaces them), covering the
--     * box and its overflow; whether libnsh wants a frame.
+-     * box and its overflow; returns whether a picture was taken, and sets
+-     * `wants[0]` when non-null if libnsh wants a frame.
 +     * Asks for the backdrop's picture, covering the box and its overflow.
 +     * Taken before every window frame, it is drawn by the render thread while
 +     * the UI thread goes on ({@link Pictures#takeLater}), and goes to libnsh
@@ -85,9 +86,10 @@ page with a glass tab bar and glass play buttons on its cards
 +    /**
 +     * Takes picture `input` (what the children draw: `now`, what shows on
 +     * screen, the frame where it replaces them), covering the box and its
-+     * overflow; whether libnsh wants a frame.
++     * overflow; returns whether a picture was taken, and sets `wants[0]` when
++     * non-null if libnsh wants a frame.
       */
-     private boolean picture(int input, boolean now) {
+     private boolean picture(int input, boolean now, boolean[] wants) {
          View v = shown();
          int m = screen() ? 0 : shaderOverflow;
          int w = v.getWidth() + 2 * m, h = v.getHeight() + 2 * m;
@@ -95,10 +97,9 @@ page with a glass tab bar and glass play buttons on its cards
 -        if (backdrop && backdropPictures == null) backdropPictures = new Pictures();
 -        if (!backdrop && pictures == null) pictures = new Pictures();
 +        if (pictures == null) pictures = new Pictures();
-         boolean[] wants = new boolean[1];
          long handle = mounter.handle();
--        boolean taken = (backdrop ? backdropPictures : pictures).take(w, h, canvas -> {
-+        boolean taken = pictures.take(w, h, canvas -> {
+-        return (backdrop ? backdropPictures : pictures).take(w, h, canvas -> {
++        return pictures.take(w, h, canvas -> {
              canvas.translate(m, m);
 -            if (backdrop) Pictures.drawBehind(canvas, v);
 -            else if (now && (replaced || fromBitmap != null)) drawFrame(canvas);

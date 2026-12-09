@@ -15,15 +15,18 @@ of a few horizontal rows, scrolling its home page on an x86_64 emulator at
 ---
 --- a/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
 +++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
-@@ -384,10 +384,20 @@
-             if (reads(input)) more |= picture(input, false);
+@@ -616,12 +616,22 @@
+         boolean[] wants = new boolean[1];
+         if (stale) {
+             int input = shaderRole == EFFECT || shaderRole == SCREEN ? CONTENT : TO;
+             if (reads(input)) picture(input, false, wants);
              stale = false;
          }
--        if (reads(BACKDROP)) more |= picture(BACKDROP, false);
+-        if (reads(BACKDROP)) picture(BACKDROP, false, wants);
 +        // Only while it shows: off screen (scrolled away, a page under the top one, a hidden tab) a backdrop
 +        // would still be recorded, read back and rendered before every window frame, as Backdrop skips it.
-+        if (reads(BACKDROP) && onScreen()) more |= picture(BACKDROP, false);
-         if (more) mounter.host.requestFrames();
++        if (reads(BACKDROP) && onScreen()) picture(BACKDROP, false, wants);
+         if (wants[0]) mounter.host.requestFrames();
      }
  
 +    private final Rect visibleArea = new Rect();

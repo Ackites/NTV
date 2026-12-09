@@ -1,0 +1,32 @@
+android: Keep fill shaders on read-back instead of presenting to a TextureView
+
+nsh 0.9.0 presents FILL shaders straight into a TextureView Surface on Android
+(Box.windowShader -> Native.shaderWindow -> FrameTarget::show_on_window). On
+devices and emulators where wgpu opens its OpenGL ES / EGL backend (MuMu
+Android 15, emulators, and PowerVR Rogue phones passed over by broken_vulkan),
+wgpu's Surface::configure fails with EGL_BAD_ALLOC ("BufferQueueProducer:
+connect: already connected (cur=1 req=1)" -> "In Surface::configure: Invalid
+surface"). Because FrameTarget::configure_window still records window.config =
+Some(config) after the validation error, the immediately following
+get_current_texture() panics inside Java_com_longbridge_nsh_Native_tick and
+aborts the process (SIGABRT) on every frame — boot-looping the app once a
+shader theme such as Liquid Glass is enabled.
+
+Skip Box.windowShader until upstream nsh guards Surface::configure failure and
+GLES TextureView presentation: Box already renders FILL shaders cleanly through
+the read-back Bitmap path used by EFFECT / TRANSITION / SCREEN shaders and by
+nsh 0.8.1.
+---
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Box.java
+@@ -305,7 +305,9 @@
+         } else {
+             giveUpScreen();
+         }
+-        windowShader(on && shaderRole == FILL);
++        // Keep FILL shaders on the read-back path: TextureView presentation crashes
++        // (SIGABRT in Surface::get_current_texture after EGL_BAD_ALLOC) on GLES/EGL.
++        windowShader(false);
+         if (shaderTexture != null && shaderOverflow != oldOverflow) requestLayout();
+         if (on) {
+             shaderSize();

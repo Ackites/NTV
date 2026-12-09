@@ -25,6 +25,8 @@ export function HoldMenu(props: {
     <ContextMenu
       trigger={props.children}
       disabled={props.disabled || props.actions.length === 0}
+      // Always a bottom sheet (matching SelectRow and BOTTOM_LIST): nsh 0.9+ otherwise presents ContextMenu as an anchored popup on regular-width Android tablets
+      presentation="sheet"
       backdropClass={SHEET_BACKDROP}
       popupClass={BOTTOM_LIST}
     >

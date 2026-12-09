@@ -6,7 +6,7 @@
 //   build/SHA256SUMS                       in the format `sha256sum -c` reads
 //   build/update.json                      the manifest the installed app reads to find this release (tools/update-manifest.mjs)
 // build/ is emptied first. Each ABI is packaged into .nsh/release/<abi>, deleted once its APK is taken out (on a failure too);
-// the Rust build caches (.nsh/rust, target) stay for the next build. The Java glue is rebuilt, the third-party notices are generated again
+// the Rust build caches (.nsh/rust-describe, .nsh/rust, target) stay for the next build. The Java glue is rebuilt, the third-party notices are generated again
 // from the dependencies being built (tools/licenses.mjs, which reads the runner workspace `nsh check` writes) and nsh's patched runtime
 // is used.
 //
@@ -116,7 +116,7 @@ function checkRuntime(apk, runtime) {
   const expected = readFileSync(path.join(runtime, "android", "release", "classes.dex"));
   const packed = unzip(apk).find((entry) => entry.name === "classes.dex");
   if (!packed || !packed.read().equals(expected)) {
-    throw new Error(`${path.basename(apk)} does not carry the patched nsh runtime (tools/nsh-patches/): delete .nsh/rust/android-release and build again`);
+    throw new Error(`${path.basename(apk)} does not carry the patched nsh runtime (tools/nsh-patches/): delete .nsh/rust-describe/android-release and build again`);
   }
   console.log("  the patched nsh runtime");
 }

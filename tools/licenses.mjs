@@ -2,7 +2,7 @@
 // and assets/licenses.json (the list with every license text, shown in the app under About → Open source licenses).
 //
 // - Rust crates: the dependency graph nsh compiles into the app, read with cargo metadata from the runner workspace nsh generates in
-//   .nsh/rust (so run `nsh check` first), for aarch64-linux-android and normal dependencies only. Each crate's own license and notice
+//   .nsh/rust-describe (so run `nsh check` first), for aarch64-linux-android and normal dependencies only. Each crate's own license and notice
 //   files come along; a crate shipping none gets the standard text of its license (for `A OR B`, the first one in PREFERRED).
 //   nsh resolves that workspace's lock file itself, so the list can change between machines and over time: the release build runs
 //   this script again, so an APK always carries the list of what it was built from.
@@ -124,8 +124,9 @@ function licenseFiles(dir) {
 
 /** The Rust crates compiled into the app. */
 function rustCrates(texts) {
-  const workspace = path.join(repo, ".nsh", "rust", "Cargo.toml");
-  if (!existsSync(workspace)) throw new Error("nsh's runner workspace .nsh/rust is missing: run nsh check first");
+  const dir = path.join(repo, ".nsh", "rust-describe");
+  const workspace = path.join(dir, "Cargo.toml");
+  if (!existsSync(workspace)) throw new Error("nsh's runner workspace .nsh/rust-describe is missing: run nsh check first");
   const metadata = JSON.parse(
     output("cargo", ["metadata", "--format-version", "1", "--locked", "--filter-platform", TARGET, "--manifest-path", workspace], {
       maxBuffer: 256 * 1024 * 1024,
@@ -133,8 +134,8 @@ function rustCrates(texts) {
   );
   const packages = new Map(metadata.packages.map((p) => [p.id, p]));
   const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
-  const runner = metadata.packages.find((p) => path.relative(path.join(repo, ".nsh", "rust", "android"), path.dirname(p.manifest_path)) === "");
-  if (!runner) throw new Error("no Android runner in .nsh/rust: run nsh check first");
+  const runner = metadata.packages.find((p) => path.relative(path.join(dir, "android"), path.dirname(p.manifest_path)) === "");
+  if (!runner) throw new Error("no Android runner in .nsh/rust-describe: run nsh check first");
   const shipped = new Set();
   const pending = [runner.id];
   while (pending.length) {

@@ -32,6 +32,7 @@ const VOLUME_STEP = 5;
 export function CastOverlay(props: {
   status: CastStatus;
   title: string;
+  fullscreen: boolean;
   onBack: () => void;
   onPlay: () => void;
   onPause: () => void;
@@ -46,7 +47,13 @@ export function CastOverlay(props: {
   const busy = () => s().state === "connecting" || s().state === "loading";
   return (
     <View class="absolute inset-0 bg-player">
-      <View class="absolute inset-x-0 top-0 flex-row items-center gap-3 px-3 pt-2">
+      <View
+        class="absolute inset-x-0 top-0 flex-row items-center gap-3"
+        classList={{
+          "pl-[calc(env(safe-area-inset-left)+12px)] pr-[calc(env(safe-area-inset-right)+12px)] pt-[calc(env(safe-area-inset-top)+8px)]": props.fullscreen,
+          "px-3 pt-2": !props.fullscreen,
+        }}
+      >
         <IconButton icon="back" label={t("common.back")} variant="video" size="sm" onPress={props.onBack} />
         <View class="flex-1 gap-0.5">
           <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
@@ -95,7 +102,13 @@ export function CastOverlay(props: {
       </View>
 
       <If when={s().duration > 0}>
-        <View class="absolute inset-x-0 bottom-0 flex-row items-center gap-3 px-4 pb-1">
+        <View
+          class="absolute inset-x-0 bottom-0 flex-row items-center gap-3"
+          classList={{
+            "pl-[calc(env(safe-area-inset-left)+16px)] pr-[calc(env(safe-area-inset-right)+16px)] pb-[calc(env(safe-area-inset-bottom)+4px)]": props.fullscreen,
+            "px-4 pb-1": !props.fullscreen,
+          }}
+        >
           <Text class="min-w-11 text-[13px] text-scrim-foreground" style={{ fontVariant: ["tabular-nums"] }}>
             {formatDuration(time())}
           </Text>

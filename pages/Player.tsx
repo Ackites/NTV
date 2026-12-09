@@ -435,6 +435,7 @@ export function Player(props: {
                 <CastOverlay
                   status={castStatus()}
                   title={props.media.title}
+                  fullscreen={fullscreen()}
                   onBack={back}
                   onPlay={castPlay}
                   onPause={castPause}

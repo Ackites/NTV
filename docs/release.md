@@ -89,6 +89,6 @@ node tools/release-android.mjs --install               # also install the one of
 node tools/release-android.mjs --install --serial <id> # pick the device when adb has several (or set ANDROID_SERIAL)
 ```
 
-Each ABI is packaged into `.nsh/release/<abi>`, deleted once its APK is taken out (also on a failure); the Rust build caches (`.nsh/rust`, `target/`) stay for the next build.
+Each ABI is packaged into `.nsh/release/<abi>`, deleted once its APK is taken out (also on a failure); the Rust build caches (`.nsh/rust-describe`, `.nsh/rust`, `target/`) stay for the next build.
 
 A debug-signed app (`nsh package`, `nsh run`) and a release build cannot be installed over each other (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`): uninstall first with `adb uninstall com.ntv.app`, which deletes the app's data. Use debug builds day to day and release builds to check a release.

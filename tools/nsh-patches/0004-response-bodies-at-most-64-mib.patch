@@ -62,7 +62,7 @@ up front (1 << 26).
                  }
 --- a/crates/nsh-platform-android/java/com/longbridge/nsh/Images.java
 +++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Images.java
-@@ -594,11 +594,14 @@
+@@ -709,11 +709,14 @@
                      throw new java.io.IOException("HTTP " + status);
                  }
                  long total = Math.max(0, c.getContentLengthLong());

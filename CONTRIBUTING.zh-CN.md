@@ -6,7 +6,7 @@
 
 ## 搭环境
 
-Windows、macOS、Linux 都可以开发。环境（nsh 0.8.1、rustup、Android SDK、JDK 17、Node 22+）和常用命令见 [docs_zh/development.md](docs_zh/development.md)；应用的整体结构见 [docs_zh/architecture.md](docs_zh/architecture.md)。clone 之后先跑一次 `node tools/rust-lock.mjs` 再用 nsh 的命令，这样编译用的是 `Cargo.lock` 里的 Rust 依赖版本。
+Windows、macOS、Linux 都可以开发。环境（nsh 0.9.0、rustup、Android SDK、JDK 17、Node 22+）和常用命令见 [docs_zh/development.md](docs_zh/development.md)；应用的整体结构见 [docs_zh/architecture.md](docs_zh/architecture.md)。clone 之后先跑一次 `node tools/rust-lock.mjs` 再用 nsh 的命令，这样编译用的是 `Cargo.lock` 里的 Rust 依赖版本。
 
 ## 提 PR 之前
 

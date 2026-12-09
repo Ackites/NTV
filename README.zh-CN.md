@@ -7,7 +7,7 @@
   <a href="https://github.com/Ackites/NTV/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Ackites/NTV/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white">
-  <img alt="nsh 0.8.1" src="https://img.shields.io/badge/nsh-0.8.1-5ee37e?style=flat-square">
+  <img alt="nsh 0.9.0" src="https://img.shields.io/badge/nsh-0.9.0-5ee37e?style=flat-square">
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 适配 Android 手机与平板的影视点播聚合 App。应用本身是一个**极简的框架**（导航、播放器、播放历史与收藏、自有的设计系统、插件运行时），**媒体库、播放源、播放网页解析、界面主题都由插件提供**：内置豆瓣、TMDB（媒体库）、苹果 CMS、WebDAV、SMB 共享（播放源）与液态玻璃（主题），和第三方插件一样都是脚本，也可以按地址订阅第三方插件或插件仓库（也可以直接粘贴脚本），不用改应用。
 
-基于 [Native Shell（NSH）](https://github.com/longbridge/nsh) **0.8.1 正式版**的 TSX + nshm（mixed）模式：界面用 TSX，插件运行时与播放器用 Rust nshm。插件是 JavaScript 文件，在 QuickJS 沙箱里执行（与 nsh 运行界面的是同一份引擎）。
+基于 [Native Shell（NSH）](https://github.com/longbridge/nsh) **0.9.0 正式版**的 TSX + nshm（mixed）模式：界面用 TSX，插件运行时与播放器用 Rust nshm。插件是 JavaScript 文件，在 QuickJS 沙箱里执行（与 nsh 运行界面的是同一份引擎）。
 
 ## 下载
 
@@ -56,7 +56,7 @@ NTV 是播放器和插件框架：本身不带任何影视内容，也不指向�
 Windows、macOS、Linux 都可以开发；完整的环境（Rust、Android SDK、JDK 17、Node 22+）见 [docs_zh/development.md](docs_zh/development.md)。
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.8.1 sh   # 在 macOS、Linux 上安装 nsh 0.8.1（Windows 见 docs_zh/development.md）
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh   # 在 macOS、Linux 上安装 nsh 0.9.0（Windows 见 docs_zh/development.md）
 nsh component add android                                       # 它的 Android 运行时
 
 nsh check                                # 类型检查（cargo check + tsc）

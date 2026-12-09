@@ -2,7 +2,7 @@
 # pinned SHA-256 instead of piping an install script into a shell, and optionally its Android runtime (`nsh component add` checks that one
 # against the checksum published with the same release).
 #
-# The version must stay the one ext/*/Cargo.toml pins (`=0.8.1`): the CLI, its runtimes and the crates go together. When upgrading,
+# The version must stay the one ext/*/Cargo.toml pins (`=0.9.0`): the CLI, its runtimes and the crates go together. When upgrading,
 # take the new archive's checksum from the release's nsh-linux-x86_64.tar.gz.sha256.
 name: Set up nsh
 description: Installs the pinned nsh CLI and, when asked, its Android runtime.
@@ -16,8 +16,8 @@ runs:
     - name: Install nsh
       shell: bash
       env:
-        NSH_VERSION: v0.8.1
-        NSH_SHA256: 3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076
+        NSH_VERSION: v0.9.0
+        NSH_SHA256: d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200
       run: |
         archive="$RUNNER_TEMP/nsh-linux-x86_64.tar.gz"
         curl -fsSL --retry 3 -o "$archive" "https://github.com/longbridge/nsh/releases/download/$NSH_VERSION/nsh-linux-x86_64.tar.gz"
