@@ -21,10 +21,30 @@ export function searchDevices() {
   void Promise.resolve(Cast.discover()).then(pollDevices);
 }
 
+function sameDevices(a: CastDevices, b: CastDevices): boolean {
+  if (a.searching !== b.searching || a.error !== b.error || a.devices.length !== b.devices.length) return false;
+  for (let i = 0; i < a.devices.length; i++) {
+    if (a.devices[i].id !== b.devices[i].id || a.devices[i].name !== b.devices[i].name) return false;
+  }
+  return true;
+}
+
+function sameStatus(a: CastStatus, b: CastStatus): boolean {
+  return (
+    a.state === b.state &&
+    a.device === b.device &&
+    a.deviceName === b.deviceName &&
+    a.position === b.position &&
+    a.duration === b.duration &&
+    a.volume === b.volume &&
+    a.error === b.error
+  );
+}
+
 function pollDevices() {
   clearTimeout(deviceTimer);
   void Promise.resolve(Cast.devices()).then((d) => {
-    devices.set(d);
+    if (!sameDevices(untracked(devices), d)) devices.set(d);
     if (d.searching) deviceTimer = setTimeout(pollDevices, 500);
   });
 }
@@ -83,7 +103,7 @@ export function watchCast(): () => void {
 function pollStatus() {
   clearTimeout(statusTimer);
   void Promise.resolve(Cast.status()).then((s) => {
-    status.set(s);
+    if (!sameStatus(untracked(status), s)) status.set(s);
     if (watchers > 0 && s.state !== "idle") statusTimer = setTimeout(pollStatus, 1000);
   });
 }

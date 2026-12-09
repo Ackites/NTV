@@ -35,6 +35,8 @@ test("片名解析：括号、版本与画质标注、末尾年份只在 loose �
   expect(parts("凡人修仙传(剧版)")).toEqual(["凡人修仙传剧版", "凡人修仙传", null, null]);
   expect(parts("遮天动画版")).toEqual(["遮天动画版", "遮天", null, null]);
   expect(parts("流浪地球 国语 HD")).toEqual(["流浪地球国语hd", "流浪地球", null, null]);
+  expect(parts("流浪地球 TC")).toEqual(["流浪地球tc", "流浪地球", null, null]);
+  expect(parts("电影 4K TS")).toEqual(["电影4kts", "电影", null, null]);
   expect(parts("凡人修仙传2(国语)")).toEqual(["凡人修仙传2国语", "凡人修仙传", 2, null]);
   expect(parts("挖2026")).toEqual(["挖2026", "挖", null, "2026"]);
   // A theatrical version, a remake version and a title ending in an ordinary word are left alone

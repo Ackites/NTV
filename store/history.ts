@@ -1,11 +1,12 @@
 // The playback history: one entry per media (media library plugin + entry) recording the playback source film used, the line, the episode and the position seen, most recent first and persisted on the device.
 // A different source keeps the same entry: resuming finds the line by name and the episode by name or index on the new source.
 // A multi-season show gets one entry recording the season last watched (the snapshot carrying the season number), which the detail page opens, and the other seasons have no resume position.
+import { computed } from "nsh";
 import type { PlayLine } from "ntv-native";
 import { firstPlayableLine, lineCanPlay } from "../lib/playability";
 import { formatDuration } from "../lib/time";
 import { persisted } from "./persist";
-import { isSnapshot, type MediaKey, type MediaSnapshot, sameMedia, sameShow } from "./snapshot";
+import { isSnapshot, type MediaKey, type MediaSnapshot, sameShow, showKeyOf } from "./snapshot";
 import { t } from "../lib/i18n";
 
 export interface HistoryEntry {
@@ -31,24 +32,76 @@ const FINISH_MARGIN = 15;
 
 const state = persisted<HistoryEntry[]>("ntv.history.v3", [], parseEntries);
 
+/** Memoized O(1) lookup index keyed by `showKeyOf(entry.media)`. */
+let historyIndex: { list: HistoryEntry[]; byShow: Map<string, HistoryEntry> } | null = null;
+
+function indexByShow(): Map<string, HistoryEntry> {
+  const list = state.get();
+  if (historyIndex !== null && historyIndex.list === list) return historyIndex.byShow;
+  const byShow = new Map<string, HistoryEntry>();
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    const key = showKeyOf(e.media);
+    if (!byShow.has(key)) byShow.set(key, e);
+  }
+  historyIndex = { list, byShow };
+  return byShow;
+}
+
+/** Fine-grained derived booleans/counts (equality-deduplicated so periodic playback ticks do not re-trigger Home/Mine). */
+const hasHistoryMemo = computed(() => state.get().length > 0);
+const historyCountMemo = computed(() => state.get().length);
+
+/** Whether any playback history exists (does not re-notify on progress updates once non-empty). */
+export const hasHistory = (): boolean => hasHistoryMemo();
+
+/** Number of history entries (does not re-notify when updating an existing show's progress). */
+export const historyCount = (): number => historyCountMemo();
+
 /** The whole history, most recent first. */
 export const allHistory = () => state.get();
 
-/** One media's history (this season of a multi-season show); null without one. */
-export const historyOf = (m: MediaKey) => state.get().find((e) => sameMedia(e.media, m)) ?? null;
+/** One media's history in O(1) (this season of a multi-season show); null without one. */
+export function historyOf(m: MediaKey): HistoryEntry | null {
+  const entry = indexByShow().get(showKeyOf(m));
+  if (!entry) return null;
+  return (entry.media.season ?? null) === (m.season ?? null) ? entry : null;
+}
 
-/** The season of a show last watched; null when never watched or without seasons. */
-export const lastSeasonOf = (m: MediaKey) => state.get().find((e) => sameShow(e.media, m))?.media.season ?? null;
+/** The season of a show last watched in O(1); null when never watched or without seasons. */
+export function lastSeasonOf(m: MediaKey): number | null {
+  return indexByShow().get(showKeyOf(m))?.media.season ?? null;
+}
 
 /** Records (or updates) a media's progress and moves it to the front (replacing the show's earlier entry for a multi-season show). */
 export function recordHistory(entry: Omit<HistoryEntry, "updatedAt">) {
-  state.update((list) =>
-    [{ ...entry, updatedAt: Date.now() }, ...list.filter((e) => !sameShow(e.media, entry.media))].slice(0, MAX_ENTRIES),
-  );
+  const fresh: HistoryEntry = { ...entry, updatedAt: Date.now() };
+  state.update((list) => {
+    // Fast path during active playback: the current show is already at index 0.
+    if (list.length > 0 && sameShow(list[0].media, entry.media)) {
+      const next = list.slice();
+      next[0] = fresh;
+      return next;
+    }
+    const next: HistoryEntry[] = [fresh];
+    for (let i = 0; i < list.length && next.length < MAX_ENTRIES; i++) {
+      if (!sameShow(list[i].media, entry.media)) next.push(list[i]);
+    }
+    return next;
+  });
 }
 
 export function removeHistory(m: MediaKey) {
-  state.update((list) => list.filter((e) => !sameShow(e.media, m)));
+  state.update((list) => {
+    let found = false;
+    for (let i = 0; i < list.length; i++) {
+      if (sameShow(list[i].media, m)) {
+        found = true;
+        break;
+      }
+    }
+    return found ? list.filter((e) => !sameShow(e.media, m)) : list;
+  });
 }
 
 export function clearHistory() {

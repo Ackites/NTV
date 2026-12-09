@@ -1,6 +1,7 @@
 // Favorites: one entry per media (media library plugin + entry), newest first and persisted on the device. A multi-season show is favorited as a whole (without a season number).
+import { computed } from "nsh";
 import { persisted } from "./persist";
-import { isSnapshot, type MediaKey, type MediaSnapshot, sameShow } from "./snapshot";
+import { isSnapshot, type MediaKey, type MediaSnapshot, sameShow, showKeyOf } from "./snapshot";
 
 export interface Favorite {
   media: MediaSnapshot;
@@ -12,11 +13,28 @@ const MAX_ENTRIES = 500;
 
 const state = persisted<Favorite[]>("ntv.favorites.v3", [], parseEntries);
 
+/** Memoized O(1) show-key Set rebuilt only when the favorites list reference changes. */
+let favIndex: { list: Favorite[]; keys: Set<string> } | null = null;
+
+function favoriteKeys(): Set<string> {
+  const list = state.get();
+  if (favIndex !== null && favIndex.list === list) return favIndex.keys;
+  const keys = new Set<string>();
+  for (let i = 0; i < list.length; i++) keys.add(showKeyOf(list[i].media));
+  favIndex = { list, keys };
+  return keys;
+}
+
+const favoritesCountMemo = computed(() => state.get().length);
+
+/** Number of favorited shows (equality-deduplicated). */
+export const favoritesCount = (): number => favoritesCountMemo();
+
 /** Every favorite, newest first. */
 export const allFavorites = () => state.get();
 
-/** Whether it is favorited (subscribed where read). */
-export const isFavorite = (m: MediaKey) => state.get().some((f) => sameShow(f.media, m));
+/** Whether it is favorited in O(1) (subscribed where read). */
+export const isFavorite = (m: MediaKey) => favoriteKeys().has(showKeyOf(m));
 
 /** Favorites or unfavorites it, returning whether it is favorited afterwards. */
 export function toggleFavorite(media: MediaSnapshot): boolean {
@@ -29,6 +47,7 @@ export function toggleFavorite(media: MediaSnapshot): boolean {
 }
 
 export function removeFavorite(m: MediaKey) {
+  if (!favoriteKeys().has(showKeyOf(m))) return;
   state.update((list) => list.filter((f) => !sameShow(f.media, m)));
 }
 

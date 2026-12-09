@@ -1,6 +1,6 @@
 // A paged list: loaded by key (such as "plugin + ranking" or "plugin + keyword") and starting over from page 1 when the key changes;
 // a stale request's result is dropped (by generation) and cancelled (the signal fetchPage got is aborted), and so is everything on unmount;
-// merging deduplicates by id (an API may return duplicate entries while paging). It has to be created inside a component.
+// merging deduplicates by id in O(pageSize) using a persistent Set per generation. It has to be created inside a component.
 import { batch, cleanup, effect, signal, untracked } from "nsh";
 import { latest } from "./cancel";
 
@@ -40,28 +40,35 @@ export function pagedList<T, K>(
   const error = signal<unknown>(null);
   let generation = 0;
   let currentKey: K | null = null;
+  /** Persistent id set for the current generation (eliminates O(P^2) Set rebuilds across pages). */
+  let seen = new Set<string>();
   const loads = latest();
   cleanup(() => loads.dispose());
 
-  async function run(k: K, target: number, replace: boolean) {
+  async function run(k: K, target: number, replace: boolean, alreadyLoading = false) {
     const gen = generation;
-    batch(() => {
-      loading.set(true);
-      error.set(null);
-    });
+    if (!alreadyLoading) {
+      batch(() => {
+        loading.set(true);
+        error.set(null);
+      });
+    }
     try {
       const result = await fetchPage(k, target, loads.next());
       if (gen !== generation) return;
       batch(() => {
         const base = replace ? [] : untracked(items);
-        const seen = new Set(base.map(id));
-        const fresh = result.items.filter((item) => {
-          const key = id(item);
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-        items.set([...base, ...fresh]);
+        if (replace) seen = new Set<string>();
+        const incoming = result.items;
+        const fresh: T[] = [];
+        for (let i = 0; i < incoming.length; i++) {
+          const item = incoming[i];
+          const itemKey = id(item);
+          if (seen.has(itemKey)) continue;
+          seen.add(itemKey);
+          fresh.push(item);
+        }
+        items.set(base.length === 0 ? fresh : fresh.length === 0 ? base : [...base, ...fresh]);
         page.set(target);
         hasMore.set(result.hasMore);
       });
@@ -72,20 +79,22 @@ export function pagedList<T, K>(
     }
   }
 
-  // The key changed: the request in flight is dropped, everything is cleared and page 1 loads
+  // The key changed: cancel in-flight load, reset state and start loading in one batch (avoids empty-state flash)
   effect(() => {
     const k = key();
     untracked(() => {
       generation++;
       currentKey = k;
+      seen = new Set<string>();
       batch(() => {
         items.set([]);
         page.set(0);
         hasMore.set(false);
         error.set(null);
-        loading.set(false);
+        loading.set(k !== null);
       });
-      if (k !== null) void run(k, 1, true);
+      if (k === null) loads.dispose();
+      else void run(k, 1, true, true);
     });
   });
 

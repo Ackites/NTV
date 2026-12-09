@@ -9,6 +9,7 @@
 //
 // The result comes in two levels: `exact` only levels the writing (whitespace, punctuation, full and half width, the season number form) and being equal means "the same title"
 // while `loose` also drops the bracketed content, the release tags and a trailing year, where being equal means the same film written differently (or a different version of the same name, which the year and the rest settle).
+import { GenerationalCache } from "../cache";
 
 /** A parsed title. */
 export interface ParsedTitle {
@@ -27,11 +28,40 @@ export interface ParsedTitle {
 /** Naming no season (the final season). */
 export const UNKNOWN_SEASON = 0;
 
+const CACHE_SIZE = 2048;
+const parseCache = new GenerationalCache<string, ParsedTitle>(CACHE_SIZE);
+const normCache = new GenerationalCache<string, string>(CACHE_SIZE);
+
 /** Zero width and soft hyphen characters, which turn up in resource sites' titles now and then. */
 const INVISIBLE = /[\u200b-\u200f\u2060\ufeff\u00ad]/g;
 
 /** Whitespace, punctuation and symbols. */
 const PUNCTUATION = /[\p{P}\p{S}\s]/gu;
+
+/** Hoisted trailing whitespace/punctuation trimmer used inside stripTags. */
+const TRAILING_PUNCT_WS = /[\s\p{P}]+$/u;
+
+/** Hoisted integer check for parseNumber. */
+const DIGITS_ONLY = /^\d+$/;
+
+/** Hoisted Han script test for hasHan. */
+const HAN_RE = /\p{Script=Han}/u;
+
+/** Hoisted Chinese digit lookup table for parseNumber. */
+const CHINESE_DIGITS: Record<string, number> = {
+  零: 0,
+  〇: 0,
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
 
 /** "第N季" and "第N部" with Chinese or Arabic numerals. */
 const NTH_SEASON = /第\s*([0-9]{1,3}|[零〇一二两三四五六七八九十百]{1,4})\s*[季部]/;
@@ -64,8 +94,24 @@ const TRAILING_YEAR = /(?:19\d\d|20[0-3]\d)$/;
 /** A trailing one or two digit index (not starting with 0) with no digit before it: "庆余年2". */
 const TRAILING_NUMBER = /(?<!\d)([1-9]\d?)$/;
 
-/** Levelling the writing: a Unicode compatibility decomposition (full width to half width, Roman numerals and so on), zero width characters removed and lowercased. */
+/** Matches any character outside NFKC-invariant Basic Latin (<= 0x7E) and CJK Unified Ideographs (0x4E00..0x9FFF). */
+const NEEDS_NFKC = /[^\x00-\x7e\u4e00-\u9fff]/;
+
+/** Matches any uppercase ASCII letter. */
+const HAS_UPPER = /[A-Z]/;
+
+/** Matches any bracket that stripTags removes. */
+const HAS_BRACKET = /[([\u3010\u3014]/;
+
+/** Matches trailing characters that could end a VERSION_TAG (version/language/quality suffix). */
+const MAYBE_VERSION_END = /[版语话配字幕清光dpkcs]$/;
+
+/**
+ * Levelling the writing: NFKC decomposition, zero-width stripping, and lowercasing.
+ * Fast path uses compiled C regexes (faster than JS char loops in QuickJS) to skip NFKC on ASCII+CJK strings.
+ */
 function canonical(title: string): string {
+  if (!NEEDS_NFKC.test(title)) return HAS_UPPER.test(title) ? title.toLowerCase() : title;
   return title.normalize("NFKC").replace(INVISIBLE, "").toLowerCase();
 }
 
@@ -73,12 +119,13 @@ const strip = (s: string) => s.replace(PUNCTUATION, "");
 
 /** Chinese numerals (1 to 999) or Arabic digits turned into a number, null when unrecognized. */
 export function parseNumber(text: string): number | null {
-  if (/^\d+$/.test(text)) return Number(text);
-  const digits: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  if (DIGITS_ONLY.test(text)) return Number(text);
   let total = 0;
   let current = 0;
-  for (const ch of text) {
-    if (ch in digits) current = digits[ch];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const d = CHINESE_DIGITS[ch];
+    if (d !== undefined) current = d;
     else if (ch === "十") {
       total += (current || 1) * 10;
       current = 0;
@@ -105,51 +152,74 @@ export function chineseNumber(n: number): string {
 
 /** Takes the season number out, returning the title without it and the number. */
 function takeSeason(s: string): { rest: string; season: number | null } {
-  const nth = NTH_SEASON.exec(s);
-  if (nth) {
-    const n = parseNumber(nth[1]);
-    if (n !== null) return { rest: s.replace(nth[0], " "), season: n };
+  if (s.includes("第")) {
+    const nth = NTH_SEASON.exec(s);
+    if (nth) {
+      const n = parseNumber(nth[1]);
+      if (n !== null) return { rest: s.replace(nth[0], " "), season: n };
+    }
   }
-  const en = EN_SEASON.exec(s);
-  if (en) return { rest: s.replace(en[0], " "), season: Number(en[1] ?? en[2]) };
-  const final = FINAL_SEASON.exec(s);
-  if (final) return { rest: s.replace(final[0], " "), season: UNKNOWN_SEASON };
+  if (s.includes("s")) {
+    const en = EN_SEASON.exec(s);
+    if (en) return { rest: s.replace(en[0], " "), season: Number(en[1] ?? en[2]) };
+  }
+  if (s.includes("季") || s.includes("final")) {
+    const final = FINAL_SEASON.exec(s);
+    if (final) return { rest: s.replace(final[0], " "), season: UNKNOWN_SEASON };
+  }
   return { rest: s, season: null };
 }
 
 /** Drops the bracketed content and the trailing release tags (one by one until none is left). */
 function stripTags(s: string): string {
-  let out = s.replace(BRACKETED, " ");
+  let out = HAS_BRACKET.test(s) ? s.replace(BRACKETED, " ") : s;
   for (;;) {
-    const trimmed = out.replace(/[\s\p{P}]+$/u, "");
+    const trimmed = out.replace(TRAILING_PUNCT_WS, "");
+    if (!MAYBE_VERSION_END.test(trimmed)) return trimmed;
     const next = trimmed.replace(VERSION_TAG, "");
     if (next === trimmed || !strip(next)) return trimmed;
     out = next;
   }
 }
 
-/** Parses one title. */
+/** Parses one title (bounded generational cache for repeated matches/scraping). */
 export function parseTitle(title: string): ParsedTitle {
+  const cached = parseCache.get(title);
+  if (cached !== undefined) return cached;
+
   const s = canonical(title);
+  const full = strip(s);
+  normCache.set(title, full);
   let { rest, season } = takeSeason(s);
-  let exact = strip(rest) || strip(s);
-  let loose = strip(stripTags(rest));
+  let exact = rest === s ? full : strip(rest) || full;
+  const detagged = stripTags(rest);
+  let loose = detagged === rest ? exact : strip(detagged);
   let year: string | null = null;
-  const y = TRAILING_YEAR.exec(loose);
-  if (y && loose.length > y[0].length) {
-    year = y[0];
-    loose = loose.slice(0, -y[0].length);
-  }
-  // A trailing one or two digits count as the season number (a sequel index), looked for after the tags are gone ("凡人修仙传2(国语)")
-  if (season === null) {
-    const n = TRAILING_NUMBER.exec(loose);
-    if (n && loose.length > n[0].length) {
-      season = Number(n[1]);
-      loose = loose.slice(0, -n[0].length);
-      if (exact.endsWith(n[0]) && exact.length > n[0].length) exact = exact.slice(0, -n[0].length);
+  if (loose.length > 4) {
+    const last = loose.charCodeAt(loose.length - 1);
+    if (last >= 48 && last <= 57) {
+      const y = TRAILING_YEAR.exec(loose);
+      if (y && loose.length > y[0].length) {
+        year = y[0];
+        loose = loose.slice(0, -y[0].length);
+      }
     }
   }
-  return { full: strip(s), exact, loose: loose || exact, season, year };
+  // A trailing one or two digits count as the season number (a sequel index), looked for after the tags are gone ("凡人修仙传2(国语)")
+  if (season === null && loose.length > 1) {
+    const last = loose.charCodeAt(loose.length - 1);
+    if (last >= 48 && last <= 57) {
+      const n = TRAILING_NUMBER.exec(loose);
+      if (n && loose.length > n[0].length) {
+        season = Number(n[1]);
+        loose = loose.slice(0, -n[0].length);
+        if (exact.endsWith(n[0]) && exact.length > n[0].length) exact = exact.slice(0, -n[0].length);
+      }
+    }
+  }
+  const parsed: ParsedTitle = { full, exact, loose: loose || exact, season, year };
+  parseCache.set(title, parsed);
+  return parsed;
 }
 
 /** Whether two season numbers may be the same season: absent counts as season 1 and one naming no season clashes with none. */
@@ -160,10 +230,14 @@ export function sameSeason(a: number | null, b: number | null): boolean {
 
 /** Whether the title holds Chinese characters (a keyword searched on a resource site is only useful with some). */
 export function hasHan(text: string): boolean {
-  return /\p{Script=Han}/u.test(text);
+  return HAN_RE.test(text);
 }
 
 /** Levelling a person's name: whitespace and separators such as the middle dot removed, full width turned half width and lowercased ("乔尔·托雷" and "乔尔・托雷" being the same). */
 export function normalizeName(name: string): string {
-  return strip(canonical(name));
+  const cached = normCache.get(name);
+  if (cached !== undefined) return cached;
+  const result = strip(canonical(name));
+  normCache.set(name, result);
+  return result;
 }

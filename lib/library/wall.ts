@@ -29,20 +29,44 @@ export interface WallTile {
   addedAt: number;
 }
 
+/** Cached Chinese collator when supported by Intl; falls back to fast code-unit comparison (matches QuickJS localeCompare). */
+const zhCollator: Intl.Collator | null =
+  typeof Intl !== "undefined" && typeof Intl.Collator === "function" ? new Intl.Collator("zh") : null;
+
+function compareTitle(a: string, b: string): number {
+  if (zhCollator !== null) return zhCollator.compare(a, b);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareTile(a: WallTile, b: WallTile): number {
+  const diff = b.addedAt - a.addedAt;
+  return diff !== 0 ? diff : compareTitle(a.title, b.title);
+}
+
 export function buildWall(entries: readonly LibraryEntry[], resolve: (entry: LibraryEntry) => Resolution): WallTile[] {
   const tiles = new Map<string, WallTile>();
-  for (const entry of entries) {
+  const len = entries.length;
+  for (let i = 0; i < len; i++) {
+    const entry = entries[i];
     const r = resolve(entry);
     const media = r?.media ?? null;
     const key = media
       ? `m|${r!.catalog}|${media.id}|${r!.season ?? ""}`
       : `t|${normalizeName(entry.title)}|${entry.year ?? ""}|${entry.kind ?? ""}`;
     const tile = tiles.get(key);
-    if (tile) {
-      if (tile.entries.some((e) => e.instance === entry.instance && e.itemId === entry.itemId)) continue;
-      tile.entries.push(entry);
-      tile.addedAt = Math.min(tile.addedAt, entry.addedAt);
-      tile.pending ||= r === undefined;
+    if (tile !== undefined) {
+      const existing = tile.entries;
+      let dup = false;
+      for (let j = 0; j < existing.length; j++) {
+        if (existing[j].instance === entry.instance && existing[j].itemId === entry.itemId) {
+          dup = true;
+          break;
+        }
+      }
+      if (dup) continue;
+      existing.push(entry);
+      if (entry.addedAt < tile.addedAt) tile.addedAt = entry.addedAt;
+      if (r === undefined) tile.pending = true;
       if (!tile.poster && entry.poster) tile.poster = entry.poster;
       continue;
     }
@@ -60,5 +84,7 @@ export function buildWall(entries: readonly LibraryEntry[], resolve: (entry: Lib
       addedAt: entry.addedAt,
     });
   }
-  return [...tiles.values()].sort((a, b) => b.addedAt - a.addedAt || a.title.localeCompare(b.title, "zh"));
+  const result = Array.from(tiles.values());
+  if (result.length > 1) result.sort(compareTile);
+  return result;
 }

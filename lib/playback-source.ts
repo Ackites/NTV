@@ -3,17 +3,17 @@
 //
 // On one source several keywords are searched in turn (lib/match/keywords), the matches ordered by confidence, the details of the first few fetched at once and the first playable one used;
 // a strong match stops it and with only weak ones the next keyword is tried.
-// Several sources are searched at once and their results taken in list order: a strong match from an earlier one is used without waiting for the rest
-// and with no strong match the earliest weak one is used. Once settled the other searches are cancelled.
-import { type SourceDetail, Sources } from "ntv-native";
+// Several sources are searched with a bounded priority window and their results taken in list order: a strong match from an earlier one is used without waiting for the rest
+// and with no strong match the earliest weak one is used. Once settled the other searches are cancelled immediately.
+import type { SourceDetail } from "ntv-native";
 import type { Binding } from "../store/bindings";
 import type { ActiveInstance } from "../store/instances";
-import { cancellable } from "./cancel";
 import { errorMessage } from "./error";
 import { searchKeywords } from "./match/keywords";
-import { compareMatch, createMatcher, type Match, type Matcher, rankItems } from "./match/score";
+import { compareMatch, createMatcher, type Match, type Matcher, topRankItems } from "./match/score";
 import type { MatchTarget } from "./match/target";
 import { lineCanPlay } from "./playability";
+import { cachedSourceDetail, cachedSourceSearch } from "./source-cache";
 
 export type Playback =
   /** Found: a `matched` of true means this automatic match found it (the caller should remember it). */
@@ -27,6 +27,9 @@ export type Playback =
 
 /** How many candidates' details are fetched per keyword (namesakes are mostly other seasons or versions). Apple CMS search results carry the lines themselves, so no detail is requested. */
 const MAX_CANDIDATES = 3;
+
+/** Bounded parallel lookahead window across playback sources in priority order (avoids flooding the 2-4 plugin worker threads when many sources are configured). */
+const SOURCE_WINDOW = 6;
 
 /** It has a playable line. */
 const isPlayable = (detail: SourceDetail | null | undefined): detail is SourceDetail => !!detail && detail.lines.some(lineCanPlay);
@@ -44,7 +47,7 @@ export async function resolvePlayback(
     const source = sources.find((s) => s.instance.id === binding.instance);
     if (source) {
       try {
-        const detail = await Sources.detail(cancellable(source.ref, signal), binding.itemId);
+        const detail = await cachedSourceDetail(source, binding.itemId, signal);
         if (isPlayable(detail)) return { state: "ready", source, detail, matched: false };
       } catch {
         // The bound source is temporarily unavailable or the film was taken down: matched again
@@ -60,12 +63,23 @@ export async function resolvePlayback(
   if (signal?.aborted) scope.abort();
   else signal?.addEventListener("abort", abort, { once: true });
   try {
-    const lookups = sources.map((source) => lookup(source, matcher, keywords, scope.signal));
+    const lookups = new Array<Promise<Lookup>>(sources.length);
+    let launched = 0;
+    const launchUpTo = (limit: number) => {
+      const end = Math.min(limit, sources.length);
+      while (launched < end) {
+        const idx = launched++;
+        lookups[idx] = lookup(sources[idx], matcher, keywords, scope.signal);
+      }
+    };
+    launchUpTo(SOURCE_WINDOW);
+
     let failed = 0;
     let firstError: unknown = null;
     let fallback: { source: ActiveInstance; detail: SourceDetail } | null = null;
-    for (const [i, pending] of lookups.entries()) {
-      const outcome = await pending;
+    for (let i = 0; i < sources.length; i++) {
+      launchUpTo(i + SOURCE_WINDOW);
+      const outcome = await lookups[i];
       if (outcome.state === "found") {
         if (outcome.match.tier === "strong") return { state: "ready", source: sources[i], detail: outcome.detail, matched: true };
         fallback ??= { source: sources[i], detail: outcome.detail };
@@ -93,34 +107,55 @@ type Lookup = { state: "found"; detail: SourceDetail; match: Match } | { state: 
 async function lookup(source: ActiveInstance, matcher: Matcher, keywords: readonly string[], signal: AbortSignal): Promise<Lookup> {
   let best: Extract<Lookup, { state: "found" }> | null = null;
   const seen = new Set<string>();
-  for (const [i, keyword] of keywords.entries()) {
+  for (let i = 0; i < keywords.length; i++) {
+    if (signal.aborted) return best ?? { state: "none" };
     let items;
     try {
-      items = (await Sources.search(cancellable(source.ref, signal), keyword, 1)).items;
+      items = (await cachedSourceSearch(source, keywords[i], 1, signal)).items;
     } catch (error) {
       if (i === 0) return { state: "failed", error };
       continue;
     }
     // Films an earlier keyword already saw are not fetched again
-    const fresh = items.filter((item) => !seen.has(item.id));
-    for (const item of items) seen.add(item.id);
-    const found = await firstPlayable(source, rankItems(fresh, matcher).slice(0, MAX_CANDIDATES), signal);
+    const fresh = [];
+    for (let j = 0; j < items.length; j++) {
+      const item = items[j];
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        fresh.push(item);
+      }
+    }
+    const candidates = topRankItems(fresh, matcher, MAX_CANDIDATES);
+    if (candidates.length === 0) continue;
+    const found = await firstPlayable(source, candidates, signal);
     if (found && (!best || compareMatch(found.match, best.match) > 0)) best = found;
     if (best?.match.tier === "strong") return best;
   }
   return best ?? { state: "none" };
 }
 
-/** The candidates' details are fetched at once and the first playable one in confidence order is used, a failed detail counting as unplayable. */
+/**
+ * Fetches the top candidates' details concurrently and picks the first playable one in confidence order.
+ * Uses a child AbortController to cancel lower-priority candidate detail calls immediately once a playable candidate succeeds.
+ */
 async function firstPlayable(
   source: ActiveInstance,
-  candidates: ReturnType<typeof rankItems>,
+  candidates: ReturnType<typeof topRankItems>,
   signal: AbortSignal,
 ): Promise<Extract<Lookup, { state: "found" }> | null> {
-  const details = candidates.map(({ item }) => Sources.detail(cancellable(source.ref, signal), item.id).catch(() => null));
-  for (const [i, pending] of details.entries()) {
-    const detail = await pending;
-    if (isPlayable(detail)) return { state: "found", detail, match: candidates[i].match };
+  const child = new AbortController();
+  const onAbort = () => child.abort();
+  if (signal.aborted) child.abort();
+  else signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const details = candidates.map(({ item }) => cachedSourceDetail(source, item.id, child.signal).catch(() => null));
+    for (let i = 0; i < details.length; i++) {
+      const detail = await details[i];
+      if (isPlayable(detail)) return { state: "found", detail, match: candidates[i].match };
+    }
+    return null;
+  } finally {
+    child.abort();
+    signal.removeEventListener("abort", onAbort);
   }
-  return null;
 }

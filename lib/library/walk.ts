@@ -7,13 +7,18 @@ import type { LibraryRoot } from "../../store/library";
 export const MAX_DEPTH = 8;
 export const MAX_FOLDERS = 2000;
 
+/** Bounded per-level BFS browse concurrency (matches the host's per-site limit of 6 while avoiding cloud-drive stampedes). */
+const WALK_CONCURRENCY = 6;
+
+type BrowseResult = { folders: { path: string }[]; items: SourceItem[] } | null;
+
 /**
- * Lists down from `path` (breadth first, each directory once), throwing when `path` itself cannot be listed;
+ * Lists down from `path` (breadth first, bounded-parallel per level, each directory once), throwing when `path` itself cannot be listed;
  * a subdirectory that cannot be listed is skipped with `complete` false. A source without library support (a null browse) gives nothing at all.
  * `skip` holds the same source's other library directories: they are not descended into (they scan themselves) and are recorded in `skipped`.
  */
 export async function walk(
-  browse: (path: string) => Promise<{ folders: { path: string }[]; items: SourceItem[] } | null>,
+  browse: (path: string) => Promise<BrowseResult>,
   path: string,
   skip: ReadonlySet<string> = new Set(),
 ): Promise<{ items: SourceItem[]; complete: boolean; skipped: string[] }> {
@@ -22,40 +27,75 @@ export async function walk(
   const seen = new Set<string>([path]);
   let queue = [path];
   let complete = true;
+
   for (let depth = 0; depth <= MAX_DEPTH && queue.length > 0; depth++) {
+    const levelSize = queue.length;
+    const outcomes = new Array<{ ok: true; page: BrowseResult } | { ok: false; error: unknown }>(levelSize);
+    let nextIdx = 0;
+
+    // Dispatch in deterministic BFS queue order with bounded concurrency; merge results in exact queue order below.
+    const worker = async () => {
+      while (nextIdx < levelSize) {
+        const idx = nextIdx++;
+        const current = queue[idx];
+        try {
+          outcomes[idx] = { ok: true, page: await browse(current) };
+        } catch (error) {
+          outcomes[idx] = { ok: false, error };
+        }
+      }
+    };
+
+    const concurrency = Math.min(WALK_CONCURRENCY, levelSize);
+    if (concurrency === 1) {
+      await worker();
+    } else {
+      await Promise.all(Array.from({ length: concurrency }, worker));
+    }
+
     const next: string[] = [];
-    for (const current of queue) {
-      let page;
-      try {
-        page = await browse(current);
-      } catch (e) {
-        if (current === path) throw e;
+    for (let i = 0; i < levelSize; i++) {
+      const outcome = outcomes[i];
+      if (!outcome.ok) {
+        if (queue[i] === path) throw outcome.error;
         complete = false;
         continue;
       }
-      for (const item of page?.items ?? []) if (!items.has(item.id)) items.set(item.id, item);
-      for (const folder of page?.folders ?? []) {
-        if (seen.has(folder.path)) continue;
-        if (skip.has(folder.path)) {
-          seen.add(folder.path);
-          skipped.push(folder.path);
-          continue;
+      const page = outcome.page;
+      if (!page) continue;
+      const pageItems = page.items;
+      if (pageItems) {
+        for (let j = 0; j < pageItems.length; j++) {
+          const item = pageItems[j];
+          if (!items.has(item.id)) items.set(item.id, item);
         }
-        if (seen.size >= MAX_FOLDERS) {
-          complete = false;
-          break;
+      }
+      const pageFolders = page.folders;
+      if (pageFolders) {
+        for (let j = 0; j < pageFolders.length; j++) {
+          const folderPath = pageFolders[j].path;
+          if (seen.has(folderPath)) continue;
+          if (skip.has(folderPath)) {
+            seen.add(folderPath);
+            skipped.push(folderPath);
+            continue;
+          }
+          if (seen.size >= MAX_FOLDERS) {
+            complete = false;
+            break;
+          }
+          seen.add(folderPath);
+          next.push(folderPath);
         }
-        seen.add(folder.path);
-        next.push(folder.path);
       }
     }
     queue = next;
     if (depth === MAX_DEPTH && queue.length > 0) complete = false;
   }
-  return { items: [...items.values()], complete, skipped };
+  return { items: Array.from(items.values()), complete, skipped };
 }
 
-/** Merges the films scanned in one directory into the index, keeping the first scan time and the match picked by hand and, when the listing was incomplete, the old films not seen this time. */
+/** Merges the films scanned in one directory into the index in a single pass, keeping the first scan time and the match picked by hand and, when the listing was incomplete, the old films not seen this time. */
 export function merged(
   entries: readonly LibraryEntry[],
   root: Pick<LibraryRoot, "instance" | "path">,
@@ -63,12 +103,23 @@ export function merged(
   complete: boolean,
   now: number,
 ): LibraryEntry[] {
-  const mine = (e: LibraryEntry) => e.instance === root.instance && e.root === root.path;
-  const old = new Map(entries.filter(mine).map((e) => [e.itemId, e]));
-  const fresh: LibraryEntry[] = items.map((item) => {
+  const inst = root.instance;
+  const rootPath = root.path;
+  const out: LibraryEntry[] = [];
+  const old = new Map<string, LibraryEntry>();
+
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (e.instance === inst && e.root === rootPath) old.set(e.itemId, e);
+    else out.push(e);
+  }
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
     const before = old.get(item.id);
-    return {
-      instance: root.instance,
+    if (before !== undefined && !complete) old.delete(item.id);
+    out.push({
+      instance: inst,
       itemId: item.id,
       title: item.title,
       aliases: item.aliases ?? [],
@@ -76,12 +127,14 @@ export function merged(
       kind: item.kind === "movie" || item.kind === "tv" ? item.kind : null,
       remarks: item.remarks ?? null,
       poster: item.poster ?? null,
-      root: root.path,
+      root: rootPath,
       addedAt: before?.addedAt ?? now,
       manual: before?.manual ?? null,
-    };
-  });
-  const seen = new Set(items.map((i) => i.id));
-  const kept = complete ? [] : entries.filter((e) => mine(e) && !seen.has(e.itemId));
-  return [...entries.filter((e) => !mine(e)), ...fresh, ...kept];
+    });
+  }
+
+  if (!complete && old.size > 0) {
+    for (const kept of old.values()) out.push(kept);
+  }
+  return out;
 }

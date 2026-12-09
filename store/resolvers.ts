@@ -3,7 +3,7 @@
 import { type Move, moved } from "../lib/order";
 import { persisted } from "./persist";
 import { type Plugin, pluginsProviding } from "./plugins";
-import { isConfigured } from "./settings";
+import { allSettings, isConfigured } from "./settings";
 
 interface Prefs {
   /** The plugin ids by priority. */
@@ -20,28 +20,88 @@ const state = persisted<Prefs>("ntv.resolvers.v1", { order: [], disabled: [] }, 
   return { order: strings(r.order), disabled: strings(r.disabled) };
 });
 
-/** The plugins providing web resolving, in the user's priority (unranked ones after, in install order). */
-export function orderedResolvers(): Plugin[] {
-  const order = state.get().order;
-  const rank = (p: Plugin) => {
-    const i = order.indexOf(p.manifest.id);
-    return i < 0 ? order.length : i;
-  };
-  // A stable sort keeps the unranked ones in install order
-  return pluginsProviding("resolver")
-    .map((plugin, index) => ({ plugin, index }))
-    .sort((a, b) => rank(a.plugin) - rank(b.plugin) || a.index - b.index)
-    .map((x) => x.plugin);
+let resolverCache: {
+  prefs: Prefs;
+  plugins: Plugin[];
+  settings: Record<string, Record<string, string>>;
+  disabledSet: Set<string>;
+  ordered: Plugin[];
+  active: Plugin[];
+  version: number;
+} | null = null;
+
+let versionCounter = 0;
+
+function snapshot() {
+  const prefs = state.get();
+  const plugins = pluginsProviding("resolver");
+  const settings = allSettings();
+  if (resolverCache !== null && resolverCache.prefs === prefs && resolverCache.plugins === plugins && resolverCache.settings === settings) {
+    return resolverCache;
+  }
+
+  const disabledSet = new Set(prefs.disabled);
+  let ordered: Plugin[];
+  if (prefs.order.length === 0 || plugins.length <= 1) {
+    ordered = plugins;
+  } else {
+    const rankMap = new Map<string, number>();
+    for (let i = 0; i < prefs.order.length; i++) rankMap.set(prefs.order[i], i);
+    const fallback = prefs.order.length;
+    ordered = plugins
+      .map((plugin, index) => ({ plugin, index, rank: rankMap.get(plugin.manifest.id) ?? fallback }))
+      .sort((a, b) => a.rank - b.rank || a.index - b.index)
+      .map((x) => x.plugin);
+  }
+
+  const active: Plugin[] = [];
+  for (let i = 0; i < ordered.length; i++) {
+    const p = ordered[i];
+    if (!disabledSet.has(p.manifest.id) && isConfigured(p)) active.push(p);
+  }
+
+  // Only bump version when the effective active resolver list or versions changed.
+  let version = resolverCache?.version ?? 0;
+  const prevActive = resolverCache?.active;
+  let sameActive = prevActive !== undefined && prevActive.length === active.length;
+  if (sameActive) {
+    for (let i = 0; i < active.length; i++) {
+      if (
+        prevActive![i].manifest.id !== active[i].manifest.id ||
+        prevActive![i].manifest.version !== active[i].manifest.version ||
+        prevActive![i].source !== active[i].source
+      ) {
+        sameActive = false;
+        break;
+      }
+    }
+  }
+  if (!sameActive) version = ++versionCounter;
+
+  resolverCache = { prefs, plugins, settings, disabledSet, ordered, active, version };
+  return resolverCache;
 }
 
-export const isResolverEnabled = (plugin: Plugin) => !state.get().disabled.includes(plugin.manifest.id);
+/** The plugins providing web resolving, in the user's priority (unranked ones after, in install order). */
+export function orderedResolvers(): Plugin[] {
+  return snapshot().ordered;
+}
 
-/** The plugins taking part: enabled with their required settings complete, by priority. */
-export const activeResolvers = (): Plugin[] => orderedResolvers().filter((p) => isResolverEnabled(p) && isConfigured(p));
+export const isResolverEnabled = (plugin: Plugin) => !snapshot().disabledSet.has(plugin.manifest.id);
+
+/** The plugins taking part: enabled with their required settings complete, by priority (O(1) cached). */
+export const activeResolvers = (): Plugin[] => snapshot().active;
+
+/** Monotonic version integer incremented only when the effective active resolver list changes (for O(1) cache validation). */
+export const activeResolversVersion = (): number => snapshot().version;
 
 export function setResolverEnabled(plugin: Plugin, enabled: boolean) {
   const id = plugin.manifest.id;
-  state.update((s) => ({ ...s, disabled: enabled ? s.disabled.filter((x) => x !== id) : [...new Set([...s.disabled, id])] }));
+  state.update((s) => {
+    const has = s.disabled.includes(id);
+    if (enabled ? !has : has) return s;
+    return { ...s, disabled: enabled ? s.disabled.filter((x) => x !== id) : [...s.disabled, id] };
+  });
 }
 
 /** Adjusts the priority, recording the whole order after moving one within the order shown. */
@@ -52,5 +112,8 @@ export function moveResolver(plugin: Plugin, move: Move) {
 
 /** On uninstalling a plugin: its records are removed. */
 export function forgetResolver(pluginId: string) {
-  state.update((s) => ({ order: s.order.filter((x) => x !== pluginId), disabled: s.disabled.filter((x) => x !== pluginId) }));
+  state.update((s) => {
+    if (!s.order.includes(pluginId) && !s.disabled.includes(pluginId)) return s;
+    return { order: s.order.filter((x) => x !== pluginId), disabled: s.disabled.filter((x) => x !== pluginId) };
+  });
 }

@@ -2,10 +2,11 @@
 // Persisted on the device; on playback the instances that are enabled and available are searched for a film of the same title in list order (which the user can adjust).
 // A disabled instance keeps its settings and takes no part in matching, and a remembered film on a disabled instance counts as not remembered, so it is matched again. Pages read and write through the functions here rather than touching the state.
 import type { PluginRef } from "ntv-native";
+import { type UiLanguage, uiLanguage } from "../lib/i18n";
 import { type Move, moved } from "../lib/order";
 import { persisted } from "./persist";
-import { type Plugin, pluginById, provides } from "./plugins";
-import { isConfigured, refOf, stringRecord } from "./settings";
+import { allPlugins, type Plugin, pluginById, provides } from "./plugins";
+import { allSettings, isConfigured, refOf, stringRecord } from "./settings";
 
 /** One playback source instance. */
 export interface Instance {
@@ -29,14 +30,77 @@ export interface ActiveInstance {
 
 const state = persisted<Instance[]>("ntv.instances.v1", [], parseInstances);
 
+/** Lazy O(1) lookup index keyed by instance list identity. */
+let instIndex: {
+  list: Instance[];
+  byId: Map<string, Instance>;
+  countByPlugin: Map<string, number>;
+} | null = null;
+
+function indexOfInstances() {
+  const list = state.get();
+  if (instIndex !== null && instIndex.list === list) return instIndex;
+  const byId = new Map<string, Instance>();
+  const countByPlugin = new Map<string, number>();
+  for (let i = 0; i < list.length; i++) {
+    const inst = list[i];
+    byId.set(inst.id, inst);
+    countByPlugin.set(inst.plugin, (countByPlugin.get(inst.plugin) ?? 0) + 1);
+  }
+  instIndex = { list, byId, countByPlugin };
+  return instIndex;
+}
+
+/** Memoized active instances list rebuilt only when instances, plugins, settings, or language change. */
+let activeCache: {
+  instances: Instance[];
+  plugins: Plugin[];
+  settings: Record<string, Record<string, string>>;
+  lang: UiLanguage;
+  active: ActiveInstance[];
+  activeIds: Set<string>;
+} | null = null;
+
+function activeSnapshot() {
+  const instances = state.get();
+  const plugins = allPlugins();
+  const settings = allSettings();
+  const lang = uiLanguage();
+  if (
+    activeCache !== null &&
+    activeCache.instances === instances &&
+    activeCache.plugins === plugins &&
+    activeCache.settings === settings &&
+    activeCache.lang === lang
+  ) {
+    return activeCache;
+  }
+  const active: ActiveInstance[] = [];
+  const activeIds = new Set<string>();
+  for (let i = 0; i < instances.length; i++) {
+    const inst = instances[i];
+    if (!inst.enabled) continue;
+    const activated = activate(inst);
+    if (activated) {
+      active.push(activated);
+      activeIds.add(inst.id);
+    }
+  }
+  activeCache = { instances, plugins, settings, lang, active, activeIds };
+  return activeCache;
+}
+
 /** Whether the read at start-up has finished. */
 export const instancesLoaded = () => state.loaded();
 
 /** Every instance in list order (an earlier one is used first when matching a source automatically). */
 export const allInstances = () => state.get();
 
-/** Finds an instance by id; null once deleted. */
-export const instanceById = (id: string) => state.get().find((i) => i.id === id) ?? null;
+/** Finds an instance by id in O(1); null once deleted. */
+export const instanceById = (id: string) => indexOfInstances().byId.get(id) ?? null;
+
+/** O(1) Set of currently active (enabled + configured) instance ids. */
+export const activeInstanceIds = (): ReadonlySet<string> => activeSnapshot().activeIds;
 
 /** Whether the instance's plugin is usable now: it exists, provides a playback source and has its required plugin settings filled in (regardless of enablement). Null when it is not. */
 export function activate(instance: Instance): ActiveInstance | null {
@@ -45,12 +109,8 @@ export function activate(instance: Instance): ActiveInstance | null {
   return { instance, plugin, ref: refOf(plugin, instance.config) };
 }
 
-/** The instances taking part in matching: enabled and usable, in list order. */
-export const activeInstances = (): ActiveInstance[] =>
-  allInstances()
-    .filter((i) => i.enabled)
-    .map(activate)
-    .filter((a): a is ActiveInstance => a !== null);
+/** The instances taking part in matching: enabled and usable, in list order (O(1) cached). */
+export const activeInstances = (): ActiveInstance[] => activeSnapshot().active;
 
 /** Whether the same plugin already holds an instance with the same settings (the same resource site is not added twice). */
 export const hasInstance = (plugin: string, config: Record<string, string>) =>
@@ -62,8 +122,8 @@ export const hasInstance = (plugin: string, config: Record<string, string>) =>
  */
 const singleInstance = (plugin: Plugin) => provides(plugin, "source") && plugin.manifest.fields.length === 0;
 
-/** How many instances plugin `plugin` has. */
-const instanceCountOf = (plugin: string) => state.get().filter((i) => i.plugin === plugin).length;
+/** How many instances plugin `plugin` has (O(1)). */
+const instanceCountOf = (plugin: string) => indexOfInstances().countByPlugin.get(plugin) ?? 0;
 
 /** Whether another source can be added to a plugin, which a single instance plugin cannot do once it has one. */
 export const canAddInstance = (plugin: Plugin) => !singleInstance(plugin) || instanceCountOf(plugin.manifest.id) === 0;
@@ -82,26 +142,50 @@ export function addInstance(plugin: string, name: string, config: Record<string,
 
 /** Changes the name and the settings (with the caller trimming the name and keeping it non-empty). */
 export function updateInstance(id: string, name: string, config: Record<string, string>) {
-  state.update((list) => list.map((i) => (i.id === id ? { ...i, name, config } : i)));
+  state.update((list) => {
+    const idx = list.findIndex((i) => i.id === id);
+    if (idx < 0) return list;
+    const prev = list[idx];
+    if (prev.name === name && sameConfig(prev.config, config)) return list;
+    const next = list.slice();
+    next[idx] = { ...prev, name, config };
+    return next;
+  });
 }
 
 /** Enables or disables it. */
 export function setInstanceEnabled(id: string, enabled: boolean) {
-  state.update((list) => list.map((i) => (i.id === id ? { ...i, enabled } : i)));
+  state.update((list) => {
+    const idx = list.findIndex((i) => i.id === id);
+    if (idx < 0 || list[idx].enabled === enabled) return list;
+    const next = list.slice();
+    next[idx] = { ...list[idx], enabled };
+    return next;
+  });
 }
 
 /** Moves it (to the front, up, down). */
 export function moveInstance(id: string, move: Move) {
-  state.update((list) => moved(list, list.findIndex((i) => i.id === id), move));
+  state.update((list) => {
+    const idx = list.findIndex((i) => i.id === id);
+    if (idx < 0) return list;
+    return moved(list, idx, move);
+  });
 }
 
 export function removeInstance(id: string) {
-  state.update((list) => list.filter((i) => i.id !== id));
+  state.update((list) => {
+    if (!list.some((i) => i.id === id)) return list;
+    return list.filter((i) => i.id !== id);
+  });
 }
 
 /** Deletes every instance of a plugin (on uninstalling it). */
 export function removeInstancesOf(plugin: string) {
-  state.update((list) => list.filter((i) => i.plugin !== plugin));
+  state.update((list) => {
+    if (!list.some((i) => i.plugin === plugin)) return list;
+    return list.filter((i) => i.plugin !== plugin);
+  });
 }
 
 function sameConfig(a: Record<string, string>, b: Record<string, string>): boolean {

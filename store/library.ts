@@ -6,7 +6,7 @@
 // deleting the subdirectory hands its films to the upper one (keeping the added time and the match picked by hand) which then rescans.
 // A directory's path is in the plugin's own notation (a folder id on Quark) and does not reveal the hierarchy, so nesting is only found while scanning.
 import { persisted } from "./persist";
-import { updateLibraryIndex } from "./library-index";
+import { updateLibraryEntries } from "./library-index";
 
 /** One library directory. */
 export interface LibraryRoot {
@@ -54,13 +54,20 @@ export function removeRoot(root: Pick<LibraryRoot, "instance" | "path">, heir: s
       .filter((r) => !sameRoot(r, root))
       .map((r) => (mine(r) && r.within === root.path ? { ...r, within: null } : r)),
   }));
-  updateLibraryIndex((index) => ({
-    ...index,
-    entries: index.entries.flatMap((e) => {
-      if (!(mine(e) && e.root === root.path)) return [e];
-      return heir === null ? [] : [{ ...e, root: heir }];
-    }),
-  }));
+  updateLibraryEntries((entries) => {
+    const next: typeof entries = [];
+    let changed = false;
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (!(mine(e) && e.root === root.path)) {
+        next.push(e);
+      } else {
+        changed = true;
+        if (heir !== null) next.push({ ...e, root: heir });
+      }
+    }
+    return changed ? next : entries;
+  });
 }
 
 /** These library directories turned up while scanning `parent`, so they are recorded as lying within it. */

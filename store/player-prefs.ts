@@ -32,11 +32,21 @@ export const SUBTITLE_SIZES: { size: SubtitleSize; label: () => string; scale: n
   { size: "xlarge", label: () => t("player.subtitle_size.xlarge"), scale: 1.5 },
 ];
 
+const SCALE_BY_SIZE: Record<SubtitleSize, number> = {
+  small: 0.8,
+  normal: 1,
+  large: 1.25,
+  xlarge: 1.5,
+};
+
 /** One media's skipping settings (seconds): the intro jumps from the start to intro and the end credits move on with outro seconds left; 0 for no skip. */
 export interface Skip {
   intro: number;
   outro: number;
 }
+
+/** Shared frozen default skip value (eliminates per-tick object allocations on `onProgress`). */
+const NO_SKIP: Skip = Object.freeze({ intro: 0, outro: 0 });
 
 interface Prefs {
   rate: number;
@@ -60,53 +70,73 @@ export const playbackRate = () => state.get().rate;
 export const resizeMode = () => state.get().resizeMode;
 
 export function setPlaybackRate(rate: number) {
-  state.update((p) => ({ ...p, rate }));
+  state.update((p) => (p.rate === rate ? p : { ...p, rate }));
 }
 
 export function setResizeMode(mode: ResizeMode) {
-  state.update((p) => ({ ...p, resizeMode: mode }));
+  state.update((p) => (p.resizeMode === mode ? p : { ...p, resizeMode: mode }));
 }
 
 export const quality = () => state.get().quality;
 export function setQuality(next: Quality) {
-  state.update((p) => ({ ...p, quality: next }));
+  state.update((p) => (p.quality === next ? p : { ...p, quality: next }));
 }
 
 export const subtitleSize = () => state.get().subtitleSize;
 export const subtitleBox = () => state.get().subtitleBox;
 export function setSubtitleSize(size: SubtitleSize) {
-  state.update((p) => ({ ...p, subtitleSize: size }));
+  state.update((p) => (p.subtitleSize === size ? p : { ...p, subtitleSize: size }));
 }
 export function setSubtitleBox(box: boolean) {
-  state.update((p) => ({ ...p, subtitleBox: box }));
+  state.update((p) => (p.subtitleBox === box ? p : { ...p, subtitleBox: box }));
 }
 
-/** The subtitle style handed to the player: the font multiplier and whether the background is translucent. */
-export const subtitleStyle = () => ({
-  scale: SUBTITLE_SIZES.find((s) => s.size === subtitleSize())?.scale ?? 1,
-  box: subtitleBox(),
-});
+let styleCache: { size: SubtitleSize; box: boolean; style: { scale: number; box: boolean } } | null = null;
 
-/** This media's skipping settings; 0 and 0 when never set. */
-export const skipOf = (m: MediaKey): Skip => state.get().skips[showKeyOf(m)] ?? { intro: 0, outro: 0 };
+/** The subtitle style handed to the player: the font multiplier and whether the background is translucent (memoized object reference). */
+export function subtitleStyle(): { scale: number; box: boolean } {
+  const p = state.get();
+  if (styleCache !== null && styleCache.size === p.subtitleSize && styleCache.box === p.subtitleBox) {
+    return styleCache.style;
+  }
+  const style = { scale: SCALE_BY_SIZE[p.subtitleSize] ?? 1, box: p.subtitleBox };
+  styleCache = { size: p.subtitleSize, box: p.subtitleBox, style };
+  return style;
+}
 
-/** Changes this media's skipping settings, dropping the entry when both are 0. */
+/** This media's skipping settings; shared frozen `{ intro: 0, outro: 0 }` when never set. */
+export const skipOf = (m: MediaKey): Skip => state.get().skips[showKeyOf(m)] ?? NO_SKIP;
+
+/** Changes this media's skipping settings, dropping the entry when both are 0 and keeping at most MAX_SKIPS in LRU insertion order. */
 export function setSkip(m: MediaKey, next: Partial<Skip>) {
+  const key = showKeyOf(m);
   state.update((p) => {
-    const key = showKeyOf(m);
-    const skip = { ...(p.skips[key] ?? { intro: 0, outro: 0 }), ...next };
-    const rest = Object.entries(p.skips).filter(([k]) => k !== key);
-    const kept = skip.intro > 0 || skip.outro > 0 ? [...rest, [key, skip] as const] : rest;
-    return { ...p, skips: Object.fromEntries(kept.slice(-MAX_SKIPS)) };
+    const prev = p.skips[key] ?? NO_SKIP;
+    const intro = next.intro ?? prev.intro;
+    const outro = next.outro ?? prev.outro;
+    if (intro === prev.intro && outro === prev.outro && (key in p.skips || (intro === 0 && outro === 0))) {
+      return p;
+    }
+    const skips: Record<string, Skip> = { ...p.skips };
+    delete skips[key];
+    if (intro > 0 || outro > 0) {
+      skips[key] = { intro, outro };
+      const keys = Object.keys(skips);
+      if (keys.length > MAX_SKIPS) {
+        const overflow = keys.length - MAX_SKIPS;
+        for (let i = 0; i < overflow; i++) delete skips[keys[i]];
+      }
+    }
+    return { ...p, skips };
   });
 }
 
-const isResizeMode = (v: unknown): v is ResizeMode => RESIZE_MODES.some((r) => r.mode === v);
+const isResizeMode = (v: unknown): v is ResizeMode => v === "fit" || v === "fill" || v === "16:9" || v === "4:3";
 
 const isQuality = (v: unknown): v is Quality =>
   v === "auto" || v === "highest" || (typeof v === "number" && Number.isInteger(v) && v > 0 && v <= 10_000);
 
-const isSubtitleSize = (v: unknown): v is SubtitleSize => SUBTITLE_SIZES.some((s) => s.size === v);
+const isSubtitleSize = (v: unknown): v is SubtitleSize => v === "small" || v === "normal" || v === "large" || v === "xlarge";
 
 const seconds = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
 

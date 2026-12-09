@@ -17,6 +17,20 @@ export function cancellable(ref: PluginRef, signal?: AbortSignal | null): Plugin
   return { ...ref, cancel: ticket };
 }
 
+/** Runs an async plugin call with automatic abort-listener detachment on completion (prevents listener accumulation on long-lived signals). */
+export function withCancel<T>(ref: PluginRef, signal: AbortSignal | null | undefined, run: (bound: PluginRef) => Promise<T>): Promise<T> {
+  if (!signal) return run(ref);
+  const ticket = nextTicket;
+  nextTicket = nextTicket >= 0x7fffffff ? 1 : nextTicket + 1;
+  if (signal.aborted) {
+    Plugins.cancel(ticket);
+    return run({ ...ref, cancel: ticket });
+  }
+  const onAbort = () => Plugins.cancel(ticket);
+  signal.addEventListener("abort", onAbort, { once: true });
+  return run({ ...ref, cancel: ticket }).finally(() => signal.removeEventListener("abort", onAbort));
+}
+
 /**
  * A series of loads where only the latest counts: every `next()` aborts the previous signal and gives a new one and `dispose()` aborts the last
  * (called on unmount). The paged lists and the playback source search use it.

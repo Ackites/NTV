@@ -5,6 +5,7 @@
 //
 // t() reads the language, so call it where the text is shown (a component, a function called while rendering) rather than once into a
 // module constant: what shows it then changes with the language.
+import { computed } from "nsh";
 import { t, type TranslationKey } from "nsh/i18n";
 
 export { t };
@@ -26,7 +27,10 @@ export function tn<B extends PluralBase>(base: B, count: number): string {
 /** The languages of the app's texts. */
 export type UiLanguage = "en" | "zh";
 
+/** Memoized reactive language derived from nsh's locale signal so repeated reads skip native i18n lookup. */
+const currentUiLanguage = computed<UiLanguage>(() => (t("language.code") === "zh" ? "zh" : "en"));
+
 /** The language the texts show in now: what nsh picked from the user's choice or the system's languages (reading it follows changes). */
 export function uiLanguage(): UiLanguage {
-  return t("language.code") === "zh" ? "zh" : "en";
+  return currentUiLanguage();
 }

@@ -20,32 +20,65 @@ export function stateLabel(d: Pick<Download, "state" | "percent">): string {
   }
 }
 
-/** A media's caption: the downloaded episodes, then how many are running, paused and failed, each only when there are any. */
-export function groupCaption(items: Pick<Download, "state">[]): string {
-  const count = (state: Download["state"]) => items.filter((d) => d.state === state).length;
-  const done = count("done");
-  const active = count("downloading") + count("queued");
-  const failed = count("failed");
-  const paused = count("paused");
-  const parts = [
-    done > 0 ? tn("downloads.done", done) : null,
-    active > 0 ? t("downloads.active", { count: active }) : null,
-    paused > 0 ? t("downloads.paused", { count: paused }) : null,
-    failed > 0 ? t("downloads.failed", { count: failed }) : null,
-  ];
-  return parts.filter(Boolean).join(" · ") || t("common.none");
+/** A media's caption: the downloaded episodes, then how many are running, paused and failed, each only when there are any (single-pass zero-filter loop). */
+export function groupCaption(items: readonly Pick<Download, "state">[]): string {
+  let done = 0;
+  let active = 0;
+  let paused = 0;
+  let failed = 0;
+  for (let i = 0; i < items.length; i++) {
+    switch (items[i].state) {
+      case "done":
+        done += 1;
+        break;
+      case "downloading":
+      case "queued":
+        active += 1;
+        break;
+      case "paused":
+        paused += 1;
+        break;
+      case "failed":
+        failed += 1;
+        break;
+    }
+  }
+  let out = "";
+  if (done > 0) out = tn("downloads.done", done);
+  if (active > 0) {
+    const s = t("downloads.active", { count: active });
+    out = out ? `${out} · ${s}` : s;
+  }
+  if (paused > 0) {
+    const s = t("downloads.paused", { count: paused });
+    out = out ? `${out} · ${s}` : s;
+  }
+  if (failed > 0) {
+    const s = t("downloads.failed", { count: failed });
+    out = out ? `${out} · ${s}` : s;
+  }
+  return out || t("common.none");
 }
 
-/** The caption of the downloads item in "我的": the finished episodes with the running ones added, or none without a single one. */
-export function downloadCaption(items: Pick<Download, "state">[]): string {
+/** The caption of the downloads item in "我的": the finished episodes with the running ones added, or none without a single one (single-pass). */
+export function downloadCaption(items: readonly Pick<Download, "state">[]): string {
   if (items.length === 0) return t("common.none");
-  const active = items.filter((d) => d.state === "downloading" || d.state === "queued").length;
-  const done = tn("downloads.episodes", items.filter((d) => d.state === "done").length);
+  let active = 0;
+  let doneCount = 0;
+  for (let i = 0; i < items.length; i++) {
+    const s = items[i].state;
+    if (s === "done") doneCount += 1;
+    else if (s === "downloading" || s === "queued") active += 1;
+  }
+  const done = tn("downloads.episodes", doneCount);
   return active > 0 ? `${done} · ${t("downloads.active", { count: active })}` : done;
 }
 
+const GB = 1024 ** 3;
+const MB = 1024 ** 2;
+
 /** Bytes written as MB / GB. */
 export function formatBytes(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  return `${Math.max(0, Math.round(bytes / 1024 ** 2))} MB`;
+  if (bytes >= GB) return `${(bytes / GB).toFixed(1)} GB`;
+  return `${Math.max(0, Math.round(bytes / MB))} MB`;
 }

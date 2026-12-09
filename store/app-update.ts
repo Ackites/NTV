@@ -143,7 +143,11 @@ export function resetAppUpdateDownload() {
 function poll() {
   stopPolling();
   const status = Update.status();
-  download.set({ state: status.state, percent: status.percent, error: status.error ?? null });
+  const error = status.error ?? null;
+  const prev = untracked(download);
+  if (prev.state !== status.state || prev.percent !== status.percent || prev.error !== error) {
+    download.set({ state: status.state, percent: status.percent, error });
+  }
   if (status.state !== "ready") awaitingInstall = false;
   if (status.state === "downloading" || (status.state === "ready" && awaitingInstall)) timer = setTimeout(poll, POLL_INTERVAL);
 }

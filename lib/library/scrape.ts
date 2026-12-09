@@ -6,13 +6,13 @@
 // - a title carrying a season number ("庆余年 第二季") is compared as that season and the number is recorded, so a multi-season show (TMDB) opens straight on it;
 // - the result (a miss included) is stored in the library index under "media library plugin + normalized title + year + kind" and rescraped when the home source changes;
 // - at most 2 scrapes run at once (the library API throttles) and one film is scraped once (a running scrape reuses the same Promise).
-import type { Media, MediaKind, SourceItem } from "ntv-native";
+import type { Media, MediaKind } from "ntv-native";
 import { untracked } from "nsh";
-import { primaryCatalog, fetchSearch } from "../../store/catalog";
-import { libraryIndex, type ScrapedMedia, type ScrapeResult, updateLibraryIndex } from "../../store/library-index";
+import { fetchSearch, primaryCatalog } from "../../store/catalog";
+import { peekScrape, recordScrape, type ScrapedMedia, type ScrapeResult, trackScrapes } from "../../store/library-index";
 import type { Plugin } from "../../store/plugins";
 import { searchKeywords } from "../match/keywords";
-import { compareMatch, createMatcher, type Match } from "../match/score";
+import { compareMatch, createReverseMatcher, type Match } from "../match/score";
 import { titleTarget } from "../match/target";
 import { normalizeName, parseTitle } from "../match/title";
 import { t } from "../i18n";
@@ -36,11 +36,14 @@ export const scrapeKey = (catalog: string, q: ScrapeQuery) =>
 
 /** The existing scrape result (from the current home source); undefined when never scraped. */
 export function scraped(q: ScrapeQuery): ScrapeResult | undefined {
-  return libraryIndex().scrapes[scrapeKey(primaryCatalog().manifest.id, q)];
+  trackScrapes();
+  return peekScrape(scrapeKey(primaryCatalog().manifest.id, q));
 }
 
 const running = new Map<string, Promise<ScrapeResult>>();
+/** O(1) head-indexed FIFO queue (avoids O(Q^2) Array.shift on thousands of pending library scrapes). */
 const waiting: Array<() => void> = [];
+let waitHead = 0;
 let active = 0;
 
 /** Scrapes one film, using an existing result and otherwise queueing a search in the library. A failure (network, plugin error) is not recorded and is retried next time.
@@ -48,23 +51,27 @@ let active = 0;
  * so an old queue running on would only waste requests and record entries found in the new source under the old one (fetching the detail from the wrong library when opened). */
 export function scrape(q: ScrapeQuery): Promise<ScrapeResult> {
   const plugin = primaryCatalog();
-  const key = scrapeKey(plugin.manifest.id, q);
-  const known = libraryIndex().scrapes[key];
-  if (known) return Promise.resolve(known);
+  return scrapeFor(plugin, q, scrapeKey(plugin.manifest.id, q));
+}
+
+/** Internal fast path allowing callers like `scrapePending()` to hoist `primaryCatalog()` and pre-compute `key`. */
+export function scrapeFor(plugin: Plugin, q: ScrapeQuery, key: string): Promise<ScrapeResult> {
+  const known = peekScrape(key);
+  if (known !== undefined) return Promise.resolve(known);
   const pending = running.get(key);
-  if (pending) return pending;
+  if (pending !== undefined) return pending;
   const job = queued(async () => {
     if (untracked(primaryCatalog).manifest.id !== plugin.manifest.id) throw new Error(t("library.home_source_changed"));
     const found = await lookup(plugin, q);
     const result: ScrapeResult = { catalog: plugin.manifest.id, media: found?.media ?? null, season: found?.season ?? null, at: Date.now() };
-    updateLibraryIndex((index) => ({ ...index, scrapes: { ...index.scrapes, [key]: result } }));
+    recordScrape(key, result);
     return result;
   }).finally(() => running.delete(key));
   running.set(key, job);
   return job;
 }
 
-/** Queue execution, at most CONCURRENCY at a time. */
+/** Queue execution, at most CONCURRENCY at a time, with O(1) amortized dequeue. */
 function queued<T>(task: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const start = () => {
@@ -73,7 +80,17 @@ function queued<T>(task: () => Promise<T>): Promise<T> {
         .then(resolve, reject)
         .finally(() => {
           active -= 1;
-          waiting.shift()?.();
+          if (waitHead < waiting.length) {
+            const next = waiting[waitHead++];
+            if (waitHead >= waiting.length) {
+              waiting.length = 0;
+              waitHead = 0;
+            } else if (waitHead >= 256) {
+              waiting.splice(0, waitHead);
+              waitHead = 0;
+            }
+            next();
+          }
         });
     };
     if (active < CONCURRENCY) start();
@@ -87,33 +104,36 @@ function queued<T>(task: () => Promise<T>): Promise<T> {
  */
 function lookupKeywords(q: ScrapeQuery, season: number | null): string[] {
   const keywords = searchKeywords({ ...titleTarget(q.title), season: season && season > 0 ? season : null });
-  const extra = q.aliases
-    .map((a) => a.trim())
-    .filter((a) => a && !keywords.some((k) => k.toLowerCase() === a.toLowerCase()))
-    .slice(0, ALIAS_SEARCHES);
-  return [...keywords, ...extra];
+  if (q.aliases.length === 0) return keywords;
+  const seen = new Set<string>();
+  for (let i = 0; i < keywords.length; i++) seen.add(keywords[i].toLowerCase());
+  const out = keywords.slice();
+  let added = 0;
+  for (let i = 0; i < q.aliases.length && added < ALIAS_SEARCHES; i++) {
+    const a = q.aliases[i].trim();
+    if (!a) continue;
+    const lower = a.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(a);
+    added++;
+  }
+  return out;
 }
 
 /** Searches in the home source `plugin` with several keywords in turn, stopping at a strong match and otherwise using the best weak one. */
 async function lookup(plugin: Plugin, q: ScrapeQuery): Promise<{ media: ScrapedMedia; season: number | null } | null> {
   const season = parseTitle(q.title).season;
-  // This film counts as the "playback source film" and the candidate as the "target" for scoring
-  const item: SourceItem = { id: "", title: q.title, year: q.year, kind: q.kind ?? undefined, aliases: [...q.aliases], ids: {}, people: [] };
+  // Parse the film's title and aliases once and reuse across all search candidates.
+  const scoreCandidate = createReverseMatcher({ title: q.title, aliases: q.aliases, year: q.year, kind: q.kind, season });
   let best: { media: Media; match: Match } | null = null;
-  for (const keyword of lookupKeywords(q, season)) {
-    const page = await fetchSearch(plugin, keyword, 1);
-    for (const media of page.items) {
-      const match = createMatcher({
-        title: media.title,
-        originalTitle: media.originalTitle ?? null,
-        aliases: [],
-        year: media.year ?? null,
-        kind: media.kind,
-        ids: {},
-        people: [],
-        // A multi-season show: compared as the season the title states
-        season: season && season > 0 && media.kind === "tv" ? season : null,
-      })(item);
+  const keywords = lookupKeywords(q, season);
+  for (let k = 0; k < keywords.length; k++) {
+    const page = await fetchSearch(plugin, keywords[k], 1);
+    const items = page.items;
+    for (let i = 0; i < items.length; i++) {
+      const media = items[i];
+      const match = scoreCandidate(media);
       if (match && (!best || compareMatch(match, best.match) > 0)) best = { media, match };
     }
     if (best?.match.tier === "strong") break;

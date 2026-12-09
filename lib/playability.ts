@@ -6,32 +6,81 @@ import { type Episode, type PlayLine, Plugins, Resolvers, type Resolved, Sources
 import type { PlayMedia } from "ntv-player";
 import { activate, instanceById } from "../store/instances";
 import type { Plugin } from "../store/plugins";
-import { activeResolvers } from "../store/resolvers";
+import { activeResolvers, activeResolversVersion } from "../store/resolvers";
 import { refOf } from "../store/settings";
 import { cancellable } from "./cancel";
 import { t } from "./i18n";
 
+const MAX_HOST_CACHE = 512;
+
 /** The match results remembered per host: @match only looks at the host and a show of a thousand episodes usually shares one, so Rust is not asked for every episode. Changing the resolver plugins (or their order or enablement) drops it. */
-let memo = { key: "", byHost: new Map<string, Plugin | null>() };
+let memoVersion = -1;
+const memoByHost = new Map<string, Plugin | null>();
+
+/** Fast zero-alloc `scheme://hostname` extractor for standard http(s) URLs, falling back to WHATWG `new URL` for exotic inputs (userinfo, IPv6, uppercase/non-ASCII). */
+function extractSchemeHost(url: string): string | null {
+  let schemeEnd = -1;
+  let hostStart = 0;
+  if (url.startsWith("https://")) {
+    schemeEnd = 5;
+    hostStart = 8;
+  } else if (url.startsWith("http://")) {
+    schemeEnd = 4;
+    hostStart = 7;
+  }
+  if (schemeEnd > 0) {
+    let i = hostStart;
+    const len = url.length;
+    let exotic = false;
+    while (i < len) {
+      const c = url.charCodeAt(i);
+      if (c === 47 || c === 63 || c === 35) break; // / ? #
+      if (
+        (c >= 97 && c <= 122) || // a-z
+        (c >= 48 && c <= 57) || // 0-9
+        c === 46 || // .
+        c === 45 // -
+      ) {
+        i++;
+      } else {
+        exotic = true;
+        break;
+      }
+    }
+    if (!exotic && i > hostStart) {
+      return url.slice(0, i);
+    }
+  }
+  try {
+    const parsed = new URL(url);
+    return `${parsed.protocol}//${parsed.hostname}`;
+  } catch {
+    return null;
+  }
+}
 
 /** The plugin that can resolve `url` (the first enabled and available one in the user's priority); null without one. */
 export function resolverFor(url: string): Plugin | null {
   const resolvers = activeResolvers();
   if (resolvers.length === 0) return null;
-  // The scheme counts too: only http(s) is matched
-  let host: string;
-  try {
-    const parsed = new URL(url);
-    host = `${parsed.protocol}//${parsed.hostname}`;
-  } catch {
-    return null;
+  const host = extractSchemeHost(url);
+  if (host === null) return null;
+  const version = activeResolversVersion();
+  if (memoVersion !== version) {
+    memoVersion = version;
+    memoByHost.clear();
   }
-  const key = resolvers.map((p) => `${p.manifest.id}@${p.manifest.version}`).join(",");
-  if (memo.key !== key) memo = { key, byHost: new Map() };
-  let hit = memo.byHost.get(host);
+  let hit = memoByHost.get(host);
   if (hit === undefined) {
-    hit = resolvers.find((p) => Plugins.hostAllowed(p.manifest.matches, url)) ?? null;
-    memo.byHost.set(host, hit);
+    hit = null;
+    for (let i = 0; i < resolvers.length; i++) {
+      if (Plugins.hostAllowed(resolvers[i].manifest.matches, url)) {
+        hit = resolvers[i];
+        break;
+      }
+    }
+    if (memoByHost.size >= MAX_HOST_CACHE) memoByHost.clear();
+    memoByHost.set(host, hit);
   }
   return hit;
 }
