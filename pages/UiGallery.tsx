@@ -6,6 +6,7 @@ import {
   Badge,
   Button,
   Chip,
+  createLightboxPrefix,
   Empty,
   Field,
   GlassGroup,
@@ -13,6 +14,7 @@ import {
   ICON_NAMES,
   IconButton,
   IconTile,
+  LightboxImage,
   ListItem,
   ListSection,
   ListSkeleton,
@@ -74,6 +76,8 @@ export function UiGallery() {
   const draft = signal("");
   const expanded = signal(false);
   const side = signal("history");
+  const lightboxPrefix = createLightboxPrefix();
+  const lightboxImages = [DOUBAN_STILL, DOUBAN_POSTER];
 
   const startBusy = () => {
     busy.set(true);
@@ -94,7 +98,16 @@ export function UiGallery() {
           <Text class="text-[13px] text-muted-foreground">
             豆瓣图片不带 Referer 会被拒绝：剧照与第一张海报带 Referer；第二张不带、第三张没有地址，都应是空白占位
           </Text>
-          <Artwork src={DOUBAN_STILL} referer={DOUBAN_REFERER} ratio={16 / 9} class="w-full rounded-(--radius)" />
+          <LightboxImage
+            images={lightboxImages}
+            index={0}
+            referer={DOUBAN_REFERER}
+            prefix={lightboxPrefix}
+            ratio={16 / 9}
+            radius="card"
+            accessibilityLabel="剧照 1 / 2"
+            class="w-full"
+          />
           <View class="flex-row gap-3">
             <Artwork src={DOUBAN_POSTER} referer={DOUBAN_REFERER} ratio={2 / 3} class="w-24 rounded-(--radius-artwork)" />
             <Artwork src={DOUBAN_POSTER} ratio={2 / 3} class="w-24 rounded-(--radius-artwork)" />

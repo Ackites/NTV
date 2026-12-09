@@ -136,3 +136,38 @@ test("猜你喜欢：没有看过也没有收藏时不显示", async () => {
   await app.waitFor("豆瓣电影 Top250");
   expect(app.count("猜你喜欢")).toBe(0);
 });
+
+test("剧照灯箱：点剧照全屏预览、切换上下张，返回键先关闭灯箱留在详情页", async () => {
+  const stills = [1, 2, 3].map((n) => ({
+    image: { large: { width: 1920, height: 1080, url: `https://img3.doubanio.com/view/photo/l/public/s${n}.jpg` } },
+  }));
+  const app = await openApp({
+    network: {
+      ...DOUBAN_NETWORK,
+      [`${DOUBAN}/movie/1292052/photos*`]: { body: { photos: stills } },
+    },
+  });
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("剧照");
+  await app.press("label:剧照 1 / 3");
+  await app.waitFor("1 / 3");
+  await app.press("role:button[下一张]");
+  await app.waitFor("2 / 3");
+  await app.press("role:button[上一张]");
+  await app.waitFor("1 / 3");
+  await app.press("role:button[下一张]");
+  await app.waitFor("2 / 3");
+  // Back dismisses the lightbox overlay from a switched still without popping the detail page
+  await app.back();
+  await app.waitFor("2 / 3", { state: "gone" });
+  await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
+  // Both the original and the switched still thumbnails are back in their slots
+  await app.waitFor("label:剧照 1 / 3");
+  await app.waitFor("label:剧照 2 / 3");
+  // Opening a later still and dismissing with the close button
+  await app.press("label:剧照 3 / 3");
+  await app.waitFor("3 / 3");
+  await app.press("role:button[关闭]");
+  await app.waitFor("3 / 3", { state: "gone" });
+  await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
+});

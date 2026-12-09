@@ -16,6 +16,10 @@
     "en": "Stills",
     "zh": "剧照"
   },
+  "sections.image_item": {
+    "en": "%{title} %{index} / %{total}",
+    "zh": "%{title} %{index} / %{total}"
+  },
   "sections.related": {
     "en": "Related",
     "zh": "相关推荐"

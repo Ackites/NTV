@@ -1,7 +1,7 @@
 // The horizontal rows of the other layouts: category tiles, people and images.
 import { Scroll, Text, View } from "nsh";
 import type { MediaDetail, Person, Tile } from "ntv-native";
-import { Artwork, GUTTER_X, ICON_NAMES, type IconName, SectionHeader, TABLET } from "../../ui";
+import { Artwork, createLightboxPrefix, GUTTER_X, ICON_NAMES, type IconName, LightboxImage, SectionHeader, TABLET } from "../../ui";
 import { CategoryTile, type TileLook } from "../MediaTiles";
 import { t } from "../../lib/i18n";
 
@@ -80,14 +80,25 @@ export function PeopleRow(props: { title: string; people: readonly Person[]; ref
   );
 }
 
-/** A row of landscape images (16:9). */
+/** A row of landscape images (16:9), each tapping through to the shared-bounds lightbox. */
 export function ImageRow(props: { title: string; images: readonly string[]; referer: string | null }) {
+  const prefix = createLightboxPrefix();
   return (
     <View class="gap-3">
       <SectionHeader title={props.title} />
       <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
-        <Each of={props.images as string[]}>
-          {(src) => <Artwork src={src()} referer={props.referer} ratio={16 / 9} class={`${IMAGE} rounded-(--radius-artwork)`} />}
+        <Each of={props.images as string[]} key={(src, i) => `${src}-${i}`}>
+          {(_, i) => (
+            <LightboxImage
+              images={props.images}
+              index={i()}
+              referer={props.referer}
+              prefix={prefix}
+              ratio={16 / 9}
+              accessibilityLabel={t("sections.image_item", { title: props.title, index: i() + 1, total: props.images.length })}
+              class={IMAGE}
+            />
+          )}
         </Each>
       </Scroll>
     </View>

@@ -18,12 +18,23 @@ const MAX_BYTES = 16 * 1024 * 1024;
 const RETRIES = 1;
 const RETRY_DELAY = 800;
 
-/** key → the Promise of a blob: URL, the Map keeping insertion order with the most recently used moved to the end. */
-const cache = new Map<string, Promise<string>>();
+/** key → the in-flight or resolved Promise of a blob: URL, plus the resolved URL once ready for synchronous reuse (e.g. shared-bounds transitions). */
+const cache = new Map<string, { promise: Promise<string>; url?: string }>();
 
 /** The downloads running and the queued tasks. */
 let active = 0;
 const queue: (() => void)[] = [];
+
+/** Returns a URL Image can use immediately without awaiting, or null if a Referer-protected image has not finished downloading yet. */
+export function cachedImageSource(url: string, referer?: string | null): string | null {
+  if (!referer) return url;
+  const key = `${referer}\n${url}`;
+  const hit = cache.get(key);
+  if (!hit?.url) return null;
+  cache.delete(key);
+  cache.set(key, hit);
+  return hit.url;
+}
 
 /** Returns a URL Image can use directly (`url` itself with an empty `referer`), rejecting on a failed download (which is not cached). */
 export function imageSource(url: string, referer?: string | null): Promise<string> {
@@ -33,16 +44,23 @@ export function imageSource(url: string, referer?: string | null): Promise<strin
   if (hit) {
     cache.delete(key);
     cache.set(key, hit);
-    return hit;
+    return hit.promise;
   }
-  const loading = limited(() => download(url, referer, RETRIES));
-  loading.catch((e) => {
-    cache.delete(key);
-    console.warn(`loading the image failed: ${url}`, String(e));
-  });
-  cache.set(key, loading);
+  const entry: { promise: Promise<string>; url?: string } = { promise: null! };
+  entry.promise = limited(() => download(url, referer, RETRIES)).then(
+    (blobUrl) => {
+      entry.url = blobUrl;
+      return blobUrl;
+    },
+    (e) => {
+      cache.delete(key);
+      console.warn(`loading the image failed: ${url}`, String(e));
+      throw e;
+    },
+  );
+  cache.set(key, entry);
   evict();
-  return loading;
+  return entry.promise;
 }
 
 /** Runs `task` within the concurrency limit. */
@@ -78,8 +96,8 @@ async function download(url: string, referer: string, retries: number): Promise<
 /** Beyond the limit the earliest used is released, without affecting an Image still showing it (the image data goes with the view). */
 function evict() {
   while (cache.size > MAX_ENTRIES) {
-    const [key, oldest] = cache.entries().next().value as [string, Promise<string>];
+    const [key, oldest] = cache.entries().next().value as [string, { promise: Promise<string>; url?: string }];
     cache.delete(key);
-    oldest.then((blobUrl) => URL.revokeObjectURL(blobUrl), () => {});
+    oldest.promise.then((blobUrl) => URL.revokeObjectURL(blobUrl), () => {});
   }
 }

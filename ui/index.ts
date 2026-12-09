@@ -33,5 +33,7 @@ export { Pressable } from "./pressable";
 export { dismissKeyboard, TAP_THROUGH } from "./keyboard";
 export { SeekBar } from "./seek-bar";
 export { Panel, PanelSection } from "./sheet";
+export { createLightboxPrefix, LightboxHost, LightboxImage, closeLightbox, lightboxKey, lightboxOpen, openLightbox } from "./lightbox";
+export type { LightboxOptions } from "./lightbox";
 export { HoldMenu } from "./menu";
 export type { MenuAction } from "./menu";

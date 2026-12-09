@@ -7,7 +7,7 @@ import { Canvas, token, View, type ViewStyle } from "nsh";
 import { t } from "../lib/i18n";
 
 export type SpinnerSize = "sm" | "md" | "lg";
-export type SpinnerTone = "foreground" | "muted" | "on-primary";
+export type SpinnerTone = "foreground" | "muted" | "on-primary" | "on-scrim";
 
 /** The diameter and the line width (points). */
 const SIZE: Record<SpinnerSize, { diameter: number; stroke: number }> = {
@@ -20,6 +20,7 @@ const TONE_TOKEN = {
   foreground: "foreground",
   muted: "muted-foreground",
   "on-primary": "primary-foreground",
+  "on-scrim": "scrim-foreground",
 } as const;
 
 /** The spinning loader: a faint ring with a solid quarter arc over it. */

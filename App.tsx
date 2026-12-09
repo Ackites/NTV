@@ -5,7 +5,7 @@ import { NavStack } from "nsh/base";
 import { rootStack } from "./nav";
 import { renderRoute } from "./pages/routes";
 import { followLanguage } from "./store/language";
-import { LaunchCover, ToastHost } from "./ui";
+import { LaunchCover, LightboxHost, ToastHost } from "./ui";
 
 function App() {
   followLanguage();
@@ -14,6 +14,7 @@ function App() {
       <NavStack state={rootStack} class="flex-1">
         {(route) => renderRoute(route)}
       </NavStack>
+      <LightboxHost />
       <ToastHost />
       <LaunchCover />
     </View>

@@ -179,5 +179,17 @@
   "common.removed": {
     "en": "Removed",
     "zh": "已移除"
+  },
+  "common.close": {
+    "en": "Close",
+    "zh": "关闭"
+  },
+  "common.previous": {
+    "en": "Previous",
+    "zh": "上一张"
+  },
+  "common.next": {
+    "en": "Next",
+    "zh": "下一张"
   }
 }

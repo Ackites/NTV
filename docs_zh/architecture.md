@@ -374,7 +374,8 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 - **不显示滚动条**：所有竖向 `Scroll` / `List` 都写 `scrollbar={false}`。
 - **观看进度**（`ui/progress-ring.tsx`）：环形进度画在圆形玻璃播放钮的外圈。
 - **启动画面**：系统启动屏只有深石墨底色（`android.launchScreen.image` 是透明的 `assets/launch/blank.png`；不放图片时 Android 12+ 会显示启动器图标）。应用挂上后由启动遮罩（`ui/launch-cover.tsx`）在同样的底色上淡入正中 96dp 的应用 logo（`assets/launch/logo@3x.png`，由 `tools/gen-icon.mjs` 生成），首页第一屏就绪时 logo 微微放大、遮罩淡出（插件太慢时 1.5 秒后也退场）。系统启动屏不画 logo 是因为它在应用第一帧就撤掉，而遮罩要等 JS 挂上，中间会空几帧，logo 会消失再出现；nsh 没有拖住系统启动屏的办法。
-- **影视图片**（`ui/artwork.tsx` + `lib/remote-image.ts`）：插件声明了 `@imageReferer` 时用 `fetch` 带 Referer 下载成 blob URL；同时最多下载 6 张，失败重试一次（超过 16 MiB 的不重试：下载在那里就停了，`lib/read-limit.ts`），LRU 缓存 300 张。
+- **影视图片**（`ui/artwork.tsx` + `lib/remote-image.ts`）：插件声明了 `@imageReferer` 时用 `fetch` 带 Referer 下载成 blob URL；同时最多下载 6 张，失败重试一次（超过 16 MiB 的不重试：下载在那里就停了，`lib/read-limit.ts`），LRU 缓存 300 张（已解析的地址经 `cachedImageSource` 同步复用，避免共享边界过渡首帧空白）。
+- **剧照灯箱**（`ui/lightbox.tsx`，`LightboxHost` 挂在 `App.tsx` 根节点、`ToastHost` 旁）：点按剧照（`ImageRow` 中的 `LightboxImage`）经 nsh 的 `sharedBounds`（使用临界阻尼 `SPRING.reflow`，大面积不回弹）将位置与圆角平滑过渡到全屏 `Overlay` 并淡入 `bg-player` 遮罩；在灯箱内切换图片时临时卸掉其他缩略图的键，避免误触发缩略图飞入，而关闭（点按背景、关闭按钮、Escape 或 Android 返回键，由 `Overlay.onCancel` 接管）则直接飞回当前所看那张剧照的原位，不受横向滚动裁剪、也不被导航栏遮挡。
 
 ## 关键决定
 
