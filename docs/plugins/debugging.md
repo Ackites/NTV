@@ -124,15 +124,15 @@ cargo test doc_examples          # only the example plugin (Quark)
 
 | Item | Time |
 |---|---|
-| An empty call (new runtime and environment + a minimal module) | ≈ 0.12 ms |
+| An empty call (a fresh context + a minimal module) | ≈ 0.12 ms |
 | The Douban plugin's `catalog.home()` | ≈ 0.15 ms |
 | Parsing 83 KB of JSON | ≈ 0.6 ms |
 | The Douban plugin's `catalog.list()` (parsing one page of 20) | ≈ 0.7 ms |
-| The Apple CMS plugin searching one page (87 KB of JSON, splitting every play string) | ≈ 2.2 ms |
+| The Apple CMS plugin searching one page (87 KB of JSON) | ≈ 2.2 ms |
 | The Apple CMS plugin searching one page (51 KB of Ocean CMS XML) | ≈ 2.4 ms |
 | `html.parse` scraping a 60 KB list page and taking 300 entries (3 `selectOne` each) | ≈ 2.6 ms |
 | The Apple CMS plugin taking a very long series (5 lines × 1000 episodes, 253 KB) | ≈ 13 ms (of which about 1.9 ms converts the result from JS back to Rust, the rest splits play strings) |
 
-Plugins run on a dedicated plugin thread pool (2 to 4 threads) and never occupy the engine thread the UI runs on; the same source is compiled only once. Responses of several calls that arrive together are parsed in parallel: `cargo test --release pool_bench -- --ignored --nocapture` measures 8 Apple CMS searches arriving at once at about 21 ms with one thread and about 5.6 ms with four. Even so, do not spend hundreds of milliseconds computing inside one call: it occupies a thread and every other call on that thread has to wait.
+Plugins run on a dedicated plugin thread pool (2 to 4 threads, pooling clean `AsyncRuntime`s per thread with a fresh context per call) and never occupy the engine thread the UI runs on; the same source is compiled only once. Responses of several calls that arrive together are parsed in parallel: `cargo test --release pool_bench -- --ignored --nocapture` measures 8 Apple CMS searches arriving at once (`bench_host_and_plugins` and `bench_naming` measure host APIs and media naming). Even so, do not spend hundreds of milliseconds computing inside one call: it occupies a thread and every other call on that thread has to wait.
 
 Every call leaves a line in the app log, `ntv.plugin: <plugin id> <call> queued ... ms, computed ... ms, total ... ms` (debug level; a warning when queueing or computing exceeds 100 ms): "computed" is the time the script really ran without waiting on the network, and "total" minus "computed" is roughly the network time.

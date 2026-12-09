@@ -1,6 +1,6 @@
 # Host capabilities
 
-Plugin scripts run in a sandbox: the engine is QuickJS (the same one nsh uses to run the app UI), with a brand-new runtime for every call. Everything outside the sandbox is limited to these few globals the host installs:
+Plugin scripts run in a sandbox: the engine is QuickJS (the same one nsh uses to run the app UI), with a brand-new context for every call (pooling clean runtimes per worker thread). Everything outside the sandbox is limited to these few globals the host installs:
 
 | Global | Purpose |
 |---|---|

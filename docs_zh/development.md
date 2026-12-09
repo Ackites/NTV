@@ -73,6 +73,8 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 - `0003-backdrop-after-window-sync.patch`：取背后画面的 `HardwareRenderer` 也要画背后那些视图的渲染节点，谁先同步节点谁拿走它的改动；原先在窗口这一帧之前取，窗口那边看不到改动、不标脏区，屏幕只局部重画（Adreno 等的 EGL partial update）时，只在那里动的东西（搜索页的加载圈）就停住了。改成这一帧交给渲染线程之后再取（`post`）。
 - `0004-response-bodies-at-most-64-mib.patch`：`fetch` 把响应体逐块交给内核，Rust 任务发的请求（插件的每个请求）由内核攒成完整的一份直到请求结束；图片加载也把整张图读进内存；两处都没有上限，所以超大或不会结束的响应（插件请求的地址、资源站给的海报）会让应用一直涨到被系统杀掉：MuMu 上插件对一个不会结束的响应发一次请求，超时前的 15 秒收了 1.7 GB，Native Heap 超过 1 GB。现在响应体超过 64 MiB 的请求直接失败：Content-Length 已经声明超出的立即失败（HEAD、204、304 的回应除外），否则收到这么多时失败；`fetch` 报「the response body is larger than 64 MiB」（插件的请求前面是「网络错误：」），图片不显示。真机按 testing.md「响应大小上限」验证。
 - `0005-box-no-shader-window.patch`：nsh 0.9.0 把 `FILL` 着色器直接呈现到 `TextureView` 的 `Surface`（`Box.windowShader`），在走 OpenGL ES / EGL 后端的 Android 设备与模拟器（MuMu Android 15、PowerVR Rogue 回退路径）上会触发 `EGL_BAD_ALLOC`（`BufferQueueProducer: connect: already connected`），而 `nsh-engine` 的 `configure_window` 未检查 `Surface::configure` 验证错误，紧接着 `get_current_texture()` 触发 panic 导致进程 `SIGABRT`（开启液态玻璃后每次启动即崩）。跳过 `windowShader`，让填充着色器继续走其他着色器角色与 nsh 0.8.1 已验证稳定的回读位图路径。
+- `0006-blur-downsample-and-decode-pool.patch`：将 `Images.POOL` 拆分为 `IO_POOL`（网络/文件读取）与 `DECODE_POOL`（位图/SVG 解码与模糊），避免慢网络下载饿死本地/缓存/blob 解码；当 `blurPx > 8`（如 `AmbientBackdrop` 的 `blur=40`）时，在 `BitmapFactory` 解码期降采样（`inSampleSize` + `inMutable`）并将直接 CPU StackBlur 半径上限封在 12 px（模糊前按长边至少保留 96 px 缩放，`ImageBox` 绘制自带双线性过滤），大幅降低模糊耗时与瞬时内存。
+- `0007-shader-backdrop-dirty-tracking.patch`：用 `Box.backdropShaders` 追踪活跃的 `BACKDROP` 着色器容器，经 `onDescendantInvalidated` / `changedAnywhere` 标脏（跳过自身及子节点变化、对 `FILL` 的 `shaderFrame` 经 `invalidateInside` 界定范围、`shaderOverflow` 变化时标脏、detach 时取消排队中的 `askBackdrop` 回调），在 API 29+ 上对齐 `Backdrop.java` 的脏追踪语义，避免背后画面未变时逐帧重抓背景；同时复用 `ImageBox`、`Backdrop`、`Box` 与 `Pictures` 的逐帧临时对象。
 
 ## 播放器（Java 胶水与 Android 依赖）
 
@@ -95,7 +97,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 ## 插件
 
 - 插件的写法、约定与示例见 [plugins/README.md](plugins/README.md)。
-- 内置脚本插件在 `ext/ntv-native/plugins/`（`douban.js`、`tmdb.js`、`liquid-glass.js`、`maccms.js`），由 `application/builtins.rs` 的 `include_str!` 编进应用；新增内置插件时加到那里的 `SCRIPTS`，并补测试（参考 `application/catalog/tests.rs`、`application/source/maccms_tests.rs`）。
+- 内置脚本插件在 `ext/ntv-native/plugins/`（`douban.js`、`tmdb.js`、`liquid-glass.js`、`maccms.js`、`webdav.js`、`smb.js`），由 `application/builtins.rs` 的 `include_str!` 编进应用；新增内置插件时加到那里的 `SCRIPTS`，并补测试（参考 `application/catalog/tests.rs`、`application/source/maccms_tests.rs`）。
 - 内置插件的 id 不能被订阅的插件占用；改内置插件时同样要增大 `@version`（订阅判断、主题重新套用都看它）。
 - 内置插件（`ext/ntv-native/plugins/`）的测试在 `application/catalog/`、`application/source/`、`builtins.rs`；唯一的示例插件 `plugin-sdk/examples/quark/src/index.js` 由 `application/doc_examples.rs` 测试。改了宿主能力或约定，内置插件、示例与文档要一起改。
 - 宿主新增能力或改了约定：改 `@api` 版本要慎重（`@api` 必须与应用一致，旧插件会被拒绝安装）；只新增可选的能力时不改版本。
