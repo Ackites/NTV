@@ -128,3 +128,25 @@ export function catalogGenres(catalog: StremioCatalogSpec): string[] {
   const genre = catalog.extra.find((extra) => extra.name === "genre");
   return genre ? [...genre.options] : [];
 }
+
+/** Reports whether `raw` is a non-empty `stremio://` deep-link URL. */
+export function isStremioDeepLink(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!/^stremio:\/\//i.test(trimmed)) return false;
+  const rest = trimmed.slice("stremio://".length).replace(/^\/+/, "");
+  return rest.length > 0 && !/\s/.test(trimmed);
+}
+
+/** Reports whether `raw` is a Stremio addon URL (`stremio://...` or `http(s)://.../manifest.json`). */
+export function isStremioAddonUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (isStremioDeepLink(trimmed)) return true;
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.pathname.toLowerCase().endsWith("/manifest.json");
+  } catch {
+    return false;
+  }
+}

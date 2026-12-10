@@ -9,17 +9,20 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 │ pages/      页面与交互           components/ 懂业务数据的组件            │
 │ ui/         设计系统（只认 token；深浅、圆角、玻璃材质可由主题换）       │
 │ store/      持久化状态：插件订阅、配置项、播放源实例、首页来源、主题、   │
-│             绑定、历史、收藏、插件仓库                                   │
+│             绑定、历史、收藏、插件仓库、Stremio 插件与目录、种子设置、   │
+│             豆瓣→IMDb 桥接缓存                                           │
 │ lib/        不持久化的逻辑：插件下载与更新判定、播放源匹配、能否播放与解析、│
-│             套用主题、片名解析与匹配打分、分页、图片加载、错误文案       │
-└───────┬───────────────────────────────────────────────┬─────────────────┘
-        │ Plugins / Catalog / Sources / Resolvers / Themes│ nativeComponent("ntv.player")、Downloads、Cast
-┌───────▼────────────────────────────────┐      ┌───────▼─────────────────────┐
-│ ntv-native（Rust）                      │      │ ntv-player（Rust + Java）   │
-│ 插件运行时：清单、按扩展点调用、整理返回值│      │ LGPL libmpv、去广告         │
-│ └ 插件：QuickJS 沙箱 + 宿主能力          │      │ 离线下载（Media3 + 前台服务）│
-│   （内置与订阅的都是脚本）               │      │ 投屏（DLNA + 代理）         │
-└─────────────────────────────────────────┘      └─────────────────────────────┘
+│             套用主题、片名解析与匹配打分、分页、图片加载、错误文案、     │
+│             Stremio 路由与目录/详情/选流/字幕编排                        │
+└───────┬───────────────────────────────┬─────────────────┬────────────────┘
+        │ Plugins / Catalog / Sources / │ Torrent         │ nativeComponent("ntv.player")、Downloads、Cast
+        │ Resolvers / Themes / Stremio  │                 │
+┌───────▼─────────────────────────┐ ┌───▼───────────────┐ ┌▼──────────────────────────┐
+│ ntv-native（Rust）               │ │ ntv-torrent（Rust）│ │ ntv-player（Rust + Java） │
+│ QuickJS 插件运行时 +            │ │ 懒启动 librqbit   │ │ LGPL libmpv、HLS 代理预取 │
+│ Stremio Protocol v3 客户端与    │ │ P2P 回环 Range    │ │ 与去广告、离线下载、DLNA  │
+│ 豆瓣→IMDb 桥接                  │ │ 服务端 + 外部服务 │ │ 投屏、运行时字幕注入      │
+└─────────────────────────────────┘ └───────────────────┘ └───────────────────────────┘
 ```
 
 - **Rust 无状态**：插件源码、配置项随每次调用传入（`PluginRef`）；状态全在 TSX 的 `Storage`（上限 5 MB）。唯一的例外是插件自己的存储（`storage`），存在应用数据目录下的文件里。
@@ -51,8 +54,9 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `infrastructure/worker.rs`、`host_limit.rs` | 插件线程池：调用在 2～4 个专用线程上并行执行，网络与计时经通道回到引擎线程（`http.rs`：nsh 的 `fetch`、`timer`；`host_limit.rs`：同一站点同时最多 6 个请求，多出的排队，排队的不等了就让给下一个） |
 | `infrastructure/http.rs`、`atomic_io.rs` | `http.rs` 基于 nsh `fetch` 与 `timer`（`engine()`）：统一 UA 与 15 秒超时，`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）；`charset.rs` 推断正文编码；`atomic_io.rs` 提供 `LibraryFiles` 与插件存储共用的临时文件原子写入 |
 | `library_files.rs` | `LibraryFiles`：片库索引文件的读出与整个写入（`<应用数据目录>/library/index.json`；没有应用数据目录时只在内存里），直接读取 `nsh_core::data_dir()`；`save` 把临时文件加原子改名落盘交给单个合并写入的后台线程（`ntv-library-io`），数 MB 写入不阻塞界面线程，同时 `load` 优先读取待写 / 在途快照再退回磁盘，保持线性一致 |
+| `stremio/` | Stremio Protocol v3 客户端与豆瓣→IMDb 桥接（[stremio.md](stremio.md)）：`mod.rs`（`#[module] pub struct Stremio` 入口与协作取消）、`types.rs`（Manifest/Catalog/Meta/Stream/Subtitle/AddonCatalog 序列化模型）、`url.rs`（`stremio://` 规范化、RFC 3986 `extra` 与配置编码、`redact_url` 密钥脱敏）、`client.rs`（有界 HTTP + `host_limit` + `cacheMaxAge` TTL 缓存）、`mapper.rs`（Meta/Stream 分类）与 `bridge.rs`（Cinemeta/TMDB 豆瓣→IMDb 解析器） |
 | `cli.rs`、`infrastructure/cli_net.rs`、`bin/ntv-plugin.rs` | 命令行插件运行器（`--features cli`，应用不打开）：与应用相同的用例与沙箱，网络换成 `ureq`（每个请求一个线程）与按地址指定的本地样本，结果按 TSX 看到的字段名输出 JSON（领域类型为此带 `Serialize`） |
-| `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
+| `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes` 与 `Stremio`，错误按当前语言格式化 |
 
 插件作者用的东西都在 `plugin-sdk/`，不在应用的构建范围内：类型定义 `ntv-plugin.d.ts`（手写，与宿主一起维护），以及 SDK——它是独立的 npm 包，`ntvp` 命令负责生成工程、打包、检查与测试插件（[docs_zh/plugins/sdk.md](plugins/sdk.md)）。应用的 `tsconfig.json` 排除了 `plugin-sdk`（插件的全局对象不能混进应用），`plugin-sdk/tsconfig.json` 单独检查示例与内置插件（`tools/check-plugins.mjs`）。SDK 用上面那个命令行运行器跑插件，并把它按平台发布成 npm 包 `ntv-plugin-<平台>`；SDK 自己的测试会逐字核对它用 JavaScript 镜像的清单规则与宿主是否一致。
 
@@ -127,6 +131,9 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例、解码模式（`auto` \| `software`）、清晰度偏好、字幕大小与底色（全局）；跳过片头片尾（按影视，多季的剧各季共用，最多 300 部） |
 | `app-update.ts` | `ntv.update.v1` | 应用自身的更新：只存用户跳过的 build；启动时检查到的新版本放在内存里（能自装更新的平台即 Android，每次启动检查一次），下载/安装状态在下载中或安装确认弹出时从原生 `Update` 轮询 |
 | `downloads.ts` | —（下载列表在原生的下载数据库里） | 离线下载：一集一个，id 为“影视 + 线路名 + 选集下标”，下载的这一集（`PlayMedia`）与元数据（影视快照、播放源实例与影片、下载时的播放源名、线路、选集、原选集）存在下载里；按 id 缓存已解析的 `DownloadMeta`、对每秒轮询快照做差分避免无变化时通知，并提供记忆化的 O(1) `downloadGroupOf(media)` 与按集 `downloadItemOf(id)` 信号让进度刷新只重绘正在下载的那枚芯片；`downloadForEpisode` / `completedDownloadFor` 按 `(lineName, episodeIndex)` 匹配并校验 `media.key`，避免稠密的 `offlineLines` 下标丢掉 `local=true` 或在稀疏下载间撞下标；分组标题与离线播放写播放源名（还在用现名、删了用下载时名字）；读不了的下载连同已下载数据一起删掉；按影视分组、离线播放的线路（按文件标识读本地缓存）；链接过期的（`renew`）用原选集再解析、`Downloads.renew` 交回新地址。有进行中的下载时，没有页面在看也每 5 秒轮询一次（续期要用） |
+| `stremio.ts`、`stremio-catalogs.ts` | `ntv.stremio-addons.v1`、`ntv.stremio-home.v1` | 多实例 Stremio Protocol v3 插件管理（UUID `instanceId`、密钥脱敏 URL、优先级排序、`addonsForResource`）与首页固定目录行（`syncPinnedCatalogsForAddon`、开关、排序） |
+| `torrent.ts` | `ntv.torrent-settings.v1` | P2P BitTorrent 与外部 Stremio Streaming Server 偏好设置（`mode`、`cacheMaxMb`、`maxUploadKbps`、`dhtEnabled`、`utpEnabled`、`externalServerUrl`）、`Torrent.configure` 同步（`applyTorrentConfig`）与活跃流句柄 + 1 Hz `TorrentStats` 轮询 |
+| `imdb-cache.ts` | `ntv.imdb-bridge.v1` | 有界持久化 LRU 缓存（最多 500 条，命中 30 天 / 未命中 24 小时），支撑豆瓣→IMDb 桥接 |
 
 存储键带版本号；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
 
@@ -154,6 +161,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `read-limit.ts` | 按大小上限读取响应体（`readAtMost`）：声明的长度超过上限直接拒绝，读到超过上限的那一块就停下并取消请求。插件与插件仓库的下载、带 Referer 加载的图片都用它，所以对方一直发送时，代价是这个上限，而不是 nsh 兜底的上限（64 MiB，`tools/nsh-patches/0004`；nsh 0.8.0 上整段读这么多会让 Native Heap 从 66 MB 涨到 240 MB） |
 | `i18n.ts` | 应用的文字：nsh 的 `t()`（按 `locales/` 加了类型）、取单复数的 `tn()`、`uiLanguage()`（见「语言」） |
 | `theme.ts` | 套用主题：颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 token，`setTheme`；深浅 `setColorScheme`（`darkWhile()` 让播放页在时保持深色）；玻璃交给 `ui/glass`；失败回到默认 |
+| `stremio-match.ts`、`stremio-catalog.ts`、`stremio-meta.ts`、`stremio-playback.ts`、`stremio-subtitles.ts` | Stremio 领域与编排（[stremio.md](stremio.md)）：资源/`idPrefixes` 路由与 `stremio://` / `/manifest.json` 识别；目录分页与并行搜索扇出；跨插件回退详情解析；双管线目标解析、并发选流、直链/P2P/YouTube/外链调度与 `bingeGroup` 自动连播；运行时字幕扇出与 `onVideoHash` `addSubtitles` 加载器 |
 
 ### 页面
 
@@ -175,8 +183,9 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `PluginDetail.tsx` | 说明与可访问域名；插件级配置项（`components/ConfigForm.tsx` 按清单生成：文本类输入框，开关与选项行；保存时调顶层 `validate` 测试）；“功能”一组列出每种功能和用到了没有，点按进对应的选用页；“播放源”一行：还没有播放源时点按直接添加这个插件的播放源（配置项没填全时标“需要配置”、点不了），有了进播放源页；订阅的：地址、检查更新（新增域名要确认）、删除；粘贴的（标“本地”）：粘贴新版本（同一个 id 才更新）、删除 |
 | `Catalogs.tsx`、`Themes.tsx` | 首页来源、主题的选择：当前的打勾，点按即换（主题先套用，成功才记下，失败写出原因）；必填配置项没填全的标“需要配置”，点按进插件页（`components/ChoiceMark.tsx`） |
 | `Resolvers.tsx` | 网页解析插件：按优先级列出，开关启用，长按调整顺序（`ui/sheet.tsx` 的 `HoldMenu`，`lib/order.ts`） |
-| `PluginAdd.tsx` | 一个输入框：插件地址、插件仓库地址或直接粘贴的脚本（自动识别），“粘贴”钮从剪贴板取 |
+| `PluginAdd.tsx` | 一个输入框：插件地址、插件仓库地址、直接粘贴的脚本或 Stremio 插件地址（自动识别 `stremio://` 与 `/manifest.json` 并直达 `StremioInstall`），“粘贴”钮从剪贴板取 |
 | `PluginIndex.tsx` | 插件仓库：列出插件，已装的标出，其余逐个添加；删除仓库 |
+| `StremioAddons.tsx`、`StremioInstall.tsx`、`StremioAddonDetail.tsx`、`StremioConfigureWeb.tsx`、`StremioAddonCatalog.tsx`、`StremioDiscover.tsx`、`TorrentSettings.tsx` | Stremio Protocol v3 与 P2P 界面（[stremio.md](stremio.md)）：多实例插件管理与一键预设、密钥脱敏安装预览（亦由 `App.tsx` 的 `UrlScheme` `stremio://` 深度链接拉起）、插件详情与原生 `manifest.config[]` 表单（`components/stremio/StremioConfigForm.tsx`）、应用内 `<WebView>` `/configure` 拦截、远程 `addon_catalog` 插件目录、发现网格（类型/目录/分类 + `skip` 分页）以及内置/外部 P2P 种子设置 |
 | `Sources.tsx`、`SourceAdd.tsx`、`SourceEdit.tsx` | 播放源实例：列表（不可用的标出，缺插件级登录凭据的标“需要登录”，开关启用，长按调整顺序）；添加（先选插件，只有一个能添加的时直接用它，只能有一个播放源、已经有了的标“已添加”、点不了；表单按 `@field` 生成，加名称（没有实例配置项的插件默认用插件名，第一个配置项是选项时默认用选中项的显示名，`lib/config-fields.ts` 的 `defaultInstanceName`），`source.validate` 测试并整理配置项，重复的不加；凭据是实例级的可扫码登录，登录后接着测试并保存）；改名、改开关与选项、重新扫码换凭据（测试通过才换）、删除 |
 | `Mine.tsx`、`Settings.tsx` | “我的”：播放历史、收藏、下载；“功能”：首页来源（写名称）、播放源与网页解析（写启用数；网页解析只在装了这类插件时列出）、主题（写名称）、插件（写数量）；关于（写版本）。入口清单在 `mine/entries.ts`：手机的 `Mine.tsx` 画成分组列表；平板的 `Settings.tsx` 是左右分栏（左栏 `ui/sidebar.tsx`：粗标题的分组列表，选中项衬底；右栏是 `paneStack`，第一页是左栏选中的项、不显示返回钮——`ui/page.tsx` 的 `PaneLevel` 提供在右栏导航栈外，`Page` 按创建时右栏的页数判断） |
 | `About.tsx` | 关于：logo、名称、版本（取自构建时的 `nsh.json`）、应用更新入口、开源许可的入口 |
@@ -241,6 +250,10 @@ SMB 客户端，ntv-native（插件的 `smb.list`）与 ntv-player（播放器�
 | `error.rs` | 出错原因（中文）：登录失败、没有权限、找不到、文件 / 目录不对、连不上（可重连再试）、其他 |
 | `live_tests.rs`、`mock_tests.rs` | 对着真服务器的测试（`live_tests.rs`，设了 `NTV_SMB_TEST` 才跑）与本地假 SMB2 服务器集成测试（`mock_tests.rs`，见 testing.md） |
 
+## ntv-torrent（`ext/ntv-torrent`）
+
+独立的 P2P BitTorrent（`librqbit 9.1`）与外部 Stremio Streaming Server 原生模块，作为 `Torrent` 导出给 TSX（[stremio.md](stremio.md)），将 Tokio/DHT/uTP/`aws-lc-rs` 依赖树与 `ntv-native`、`ntv-player` 隔离。其 Tokio 运行时与 `librqbit::Session` 仅在首次播流或探测外部服务时懒初始化，应用启动调用 `Torrent.configure` 不起线程；TLS 初始化前幂等安装 `rustls::crypto::ring::default_provider()` 以确保 `ring` 与 `aws-lc-rs` 安全共存。内置模式经仅绑定回环的 HTTP/1.1 Range 服务端（`127.0.0.1:0`，每会话 128 位随机 URL 令牌，支持 `200`/`206`/`416`/`403`）流式读取 `FileStream` 并维护磁盘缓存 LRU 清理（`cache.rs`）；`App.tsx` 监听 `lifecycle()`，切入 `"background"` 且未处于播放或投屏状态时自动暂停内置句柄。
+
 ## ntv-player（`ext/ntv-player`）
 
 Android 播放由 Rust 中统一、严格非 GPL（LGPL）的 `libmpv` 引擎驱动（`ext/ntv-player/src/mpv/`），运行时通过 `dlopen` 动态加载 `android/mpv/ntv-libmpv.aar` 中的 `libmpv.so`。Media3 **不再用于视频播放**，仅保留用于离线 `DownloadManager`、`SimpleCache` 与 `DataSource` 管道（`OkHttpDataSource`、`TransferDataSource`、`SmbDataSource`、`DiscDataSource`）。
@@ -249,7 +262,7 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 | 属性 | 类型 | 说明 |
 |---|---|---|
-| `media` | object \| null | 这一集（`PlayMedia`，`src/media.rs`）：`{ url, headers, key, connections, renewable, expiresAt, subtitles }`，null 停止。单文件（HTTP/HTTPS、WebDAV、`TransferHub` 网盘、SMB2/3、`SimpleCache` 离线下载、蓝光/DVD 原盘）经自定义 `ntv://<id>/<hint>` 协议直连 `libmpv`（`StreamBridge.java` + `mpv_stream_cb_add_ro`，直接向 `DirectByteBuffer` 写入，并对 `seek(0)` 探针零开销返回 0），优先按 `key` 命中 `SimpleCache`，需要多连接或可续期时走分段并发传输。HLS（`.m3u8`）与 DASH（`.mpd`）经仅监听回环的 `LocalMediaProxy.java`（`127.0.0.1:0`）桥接，保留 Rust HLS 去广告（`ads::strip`）、RFC 3986 键对齐的 `SimpleCache` 离线命中、重定向后地址（`exo_redir`/30x）与跨源凭据剥离。同一个 `key` 只换了地址或请求头时是续期：`NtvPlayerView` 原地通知 `TransferHub.renew`，不重载 `libmpv` |
+| `media` | object \| null | 这一集（`PlayMedia`，`src/media.rs`）：`{ url, headers, key, connections, renewable, expiresAt, subtitles, streamHint?, live? }`，null 停止。单文件（HTTP/HTTPS、WebDAV、`TransferHub` 网盘、SMB2/3、`SimpleCache` 离线下载、蓝光/DVD 原盘、回环 `ntv-torrent` 流）经自定义 `ntv://<id>/<hint>` 协议直连 `libmpv`（`StreamBridge.java` + `mpv_stream_cb_add_ro`，直接向 `DirectByteBuffer` 写入，并对 `seek(0)` 探针零开销返回 0），优先按 `key` 命中 `SimpleCache`，需要多连接或可续期时走分段并发传输。直连协议（`rtmp://`、`rtsp://`、`rtsps://`、`ftp://`、`ftps://`）直接交由 `libmpv`；无扩展名 HTTP(S) 在 `streamHint: "auto"` 下探测前 512 字节与 `Content-Type` 区分 HLS/DASH 与渐进式单文件。HLS（`.m3u8`）与 DASH（`.mpd`）经仅监听回环的 `LocalMediaProxy.java`（`127.0.0.1:0`）桥接，保留 Rust HLS 去广告（`ads::strip`）、RFC 3986 键对齐的 `SimpleCache` 离线命中、重定向后地址（`exo_redir`/30x）、跨源凭据剥离、精确 `Content-Range` 总长解析与 keep-alive 安全约束、2 次瞬时上游重试以及有界点播 HLS 分片预取（`SegmentPrefetcher`：提前 2 片、单片上限 4 MiB、单会话上限 8 MiB）。同一个 `key` 只换了地址或请求头时是续期：`NtvPlayerView` 原地通知 `TransferHub.renew`，不重载 `libmpv` |
 | `paused` | boolean | 默认 `false` |
 | `rate` | number | 播放速度（限 0.25～4.0），默认 1；换集后保持 |
 | `decoderMode` | string | `"auto"`（默认：`hwdec=mediacodec,mediacodec-copy` + `vd-lavc-software-fallback=yes`，三级回退：对 H.264/HEVC/VP8/VP9/AV1/MPEG-2 优先走 Android NDK `AImageReader` EGL 零拷贝 `mediacodec`，不可用时回退帧拷贝 `mediacodec-copy`，硬件不支持规格或编码时再自动回退 FFmpeg/`dav1d` CPU 软解）或 `"software"`（`hwdec=no`，纯 CPU FFmpeg + `dav1d` 软解）；支持实时切换并全局记住 |
@@ -261,7 +274,7 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 | `session` | object \| null | 正在播放的信息 `{ title, subtitle, hasNext }`：给了就接系统的媒体会话与后台播放服务（见下面“后台播放”），null 收起 |
 | `cast` | object \| null | 投屏中电视的状态 `{ state, position, duration, deviceName }`：媒体会话改为显示、控制电视；null 为本地播放 |
 
-命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即设 `sid=no`）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`，500 ms 节流）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status?, reason? }`：`mpv/errors.rs` 优先保留来自 `StreamBridge` / `LocalMediaProxy` 的结构化诊断以带出 HTTP 状态码、SMB 与光盘原因，其余把 `libmpv` 错误归类到 `lib/playback-error.ts` 认识的 `ERROR_CODE_*`）、`end`、`tracks`（`{ audio, text, textOff, video }`，轨道 id 为本集内有效的 `a:<aid>`、`s:<sid>`、`ext:<index>`；`video` 为能选的各档高度从高到低，只有一档时为空）、`info`（`mpv/tracks.rs` 汇总的音视频遥测：分辨率、帧率、编码、HDR 动态范围、位深、码率、解码器名（`MediaCodec (mediacodec)`、`MediaCodec (mediacodec-copy)`、`FFmpeg (<codec>)`、`dav1d (SW)`）、丢帧（`decoder-frame-drop-count` + `frame-drop-count`）及 Android `Display.HdrCapabilities` 报告的屏幕 HDR 能力）、`levels`（`{ brightness, volume }`，100 ms 合并）、`media`（`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）、`expired`（这一集分段传输的链接过期，等 TSX 交回新地址）。播放中保持亮屏。
+命令：`seek(seconds)`；`selectTrack({ type: "audio" | "text", id })`（字幕 id 为空即设 `sid=no`）；`addSubtitles(subtitles)`（播放中途动态追加去重后的外挂字幕，如带 `isolateHeaders: true` 与 gzip + `format: "auto"` 嗅探的 Stremio/OpenSubtitles 字幕，不重载视频）；`brightness(0～1)`（只改本窗口，负数恢复跟随系统，离开播放页时自动恢复）；`volume(0～1)`（系统媒体音量）。事件：`loadStart`、`load`（`{ duration, size }`）、`progress`（`{ currentTime, duration }`，500 ms 节流）、`buffer`（`{ isBuffering }`）、`error`（`{ message, code, status?, reason? }`：`mpv/errors.rs` 优先保留来自 `StreamBridge` / `LocalMediaProxy` 的结构化诊断以带出 HTTP 状态码、SMB 与光盘原因，其余把 `libmpv` 错误归类到 `lib/playback-error.ts` 认识的 `ERROR_CODE_*`）、`end`、`tracks`（`{ audio, text, textOff, video }`，轨道 id 为本集内有效的 `a:<aid>`、`s:<sid>`、`ext:<index>`；`video` 为能选的各档高度从高到低，只有一档时为空）、`info`（由 `mpv/tracks.rs` 的 `InfoEmitter` 汇总：有 `container_fps > 0` 时忽略 `estimated-vf-fps`，码率与估算帧率节流至 ≥ 2 秒、编码/HDR/解码器等结构变化立即上报并去重 JSON：分辨率、帧率、编码、HDR 动态范围、位深、码率、解码器名（`MediaCodec (mediacodec)`、`MediaCodec (mediacodec-copy)`、`FFmpeg (<codec>)`、`dav1d (SW)`）、丢帧（`decoder-frame-drop-count` + `frame-drop-count`）及 Android `Display.HdrCapabilities` 报告的屏幕 HDR 能力）、`videoHash`（`{ hash, size }`：对可跳转单文件异步计算的 OpenSubtitles 64 KiB 头尾哈希）、`levels`（`{ brightness, volume }`，100 ms 合并）、`media`（`{ action: "play" | "pause" | "next" }`、`{ action: "seek", position }`、`{ action: "skip", delta }`）、`expired`（这一集分段传输的链接过期，等 TSX 交回新地址）。播放中保持亮屏。
 
 **渲染、JVM 契约与格式覆盖**：
 - **JVM 注册（软解模式也必须调用）**：首次 `mpv_initialize` 之前，`mpv/ffi.rs` 必须调用 `av_jni_set_java_vm(JavaVM*, null)`——`mpv` 的 Android 视频输出（`vo_android_init` 经 `ANativeWindow_fromSurface` 转换 `wid`）、`ao_audiotrack` 与 MediaCodec 都依赖已注册的 `JavaVM*`。
@@ -272,7 +285,7 @@ Rust 用 `#[native_components(android)]` 注册组件 `ntv.player`，创建 Java
 
 **Java 胶水（`ext/ntv-player/android/java/com/ntv/player/`）**：`NtvPlayerView`（SurfaceView 生命周期、属性/命令/事件、libass 系统 CJK/Latin 字体符号链接、`PlaybackSession.StateSource`）、`StreamBridge`（基于 `Http.cachedReadOnly` + `DiscDataSource` 的 `ntv://` JNI 回调、64 KiB 小幅前跳排空与外挂字幕字节拉取）、`LocalMediaProxy`（仅回环 `127.0.0.1:0` 的 HTTP/1.1 本地桥，负责本地 HLS 去广告改写与 DASH 分片代理并命中 `SimpleCache`）、`AudioFocusGuard`（Android 音频焦点与 `ACTION_AUDIO_BECOMING_NOISY` 处理）、`PlaybackSession` / `NtvPlaybackService`（媒体会话、前台服务与唤醒/Wi-Fi 锁，经 `StateSource` 与具体播放器引擎解耦）、`Levels`（亮度与音量）、`AdFilter`（HLS 去广告 JNI 入口）、`Downloads` / `NtvDownloadJob` / `NtvDownloadService` / `DownloadNotice` / `AdFreeDataSource`（Media3 离线下载）、`CastProxy` / `ByteRange`（DLNA 投屏代理与组播锁）、`Http`（共享 OkHttp 客户端与只读 `CacheDataSource` 工厂）、`Media`（选集与外挂字幕 JSON 解析）、`Smb` / `SmbDataSource`（SMB2/3 共享）、`Updater` / `NtvInstallReceiver`（应用内 APK 更新）、`Texts`（Java 侧多语言文案）、`NtvInit`（启动 Context、后台缓存/下载预热、Activity 可见性）、`disc/`（蓝光与 DVD 光盘）、`transfer/`（分段并发传输）。
 
-HTTP 一律走 OkHttp（`media3-datasource-okhttp`，`StreamBridge`、`LocalMediaProxy`、`Downloads`、`CastProxy` 与 `Updater` 共用 `Http.CLIENT` 与 16 连接池、空闲保活 2 分钟）：重定向跳到别的源（协议、主机或端口与最初的地址不同）时，网络拦截器去掉 `Authorization`、`Cookie`、`Proxy-Authorization`，网盘的凭据不会随重定向带到 CDN 或别的站；同源的照常带，http 与 https 之间的重定向照常跟随。没给 User-Agent 时用系统的（`http.agent`）；TLS 先用现代套件，握不上时退到兼容套件（老资源站）。`libmpv` 在 ART Java 堆之外独立管理原生解复用缓冲（`demuxer-max-bytes=64MiB`、`demuxer-max-back-bytes=32MiB`、`demuxer-readahead-secs=20`）。
+HTTP 一律走 OkHttp（`media3-datasource-okhttp`，`StreamBridge`、`LocalMediaProxy`、`Downloads`、`CastProxy` 与 `Updater` 共用 `Http.CLIENT` 与 16 连接池、空闲保活 2 分钟）：重定向跳到别的源（协议、主机或端口与最初的地址不同）时，网络拦截器去掉 `Authorization`、`Cookie`、`Proxy-Authorization`，网盘的凭据不会随重定向带到 CDN 或别的站；同源的照常带，http 与 https 之间的重定向照常跟随。没给 User-Agent 时用系统的（`http.agent`）；TLS 先用现代套件，握不上时退到兼容套件（老资源站）。`libmpv` 在 ART Java 堆之外独立管理原生解复用缓冲（`demuxer-max-bytes=64MiB`、`demuxer-max-back-bytes=32MiB`、`demuxer-readahead-secs=50`、`cache-pause-wait=2` 与 `demuxer-lavf-o` 分片重试/重连选项）。
 
 **SMB**：一集的地址是 `smb://` 时，`Http.network` 把网络这一层换成 `SmbDataSource`（凭据取选集的 `Authorization: Basic`，没有时为访客），于是播放（经 `StreamBridge`）、外挂字幕拉取、下载与投屏中转（`smb://` 一律经代理，电视不认）都读得到，光盘层照常套在外面。`SmbDataSource` 经 JNI（`Smb.nativeReadDirect` → `src/smb.rs` → `ntv-smb`）向可复用的 1 MiB `DirectByteBuffer` 直接写入（Rust 侧通过 `GetDirectBufferAddress` 零拷贝落缓冲），去掉中间 Rust 堆分配与 JNI `SetByteArrayRegion` 拷贝，同时把 SMB2 流水线与自适应顺序预读交给 `ntv-smb`。出错时 Rust 抛 `Smb.SmbException`（按应用语言写的原因），`StreamBridge` 把它放进 `error` 事件的 `reason`，播放页直接显示。
 
@@ -355,7 +368,7 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 - **文字**：`locales/<区域>.json`，rust-i18n 的 `_version: 2` 格式，每个键后面跟它的英文和中文（`"mine.title": { "en": "Mine", "zh": "我的" }`）；键以所在文件的区域开头，按用途命名，不用英文原文。nsh 把它们编进应用，由它的 `t()` 查找，并按它们生成键和 `%{名字}` 参数的类型（`.nsh/types/nsh/translations.d.ts`），所以键写错、少了参数，`nsh check` 都会报错。`tools/locales.mjs` 检查 nsh 不管的部分：每个键两种语言都有、参数一致；CI 会跑它。有单复数之分的计数是一对 `x.one` / `x.other`，用 `tn("x", 数量)` 取。
 - **显示的语言**：跟随系统时，nsh 取用户首选语言里应用有的第一个（本身或去掉后缀的短标签：`zh-TW`、`zh-HK` 显示简体中文），都没有就用英文。用户选的语言（`store/language.ts`，`ntv.language.v1`）用 `setLocale` 生效，`t()`、`Intl` 与 `locale()` 立即跟着变；`uiLanguage()` 读出 nsh 实际选的语言。首页等读到这个选择才加载，所以第一屏在启动遮罩下面就已是那种语言；换语言时首页与搜索重建（插件返回的内容随语言变）。
 - **取文字**：`t()` 会订阅语言，所以在显示的地方调用（组件里、渲染时读的函数里），不要在模块顶层算一次存成常量；列表与查表改成函数（「我的」入口的标题、`pages/Main.tsx` 的 `tabs()`、`capabilityLabel`、`moveLabel`、`originLabel`、`store/player-prefs.ts` 里画面比例与字幕大小的名字）。抛出的错误带翻译后的文字，保留抛出那一刻的语言。
-- **Rust 的文字**：各 crate 的报错、标签与名称也来自 `locales/`，各有自己的区域：ntv-native 的 `plugin_error`（运行时的失败）、`host`（沙箱的宿主函数）、`manifest`、`media`（默认线路与选集名、版本标签）、`subtitles`、`library`、`login`，ntv-smb 的 `smb`，ntv-player 的 `cast`、`codec`（由 `mpv/tracks.rs` 格式化音轨名、声道与 HDR 类型）与 `downloads`；能力名取自 TS 那边也在用的 `plugins`。`ext/ntv-i18n` 保存整个进程的语言，并用零 DOM 流式 JSON 扫描器、FNV-1a 哈希与预解析模板片段解析 crate 编进去的区域（在它的 `i18n.rs` 里 `include_str!`）；crate 用 `tr!("smb.login")`（零分配无参快路径）或 `tr!("smb.network", reason = why)` 取文字，哪个线程都行（nsh 的 `t!` 只能在引擎线程上用，而这些文字出自插件、播放、下载与投屏的线程）。应用用 `Texts.setLanguage`（ntv-player）设语言，显示的语言一变就设，首页加载之前就已设好；在那之前是中文，各 crate 的测试按中文写。插件调用不受这个时机影响：`refOf`（`store/settings.ts`）把页面显示的语言放进调用的 `PluginRef`，`invoke` 在这种语言下推进这次调用（`ntv_i18n::in_language`，零分配 pin-projected future，每次 poll 时设好线程局部语言，所以两种语言的调用可以共用一个插件线程）：调用的文字、它的 `i18n.language` 和它看到的 `cache` 都是发起调用的那个页面的，刚切换语言时也一样。文字按当时的语言生成，所以已经显示的消息保留原来的语言。`tools/locales.mjs` 检查每个 `tr!` 调用：键存在，参数正是文字里的 `%{名字}`。
+- **Rust 的文字**：各 crate 的报错、标签与名称也来自 `locales/`，各有自己的区域：ntv-native 的 `plugin_error`（运行时的失败）、`host`（沙箱的宿主函数）、`manifest`、`media`（默认线路与选集名、版本标签）、`subtitles`、`library`、`login` 与 `stremio`，ntv-torrent 的 `torrent`，ntv-smb 的 `smb`，ntv-player 的 `cast`、`codec`（由 `mpv/tracks.rs` 格式化音轨名、声道与 HDR 类型）与 `downloads`；能力名取自 TS 那边也在用的 `plugins`。`ext/ntv-i18n` 保存整个进程的语言，并用零 DOM 流式 JSON 扫描器、FNV-1a 哈希与预解析模板片段解析 crate 编进去的区域（在它的 `i18n.rs` 里 `include_str!`）；crate 用 `tr!("smb.login")`（零分配无参快路径）或 `tr!("smb.network", reason = why)` 取文字，哪个线程都行（nsh 的 `t!` 只能在引擎线程上用，而这些文字出自插件、播放、下载与投屏的线程）。应用用 `Texts.setLanguage`（ntv-player）设语言，显示的语言一变就设，首页加载之前就已设好；在那之前是中文，各 crate 的测试按中文写。插件调用不受这个时机影响：`refOf`（`store/settings.ts`）把页面显示的语言放进调用的 `PluginRef`，`invoke` 在这种语言下推进这次调用（`ntv_i18n::in_language`，零分配 pin-projected future，每次 poll 时设好线程局部语言，所以两种语言的调用可以共用一个插件线程）：调用的文字、它的 `i18n.language` 和它看到的 `cache` 都是发起调用的那个页面的，刚切换语言时也一样。文字按当时的语言生成，所以已经显示的消息保留原来的语言。`tools/locales.mjs` 检查每个 `tr!` 调用：键存在，参数正是文字里的 `%{名字}`。
 - **Java 的文字**：播放器的 Java 部分（通知、更新失败提示、屏幕 HDR 能力名与光盘失败原因）用 `Texts.get("disc.encrypted")`、`Texts.get("notice.casting_to", "device", name)` 取文字。它不能找 Rust 要：只为下载作业启动的进程可能根本不加载原生库；而是由 `Texts.setLanguage` 把 ntv-player 的区域（`codec`、`disc`、`notice`、`update` 与它自己的）按新语言交给它（`NtvInit.texts`），`NtvInit` 把它们存进 SharedPreferences，这样的进程显示的就是上次选的语言。通知渠道每次都重新创建，名称也跟着变。`Texts` 是纯 Java（光盘代码在桌面 JVM 上测试）：没有文字时用键和参数代替，光盘测试断言的就是它。`tools/locales.mjs` 像检查 `tr!` 一样检查 `Texts.get` 调用，并检查它们的键在 ntv-player 交出去的区域里。
 - **仍是中文的**：`lib/match/` 里识别中文片名的规则（季的写法、版本标注、中文数字）和发给播放源的搜索词是数据，不是界面文字。快照（历史、收藏）保留拍下时的片名，包括季名。
 - **内置插件**：豆瓣、TMDB、苹果 CMS、WebDAV、SMB、液态玻璃与夸克示例都写了 `@name:en` 等，自己的文字（区块标题、资料、备注、报错）用 `i18n.pick` 取。TMDB 按显示的语言请求接口，中文专用的表（类型、国家、语言、状态、亿/万的金额）只在中文下用，两种语言下都把各地区的中文片名放进又名，原片名在 `originalTitle`，所以英文片库也能匹配中文资源站。

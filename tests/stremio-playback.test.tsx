@@ -680,12 +680,13 @@ test("Stremio meta fallback (Cyberflix -> Cinemeta), StreamPicker badges/disable
   await app.press("Official Trailer");
   await app.waitUntil(() => app.openedUrls().includes("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
 
-  // Selecting the P2P stream configures & starts Torrent, mounts Player, renders live TorrentHud, and fires initial Stremio subtitles.
+  // Selecting the P2P stream configures & starts Torrent (1 startup configure in App.tsx + 1 before startStream), mounts Player, renders live TorrentHud, and fires initial Stremio subtitles.
+  expect(configuredCount).toBe(1);
   await app.press("E1 · Pilot");
   await app.waitFor("Torrentio 1080p");
   await app.press("Torrentio 1080p");
   await app.waitFor("14 · 6.4 MB/s");
-  expect(configuredCount).toBe(1);
+  expect(configuredCount).toBe(2);
   expect(startedTorrents).toHaveLength(1);
   expect(startedTorrents[0]).toMatchObject({ infoHash: infoHash1, fileIdx: 0, mode: "embedded" });
 

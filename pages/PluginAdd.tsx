@@ -6,6 +6,7 @@ import { t } from "../lib/i18n";
 import { parseIndex } from "../lib/plugin-index";
 import { installPlugin, installScript } from "../lib/plugin-install";
 import { checkPlugin, downloadText, isScript, normalizePluginUrl } from "../lib/plugin-source";
+import { isStremioAddonUrl } from "../lib/stremio-match";
 import { nav } from "../nav";
 import { saveIndex } from "../store/indexes";
 import { subscriptionByUrl } from "../store/subscriptions";
@@ -19,9 +20,14 @@ export function PluginAdd() {
   const sig = pageSignal();
 
   const addUrl = async () => {
+    const raw = input().trim();
+    if (isStremioAddonUrl(raw)) {
+      nav.replace({ name: "stremio-install", url: raw });
+      return;
+    }
     let normalized: string;
     try {
-      normalized = normalizePluginUrl(input());
+      normalized = normalizePluginUrl(raw);
     } catch (e) {
       error.set(errorMessage(e));
       return;
@@ -89,7 +95,7 @@ export function PluginAdd() {
               input.set(v);
               error.set(null);
             }}
-            placeholder="https://…/plugin.js"
+            placeholder="https://…/plugin.js · stremio://…/manifest.json"
             accessibilityLabel={t("plugins.url_or_script")}
             multiline
             autoCapitalize="none"

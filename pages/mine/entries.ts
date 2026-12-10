@@ -13,7 +13,9 @@ import { activeInstances, allInstances } from "../../store/instances";
 import { languageChoice } from "../../store/language";
 import { allPlugins } from "../../store/plugins";
 import { activeResolvers, orderedResolvers } from "../../store/resolvers";
+import { enabledStremioAddons, stremioAddons } from "../../store/stremio";
 import { activeTheme } from "../../store/theme";
+import { torrentSettings } from "../../store/torrent";
 import type { IconName, TileColor } from "../../ui";
 import { versionLabel } from "../About";
 import { languageName } from "../Language";
@@ -77,6 +79,20 @@ const featureGroup = (): MineGroup => ({
       caption: () => activeTheme()?.manifest.name ?? t("mine.theme.default"),
     },
     { route: { name: "plugins" }, title: () => t("mine.plugins"), icon: "grid", color: "blue", caption: () => t("common.count", { count: allPlugins().length }) },
+    {
+      route: { name: "stremio-addons" },
+      title: () => t("stremio.addons"),
+      icon: "tv",
+      color: "pink",
+      caption: () => enabledCaption(enabledStremioAddons().length, stremioAddons().length),
+    },
+    {
+      route: { name: "torrent-settings" },
+      title: () => t("torrent.title"),
+      icon: "rocket",
+      color: "teal",
+      caption: () => (torrentSettings().mode === "external" ? t("torrent.modeExternal") : t("torrent.modeEmbedded")),
+    },
   ],
 });
 

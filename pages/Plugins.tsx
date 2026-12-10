@@ -10,6 +10,7 @@ import { activeInstances } from "../store/instances";
 import { allPlugins, originText, type Plugin, provides } from "../store/plugins";
 import { isResolverEnabled } from "../store/resolvers";
 import { isConfigured } from "../store/settings";
+import { stremioAddons } from "../store/stremio";
 import { subscriptionById } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
 import { Badge, DividedList, IconButton, IconTile, ListItem, ListSection, Page, PageBody } from "../ui";
@@ -31,6 +32,10 @@ export function Plugins() {
     return counts;
   });
   const countOf = (id: string) => instanceCounts().get(id) ?? 0;
+  const stremioSubtitle = computed(() => {
+    const count = stremioAddons().length;
+    return count > 0 ? tn("stremio.addonCount", count) : t("common.none");
+  });
 
   return (
     <Page
@@ -67,6 +72,14 @@ export function Plugins() {
             </DividedList>
           </ListSection>
         </If>
+        <ListSection>
+          <ListItem
+            title={t("stremio.addons")}
+            subtitle={stremioSubtitle()}
+            leading={<IconTile icon="tv" color="pink" />}
+            onPress={() => nav.push({ name: "stremio-addons" })}
+          />
+        </ListSection>
       </PageBody>
     </Page>
   );

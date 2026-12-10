@@ -28,7 +28,14 @@ import { Settings } from "./Settings";
 import { SourceAdd } from "./SourceAdd";
 import { SourceEdit } from "./SourceEdit";
 import { Sources } from "./Sources";
+import { StremioAddonCatalog } from "./StremioAddonCatalog";
+import { StremioAddonDetail } from "./StremioAddonDetail";
+import { StremioAddons } from "./StremioAddons";
+import { StremioConfigureWeb } from "./StremioConfigureWeb";
+import { StremioDiscover } from "./StremioDiscover";
+import { StremioInstall } from "./StremioInstall";
 import { Themes } from "./Themes";
+import { TorrentSettings } from "./TorrentSettings";
 
 export function renderRoute(route: Route): JSX.Element {
   switch (route.name) {
@@ -74,15 +81,35 @@ export function renderRoute(route: Route): JSX.Element {
       return <PluginAdd />;
     case "plugin-index":
       return <PluginIndexPage url={route.url} />;
-    // Wired in Wave 3
     case "stremio-addons":
+      return <StremioAddons />;
     case "stremio-install":
+      return <StremioInstall url={route.url} instanceId={route.instanceId} />;
     case "stremio-addon":
+      return <StremioAddonDetail instanceId={route.instanceId} />;
     case "stremio-configure":
+      return <StremioConfigureWeb url={route.url} instanceId={route.instanceId} title={route.title} />;
     case "stremio-addon-catalog":
+      return (
+        <StremioAddonCatalog
+          instanceId={route.instanceId}
+          type={route.type}
+          catalogId={route.catalogId}
+          title={route.title}
+        />
+      );
     case "torrent-settings":
+      return <TorrentSettings />;
     case "stremio-discover":
-      return null;
+      return (
+        <StremioDiscover
+          instanceId={route.instanceId}
+          type={route.type}
+          catalogId={route.catalogId}
+          genre={route.genre}
+          title={route.title}
+        />
+      );
     case "media-list":
       return <MediaList catalog={route.catalog} listId={route.listId} title={route.title} />;
     case "media":

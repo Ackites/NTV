@@ -21,7 +21,7 @@ env:
 
 jobs:
   rust:
-    name: Rust lints, SMB and text tests
+    name: Rust lints, SMB, torrent and text tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,12 +36,13 @@ jobs:
             ext/ntv-smb
             ext/ntv-native
             ext/ntv-player
+            ext/ntv-torrent
       - name: Formatting
-        run: for crate in ntv-i18n ntv-smb ntv-native ntv-player; do (cd "ext/$crate" && cargo fmt --check); done
+        run: for crate in ntv-i18n ntv-smb ntv-native ntv-player ntv-torrent; do (cd "ext/$crate" && cargo fmt --check); done
       - name: Clippy
-        run: for crate in ntv-i18n ntv-smb ntv-native ntv-player; do (cd "ext/$crate" && cargo clippy --locked --all-targets -- -D warnings); done
-      - name: ntv-i18n and ntv-smb tests
-        run: for crate in ntv-i18n ntv-smb; do (cd "ext/$crate" && cargo test --locked); done
+        run: for crate in ntv-i18n ntv-smb ntv-native ntv-player ntv-torrent; do (cd "ext/$crate" && cargo clippy --locked --all-targets -- -D warnings); done
+      - name: ntv-i18n, ntv-smb and ntv-torrent tests
+        run: for crate in ntv-i18n ntv-smb ntv-torrent; do (cd "ext/$crate" && cargo test --locked); done
 
   app:
     name: App type check and tests
@@ -60,6 +61,7 @@ jobs:
           workspaces: |
             ext/ntv-native
             ext/ntv-player
+            ext/ntv-torrent
           # nsh builds the app's headless test runner in the repository's target/
           cache-directories: target
       - name: Translations complete and consistent

@@ -38,7 +38,7 @@ cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plu
 nsh package --target android --run      # 调试签名打包、安装、启动
 ```
 
-CI（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）在每次推送和每个 PR 上把这些都跑一遍，另外还跑各 crate 的 `cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings`、SMB crate 的测试、`build-glue.mjs --check` 和两组桌面 JVM 测试；PR 要先通过这些再审。
+CI（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）在每次推送和每个 PR 上把这些都跑一遍，另外还跑各 crate（`ntv-i18n`、`ntv-smb`、`ntv-native`、`ntv-player`、`ntv-torrent`）的 `cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings`、`ntv-i18n` / `ntv-smb` / `ntv-torrent` 的测试、`build-glue.mjs --check` 和两组桌面 JVM 测试（`test-disc.mjs` 含 `LocalMediaProxyTest`，以及 `test-transfer.mjs`）；PR 要先通过这些再审。
 
 `nsh check` 与 `nsh build` 互补，两个都要过。`.nsh/` 是生成目录，可随时删除重建；删了之后，先跑 `node tools/rust-lock.mjs` 再跑 nsh 的命令（见「应用的 Rust 锁文件」）。
 
@@ -48,7 +48,7 @@ CLI、宿主与 crate 必须是同一版本：
 
 - `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.9.0` 严格锁定；
 - `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.9.0 与 0.8.x、0.7.2 一样是 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
-- CI 从 `.github/actions/setup-nsh` 安装 CLI（里面写着版本与压缩包的 SHA-256），`rust-toolchain.toml` 锁定 Rust 版本（不低于 nsh-core 的 `rust-version`）：两处都随 nsh 一起改；
+- CI 通过官方 `native-shell/setup-nsh` Action 安装 CLI（在 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 中按 commit SHA 锁定并固定 `version: v0.9.0`，自动校验上游 `.sha256`；`release.yml` 另设 `cache: "false"` 与 `components: android` 保证发布签名环境始终干净拉取），`rust-toolchain.toml` 锁定 Rust 版本（不低于 nsh-core 的 `rust-version`）：两处都随 nsh 一起改；
 - 升级时先装新 CLI（`nsh upgrade stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，各 crate 里 `cargo update`，更新应用的锁文件（`node tools/rust-lock.mjs`、`nsh check`、`node tools/rust-lock.mjs --save`：Cargo 只挪 nsh 的 crate 和它们要求的依赖，其余版本不变），然后跑一遍检查、测试和真机回归（见 testing.md）。
 - 0.6.x 正式版的 `#[native_components]` 不支持 `android`，所以最低 0.7.0。
 
@@ -82,7 +82,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 - 胶水打成 AAR 而不是 jar：nsh 会把 AAR 清单里的 `<service>`、`<provider>`、权限合并进应用清单（下载的前台服务、启动初始化）；清单里可用 `${applicationId}`。nsh.json 本身只能配权限。
 - Media3 等 AAR/JAR 在 `ext/ntv-player/android/maven/`，由 nsh-maven 维护并列在 `Cargo.toml` 的 `[package.metadata.nsh.android] libraries`；前两项是本 crate 自己的 Java 胶水（`android/glue/ntv-player-glue.aar`）与 LGPL `libmpv` AAR（`android/mpv/ntv-libmpv.aar`）（`nsh-maven add` 会删掉库清单上方的说明注释，记得补回，也要确认这两项还在）。直接添加的是 `media3-exoplayer`、`media3-exoplayer-hls`、`media3-exoplayer-dash` 与 `media3-datasource-okhttp`（仅保留用于离线 `DownloadManager`、`SimpleCache`、`HlsDownloader`/`DashDownloader`/`ProgressiveDownloader` 与 `DataSource` 管道；HTTP 用 OkHttp，见 architecture.md），`android/maven/maven.json` 共解析出 23 个 Maven 文件。
 - 改了 `ext/ntv-smb` 在它的目录下跑 `cargo test`（有能登录的共享时设上 `NTV_SMB_TEST` 等环境变量，见 testing.md）；它不是 nsh 模块，只是 ntv-native 与 ntv-player 的路径依赖。`ext/ntv-i18n`（Rust crate 的文字）也一样。
-- 改了 `android/java/com/ntv/player/disc/`、`Texts.java` 或 `ByteRange.java` 跑 `node ext/ntv-player/android/test-disc.mjs`（在桌面 JVM 上编译测试 M2TS、UDF、ISO-9660 回退、蓝光 MPLS、`SectorCache`、`DiscLayout`、基于轻量内存 Media3/Uri 桩的 `DiscDataSource`、`Texts` 与 `ByteRange`）；`transfer/` 同理跑 `test-transfer.mjs`。
+- 改了 `android/java/com/ntv/player/disc/`、`LocalMediaProxy.java`、`Texts.java` 或 `ByteRange.java` 跑 `node ext/ntv-player/android/test-disc.mjs`（在桌面 JVM 上编译测试 M2TS、UDF、ISO-9660 回退、蓝光 MPLS、`SectorCache`、`DiscLayout`、`DiscDataSource`、基于轻量内存 Media3/Uri 桩的 `LocalMediaProxy` keep-alive / Range / 预取测试、`Texts` 与 `ByteRange`）；`transfer/` 同理跑 `test-transfer.mjs`。
 - 脚本只用 Node 自带的模块（Node 22 及以上）；共用的部分（找 JDK、Android SDK 与 nsh，确定性的 ZIP 打包）在 `tools/lib/`，打 AAR 的在 `android/aar.mjs`。
 - **LGPL `libmpv` Android AAR**（`ext/ntv-player/android/mpv/ntv-libmpv.aar`）：把严格非 GPL（LGPL）的自包含单库 `libmpv.so` 按 NSH 打包的全部三种 Android ABI（`arm64-v8a`、`armeabi-v7a`、`x86_64`）打进一个 AAR，保证 16 KB ELF `PT_LOAD` 页对齐（`-Wl,-z,max-page-size=16384`）、单一 `SONAME: libmpv.so`、`DT_NEEDED` 仅依赖 Android 系统库（无 `libc++_shared.so` 或单独的 `libav*.so`），并导出 `av_jni_set_java_vm` / `mpv_lavc_set_java_vm`。跑 `node ext/ntv-player/android/mpv/pack-aar.mjs --check` 即可审计已提交的 AAR（ABI 完整性、元数据、16 KB 对齐、符号导出与非 GPL 合规）。两条可复现管线产出完全相同的 AAR 结构（内嵌 `META-INF/ntv-mpv-metadata.json` 供 `tools/licenses.mjs` 读取）：
   - **已审计 LGPL 预编包**（`node ext/ntv-player/android/mpv/pack-aar.mjs --prebuilt`）：拉取校验过 SHA-256 的 `media-kit/libmpv-android-video-build` `v1.1.11` `full` 变体（`mpv` API 2.2 LGPL-2.1+、`FFmpeg n6.0` 经 `--disable-gpl --disable-nonfree --enable-version3` 为 LGPL-3.0+、`dav1d`、`libass`、`libxml2`、`mbedTLS`；剔除 `libmediakitandroidhelper.so`），用于立即可用的本地打包与模拟器测试。走 `vo=gpu` OpenGL ES + BT.2390 色调映射，外挂字幕 CJK 转 UTF-8 由 Rust 侧负责。
