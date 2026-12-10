@@ -52,9 +52,12 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - name: Install the Rust toolchain of rust-toolchain.toml (with the Android targets)
         run: rustup toolchain install --no-self-update
-      - uses: ./.github/actions/setup-nsh
+      # Pinned to match ext/*/Cargo.toml (=0.9.0); cache off in the signing job for a fresh verified download
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
         with:
-          android: "true"
+          version: v0.9.0
+          components: android
+          cache: "false"
       - name: The Rust dependency versions of Cargo.lock
         run: node tools/rust-lock.mjs
       - name: Type check (it also writes the runner workspace the third-party notices are read from)

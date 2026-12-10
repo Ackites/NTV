@@ -64,7 +64,10 @@ jobs:
           cache-directories: target
       - name: Translations complete and consistent
         run: node tools/locales.mjs
-      - uses: ./.github/actions/setup-nsh
+      # Pinned to match ext/*/Cargo.toml (=0.9.0)
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: v0.9.0
       - name: The Rust dependency versions of Cargo.lock
         run: node tools/rust-lock.mjs
       - name: Type check (cargo check and tsc)
