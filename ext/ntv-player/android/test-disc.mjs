@@ -1,6 +1,7 @@
-// Runs the disc format & streaming tests on a desktop JVM without Android SDK: M2TS conversion, UDF 1.02/2.50,
-// ISO-9660 fallback, Blu-ray MPLS parsing, DiscLayout selection, and DiscDataSource multi-extent streaming
-// (compiled against tiny in-memory Media3/Uri stubs), plus Texts and ByteRange. See docs/testing.md.
+// Runs the disc format, streaming, and LocalMediaProxy tests on a desktop JVM without Android SDK: M2TS conversion,
+// UDF 1.02/2.50, ISO-9660 fallback, Blu-ray MPLS parsing, DiscLayout selection, DiscDataSource multi-extent streaming,
+// LocalMediaProxy HTTP/1.1 Range / keep-alive / retry / VOD ahead-prefetch (compiled against tiny in-memory Media3/Android
+// stubs), plus Texts and ByteRange. See docs/testing.md.
 //
 // Usage: node ext/ntv-player/android/test-disc.mjs. Needs JDK 11 or newer (JAVA_HOME or javac / java on the PATH).
 import { spawnSync } from "node:child_process";
@@ -11,19 +12,110 @@ import { javac, jdk } from "../../../tools/lib/java.mjs";
 import { main } from "../../../tools/lib/run.mjs";
 import { android } from "./aar.mjs";
 
-/** Writes minimal compile-time stubs for android.net.Uri & androidx.media3.datasource so DiscDataSource runs on desktop JVM. */
+/** Writes minimal compile-time stubs for android.* & androidx.media3.* so DiscDataSource and LocalMediaProxy run on desktop JVM. */
 function writeMedia3Stubs(root) {
   const stubs = {
+    "android/content/Context.java": `package android.content;
+public class Context {
+    public Context getApplicationContext() { return this; }
+}
+`,
+    "android/util/Log.java": `package android.util;
+public final class Log {
+    public static int w(String tag, String msg) { return 0; }
+    public static int w(String tag, String msg, Throwable tr) { return 0; }
+    public static int d(String tag, String msg) { return 0; }
+    public static int i(String tag, String msg) { return 0; }
+}
+`,
     "android/net/Uri.java": `package android.net;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 public final class Uri {
     public final String value;
-    public Uri(String value) { this.value = value; }
+    private final URI parsed;
+    public Uri(String value) {
+        this.value = value;
+        URI u = null;
+        try { u = URI.create(value); } catch (IllegalArgumentException ignored) {}
+        this.parsed = u;
+    }
+    public static Uri parse(String s) { return new Uri(s); }
+    public static String encode(String s) {
+        if (s == null) return null;
+        byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            int c = b & 0xFF;
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '-' || c == '_' || c == '.' || c == '~') {
+                sb.append((char) c);
+            } else {
+                sb.append('%')
+                        .append(Character.toUpperCase(Character.forDigit((c >> 4) & 0xF, 16)))
+                        .append(Character.toUpperCase(Character.forDigit(c & 0xF, 16)));
+            }
+        }
+        return sb.toString();
+    }
+    public String getScheme() { return parsed != null ? parsed.getScheme() : null; }
+    public String getHost() { return parsed != null ? parsed.getHost() : null; }
+    public int getPort() { return parsed != null ? parsed.getPort() : -1; }
+    public String getEncodedPath() { return parsed != null ? parsed.getRawPath() : null; }
+    public String getEncodedQuery() { return parsed != null ? parsed.getRawQuery() : null; }
+    public List<String> getPathSegments() {
+        String path = getEncodedPath();
+        if (path == null || path.isEmpty()) return Collections.emptyList();
+        List<String> out = new ArrayList<>();
+        for (String part : path.split("/")) {
+            if (!part.isEmpty()) out.add(decodePercent(part));
+        }
+        return out;
+    }
+    public String getQueryParameter(String key) {
+        String q = getEncodedQuery();
+        if (q == null || q.isEmpty() || key == null) return null;
+        for (String pair : q.split("&")) {
+            int eq = pair.indexOf('=');
+            String k = eq >= 0 ? decodePercent(pair.substring(0, eq)) : decodePercent(pair);
+            if (key.equals(k)) return eq >= 0 ? decodePercent(pair.substring(eq + 1)) : "";
+        }
+        return null;
+    }
+    private static String decodePercent(String s) {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '%' && i + 2 < s.length()) {
+                int hi = Character.digit(s.charAt(i + 1), 16);
+                int lo = Character.digit(s.charAt(i + 2), 16);
+                if (hi >= 0 && lo >= 0) {
+                    baos.write((hi << 4) | lo);
+                    i += 2;
+                    continue;
+                }
+            }
+            byte[] utf = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+            baos.write(utf, 0, utf.length);
+        }
+        return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+    }
+    @Override public String toString() { return value; }
 }
 `,
     "androidx/media3/common/C.java": `package androidx.media3.common;
 public final class C {
     public static final int LENGTH_UNSET = -1;
     public static final int RESULT_END_OF_INPUT = -1;
+}
+`,
+    "androidx/media3/common/PlaybackException.java": `package androidx.media3.common;
+public class PlaybackException extends Exception {
+    public static final int ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE = 2008;
 }
 `,
     "androidx/media3/datasource/TransferListener.java": `package androidx.media3.datasource;
@@ -36,6 +128,9 @@ public final class DataSpec {
     public final Uri uri;
     public final long position;
     public final long length;
+    public DataSpec(Uri uri) {
+        this(uri, 0, C.LENGTH_UNSET);
+    }
     public DataSpec(Uri uri, long position, long length) {
         this.uri = uri;
         this.position = position;
@@ -75,6 +170,124 @@ public interface DataSource {
     void close() throws IOException;
 }
 `,
+    "androidx/media3/datasource/DataSourceException.java": `package androidx.media3.datasource;
+import java.io.IOException;
+public class DataSourceException extends IOException {
+    public final int reason;
+    public DataSourceException(int reason) { this.reason = reason; }
+    public DataSourceException(String message, int reason) { super(message); this.reason = reason; }
+    public DataSourceException(Throwable cause, int reason) { super(cause); this.reason = reason; }
+}
+`,
+    "androidx/media3/datasource/HttpDataSource.java": `package androidx.media3.datasource;
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+public interface HttpDataSource extends DataSource {
+    class HttpDataSourceException extends DataSourceException {
+        public HttpDataSourceException(String message, int reason) { super(message, reason); }
+        public HttpDataSourceException(IOException cause, int reason) { super(cause, reason); }
+    }
+    class CleartextNotPermittedException extends HttpDataSourceException {
+        public CleartextNotPermittedException(IOException cause) { super(cause, 2007); }
+    }
+    class InvalidResponseCodeException extends HttpDataSourceException {
+        public final int responseCode;
+        public final Map<String, List<String>> headerFields;
+        public InvalidResponseCodeException(int responseCode, Map<String, List<String>> headerFields) {
+            super("Response code: " + responseCode, 2004);
+            this.responseCode = responseCode;
+            this.headerFields = headerFields;
+        }
+    }
+}
+`,
+    "androidx/media3/datasource/cache/ContentMetadata.java": `package androidx.media3.datasource.cache;
+import androidx.media3.common.C;
+public interface ContentMetadata {
+    static long getContentLength(ContentMetadata meta) { return C.LENGTH_UNSET; }
+}
+`,
+    "com/ntv/player/Media.java": `package com.ntv.player;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+final class Media {
+    final String url;
+    final Map<String, String> headers;
+    final String streamHint;
+    final boolean live;
+    final Map<String, String> responseHeaders;
+    Media(String url, Map<String, String> headers, String key, int connections, boolean renewable, long expiresAt) {
+        this(url, headers, key, connections, renewable, expiresAt, Collections.emptyList(), "auto", false, Collections.emptyMap());
+    }
+    Media(String url, Map<String, String> headers, String key, int connections, boolean renewable, long expiresAt,
+            List<?> subtitles, String streamHint, boolean live, Map<String, String> responseHeaders) {
+        this.url = url;
+        this.headers = headers == null ? Collections.emptyMap() : headers;
+        this.streamHint = streamHint == null ? "auto" : streamHint;
+        this.live = live;
+        this.responseHeaders = responseHeaders == null ? Collections.emptyMap() : responseHeaders;
+    }
+    boolean isDash() {
+        return "dash".equals(streamHint) || (url != null && url.toLowerCase(Locale.ROOT).contains(".mpd"));
+    }
+    boolean isLive() { return live; }
+}
+`,
+    "com/ntv/player/Http.java": `package com.ntv.player;
+import android.content.Context;
+import androidx.media3.common.C;
+import androidx.media3.datasource.DataSource;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+final class Http {
+    static DataSource.Factory cachedReadOnly(Context context, Media media) {
+        throw new UnsupportedOperationException("Android backend not available on desktop JVM");
+    }
+    static <T extends Throwable> T findCause(Throwable error, Class<T> type) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (type.isInstance(t)) return type.cast(t);
+        }
+        return null;
+    }
+    static byte[] readAll(DataSource source, byte[] prefix, int prefixLen, int max) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(32 * 1024);
+        if (prefix != null && prefixLen > 0) out.write(prefix, 0, prefixLen);
+        byte[] buf = new byte[16 * 1024];
+        while (out.size() <= max) {
+            int n = source.read(buf, 0, buf.length);
+            if (n == C.RESULT_END_OF_INPUT) break;
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+    static String hex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) sb.append(Character.forDigit((b >> 4) & 0xf, 16)).append(Character.forDigit(b & 0xf, 16));
+        return sb.toString();
+    }
+}
+`,
+    "com/ntv/player/Downloads.java": `package com.ntv.player;
+import android.content.Context;
+import androidx.media3.datasource.cache.ContentMetadata;
+final class Downloads {
+    interface CacheStub { ContentMetadata getContentMetadata(String key); }
+    static CacheStub cache(Context context) { return key -> null; }
+}
+`,
+    "com/ntv/player/CastProxy.java": `package com.ntv.player;
+final class CastProxy {
+    static byte[] rewritePlaylist(String url, byte[] bytes, String base, boolean relay) { return null; }
+}
+`,
+    "com/ntv/player/StreamBridge.java": `package com.ntv.player;
+final class StreamBridge {
+    static String classifyError(Throwable t) { return "{\\"message\\":\\"" + t.getClass().getSimpleName() + "\\"}"; }
+}
+`,
   };
   const files = [];
   for (const [rel, content] of Object.entries(stubs)) {
@@ -104,9 +317,12 @@ main(() => {
       path.join(android, "test", "com", "ntv", "player", "disc", "DiscTest.java"),
       path.join(android, "test", "com", "ntv", "player", "disc", "DiscDataSourceTest.java"),
       path.join(android, "test", "com", "ntv", "player", "TextsTest.java"),
-      // So is the casting proxy's reading of Range headers
+      // Casting / local media proxy Range parsing, ad marker helper, and loopback HTTP/1.1 proxy
       path.join(android, "java", "com", "ntv", "player", "ByteRange.java"),
+      path.join(android, "java", "com", "ntv", "player", "AdFilter.java"),
+      path.join(android, "java", "com", "ntv", "player", "LocalMediaProxy.java"),
       path.join(android, "test", "com", "ntv", "player", "ByteRangeTest.java"),
+      path.join(android, "test", "com", "ntv", "player", "LocalMediaProxyTest.java"),
     ];
     javac({ sources, out: classesDir, work });
     const fixtures = path.join(android, "..", "tests", "fixtures", "disc");
@@ -116,7 +332,8 @@ main(() => {
     const dsStatus = run("com.ntv.player.disc.DiscDataSourceTest");
     const textsStatus = run("com.ntv.player.TextsTest");
     const rangeStatus = run("com.ntv.player.ByteRangeTest");
-    process.exitCode = discStatus || dsStatus || textsStatus || rangeStatus;
+    const proxyStatus = run("com.ntv.player.LocalMediaProxyTest");
+    process.exitCode = discStatus || dsStatus || textsStatus || rangeStatus || proxyStatus;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

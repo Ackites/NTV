@@ -43,7 +43,7 @@ use crate::{
         },
         stream::StreamContext,
         subtitle,
-        tracks::{self, MpvTrack, StreamTelemetry},
+        tracks::{self, InfoEmitter, MpvTrack},
     },
 };
 
@@ -112,7 +112,7 @@ struct EngineState {
     disc_track_languages: Option<BTreeMap<i64, String>>,
     tracks: Vec<MpvTrack>,
     external_subs: Vec<ExternalSub>,
-    telemetry: StreamTelemetry,
+    info: InfoEmitter,
     decoder_dropped: i64,
     vo_dropped: i64,
     last_dropped_emit: Option<Instant>,
@@ -126,10 +126,7 @@ struct EngineState {
 
 impl EngineState {
     fn new(display_hdr: Vec<String>) -> Self {
-        let telemetry = StreamTelemetry {
-            display_hdr,
-            ..Default::default()
-        };
+        let info = InfoEmitter::new(display_hdr);
         Self {
             user_paused: false,
             transient_paused: false,
@@ -156,7 +153,7 @@ impl EngineState {
             disc_track_languages: None,
             tracks: Vec::new(),
             external_subs: Vec::new(),
-            telemetry,
+            info,
             decoder_dropped: 0,
             vo_dropped: 0,
             last_dropped_emit: None,
@@ -379,7 +376,7 @@ impl MpvEngine {
             let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
             let prev_has_media = st.has_media;
             let reset_vo = prev_has_media
-                && (st.telemetry.hwdec_current == "mediacodec"
+                && (st.info.telemetry.hwdec_current == "mediacodec"
                     || st.decoder_mode == DecoderMode::Auto);
             st.has_media = true;
             st.load_reported = false;
@@ -393,7 +390,7 @@ impl MpvEngine {
             st.disc_track_languages = None;
             st.tracks.clear();
             st.external_subs = ext_subs;
-            st.telemetry.reset_for_episode();
+            st.info.reset_for_episode();
             st.decoder_dropped = 0;
             st.vo_dropped = 0;
             st.last_dropped_emit = None;
@@ -401,7 +398,7 @@ impl MpvEngine {
             st.quality_applied_for_load = false;
             st.last_selected_vid = None;
             st.video_reload_pending = 0;
-            let info = st.telemetry.to_json();
+            let info = st.info.emit_initial();
             let tr = tracks::build_tracks_event(&st.tracks, &st.external_subs);
             (
                 info,
@@ -444,7 +441,7 @@ impl MpvEngine {
             .api
             .command_async_args(ctx, &["loadfile", playback_url, "replace"]);
 
-        emit_to_view(&self.shared, "info", &initial_info.to_string());
+        emit_to_view(&self.shared, "info", &initial_info);
         emit_to_view(&self.shared, "tracks", &initial_tracks.to_string());
         notify_view_state(&self.shared);
     }
@@ -492,7 +489,7 @@ impl MpvEngine {
             st.disc_track_languages = None;
             st.tracks.clear();
             st.external_subs.clear();
-            st.telemetry.reset_for_episode();
+            st.info.reset_for_episode();
             st.last_selected_vid = None;
             st.video_reload_pending = 0;
             had_media
@@ -658,7 +655,7 @@ impl MpvEngine {
                 && st.load_reported
                 && has_multiple_variants
                 && chosen != current_vid
-                && (st.telemetry.hwdec_current == "mediacodec"
+                && (st.info.telemetry.hwdec_current == "mediacodec"
                     || st.decoder_mode == DecoderMode::Auto);
             if reset_vo {
                 st.video_reload_pending = st.video_reload_pending.saturating_add(1);
@@ -823,7 +820,12 @@ fn configure_initial_options(api: &MpvApi, ctx: *mut mpv_handle, font_dir: &str)
         ("cache", "yes"),
         ("demuxer-max-bytes", "64MiB"),
         ("demuxer-max-back-bytes", "32MiB"),
-        ("demuxer-readahead-secs", "20"),
+        ("demuxer-readahead-secs", "50"),
+        ("cache-pause-wait", "2"),
+        (
+            "demuxer-lavf-o",
+            "seg_max_retry=3,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx,reconnect_delay_max=5",
+        ),
         ("ytdl", "no"),
         ("osc", "no"),
         ("osd-level", "0"),
@@ -1194,11 +1196,11 @@ fn handle_file_loaded(shared: &Arc<Shared>) {
         st.buffering = false;
         let emit_load = !st.load_reported;
         st.load_reported = true;
-        st.telemetry.hwdec_current = hwdec_current;
+        st.info.telemetry.hwdec_current = hwdec_current;
         if let Some(vc) = video_codec
             && !vc.is_empty()
         {
-            st.telemetry.video_codec = vc;
+            st.info.telemetry.video_codec = vc;
         }
         if let Some(mut list) = parsed_tracks.take() {
             if let Some(langs) = st.disc_track_languages.as_ref() {
@@ -1222,7 +1224,7 @@ fn handle_file_loaded(shared: &Arc<Shared>) {
         (
             emit_load,
             tracks::build_tracks_event(&st.tracks, &st.external_subs),
-            st.telemetry.to_json(),
+            st.info.emit_immediate(),
             chosen,
         )
     };
@@ -1240,7 +1242,9 @@ fn handle_file_loaded(shared: &Arc<Shared>) {
         emit_to_view(shared, "load", &payload.to_string());
     }
     emit_to_view(shared, "tracks", &tracks_json.to_string());
-    emit_to_view(shared, "info", &info_json.to_string());
+    if let Some(info) = info_json {
+        emit_to_view(shared, "info", &info);
+    }
     notify_view_state(shared);
 }
 
@@ -1295,26 +1299,30 @@ fn refresh_video_decoder_info(shared: &Arc<Shared>) {
             return;
         }
         let mut changed = false;
-        if st.telemetry.hwdec_current != hwdec {
+        if st.info.telemetry.hwdec_current != hwdec {
             log::info!(
                 "ntv.player: active video hwdec changed {:?} -> {:?}",
-                st.telemetry.hwdec_current,
+                st.info.telemetry.hwdec_current,
                 hwdec
             );
-            st.telemetry.hwdec_current = hwdec;
+            st.info.telemetry.hwdec_current = hwdec;
             changed = true;
         }
         if let Some(vc) = video_codec
             && !vc.is_empty()
-            && st.telemetry.video_codec != vc
+            && st.info.telemetry.video_codec != vc
         {
-            st.telemetry.video_codec = vc;
+            st.info.telemetry.video_codec = vc;
             changed = true;
         }
-        changed.then(|| st.telemetry.to_json())
+        if changed {
+            st.info.emit_immediate()
+        } else {
+            None
+        }
     };
     if let Some(info) = info_opt {
-        emit_to_view(shared, "info", &info.to_string());
+        emit_to_view(shared, "info", &info);
     }
 }
 
@@ -1515,20 +1523,20 @@ fn handle_property_change(shared: &Arc<Shared>, obs_id: u64, data: *mut c_void) 
                 .unwrap_or_default();
             let video_codec = shared.api.get_prop_str(shared.handle.0, "video-codec");
             update_info(shared, |st| {
-                st.telemetry.video_params = val;
+                st.info.telemetry.video_params = val;
                 if st.video_reload_pending == 0 {
-                    st.telemetry.hwdec_current = hwdec;
+                    st.info.telemetry.hwdec_current = hwdec;
                     if let Some(vc) = video_codec
                         && !vc.is_empty()
                     {
-                        st.telemetry.video_codec = vc;
+                        st.info.telemetry.video_codec = vc;
                     }
                 }
             });
         }
         OBS_AUDIO_PARAMS if prop.format == MPV_FORMAT_NODE && !prop.data.is_null() => {
             let val = unsafe { node_to_json(&*(prop.data as *const mpv_node)) };
-            update_info(shared, |st| st.telemetry.audio_params = val);
+            update_info(shared, |st| st.info.telemetry.audio_params = val);
         }
         OBS_HWDEC_CURRENT => {
             let next = if prop.format == MPV_FORMAT_STRING && !prop.data.is_null() {
@@ -1543,52 +1551,68 @@ fn handle_property_change(shared: &Arc<Shared>, obs_id: u64, data: *mut c_void) 
                     let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
                     if st.video_reload_pending > 0 {
                         None
-                    } else if st.telemetry.hwdec_current != text {
-                        st.telemetry.hwdec_current = text;
-                        Some(st.telemetry.to_json())
+                    } else if st.info.telemetry.hwdec_current != text {
+                        st.info.telemetry.hwdec_current = text;
+                        st.info.emit_immediate()
                     } else {
                         None
                     }
                 };
                 if let Some(info) = info_opt {
-                    emit_to_view(shared, "info", &info.to_string());
+                    emit_to_view(shared, "info", &info);
                 }
             }
         }
         OBS_VIDEO_CODEC if prop.format == MPV_FORMAT_STRING && !prop.data.is_null() => {
             let text = read_prop_string(prop.data);
-            update_info(shared, |st| st.telemetry.video_codec = text);
+            update_info(shared, |st| st.info.telemetry.video_codec = text);
         }
         OBS_AUDIO_CODEC_NAME if prop.format == MPV_FORMAT_STRING && !prop.data.is_null() => {
             let text = read_prop_string(prop.data);
-            update_info(shared, |st| st.telemetry.audio_codec_name = text);
+            update_info(shared, |st| st.info.telemetry.audio_codec_name = text);
         }
         OBS_AUDIO_CODEC if prop.format == MPV_FORMAT_STRING && !prop.data.is_null() => {
             let text = read_prop_string(prop.data);
-            update_info(shared, |st| st.telemetry.audio_codec_desc = text);
+            update_info(shared, |st| st.info.telemetry.audio_codec_desc = text);
         }
         OBS_VIDEO_BITRATE if prop.format == MPV_FORMAT_DOUBLE && !prop.data.is_null() => {
             let v = unsafe { *(prop.data as *const f64) };
-            if v.is_finite() {
-                update_info(shared, |st| st.telemetry.video_bitrate = v);
+            let info_opt = {
+                let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.info.update_video_bitrate(v, Instant::now())
+            };
+            if let Some(info) = info_opt {
+                emit_to_view(shared, "info", &info);
             }
         }
         OBS_AUDIO_BITRATE if prop.format == MPV_FORMAT_DOUBLE && !prop.data.is_null() => {
             let v = unsafe { *(prop.data as *const f64) };
-            if v.is_finite() {
-                update_info(shared, |st| st.telemetry.audio_bitrate = v);
+            let info_opt = {
+                let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.info.update_audio_bitrate(v, Instant::now())
+            };
+            if let Some(info) = info_opt {
+                emit_to_view(shared, "info", &info);
             }
         }
         OBS_CONTAINER_FPS if prop.format == MPV_FORMAT_DOUBLE && !prop.data.is_null() => {
             let v = unsafe { *(prop.data as *const f64) };
-            if v.is_finite() {
-                update_info(shared, |st| st.telemetry.container_fps = v);
+            let info_opt = {
+                let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.info.update_container_fps(v)
+            };
+            if let Some(info) = info_opt {
+                emit_to_view(shared, "info", &info);
             }
         }
         OBS_ESTIMATED_VF_FPS if prop.format == MPV_FORMAT_DOUBLE && !prop.data.is_null() => {
             let v = unsafe { *(prop.data as *const f64) };
-            if v.is_finite() {
-                update_info(shared, |st| st.telemetry.estimated_vf_fps = v);
+            let info_opt = {
+                let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.info.update_estimated_vf_fps(v, Instant::now())
+            };
+            if let Some(info) = info_opt {
+                emit_to_view(shared, "info", &info);
             }
         }
         OBS_DECODER_DROPPED | OBS_VO_DROPPED
@@ -1603,15 +1627,15 @@ fn handle_property_change(shared: &Arc<Shared>, obs_id: u64, data: *mut c_void) 
                     st.vo_dropped = count;
                 }
                 let total = st.decoder_dropped + st.vo_dropped;
-                if total != st.telemetry.dropped_frames {
-                    st.telemetry.dropped_frames = total;
+                if total != st.info.telemetry.dropped_frames {
+                    st.info.telemetry.dropped_frames = total;
                     let now = Instant::now();
                     let due = st
                         .last_dropped_emit
                         .is_none_or(|t| now.duration_since(t) >= DROPPED_NOTIFY_INTERVAL);
                     if due {
                         st.last_dropped_emit = Some(now);
-                        Some(st.telemetry.to_json())
+                        st.info.emit_immediate()
                     } else {
                         None
                     }
@@ -1620,7 +1644,7 @@ fn handle_property_change(shared: &Arc<Shared>, obs_id: u64, data: *mut c_void) 
                 }
             };
             if let Some(info) = info_opt {
-                emit_to_view(shared, "info", &info.to_string());
+                emit_to_view(shared, "info", &info);
             }
         }
         OBS_SPEED if prop.format == MPV_FORMAT_DOUBLE && !prop.data.is_null() => {
@@ -1638,12 +1662,14 @@ fn handle_property_change(shared: &Arc<Shared>, obs_id: u64, data: *mut c_void) 
 }
 
 fn update_info(shared: &Arc<Shared>, mutate: impl FnOnce(&mut EngineState)) {
-    let json_val = {
+    let info_opt = {
         let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
         mutate(&mut st);
-        st.telemetry.to_json()
+        st.info.emit_immediate()
     };
-    emit_to_view(shared, "info", &json_val.to_string());
+    if let Some(info) = info_opt {
+        emit_to_view(shared, "info", &info);
+    }
 }
 
 /// Loads and caches Blu-ray MPLS PID -> language metadata from `StreamBridge` once disc probing completes.

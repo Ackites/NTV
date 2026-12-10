@@ -4,7 +4,10 @@
 //! codec name, channel label, HDR range, language display name, quality tier selection, and track menu mapping
 //! is unit-tested on the host.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 
 use ntv_i18n::Language;
 use serde_json::{Value, json};
@@ -264,6 +267,118 @@ pub(crate) fn choose_video_track_id(tracks: &[MpvTrack], pref: QualityPref) -> O
                 })
                 .map(|t| t.id)
         }
+    }
+}
+
+/// Minimum interval between throttled bitrate / estimated-FPS `info` event emissions.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) const INFO_THROTTLE_INTERVAL: Duration = Duration::from_millis(2000);
+
+/// Wraps [`StreamTelemetry`] with payload deduplication and throttling for high-frequency `info` updates.
+///
+/// Structural changes (resolution, codec, HDR, decoder, container FPS) emit immediately whenever the
+/// serialized JSON changes. High-frequency bitrate and `estimated-vf-fps` updates are throttled to at
+/// most once per [`INFO_THROTTLE_INTERVAL`], and `estimated-vf-fps` updates are dropped completely
+/// whenever `container_fps > 0.0` (where [`StreamTelemetry::to_json`] ignores `estimated_vf_fps`).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Debug, Default, Clone)]
+pub(crate) struct InfoEmitter {
+    pub(crate) telemetry: StreamTelemetry,
+    last_throttled_emit: Option<Instant>,
+    last_emitted_json: Option<String>,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl InfoEmitter {
+    pub(crate) fn new(display_hdr: Vec<String>) -> Self {
+        Self {
+            telemetry: StreamTelemetry {
+                display_hdr,
+                ..Default::default()
+            },
+            last_throttled_emit: None,
+            last_emitted_json: None,
+        }
+    }
+
+    /// Clears per-episode telemetry, throttle timestamps, and deduplication state.
+    pub(crate) fn reset_for_episode(&mut self) {
+        self.telemetry.reset_for_episode();
+        self.last_throttled_emit = None;
+        self.last_emitted_json = None;
+    }
+
+    /// Serializes and records the initial episode `info` payload so identical follow-ups are skipped.
+    pub(crate) fn emit_initial(&mut self) -> String {
+        let json = self.telemetry.to_json().to_string();
+        self.last_emitted_json = Some(json.clone());
+        json
+    }
+
+    /// Emits immediately if the serialized `info` payload changed since the last emission.
+    pub(crate) fn emit_immediate(&mut self) -> Option<String> {
+        let json = self.telemetry.to_json().to_string();
+        if self.last_emitted_json.as_deref() == Some(json.as_str()) {
+            return None;
+        }
+        self.last_emitted_json = Some(json.clone());
+        Some(json)
+    }
+
+    /// Records a `video-bitrate` sample and emits if the throttle window elapsed and the payload changed.
+    pub(crate) fn update_video_bitrate(&mut self, bitrate: f64, now: Instant) -> Option<String> {
+        if !bitrate.is_finite() {
+            return None;
+        }
+        self.telemetry.video_bitrate = bitrate;
+        self.emit_throttled(now)
+    }
+
+    /// Records an `audio-bitrate` sample and emits if the throttle window elapsed and the payload changed.
+    pub(crate) fn update_audio_bitrate(&mut self, bitrate: f64, now: Instant) -> Option<String> {
+        if !bitrate.is_finite() {
+            return None;
+        }
+        self.telemetry.audio_bitrate = bitrate;
+        self.emit_throttled(now)
+    }
+
+    /// Records `container-fps` and emits immediately if the serialized payload changed.
+    pub(crate) fn update_container_fps(&mut self, fps: f64) -> Option<String> {
+        if !fps.is_finite() {
+            return None;
+        }
+        self.telemetry.container_fps = fps;
+        self.emit_immediate()
+    }
+
+    /// Records `estimated-vf-fps` only when `container_fps <= 0.0`, throttled by [`INFO_THROTTLE_INTERVAL`].
+    pub(crate) fn update_estimated_vf_fps(&mut self, fps: f64, now: Instant) -> Option<String> {
+        if !fps.is_finite() || self.telemetry.container_fps > 0.0 {
+            return None;
+        }
+        self.telemetry.estimated_vf_fps = fps;
+        self.emit_throttled(now)
+    }
+
+    fn emit_throttled(&mut self, now: Instant) -> Option<String> {
+        let due = self
+            .last_throttled_emit
+            .is_none_or(|t| now.saturating_duration_since(t) >= INFO_THROTTLE_INTERVAL);
+        if !due {
+            return None;
+        }
+        let json = self.telemetry.to_json().to_string();
+        if self.last_emitted_json.as_deref() == Some(json.as_str()) {
+            // Advance the throttle timer once active so constant-bitrate streams do not re-serialize every tick.
+            if self.last_throttled_emit.is_some() {
+                self.last_throttled_emit = Some(now);
+            }
+            return None;
+        }
+        self.last_throttled_emit = Some(now);
+        self.last_emitted_json = Some(json.clone());
+        Some(json)
     }
 }
 
@@ -977,5 +1092,158 @@ mod tests {
                 "ZH mismatch for {code}"
             );
         }
+    }
+
+    #[test]
+    fn info_emitter_ignores_estimated_vf_fps_when_container_fps_is_present() {
+        let mut emitter = InfoEmitter::new(vec!["HDR10".to_owned()]);
+        let _ = emitter.emit_initial();
+        emitter.telemetry.video_params = json!({ "w": 1920, "h": 1080 });
+        emitter.telemetry.video_codec = "h264".to_owned();
+        assert!(emitter.emit_immediate().is_some());
+
+        let emitted = emitter
+            .update_container_fps(23.976)
+            .expect("container_fps should emit immediately");
+        let parsed: Value = serde_json::from_str(&emitted).unwrap();
+        assert_eq!(parsed["video"]["frameRate"], 23.976);
+
+        // Once container_fps > 0, estimated-vf-fps must be dropped completely regardless of elapsed time.
+        let t0 = Instant::now();
+        assert!(emitter.update_estimated_vf_fps(24.0, t0).is_none());
+        assert!(
+            emitter
+                .update_estimated_vf_fps(59.94, t0 + Duration::from_secs(10))
+                .is_none()
+        );
+        assert_eq!(emitter.telemetry.estimated_vf_fps, 0.0);
+    }
+
+    #[test]
+    fn info_emitter_throttles_bitrate_and_keeps_structural_updates_immediate() {
+        let mut emitter = InfoEmitter::new(Vec::new());
+        let initial = emitter.emit_initial();
+        let t0 = Instant::now();
+
+        // Bitrate arriving before video_params/video_codec produces the same `video: null` JSON and is skipped
+        // without arming the throttle timer.
+        assert!(emitter.update_video_bitrate(2_000_000.0, t0).is_none());
+        assert_eq!(emitter.telemetry.to_json().to_string(), initial);
+
+        // Structural metadata emits immediately (carrying the already-recorded bitrate).
+        emitter.telemetry.video_params = json!({ "w": 1920, "h": 1080 });
+        emitter.telemetry.video_codec = "h264".to_owned();
+        emitter.telemetry.audio_params = json!({ "samplerate": 48000, "channel-count": 2 });
+        emitter.telemetry.audio_codec_name = "aac".to_owned();
+        let structural = emitter
+            .emit_immediate()
+            .expect("structural update should emit immediately");
+        let parsed: Value = serde_json::from_str(&structural).unwrap();
+        assert_eq!(parsed["video"]["bitrate"], 2_000_000);
+
+        // Identical structural re-emit is deduplicated.
+        assert!(emitter.emit_immediate().is_none());
+
+        // First changed bitrate emits immediately and arms the 2000ms throttle window.
+        let first_br = emitter
+            .update_video_bitrate(2_500_000.0, t0)
+            .expect("first bitrate change should emit");
+        assert_eq!(
+            serde_json::from_str::<Value>(&first_br).unwrap()["video"]["bitrate"],
+            2_500_000
+        );
+
+        // Bitrate and estimated-fps updates within 2000ms are suppressed while state is still updated.
+        assert!(
+            emitter
+                .update_video_bitrate(2_800_000.0, t0 + Duration::from_millis(500))
+                .is_none()
+        );
+        assert!(
+            emitter
+                .update_audio_bitrate(128_000.0, t0 + Duration::from_millis(1200))
+                .is_none()
+        );
+        assert!(
+            emitter
+                .update_estimated_vf_fps(29.97, t0 + Duration::from_millis(1999))
+                .is_none()
+        );
+
+        // Structural hwdec change inside the throttle window must still emit immediately.
+        emitter.telemetry.hwdec_current = "mediacodec".to_owned();
+        let hwdec_emit = emitter
+            .emit_immediate()
+            .expect("structural decoder change must bypass bitrate throttle");
+        let hwdec_val: Value = serde_json::from_str(&hwdec_emit).unwrap();
+        assert_eq!(hwdec_val["video"]["decoder"], "MediaCodec (mediacodec)");
+        assert_eq!(hwdec_val["video"]["bitrate"], 2_800_000);
+        assert_eq!(hwdec_val["audio"]["bitrate"], 128_000);
+
+        // At +2000ms, a sample rounding to the same already-emitted bitrate is skipped (deduped).
+        assert!(
+            emitter
+                .update_video_bitrate(2_800_000.2, t0 + INFO_THROTTLE_INTERVAL)
+                .is_none()
+        );
+
+        // After the next throttle window (+4000ms), a new bitrate emits cleanly.
+        let next_br = emitter
+            .update_video_bitrate(3_200_000.0, t0 + INFO_THROTTLE_INTERVAL * 2)
+            .expect("changed bitrate after throttle interval should emit");
+        assert_eq!(
+            serde_json::from_str::<Value>(&next_br).unwrap()["video"]["bitrate"],
+            3_200_000
+        );
+
+        // Episode reset clears both dedup and throttle timers.
+        emitter.reset_for_episode();
+        let _ = emitter.emit_initial();
+        emitter.telemetry.video_codec = "hevc".to_owned();
+        assert!(emitter.emit_immediate().is_some());
+        assert!(
+            emitter
+                .update_video_bitrate(4_000_000.0, t0 + INFO_THROTTLE_INTERVAL * 2)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn info_emitter_throttles_estimated_vf_fps_when_container_fps_is_absent() {
+        let mut emitter = InfoEmitter::new(Vec::new());
+        let _ = emitter.emit_initial();
+        emitter.telemetry.video_codec = "h264".to_owned();
+        assert!(emitter.emit_immediate().is_some());
+
+        let t0 = Instant::now();
+        let first = emitter
+            .update_estimated_vf_fps(24.0, t0)
+            .expect("first estimated-vf-fps should emit when container_fps is 0");
+        assert_eq!(
+            serde_json::from_str::<Value>(&first).unwrap()["video"]["frameRate"],
+            24.0
+        );
+        assert!(
+            emitter
+                .update_estimated_vf_fps(24.5, t0 + Duration::from_millis(1000))
+                .is_none()
+        );
+        let second = emitter
+            .update_estimated_vf_fps(25.0, t0 + INFO_THROTTLE_INTERVAL)
+            .expect("estimated-vf-fps after throttle interval should emit");
+        assert_eq!(
+            serde_json::from_str::<Value>(&second).unwrap()["video"]["frameRate"],
+            25.0
+        );
+        assert!(
+            emitter
+                .update_estimated_vf_fps(f64::NAN, t0 + INFO_THROTTLE_INTERVAL * 2)
+                .is_none()
+        );
+        assert!(
+            emitter
+                .update_video_bitrate(f64::INFINITY, t0 + INFO_THROTTLE_INTERVAL * 2)
+                .is_none()
+        );
     }
 }
