@@ -1,9 +1,7 @@
-//! The application layer: the use cases the UI is built on. Every extension point calls plugins through the plugin runtime ([`runtime`]).
+//! Application layer use cases delegating plugin execution through [`runtime`].
 
 pub mod builtins;
 pub mod catalog;
-#[cfg(test)]
-mod doc_examples;
 pub mod login;
 pub mod resolver;
 pub mod runtime;

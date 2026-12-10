@@ -1,20 +1,10 @@
-//! Sections: the home page and the media detail page consist of a series of sections and the plugin only says "what to draw" (the layout and the data) while the framework draws it with its own components.
+//! Home and detail page sections returned by `catalog` plugins.
 //!
-//! ```js
-//! { id: "hot",    title: "热门",     layout: "hero",    list: "hot" }            // entries come from list(id, page) on demand
-//! { id: "series", title: "系列作品", layout: "posters", items: [Media, ...] }    // entries given directly
-//! { id: "cats",   title: "分类",     layout: "tiles",   items: [{ title, icon, list }] }
-//! { id: "awards", title: "获奖",     layout: "facts",   items: [{ label, value }] }
-//! { id: "notes",  title: "幕后",     layout: "text",    text: "……" }
-//! { id: "people" }                                                              // detail page: refers to a built-in section
-//! ```
-//!
-//! The layouts are a closed list ([`SectionLayout`]) and each accepts its own data:
-//! the media layouts (`hero`, `posters`, `backdrops`) take [`Media`] entries, either as `items` directly or as a `list` (a list id) loaded on demand
-//! with a "See all" entry; `tiles` takes tiles leading to lists; `people` takes people; `images` takes image URLs; `facts` takes "name: value"; `text` takes a paragraph.
-//!
-//! The detail page has four more built-in sections ([`BuiltinSection`]) referred to by their reserved ids, placed where the plugin writes them;
-//! when a detail writes no `sections` the default order is used (synopsis, cast, stills, related).
+//! Layouts ([`SectionLayout`]) are a closed set: media rows (`hero`, `posters`, `backdrops`) take
+//! inline `items` or an on-demand `list` id; `tiles` open lists; `people`, `images`, `facts`, and
+//! `text` carry their own payloads. On detail pages (`Page::Detail`), reserved ids (`overview`,
+//! `people`, `stills`, `related`) refer to [`BuiltinSection`] slots and `hero` degrades to
+//! `backdrops`. Invalid or duplicate-id sections are dropped individually up to [`MAX_SECTIONS`].
 
 use std::collections::HashSet;
 
@@ -24,33 +14,22 @@ use serde_json::Value;
 
 use super::media::{Media, Person, clean, lenient};
 
-/// At most this many sections per page.
 const MAX_SECTIONS: usize = 40;
-/// At most this many entries per section.
 const MAX_ITEMS: usize = 50;
-/// At most this many characters in a `text` section.
 const MAX_TEXT_CHARS: usize = 5000;
 
-/// The layout of a section.
+/// Visual layout of a section.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SectionLayout {
-    /// Large landscape still cards: the first home row (without playback history); drawn as `backdrops` elsewhere.
     Hero,
-    /// A row of portrait posters (the default).
     #[default]
     Posters,
-    /// A row of landscape still cards.
     Backdrops,
-    /// A row of colorful category tiles, tapping one opening its list page.
     Tiles,
-    /// A row of people: a round portrait, the name and the role.
     People,
-    /// A row of landscape images (stills).
     Images,
-    /// A group of "name: value" pairs.
     Facts,
-    /// A paragraph (collapsed when too long).
     Text,
 }
 
@@ -64,36 +43,24 @@ impl SectionLayout {
             Some("images") => Self::Images,
             Some("facts") => Self::Facts,
             Some("text") => Self::Text,
-            // Absent or unrecognized: a row of posters
             _ => Self::Posters,
         }
     }
-
-    /// Whether it is a media layout: the entries are [`Media`] and can be loaded from a list on demand.
-    fn media(self) -> bool {
-        matches!(self, Self::Hero | Self::Posters | Self::Backdrops)
-    }
 }
 
-/// A built-in section of the detail page: its data comes from the detail itself (or from related recommendations) and the framework draws it.
+/// Built-in sections of the detail page referenced by reserved id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BuiltinSection {
-    /// The synopsis (`overview`).
     Overview,
-    /// The cast and crew (`directors` and `cast`).
     People,
-    /// Stills (`backdrops`).
     Stills,
-    /// Related recommendations (`catalog.related`).
     Related,
 }
 
 impl BuiltinSection {
-    /// The order used when a detail writes no `sections`.
     pub const DEFAULT: [Self; 4] = [Self::Overview, Self::People, Self::Stills, Self::Related];
 
-    /// The section id that refers to it (a reserved name).
     pub fn id(self) -> &'static str {
         match self {
             Self::Overview => "overview",
@@ -103,11 +70,6 @@ impl BuiltinSection {
         }
     }
 
-    fn parse(id: &str) -> Option<Self> {
-        Self::DEFAULT.into_iter().find(|b| b.id() == id)
-    }
-
-    /// The sections referring to this built-in one (the framework uses the default title when theirs is empty).
     fn section(self, title: Option<String>) -> Section {
         Section {
             id: self.id().to_owned(),
@@ -118,69 +80,50 @@ impl BuiltinSection {
     }
 }
 
-/// A category tile: tapping it opens its list page.
+/// Category tile linking to a `catalog.list` ranking.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tile {
-    /// The name on the tile, which is also the list page's title.
     pub title: String,
-    /// The icon name (the values are in the plugin docs); the framework uses a generic icon for an unrecognized one.
     #[serde(default)]
     pub icon: Option<String>,
-    /// The list id, handed back to the plugin's `catalog.list`.
     #[serde(deserialize_with = "lenient::string")]
     pub list: String,
 }
 
-/// A "name: value" pair.
+/// Key-value metadata row in a `facts` section.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Fact {
-    /// The name, such as "上映日期".
     pub label: String,
-    /// The value, such as "1994-09-23".
     #[serde(deserialize_with = "lenient::string")]
     pub value: String,
 }
 
-/// One section (normalized): only the data its layout uses is non-empty.
+/// Normalized section: only fields for `layout` (or `builtin`) are populated.
 #[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Section {
-    /// The section id: unique within the page.
     pub id: String,
-    /// The title; empty for a built-in section without one (the framework uses the default title).
     pub title: String,
-    /// The layout (unused by built-in sections).
     pub layout: SectionLayout,
-    /// The built-in section referred to (detail page only); all other fields are empty.
     pub builtin: Option<BuiltinSection>,
-    /// Media layouts: the list id loaded on demand (`catalog.list(id, page)`), with a "See all" entry.
     pub list: Option<String>,
-    /// Media layouts: the entries given directly.
     pub media: Vec<Media>,
-    /// `tiles`: category tiles.
     pub tiles: Vec<Tile>,
-    /// `people`: people.
     pub people: Vec<Person>,
-    /// `images`: image URLs.
     pub images: Vec<String>,
-    /// `facts`: "name: value" pairs.
     pub facts: Vec<Fact>,
-    /// `text`: a paragraph.
     pub text: Option<String>,
 }
 
-/// Which page a section is on: it decides whether built-in sections can be referred to and how `hero` is drawn.
+/// Target page context (controls built-in section references and `hero` degradation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
-    /// The home page (`catalog.home()`).
     Home,
-    /// The media detail page (`catalog.detail()`'s `sections`).
     Detail,
 }
 
-/// A section as a plugin returned it (not normalized).
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawSection {
@@ -198,7 +141,7 @@ struct RawSection {
     text: Option<String>,
 }
 
-/// Normalizes the sections a plugin gave: invalid ones are dropped on their own (missing id, missing title, no content), a repeated id keeps only the first and at most [`MAX_SECTIONS`] are kept.
+/// Normalizes plugin sections, dropping invalid or duplicate-id entries up to [`MAX_SECTIONS`].
 pub fn normalize_sections(values: Vec<Value>, page: Page) -> Vec<Section> {
     let mut seen = HashSet::new();
     values
@@ -209,7 +152,7 @@ pub fn normalize_sections(values: Vec<Value>, page: Page) -> Vec<Section> {
         .collect()
 }
 
-/// The sections used when a detail writes no `sections`: the built-in ones in their default order.
+/// Default detail body sections when a plugin omits `sections`.
 pub fn default_detail_sections() -> Vec<Section> {
     BuiltinSection::DEFAULT
         .into_iter()
@@ -221,7 +164,7 @@ fn normalize(raw: RawSection, page: Page) -> Option<Section> {
     let id = clean(raw.id)?;
     let title = clean(raw.title);
     if page == Page::Detail
-        && let Some(builtin) = BuiltinSection::parse(&id)
+        && let Some(builtin) = BuiltinSection::DEFAULT.into_iter().find(|b| b.id() == id)
     {
         return Some(builtin.section(title));
     }
@@ -230,61 +173,56 @@ fn normalize(raw: RawSection, page: Page) -> Option<Section> {
     if page == Page::Detail && layout == SectionLayout::Hero {
         layout = SectionLayout::Backdrops;
     }
-    let mut section = Section {
+    let mut s = Section {
         id,
         title,
         layout,
         ..Section::default()
     };
     let items = raw.items.into_iter().take(MAX_ITEMS);
-    match layout {
+    let non_empty = match layout {
         SectionLayout::Hero | SectionLayout::Posters | SectionLayout::Backdrops => {
-            section.list = clean(raw.list);
-            section.media = parsed(items, |m: Media| m.normalize());
+            s.list = clean(raw.list);
+            s.media = parsed(items, Media::normalize);
+            s.list.is_some() || !s.media.is_empty()
         }
         SectionLayout::Tiles => {
-            section.tiles = parsed(items, |t: Tile| {
+            s.tiles = parsed(items, |t: Tile| {
                 Some(Tile {
                     title: clean(Some(t.title))?,
                     icon: clean(t.icon),
                     list: clean(Some(t.list))?,
                 })
             });
+            !s.tiles.is_empty()
         }
-        SectionLayout::People => section.people = parsed(items, Person::normalize),
+        SectionLayout::People => {
+            s.people = parsed(items, Person::normalize);
+            !s.people.is_empty()
+        }
         SectionLayout::Images => {
-            section.images = items
+            s.images = items
                 .filter_map(|v| clean(v.as_str().map(str::to_owned)))
                 .collect();
+            !s.images.is_empty()
         }
         SectionLayout::Facts => {
-            section.facts = parsed(items, |f: Fact| {
+            s.facts = parsed(items, |f: Fact| {
                 Some(Fact {
                     label: clean(Some(f.label))?,
                     value: clean(Some(f.value))?,
                 })
             });
+            !s.facts.is_empty()
         }
         SectionLayout::Text => {
-            section.text = clean(raw.text).map(|t| t.chars().take(MAX_TEXT_CHARS).collect());
+            s.text = clean(raw.text).map(|t| t.chars().take(MAX_TEXT_CHARS).collect());
+            s.text.is_some()
         }
-    }
-    has_content(&section).then_some(section)
+    };
+    non_empty.then_some(s)
 }
 
-/// Whether a section has anything to draw: a media layout needs entries or a list and the others need their own data.
-fn has_content(s: &Section) -> bool {
-    match s.layout {
-        layout if layout.media() => s.list.is_some() || !s.media.is_empty(),
-        SectionLayout::Tiles => !s.tiles.is_empty(),
-        SectionLayout::People => !s.people.is_empty(),
-        SectionLayout::Images => !s.images.is_empty(),
-        SectionLayout::Facts => !s.facts.is_empty(),
-        _ => s.text.is_some(),
-    }
-}
-
-/// Parses and normalizes the entries one by one, dropping invalid ones.
 fn parsed<T: serde::de::DeserializeOwned>(
     items: impl Iterator<Item = Value>,
     keep: impl Fn(T) -> Option<T>,
@@ -378,7 +316,6 @@ mod tests {
             (s[0].id.as_str(), s[0].layout),
             ("d", SectionLayout::Posters)
         );
-        // The home page has no built-in sections: a reserved name is just an ordinary id there
         let s = run(
             json!([{ "id": "people" }, { "id": "related", "title": "推荐", "list": "r" }]),
             Page::Home,
@@ -410,7 +347,6 @@ mod tests {
                 ("overview", Some(BuiltinSection::Overview), ""),
             ]
         );
-        // On the detail page `hero` is drawn as landscape still cards
         assert_eq!(s[1].layout, SectionLayout::Backdrops);
         let ids: Vec<_> = default_detail_sections()
             .into_iter()

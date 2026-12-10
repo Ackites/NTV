@@ -1,13 +1,8 @@
-//! The tag at the end of a subtitle file name (".chs", ".简体&英文", "_SDH", "2_English", ".zh-CN") → a language code (BCP 47) and a display name.
-//!
-//! - Recognized languages: Simplified and Traditional Chinese, Chinese (without saying which), English, Japanese and Korean, plus bilingual spellings such as "简英" and "中英双语";
-//! - Display name: the languages' Chinese names (separated by " / ") followed by any note words that are not recognized ("英语 SDH", "简体中文 特效");
-//!   a leading index (the 2 of "2_English") is dropped; with nothing written there is no name (the player calls it "字幕 N");
-//! - Language code: the first Chinese one when there is Chinese (a bilingual subtitle is usually "Chinese + a foreign language", recognized by the Chinese), otherwise the first language.
+//! Subtitle filename tag parser (".chs", ".简体&英文", "_SDH", "2_English", ".zh-CN")
+//! yielding a BCP 47 language code and localized display label.
 
 use crate::i18n::tr;
 
-/// The recognized languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Language {
     Simplified,
@@ -19,7 +14,6 @@ pub(super) enum Language {
 }
 
 impl Language {
-    /// The BCP 47 language code.
     pub(super) fn code(self) -> &'static str {
         match self {
             Self::Simplified => "zh-Hans",
@@ -47,7 +41,6 @@ impl Language {
     }
 }
 
-/// Note words (lowercase): the kind of subtitle, placed after the language and not taken as part of the title.
 const DESCRIPTORS: &[&str] = &[
     "forced",
     "sdh",
@@ -62,7 +55,6 @@ const DESCRIPTORS: &[&str] = &[
     "字幕",
 ];
 
-/// Which language (or languages) one tag word (lowercase) is.
 fn languages_of(lower: &str) -> Option<&'static [Language]> {
     use Language::*;
     Some(match lower {
@@ -85,7 +77,6 @@ fn languages_of(lower: &str) -> Option<&'static [Language]> {
     })
 }
 
-/// The separator between tags (also the separator between a title and its tags in a file name).
 pub(super) fn is_separator(c: char) -> bool {
     matches!(
         c,
@@ -93,13 +84,12 @@ pub(super) fn is_separator(c: char) -> bool {
     )
 }
 
-/// Whether it is a tag word (a language or a note): these words at the end of a file name belong to the subtitle's name, not to the title.
 pub(super) fn is_label_word(word: &str) -> bool {
     let lower = word.to_lowercase();
     languages_of(&lower).is_some() || DESCRIPTORS.contains(&lower.as_str())
 }
 
-/// A tag → (display name, language code).
+/// Parses a trailing subtitle tag into `(display_name, language_code)`.
 pub(super) fn describe(label: &str) -> (Option<String>, Option<&'static str>) {
     let words: Vec<&str> = label
         .split(is_separator)
@@ -109,13 +99,13 @@ pub(super) fn describe(label: &str) -> (Option<String>, Option<&'static str>) {
     let mut others: Vec<&str> = Vec::new();
     let mut i = 0;
     while i < words.len() {
-        let lower = words[i].to_lowercase();
+        let word = words[i];
+        let lower = word.to_lowercase();
         i += 1;
-        // The index ("2_English", "3_English")
-        if lower.chars().all(|c| c.is_ascii_digit()) {
+        if lower.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        // "zh-CN" and "zh_TW": the region decides Simplified or Traditional, so the two words count as one
+        // "zh-CN" / "zh_TW": let the region choose Simplified or Traditional.
         let found = if lower == "zh"
             && let Some(region) = words.get(i).and_then(|w| languages_of(&w.to_lowercase()))
             && matches!(region, [Language::Simplified] | [Language::Traditional])
@@ -127,13 +117,13 @@ pub(super) fn describe(label: &str) -> (Option<String>, Option<&'static str>) {
         };
         match found {
             Some(list) => {
-                for l in list {
-                    if !languages.contains(l) {
-                        languages.push(*l);
+                for &l in list {
+                    if !languages.contains(&l) {
+                        languages.push(l);
                     }
                 }
             }
-            None => others.push(words[i - 1]),
+            None => others.push(word),
         }
     }
     let language = languages

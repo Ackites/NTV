@@ -1,17 +1,5 @@
-//! The capabilities the host gives plugin scripts (global objects), installed whenever a call creates an environment:
-//!
-//! | Global | Capability | Module |
-//! |---|---|---|
-//! | `http` | `get(url, headers?)` for text; `request({ method, url, headers, body, redirect, responseType })` for any request | [`http`] |
-//! | `util` | Base64, hashes and HMAC, XML parsing, URL joining, waiting | [`util`] |
-//! | `storage` | The plugin's own persistent key-values (a login state, a cache) | [`storage`] |
-//! | `cache` | The plugin's in-memory cache (with a time to live, shared across calls, never on disk) | [`memo`] |
-//! | `console` | Logging (`log` / `info` / `warn` / `error`) into the app log | [`console`] |
-//! | `smb` | `list(url, { username, password }?)` listing a directory in an SMB share | [`smb`] |
-//! | `media` | `parseName(name)` recognizing the title, season and episode and version from a file name; `classify(folder, entries)` grouping one directory level into videos and subdirectories | [`media`] |
-//! | `config` | The config items the user filled in (read-only, only the declared ones, given by type: switches as booleans) | this file |
-//!
-//! Going online only reaches the hosts a plugin declares (redirects in `http` are checked hop by hop and an `smb` host must be declared too); the other capabilities touch neither the network nor the file system.
+//! Host capabilities installed into each plugin QuickJS context:
+//! `http`, `i18n`, `crypto`, `html`, `util`, `storage`, `cache`, `smb`, `media`, `console`, `config`.
 
 pub mod console;
 mod crypto;
@@ -26,16 +14,19 @@ pub mod storage;
 mod ttl_cache;
 pub mod util;
 
-use std::rc::Rc;
-
 use std::{
     future::Future,
     pin::{Pin, pin},
+    rc::Rc,
+    sync::Arc,
     task::Poll,
     time::{Duration, Instant},
 };
 
-use rquickjs::{Ctx, Exception, Function, JsLifetime, Object, Value as JsValue, object::Property};
+use rquickjs::{
+    CString, Coerced, Ctx, Exception, FromJs, Function, JsLifetime, Object, Value as JsValue,
+    object::Property,
+};
 use serde_json::Value;
 
 pub use http::{FetchFuture, Fetcher, allowed_url};
@@ -47,40 +38,42 @@ pub use storage::PluginStorage;
 use super::cancel::CancelToken;
 use crate::i18n::tr;
 
-/// The longest one call may take (network waiting included): beyond it the call is interrupted so a plugin cannot hold up the UI's loading state.
+/// Maximum wall-clock duration of a single plugin call (including network waits).
 pub const CALL_DEADLINE: Duration = Duration::from_secs(30);
 
-/// A future that waits for a while.
 pub type SleepFuture = Pin<Box<dyn Future<Output = ()>>>;
 
-/// The timer `util.sleep` uses: nsh's `timer` in the app (so a headless test's manual clock can skip it) and replaceable in tests.
-/// The call's deadline does not use it: that is measured in real time ([`Host::guarded`]).
+/// Timer backend used by `util.sleep` (nsh's timer in the app; [`DelayTimer`] in CLI/tests).
 pub trait Timer {
     fn sleep(&self, duration: Duration) -> SleepFuture;
 }
 
-/// The external services the host depends on and this call's constraints: the network, SMB, plugin storage, the in-memory cache, timers, plus the cancellation token and the deadline.
-/// In the app the network and timers go through the engine thread ([`crate::infrastructure::worker`]) and storage is a file on the device; in tests these are fakes.
+/// Real-time timer backed by `futures_timer::Delay` (zero OS threads spawned per sleep).
+#[cfg(any(test, feature = "cli"))]
+pub struct DelayTimer;
+
+#[cfg(any(test, feature = "cli"))]
+impl Timer for DelayTimer {
+    fn sleep(&self, duration: Duration) -> SleepFuture {
+        Box::pin(futures_timer::Delay::new(duration))
+    }
+}
+
+/// External services and call constraints supplied to the QuickJS sandbox.
 #[derive(Clone)]
 pub struct Services {
     pub fetcher: Rc<dyn Fetcher>,
-    /// Lists an SMB directory (`smb.list`).
     pub shares: Rc<dyn Shares>,
     pub storage: PluginStorage,
-    /// The plugin's in-memory cache (`cache`).
     pub memo: Memo,
-    /// The HTTP response cache & single-flight coordinator (`http` `cache: seconds`).
     pub http_cache: HttpCache,
     pub timer: Rc<dyn Timer>,
-    /// This call's cancellation token.
     pub cancel: CancelToken,
-    /// The longest this call may take (usually [`CALL_DEADLINE`]).
     pub deadline: Duration,
 }
 
 #[cfg(test)]
 impl Services {
-    /// A thread that only replaces the network, keeps storage in memory and uses real timers (for tests).
     pub fn with_fetcher(fetcher: Rc<dyn Fetcher>) -> Self {
         Self {
             fetcher,
@@ -88,13 +81,13 @@ impl Services {
             storage: PluginStorage::memory(),
             memo: Memo::new(),
             http_cache: HttpCache::new(),
-            timer: Rc::new(ThreadTimer),
+            timer: Rc::new(DelayTimer),
             cancel: CancelToken::default(),
             deadline: CALL_DEADLINE,
         }
     }
 
-    /// Services that cannot go online (for tests): a plugin request panics, which confirms a path never goes online.
+    /// Panics on any HTTP call to assert a code path stays offline.
     pub fn offline() -> Self {
         struct NoNetwork;
         impl Fetcher for NoNetwork {
@@ -106,34 +99,13 @@ impl Services {
     }
 }
 
-/// A timer for tests: a separate thread sleeps and then wakes the caller.
-#[cfg(test)]
-pub struct ThreadTimer;
-
-#[cfg(test)]
-impl Timer for ThreadTimer {
-    fn sleep(&self, duration: Duration) -> SleepFuture {
-        let (tx, rx) = futures::channel::oneshot::channel::<()>();
-        std::thread::spawn(move || {
-            std::thread::sleep(duration);
-            let _ = tx.send(());
-        });
-        Box::pin(async move {
-            let _ = rx.await;
-        })
-    }
-}
-
-/// Why a call was interrupted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
-    /// The UI cancelled this call.
     Cancelled,
-    /// It ran past the deadline.
     Deadline,
 }
 
-/// One call's sandbox: the plugin id (which separates storage and log lines), the reachable hosts, the config items (already converted by type) and the external services.
+/// Per-call sandbox configuration.
 pub struct Sandbox<'a> {
     pub plugin: &'a str,
     pub hosts: &'a [String],
@@ -141,17 +113,15 @@ pub struct Sandbox<'a> {
     pub services: Services,
 }
 
-/// The data kept in the runtime for the host functions to use.
 #[derive(Clone)]
 pub(super) struct Host {
-    pub plugin: Rc<str>,
+    pub plugin: Arc<str>,
     pub allowed_hosts: Rc<[String]>,
     pub services: Services,
-    /// When this call has to be over.
     pub deadline: Instant,
 }
 
-// SAFETY: Host holds no JS values, so it is unrelated to the 'js lifetime.
+// SAFETY: Host holds no JS values, so it is invariant to `'js`.
 unsafe impl<'js> JsLifetime<'js> for Host {
     type Changed<'to> = Host;
 }
@@ -159,14 +129,13 @@ unsafe impl<'js> JsLifetime<'js> for Host {
 impl Host {
     pub(super) fn new(sandbox: &Sandbox<'_>) -> Self {
         Self {
-            plugin: sandbox.plugin.into(),
+            plugin: Arc::from(sandbox.plugin),
             allowed_hosts: sandbox.hosts.into(),
             services: sandbox.services.clone(),
             deadline: Instant::now() + sandbox.services.deadline,
         }
     }
 
-    /// Whether it should stop now: cancelled or past the deadline.
     pub fn stopped(&self) -> Option<Stop> {
         if self.services.cancel.is_cancelled() {
             Some(Stop::Cancelled)
@@ -177,15 +146,16 @@ impl Host {
         }
     }
 
-    /// Waits for `work` to finish, giving it up on cancellation or at the deadline (dropping the request and the timer with it).
+    /// Races `work` against cancellation and the real-time call deadline.
     pub async fn guarded<T>(&self, work: impl Future<Output = T>) -> Result<T, Stop> {
         if let Some(stop) = self.stopped() {
             return Err(stop);
         }
+        // Use wall-clock `Delay` rather than nsh's `Timer`: headless UI tests fast-forward
+        // simulated clocks straight to the next timer, which would trigger the deadline at once.
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         let mut work = pin!(work);
         let mut cancelled = pin!(self.services.cancel.cancelled());
-        // The deadline is measured in real time (not through nsh's timers: a headless test's manual clock jumps straight to the next timer, which would reach the deadline at once)
         let mut expired = pin!(futures_timer::Delay::new(remaining));
         std::future::poll_fn(|cx| {
             if let Poll::Ready(value) = work.as_mut().poll(cx) {
@@ -200,8 +170,6 @@ impl Host {
     }
 }
 
-/// The exception handed to the script after an interruption, code `CANCELLED` or `DEADLINE` (even when the script catches it, the next
-/// instruction is interrupted too).
 pub(super) fn stop_error(ctx: &Ctx<'_>, stop: Stop) -> rquickjs::Error {
     match stop {
         Stop::Cancelled => coded_error(ctx, &tr!("host.cancelled"), "CANCELLED", None),
@@ -209,15 +177,15 @@ pub(super) fn stop_error(ctx: &Ctx<'_>, stop: Stop) -> rquickjs::Error {
     }
 }
 
-/// An `Error` for the script carrying a `code` and, for an HTTP status, the `status`: what plugins test, since the message is for
-/// people and follows the app's language. The codes: `CANCELLED`, `DEADLINE`, `TIMEOUT`, `NETWORK`, `HTTP` (plugin-sdk's `HostError`).
+/// Throws a JS `Error` carrying stable `code` (`CANCELLED`, `DEADLINE`, `TIMEOUT`, `NETWORK`,
+/// `HTTP`) and optional HTTP `status` so plugins branch on `code` while `message` stays localized.
 pub(super) fn coded_error<'js>(
     ctx: &Ctx<'js>,
     message: &str,
     code: &str,
     status: Option<u16>,
 ) -> rquickjs::Error {
-    let error = || -> rquickjs::Result<Exception<'js>> {
+    let build = || -> rquickjs::Result<Exception<'js>> {
         let error = Exception::from_message(ctx.clone(), message)?;
         error.as_object().set("code", code)?;
         if let Some(status) = status {
@@ -225,13 +193,12 @@ pub(super) fn coded_error<'js>(
         }
         Ok(error)
     };
-    match error() {
+    match build() {
         Ok(error) => error.throw(),
         Err(e) => e,
     }
 }
 
-/// Installs every global object on `ctx`.
 pub(super) fn install<'js>(
     ctx: &Ctx<'js>,
     host: Host,
@@ -250,8 +217,8 @@ pub(super) fn install<'js>(
             Property::from(super::to_js(ctx, value)?).enumerable(),
         )?;
     }
-    // Config items are read-only: freeze the object via native `Object.freeze` and define `globalThis.config`
-    // as non-writable / non-configurable directly, avoiding `ctx.eval` JS parsing on every call.
+    // Freeze `config` via native `Object.freeze` and define it non-writable/non-configurable
+    // directly, avoiding `ctx.eval` JS parsing on every call.
     let freeze: Function<'js> = ctx.globals().get::<_, Object>("Object")?.get("freeze")?;
     let _: JsValue<'js> = freeze.call((values.clone(),))?;
     ctx.globals()
@@ -268,27 +235,70 @@ pub(super) fn install<'js>(
     console::install(ctx)
 }
 
-/// Takes out the host data.
 pub(super) fn host(ctx: &Ctx<'_>) -> rquickjs::Result<Host> {
-    match ctx.userdata::<Host>() {
-        Some(host) => Ok(host.clone()),
-        None => Err(Exception::throw_internal(ctx, "the host is not set up")),
-    }
+    ctx.userdata::<Host>()
+        .map(|h| h.clone())
+        .ok_or_else(|| Exception::throw_internal(ctx, "the host is not set up"))
 }
 
-/// A JS `Error` carrying a message for people (in the app's language).
-/// A string for the script, or `null` when there is none: an `Option` would become `undefined`, while the documented contract (and the
-/// SDK types, `string | null`) is `null`, so a plugin may check with `=== null`.
+/// Returns a JS string or explicit `null` (`Option::None` would serialize as `undefined`, whereas
+/// the plugin SDK contract specifies `string | null` so scripts can check `=== null`).
 pub(super) fn string_or_null<'js>(
     ctx: &Ctx<'js>,
     value: Option<&str>,
-) -> rquickjs::Result<rquickjs::Value<'js>> {
+) -> rquickjs::Result<JsValue<'js>> {
     match value {
         Some(text) => Ok(rquickjs::String::from_str(ctx.clone(), text)?.into_value()),
-        None => Ok(rquickjs::Value::new_null(ctx.clone())),
+        None => Ok(JsValue::new_null(ctx.clone())),
     }
 }
 
 pub(super) fn js_error(ctx: &Ctx<'_>, message: impl AsRef<str>) -> rquickjs::Error {
     Exception::throw_message(ctx, message.as_ref())
+}
+
+// ---------- Shared JS argument readers ----------
+
+/// Borrows a JS string directly when already a string, avoiding heap allocation on hot host calls.
+pub(super) enum JsStr<'js> {
+    Borrowed(CString<'js>),
+    Owned(String),
+}
+
+impl<'js> JsStr<'js> {
+    pub(super) fn from_value(ctx: &Ctx<'js>, val: JsValue<'js>) -> rquickjs::Result<Self> {
+        if let Some(s) = val.as_string() {
+            return Ok(Self::Borrowed(s.clone().to_cstring()?));
+        }
+        Ok(Self::Owned(Coerced::<String>::from_js(ctx, val)?.0))
+    }
+
+    #[inline]
+    pub(super) fn as_str(&self) -> &str {
+        match self {
+            Self::Borrowed(c) => c.as_str(),
+            Self::Owned(s) => s.as_str(),
+        }
+    }
+}
+
+/// Extracts a non-array JS object, returning `None` for primitives, null, undefined, or arrays.
+pub(super) fn plain_object<'js>(val: JsValue<'js>) -> Option<Object<'js>> {
+    val.into_object().filter(|o| !o.is_array())
+}
+
+/// Reads an optional string property from a JS object without coercing non-strings.
+pub(super) fn opt_str(obj: &Object<'_>, key: &str) -> Option<String> {
+    obj.get::<_, JsValue>(key)
+        .ok()?
+        .into_string()?
+        .to_cstring()
+        .ok()
+        .map(|c| c.as_str().to_owned())
+}
+
+/// Reads an optional numeric property from a JS object.
+pub(super) fn opt_f64(obj: &Object<'_>, key: &str) -> Option<f64> {
+    let val: JsValue<'_> = obj.get(key).ok()?;
+    val.as_int().map(f64::from).or_else(|| val.as_float())
 }

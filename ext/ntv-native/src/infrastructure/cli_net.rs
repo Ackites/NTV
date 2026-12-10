@@ -1,19 +1,20 @@
-//! The network the command line plugin runner ([`crate::cli`]) uses: blocking `ureq` requests, one thread per request (so a plugin's concurrent requests stay concurrent),
-//! with the same unified UA and 15 second timeout as the app and without following redirects (the runtime checks the host hop by hop and then follows).
+//! CLI HTTP transport (`ureq`), local fixture replay (`--fixture`/`--fixtures`), and response
+//! recording (`--record`).
 //!
-//! Local files can be given as the response of certain URLs (`--fixture`, `--fixtures`), for test samples while writing a plugin and for offline debugging; with `offline`
-//! every other request fails. With a [`Recorder`] the network's responses are also saved as such files (`--record`), so samples come from one real run.
+//! Uses blocking `ureq` on one thread per request (preserving plugin concurrency) with the app's
+//! unified User-Agent, 15s timeout, and `max_redirects(0)` so the script host checks `@hosts` on
+//! every redirect hop.
 //!
-//! A fixture set is an `index.json` beside its files, mapping each URL to its response. A 200 is just its file (`"url": "001-a.json"`), the form written by hand;
-//! any other status says so, with its body's file if it has one and, for a redirect, the target: `{ "status": 404, "file": "002-a.json" }`,
-//! `{ "status": 302, "location": "https://..." }`. The location is the one header kept, since a redirect means nothing without it and the runtime follows
-//! it hop by hop through this same network; the others are not, `Set-Cookie` being a session credential that must not end up committed with the samples.
+//! A fixture set is `<dir>/index.json` alongside response body files: a 200 entry is just its
+//! filename (`"url": "001-a.json"`), while other statuses use `{ status, file?, location? }`.
+//! Only the `location` header is persisted so redirects replay hop-by-hop through the same host
+//! checks; all other headers (especially `Set-Cookie` session credentials) are deliberately omitted
+//! so sensitive cookies can never be committed into test fixtures.
 
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use futures::channel::oneshot;
@@ -24,10 +25,11 @@ use super::{
     script::{FetchFuture, Fetcher},
 };
 
-/// At most this many bytes are read from one response.
+/// Maximum bytes read from a single HTTP response body.
 const MAX_BODY: u64 = 64 * 1024 * 1024;
 
-/// One response a fixture set answers with: the status, a redirect's target and the body.
+/// One replayed HTTP response: status, optional redirect `location` (the only recorded header so
+/// `Set-Cookie` credentials are never saved to fixtures), and raw body bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fixture {
     pub status: u16,
@@ -36,7 +38,6 @@ pub struct Fixture {
 }
 
 impl Fixture {
-    /// A 200 with this body: what `--fixture url=file` and an entry that is only a file give.
     pub fn ok(body: Vec<u8>) -> Self {
         Self {
             status: 200,
@@ -58,10 +59,8 @@ impl Fixture {
     }
 }
 
-/// The command line network: the real network plus local responses per URL.
 pub struct CliFetcher {
     agent: ureq::Agent,
-    /// URL → the response it is answered with, whatever the method.
     fixtures: Arc<HashMap<String, Fixture>>,
     offline: bool,
     recorder: Option<Arc<Recorder>>,
@@ -108,8 +107,7 @@ impl Fetcher for CliFetcher {
                 )))
             });
         }
-        let agent = self.agent.clone();
-        let recorder = self.recorder.clone();
+        let (agent, recorder) = (self.agent.clone(), self.recorder.clone());
         let (tx, rx) = oneshot::channel();
         std::thread::spawn(move || {
             let url = request.url.clone();
@@ -120,14 +118,12 @@ impl Fetcher for CliFetcher {
             let _ = tx.send(reply);
         });
         Box::pin(async move {
-            rx.await.map_err(|_| {
-                HttpError::Network(String::from("the request thread ended unexpectedly"))
-            })?
+            rx.await
+                .map_err(|_| HttpError::Network("the request thread ended unexpectedly".into()))?
         })
     }
 }
 
-/// An `index.json` entry: a 200 is only its file, anything else names its status (module docs).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 enum Entry {
@@ -167,13 +163,11 @@ impl Entry {
         }
     }
 
-    /// The number its file name starts with (`003-...`).
     fn number(&self) -> Option<usize> {
         self.file()?.split('-').next()?.parse().ok()
     }
 }
 
-/// Reads the `index.json` of a fixture set; an unreadable one is refused, so nothing writes over it.
 fn read_index(index: &Path) -> Result<BTreeMap<String, Entry>, String> {
     let text = std::fs::read_to_string(index)
         .map_err(|e| format!("cannot read the fixture set {}: {e}", index.display()))?;
@@ -185,7 +179,6 @@ fn read_index(index: &Path) -> Result<BTreeMap<String, Entry>, String> {
     })
 }
 
-/// The responses of a fixture set (`--fixtures`), its files read relative to the index.
 pub fn read_fixture_set(index: &Path) -> Result<Vec<(String, Fixture)>, String> {
     let base = index.parent().unwrap_or_else(|| Path::new("."));
     read_index(index)?
@@ -204,19 +197,20 @@ pub fn read_fixture_set(index: &Path) -> Result<Vec<(String, Fixture)>, String> 
                 Entry::Other { location, .. } => location.clone(),
                 Entry::Ok(_) => None,
             };
-            let fixture = Fixture {
-                status: entry.status(),
-                location,
-                body,
-            };
-            Ok((url, fixture))
+            Ok((
+                url,
+                Fixture {
+                    status: entry.status(),
+                    location,
+                    body,
+                },
+            ))
         })
         .collect()
 }
 
-/// Why a response is not worth keeping as a fixture, or `None` when it is. A fixture has to give the
-/// same answer every time it is replayed, so what another run might answer differently stays out:
-/// a server error, a timeout, a rate limit. A redirect is kept only with its target.
+/// Returns why a response is not deterministic enough to record as a fixture, or `None` if it is.
+/// Excludes transient failures (5xx, 408, 429) and redirects without a `Location` target.
 fn not_recordable(status: u16, location: Option<&str>) -> Option<&'static str> {
     match status {
         200..=299 | 400..=407 | 409..=428 | 430..=499 => None,
@@ -228,18 +222,16 @@ fn not_recordable(status: u16, location: Option<&str>) -> Option<&'static str> {
     }
 }
 
-/// Saves the network's responses into a directory as a fixture set: one entry per URL and the
-/// body's file beside `index.json`, the form `--fixtures` reads. The first response for a URL wins,
-/// except that a success replaces an error kept before it; one that would not replay the same way
-/// is left out (see [`not_recordable`]).
+/// Records deterministic HTTP responses into `<dir>/index.json` + sibling body files.
+/// First response per URL wins, except a 2xx replaces an earlier non-2xx (keeping its file number);
+/// only `location` is saved as a header so session cookies (`Set-Cookie`) are never written to disk.
 pub struct Recorder {
     dir: PathBuf,
     index: Mutex<BTreeMap<String, Entry>>,
 }
 
 impl Recorder {
-    /// Records into `dir` (created when missing), adding to the `index.json` already there. One that
-    /// cannot be read is an error rather than a fresh start, which would write over its entries.
+    /// Opens or creates `dir`; refuses to overwrite an existing unreadable `index.json`.
     pub fn new(dir: PathBuf) -> Result<Self, String> {
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create the directory {}: {e}", dir.display()))?;
@@ -271,14 +263,11 @@ impl Recorder {
             Some(kept) if success && !(200..300).contains(&kept.status()) => Some(kept.clone()),
             Some(_) => return,
         };
-        // A replaced entry keeps its number, so the files stay numbered in the order first met
         let number = replaced
             .as_ref()
             .and_then(Entry::number)
             .unwrap_or_else(|| index.values().filter_map(Entry::number).max().unwrap_or(0) + 1);
-        // A redirect's body says nothing the location does not
-        let redirect = (300..400).contains(&reply.status);
-        let file = (!redirect).then(|| fixture_name(number, url, reply));
+        let file = (!(300..400).contains(&reply.status)).then(|| fixture_name(number, url, reply));
         let saved = (|| {
             if let Some(file) = &file {
                 std::fs::write(self.dir.join(file), &reply.body)?;
@@ -306,18 +295,15 @@ impl Recorder {
     }
 }
 
-/// A fixture's file name: its number, the URL's host and an extension from the content type, as `003-api.example.com.json`.
 fn fixture_name(number: usize, url: &str, reply: &Reply) -> String {
-    let host = url
-        .split_once("://")
-        .map_or(url, |(_, rest)| rest)
-        .split(['/', '?', '#', ':'])
-        .next()
-        .unwrap_or_default();
-    let host: String = host
+    let parsed = url::Url::parse(url).ok();
+    let host: String = parsed
+        .as_ref()
+        .and_then(|u| u.host_str())
+        .unwrap_or_default()
         .chars()
         .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-') {
                 c
             } else {
                 '_'
@@ -325,12 +311,10 @@ fn fixture_name(number: usize, url: &str, reply: &Reply) -> String {
         })
         .collect();
     let kind = reply
-        .headers
-        .iter()
-        .find(|(k, _)| k == "content-type")
-        .map(|(_, v)| v.to_ascii_lowercase())
+        .header("content-type")
+        .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    let extension = [
+    let ext = [
         ("json", "json"),
         ("html", "html"),
         ("xml", "xml"),
@@ -340,10 +324,9 @@ fn fixture_name(number: usize, url: &str, reply: &Reply) -> String {
     .iter()
     .find(|(needle, _)| kind.contains(needle))
     .map_or("bin", |(_, e)| e);
-    format!("{number:03}-{host}.{extension}")
+    format!("{number:03}-{host}.{ext}")
 }
 
-/// Sends one request (blocking).
 fn send(agent: &ureq::Agent, request: Request) -> Result<Reply, HttpError> {
     let started = std::time::Instant::now();
     let mut builder = ureq::http::Request::builder()
@@ -397,25 +380,10 @@ fn send(agent: &ureq::Agent, request: Request) -> Result<Reply, HttpError> {
     })
 }
 
-/// The timers the command line uses: a separate thread sleeps and then wakes the caller (`util.sleep`).
-pub struct CliTimer;
-
-impl super::script::Timer for CliTimer {
-    fn sleep(&self, duration: Duration) -> super::script::SleepFuture {
-        let (tx, rx) = oneshot::channel::<()>();
-        std::thread::spawn(move || {
-            std::thread::sleep(duration);
-            let _ = tx.send(());
-        });
-        Box::pin(async move {
-            let _ = rx.await;
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::ScratchDir;
 
     fn reply(status: u16, kind: &str, body: &str) -> Reply {
         Reply {
@@ -433,34 +401,19 @@ mod tests {
         }
     }
 
-    /// A fresh directory per test (tests run in parallel), removed on drop.
-    struct Scratch(PathBuf);
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("ntv-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            Self(dir)
-        }
-        fn index(&self) -> serde_json::Value {
-            serde_json::from_str(&std::fs::read_to_string(self.0.join("index.json")).unwrap())
-                .unwrap()
-        }
-    }
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    fn index_json(dir: &ScratchDir) -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.path().join("index.json")).unwrap())
+            .unwrap()
     }
 
     #[test]
     fn records_what_replays_the_same_and_leaves_out_what_may_not() {
-        let dir = Scratch::new("record");
+        let dir = ScratchDir::empty("record");
         let recorder = Recorder::new(dir.0.clone()).unwrap();
         recorder.save(
             "https://a.example.com/x?y=1",
             &reply(200, "application/json; charset=utf-8", "{}"),
         );
-        // The first response wins
         recorder.save(
             "https://a.example.com/x?y=1",
             &reply(200, "text/html", "second"),
@@ -469,7 +422,6 @@ mod tests {
             "https://b.example.com:8080/",
             &reply(200, "text/html", "<p>"),
         );
-        // A deterministic error, with its body; a redirect, with its target and no file
         recorder.save(
             "https://c.example.com/gone",
             &reply(404, "application/json", r#"{"error":1}"#),
@@ -478,7 +430,6 @@ mod tests {
             "http://d.example.com/",
             &redirect(301, "https://d.example.com/"),
         );
-        // What another run may answer differently is left out
         for (url, status) in [
             ("https://e.example.com/", 503),
             ("https://f.example.com/", 429),
@@ -489,7 +440,7 @@ mod tests {
         recorder.save("https://h.example.com/", &reply(302, "", ""));
 
         assert_eq!(
-            dir.index(),
+            index_json(&dir),
             serde_json::json!({
                 "https://a.example.com/x?y=1": "001-a.example.com.json",
                 "https://b.example.com:8080/": "002-b.example.com.html",
@@ -498,12 +449,11 @@ mod tests {
             })
         );
         assert_eq!(
-            std::fs::read_to_string(dir.0.join("001-a.example.com.json")).unwrap(),
+            std::fs::read_to_string(dir.path().join("001-a.example.com.json")).unwrap(),
             "{}"
         );
 
-        // Read back, each answers as it was recorded
-        let set: HashMap<_, _> = read_fixture_set(&dir.0.join("index.json"))
+        let set: HashMap<_, _> = read_fixture_set(&dir.path().join("index.json"))
             .unwrap()
             .into_iter()
             .collect();
@@ -522,7 +472,7 @@ mod tests {
 
     #[test]
     fn a_success_replaces_an_error_and_keeps_its_number() {
-        let dir = Scratch::new("record-replace");
+        let dir = ScratchDir::empty("record-replace");
         let recorder = Recorder::new(dir.0.clone()).unwrap();
         recorder.save("https://a.example.com/", &reply(200, "text/html", "a"));
         recorder.save(
@@ -533,45 +483,38 @@ mod tests {
             "https://b.example.com/item",
             &reply(200, "application/json", "{}"),
         );
-        // An error after a success changes nothing
         recorder.save("https://a.example.com/", &reply(404, "text/plain", "later"));
         assert_eq!(
-            dir.index(),
+            index_json(&dir),
             serde_json::json!({
                 "https://a.example.com/": "001-a.example.com.html",
                 "https://b.example.com/item": "002-b.example.com.json",
             })
         );
-        // The error's file is gone with it
-        assert!(!dir.0.join("002-b.example.com.txt").exists());
+        assert!(!dir.path().join("002-b.example.com.txt").exists());
 
-        // A second run adds to the set, numbered after the highest
         let again = Recorder::new(dir.0.clone()).unwrap();
         again.save("https://c.example.com/", &reply(200, "", "x"));
         assert_eq!(
-            dir.index()["https://c.example.com/"],
+            index_json(&dir)["https://c.example.com/"],
             "003-c.example.com.bin"
         );
     }
 
     #[test]
     fn a_broken_index_is_refused_rather_than_written_over() {
-        let dir = Scratch::new("record-broken");
-        std::fs::create_dir_all(&dir.0).unwrap();
-        std::fs::write(dir.0.join("index.json"), "{ \"a\": ").unwrap();
+        let dir = ScratchDir::new("record-broken");
+        let idx = dir.path().join("index.json");
+        std::fs::write(&idx, "{ \"a\": ").unwrap();
         let e = Recorder::new(dir.0.clone()).err().unwrap();
         assert!(e.contains("is not a map of url"), "{e}");
-        assert_eq!(
-            std::fs::read_to_string(dir.0.join("index.json")).unwrap(),
-            "{ \"a\": "
-        );
-        // An entry whose file is missing names it
+        assert_eq!(std::fs::read_to_string(&idx).unwrap(), "{ \"a\": ");
         std::fs::write(
-            dir.0.join("index.json"),
+            &idx,
             r#"{ "https://x.example/": { "status": 404, "file": "gone.json" } }"#,
         )
         .unwrap();
-        let e = read_fixture_set(&dir.0.join("index.json")).unwrap_err();
+        let e = read_fixture_set(&idx).unwrap_err();
         assert!(e.contains("gone.json"), "{e}");
     }
 }

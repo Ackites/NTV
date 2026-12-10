@@ -1,34 +1,16 @@
-//! The plugin manifest: the declaration block at the top of a plugin's source declaring who the plugin is, which extension points it provides, what it may reach and what the user has to fill in.
+//! Plugin manifest parser and validator (`// ==NTVPlugin==` ... `// ==/NTVPlugin==` header block).
 //!
-//! ```js
-//! // ==NTVPlugin==
-//! // @id           douban
-//! // @name         Douban
-//! // @version      1
-//! // @api          2
-//! // @provides     catalog
-//! // @description  Douban movie and series lists, media details and search
-//! // @hosts        m.douban.com
-//! // @imageReferer https://m.douban.com/
-//! // ==/NTVPlugin==
-//! ```
-//!
-//! - `@provides`: the extension points provided (`catalog` media library, `source` playback source, `resolver` web resolver, `theme` theme), space separated, possibly over several lines;
-//! - `@hosts`: the hosts the script may reach through `http.get` (subdomains included; `*` for any host);
-//! - `@setting name type description`: plugin-level config items, filled in once by the user (such as an API token);
-//! - `@field name type description`: instance-level config items (`source` only): one filled in per instance (such as a resource site's API URL);
-//! - `@option name value display name`: the choices of a `select` config item;
-//! - `@match`: the hosts of the URLs a `resolver` can resolve (same notation as `@hosts`);
-//! - `@login qrcode config item`: scan login is supported and the credential it yields is written into this config item (plugin level or instance level, see [`super::login`]).
-//!
-//! The types and values of config items are in [`super::config`]; the values are only stored on the user's device and the script reads them from the global `config`.
-//!
-//! A plugin exports an object named after each extension point (`export const catalog = { lists, ... }`) and the host calls "extension point.function name";
-//! the plugin-level `validate` is exported at the top level.
+//! Supported directives: `@id` (`[a-z0-9._-]+`), `@name`, `@version`, `@api` (must equal [`API_VERSION`]),
+//! `@provides` (`catalog`/`source`/`resolver`/`theme`), `@description`, `@hosts` (network allowlist,
+//! `*` for user-entered addresses), `@imageReferer`, `@setting` (plugin-level config), `@field`
+//! (instance-level config, `source` only), `@option` (`select` choices), `@match` (required for
+//! `resolver`), and `@login` (`qrcode <field>`). Language-suffixed lines (`@name:en`, `@setting:en`,
+//! `@field:en`, `@option:en`) override display text when parsed via [`PluginManifest::parse_in`].
 
 use std::{collections::BTreeMap, fmt};
 
 use nsh_core::prelude::*;
+use serde::Serialize;
 
 use super::{
     config::{self, ConfigField, ConfigOption},
@@ -39,24 +21,20 @@ use crate::i18n::tr;
 const BEGIN: &str = "==NTVPlugin==";
 const END: &str = "==/NTVPlugin==";
 
-/// The plugin API version the host implements: the manifest's `@api` must equal it (older plugin versions are not supported).
+/// Required `@api` version supported by this host.
 pub const API_VERSION: u32 = 2;
 
-/// The extension points a plugin can provide.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+/// Extension points a plugin may declare via `@provides`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Capability {
-    /// Media library: lists, media details and search.
     Catalog,
-    /// Playback source: searching playable videos by title and fetching their lines and episodes.
     Source,
-    /// Web resolver: turning web play pages and the like into directly playable media URLs.
     Resolver,
-    /// Theme: colors and the glass material (frosted glass, shader effects such as Liquid Glass).
     Theme,
 }
 
 impl Capability {
-    /// The name in the manifest and the script: how `@provides` writes it, and the name of the object the plugin exports.
     pub fn key(self) -> &'static str {
         match self {
             Self::Catalog => "catalog",
@@ -66,7 +44,6 @@ impl Capability {
         }
     }
 
-    /// Reads an extension point from its [`Self::key`] notation; `None` when unrecognized.
     pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "catalog" => Some(Self::Catalog),
@@ -77,7 +54,6 @@ impl Capability {
         }
     }
 
-    /// The name shown to the user, in the app's language.
     pub fn label(self) -> String {
         match self {
             Self::Catalog => tr!("plugins.capability.catalog"),
@@ -88,36 +64,25 @@ impl Capability {
     }
 }
 
-/// A plugin manifest.
-#[derive(Debug, Clone, PartialEq, JsObject)]
+/// Parsed and validated plugin manifest.
+#[derive(Debug, Clone, PartialEq, JsObject, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PluginManifest {
-    /// The plugin id: lowercase letters, digits, `-`, `_` and `.`; plugins with the same id are the same plugin.
     pub id: String,
-    /// The display name.
     pub name: String,
-    /// The version number (a positive integer), compared when updating a subscription.
     pub version: u32,
-    /// The plugin API version.
     pub api: u32,
-    /// The extension points provided (at least one, no duplicates).
     pub provides: Vec<Capability>,
-    /// The description.
     pub description: Option<String>,
-    /// The reachable hosts (`*` for any host).
     pub hosts: Vec<String>,
-    /// The Referer sent when loading images.
     pub image_referer: Option<String>,
-    /// The plugin-level config items.
     pub settings: Vec<ConfigField>,
-    /// The instance-level config items (`source` plugins).
     pub fields: Vec<ConfigField>,
-    /// The hosts of the URLs a `resolver` can resolve.
     pub matches: Vec<String>,
-    /// Scan login: the method and the config item the credential goes into; `None` without one.
     pub login: Option<LoginSpec>,
 }
 
-/// Why a manifest is invalid.
+/// Manifest parse or validation error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManifestError(pub String);
 
@@ -128,30 +93,27 @@ impl fmt::Display for ManifestError {
 }
 
 impl PluginManifest {
-    /// Whether the extension point `capability` is provided.
     pub fn provides(&self, capability: Capability) -> bool {
         self.provides.contains(&capability)
     }
 
-    /// All the config items, plugin level and instance level.
     pub fn config_fields(&self) -> impl Iterator<Item = &ConfigField> {
         self.settings.iter().chain(&self.fields)
     }
 
-    /// Reads the manifest out of a plugin's source, with the texts of its unsuffixed lines.
+    /// Parses the manifest using its default (unsuffixed) texts.
     pub fn parse(source: &str) -> Result<Self, ManifestError> {
         Self::read(source).map(|(manifest, _)| manifest)
     }
 
-    /// Reads the manifest with the texts of `language` (a tag such as `en` or `zh-CN`): those of its lines suffixed with the tag, or with
-    /// a shorter tag of it (`@name:zh` for `zh-CN`), where it has them, and the unsuffixed lines' otherwise.
+    /// Parses the manifest and applies the most specific matching language tag (`zh-CN` -> `zh`).
     pub fn parse_in(source: &str, language: &str) -> Result<Self, ManifestError> {
         let (mut manifest, translations) = Self::read(source)?;
-        let language = language.to_ascii_lowercase();
-        let mut tag = Some(language.as_str());
+        let lower = language.to_ascii_lowercase();
+        let mut tag = Some(lower.as_str());
         while let Some(t) = tag {
-            if let Some(translation) = translations.get(t) {
-                manifest.localize(translation);
+            if let Some(tr_block) = translations.get(t) {
+                manifest.localize(tr_block);
                 break;
             }
             tag = t.rfind('-').map(|i| &t[..i]);
@@ -159,70 +121,71 @@ impl PluginManifest {
         Ok(manifest)
     }
 
-    /// Puts a language's texts in place of the unsuffixed lines' (the parser has checked that every item and choice exists).
-    fn localize(&mut self, translation: &Translation) {
-        if let Some(name) = &translation.name {
+    fn fields_mut(&mut self, level: ConfigLevel) -> &mut [ConfigField] {
+        match level {
+            ConfigLevel::Plugin => &mut self.settings,
+            ConfigLevel::Instance => &mut self.fields,
+        }
+    }
+
+    fn localize(&mut self, t: &Translation) {
+        if let Some(name) = &t.name {
             self.name = name.clone();
         }
-        if let Some(description) = &translation.description {
-            self.description = Some(description.clone());
+        if let Some(desc) = &t.description {
+            self.description = Some(desc.clone());
         }
-        for (level, name, label) in &translation.labels {
-            let items = match level {
-                Level::Setting => &mut self.settings,
-                Level::Field => &mut self.fields,
-            };
-            if let Some(item) = items.iter_mut().find(|f| &f.name == name) {
+        for (level, name, label) in &t.labels {
+            if let Some(item) = self.fields_mut(*level).iter_mut().find(|f| &f.name == name) {
                 item.label = label.clone();
             }
         }
-        for (name, value, label) in &translation.options {
-            let option = self
+        for (name, value, label) in &t.options {
+            if let Some(opt) = self
                 .settings
                 .iter_mut()
-                .chain(self.fields.iter_mut())
+                .chain(&mut self.fields)
                 .find(|f| &f.name == name)
-                .and_then(|f| f.options.iter_mut().find(|o| &o.value == value));
-            if let Some(option) = option {
-                option.label = label.clone();
+                .and_then(|f| f.options.iter_mut().find(|o| &o.value == value))
+            {
+                opt.label = label.clone();
             }
         }
     }
 
-    /// The manifest with its unsuffixed texts and the texts of each language its suffixed lines give.
     fn read(source: &str) -> Result<(Self, BTreeMap<String, Translation>), ManifestError> {
-        let err = |m: &str| ManifestError(m.to_owned());
+        fn comment(line: &str) -> Option<&str> {
+            line.strip_prefix("//").map(str::trim)
+        }
         let mut lines = source
             .lines()
             .map(str::trim)
             .skip_while(|l| comment(l) != Some(BEGIN));
         if lines.next().is_none() {
-            return Err(err(&tr!("manifest.no_block")));
+            return Err(ManifestError(tr!("manifest.no_block")));
         }
         let mut draft = Draft::default();
         let mut closed = false;
         for line in lines {
             let Some(text) = comment(line) else {
-                return Err(err(&tr!("manifest.block_lines")));
+                return Err(ManifestError(tr!("manifest.block_lines")));
             };
             if text == END {
                 closed = true;
                 break;
             }
-            let Some(rest) = text.strip_prefix('@') else {
-                continue;
-            };
-            let (key, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-            draft.set(key, value.trim())?;
+            if let Some(rest) = text.strip_prefix('@') {
+                let (key, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+                draft.set(key, value.trim())?;
+            }
         }
         if !closed {
-            return Err(err(&tr!("manifest.no_end")));
+            return Err(ManifestError(tr!("manifest.no_end")));
         }
         draft.finish()
     }
 }
 
-/// What is accumulated line by line while reading the declaration block.
 #[derive(Default)]
 struct Draft {
     id: String,
@@ -237,133 +200,119 @@ struct Draft {
     fields: Vec<ConfigField>,
     options: Vec<(String, ConfigOption)>,
     matches: Vec<String>,
-    /// The `@login` method and config item name (the config item is only found in `finish`).
     login: Option<(LoginKind, String)>,
-    /// The texts of other languages, by lowercase language tag.
     translations: BTreeMap<String, Translation>,
 }
 
-/// The texts of one more language, from the lines suffixed with its tag (`@name:en`, `@description:en`, `@setting:en`, `@field:en`,
-/// `@option:en`): where the app shows it, each replaces the unsuffixed line's text and whatever it lacks stays.
 #[derive(Default)]
 struct Translation {
     name: Option<String>,
     description: Option<String>,
-    /// A config item's label: its level, name and label.
-    labels: Vec<(Level, String, String)>,
-    /// A `select` choice's label: the config item, the choice's value and its label.
+    labels: Vec<(ConfigLevel, String, String)>,
     options: Vec<(String, String, String)>,
 }
 
-/// Where a translated label goes: a plugin level `@setting` or an instance level `@field`.
-#[derive(Clone, Copy)]
-enum Level {
-    Setting,
-    Field,
-}
-
-/// A language tag after a manifest key's colon: letters, then `-` and letters or digits (`en`, `zh`, `zh-Hant`).
 fn language_tag(tag: &str) -> bool {
     let mut parts = tag.split('-');
     parts
         .next()
-        .is_some_and(|p| (2..=3).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphabetic()))
-        && parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric()))
+        .is_some_and(|p| (2..=3).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphabetic()))
+        && parts.all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+fn domains(value: &str) -> impl Iterator<Item = String> + '_ {
+    value.split_whitespace().map(str::to_ascii_lowercase)
 }
 
 impl Draft {
-    /// Records one `@key value` line; unknown fields are ignored.
     fn set(&mut self, key: &str, value: &str) -> Result<(), ManifestError> {
-        if let Some((key, language)) = key.split_once(':') {
-            return self.translate(key, language, value);
+        if let Some((key, lang)) = key.split_once(':') {
+            return self.translate(key, lang, value);
         }
-        let err = |m: String| ManifestError(m);
-        let number = |what: &str| {
+        let pos_u32 = |what: &str| {
             value
                 .parse::<u32>()
                 .ok()
                 .filter(|v| *v > 0)
-                .ok_or_else(|| err(tr!("manifest.positive", what = what)))
+                .ok_or_else(|| ManifestError(tr!("manifest.positive", what = what)))
         };
+        let non_empty = || (!value.is_empty()).then(|| value.to_owned());
         match key {
             "id" => self.id = value.to_owned(),
             "name" => self.name = value.to_owned(),
-            "version" => self.version = Some(number("@version")?),
-            "api" => self.api = Some(number("@api")?),
+            "version" => self.version = Some(pos_u32("@version")?),
+            "api" => self.api = Some(pos_u32("@api")?),
             "provides" => {
                 for word in value.split_whitespace() {
-                    let capability = Capability::parse(word)
-                        .ok_or_else(|| err(tr!("manifest.unknown_provides", word = word)))?;
-                    if !self.provides.contains(&capability) {
-                        self.provides.push(capability);
+                    let cap = Capability::parse(word).ok_or_else(|| {
+                        ManifestError(tr!("manifest.unknown_provides", word = word))
+                    })?;
+                    if !self.provides.contains(&cap) {
+                        self.provides.push(cap);
                     }
                 }
             }
-            "description" => self.description = Some(value.to_owned()).filter(|s| !s.is_empty()),
+            "description" => self.description = non_empty(),
             "hosts" => self.hosts.extend(domains(value)),
-            "imageReferer" => self.image_referer = Some(value.to_owned()).filter(|s| !s.is_empty()),
+            "imageReferer" => self.image_referer = non_empty(),
             "setting" => self.settings.push(ConfigField::parse(value, "@setting")?),
             "field" => self.fields.push(ConfigField::parse(value, "@field")?),
             "option" => self.options.push(config::parse_option(value)?),
             "match" => self.matches.extend(domains(value)),
             "login" => {
                 let mut words = value.split_whitespace();
-                let kind = words.next().unwrap_or_default();
-                let kind = LoginKind::parse(kind)
-                    .ok_or_else(|| err(tr!("manifest.unknown_login", kind = kind)))?;
+                let kind_str = words.next().unwrap_or_default();
+                let kind = LoginKind::parse(kind_str)
+                    .ok_or_else(|| ManifestError(tr!("manifest.unknown_login", kind = kind_str)))?;
                 let field = words
                     .next()
-                    .ok_or_else(|| err(tr!("manifest.login_field")))?;
+                    .ok_or_else(|| ManifestError(tr!("manifest.login_field")))?;
                 self.login = Some((kind, field.to_owned()));
             }
-            // Unknown fields are left for a later API version
             _ => {}
         }
         Ok(())
     }
 
-    /// Records one `@key:language value` line, a text in another language: `@setting` and `@field` give a name and its label,
-    /// `@option` a name, a value and its label. Unknown keys are ignored, as unsuffixed ones are.
     fn translate(&mut self, key: &str, language: &str, value: &str) -> Result<(), ManifestError> {
-        let err = |m: String| ManifestError(m);
         if !matches!(key, "name" | "description" | "setting" | "field" | "option") {
             return Ok(());
         }
         if !language_tag(language) {
-            return Err(err(tr!(
+            return Err(ManifestError(tr!(
                 "manifest.language",
                 key = key,
                 language = language
             )));
         }
-        let text = Some(value.to_owned()).filter(|s| !s.is_empty());
-        let translation = self
+        let text = (!value.is_empty()).then(|| value.to_owned());
+        let tr_block = self
             .translations
             .entry(language.to_ascii_lowercase())
             .or_default();
         match key {
-            "name" => translation.name = text,
-            "description" => translation.description = text,
+            "name" => tr_block.name = text,
+            "description" => tr_block.description = text,
             "option" => {
-                let (name, option) = config::parse_option(value)?;
-                translation.options.push((name, option.value, option.label));
+                let (name, opt) = config::parse_option(value)?;
+                tr_block.options.push((name, opt.value, opt.label));
             }
             _ => {
                 let (name, label) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
                 let label = label.trim();
                 if !config::valid_name(name) || label.is_empty() {
-                    return Err(err(tr!(
+                    return Err(ManifestError(tr!(
                         "manifest.translation_form",
                         key = key,
                         language = language
                     )));
                 }
                 let level = if key == "setting" {
-                    Level::Setting
+                    ConfigLevel::Plugin
                 } else {
-                    Level::Field
+                    ConfigLevel::Instance
                 };
-                translation
+                tr_block
                     .labels
                     .push((level, name.to_owned(), label.to_owned()));
             }
@@ -372,24 +321,22 @@ impl Draft {
     }
 
     fn finish(mut self) -> Result<(PluginManifest, BTreeMap<String, Translation>), ManifestError> {
-        let err = |m: &str| Err(ManifestError(m.to_owned()));
         let id_ok = !self.id.is_empty()
-            && self
-                .id
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_.".contains(c));
+            && self.id.bytes().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+            });
         if !id_ok {
-            return err(&tr!("manifest.id"));
+            return Err(ManifestError(tr!("manifest.id")));
         }
         if self.name.is_empty() {
-            return err(&tr!("manifest.no_name"));
+            return Err(ManifestError(tr!("manifest.no_name")));
         }
-        let Some(version) = self.version else {
-            return err(&tr!("manifest.no_version"));
-        };
-        let Some(api) = self.api else {
-            return err(&tr!("manifest.no_api"));
-        };
+        let version = self
+            .version
+            .ok_or_else(|| ManifestError(tr!("manifest.no_version")))?;
+        let api = self
+            .api
+            .ok_or_else(|| ManifestError(tr!("manifest.no_api")))?;
         if api > API_VERSION {
             return Err(ManifestError(tr!(
                 "manifest.api_newer",
@@ -405,25 +352,26 @@ impl Draft {
             )));
         }
         if self.provides.is_empty() {
-            return err(&tr!("manifest.no_provides"));
+            return Err(ManifestError(tr!("manifest.no_provides")));
         }
         if let Some(referer) = &self.image_referer
             && !(referer.starts_with("https://") || referer.starts_with("http://"))
         {
-            return err(&tr!("manifest.image_referer"));
+            return Err(ManifestError(tr!("manifest.image_referer")));
         }
         if !self.fields.is_empty() && !self.provides.contains(&Capability::Source) {
-            return err(&tr!("manifest.field_source"));
+            return Err(ManifestError(tr!("manifest.field_source")));
         }
         if self.provides.contains(&Capability::Resolver) && self.matches.is_empty() {
-            return err(&tr!("manifest.resolver_match"));
+            return Err(ManifestError(tr!("manifest.resolver_match")));
         }
+
         let login = match self.login.take() {
             None => None,
             Some((kind, field)) => {
-                let found =
+                let find =
                     |list: &[ConfigField]| list.iter().find(|f| f.name == field).map(|f| f.kind);
-                let (level, field_kind) = match (found(&self.settings), found(&self.fields)) {
+                let (level, field_kind) = match (find(&self.settings), find(&self.fields)) {
                     (Some(k), _) => (ConfigLevel::Plugin, k),
                     (None, Some(k)) => (ConfigLevel::Instance, k),
                     (None, None) => {
@@ -439,6 +387,7 @@ impl Draft {
                 Some(LoginSpec { kind, field, level })
             }
         };
+
         let mut names: Vec<&str> = self
             .settings
             .iter()
@@ -452,19 +401,17 @@ impl Draft {
                 name = pair[0]
             )));
         }
-        // Names are unique, so every choice attaches to exactly one config item: plugin level and instance level are merged to attach them, then split apart again
-        let settings_len = self.settings.len();
-        let mut all = std::mem::take(&mut self.settings);
-        all.append(&mut self.fields);
-        config::attach_options(&mut all, std::mem::take(&mut self.options))?;
-        self.fields = all.split_off(settings_len);
-        self.settings = all;
-        // Every translated label and choice names an item (of its level) and a choice that exist
-        for (language, translation) in &self.translations {
-            for (level, name, _) in &translation.labels {
+        config::attach_options(
+            &mut self.settings,
+            &mut self.fields,
+            std::mem::take(&mut self.options),
+        )?;
+
+        for (language, tr_block) in &self.translations {
+            for (level, name, _) in &tr_block.labels {
                 let (items, key) = match level {
-                    Level::Setting => (&self.settings, "setting"),
-                    Level::Field => (&self.fields, "field"),
+                    ConfigLevel::Plugin => (&self.settings, "setting"),
+                    ConfigLevel::Instance => (&self.fields, "field"),
                 };
                 if !items.iter().any(|f| &f.name == name) {
                     return Err(ManifestError(tr!(
@@ -475,7 +422,7 @@ impl Draft {
                     )));
                 }
             }
-            for (name, value, _) in &translation.options {
+            for (name, value, _) in &tr_block.options {
                 let exists = self
                     .settings
                     .iter()
@@ -492,7 +439,6 @@ impl Draft {
                 }
             }
         }
-        let translations = std::mem::take(&mut self.translations);
         let manifest = PluginManifest {
             id: self.id,
             name: self.name,
@@ -507,18 +453,8 @@ impl Draft {
             matches: self.matches,
             login,
         };
-        Ok((manifest, translations))
+        Ok((manifest, self.translations))
     }
-}
-
-/// Space separated hosts, lowercased.
-fn domains(value: &str) -> impl Iterator<Item = String> + '_ {
-    value.split_whitespace().map(str::to_ascii_lowercase)
-}
-
-/// The text of a `// text` line.
-fn comment(line: &str) -> Option<&str> {
-    line.strip_prefix("//").map(str::trim)
 }
 
 #[cfg(test)]
@@ -527,21 +463,18 @@ mod tests {
     use crate::domain::FieldKind;
 
     const HEAD: &str = "// ==NTVPlugin==\n// @id douban\n// @name 豆瓣\n// @version 2\n// @api 2\n";
+    const BILINGUAL: &str = "// @provides source\n// @description 中文说明\n// @name:en Douban\n// @setting TOKEN secret 访问令牌\n// @setting:en TOKEN Access token\n// @field region select 地区\n// @option region cn 中国\n// @option region us 美国\n// @option:en region cn China\n// @hosts:en ignored.example\n";
 
     fn parse(body: &str) -> Result<PluginManifest, String> {
         PluginManifest::parse(&format!("{HEAD}{body}// ==/NTVPlugin==\n"))
             .map_err(|e| e.to_string())
     }
 
-    /// A source plugin with a plugin level token and an instance level choice, written in Chinese with English lines.
-    const BILINGUAL: &str = "// @provides source\n// @description 中文说明\n// @name:en Douban\n// @setting TOKEN secret 访问令牌\n// @setting:en TOKEN Access token\n// @field region select 地区\n// @option region cn 中国\n// @option region us 美国\n// @option:en region cn China\n// @hosts:en ignored.example\n";
-
     fn parse_in(body: &str, language: &str) -> Result<PluginManifest, String> {
         PluginManifest::parse_in(&format!("{HEAD}{body}// ==/NTVPlugin==\n"), language)
             .map_err(|e| e.to_string())
     }
 
-    /// (name, description, each item's label, each choice's label).
     fn texts(m: &PluginManifest) -> (String, Option<String>, Vec<String>, Vec<String>) {
         let items = m.settings.iter().chain(&m.fields);
         (
@@ -561,13 +494,11 @@ mod tests {
             texts(&english),
             (
                 "Douban".to_owned(),
-                // No @description:en: the unsuffixed line stays, as do the untranslated label and choice
                 Some("中文说明".to_owned()),
                 vec!["Access token".to_owned(), "地区".to_owned()],
                 vec!["China".to_owned(), "美国".to_owned()],
             )
         );
-        // A tag with a region finds its language; one without lines and the plain parse keep the unsuffixed texts
         assert_eq!(
             texts(&parse_in(BILINGUAL, "en-US").unwrap()),
             texts(&english)
@@ -576,23 +507,22 @@ mod tests {
         assert_eq!(chinese.0, "豆瓣");
         assert_eq!(chinese.2, ["访问令牌", "地区"]);
         assert_eq!(texts(&parse(BILINGUAL).unwrap()), chinese);
-        // What the texts do not touch stays the same
         assert_eq!(english.hosts, Vec::<String>::new());
         assert_eq!(english.fields[0].options[0].value, "cn");
     }
 
     #[test]
     fn manifest_translations_name_existing_items_and_choices() {
-        let fails = |extra: &str, wanted: &str| {
+        for (extra, wanted) in [
+            ("// @setting:en MISSING Label\n", "@setting:en MISSING"),
+            ("// @field:en TOKEN Label\n", "@field:en TOKEN"),
+            ("// @option:en region jp Japan\n", "@option:en region jp"),
+            ("// @setting:en TOKEN\n", "@setting:en"),
+            ("// @name:english Douban\n", "@name:english"),
+        ] {
             let e = parse_in(&format!("{BILINGUAL}{extra}"), "en").unwrap_err();
             assert!(e.contains(wanted), "{extra}: {e}");
-        };
-        fails("// @setting:en MISSING Label\n", "@setting:en MISSING");
-        // TOKEN is a plugin level @setting, not an instance level @field
-        fails("// @field:en TOKEN Label\n", "@field:en TOKEN");
-        fails("// @option:en region jp Japan\n", "@option:en region jp");
-        fails("// @setting:en TOKEN\n", "@setting:en");
-        fails("// @name:english Douban\n", "@name:english");
+        }
     }
 
     #[test]
@@ -609,36 +539,21 @@ mod tests {
         assert_eq!(m.description.as_deref(), Some("说明"));
         assert_eq!(m.hosts, ["m.douban.com", "api.example.com", "x.org"]);
         assert_eq!(m.image_referer.as_deref(), Some("https://m.douban.com/"));
-        let fields = |v: &[ConfigField]| {
+        fn fields(v: &[ConfigField]) -> Vec<(&str, FieldKind, &str, bool)> {
             v.iter()
-                .map(|f| (f.name.clone(), f.kind, f.label.clone(), f.optional))
-                .collect::<Vec<_>>()
-        };
+                .map(|f| (f.name.as_str(), f.kind, f.label.as_str(), f.optional))
+                .collect()
+        }
         assert_eq!(
             fields(&m.settings),
-            [(
-                "TMDB_TOKEN".to_owned(),
-                FieldKind::Secret,
-                "TMDB 读访问令牌".to_owned(),
-                false
-            )]
+            [("TMDB_TOKEN", FieldKind::Secret, "TMDB 读访问令牌", false)]
         );
         assert_eq!(
             fields(&m.fields),
             [
-                (
-                    "api".to_owned(),
-                    FieldKind::Url,
-                    "接口地址".to_owned(),
-                    false
-                ),
-                ("note".to_owned(), FieldKind::Text, "note".to_owned(), true),
-                (
-                    "mode".to_owned(),
-                    FieldKind::Select,
-                    "模式".to_owned(),
-                    false
-                )
+                ("api", FieldKind::Url, "接口地址", false),
+                ("note", FieldKind::Text, "note", true),
+                ("mode", FieldKind::Select, "模式", false),
             ]
         );
         let options: Vec<_> = m.fields[2]
@@ -672,7 +587,7 @@ mod tests {
 
     #[test]
     fn invalid_manifests() {
-        let cases = [
+        for (src, expected) in [
             ("export function x() {}", "缺少 // ==NTVPlugin=="),
             (
                 "// ==NTVPlugin==\n// @id d\n// @name n\n// @version 1\n// @api 1\n// @provides catalog\n",
@@ -694,12 +609,11 @@ mod tests {
                 "// ==NTVPlugin==\n// @id d\n// @name n\nconst a = 1;\n// ==/NTVPlugin==",
                 "注释行",
             ),
-        ];
-        for (src, expected) in cases {
+        ] {
             let e = PluginManifest::parse(src).unwrap_err().to_string();
             assert!(e.contains(expected), "{src:?} -> {e}");
         }
-        let body_cases = [
+        for (body, expected) in [
             ("", "@provides"),
             ("// @provides video\n", "@provides 不认识「video」"),
             (
@@ -736,8 +650,7 @@ mod tests {
                 "// @provides catalog\n// @imageReferer m.douban.com\n",
                 "@imageReferer",
             ),
-        ];
-        for (body, expected) in body_cases {
+        ] {
             let e = parse(body).unwrap_err();
             assert!(e.contains(expected), "{body:?} -> {e}");
         }
@@ -745,7 +658,6 @@ mod tests {
 
     #[test]
     fn qr_login_declaration() {
-        // The credential is a plugin-level config item: sign in on the plugin page
         let m = parse(
             "// @provides source\n// @setting COOKIE secret Cookie\n// @login qrcode COOKIE\n",
         )
@@ -755,7 +667,6 @@ mod tests {
             (login.kind, login.field.as_str(), login.level),
             (LoginKind::Qrcode, "COOKIE", ConfigLevel::Plugin)
         );
-        // The credential is an instance-level config item: every playback source signs in on its own
         let m = parse("// @provides source\n// @field DRIVE select 网盘\n// @option DRIVE quark 夸克\n// @field COOKIE secret Cookie\n// @login qrcode COOKIE\n").unwrap();
         assert_eq!(m.login.unwrap().level, ConfigLevel::Instance);
         assert_eq!(parse("// @provides source\n").unwrap().login, None);
@@ -763,24 +674,16 @@ mod tests {
 
     #[test]
     fn plugin_api_version() {
-        let src = |api: &str| {
-            format!(
+        let check = |api: &str, expected: &str| {
+            let src = format!(
                 "// ==NTVPlugin==\n// @id d\n// @name n\n// @version 1\n{api}// @provides catalog\n// ==/NTVPlugin==\n"
-            )
+            );
+            let e = PluginManifest::parse(&src).unwrap_err().to_string();
+            assert!(e.contains(expected), "{e}");
         };
-        let e = PluginManifest::parse(&src("")).unwrap_err().to_string();
-        assert!(e.contains("缺少 @api"), "{e}");
-        let e = PluginManifest::parse(&src("// @api 3\n"))
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("请更新应用"), "{e}");
-        let e = PluginManifest::parse(&src("// @api 1\n"))
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("请更新插件"), "{e}");
-        let e = PluginManifest::parse(&src("// @api 0\n"))
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("@api 应为正整数"), "{e}");
+        check("", "缺少 @api");
+        check("// @api 3\n", "请更新应用");
+        check("// @api 1\n", "请更新插件");
+        check("// @api 0\n", "@api 应为正整数");
     }
 }

@@ -18,13 +18,15 @@
 //!   `"false"`, choices as the option's value) and handed to the plugin by type ([`ConfigField::value`]).
 
 use nsh_core::prelude::*;
+use serde::Serialize;
 use serde_json::Value;
 
 use super::ManifestError;
 use crate::i18n::tr;
 
 /// The type of a config item: it decides the control in the UI and the value handed to the plugin.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum FieldKind {
     /// Plain text.
     Text,
@@ -46,7 +48,7 @@ impl FieldKind {
 }
 
 /// One choice of a `select` config item.
-#[derive(Debug, Clone, PartialEq, Eq, JsObject)]
+#[derive(Debug, Clone, PartialEq, Eq, JsObject, Serialize)]
 pub struct ConfigOption {
     /// The value stored and handed to the plugin.
     pub value: String,
@@ -55,7 +57,7 @@ pub struct ConfigOption {
 }
 
 /// One config item.
-#[derive(Debug, Clone, PartialEq, JsObject)]
+#[derive(Debug, Clone, PartialEq, JsObject, Serialize)]
 pub struct ConfigField {
     /// The name: starts with a letter, then letters, digits and `_`; in a script it is `config.name`.
     pub name: String,
@@ -70,30 +72,32 @@ pub struct ConfigField {
 }
 
 impl ConfigField {
-    /// Reads `name type[?] description`; the name is used when there is no description. `what` is the
-    /// manifest field being read (`@setting` or `@field`), named in the error messages.
+    /// Parses `name type[?] label?` for `what` (`@setting` or `@field`).
     pub(super) fn parse(value: &str, what: &str) -> Result<Self, ManifestError> {
-        let err = |m: String| ManifestError(m);
-        let (name, kind, label) = columns(value);
+        let (name, kind_raw, label) = columns(value);
         if !valid_name(name) {
-            return Err(err(tr!("manifest.setting_name", what = what)));
+            return Err(ManifestError(tr!("manifest.setting_name", what = what)));
         }
-        let (kind, optional) = match kind.strip_suffix('?') {
-            Some(kind) => (kind, true),
-            None => (kind, false),
+        let (kind_str, optional) = match kind_raw.strip_suffix('?') {
+            Some(k) => (k, true),
+            None => (kind_raw, false),
         };
-        let kind = match kind {
+        let kind = match kind_str {
             "text" => FieldKind::Text,
             "secret" => FieldKind::Secret,
             "url" => FieldKind::Url,
             "bool" => FieldKind::Bool,
             "select" => FieldKind::Select,
             _ => {
-                return Err(err(tr!("manifest.setting_type", what = what, name = name)));
+                return Err(ManifestError(tr!(
+                    "manifest.setting_type",
+                    what = what,
+                    name = name
+                )));
             }
         };
         if optional && !kind.is_textual() {
-            return Err(err(tr!(
+            return Err(ManifestError(tr!(
                 "manifest.setting_optional",
                 what = what,
                 name = name
@@ -108,31 +112,26 @@ impl ConfigField {
         })
     }
 
-    /// Whether the user has to fill it in: the plugin is unusable until they do.
-    pub fn required(&self) -> bool {
-        self.kind.is_textual() && !self.optional
-    }
-
-    /// The value handed to the plugin: `raw` is the string stored on the device (`None` when unfilled).
-    /// Text-like items are trimmed and empty ones are left out; a switch only accepts `"true"`; a
-    /// choice that is not one of the options (or not filled in) falls back to the first option.
+    /// Converts the stored string into the typed JSON value handed to the plugin (`None` when unfilled).
+    /// Text-like items are trimmed and empty ones omitted; switches only accept `"true"`;
+    /// unrecognized or missing choices fall back to the first option.
     pub fn value(&self, raw: Option<&str>) -> Option<Value> {
         let raw = raw.map(str::trim).filter(|s| !s.is_empty());
         match self.kind {
             FieldKind::Text | FieldKind::Secret | FieldKind::Url => raw.map(Value::from),
             FieldKind::Bool => Some(Value::Bool(raw == Some("true"))),
-            FieldKind::Select => {
-                let chosen = self.options.iter().find(|o| Some(o.value.as_str()) == raw);
-                chosen
-                    .or(self.options.first())
-                    .map(|o| Value::from(o.value.as_str()))
-            }
+            FieldKind::Select => self
+                .options
+                .iter()
+                .find(|o| Some(o.value.as_str()) == raw)
+                .or(self.options.first())
+                .map(|o| Value::from(o.value.as_str())),
         }
     }
 
     /// Turns a value the plugin (`validate`, login) hands back into the string stored on the device;
-    /// `None` when it does not fit the item's type: a switch needs a boolean, a choice one of its options
-    /// and a text-like item a non-empty string.
+    /// `None` when it does not fit the item's type (switch needs bool, select needs a declared option,
+    /// text-like needs a non-empty string).
     pub fn stored(&self, value: &Value) -> Option<String> {
         match (self.kind, value) {
             (FieldKind::Bool, Value::Bool(b)) => Some(b.to_string()),
@@ -149,77 +148,82 @@ impl ConfigField {
     }
 }
 
-/// One line of `@option name value display name` (the value is used when there is no display name):
-/// the name of the config item it belongs to and the choice.
+/// Parses `@option name value label?` into `(field_name, ConfigOption)`.
 pub(super) fn parse_option(value: &str) -> Result<(String, ConfigOption), ManifestError> {
     let (name, option, label) = columns(value);
     if !valid_name(name) || option.is_empty() {
         return Err(ManifestError(tr!("manifest.option_form")));
     }
-    let label = if label.is_empty() { option } else { label };
     Ok((
         name.to_owned(),
         ConfigOption {
             value: option.to_owned(),
-            label: label.to_owned(),
+            label: if label.is_empty() { option } else { label }.to_owned(),
         },
     ))
 }
 
-/// Attaches the choices read to the `select` config items of the same name and checks that every
-/// `select` has at least one; a choice for a missing or non-`select` item, or a repeated value, is an error.
+/// Attaches parsed `@option` choices to `select` fields and validates every `select` has options.
 pub(super) fn attach_options(
+    settings: &mut [ConfigField],
     fields: &mut [ConfigField],
     options: Vec<(String, ConfigOption)>,
 ) -> Result<(), ManifestError> {
-    let err = |m: String| Err(ManifestError(m));
     for (name, option) in options {
-        let Some(field) = fields.iter_mut().find(|f| f.name == name) else {
-            return err(tr!("manifest.option_unknown", name = name));
+        let Some(field) = settings
+            .iter_mut()
+            .chain(fields.iter_mut())
+            .find(|f| f.name == name)
+        else {
+            return Err(ManifestError(tr!("manifest.option_unknown", name = name)));
         };
         if field.kind != FieldKind::Select {
-            return err(tr!("manifest.option_not_select", name = name));
+            return Err(ManifestError(tr!(
+                "manifest.option_not_select",
+                name = name
+            )));
         }
         if field.options.iter().any(|o| o.value == option.value) {
-            return err(tr!(
+            return Err(ManifestError(tr!(
                 "manifest.option_duplicate",
                 name = name,
                 value = option.value
-            ));
+            )));
         }
         field.options.push(option);
     }
-    match fields
+    if let Some(field) = settings
         .iter()
+        .chain(fields.iter())
         .find(|f| f.kind == FieldKind::Select && f.options.is_empty())
     {
-        Some(field) => err(tr!("manifest.select_options", name = field.name)),
-        None => Ok(()),
+        return Err(ManifestError(tr!(
+            "manifest.select_options",
+            name = field.name
+        )));
     }
+    Ok(())
 }
 
-/// A config item name: starts with a letter, then letters, digits and `_`.
+/// Identifier rule: starts with ASCII letter, followed by ASCII alphanumerics or `_`.
 pub(super) fn valid_name(name: &str) -> bool {
-    name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    name.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// Splits a line's value into its first two columns and the rest: whitespace *runs* separate them,
-/// so the columns may be aligned with several spaces or a tab (as the manifest examples write them),
-/// while the third column keeps its own spacing (a label may hold several words).
+/// so columns may be aligned with several spaces or tabs (as manifest examples write them),
+/// while the third column keeps its internal spacing (a label may hold multiple words).
 fn columns(value: &str) -> (&str, &str, &str) {
-    let rest = value.trim_start();
-    let (first, rest) = split_column(rest);
-    let (second, rest) = split_column(rest);
-    (first, second, rest.trim_end())
-}
-
-/// The text up to the next whitespace run and what follows it.
-fn split_column(value: &str) -> (&str, &str) {
-    match value.find(char::is_whitespace) {
-        None => (value, ""),
-        Some(at) => (&value[..at], value[at..].trim_start()),
+    fn split(s: &str) -> (&str, &str) {
+        match s.find(char::is_whitespace) {
+            None => (s, ""),
+            Some(at) => (&s[..at], s[at..].trim_start()),
+        }
     }
+    let (first, rest) = split(value.trim_start());
+    let (second, rest) = split(rest);
+    (first, second, rest.trim_end())
 }
 
 #[cfg(test)]
@@ -238,7 +242,7 @@ mod tests {
             .into_iter()
             .map(|o| parse_option(o).unwrap())
             .collect();
-        attach_options(&mut fields, options).unwrap();
+        attach_options(&mut fields, &mut [], options).unwrap();
         fields[0].clone()
     }
 
@@ -249,9 +253,8 @@ mod tests {
             (f.kind, f.optional, f.label.as_str()),
             (FieldKind::Url, true, "代理地址")
         );
-        assert!(!f.required());
-        assert!(field("TOKEN secret").required());
-        assert!(!field("ADULT bool 显示").required());
+        assert!(field("TOKEN secret").kind.is_textual() && !field("TOKEN secret").optional);
+        assert!(!field("ADULT bool 显示").kind.is_textual());
         let s = select();
         assert_eq!(
             s.options,
@@ -270,7 +273,6 @@ mod tests {
 
     #[test]
     fn columns_may_be_aligned_with_several_spaces() {
-        // As docs/plugins/manifest.md writes them: aligned columns, the label keeping its own spacing
         let f = field("TMDB_TOKEN  secret   API  read token");
         assert_eq!(
             (f.name.as_str(), f.kind, f.label.as_str()),
@@ -286,19 +288,18 @@ mod tests {
 
     #[test]
     fn invalid_fields() {
-        let cases = [
+        for (value, expected) in [
             ("1x text", "名称"),
             ("KEY number", "类型"),
             ("KEY bool?", "不能加 ?"),
             ("KEY select?", "不能加 ?"),
-        ];
-        for (value, expected) in cases {
+        ] {
             let e = ConfigField::parse(value, "@setting").unwrap_err().0;
             assert!(e.contains(expected), "{value:?} -> {e}");
         }
         assert!(parse_option("REGION").is_err());
         let attach = |fields: &mut [ConfigField], option: &str| {
-            attach_options(fields, vec![parse_option(option).unwrap()])
+            attach_options(fields, &mut [], vec![parse_option(option).unwrap()])
                 .unwrap_err()
                 .0
         };
@@ -306,7 +307,7 @@ mod tests {
         assert!(attach(&mut [field("A text")], "A x").contains("只有 select"));
         let mut fields = [select()];
         assert!(attach(&mut fields, "REGION cn").contains("重复"));
-        let e = attach_options(&mut [field("A select")], vec![])
+        let e = attach_options(&mut [field("A select")], &mut [], vec![])
             .unwrap_err()
             .0;
         assert!(e.contains("要用 @option"), "{e}");

@@ -1,17 +1,35 @@
-//! Tests of the host capabilities (`http.request`, `util`, `storage`, `console` and `smb`) with a fake network, SMB and in-memory storage, never going online.
+//! Host capability tests (`http`, `util`, `crypto`, `html`, `storage`, `cache`, `i18n`, `smb`,
+//! `media`, `console`) using fake network/SMB/storage backends.
 
 use std::{cell::RefCell, rc::Rc};
 
 use serde_json::{Value, json};
 
-use super::{FetchFuture, Fetcher, Memo, PluginStorage, Sandbox, Services, block_on, call};
-use crate::infrastructure::http::{HttpError, Reply, Request};
+use super::{FetchFuture, Fetcher, HttpCache, Memo, PluginStorage, Services, block_on, call};
+use crate::{
+    infrastructure::http::{HttpError, Reply, Request},
+    test_support::sandbox,
+};
 
-/// A fake cloud drive answering by URL, recording every request's method, URL and body along with its headers.
 #[derive(Default)]
 struct Drive {
     sent: RefCell<Vec<(String, String, Option<String>)>>,
     headers: RefCell<Vec<Vec<(String, String)>>>,
+}
+
+fn reply(status: u16, headers: &[(&str, &str)], body: &[u8]) -> Reply {
+    Reply {
+        status,
+        headers: headers
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+        body: body.to_vec(),
+    }
+}
+
+fn gbk(text: &str) -> Vec<u8> {
+    encoding_rs::GBK.encode(text).0.into_owned()
 }
 
 impl Fetcher for Drive {
@@ -22,61 +40,40 @@ impl Fetcher for Drive {
             .map(|b| String::from_utf8_lossy(b).into_owned());
         self.sent
             .borrow_mut()
-            .push((request.method.clone(), request.url.clone(), body.clone()));
+            .push((request.method.clone(), request.url.clone(), body));
         self.headers.borrow_mut().push(request.headers.clone());
-        let reply = |status: u16, headers: &[(&str, &str)], body: &[u8]| Reply {
-            status,
-            headers: headers
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
-            body: body.to_vec(),
-        };
-        // The drive's CDN is a subdomain (inside the declared hosts but another origin)
-        if request.url == "https://cdn.pan.example/file" {
-            let result = reply(200, &[], b"cdn");
-            return Box::pin(async move { Ok(result) });
-        }
-        let path = request.url.trim_start_matches("https://pan.example");
-        // Network failures: a refused connection and a request left unanswered
-        match path {
-            "/offline" => {
-                return Box::pin(async {
-                    Err(HttpError::Network(String::from("connection refused")))
-                });
+        let res = if request.url == "https://cdn.pan.example/file" {
+            Ok(reply(200, &[], b"cdn"))
+        } else {
+            let path = request.url.trim_start_matches("https://pan.example");
+            match (request.method.as_str(), path) {
+                (_, "/offline") => Err(HttpError::Network("connection refused".into())),
+                (_, "/unanswered") => Err(HttpError::Timeout),
+                ("PROPFIND", "/dav/") => Ok(reply(
+                    207,
+                    &[("content-type", "application/xml")],
+                    br#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/a.mp4</d:href></d:response></d:multistatus>"#,
+                )),
+                ("POST", "/login") => Ok(reply(
+                    200,
+                    &[("set-cookie", "sid=1; Path=/"), ("set-cookie", "t=2"), ("x-a", "1"), ("x-a", "2")],
+                    b"{\"ok\":true}",
+                )),
+                ("POST", "/see-other") => Ok(reply(303, &[("location", "/target")], b"")),
+                ("GET", "/target") => Ok(reply(200, &[], b"arrived")),
+                ("GET", "/moved") => Ok(reply(302, &[("location", "https://pan.example/target")], b"")),
+                ("GET", "/to-cdn") => Ok(reply(302, &[("location", "https://cdn.pan.example/file")], b"")),
+                ("GET", "/binary") => Ok(reply(200, &[], &[0xff, 0x00, 0x01])),
+                ("GET", "/missing") => Ok(reply(404, &[], b"nope")),
+                ("GET", "/gbk-declared") => {
+                    Ok(reply(200, &[("content-type", "text/html; charset=GBK")], &gbk("凡人修仙传")))
+                }
+                ("GET", "/gbk-guessed") => Ok(reply(200, &[], &gbk("凡人修仙传"))),
+                _ => Ok(reply(500, &[], b"unexpected")),
             }
-            "/unanswered" => return Box::pin(async { Err(HttpError::Timeout) }),
-            _ => {}
-        }
-        let result = match (request.method.as_str(), path) {
-            ("PROPFIND", "/dav/") => reply(
-                207,
-                &[("content-type", "application/xml")],
-                br#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/a.mp4</d:href></d:response></d:multistatus>"#,
-            ),
-            ("POST", "/login") => reply(
-                200,
-                &[("set-cookie", "sid=1; Path=/"), ("set-cookie", "t=2"), ("x-a", "1"), ("x-a", "2")],
-                b"{\"ok\":true}",
-            ),
-            ("POST", "/see-other") => reply(303, &[("location", "/target")], b""),
-            ("GET", "/target") => reply(200, &[], b"arrived"),
-            ("GET", "/moved") => reply(302, &[("location", "https://pan.example/target")], b""),
-            ("GET", "/to-cdn") => reply(302, &[("location", "https://cdn.pan.example/file")], b""),
-            ("GET", "/binary") => reply(200, &[], &[0xff, 0x00, 0x01]),
-            ("GET", "/missing") => reply(404, &[], b"nope"),
-            // GBK bodies: one declared in Content-Type and one declaring nothing (inferred from invalid UTF-8)
-            ("GET", "/gbk-declared") => reply(200, &[("content-type", "text/html; charset=GBK")], &gbk("凡人修仙传")),
-            ("GET", "/gbk-guessed") => reply(200, &[], &gbk("凡人修仙传")),
-            _ => reply(500, &[], b"unexpected"),
         };
-        Box::pin(async move { Ok(result) })
+        Box::pin(async move { res })
     }
-}
-
-/// The GBK encoding of a text.
-fn gbk(text: &str) -> Vec<u8> {
-    encoding_rs::GBK.encode(text).0.into_owned()
 }
 
 const SCRIPT: &str = r#"
@@ -138,11 +135,9 @@ export function xml() {
   return [t.tag, t.children[0].children[0].text, t.children[1].attrs, t.children[1].text, t.children[1].children.length, error];
 }
 export function cryptoTools() {
-  // What parsing sites commonly do: AES-CBC with the key and iv as strings and the ciphertext in Base64
   const opts = { cipher: "aes-cbc", key: "0123456789abcdef", iv: "fedcba9876543210" };
   const sealed = crypto.encrypt({ ...opts, data: "https://cdn.example/1.m3u8" });
   const opened = crypto.decrypt({ ...opts, data: sealed });
-  // A hexadecimal key with the ciphertext output in hexadecimal
   const hexKey = crypto.convert("0123456789abcdef", "utf8", "hex");
   const sealedHex = crypto.encrypt({ ...opts, key: hexKey, data: "x", encoding: { key: "hex", output: "hex" } });
   let error = null;
@@ -168,38 +163,30 @@ export function xmlLimits() {
     reason("<!DOCTYPE html> <html><head><title>404</title></head></html>"),
   ];
 }
-
 export function memoTiny() {
   for (let i = 0; i < 40000; i++) cache.set("k" + i, "v", 60);
   let kept = 0;
   for (let i = 0; i < 40000; i++) if (cache.get("k" + i) != null) kept++;
   return kept;
 }
-
 export function absentIsNull() {
   const doc = html.parse('<a href="/x"></a>');
   return [storage.get("never") === null, cache.get("never") === null, doc.selectOne("a").attr("title") === null, doc.attr("href") === null];
 }
-
 export function htmlMemory() {
-  // Each document of 150000 tags is counted at about 37 MB: three are held at once, the fourth is refused
   const page = "<p>".repeat(150000);
   let docs = [];
   let refused = null;
   for (let i = 0; i < 10 && refused === null; i++) {
     try { docs.push(html.parse(page)); } catch (e) { refused = [docs.length, e.message]; }
   }
-  // Let go of them: parsing works again
   docs = [];
   const again = html.parse(page).selectOne("p") !== null;
-  // Tiny tags would hold tens of times their size: refused before parsing
   let tiny = null;
   try { html.parse("<b>".repeat(600000)); } catch (e) { tiny = e.message; }
   return [refused, again, tiny];
 }
-
 export function scrape() {
-  // Broken HTML: unclosed li and p elements and uppercase tags
   const doc = html.parse(`<html><head><title>片库</title></head><BODY>
     <ul class="list"><li><a href="/v/1.html" title="肖申克的救赎">肖申克</a><span class="tag">HD</span>
     <li><a href="/v/2.html">霸王别姬</a>
@@ -209,7 +196,7 @@ export function scrape() {
   const links = doc.select("ul.list > li > a");
   const first = doc.selectOne("li");
   const play = doc.selectOne('#play script');
-  let errors = [];
+  const errors = [];
   try { doc.select("a[["); } catch (e) { errors.push(e.message.startsWith("CSS 选择器无效")); }
   try { Object.getPrototypeOf(doc).select.call({}, "a"); } catch (e) { errors.push(e.message); }
   return [
@@ -238,9 +225,7 @@ export async function failures() {
   return caught;
 }
 export async function decoded() {
-  const declared = await http.get("https://pan.example/gbk-declared");
-  const guessed = (await http.request({ url: "https://pan.example/gbk-guessed" })).body;
-  return [declared, guessed];
+  return [await http.get("https://pan.example/gbk-declared"), (await http.request({ url: "https://pan.example/gbk-guessed" })).body];
 }
 export function bigJson() {
   const v = util.parseJson('\uFEFF{"id":647857611424858373,"neg":-9007199254740993,"safe":9007199254740991,"f":1.5,"list":[{"id":123}]}');
@@ -283,22 +268,20 @@ fn run(
 ) -> (Result<Value, String>, Rc<Drive>) {
     let drive = Rc::new(Drive::default());
     let hosts = ["pan.example".to_owned()];
-    let sandbox = Sandbox {
-        plugin,
-        hosts: &hosts,
-        config: &[],
-        services: Services {
-            storage: storage.clone(),
-            ..Services::with_fetcher(drive.clone())
-        },
+    let services = Services {
+        storage: storage.clone(),
+        ..Services::with_fetcher(drive.clone())
     };
-    let result = block_on(call(SCRIPT, &sandbox, export, args)).map_err(|e| e.to_string());
-    (result, drive)
+    let sb = sandbox(plugin, &hosts, &[], services);
+    (
+        block_on(call(SCRIPT, &sb, export, args)).map_err(|e| e.to_string()),
+        drive,
+    )
 }
 
 fn ok(export: &str) -> (Value, Rc<Drive>) {
-    let (result, drive) = run(&PluginStorage::memory(), "t", export, &[]);
-    (result.unwrap(), drive)
+    let (res, drive) = run(&PluginStorage::memory(), "t", export, &[]);
+    (res.unwrap(), drive)
 }
 
 #[test]
@@ -306,51 +289,57 @@ fn any_method_and_body_webdav() {
     let (value, drive) = ok("list");
     assert_eq!(value, json!([207, "application/xml", "/dav/a.mp4"]));
     let sent = drive.sent.borrow();
-    assert_eq!(sent[0].0, "PROPFIND");
-    assert_eq!(sent[0].2.as_deref(), Some("<propfind/>"));
+    assert_eq!(
+        (sent[0].0.as_str(), sent[0].2.as_deref()),
+        ("PROPFIND", Some("<propfind/>"))
+    );
 }
 
 #[test]
 fn response_headers_and_cookies() {
-    let (value, _) = ok("login");
-    assert_eq!(value, json!([200, ["sid=1; Path=/", "t=2"], "1, 2", true]));
+    assert_eq!(
+        ok("login").0,
+        json!([200, ["sid=1; Path=/", "t=2"], "1, 2", true])
+    );
 }
 
 #[test]
 fn redirect_303_becomes_get_and_manual_does_not_follow() {
     let (value, drive) = ok("seeOther");
     assert_eq!(value, json!([200, "https://pan.example/target", "arrived"]));
-    let sent = drive.sent.borrow();
-    assert_eq!((sent[1].0.as_str(), sent[1].2.as_deref()), ("GET", None));
-    drop(sent);
+    assert_eq!(
+        (
+            drive.sent.borrow()[1].0.as_str(),
+            drive.sent.borrow()[1].2.as_deref()
+        ),
+        ("GET", None)
+    );
     let (value, drive) = ok("manual");
-    assert_eq!(value, json!([302, "https://pan.example/target"]));
-    assert_eq!(drive.sent.borrow().len(), 1);
+    assert_eq!(
+        (value, drive.sent.borrow().len()),
+        (json!([302, "https://pan.example/target"]), 1)
+    );
 }
 
 #[test]
 fn cross_origin_redirect_drops_credentials() {
     let (value, drive) = ok("credentials");
     assert_eq!(value, json!(["arrived", "cdn"]));
-    let names = |i: usize| -> Vec<String> {
-        let mut names: Vec<String> = drive.headers.borrow()[i]
+    let names = |i: usize| {
+        let mut v: Vec<String> = drive.headers.borrow()[i]
             .iter()
             .map(|(k, _)| k.to_ascii_lowercase())
             .collect();
-        names.sort();
-        names
+        v.sort();
+        v
     };
-    let all = ["authorization", "cookie", "referer"];
-    // Calls 0 and 1: a same origin redirect still carrying the credentials
+    let all = ["authorization", "cookie", "referer"]
+        .map(String::from)
+        .to_vec();
     assert_eq!(
-        (names(0), names(1)),
-        (
-            all.map(String::from).to_vec(),
-            all.map(String::from).to_vec()
-        )
+        (names(0), names(1), names(2)),
+        (all.clone(), all.clone(), all)
     );
-    // Call 2 is the drive itself (with the credentials) and call 3 jumps to the CDN (another origin), leaving only the Referer
-    assert_eq!(names(2), all.map(String::from).to_vec());
     assert_eq!(names(3), ["referer"]);
 }
 
@@ -361,14 +350,13 @@ fn binary_body_is_base64_and_non_2xx_does_not_throw() {
         ok("notThrowing").0,
         json!([404, "nope", ["服务器返回 HTTP 404", "HTTP", 404]])
     );
-    let (result, drive) = run(&PluginStorage::memory(), "t", "badMethod", &[]);
-    assert!(result.unwrap_err().contains("不支持的请求方法"));
+    let (res, drive) = run(&PluginStorage::memory(), "t", "badMethod", &[]);
+    assert!(res.unwrap_err().contains("不支持的请求方法"));
     assert!(drive.sent.borrow().is_empty());
 }
 
 #[test]
 fn i18n_gives_the_language_and_picks_texts_for_it() {
-    // The crate's tests run in Chinese (ntv-i18n's language until the app sets one)
     assert_eq!(
         ok("language").0,
         json!(["zh", "你好", "Hi", "Salut", null, "TypeError"])
@@ -377,21 +365,22 @@ fn i18n_gives_the_language_and_picks_texts_for_it() {
 
 #[test]
 fn a_call_runs_in_the_language_it_carries() {
-    // The process stays Chinese: only these calls run in English, as invoke runs one carrying `PluginRef.language`
     let in_english = |export: &str| {
-        let hosts = [String::from("pan.example")];
-        let sandbox = Sandbox {
-            plugin: "t",
-            hosts: &hosts,
-            config: &[],
-            services: Services::with_fetcher(Rc::new(Drive::default())),
-        };
-        let english =
-            ntv_i18n::in_language(ntv_i18n::Language::En, call(SCRIPT, &sandbox, export, &[]));
-        block_on(english).unwrap()
+        let hosts = ["pan.example".to_owned()];
+        let sb = sandbox(
+            "t",
+            &hosts,
+            &[],
+            Services::with_fetcher(Rc::new(Drive::default())),
+        );
+        block_on(ntv_i18n::in_language(
+            ntv_i18n::Language::En,
+            call(SCRIPT, &sb, export, &[]),
+        ))
+        .unwrap()
     };
-    let language = in_english("language");
-    assert_eq!((&language[0], &language[1]), (&json!("en"), &json!("Hi")));
+    let lang = in_english("language");
+    assert_eq!((&lang[0], &lang[1]), (&json!("en"), &json!("Hi")));
     assert_eq!(
         in_english("notThrowing")[2],
         json!(["The server returned HTTP 404", "HTTP", 404])
@@ -416,8 +405,7 @@ fn native_json_parse_matches_standard() {
         ok("json").0,
         json!([
             [1, 2.5, -300, true, null],
-            "中文
-",
+            "中文\n",
             true,
             0,
             true,
@@ -445,13 +433,18 @@ fn util_functions() {
 #[test]
 fn storage_persists_and_is_isolated() {
     let storage = PluginStorage::memory();
-    let (first, _) = run(&storage, "a", "remember", &[json!("t1")]);
-    assert_eq!(first.unwrap(), json!([null, ["token"], true]));
-    let (second, _) = run(&storage, "a", "remember", &[json!("t2")]);
-    assert_eq!(second.unwrap()[0], json!("t1"));
-    // Another plugin does not see it
-    let (other, _) = run(&storage, "b", "remember", &[json!("x")]);
-    assert_eq!(other.unwrap()[0], Value::Null);
+    assert_eq!(
+        run(&storage, "a", "remember", &[json!("t1")]).0.unwrap(),
+        json!([null, ["token"], true])
+    );
+    assert_eq!(
+        run(&storage, "a", "remember", &[json!("t2")]).0.unwrap()[0],
+        json!("t1")
+    );
+    assert_eq!(
+        run(&storage, "b", "remember", &[json!("x")]).0.unwrap()[0],
+        Value::Null
+    );
 }
 
 #[test]
@@ -469,13 +462,13 @@ export function deep() {
   return false;
 }
 "#;
-    let sandbox = Sandbox {
-        plugin: "t",
-        hosts: &[],
-        config: &[],
-        services: Services::with_fetcher(Rc::new(Drive::default())),
-    };
-    let got = block_on(call(PROBE, &sandbox, "probe", &[])).unwrap();
+    let sb = sandbox(
+        "t",
+        &[],
+        &[],
+        Services::with_fetcher(Rc::new(Drive::default())),
+    );
+    let got = block_on(call(PROBE, &sb, "probe", &[])).unwrap();
     for missing in [
         "fetch",
         "setTimeout",
@@ -500,23 +493,20 @@ export function deep() {
     ] {
         assert_eq!(got[present], true, "{present}");
     }
-    // Too deep a recursion gives a catchable RangeError and never takes the app down
     assert_eq!(
-        block_on(call(PROBE, &sandbox, "deep", &[])).unwrap(),
+        block_on(call(PROBE, &sb, "deep", &[])).unwrap(),
         Value::Bool(true)
     );
-    // It cannot import other modules
-    let imported = block_on(call(
-        "import x from \"./other.js\";\nexport function f() {}",
-        &sandbox,
-        "f",
-        &[],
-    ));
     assert!(
-        imported
-            .unwrap_err()
-            .to_string()
-            .contains("could not load module")
+        block_on(call(
+            "import x from \"./other.js\";\nexport function f() {}",
+            &sb,
+            "f",
+            &[]
+        ))
+        .unwrap_err()
+        .to_string()
+        .contains("could not load module")
     );
 }
 
@@ -542,55 +532,37 @@ fn json_parse_keeps_big_integers() {
 
 #[test]
 fn cached_requests_go_online_once_per_plugin() {
-    let storage = PluginStorage::memory();
-    let http_cache = super::HttpCache::new();
+    let (storage, http_cache) = (PluginStorage::memory(), HttpCache::new());
     let run_cached = |plugin: &str| {
         let drive = Rc::new(Drive::default());
         let hosts = ["pan.example".to_owned()];
-        let sandbox = Sandbox {
-            plugin,
-            hosts: &hosts,
-            config: &[],
-            services: Services {
-                storage: storage.clone(),
-                http_cache: http_cache.clone(),
-                ..Services::with_fetcher(drive.clone())
-            },
+        let services = Services {
+            storage: storage.clone(),
+            http_cache: http_cache.clone(),
+            ..Services::with_fetcher(drive.clone())
         };
-        let result = block_on(call(SCRIPT, &sandbox, "cached", &[])).map_err(|e| e.to_string());
-        (result, drive)
+        let sb = sandbox(plugin, &hosts, &[], services);
+        (block_on(call(SCRIPT, &sb, "cached", &[])).unwrap(), drive)
     };
-    let (result, drive) = run_cached("cache-a");
-    assert_eq!(
-        result.unwrap(),
-        json!(["arrived", "arrived", "arrived", "arrived"])
-    );
-    // The first three are one request (a GET through http.request being the same as http.get) sent once, while one without cache is always sent
-    assert_eq!(drive.sent.borrow().len(), 2, "{:?}", drive.sent.borrow());
-    // Another plugin on the same thread does not see cache-a's cache
-    let (_, other) = run_cached("cache-b");
-    assert_eq!(other.sent.borrow().len(), 2);
-    // The same plugin calling again hits every cache, so only the call without cache goes out
-    let (_, again) = run_cached("cache-a");
-    assert_eq!(again.sent.borrow().len(), 1);
+    let (res, drive) = run_cached("cache-a");
+    assert_eq!(res, json!(["arrived", "arrived", "arrived", "arrived"]));
+    assert_eq!(drive.sent.borrow().len(), 2);
+    assert_eq!(run_cached("cache-b").1.sent.borrow().len(), 2);
+    assert_eq!(run_cached("cache-a").1.sent.borrow().len(), 1);
 }
 
 #[test]
 fn parse_xml_handles_deep_nesting_and_limits_entities_and_attributes() {
-    let (value, _) = ok("xmlLimits");
+    let value = ok("xmlLimits").0;
     let reasons: Vec<&str> = value
         .as_array()
         .unwrap()
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect();
-    // A hundred thousand levels used to overflow the plugin thread's stack and take the app down
-    assert_eq!(reasons[0], "a");
+    assert_eq!((reasons[0], reasons[2], reasons[4]), ("a", "a", "html"));
     assert!(reasons[1].contains("<!ENTITY>"), "{value}");
-    assert_eq!(reasons[2], "a");
     assert!(reasons[3].contains("属性太多"), "{value}");
-    // A plain DOCTYPE still parses (an HTML error page)
-    assert_eq!(reasons[4], "html");
 }
 
 #[test]
@@ -621,25 +593,20 @@ fn crypto_and_hash_encoding_options() {
 
 #[test]
 fn memory_cache_counts_each_item_not_only_its_bytes() {
-    // 40000 one-byte items: by their bytes alone all would fit in 8 MB; with each counted at about 260 bytes at most about 32000 stay
-    let (value, _) = ok("memoTiny");
-    let kept = value.as_u64().unwrap();
+    let kept = ok("memoTiny").0.as_u64().unwrap();
     assert!((20_000..32_000).contains(&kept), "{kept}");
 }
 
 #[test]
 fn absent_values_are_null_as_documented() {
-    // storage.get, cache.get and attr promise null (the SDK types say string | null); an Option became undefined
     assert_eq!(ok("absentIsNull").0, json!([true, true, true, true]));
 }
 
 #[test]
 fn html_documents_count_against_the_memory_limits() {
-    let (value, _) = ok("htmlMemory");
-    let refused = &value[0];
-    assert_eq!(refused[0], 3, "{value}");
-    assert!(refused[1].as_str().unwrap().contains("128 MB"), "{value}");
-    assert_eq!(value[1], true);
+    let value = ok("htmlMemory").0;
+    assert_eq!((&value[0][0], &value[1]), (&json!(3), &json!(true)));
+    assert!(value[0][1].as_str().unwrap().contains("128 MB"), "{value}");
     assert!(
         value[2].as_str().is_some_and(|m| m.contains("MB")),
         "{value}"
@@ -674,15 +641,12 @@ fn parse_html_and_query_css_selectors() {
     );
 }
 
-/// Every request waits a round before answering, so several requests really are in flight at one moment.
 #[derive(Default)]
-struct Slow {
-    sent: RefCell<usize>,
-}
+struct Slow(RefCell<usize>);
 
 impl Fetcher for Slow {
     fn send(&self, _: Request) -> FetchFuture {
-        *self.sent.borrow_mut() += 1;
+        *self.0.borrow_mut() += 1;
         let mut waited = false;
         Box::pin(std::future::poll_fn(move |cx| {
             if waited {
@@ -701,41 +665,35 @@ fn concurrent_cacheable_requests_go_online_once() {
 export async function together() {
   const get = () => http.get("https://pan.example/dir", {}, { cache: 60 });
   const all = await Promise.all([get(), get(), get()]);
-  // Requests without cache go out on their own as usual
   await Promise.all([http.get("https://pan.example/x"), http.get("https://pan.example/x")]);
   return all;
 }
 "#;
     let slow = Rc::new(Slow::default());
     let hosts = ["pan.example".to_owned()];
-    let sandbox = Sandbox {
-        // The cache is global, so this test uses a plugin id of its own
-        plugin: "single-flight",
-        hosts: &hosts,
-        config: &[],
-        services: Services::with_fetcher(slow.clone()),
-    };
-    let got = block_on(call(PROBE, &sandbox, "together", &[])).unwrap();
-    assert_eq!(got, json!(["目录", "目录", "目录"]));
-    assert_eq!(*slow.sent.borrow(), 1 + 2);
+    let sb = sandbox(
+        "single-flight",
+        &hosts,
+        &[],
+        Services::with_fetcher(slow.clone()),
+    );
+    assert_eq!(
+        block_on(call(PROBE, &sb, "together", &[])).unwrap(),
+        json!(["目录", "目录", "目录"])
+    );
+    assert_eq!(*slow.0.borrow(), 3);
 }
 
 #[test]
 fn memory_cache_persists_expires_and_is_isolated() {
-    // The plugin thread pool shares one memory cache in the app, so several calls use the same one
     let memo = Memo::new();
     let call_as = |plugin: &str, export: &str| {
-        let hosts: [String; 0] = [];
-        let sandbox = Sandbox {
-            plugin,
-            hosts: &hosts,
-            config: &[],
-            services: Services {
-                memo: memo.clone(),
-                ..Services::with_fetcher(Rc::new(Drive::default()))
-            },
+        let services = Services {
+            memo: memo.clone(),
+            ..Services::with_fetcher(Rc::new(Drive::default()))
         };
-        block_on(call(SCRIPT, &sandbox, export, &[])).unwrap()
+        let sb = sandbox(plugin, &[], &[], services);
+        block_on(call(SCRIPT, &sb, export, &[])).unwrap()
     };
     assert_eq!(
         call_as("memo-a", "memo"),
@@ -747,17 +705,12 @@ fn memory_cache_persists_expires_and_is_isolated() {
             ["TypeError", "cache.set 的有效期应为正数（秒）"]
         ])
     );
-    // It is still there on the next call (in a brand new script environment)
     assert_eq!(call_as("memo-a", "memoRead"), json!("v1"));
-    // Other plugins do not see it
     assert_eq!(call_as("memo-b", "memoRead"), Value::Null);
 }
 
-/// A fake SMB: `smb://nas.local/影视` holds one directory and one file, and the URLs and user names received are recorded. Any other URL is "not found".
 #[derive(Default)]
-struct Nas {
-    asked: RefCell<Vec<(String, String, String)>>,
-}
+struct Nas(RefCell<Vec<(String, String, String)>>);
 
 impl super::host::Shares for Nas {
     fn list(
@@ -765,7 +718,7 @@ impl super::host::Shares for Nas {
         address: ntv_smb::SmbAddress,
         credentials: ntv_smb::Credentials,
     ) -> super::host::smb::ShareFuture {
-        self.asked.borrow_mut().push((
+        self.0.borrow_mut().push((
             format!(
                 "{}|{}|{}",
                 address.server(),
@@ -775,7 +728,7 @@ impl super::host::Shares for Nas {
             credentials.user.clone(),
             credentials.password.clone(),
         ));
-        let result = if address.share() == "影视" && address.path().is_empty() {
+        let res = if address.share() == "影视" && address.path().is_empty() {
             Ok(vec![
                 ntv_smb::Entry {
                     name: "电影".into(),
@@ -791,7 +744,7 @@ impl super::host::Shares for Nas {
         } else {
             Err(ntv_smb::SmbError::NotFound)
         };
-        Box::pin(async move { result })
+        Box::pin(async move { res })
     }
 }
 
@@ -808,64 +761,54 @@ export async function failure(url) {
 "#;
     let nas = Rc::new(Nas::default());
     let hosts = ["nas.local".to_owned()];
-    let sandbox = Sandbox {
-        plugin: "t",
-        hosts: &hosts,
-        config: &[],
-        services: Services {
-            shares: nas.clone(),
-            ..Services::with_fetcher(Rc::new(Drive::default()))
-        },
+    let services = Services {
+        shares: nas.clone(),
+        ..Services::with_fetcher(Rc::new(Drive::default()))
     };
-    let run = |export: &str, args: &[Value]| block_on(call(NAS, &sandbox, export, args)).unwrap();
-    // Percent encoded Chinese in the URL works too and the port does not affect the @hosts check
-    let got = run(
-        "list",
-        &[
-            json!("smb://NAS.local:4450/%E5%BD%B1%E8%A7%86/"),
-            json!("张三"),
-        ],
-    );
+    let sb = sandbox("t", &hosts, &[], services);
+    let run = |export: &str, args: &[Value]| block_on(call(NAS, &sb, export, args)).unwrap();
     assert_eq!(
-        got,
+        run(
+            "list",
+            &[
+                json!("smb://NAS.local:4450/%E5%BD%B1%E8%A7%86/"),
+                json!("张三")
+            ]
+        ),
         json!([
             { "name": "电影", "dir": true, "size": 0 },
             { "name": "肖申克的救赎 (1994).mkv", "dir": false, "size": 8589934592u64 }
         ])
     );
     assert_eq!(
-        nas.asked.borrow()[0],
-        (
-            "nas.local:4450|影视|".to_owned(),
-            "张三".to_owned(),
-            "p:w".to_owned()
-        )
+        nas.0.borrow()[0],
+        ("nas.local:4450|影视|".into(), "张三".into(), "p:w".into())
     );
-    // No account given: a guest
     run("list", &[json!("smb://nas.local/影视")]);
-    assert_eq!(nas.asked.borrow()[1].1, "guest");
-    // The reason for a failure reaches the plugin as it is, and an undeclared host or a malformed URL never goes online
-    let asked = nas.asked.borrow().len();
+    assert_eq!(nas.0.borrow()[1].1, "guest");
+    let asked = nas.0.borrow().len();
     assert_eq!(
         run("failure", &[json!("smb://nas.local/影视/没有")]),
         json!("SMB 共享里找不到这个文件或目录")
     );
-    let other = run("failure", &[json!("smb://evil.example/s")]);
     assert!(
-        other.as_str().unwrap().contains("不在插件声明的域名内"),
-        "{other}"
+        run("failure", &[json!("smb://evil.example/s")])
+            .as_str()
+            .unwrap()
+            .contains("不在插件声明的域名内")
     );
-    let written = run("failure", &[json!("smb://u:p@nas.local/影视")]);
     assert!(
-        written.as_str().unwrap().contains("不能写账号密码"),
-        "{written}"
+        run("failure", &[json!("smb://u:p@nas.local/影视")])
+            .as_str()
+            .unwrap()
+            .contains("不能写账号密码")
     );
-    assert_eq!(nas.asked.borrow().len(), asked + 1);
+    assert_eq!(nas.0.borrow().len(), asked + 1);
 }
 
 #[test]
 fn media_parse_and_classify_are_lenient() {
-    const SCRIPT: &str = r#"
+    const MEDIA: &str = r#"
 export function parse(name) { return media.parseName(name); }
 export function shelve(folder, entries) { return media.classify(folder, entries); }
 export function bad() {
@@ -873,26 +816,18 @@ export function bad() {
   return "没有出错";
 }
 "#;
-    let sandbox = Sandbox {
-        plugin: "t",
-        hosts: &[],
-        config: &[],
-        services: Services::offline(),
-    };
-    let run =
-        |export: &str, args: &[Value]| block_on(call(SCRIPT, &sandbox, export, args)).unwrap();
-    let parsed = run(
-        "parse",
-        &[json!("生化危机：爆发夜.Resident.Evil.2026.2160p.DV.mkv")],
-    );
+    let sb = sandbox("t", &[], &[], Services::offline());
+    let run = |export: &str, args: &[Value]| block_on(call(MEDIA, &sb, export, args)).unwrap();
     assert_eq!(
-        parsed,
+        run(
+            "parse",
+            &[json!("生化危机：爆发夜.Resident.Evil.2026.2160p.DV.mkv")]
+        ),
         json!({
-            "title": "生化危机：爆发夜", "aliases": ["Resident Evil"], "year": "2026", "season": null, "episode": null,
-            "part": null, "version": "4K 杜比视界", "extra": false, "video": true
+            "title": "生化危机：爆发夜", "aliases": ["Resident Evil"], "year": "2026", "season": null,
+            "episode": null, "part": null, "version": "4K 杜比视界", "extra": false, "video": true
         })
     );
-    // Entries may lack fields and a size may be a string; a season folder gives folder and context and a film's line gives the file's index and the episode name
     let shelf = run(
         "shelve",
         &[
@@ -918,7 +853,6 @@ export function bad() {
             "subtitleFolders": []
         })
     );
-    // Subtitles: the same-named ones on this level and those in a subtitle folder carrying folder (that folder's index); the subtitle folders are listed in subtitleFolders and not descended into
     let shelf = run(
         "shelve",
         &[

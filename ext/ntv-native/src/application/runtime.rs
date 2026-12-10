@@ -1,48 +1,33 @@
-//! The plugin runtime: it runs a plugin's source in the sandbox and calls the functions it exports, and every extension point's use cases go through it.
-//!
-//! Stateless: TSX holds the plugin source and the config items the user filled in and passes them with every call through [`PluginRef`];
-//! the manifest is read on every call: `@provides` decides which extension points can be called, `@hosts` which hosts the script may reach
-//! and `@setting` / `@field` which config items are handed to the plugin (converted by type, see [`ConfigField::value`]).
-//!
-//! A plugin exports an object per extension point and its functions are called as "extension point.function name" (`catalog.list`, `source.validate`);
-//! the plugin-level `validate` is at the top level.
+//! Plugin runtime orchestration: manifest validation, capability checks, typed config injection,
+//! sandbox execution, and shared helpers for paged listings, resolution, and config validation.
 
 use std::{collections::BTreeMap, fmt};
 
 use nsh_core::prelude::*;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::i18n::tr;
 use crate::{
-    domain::{Capability, ConfigField, ManifestError, PluginManifest},
+    domain::{Capability, ConfigField, ManifestError, PluginManifest, Resolved},
     infrastructure::script::{self, Sandbox, ScriptError, Services},
 };
 
-/// The plugin one call uses.
+/// Plugin invocation descriptor passed from TSX on every call.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct PluginRef {
-    /// The plugin source (built-in and subscribed ones are all scripts); the manifest is at the top of the source and its plugin id is authoritative.
     pub source: String,
-    /// The config items the user filled in (plugin level and instance level together, as the strings stored on the device): only declared ones are handed over, converted by type.
     pub config: BTreeMap<String, String>,
-    /// The cancellation token (allocated by TSX, one per call): `Plugins.cancel(token)` cancels it once the UI no longer needs the result; without one the call cannot be cancelled.
     pub cancel: Option<u32>,
-    /// The language of the page making the call (`en`, `zh` or a tag of either): the call runs in it (its texts, the sandbox's
-    /// `i18n.language`, the `cache` it sees), whatever the process's language at that moment; without one, the process's.
     pub language: Option<String>,
 }
 
 /// Why a plugin call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginError {
-    /// The manifest is invalid.
     Manifest(ManifestError),
-    /// The plugin does not declare this extension point.
     Unsupported(Capability),
-    /// Execution failed.
     Script(ScriptError),
-    /// The data the plugin returned has the wrong format.
     Invalid(String),
 }
 
@@ -50,10 +35,9 @@ impl fmt::Display for PluginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Manifest(e) => e.fmt(f),
-            Self::Unsupported(capability) => f.write_str(&tr!(
-                "plugin_error.not_provided",
-                capability = capability.label()
-            )),
+            Self::Unsupported(cap) => {
+                f.write_str(&tr!("plugin_error.not_provided", capability = cap.label()))
+            }
             Self::Script(e) => e.fmt(f),
             Self::Invalid(m) => f.write_str(&tr!("plugin_error.invalid", detail = m)),
         }
@@ -72,19 +56,26 @@ impl From<ScriptError> for PluginError {
     }
 }
 
-/// Calls the function `export` on `capability` and deserializes the QuickJS return value directly into `T`
-/// in a single pass (bypassing intermediate `serde_json::Value` DOM allocation).
-pub async fn call_typed<T: DeserializeOwned + 'static>(
+fn require_capability(
+    plugin: &PluginRef,
+    capability: Capability,
+) -> Result<std::sync::Arc<PluginManifest>, PluginError> {
+    let manifest = script::manifest(&plugin.source)?;
+    if !manifest.provides(capability) {
+        return Err(PluginError::Unsupported(capability));
+    }
+    Ok(manifest)
+}
+
+/// Calls `<capability>.<export>` and deserializes the return value directly into `T`.
+pub async fn call_typed<T: DeserializeOwned>(
     plugin: &PluginRef,
     capability: Capability,
     export: &str,
     args: &[Value],
     services: Services,
 ) -> Result<T, PluginError> {
-    let manifest = script::manifest(&plugin.source)?;
-    if !manifest.provides(capability) {
-        return Err(PluginError::Unsupported(capability));
-    }
+    let manifest = require_capability(plugin, capability)?;
     let path = format!("{}.{export}", capability.key());
     let config = declared_config(&manifest, &plugin.config);
     let sandbox = Sandbox {
@@ -98,7 +89,7 @@ pub async fn call_typed<T: DeserializeOwned + 'static>(
         .map_err(|e| PluginError::Invalid(tr!("plugin_error.detail", what = export, reason = e)))
 }
 
-/// Calls the function `export` the plugin exports on the extension point `capability` (that is, `extension point.export`); the return value is unnormalized JSON.
+/// Calls `<capability>.<export>` and returns the raw JSON value.
 pub async fn call(
     plugin: &PluginRef,
     capability: Capability,
@@ -106,15 +97,12 @@ pub async fn call(
     args: &[Value],
     services: Services,
 ) -> Result<Value, PluginError> {
-    let manifest = script::manifest(&plugin.source)?;
-    if !manifest.provides(capability) {
-        return Err(PluginError::Unsupported(capability));
-    }
+    let manifest = require_capability(plugin, capability)?;
     let path = format!("{}.{export}", capability.key());
     run(&manifest, plugin, &path, args, services).await
 }
 
-/// Calls the plugin's login function `login.export` (`login.start`, `login.poll`): the manifest must declare `@login`. The return value is unnormalized JSON.
+/// Calls `login.<export>` after verifying `@login` is declared.
 pub async fn call_login(
     plugin: &PluginRef,
     export: &str,
@@ -136,7 +124,31 @@ pub async fn call_login(
     Ok(((*manifest).clone(), value))
 }
 
-/// The plugin-level config items a plugin hands back (shared by `validate` and login): only declared ones whose types match are adopted, stored as strings.
+/// Shared URL resolver flow for `source.resolve` and `resolver.resolve`.
+pub(super) async fn resolve(
+    plugin: &PluginRef,
+    capability: Capability,
+    services: Services,
+    url: &str,
+) -> Result<Option<Resolved>, PluginError> {
+    match call_typed::<Option<Resolved>>(
+        plugin,
+        capability,
+        "resolve",
+        &[json!(url.trim())],
+        services,
+    )
+    .await?
+    {
+        None => Ok(None),
+        Some(r) => r
+            .normalize()
+            .map(Some)
+            .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.resolve_url"))),
+    }
+}
+
+/// Adopts only declared config fields whose returned JS values match their field kind.
 pub(super) fn adopt(
     fields: &[ConfigField],
     map: &serde_json::Map<String, Value>,
@@ -147,17 +159,13 @@ pub(super) fn adopt(
         .collect()
 }
 
-/// The level config items are validated at: it decides which `validate` is called and which config items are normalized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
-    /// Plugin level (`@setting`): the top-level `validate()`, called when "Save" is tapped on the plugin page.
     Plugin,
-    /// Playback source instance level (`@field`): `source.validate()`, called when adding a playback source.
     Instance,
 }
 
-/// Validates config items (testing the connection): calls the optional `validate()` a plugin exports (`scope` deciding which one). No export counts as passing.
-/// The plugin may return normalized config items (such as a normalized URL): only values declared on this level whose types match are adopted; `None` when it returns none.
+/// Runs optional `validate()` (plugin-level) or `source.validate()` (instance-level).
 pub async fn validate(
     plugin: &PluginRef,
     scope: Scope,
@@ -187,7 +195,6 @@ pub async fn validate(
     }
 }
 
-/// Runs the plugin source in the sandbox and calls the exported function `export` (already a full path, such as `catalog.list`).
 async fn run(
     manifest: &PluginManifest,
     plugin: &PluginRef,
@@ -205,15 +212,11 @@ async fn run(
     Ok(script::call(&plugin.source, &sandbox, export, args).await?)
 }
 
-// ---------- Reading plugin return values (shared by the use cases of every extension point): a wrong shape reports "the plugin returned invalid data" ----------
-
-/// Deserializes into a domain type (normalized afterwards by the type's own `normalize`). `export` goes into the error message.
 pub(super) fn decode<T: DeserializeOwned>(value: Value, export: &str) -> Result<T, PluginError> {
     serde_json::from_value(value)
         .map_err(|e| PluginError::Invalid(tr!("plugin_error.detail", what = export, reason = e)))
 }
 
-/// A return value that should be an array.
 pub(super) fn array(value: Value, export: &str) -> Result<Vec<Value>, PluginError> {
     match value {
         Value::Array(items) => Ok(items),
@@ -224,30 +227,36 @@ pub(super) fn array(value: Value, export: &str) -> Result<Vec<Value>, PluginErro
     }
 }
 
-/// The two parts of a paged return value `{ items, hasMore }`: the entry array and whether there is another page (false when omitted). Shared by the media library and playback sources.
-pub(super) fn page_parts(value: Value, export: &str) -> Result<(Vec<Value>, bool), PluginError> {
-    let Value::Object(mut object) = value else {
+/// Calls a paged export `{ items, hasMore }`, dropping invalid individual items via `normalize`.
+pub(super) async fn paged<T: DeserializeOwned>(
+    plugin: &PluginRef,
+    capability: Capability,
+    export: &str,
+    args: &[Value],
+    services: Services,
+    mut normalize: impl FnMut(T) -> Option<T>,
+) -> Result<(Vec<T>, bool), PluginError> {
+    let Value::Object(mut obj) = call(plugin, capability, export, args, services).await? else {
         return Err(PluginError::Invalid(tr!(
             "plugin_error.not_page",
             export = export
         )));
     };
-    let items = array(object.remove("items").unwrap_or(Value::Null), export)?;
-    let has_more = object
-        .get("hasMore")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let items = array(obj.remove("items").unwrap_or(Value::Null), export)?
+        .into_iter()
+        .filter_map(|v| normalize(serde_json::from_value::<T>(v).ok()?))
+        .collect();
+    let has_more = obj.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
     Ok((items, has_more))
 }
 
-/// The config items handed to the plugin: only declared ones, converted by type (an unfilled optional text item is left out while switches and choices always have a value).
 fn declared_config(
     manifest: &PluginManifest,
     config: &BTreeMap<String, String>,
 ) -> Vec<(String, Value)> {
     manifest
         .config_fields()
-        .filter_map(|f: &ConfigField| {
+        .filter_map(|f| {
             let value = f.value(config.get(&f.name).map(String::as_str))?;
             Some((f.name.clone(), value))
         })
@@ -257,9 +266,8 @@ fn declared_config(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::script::block_on;
+    use crate::{infrastructure::script::block_on, test_support};
 
-    /// A playback source plugin with both plugin-level and instance-level config items: the two `validate`s mind their own business.
     const SOURCE: &str = "// ==NTVPlugin==
 // @id v
 // @name 校验
@@ -283,15 +291,7 @@ export const source = {
 ";
 
     fn plugin(config: &[(&str, &str)]) -> PluginRef {
-        PluginRef {
-            source: SOURCE.to_owned(),
-            config: config
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
-            cancel: None,
-            language: None,
-        }
+        test_support::plugin(SOURCE, config)
     }
 
     fn run(p: &PluginRef, scope: Scope) -> Result<Option<BTreeMap<String, String>>, PluginError> {
@@ -301,19 +301,15 @@ export const source = {
     #[test]
     fn plugin_and_instance_validation_are_separate() {
         let p = plugin(&[("TOKEN", "t"), ("site", "https://a.com")]);
-        // Plugin level: only values from `@setting` whose types match are adopted
-        let settings = run(&p, Scope::Plugin).unwrap().unwrap();
         assert_eq!(
-            settings,
+            run(&p, Scope::Plugin).unwrap().unwrap(),
             BTreeMap::from([
                 ("HD".to_owned(), "true".to_owned()),
                 ("TOKEN".to_owned(), "t".to_owned())
             ])
         );
-        // Instance level: only values from `@field`; a value outside the choices is dropped
-        let fields = run(&p, Scope::Instance).unwrap().unwrap();
         assert_eq!(
-            fields,
+            run(&p, Scope::Instance).unwrap().unwrap(),
             BTreeMap::from([("site".to_owned(), "https://a.com/".to_owned())])
         );
         let e = run(&plugin(&[("TOKEN", "x")]), Scope::Plugin).unwrap_err();
@@ -333,9 +329,13 @@ export const source = {
         };
         assert_eq!(run(&p, Scope::Plugin).unwrap(), None);
         assert_eq!(run(&p, Scope::Instance).unwrap(), None);
-        // A plugin without `source` has no instance-level validation
         let catalog = PluginRef {
-            source: SOURCE.replace("@provides source", "@provides catalog").replace("// @field site url 站点\n// @field mode select 模式\n// @option mode a\n// @option mode b\n", ""),
+            source: SOURCE
+                .replace("@provides source", "@provides catalog")
+                .replace(
+                    "// @field site url 站点\n// @field mode select 模式\n// @option mode a\n// @option mode b\n",
+                    "",
+                ),
             ..plugin(&[])
         };
         assert_eq!(
@@ -358,12 +358,11 @@ export const source = {
 // @api 2
 // @provides catalog source
 // ==/NTVPlugin==
-                export const catalog = { home() { return []; }, search() { return { items: [{ id: \"m1\", kind: \"movie\", title: \"示例\" }], hasMore: false }; } };
-                export const source = { search() { return { items: [{ id: \"s1\", title: \"示例\" }], hasMore: false }; }, detail() { return null; } };"
+export const catalog = { home() { return []; }, search() { return { items: [{ id: \"m1\", kind: \"movie\", title: \"示例\" }], hasMore: false }; } };
+export const source = { search() { return { items: [{ id: \"s1\", title: \"示例\" }], hasMore: false }; }, detail() { return null; } };"
                 .to_owned(),
-            ..PluginRef::default()
+            ..Default::default()
         };
-        // The media library's `search` gives Media (with a kind) while a playback source's gives SourceItem (with a different id)
         let media = block_on(catalog::search(&p, Services::offline(), "示例", 1)).unwrap();
         assert_eq!(
             (media.items[0].id.as_str(), media.items[0].kind),

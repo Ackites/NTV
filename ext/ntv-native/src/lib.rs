@@ -1,24 +1,21 @@
-//! The NTV business nshm (`ntv-native`): the plugin runtime and the extension points, exported to TSX.
+//! NTV native module (`ntv-native`): exposes the QuickJS plugin runtime and extension points
+//! (`catalog`, `source`, `resolver`, `theme`, `library_files`) to TSX via `nsh_core`.
 //!
-//! The app itself is only a framework: the media library (`catalog`), the playback source (`source`), web resolving (`resolver`) and the theme (`theme`)
-//! all come from plugins.
-//! Plugins are scripts running in a QuickJS sandbox: the built-in Douban, TMDB, liquid glass and Apple CMS plugins and the third-party ones subscribed by URL
-//! are the same thing under the same contract, see `docs/plugins/`.
-//!
-//! Layers: `domain` (plugin manifests, media library and playback source data) ← `application` (the plugin runtime and the use cases of each extension point) ←
-//! `infrastructure` (HTTP, encodings, the script runtime and host capabilities, the plugin threads); this file only exports and turns errors into strings.
-//!
-//! Plugin calls all run on plugin threads ([`infrastructure::worker`]) rather than the engine thread the UI lives on,
-//! and every call may carry a cancellation token ([`PluginRef::cancel`]) cancelled with [`Plugins::cancel`] once the UI no longer needs the result.
+//! Layers: `domain` (manifests, media/source models, naming) <- `application` (runtime & use cases)
+//! <- `infrastructure` (HTTP, charsets, QuickJS sandbox, worker thread pool); this file only adapts
+//! exports and formats errors in the active UI language. All plugin calls run on worker threads
+//! ([`infrastructure::worker`]) with cooperative cancellation via `PluginRef.cancel`.
 
 mod application;
-// The command line plugin runner, built into the ntv-plugin binary with `--features cli` and compiled in the tests too (its tests run with cargo test)
+// Built into the `ntv-plugin` binary with `--features cli` and compiled in unit tests as well.
 #[cfg(any(test, feature = "cli"))]
 pub mod cli;
 mod domain;
 mod i18n;
 mod infrastructure;
 mod library_files;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 pub use library_files::LibraryFiles;
 
@@ -40,12 +37,11 @@ use application::{
     builtins, catalog, login, resolver, runtime, runtime::PluginError, source, theme,
 };
 use infrastructure::{
-    net,
+    http,
     script::{Services, allowed_url, cancel},
     worker,
 };
 
-/// What is exported to TSX: `import { Catalog, LibraryFiles, Plugins, Resolvers, Sources, Themes } from "ntv-native"`.
 #[native_module("ntv-native")]
 fn native(registry: &mut Registry) {
     registry.module::<Plugins>();
@@ -56,9 +52,7 @@ fn native(registry: &mut Registry) {
     registry.module::<LibraryFiles>();
 }
 
-/// Runs one call on a plugin thread in the language it carries (`PluginRef.language`), registering its cancellation token and turning a
-/// failure into a message in that language. `what` is the call's name (such as `source.search`), written into the timing log with the
-/// plugin id.
+/// Executes a plugin call on a worker thread in `plugin.language` with cancellation tracking.
 async fn invoke<T, F, Fut>(plugin: PluginRef, what: &str, call: F) -> Result<T, String>
 where
     T: Send + 'static,
@@ -73,210 +67,185 @@ where
     };
     let language = plugin.language.as_deref().map(ntv_i18n::Language::from_tag);
     let work = move |services| -> futures::future::LocalBoxFuture<'static, Result<T, String>> {
-        let call = async move { call(plugin, services).await.map_err(|e| e.to_string()) };
+        let fut = async move { call(plugin, services).await.map_err(|e| e.to_string()) };
         match language {
-            Some(language) => Box::pin(ntv_i18n::in_language(language, call)),
-            None => Box::pin(call),
+            Some(lang) => Box::pin(ntv_i18n::in_language(lang, fut)),
+            None => Box::pin(fut),
         }
     };
     worker::start(nsh_core::data_dir());
-    worker::run(label, net::engine(), token, work).await?
+    worker::run(label, http::engine(), token, work).await?
 }
 
-/// The plugins themselves: the built-in ones, manifests, settings validation and cancelling calls. A failure rejects with a reason in the app's language.
+macro_rules! run {
+    ($plugin:expr, $what:literal, |$p:ident, $s:ident| $call:expr) => {
+        invoke($plugin, $what, move |$p, $s| async move { $call.await }).await
+    };
+}
+
+/// The plugins themselves: built-in plugins, manifests, settings validation, QR sign-in, and cancelling calls.
 #[module]
 pub struct Plugins;
 
 #[module]
 impl Plugins {
-    /// The built-in plugins (script sources and manifests with the texts of `language`, such as `en` or `zh`).
+    /// Built-in plugins (script sources and manifests localized for `language`, e.g. `en` or `zh`).
     pub fn builtins(language: String) -> Vec<BuiltinPlugin> {
         builtins::all(&language)
     }
 
-    /// Reads the manifest of a plugin source with the texts of `language` (its `@name:en` and the like), throwing when it is invalid.
+    /// Parses and validates a plugin manifest localized for `language`, failing when invalid.
     pub fn manifest(source: String, language: String) -> Result<PluginManifest, String> {
-        // The errors in that language too, whatever the process's
         ntv_i18n::with_language(ntv_i18n::Language::from_tag(&language), || {
             PluginManifest::parse_in(&source, &language).map_err(|e| e.to_string())
         })
     }
 
-    /// Tests the plugin level settings by calling the plugin's top level `validate()` (a pass when it exports none), returning the settings the plugin tidied or null.
+    /// Tests plugin-level settings via top-level `validate()` (passing when absent), returning tidied settings or null.
     pub async fn validate(plugin: PluginRef) -> Result<Option<BTreeMap<String, String>>, String> {
-        invoke(plugin, "validate", |p, s| async move {
-            runtime::validate(&p, runtime::Scope::Plugin, s).await
-        })
-        .await
+        run!(plugin, "validate", |p, s| runtime::validate(
+            &p,
+            runtime::Scope::Plugin,
+            s
+        ))
     }
 
-    /// Starts a QR code sign-in (for a plugin whose manifest declares `@login qrcode`), giving the QR code's content and the session.
+    /// Starts a QR code sign-in (`@login qrcode`), returning the QR content and session token.
     pub async fn login_start(plugin: PluginRef) -> Result<QrLogin, String> {
-        invoke(plugin, "login.start", |p, s| async move {
-            login::start(&p, s).await
-        })
-        .await
+        run!(plugin, "login.start", |p, s| login::start(&p, s))
     }
 
-    /// Polls the scan result, carrying the settings to write on success (at the same level as the login's declaration and tidied by it).
-    /// With the credentials in instance settings `plugin.config` has to carry this playback source's settings.
+    /// Polls QR sign-in status, returning tidied credentials to store on completion.
     pub async fn login_poll(plugin: PluginRef, session: String) -> Result<LoginPoll, String> {
-        invoke(plugin, "login.poll", move |p, s| async move {
-            login::poll(&p, s, &session).await
-        })
-        .await
+        run!(plugin, "login.poll", |p, s| login::poll(&p, s, &session))
     }
 
-    /// Encodes text into a QR code (the UI draws it for a sign-in), throwing when it is too long.
+    /// Encodes `text` into a QR matrix for UI rendering, failing if it exceeds capacity.
     pub fn qrcode(text: String) -> Result<QrMatrix, String> {
         QrMatrix::encode(&text).ok_or_else(|| tr!("login.qr_too_long"))
     }
 
-    /// Cancels the call holding `ticket` (whose result the UI no longer needs), dropping the network it waits on at once and stopping the running script right after.
+    /// Cancels the in-flight plugin call carrying `ticket`, aborting pending network I/O and interrupting script execution.
     pub fn cancel(ticket: u32) {
         cancel::cancel(ticket);
     }
 
-    /// Whether `url`'s host lies within `patterns` (written like the manifest's `@hosts` / `@match`), for picking the plugin that can resolve it.
+    /// Reports whether `url`'s host matches `patterns` (`@hosts` / `@match` syntax).
     pub fn host_allowed(patterns: Vec<String>, url: String) -> bool {
         allowed_url(&url, &patterns).is_some()
     }
 
-    /// Deletes a plugin's storage (on uninstalling it).
+    /// Deletes a plugin's persisted storage (called on uninstall).
     pub async fn clear_storage(id: String) {
         worker::start(nsh_core::data_dir());
         worker::post(move |storage| storage.clear(&id));
     }
 }
 
-/// The media library (the `catalog` extension point): the home sections, the rankings, the detail, search and the related items.
+/// The media library (`catalog` extension point): home sections, lists, detail, search, and related titles.
 #[module]
 pub struct Catalog;
 
 #[module]
 impl Catalog {
-    /// The home page's sections (tidied up).
+    /// Returns the normalized home sections.
     pub async fn home(plugin: PluginRef) -> Result<Vec<Section>, String> {
-        invoke(plugin, "catalog.home", |p, s| async move {
-            catalog::home(&p, s).await
-        })
-        .await
+        run!(plugin, "catalog.home", |p, s| catalog::home(&p, s))
     }
 
-    /// Page `page` of a ranking (starting at 1).
+    /// Returns 1-based `page` of the named catalog list.
     pub async fn list(plugin: PluginRef, list_id: String, page: u32) -> Result<MediaPage, String> {
-        invoke(plugin, "catalog.list", move |p, s| async move {
-            catalog::list(&p, s, &list_id, page).await
-        })
-        .await
+        run!(plugin, "catalog.list", |p, s| catalog::list(
+            &p, s, &list_id, page
+        ))
     }
 
-    /// An entry's detail; null when the plugin does not have it.
+    /// Returns an entry's normalized detail, or null when not found.
     pub async fn detail(plugin: PluginRef, id: String) -> Result<Option<MediaDetail>, String> {
-        invoke(plugin, "catalog.detail", move |p, s| async move {
-            catalog::detail(&p, s, &id).await
-        })
-        .await
+        run!(plugin, "catalog.detail", |p, s| catalog::detail(&p, s, &id))
     }
 
-    /// Page `page` of a keyword search (starting at 1).
+    /// Returns 1-based `page` of a catalog keyword search.
     pub async fn search(
         plugin: PluginRef,
         keyword: String,
         page: u32,
     ) -> Result<MediaPage, String> {
-        invoke(plugin, "catalog.search", move |p, s| async move {
-            catalog::search(&p, s, &keyword, page).await
-        })
-        .await
+        run!(plugin, "catalog.search", |p, s| catalog::search(
+            &p, s, &keyword, page
+        ))
     }
 
-    /// The media related to an entry (the related items and the recommendations), an empty array when the plugin offers none.
+    /// Returns media related to `id` (empty when the plugin provides none).
     pub async fn related(plugin: PluginRef, id: String) -> Result<Vec<Media>, String> {
-        invoke(plugin, "catalog.related", move |p, s| async move {
-            catalog::related(&p, s, &id).await
-        })
-        .await
+        run!(plugin, "catalog.related", |p, s| catalog::related(
+            &p, s, &id
+        ))
     }
 }
 
-/// A playback source (the `source` extension point): searching films on one instance and taking their lines and episodes.
+/// Playback sources (`source` extension point): validating instances, searching, browsing, details, and resolving URLs.
 #[module]
 pub struct Sources;
 
 #[module]
 impl Sources {
-    /// Tests a playback source instance by calling `source.validate()` (a pass when it exports none), returning the instance settings the plugin tidied or null.
+    /// Tests a playback source instance via `source.validate()` (passing when absent), returning tidied settings or null.
     pub async fn validate(plugin: PluginRef) -> Result<Option<BTreeMap<String, String>>, String> {
-        invoke(plugin, "source.validate", |p, s| async move {
-            source::validate(&p, s).await
-        })
-        .await
+        run!(plugin, "source.validate", |p, s| source::validate(&p, s))
     }
 
-    /// Page `page` of a keyword search (starting at 1).
+    /// Returns 1-based `page` of a playback source keyword search.
     pub async fn search(
         plugin: PluginRef,
         keyword: String,
         page: u32,
     ) -> Result<SourcePage, String> {
-        invoke(plugin, "source.search", move |p, s| async move {
-            source::search(&p, s, &keyword, page).await
-        })
-        .await
+        run!(plugin, "source.search", |p, s| source::search(
+            &p, s, &keyword, page
+        ))
     }
 
-    /// Lists one directory (`path` empty for the root), for picking and scanning library directories; null when the plugin exports no `browse` (such a source stays out of the library).
+    /// Lists one directory (`path` empty for root), or null when the plugin does not export `browse`.
     pub async fn browse(plugin: PluginRef, path: String) -> Result<Option<BrowsePage>, String> {
-        invoke(plugin, "source.browse", move |p, s| async move {
-            source::browse(&p, s, &path).await
-        })
-        .await
+        run!(plugin, "source.browse", |p, s| source::browse(&p, s, &path))
     }
 
-    /// A film's detail; null when the source does not have it.
+    /// Returns a title's lines and episodes, or null when not found.
     pub async fn detail(plugin: PluginRef, id: String) -> Result<Option<SourceDetail>, String> {
-        invoke(plugin, "source.detail", move |p, s| async move {
-            source::detail(&p, s, &id).await
-        })
-        .await
+        run!(plugin, "source.detail", |p, s| source::detail(&p, s, &id))
     }
 
-    /// Turns one of this source's own episode URLs (`resolve: true`) into a media URL and headers; null when the plugin cannot.
+    /// Resolves a source-owned episode URL (`resolve: true`) into a playable URL and headers, or null.
     pub async fn resolve(plugin: PluginRef, url: String) -> Result<Option<Resolved>, String> {
-        invoke(plugin, "source.resolve", move |p, s| async move {
-            source::resolve(&p, s, &url).await
-        })
-        .await
+        run!(plugin, "source.resolve", |p, s| source::resolve(
+            &p, s, &url
+        ))
     }
 }
 
-/// Web resolving (the `resolver` extension point): turning a playback page and the like into a directly playable media URL by the site's host, shared across the playback sources.
+/// Web resolvers (`resolver` extension point): turning web playback pages into playable URLs by host.
 #[module]
 pub struct Resolvers;
 
 #[module]
 impl Resolvers {
-    /// Resolves `url`; null when the plugin cannot.
+    /// Resolves `url` into a playable URL and headers, or null when unhandled.
     pub async fn resolve(plugin: PluginRef, url: String) -> Result<Option<Resolved>, String> {
-        invoke(plugin, "resolver.resolve", move |p, s| async move {
-            resolver::resolve(&p, s, &url).await
-        })
-        .await
+        run!(plugin, "resolver.resolve", |p, s| resolver::resolve(
+            &p, s, &url
+        ))
     }
 }
 
-/// The theme (the `theme` extension point): the light or dark mode, the colors, the corner radii and the glass material.
+/// Themes (`theme` extension point): appearance, color overrides, corner radii, and glass shader.
 #[module]
 pub struct Themes;
 
 #[module]
 impl Themes {
-    /// The theme the plugin gives (tidied up).
+    /// Returns the plugin's normalized theme specification.
     pub async fn theme(plugin: PluginRef) -> Result<ThemeSpec, String> {
-        invoke(plugin, "theme.get", |p, s| async move {
-            theme::theme(&p, s).await
-        })
-        .await
+        run!(plugin, "theme.get", |p, s| theme::theme(&p, s))
     }
 }

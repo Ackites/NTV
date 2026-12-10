@@ -1,4 +1,4 @@
-//! The login use cases (the manifest's `@login`): starting a scan login and polling its result. The flow is described in `domain::login`, where [`crate::domain::LoginKind`] lives.
+//! QR code login use cases (`@login`): starting a scan session and polling its completion.
 
 use serde_json::{Value, json};
 
@@ -9,7 +9,6 @@ use crate::{
     infrastructure::script::Services,
 };
 
-/// Starts a scan login (`login.start()`): the QR content and the session.
 pub async fn start(plugin: &PluginRef, services: Services) -> Result<QrLogin, PluginError> {
     let (_, value) = runtime::call_login(plugin, "start", &[], services).await?;
     decode::<QrLogin>(value, "login.start")?
@@ -17,7 +16,6 @@ pub async fn start(plugin: &PluginRef, services: Services) -> Result<QrLogin, Pl
         .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.login_start")))
 }
 
-/// Polls the scan result (`login.poll(session)`); on success the config items handed back are normalized for the level the login declares, and not handing back the declared one is an error.
 pub async fn poll(
     plugin: &PluginRef,
     services: Services,
@@ -35,13 +33,10 @@ pub async fn poll(
     if status != LoginStatus::Done {
         return Ok(LoginPoll {
             status,
-            ..LoginPoll::default()
+            ..Default::default()
         });
     }
-    // call_login already confirmed @login is declared
-    let Some(spec) = &manifest.login else {
-        unreachable!()
-    };
+    let spec = manifest.login.as_ref().expect("call_login verified @login");
     let fields = match spec.level {
         ConfigLevel::Plugin => &manifest.settings,
         ConfigLevel::Instance => &manifest.fields,
@@ -61,24 +56,16 @@ pub async fn poll(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::*;
-    use crate::infrastructure::script::block_on;
+    use crate::{infrastructure::script::block_on, test_support};
 
-    /// `head` is the config item and @login lines of the declaration block.
     fn plugin(head: &str, body: &str, config: &[(&str, &str)]) -> PluginRef {
-        PluginRef {
-            source: format!(
+        test_support::plugin(
+            format!(
                 "// ==NTVPlugin==\n// @id l\n// @name 登录\n// @version 1\n// @api 2\n// @provides source\n{head}// ==/NTVPlugin==\n{body}"
             ),
-            config: config
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect::<BTreeMap<_, _>>(),
-            cancel: None,
-            language: None,
-        }
+            config,
+        )
     }
 
     const PLUGIN_LEVEL: &str = "// @setting COOKIE secret Cookie\n// @login qrcode COOKIE\n";
@@ -106,17 +93,14 @@ export const login = {
             (waiting.status, waiting.values.len()),
             (LoginStatus::Scanned, 0)
         );
-        // Only declared config items are adopted
         let done = block_on(poll(&p, Services::offline(), "ok")).unwrap();
         assert_eq!(done.status, LoginStatus::Done);
         assert_eq!(
             done.values,
             [("COOKIE".to_owned(), "a=1".to_owned())].into()
         );
-        // The config item the login declares was not handed back
         let e = block_on(poll(&p, Services::offline(), "bad")).unwrap_err();
         assert!(e.to_string().contains("「COOKIE」"), "{e}");
-        // Nothing is called without a declared @login
         let none = plugin("// @setting COOKIE secret Cookie\n", BODY, &[]);
         let e = block_on(start(&none, Services::offline())).unwrap_err();
         assert!(e.to_string().contains("@login"), "{e}");
@@ -124,7 +108,6 @@ export const login = {
 
     #[test]
     fn qr_login_at_instance_level_uses_instance_config() {
-        // One plugin reaching several cloud drives: the QR code of the chosen one is taken and the config items handed back are instance level
         let head = "// @field DRIVE select 网盘\n// @option DRIVE quark 夸克\n// @option DRIVE ali 阿里\n// @field COOKIE secret Cookie\n// @login qrcode COOKIE\n";
         let body = r#"export const source = { search() { return { items: [] }; }, detail() { return null; } };
 export const login = {

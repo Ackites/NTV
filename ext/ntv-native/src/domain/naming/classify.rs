@@ -1,108 +1,92 @@
-//! One directory level → the recognized videos and the subdirectories to descend into (shared by storage-like playback sources when scanning the library, finding videos and loading details).
+//! One directory level -> recognized works (movies, series, season folders, Blu-ray discs),
+//! subdirectories to descend into, and paired sidecar subtitles (shared by WebDAV, SMB, and drives).
 //!
-//! The rules:
-//! - A directory holding a BDMV folder is itself a disc movie (the plugin finds the feature inside BDMV/STREAM);
-//! - Videos are grouped by "title + season" (extras, trailers and samples do not count; a sample is also recognized by size: less than a tenth of the largest file).
-//!   When a file name yields no title ("2026.2160p.WEB-DL.mkv", "第05集.mp4") the folder's name is used;
-//! - Files with episode numbers are a series: several versions (4K, 1080P) become one line each, ordered by episode inside; without them it is a movie: one line per version,
-//!   with parts (CD1, 上 / 下) merged into one line;
-//! - When only one work is recognized in the directory and the folder name looks more like a title (it has a year or release tags, it is Chinese while the file name is not, or one contains the other),
-//!   the folder's name becomes the title and the file's becomes an alias ("生化危机：爆发夜/Resident.Evil.2026.mkv");
-//! - A season folder ("Season 1", "第2季（2026）【共16集】") is one season whose title is "this directory's title 第N季", listed again by the plugin;
-//!   extras, subtitle and system folders are skipped and the other subdirectories are descended into;
-//! - Subtitle files are paired with the videos ([`subtitles`](super::subtitles)): subtitle folders (Subs, 字幕) are listed in `subtitle_folders`,
-//!   and the plugin lists them and classifies their files once more with `folder` so they are paired together with this level's subtitles.
-//!
-//! Filing folder names such as categories, downloads and shares ("电影", "影视", "来自：分享") are not taken as titles.
+//! Heuristic invariants:
+//! - A directory containing a `BDMV` folder is a single Blu-ray disc work (plugin locates largest `.m2ts`).
+//! - Videos group by `(episodic, season, normalized title, movie year)`; extras/trailers/samples are
+//!   dropped (samples also detected by size: `< 1/10` of largest file and `< 1 GiB`, movies only).
+//! - Files with no parsed title (`2026.2160p.mkv`, `第05集.mp4`) inherit the folder's title/year;
+//!   generic filing folders (`电影`, `影视`, `来自：分享`) are never promoted as titles.
+//! - Episodic files become series (one line per version, ordered by episode); movies get one line per
+//!   version with multi-part files (`CD1`, `上`/`下`) merged into one line.
+//! - Single-work directories promote a richer folder name to title and demote the filename to alias.
+//! - Season subfolders (`Season 1`, `第2季`) become season works referencing `folder`; subtitle
+//!   folders (`Subs`, `字幕`) return in `subtitle_folders` for a second-pass `detail()` pairing.
 
 use std::collections::HashMap;
 
 use serde::Serialize;
 
-use super::parse::{ParsedName, Quality, parse_name};
+use super::parse::{ParsedName, parse_name};
 use super::subtitles::{WorkSubtitle, attach};
 use super::words::{has_cjk, is_generic_folder, is_skipped_folder, is_subtitle_folder, normalize};
 use crate::i18n::tr;
 
-/// One entry in the directory (as listed by the plugin).
+/// One directory entry provided by a storage plugin.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ShelfEntry {
     pub name: String,
     pub dir: bool,
-    /// The size in bytes; 0 when unknown.
     pub size: u64,
-    /// Which subtitle folder it is in (that folder's index in `entries`): such files only pair subtitles, they are not videos and are not descended into. None for this level.
+    /// Parent subtitle folder index in `entries`, or `None` for entries at this level.
     pub folder: Option<usize>,
 }
 
-/// The result of classifying.
+/// Classification output for one directory level.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shelf {
     pub works: Vec<Work>,
-    /// The subdirectories to descend into (their indices in `entries`).
     pub folders: Vec<usize>,
-    /// The indices in `entries` of the subtitle folders (Subs, 字幕): the plugin lists them in `detail` and classifies their files once more with `folder`.
     pub subtitle_folders: Vec<usize>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkKind {
+    #[default]
     Movie,
     Tv,
 }
 
-/// One recognized work.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// One recognized work within a directory.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Work {
-    /// The identity within this directory (stable across classifications of the same directory and folder name): the plugin puts it in the video id and finds the work again by it when the detail classifies once more.
     pub key: String,
     pub kind: WorkKind,
-    /// The title; a series carries "第N季" (scraping reads the season from it).
     pub title: String,
     pub aliases: Vec<String>,
     pub year: Option<String>,
     pub season: Option<u32>,
-    /// This work is a subdirectory (a season folder): its index in `entries`, with `lines` empty and the plugin listing that directory again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<usize>,
-    /// The name handed to classify as the folder name when listing that subdirectory (carrying the title, season and year).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
-    /// This directory is a Blu-ray disc (BDMV): `lines` is empty and the plugin finds the feature.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub disc: bool,
     pub lines: Vec<WorkLine>,
 }
 
-/// One line: one version.
+/// One playback version line (e.g. "4K HDR", "1080P").
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WorkLine {
-    /// The version name ("4K HDR", "1080P"); an empty string with a single version that carries no quality, where the plugin uses its own line name.
     pub name: String,
     pub files: Vec<WorkFile>,
 }
 
-/// One file in a line (an episode, a part or the feature).
+/// One playable file within a version line.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WorkFile {
-    /// Its index in `entries`.
     pub index: usize,
-    /// The episode name: "第3集", "第1部分", "正片".
     pub name: String,
-    /// The external subtitles paired with it (Chinese first).
     pub subtitles: Vec<WorkSubtitle>,
-    /// Parsed episode number carried forward from `group_videos` so subtitle pairing never re-parses filenames.
     #[serde(skip)]
     pub(super) episode: Option<u32>,
 }
 
-/// The folder name as context.
 struct Context {
     parsed: ParsedName,
-    /// Usable as a title (not empty and not a filing folder).
     usable: bool,
 }
 
@@ -120,27 +104,28 @@ impl Context {
     }
 }
 
-/// A group of videos: the files of one work (title + series or not + season, plus the year for a movie).
 struct Group {
     title: String,
     aliases: Vec<String>,
     year: Option<String>,
     episodic: bool,
     season: Option<u32>,
-    /// The title came from the folder name.
     from_folder: bool,
     files: Vec<(usize, ParsedName, u64)>,
 }
 
-/// How one work is identified: series or not, season and the normalized title, plus the year for a movie (a series' year does not group).
+/// Key identifying a work group: `(episodic, season, normalized title, movie year)`.
+/// Indexed in a `HashMap` so directories with thousands of videos classify in O(N) instead of O(N^2).
+/// Series omit year from the key because multi-year seasons share one series group.
 type GroupKey = (bool, Option<u32>, String, Option<String>);
 
-/// A sample: less than a tenth of the largest file and itself under 1 GB (the largest file being at least 300 MB).
+/// Size-based sample detection thresholds: a movie file `< 1/10` of the largest file in the folder
+/// and `< 1 GiB` (when the largest file is `>= 300 MiB`) is skipped as a sample clip.
 const SAMPLE_RATIO: u64 = 10;
 const SAMPLE_FLOOR: u64 = 300 * 1024 * 1024;
 const SAMPLE_CEILING: u64 = 1024 * 1024 * 1024;
 
-/// Classifies one directory level: `folder` is the directory's name (an empty string for the root) and `entries` are the listed entries.
+/// Classifies one directory level given its folder name (empty for root) and listed entries.
 pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
     let context = Context::new(folder);
     if entries
@@ -151,21 +136,17 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
             .named()
             .map(|c| Work {
                 key: "disc".into(),
-                kind: WorkKind::Movie,
                 title: c.title.clone(),
                 aliases: c.aliases.clone(),
                 year: c.year.clone(),
-                season: None,
-                folder: None,
-                context: None,
                 disc: true,
-                lines: Vec::new(),
+                ..Default::default()
             })
             .into_iter()
             .collect();
         return Shelf {
             works,
-            ..Shelf::default()
+            ..Default::default()
         };
     }
 
@@ -191,17 +172,14 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
         }
         if is_subtitle_folder(&e.name) {
             subtitle_folders.push(index);
-            continue;
-        }
-        if is_skipped_folder(&e.name) {
-            continue;
-        }
-        match season_folder(&context, &e.name) {
-            Some(work) => works.push(Work {
-                folder: Some(index),
-                ..work
-            }),
-            None => folders.push(index),
+        } else if !is_skipped_folder(&e.name) {
+            match season_folder(&context, &e.name) {
+                Some(work) => works.push(Work {
+                    folder: Some(index),
+                    ..work
+                }),
+                None => folders.push(index),
+            }
         }
     }
     works.sort_by_cached_key(|w| (normalize(&w.title), w.season));
@@ -212,7 +190,6 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
     }
 }
 
-/// The groups of videos. Groups are indexed by [`GroupKey`]: in a directory filing thousands of videos every file has to find its group, and comparing one by one would be quadratic.
 fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
     let largest = entries
         .iter()
@@ -231,7 +208,7 @@ fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
             continue;
         }
         let episodic = parsed.episode.is_some();
-        // Samples: movies only (the episodes of a series differ in size a lot)
+        // Size-based sample check applies to movies only (series episodes naturally vary in size).
         if !episodic
             && largest >= SAMPLE_FLOOR
             && e.size > 0
@@ -240,7 +217,6 @@ fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
         {
             continue;
         }
-        // When the title comes from the folder, the folder's year may be used too
         let (title, aliases, from_folder, folder_year) = if parsed.title.is_empty() {
             match context.named() {
                 Some(c) => (c.title.clone(), c.aliases.clone(), true, c.year.clone()),
@@ -249,17 +225,16 @@ fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
         } else {
             (parsed.title.clone(), parsed.aliases.clone(), false, None)
         };
-        let season = if episodic {
-            parsed.season.or(context.parsed.season)
-        } else {
-            None
-        };
+        let season = episodic
+            .then(|| parsed.season.or(context.parsed.season))
+            .flatten();
+        // Inherit folder year only when the title itself came from the folder name.
         let year = parsed.year.clone().or(folder_year);
         let key = (
             episodic,
             season,
             normalize(&title),
-            if episodic { None } else { year.clone() },
+            (!episodic).then(|| year.clone()).flatten(),
         );
         let slot = *index.entry(key).or_insert_with(|| {
             groups.push(Group {
@@ -274,9 +249,7 @@ fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
             groups.len() - 1
         });
         let group = &mut groups[slot];
-        if !aliases.is_empty() {
-            merge_aliases(&mut group.aliases, &group.title, &aliases);
-        }
+        merge_aliases(&mut group.aliases, &group.title, &aliases);
         if group.year.is_none() {
             group.year = year;
         }
@@ -285,17 +258,13 @@ fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
     merge_undated(groups)
 }
 
-/// Merges the group of a same-named movie without a year into the only group with one (several versions of one movie, some without a year in their names).
-/// Groups without a year all have different titles (they were already merged when grouping), so only movies with a year are searched, indexed by title.
 fn merge_undated(groups: Vec<Group>) -> Vec<Group> {
     let (undated, mut out): (Vec<Group>, Vec<Group>) = groups
         .into_iter()
         .partition(|g| !g.episodic && g.year.is_none());
     let mut dated: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, g) in out.iter().enumerate() {
-        if !g.episodic {
-            dated.entry(normalize(&g.title)).or_default().push(i);
-        }
+    for (i, g) in out.iter().enumerate().filter(|(_, g)| !g.episodic) {
+        dated.entry(normalize(&g.title)).or_default().push(i);
     }
     for g in undated {
         match dated.get(&normalize(&g.title)).map(Vec::as_slice) {
@@ -319,12 +288,6 @@ fn merge_aliases(into: &mut Vec<String>, title: &str, more: &[String]) {
     }
 }
 
-/**
- * Whether this directory is one movie's release folder: the folder name carries a year or a release tag ("生化危机：爆发夜 .HDR&杜比视界 高码率")
- * and it holds movies only (no episodes), all of the same year (the folder's own year having to match too).
- * If so, several differently written file names ("Resident.Evil.2026...", "Resident Evil 2026 (2026)..." and "生化危机：爆发夜.4K...") are versions of one film.
- * A collection folder holding several films is split by year and is not merged when the years differ or none is written.
- */
 fn is_release_folder(folder: &ParsedName, groups: &[Group]) -> bool {
     if groups.len() < 2
         || !(folder.year.is_some() || folder.tagged)
@@ -336,30 +299,23 @@ fn is_release_folder(folder: &ParsedName, groups: &[Group]) -> bool {
         .iter()
         .filter_map(|g| g.year.as_deref())
         .chain(folder.year.as_deref());
-    match years.next() {
-        Some(first) => years.all(|y| y == first),
-        None => false,
-    }
+    years.next().is_some_and(|first| years.all(|y| y == first))
 }
 
-/// Merges several groups into one: the title comes from the group with the most files (the folder name takes over afterwards), the other titles become aliases and all the files join.
 fn merge_groups(mut groups: Vec<Group>) -> Group {
     groups.sort_by_key(|g| std::cmp::Reverse(g.files.len()));
     let mut rest = groups.into_iter();
     let mut first = rest.next().expect("at least two groups");
+    let title = first.title.clone();
     for g in rest {
-        let title = first.title.clone();
         merge_aliases(&mut first.aliases, &title, &[g.title]);
         merge_aliases(&mut first.aliases, &title, &g.aliases);
-        if first.year.is_none() {
-            first.year = g.year;
-        }
+        first.year = first.year.or(g.year);
         first.files.extend(g.files);
     }
     first
 }
 
-/// Whether the folder's name should be the title when it is the only work in the directory.
 fn should_promote(folder: &ParsedName, group: &Group) -> bool {
     if group.from_folder {
         return false;
@@ -372,7 +328,6 @@ fn should_promote(folder: &ParsedName, group: &Group) -> bool {
         || t.contains(&f)
 }
 
-/// The title becomes the folder's and the old one an alias; a year in the folder name wins.
 fn promote(folder: &ParsedName, group: &mut Group) {
     let mut aliases = folder.aliases.clone();
     let previous = std::mem::replace(&mut group.title, folder.title.clone());
@@ -388,26 +343,22 @@ fn promote(folder: &ParsedName, group: &mut Group) {
     group.from_folder = true;
 }
 
-/// Whether a subdirectory is a season of this series, giving that season when it is (`folder` is filled in by the caller).
 fn season_folder(context: &Context, name: &str) -> Option<Work> {
     let show = context.named()?;
     let parsed = parse_name(name);
     let season = parsed.season?;
+    let parsed_norm = normalize(&parsed.title);
     let same_show = parsed.title.is_empty()
-        || normalize(&parsed.title) == normalize(&show.title)
-        || show
-            .aliases
-            .iter()
-            .any(|a| normalize(a) == normalize(&parsed.title));
+        || parsed_norm == normalize(&show.title)
+        || show.aliases.iter().any(|a| normalize(a) == parsed_norm);
     if parsed.episode.is_some() || !same_show {
         return None;
     }
     let title = tr!("media.title_season", title = show.title, season = season);
     let year = parsed.year.or_else(|| show.year.clone());
-    let context = match &year {
-        Some(y) => format!("{title} ({y})"),
-        None => title.clone(),
-    };
+    let context = year
+        .as_deref()
+        .map_or_else(|| title.clone(), |y| format!("{title} ({y})"));
     Some(Work {
         key: format!("s:{season}"),
         kind: WorkKind::Tv,
@@ -415,28 +366,28 @@ fn season_folder(context: &Context, name: &str) -> Option<Work> {
         aliases: show.aliases.clone(),
         year,
         season: Some(season),
-        folder: None,
         context: Some(context),
-        disc: false,
-        lines: Vec::new(),
+        ..Default::default()
     })
 }
 
-/// A group → a work.
 fn work_of(group: Group) -> Work {
     let normalized = normalize(&group.title);
     let (kind, key, title, lines) = if group.episodic {
-        let title = match group.season {
-            Some(s) => tr!("media.title_season", title = group.title, season = s),
-            None => group.title.clone(),
-        };
-        let key = format!("t:{normalized}:{}", group.season.unwrap_or(0));
-        (WorkKind::Tv, key, title, episode_lines(group.files))
+        let title = group.season.map_or_else(
+            || group.title.clone(),
+            |s| tr!("media.title_season", title = group.title, season = s),
+        );
+        (
+            WorkKind::Tv,
+            format!("t:{normalized}:{}", group.season.unwrap_or(0)),
+            title,
+            episode_lines(group.files),
+        )
     } else {
-        let key = format!("m:{normalized}:{}", group.year.as_deref().unwrap_or(""));
         (
             WorkKind::Movie,
-            key,
+            format!("m:{normalized}:{}", group.year.as_deref().unwrap_or("")),
             group.title.clone(),
             movie_lines(group.files),
         )
@@ -448,19 +399,15 @@ fn work_of(group: Group) -> Work {
         aliases: group.aliases,
         year: group.year,
         season: group.season.filter(|_| group.episodic),
-        folder: None,
-        context: None,
-        disc: false,
         lines,
+        ..Default::default()
     }
 }
 
-/// Higher quality first, then by file size.
 fn by_quality(a: &(usize, ParsedName, u64), b: &(usize, ParsedName, u64)) -> std::cmp::Ordering {
     (b.1.quality.rank(), b.2).cmp(&(a.1.quality.rank(), a.2))
 }
 
-/// A movie: parts are merged into one line, otherwise every version gets its own (same-named versions told apart by source or index).
 fn movie_lines(mut files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
     if files.iter().any(|f| f.1.part.is_some()) {
         files.sort_by(|a, b| a.1.part.cmp(&b.1.part).then_with(|| by_quality(a, b)));
@@ -479,12 +426,7 @@ fn movie_lines(mut files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
         return vec![WorkLine { name, files }];
     }
     files.sort_by(by_quality);
-    let names = distinct_names(
-        files
-            .iter()
-            .map(|f| (f.1.version.clone(), f.1.quality))
-            .collect(),
-    );
+    let names = distinct_names(&files);
     files
         .into_iter()
         .zip(names)
@@ -500,84 +442,66 @@ fn movie_lines(mut files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
         .collect()
 }
 
-/// Deduplicates version names in O(V): a repeated one gains its source, then an index; a single one is left as it is (possibly empty).
-fn distinct_names(versions: Vec<(String, Quality)>) -> Vec<String> {
-    if versions.len() <= 1 {
-        return versions.into_iter().map(|(n, _)| n).collect();
+/// Deduplicates version names: repeated labels gain their source, then an index.
+fn distinct_names(files: &[(usize, ParsedName, u64)]) -> Vec<String> {
+    if files.len() <= 1 {
+        return files.iter().map(|(_, p, _)| p.version.clone()).collect();
     }
-    let mut raw_counts: HashMap<&str, usize> = HashMap::with_capacity(versions.len());
-    for (name, _) in &versions {
-        *raw_counts.entry(name.as_str()).or_insert(0) += 1;
+    let mut counts: HashMap<&str, usize> = HashMap::with_capacity(files.len());
+    for (_, p, _) in files {
+        *counts.entry(p.version.as_str()).or_insert(0) += 1;
     }
-    let with_source: Vec<String> = versions
+    let with_source: Vec<String> = files
         .iter()
-        .map(|(name, q)| match q.source {
-            Some(source) if raw_counts[name.as_str()] > 1 => {
-                if name.is_empty() {
-                    source.to_string()
+        .map(|(_, p, _)| match p.quality.source {
+            Some(src) if counts[p.version.as_str()] > 1 => {
+                if p.version.is_empty() {
+                    src.to_string()
                 } else {
-                    format!("{name} {source}")
+                    format!("{} {src}", p.version)
                 }
             }
-            _ => {
-                if name.is_empty() {
-                    tr!("media.version")
-                } else {
-                    name.clone()
-                }
-            }
+            _ if p.version.is_empty() => tr!("media.version"),
+            _ => p.version.clone(),
         })
         .collect();
-    let mut final_counts: HashMap<&str, usize> = HashMap::with_capacity(with_source.len());
+    let mut totals: HashMap<&str, usize> = HashMap::with_capacity(with_source.len());
     for name in &with_source {
-        *final_counts.entry(name.as_str()).or_insert(0) += 1;
+        *totals.entry(name.as_str()).or_insert(0) += 1;
     }
     let mut seen: HashMap<&str, usize> = HashMap::with_capacity(with_source.len());
     with_source
         .iter()
         .map(|name| {
-            let entry = seen.entry(name.as_str()).or_insert(0);
-            let n = *entry;
-            *entry += 1;
-            if n == 0 && final_counts[name.as_str()] == 1 {
+            let n = seen.entry(name.as_str()).or_insert(0);
+            *n += 1;
+            if *n == 1 && totals[name.as_str()] == 1 {
                 name.clone()
             } else {
-                format!("{name} {}", n + 1)
+                format!("{name} {}", *n)
             }
         })
         .collect()
 }
 
-/// A series: one line per version (higher quality first) with the episodes ordered inside.
 fn episode_lines(mut files: Vec<(usize, ParsedName, u64)>) -> Vec<WorkLine> {
-    struct VersionBucket {
-        version: String,
-        items: Vec<(usize, Option<u32>)>,
-    }
-
     files.sort_by(by_quality);
     let mut by_version: HashMap<String, usize> = HashMap::new();
-    let mut buckets: Vec<VersionBucket> = Vec::new();
+    let mut buckets = Vec::new();
     for (index, parsed, _) in files {
-        if let Some(&slot) = by_version.get(&parsed.version) {
-            buckets[slot].items.push((index, parsed.episode));
-        } else {
-            let slot = buckets.len();
-            by_version.insert(parsed.version.clone(), slot);
-            buckets.push(VersionBucket {
-                version: parsed.version,
-                items: vec![(index, parsed.episode)],
-            });
-        }
+        let slot = *by_version.entry(parsed.version.clone()).or_insert_with(|| {
+            buckets.push((parsed.version, Vec::new()));
+            buckets.len() - 1
+        });
+        buckets[slot].1.push((index, parsed.episode));
     }
     buckets
         .into_iter()
-        .map(|mut bucket| {
-            bucket.items.sort_by_key(|&(index, ep)| (ep, index));
+        .map(|(name, mut items)| {
+            items.sort_by_key(|&(index, ep)| (ep, index));
             WorkLine {
-                name: bucket.version,
-                files: bucket
-                    .items
+                name,
+                files: items
                     .into_iter()
                     .map(|(index, episode)| WorkFile {
                         index,

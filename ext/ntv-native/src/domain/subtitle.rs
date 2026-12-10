@@ -1,9 +1,12 @@
-//! External subtitles: the subtitle files an episode ([`Episode`](super::Episode)) or a resolved URL ([`Resolved`](super::Resolved)) carries,
-//! such as a fansub group's srt / ass or a subtitle file in a cloud drive named like the video. The player lists them among "Subtitles" together with the ones inside the source.
+//! External subtitles attached to episodes ([`super::Episode`]) and resolved URLs ([`super::Resolved`]).
 //!
-//! A plugin writes `subtitles: [{ url, name?, language?, format? }]`: URLs may only be http(s) or smb (subtitles sitting next to a video in an SMB share); when the format is omitted it is inferred from the URL's extension,
-//! and one whose format cannot be recognized is dropped (the player would not know how to parse it); a badly written entry only loses itself. Deduplicated by URL, at most [`MAX_SUBTITLES`].
-//! The subtitle files are fetched with this episode's request headers (so on the same site as the video the Referer, Cookie and so on still apply).
+//! A plugin writes `subtitles: [{ url, name?, language?, format? }]`: URLs may only be `http(s)`
+//! or `smb` (sidecar subtitles in an SMB share). When `format` is omitted it is inferred from the
+//! URL path extension; entries with an unrecognized format are dropped individually because the
+//! player cannot parse them. Subtitles are fetched with the episode's request headers so site
+//! `Referer`/`Cookie` headers still apply.
+
+use std::collections::HashSet;
 
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -11,24 +14,20 @@ use serde::{Deserialize, Serialize};
 use super::media::{clean, lenient};
 use crate::i18n::tr;
 
-/// At most this many external subtitles per episode.
 pub const MAX_SUBTITLES: usize = 20;
 
-/// The subtitle format: it decides which parser the player uses (ASS / SSA go to libass).
+/// Subtitle parser format (shared by external subtitles and filename-based subtitle pairing).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SubtitleFormat {
-    /// SubRip (.srt).
     Srt,
-    /// Advanced SubStation Alpha / SubStation Alpha (.ass, .ssa).
     Ass,
-    /// WebVTT (.vtt).
     Vtt,
 }
 
 impl SubtitleFormat {
-    /// The format name a plugin wrote: case insensitive, possibly with spaces and a leading dot.
-    fn parse(text: &str) -> Option<Self> {
+    /// Parses a format or file extension (`srt`, `subrip`, `ass`, `ssa`, `vtt`, `webvtt`).
+    pub(super) fn parse(text: &str) -> Option<Self> {
         match text
             .trim()
             .trim_start_matches('.')
@@ -42,32 +41,37 @@ impl SubtitleFormat {
         }
     }
 
-    /// Infers it from the extension of the URL's path (ignoring the query string and fragment).
+    /// Parses a strict file extension (no `subrip`/`webvtt` aliases), used for filename matching.
+    pub(super) fn from_extension(ext: &str) -> Option<Self> {
+        if ext.eq_ignore_ascii_case("srt") {
+            Some(Self::Srt)
+        } else if ext.eq_ignore_ascii_case("ass") || ext.eq_ignore_ascii_case("ssa") {
+            Some(Self::Ass)
+        } else if ext.eq_ignore_ascii_case("vtt") {
+            Some(Self::Vtt)
+        } else {
+            None
+        }
+    }
+
     fn of_url(url: &str) -> Option<Self> {
         let path = url.split(['?', '#']).next().unwrap_or_default();
         let ext = path.rsplit_once('.')?.1;
-        // An extension cannot contain a path separator (for a URL without an extension such as `https://a.com/sub`)
-        if ext.contains('/') {
-            return None;
-        }
-        Self::parse(ext)
+        // Reject dots in earlier path segments (e.g. `https://a.com/dir.srt/sub`).
+        (!ext.contains('/')).then(|| Self::parse(ext)).flatten()
     }
 }
 
-/// One external subtitle.
+/// One normalized external subtitle.
 #[derive(Debug, Clone, PartialEq, JsObject, Deserialize, Serialize)]
 #[serde(try_from = "RawSubtitle")]
 pub struct Subtitle {
-    /// The subtitle file URL (http / https, or smb:// inside an SMB share).
     pub url: String,
-    /// The display name, such as "简体中文（字幕组）"; when omitted the player names it by language.
     pub name: Option<String>,
-    /// The language (BCP 47, such as `zh-Hans` or `en`): without a name it is what shows "中文" or "英语".
     pub language: Option<String>,
     pub format: SubtitleFormat,
 }
 
-/// One subtitle as a plugin writes it: `lang` is shorthand for `language`.
 #[derive(Deserialize)]
 struct RawSubtitle {
     #[serde(deserialize_with = "lenient::string")]
@@ -89,7 +93,7 @@ impl TryFrom<RawSubtitle> for Subtitle {
         if !super::source::is_fetchable(&lower) {
             return Err(tr!("subtitles.url", url = url));
         }
-        // A written format wins (the URL may have no extension); an unrecognized one falls back to the extension
+        // Explicit format wins (signed URLs may lack an extension); unrecognized values fall back to extension.
         let format = raw
             .format
             .as_deref()
@@ -105,9 +109,9 @@ impl TryFrom<RawSubtitle> for Subtitle {
     }
 }
 
-/// A list of subtitles: deduplicated by URL (the first one stays), at most [`MAX_SUBTITLES`]. Unreadable items were already skipped at deserialization.
+/// Deduplicates subtitles by URL (first wins), capped at [`MAX_SUBTITLES`].
 pub(super) fn clean_subtitles(subtitles: Vec<Subtitle>) -> Vec<Subtitle> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     subtitles
         .into_iter()
         .filter(|s| seen.insert(s.url.clone()))
@@ -127,8 +131,11 @@ mod tests {
             #[serde(deserialize_with = "lenient::list")]
             subtitles: Vec<Subtitle>,
         }
-        let holder: Holder = serde_json::from_value(json!({ "subtitles": v })).unwrap();
-        clean_subtitles(holder.subtitles)
+        clean_subtitles(
+            serde_json::from_value::<Holder>(json!({ "subtitles": v }))
+                .unwrap()
+                .subtitles,
+        )
     }
 
     #[test]
@@ -148,12 +155,21 @@ mod tests {
                 SubtitleFormat::Srt,
                 SubtitleFormat::Vtt,
                 SubtitleFormat::Srt,
-                SubtitleFormat::Ass
+                SubtitleFormat::Ass,
             ]
         );
-        assert_eq!(s[0].url, "https://a.com/ep1.chs.ASS?sign=1");
-        assert_eq!(s[0].name.as_deref(), Some("简体"));
-        assert_eq!(s[0].language.as_deref(), Some("zh-Hans"));
+        assert_eq!(
+            (
+                s[0].url.as_str(),
+                s[0].name.as_deref(),
+                s[0].language.as_deref()
+            ),
+            (
+                "https://a.com/ep1.chs.ASS?sign=1",
+                Some("简体"),
+                Some("zh-Hans")
+            )
+        );
         assert_eq!((s[1].name.as_ref(), s[1].language.as_ref()), (None, None));
     }
 
@@ -166,7 +182,6 @@ mod tests {
             { "name": "没有地址" },
             "https://a.com/2.srt",
             { "url": "https://a.com/3.srt", "name": 3 },
-            // A subtitle sitting next to the video in an SMB share
             { "url": "smb://nas/影视/片.chs.srt" },
         ]));
         assert_eq!(s.len(), 2);
@@ -175,7 +190,6 @@ mod tests {
             (s[1].url.as_str(), s[1].format),
             ("smb://nas/影视/片.chs.srt", SubtitleFormat::Srt)
         );
-        // Empty when it is not an array
         assert!(list(json!("https://a.com/1.srt")).is_empty());
     }
 

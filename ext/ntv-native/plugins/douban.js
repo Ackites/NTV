@@ -11,25 +11,20 @@
 // @imageReferer https://m.douban.com/
 // ==/NTVPlugin==
 
-// The built-in media library plugin, and an example of how to write one. The contract (see docs/plugins/catalog.md) lives in the exported catalog object:
-// - home()              → the home sections [{ id, title, layout, list | items }]
-// - list(id, page)      → { items: Media[], hasMore } (the list of a home section or a category tile comes back here)
-// - detail(id)          → MediaDetail | null (sections decides the sections of the detail body)
-// - search(kw, page)    → { items: Media[], hasMore }
-// Going online is only possible through the host's http.get(url, headers?), which returns the response text and throws an error with a reason in the app's language (and a code) on failure.
+// Built-in Douban catalog plugin (m.douban.com mobile API) and reference example of `NTV.Catalog`.
+// Entry IDs use `"kind/douban_id"` so `detail()` and `related()` dispatch to the right endpoint.
 
 const API = "https://m.douban.com/rexxar/api/v2";
 const HEADERS = { Referer: "https://m.douban.com/movie/" };
 const PAGE_SIZE = 20;
-/** An entry id is written "kind/douban id" and `detail` picks its API by it. */
 const KINDS = ["movie", "tv"];
 const DIGITS = /^\d+$/;
 const YEAR_PREFIX = /^(\d{4})\b/;
 const ROLE_PREFIX = /^饰\s*/;
 const PHOTO_FULL = /^(https:\/\/img\d\.doubanio\.com)\/view\/photo\/[^/]+\/public\/(p\d+)\.\w+/;
 const PHOTO_ID = /\/public\/(p\d+)\./;
+const REGION_MARK = /\s*[(（](港|台|中国香港|中国台湾|大陆|中国大陆|新加坡|马来西亚|港台)[)）]$/;
 
-/** The list rows of the home page (Douban's subject_collection) in order; the first is the hero (the first row of landscape still cards when there is no playback history). */
 /** @type {[string, { en: string, zh: string }][]} */
 const ROWS = [
   ["movie_real_time_hotest", { en: "Trending movies", zh: "实时热门电影" }],
@@ -43,7 +38,6 @@ const ROWS = [
   ["movie_top250", { en: "Douban Top 250", zh: "豆瓣电影 Top250" }],
 ];
 
-/** Category tiles: tapping one opens its list; icon is the icon on the tile. */
 const CATEGORIES = [
   { list: "tv_domestic", title: { en: "Chinese series", zh: "国产剧" }, icon: "tv" },
   { list: "tv_american", title: { en: "US series", zh: "美剧" }, icon: "clapper" },
@@ -53,7 +47,6 @@ const CATEGORIES = [
   { list: "show_hot", title: { en: "Variety shows", zh: "综艺" }, icon: "mic" },
 ];
 
-/** The home page: a row of large still cards, then the category tiles and then one poster row per list (the entries come from `list`, which the host calls on demand), titled in the app's language. */
 function home() {
   const [[heroId, heroTitle], ...rest] = ROWS;
   return [
@@ -88,12 +81,9 @@ async function detail(id) {
   const [kind, sid] = String(id).split("/");
   if (!KINDS.includes(kind) || !DIGITS.test(sid || "")) return null;
   const path = `/${kind}/${sid}`;
-  // Fetch subject, credits and stills in parallel (1 RTT instead of 2); cast and stills are optional.
+  // Fetch subject, credits, and stills in parallel (1 RTT); credits/stills are optional.
   const [subjectRes, credits, photos] = await Promise.all([
-    get(path).then(
-      (value) => ({ value, error: null }),
-      (error) => ({ value: null, error }),
-    ),
+    get(path).then((value) => ({ value, error: null }), (error) => ({ value: null, error })),
     get(`${path}/credits`).catch(() => null),
     get(`${path}/photos?start=0&count=30`).catch(() => null),
   ]);
@@ -102,22 +92,14 @@ async function detail(id) {
     throw subjectRes.error;
   }
   const subject = subjectRes.value;
-  const people = (credits && credits.items) || [];
-  const directors = [];
-  const cast = [];
-  for (const p of people) {
-    if (p.category === "导演") directors.push(person(p));
-    else if (p.category === "演员" && cast.length < 20) cast.push(person(p));
-  }
-  const backdrops = [];
-  for (const p of (photos && photos.photos) || []) {
-    if (p.image && p.image.large && p.image.large.width > p.image.large.height) {
-      const url = photo(p.image.large.url, "l");
-      if (url) backdrops.push(url);
-    }
-  }
+  const people = credits?.items || [];
+  const directors = people.filter((p) => p.category === "导演").map(person);
+  const cast = people.filter((p) => p.category === "演员").slice(0, 20).map(person);
+  const backdrops = (photos?.photos || [])
+    .filter((p) => p.image?.large && p.image.large.width > p.image.large.height)
+    .map((p) => photo(p.image.large.url, "l"))
+    .filter(Boolean);
   const base = media(subject, kind);
-  // Facts: aliases, the release date (the first airing for a series) and the language; missing ones are left out
   const facts = [
     [i18n.pick({ en: "Also known as", zh: "又名" }), (subject.aka || []).slice(0, 3).join(" / ")],
     [kind === "tv" ? i18n.pick({ en: "First aired", zh: "首播" }) : i18n.pick({ en: "Release date", zh: "上映日期" }), (subject.pubdate || []).join(" / ")],
@@ -127,8 +109,8 @@ async function detail(id) {
     .map(([label, value]) => ({ label, value }));
   return {
     ...base,
-    // The aliases and the Douban id are used to match playback sources (resource sites usually carry the Douban id)
-    aliases: (subject.aka || []).map(stripRegion),
+    // Aliases (with trailing region tags stripped) and Douban id drive playback-source matching.
+    aliases: (subject.aka || []).map((name) => String(name).replace(REGION_MARK, "")),
     ids: { douban: sid },
     backdrop: backdrops[0] || base.backdrop,
     subtitle: subject.card_subtitle || null,
@@ -140,7 +122,6 @@ async function detail(id) {
     directors,
     cast,
     backdrops,
-    // The detail body: synopsis, cast, facts, stills and related (the built-in sections referred to by their reserved ids)
     sections: [
       { id: "overview" },
       { id: "people" },
@@ -151,32 +132,30 @@ async function detail(id) {
   };
 }
 
-/** Related: Douban's "people who like this also like". A few entries have none (the API answers 404), which gives an empty list. */
+/** Recommendations ("people who like this also like"); 404 means none available. */
 async function related(id) {
   const [kind, sid] = String(id).split("/");
   if (!KINDS.includes(kind) || !DIGITS.test(sid || "")) return [];
-  let data;
   try {
-    data = await get(`/${kind}/${sid}/recommendations`);
+    const data = await get(`/${kind}/${sid}/recommendations`);
+    return (Array.isArray(data) ? data : []).filter((s) => KINDS.includes(s.type)).map((s) => media(s, s.type));
   } catch (e) {
     if (e?.code === "HTTP" && e.status === 404) return [];
     throw e;
   }
-  return (Array.isArray(data) ? data : []).filter((s) => KINDS.includes(s.type)).map((s) => media(s, s.type));
 }
 
-/** The entry fields shared by list items, search results and details. */
 function media(s, kind) {
-  const rating = s.rating && s.rating.count > 0 && s.rating.value > 0 ? s.rating.value : null;
-  // The poster: most APIs put it in pic.large, some movie lists (in theaters, Douban popular) only have cover.url and search results have cover_url
-  const pic = (s.pic && s.pic.large) || (s.cover && s.cover.url) || s.cover_url;
+  const rating = s.rating?.count > 0 && s.rating.value > 0 ? s.rating.value : null;
+  // Different Douban endpoints put posters under `pic.large`, `cover.url`, or `cover_url`.
+  const pic = s.pic?.large || s.cover?.url || s.cover_url;
   return {
     id: `${kind}/${s.id}`,
     kind,
     title: s.title,
     originalTitle: s.original_title || null,
-    // Some lists (Top250 for one) have no year, only a subtitle starting with it: "1994 / 美国 / …"
-    year: s.year || ((YEAR_PREFIX.exec(s.card_subtitle || "") || [])[1] || null),
+    // Lists like Top 250 omit `year` and only prefix `card_subtitle` with `"1994 / ..."`.
+    year: s.year || YEAR_PREFIX.exec(s.card_subtitle || "")?.[1] || null,
     rating,
     poster: photo(pic, "m_ratio_poster"),
     backdrop: photo((s.photos || [])[0], "l"),
@@ -185,22 +164,12 @@ function media(s, kind) {
   };
 }
 
-/** The region tag at the end of an alias: "月黑高飞(港)", "刺激1995(台)". */
-const REGION_MARK = /\s*[(（](港|台|中国香港|中国台湾|大陆|中国大陆|新加坡|马来西亚|港台)[)）]$/;
-
-function stripRegion(name) {
-  return String(name).replace(REGION_MARK, "");
-}
-
 function person(p) {
   const role = (p.simple_character || "").replace(ROLE_PREFIX, "");
-  return { name: p.name, role: role && role !== p.category ? role : null, avatar: (p.avatar && p.avatar.large) || null };
+  return { name: p.name, role: role && role !== p.category ? role : null, avatar: p.avatar?.large || null };
 }
 
-/**
- * Turns a Douban image URL into a given size: m_ratio_poster (poster), l (large).
- * A search result's cover is a small signed image with scaling parameters (120 high), rewritten into the normal URL by image id.
- */
+/** Rewrites Douban image URLs (including signed 120px search thumbnails) to `m_ratio_poster` or `l`. */
 function photo(url, size) {
   if (!url) return null;
   const m = PHOTO_FULL.exec(url);
@@ -209,9 +178,7 @@ function photo(url, size) {
   return id ? `https://img3.doubanio.com/view/photo/${size}/public/${id[1]}.jpg` : url;
 }
 
-async function get(path) {
-  return JSON.parse(await http.get(API + path, HEADERS));
-}
+const get = async (path) => JSON.parse(await http.get(API + path, HEADERS));
 
 /** @type {NTV.Catalog} */
 export const catalog = { home, list, search, detail, related };

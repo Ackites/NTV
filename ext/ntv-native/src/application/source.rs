@@ -1,21 +1,17 @@
-//! The playback source use cases (the `source` extension point): searching videos by title on one playback source instance and fetching a video's lines and episodes.
-//!
-//! An instance is a plugin plus one set of instance config items (such as a resource site's API URL), passed in through [`PluginRef::config`].
-//! Adding an instance tests the connection and normalizes the instance config items with [`validate`] (`source.validate()`).
-//! An episode marked `resolve: true` is handed to the same plugin by [`resolve`] before playback to become a media URL (`source.resolve(url)`).
+//! Playback source use cases (`source` extension point): instance validation, search, directory
+//! browsing for the library, detail fetching, and per-source episode URL resolution.
 
 use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use super::runtime::{self, PluginError, PluginRef, page_parts};
+use super::runtime::{self, PluginError, PluginRef};
 use crate::i18n::tr;
 use crate::{
     domain::{BrowsePage, Capability, RawBrowse, Resolved, SourceDetail, SourceItem, SourcePage},
     infrastructure::script::{ScriptError, Services},
 };
 
-/// Tests whether the instance config items work (`source.validate()`, passing when not exported) and returns the instance config items the plugin normalized.
 pub async fn validate(
     plugin: &PluginRef,
     services: Services,
@@ -23,7 +19,6 @@ pub async fn validate(
     runtime::validate(plugin, runtime::Scope::Instance, services).await
 }
 
-/// Page `page` of a search by keyword; the plugin is not called with an empty keyword.
 pub async fn search(
     plugin: &PluginRef,
     services: Services,
@@ -34,18 +29,18 @@ pub async fn search(
     if keyword.is_empty() {
         return Ok(SourcePage::default());
     }
-    let args = [json!(keyword), json!(page.max(1))];
-    let value = runtime::call(plugin, Capability::Source, "search", &args, services).await?;
-    let (items, has_more) = page_parts(value, "search")?;
-    let items = items
-        .into_iter()
-        .filter_map(|v| serde_json::from_value::<SourceItem>(v).ok()?.normalize())
-        .collect();
+    let (items, has_more) = runtime::paged(
+        plugin,
+        Capability::Source,
+        "search",
+        &[json!(keyword), json!(page.max(1))],
+        services,
+        SourceItem::normalize,
+    )
+    .await?;
     Ok(SourcePage { items, has_more })
 }
 
-/// Lists one directory level (`source.browse(path)`, `path` being an empty string for the root): used to pick and scan library directories.
-/// `None` when the plugin exports no `browse` (such a playback source cannot enter the library, Apple CMS for one); an empty level when the plugin returns null (the directory is gone).
 pub async fn browse(
     plugin: &PluginRef,
     services: Services,
@@ -68,7 +63,6 @@ pub async fn browse(
     ))
 }
 
-/// The detail of the video `id`; `None` when the plugin returns null.
 pub async fn detail(
     plugin: &PluginRef,
     services: Services,
@@ -91,27 +85,12 @@ pub async fn detail(
     }
 }
 
-/// Turns this playback source's own episode URL `url` (a `resolve: true` one) into a media URL with headers; `None` when the plugin cannot resolve it (returns null).
 pub async fn resolve(
     plugin: &PluginRef,
     services: Services,
     url: &str,
 ) -> Result<Option<Resolved>, PluginError> {
-    match runtime::call_typed::<Option<Resolved>>(
-        plugin,
-        Capability::Source,
-        "resolve",
-        &[json!(url.trim())],
-        services,
-    )
-    .await?
-    {
-        None => Ok(None),
-        Some(resolved) => resolved
-            .normalize()
-            .map(Some)
-            .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.resolve_url"))),
-    }
+    runtime::resolve(plugin, Capability::Source, services, url).await
 }
 
 #[cfg(test)]
@@ -123,22 +102,16 @@ mod webdav_tests;
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::*;
-    use crate::infrastructure::script::block_on;
+    use crate::{infrastructure::script::block_on, test_support};
 
-    /// A script playback source plugin whose instance config item `site` decides the title prefix it returns.
     fn plugin(body: &str, site: &str) -> PluginRef {
-        let source = format!(
-            "// ==NTVPlugin==\n// @id demo-source\n// @name 示例源\n// @version 1\n// @api 2\n// @provides source\n// @field site text 站点\n// ==/NTVPlugin==\n{body}"
-        );
-        PluginRef {
-            source,
-            config: BTreeMap::from([("site".to_owned(), site.to_owned())]),
-            cancel: None,
-            language: None,
-        }
+        test_support::plugin(
+            format!(
+                "// ==NTVPlugin==\n// @id demo-source\n// @name 示例源\n// @version 1\n// @api 2\n// @provides source\n// @field site text 站点\n// ==/NTVPlugin==\n{body}"
+            ),
+            &[("site", site)],
+        )
     }
 
     #[test]
@@ -156,9 +129,12 @@ mod tests {
         assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].title, "甲站：片");
         assert_eq!(page.items[0].year.as_deref(), Some("2020"));
-        // An empty keyword does not call the plugin
-        let empty = block_on(search(&plugin("", "x"), Services::offline(), " ", 1)).unwrap();
-        assert!(empty.items.is_empty());
+        assert!(
+            block_on(search(&plugin("", "x"), Services::offline(), " ", 1))
+                .unwrap()
+                .items
+                .is_empty()
+        );
     }
 
     #[test]
@@ -174,7 +150,6 @@ mod tests {
         let r = block_on(resolve(&p, Services::offline(), " fid:9 "))
             .unwrap()
             .unwrap();
-        // The instance config items are handed to the plugin as usual
         assert_eq!(r.url, "https://cdn.example/9?sign=s");
         assert_eq!(
             (r.headers["Cookie"].as_str(), r.connections),
@@ -187,7 +162,6 @@ mod tests {
         );
         let e = block_on(resolve(&p, Services::offline(), "fid:bad")).unwrap_err();
         assert!(e.to_string().contains("http(s)"), "{e}");
-        // A playback source without a `resolve` export: an error
         let none = plugin("export const source = {};", "s");
         assert!(block_on(resolve(&none, Services::offline(), "fid:1")).is_err());
     }
@@ -219,9 +193,22 @@ mod tests {
     fn plugin_without_source_capability_is_refused() {
         let p = PluginRef {
             source: "// ==NTVPlugin==\n// @id c\n// @name c\n// @version 1\n// @api 2\n// @provides catalog\n// ==/NTVPlugin==\nexport const catalog = { search() { return { items: [] }; } };".to_owned(),
-            ..PluginRef::default()
+            ..Default::default()
         };
         let e = block_on(search(&p, Services::offline(), "x", 1)).unwrap_err();
         assert_eq!(e, PluginError::Unsupported(Capability::Source));
+    }
+
+    #[test]
+    fn source_without_browse_is_not_in_library() {
+        let p = plugin(
+            "export const source = { search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
+            "x",
+        );
+        assert!(
+            block_on(browse(&p, Services::offline(), ""))
+                .unwrap()
+                .is_none()
+        );
     }
 }

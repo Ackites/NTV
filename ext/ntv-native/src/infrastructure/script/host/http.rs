@@ -1,19 +1,20 @@
-//! The global `http`: the only way a plugin goes online.
+//! Global `http`: the only way a plugin accesses HTTP/HTTPS.
 //!
-//! - `http.get(url, headers?, options?)` → the response text; a non-2xx throws an error with `code` "HTTP" and the `status`, its message in the app's language.
-//! - Either may write `cache: seconds` (for `http.get` in the third argument): within that window the same request uses the cached response directly ([`super::http_cache`]).
-//! - A text body is decoded by encoding ([`charset::decode`]: BOM, the `Content-Type` charset and the XML declaration, and without any of them invalid UTF-8 means GB18030),
-//!   so old GBK resource sites and web pages come out as correct text too.
-//! - `http.request({ method?, url, headers?, body?, redirect?, responseType? })` →
-//!   `{ status, url, headers, setCookie, body }`: any method (PROPFIND, POST and so on) without throwing on a status code;
-//!   with `redirect: "manual"` redirects are not followed (the 3xx is handed back as it is and `headers.location` is the target);
-//!   with `responseType: "base64"` the body is Base64 (binary content).
+//! - `http.get(url, headers?, options?)` -> decoded response text; non-2xx throws `HostError`
+//!   with `code: "HTTP"` and `status`. Text bodies are charset-decoded via [`charset`] (BOM ->
+//!   `Content-Type` charset -> XML encoding -> UTF-8 -> GB18030) for legacy GBK resource sites.
+//! - `http.request({ method?, url, headers?, body?, redirect?, responseType?, cache? })` ->
+//!   `{ status, url, headers, setCookie, body }` without throwing on status codes; supports
+//!   `redirect: "manual"` and `responseType: "base64"`. Both support `cache: seconds` ([`http_cache`]).
 //!
-//! Only the hosts a plugin declares can be reached (subdomains included, `*` for any host) and only http / https is allowed. Redirects are followed here hop by hop
-//! with the host checked again on every hop (otherwise one open redirect on a declared host could take the request to any host);
-//! per the Fetch standard a POST answered with 301/302 or any request answered with 303 becomes a GET without a body and 307/308 are resent as they are; on a hop to another origin (a different scheme, host or port)
-//! the credential headers are dropped ([`CREDENTIAL_HEADERS`]: the Fetch standard drops `Authorization` and curl drops `Cookie` as well),
-//! so a cloud drive's token never follows a redirect to a CDN or another site.
+//! Security model:
+//! - Only `http` / `https` URLs targeting manifest-declared hosts (or subdomains / `*`) are allowed.
+//! - Redirects are followed hop-by-hop here so every hop is re-checked against `@hosts` (preventing
+//!   an open redirect on a declared host from reaching arbitrary hosts).
+//! - Per Fetch, `POST` + 301/302 and any method + 303 rewrite to `GET` without a body; 307/308
+//!   resend as-is.
+//! - Cross-origin hops strip [`CREDENTIAL_HEADERS`] (Fetch strips `Authorization`; curl also strips
+//!   `Cookie`), preventing cloud-drive tokens from leaking to a CDN or third-party redirect target.
 
 use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc, time::Duration};
 
@@ -27,7 +28,7 @@ use url::Url;
 use super::{
     coded_error, host,
     http_cache::{self, CachedResponse, Hit, Turn},
-    js_error, stop_error,
+    js_error, opt_f64, opt_str, plain_object, stop_error,
     ttl_cache::ttl_of,
 };
 use crate::i18n::tr;
@@ -36,18 +37,15 @@ use crate::infrastructure::{
     http::{HttpError, Reply, Request},
 };
 
-/// The result of one request: the response (without following redirects) or why it failed.
 pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Reply, HttpError>>>>;
 
-/// The maximum number of redirects one request follows.
+/// Maximum redirects followed for one request.
 const MAX_REDIRECTS: usize = 5;
-
-/// The headers dropped when hopping to another origin (lowercase): credentials only valid for the site the plugin originally requested.
+/// Lowercase header names stripped on cross-origin redirects so credentials stay on the target origin.
 const CREDENTIAL_HEADERS: &[&str] = &["authorization", "cookie", "proxy-authorization"];
 
-/// The side that really sends requests: nsh's `fetch` in the app and fake data in tests.
+/// Transport backend for plugin HTTP requests (redirects are NOT followed automatically).
 pub trait Fetcher {
-    /// Sends `request`; redirects are **not** followed automatically.
     fn send(&self, request: Request) -> FetchFuture;
 }
 
@@ -58,7 +56,6 @@ pub(super) fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
     ctx.globals().set("http", http)
 }
 
-/// `http.get(url, headers?, options?)`; `options.cache` is the cache window in seconds.
 async fn get<'js>(
     ctx: Ctx<'js>,
     url: Coerced<String>,
@@ -67,15 +64,13 @@ async fn get<'js>(
 ) -> rquickjs::Result<rquickjs::String<'js>> {
     let headers = headers
         .0
-        .and_then(JsValue::into_object)
-        .filter(|o| !o.is_array())
+        .and_then(plain_object)
         .map(js_string_pairs)
         .unwrap_or_default();
     let ttl = options
         .0
-        .and_then(JsValue::into_object)
-        .filter(|o| !o.is_array())
-        .and_then(|o| js_opt_f64(&o, "cache"))
+        .and_then(plain_object)
+        .and_then(|o| opt_f64(&o, "cache"))
         .and_then(ttl_of);
     let hit = cached(&ctx, Request::get(url.0, headers), true, ttl).await?;
     let status = hit.reply.status;
@@ -91,103 +86,82 @@ async fn get<'js>(
 }
 
 /// Decodes the response body into a QuickJS string; unshared responses move their buffer directly,
-/// while cached responses pass the lazily decoded `Arc<str>` straight to QuickJS without an extra Rust `String` copy.
+/// while cached responses pass their lazily decoded `Arc<str>` straight to QuickJS without an extra copy.
 fn text_to_js<'js>(ctx: &Ctx<'js>, hit: Hit) -> rquickjs::Result<rquickjs::String<'js>> {
     match Arc::try_unwrap(hit) {
         Ok(resp) => {
-            let content_type = resp.reply.header("content-type").map(str::to_owned);
-            let decoded = charset::decode_owned(resp.reply.body, content_type.as_deref());
+            let ct = resp.reply.header("content-type").map(str::to_owned);
+            let decoded = charset::decode_owned(resp.reply.body, ct.as_deref());
             rquickjs::String::from_str(ctx.clone(), &decoded)
         }
         Err(shared) => rquickjs::String::from_str(ctx.clone(), shared.text()),
     }
 }
 
-/// `http.request(options)`.
 async fn request<'js>(ctx: Ctx<'js>, options: JsValue<'js>) -> rquickjs::Result<JsValue<'js>> {
-    let usage = tr!("host.request_usage");
-    let Some(options) = options.into_object().filter(|o| !o.is_array()) else {
-        return Err(js_error(&ctx, usage));
+    let Some(options) = plain_object(options) else {
+        return Err(js_error(&ctx, tr!("host.request_usage")));
     };
-    let url = js_opt_str(&options, "url").ok_or_else(|| js_error(&ctx, tr!("host.request_url")))?;
-    let method = js_opt_str(&options, "method")
+    let url = opt_str(&options, "url").ok_or_else(|| js_error(&ctx, tr!("host.request_url")))?;
+    let method = opt_str(&options, "method")
         .unwrap_or_else(|| "GET".to_owned())
         .to_ascii_uppercase();
-    if method.is_empty() || !method.chars().all(|c| c.is_ascii_alphabetic()) {
+    if method.is_empty() || !method.bytes().all(|b| b.is_ascii_alphabetic()) {
         return Err(js_error(&ctx, tr!("host.method", method = method)));
     }
     let headers = options
         .get::<_, JsValue>("headers")
         .ok()
-        .and_then(JsValue::into_object)
-        .filter(|o| !o.is_array())
+        .and_then(plain_object)
         .map(js_string_pairs)
         .unwrap_or_default();
-    let request = Request {
+    let req = Request {
         method,
         url,
         headers,
-        body: js_opt_str(&options, "body").map(String::into_bytes),
+        body: opt_str(&options, "body").map(String::into_bytes),
     };
-    let follow = js_opt_str(&options, "redirect").as_deref() != Some("manual");
-    let base64 = js_opt_str(&options, "responseType").as_deref() == Some("base64");
-    let ttl = js_opt_f64(&options, "cache").and_then(ttl_of);
-    let hit = cached(&ctx, request, follow, ttl).await?;
-    let status = hit.reply.status;
-    let final_url = hit.url.clone();
+    let follow = opt_str(&options, "redirect").as_deref() != Some("manual");
+    let base64 = opt_str(&options, "responseType").as_deref() == Some("base64");
+    let ttl = opt_f64(&options, "cache").and_then(ttl_of);
+    let hit = cached(&ctx, req, follow, ttl).await?;
 
     let js_headers = Object::new(ctx.clone())?;
     let js_cookies = Array::new(ctx.clone())?;
-    let mut cookie_idx = 0usize;
-    // Track merged multi-value headers without allocating when names are unique (common case).
     let mut merged: HashMap<&str, String> = HashMap::new();
-    let mut seen_names: Vec<&str> = Vec::with_capacity(hit.reply.headers.len());
+    let mut order: Vec<&str> = Vec::with_capacity(hit.reply.headers.len());
+    let mut cookie_idx = 0usize;
     for (name, value) in &hit.reply.headers {
         if name == "set-cookie" {
             js_cookies.set(cookie_idx, value.as_str())?;
             cookie_idx += 1;
-            continue;
-        }
-        if let Some(prev) = merged.get_mut(name.as_str()) {
+        } else if let Some(prev) = merged.get_mut(name.as_str()) {
             prev.push_str(", ");
             prev.push_str(value);
         } else {
-            seen_names.push(name.as_str());
+            order.push(name.as_str());
             merged.insert(name.as_str(), value.clone());
         }
     }
-    for name in seen_names {
-        if let Some(val) = merged.remove(name) {
-            js_headers.set(name, val)?;
-        }
+    for name in order {
+        js_headers.set(name, merged.remove(name).unwrap())?;
     }
 
     let out = Object::new(ctx.clone())?;
-    out.set("status", status)?;
-    out.set("url", final_url)?;
+    out.set("status", hit.reply.status)?;
+    out.set("url", hit.url.clone())?;
     out.set("headers", js_headers)?;
     out.set("setCookie", js_cookies)?;
     if base64 {
         let encoded = base64::engine::general_purpose::STANDARD.encode(&hit.reply.body);
         out.set("body", encoded)?;
     } else {
-        match Arc::try_unwrap(hit) {
-            Ok(resp) => {
-                let content_type = resp.reply.header("content-type").map(str::to_owned);
-                let decoded = charset::decode_owned(resp.reply.body, content_type.as_deref());
-                out.set("body", decoded)?;
-            }
-            Err(shared) => {
-                // Pass cached decoded `&str` straight to QuickJS without an extra Rust String copy.
-                out.set("body", shared.text())?;
-            }
-        }
+        out.set("body", text_to_js(&ctx, hit)?)?;
     }
     Ok(out.into_value())
 }
 
-/// Sends a request, checking the cache first when `ttl` is set and storing the result on success (the key holds the plugin id, so plugins cannot see each other's);
-/// an identical request already in flight is waited for instead of sent again ([`http_cache::join`]).
+/// Sends a request with optional response caching and single-flight deduplication (`http_cache::join`).
 async fn cached(
     ctx: &Ctx<'_>,
     request: Request,
@@ -207,11 +181,11 @@ async fn cached(
         }
         match cache.join(&key) {
             Turn::Leader(leader) => {
-                // The previous leader finished right in between: the cache already has it
+                // Re-check in case the previous leader finished right before we became leader.
                 if let Some(hit) = cache.get(&key) {
                     return Ok(hit);
                 }
-                // On failure or interruption the leader is dropped and the waiters each start over
+                // On error/cancellation `leader` drops without `finish`, waking waiters to retry.
                 let (reply, url) = exchange(ctx, request, follow).await?;
                 let hit = Arc::new(CachedResponse::new(reply, url));
                 leader.finish(&hit, ttl);
@@ -219,7 +193,7 @@ async fn cached(
             }
             Turn::Follower(waiting) => match host.guarded(waiting).await {
                 Ok(Ok(hit)) => return Ok(hit),
-                // The leader gave up: start over
+                // Leader failed or was cancelled: loop and try again.
                 Ok(Err(_)) => continue,
                 Err(stop) => return Err(stop_error(ctx, stop)),
             },
@@ -227,7 +201,7 @@ async fn cached(
     }
 }
 
-/// Sends a request: checks the host and follows redirects hop by hop as needed, returning the last hop's response and its URL.
+/// Checks `@hosts` on the initial URL and every redirect hop, stripping credentials cross-origin.
 async fn exchange(
     ctx: &Ctx<'_>,
     mut request: Request,
@@ -243,12 +217,12 @@ async fn exchange(
         let reply = host
             .guarded(host.services.fetcher.send(request.clone()))
             .await
-            .map_err(|stop| super::stop_error(ctx, stop))?
+            .map_err(|stop| stop_error(ctx, stop))?
             .map_err(|e| coded_error(ctx, &e.to_string(), e.code(), None))?;
-        let location = reply
+        let Some(location) = reply
             .header("location")
-            .filter(|_| follow && is_redirect(reply.status));
-        let Some(location) = location else {
+            .filter(|_| follow && matches!(reply.status, 301 | 302 | 303 | 307 | 308))
+        else {
             return Ok((reply, request.url));
         };
         let invalid = || js_error(ctx, tr!("host.bad_redirect", location = location));
@@ -260,6 +234,7 @@ async fn exchange(
             request.method = "GET".to_owned();
             request.body = None;
         }
+        // Drop credential headers when crossing scheme/host/port so tokens never leak to CDNs.
         if current.origin() != next.origin() {
             request.headers.retain(|(name, _)| {
                 !CREDENTIAL_HEADERS
@@ -267,6 +242,7 @@ async fn exchange(
                     .any(|c| name.eq_ignore_ascii_case(c))
             });
         }
+        // Re-validate every redirect hop against `@hosts` to block open-redirect escapes.
         request.url = check(next.as_str())?;
     }
     Err(js_error(
@@ -275,50 +251,33 @@ async fn exchange(
     ))
 }
 
-fn is_redirect(status: u16) -> bool {
-    matches!(status, 301 | 302 | 303 | 307 | 308)
-}
-
-fn js_opt_str(obj: &Object<'_>, key: &str) -> Option<String> {
-    let val: JsValue<'_> = obj.get(key).ok()?;
-    let s = val.into_string()?;
-    s.to_cstring().ok().map(|c| c.as_str().to_owned())
-}
-
-fn js_opt_f64(obj: &Object<'_>, key: &str) -> Option<f64> {
-    let val: JsValue<'_> = obj.get(key).ok()?;
-    val.as_int().map(f64::from).or_else(|| val.as_float())
-}
-
 fn js_string_pairs<'js>(obj: Object<'js>) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for prop in obj.props::<rquickjs::String<'js>, JsValue<'js>>() {
-        if let Ok((k, v)) = prop
-            && let Some(vs) = v.into_string()
-            && let (Ok(kc), Ok(vc)) = (k.to_cstring(), vs.to_cstring())
-        {
-            out.push((kc.as_str().to_owned(), vc.as_str().to_owned()));
-        }
-    }
-    out
+    obj.props::<rquickjs::String<'js>, JsValue<'js>>()
+        .filter_map(|prop| {
+            let (k, v) = prop.ok()?;
+            let (kc, vc) = (k.to_cstring().ok()?, v.into_string()?.to_cstring().ok()?);
+            Some((kc.as_str().to_owned(), vc.as_str().to_owned()))
+        })
+        .collect()
 }
 
-/// Checks the URL a plugin wants to reach: it must be http / https and its host must be a declared host itself or a subdomain of one (a declaration may be written `*.example.com`;
-/// a lone `*` is any host). On success the normalized URL is returned and that is what the request uses.
+/// Validates that `url` is `http(s)` and matches `allowed_hosts`, returning the normalized URL.
 ///
-/// URLs are parsed by the WHATWG URL standard (the same as browsers and the platform's network stack): splitting the string by hand would take `https://evil.com\@m.douban.com/`
-/// for `m.douban.com` while the real request goes to `evil.com`. The check and the request use the same parsed result, so the two cannot disagree.
+/// Parsed with the WHATWG URL standard (matching browsers and the network stack): hand-splitting
+/// could mistake `https://evil.com\@m.douban.com/` for `m.douban.com` while the transport connects
+/// to `evil.com`. Returning the serialized parsed URL ensures check and request never disagree.
 pub fn allowed_url(url: &str, allowed_hosts: &[String]) -> Option<String> {
     let parsed = Url::parse(url.trim()).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return None;
-    }
-    // Parsing already lowercased the host (an internationalized one becoming punycode)
-    host_allowed(parsed.host_str()?, allowed_hosts).then(|| parsed.into())
+    // `Url::parse` already lowercased and punycode-normalized the host.
+    (matches!(parsed.scheme(), "http" | "https")
+        && parsed
+            .host_str()
+            .is_some_and(|h| host_allowed(h, allowed_hosts)))
+    .then(|| parsed.into())
 }
 
-/// Whether the (lowercase) host is a declared host itself or a subdomain of one (a declaration may be written `*.example.com`; a lone `*` is any host).
-/// `http` and `smb` share this rule. A trailing dot means the same host.
+/// Checks whether a lowercase host matches any pattern (`*`, `*.example.com`, or exact/subdomain).
+/// Shared by `http` and `smb`; a trailing FQDN dot means the same host.
 pub(super) fn host_allowed(host: &str, allowed_hosts: &[String]) -> bool {
     let host = host.trim_end_matches('.');
     allowed_hosts.iter().any(|allowed| {

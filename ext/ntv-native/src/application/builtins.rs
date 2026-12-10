@@ -52,14 +52,15 @@ mod tests {
     #[test]
     fn liquid_glass_theme() {
         use crate::{
-            application::{runtime::PluginRef, theme},
+            application::theme,
             infrastructure::script::{Services, block_on},
+            test_support::builtin,
         };
-        let plugin = PluginRef {
-            source: script("liquid-glass").to_owned(),
-            ..PluginRef::default()
-        };
-        let t = block_on(theme::theme(&plugin, Services::offline())).unwrap();
+        let t = block_on(theme::theme(
+            &builtin("liquid-glass", &[]),
+            Services::offline(),
+        ))
+        .unwrap();
         let shader = t.glass.shader.unwrap();
         assert!(
             shader.contains("fn shade(uv: vec2f) -> vec4f") && shader.contains("sample_backdrop")

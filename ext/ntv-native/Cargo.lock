@@ -1545,7 +1545,6 @@ dependencies = [
  "ecb",
  "ego-tree",
  "encoding_rs",
- "form_urlencoded",
  "futures",
  "futures-timer",
  "getrandom 0.4.3",

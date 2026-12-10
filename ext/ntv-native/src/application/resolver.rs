@@ -1,50 +1,32 @@
-//! The web resolver use cases (the `resolver` extension point): handing a web play page and the like to a plugin that declares it can resolve it, getting a directly playable media URL back.
-//! Which plugin can resolve which URL is decided by the manifest's `@match` (TSX picks with `Plugins.hostAllowed`).
-
-use serde_json::json;
+//! Web resolver use cases (`resolver` extension point): turns a playback page URL into a
+//! directly playable media URL + headers.
 
 use super::runtime::{self, PluginError, PluginRef};
-use crate::i18n::tr;
 use crate::{
     domain::{Capability, Resolved},
     infrastructure::script::Services,
 };
 
-/// Resolves `url`; `None` when the plugin cannot resolve it (returns null).
 pub async fn resolve(
     plugin: &PluginRef,
     services: Services,
     url: &str,
 ) -> Result<Option<Resolved>, PluginError> {
-    match runtime::call_typed::<Option<Resolved>>(
-        plugin,
-        Capability::Resolver,
-        "resolve",
-        &[json!(url.trim())],
-        services,
-    )
-    .await?
-    {
-        None => Ok(None),
-        Some(resolved) => resolved
-            .normalize()
-            .map(Some)
-            .ok_or_else(|| PluginError::Invalid(tr!("plugin_error.resolve_url"))),
-    }
+    runtime::resolve(plugin, Capability::Resolver, services, url).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::script::block_on;
+    use crate::{infrastructure::script::block_on, test_support};
 
     fn plugin(body: &str) -> PluginRef {
-        PluginRef {
-            source: format!(
+        test_support::plugin(
+            format!(
                 "// ==NTVPlugin==\n// @id r\n// @name 解析\n// @version 1\n// @api 2\n// @provides resolver\n// @match *.share.example\n// ==/NTVPlugin==\n{body}"
             ),
-            ..PluginRef::default()
-        }
+            &[],
+        )
     }
 
     fn run(p: &PluginRef, url: &str) -> Result<Option<Resolved>, PluginError> {
