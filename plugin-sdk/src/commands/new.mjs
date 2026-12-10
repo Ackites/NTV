@@ -1,42 +1,17 @@
-// `ntvp new <name>`: a new plugin project from a template.
-//
-//   <name>/
-//     src/index.ts        the declaration block and the exported extension point
-//     test/*.test.mjs     tests through the harness, offline against fixtures/
-//     fixtures/           recorded responses (index.json maps each URL to its file)
-//     package.json        build / check / test / dev scripts, the SDK as a dev dependency
-//     tsconfig.json       ES2023 without DOM or Node, the host's globals typed
-//
-// Templates live in templates/<capability>/ plus templates/common/; `__ID__`, `__NAME__` and
-// `__SDK_VERSION__` are filled in. The project depends on the SDK that made it (`^<its version>`):
-// a later major version speaks another plugin API, so a fixed number would install the wrong one.
-// `_gitignore` becomes `.gitignore` (npm drops dotfiles named .gitignore from packages).
+// `ntvp new <name>`: scaffolds a new TypeScript plugin project from templates/common + templates/<capability>.
 import { cpSync, existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { CAPABILITIES } from "../manifest.mjs";
 import { color, fail, log, sdkDir } from "../util.mjs";
 
-/** Files whose text gets the placeholders filled in. */
 const TEXT = /\.(ts|js|mjs|json|md)$|_gitignore$/;
 
-/** All files under `dir`, recursively. */
-function filesUnder(dir) {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    const full = path.join(dir, e.name);
-    return e.isDirectory() ? filesUnder(full) : [full];
-  });
-}
-
 /**
- * Creates a project.
- * @param {{ name: string, capability?: string, sdk?: string, dir?: string }} options `sdk` is a
- *   local SDK path to depend on instead of the published package (inside the NTV repository)
+ * Creates a plugin project with `__ID__`, `__NAME__`, and `__SDK_VERSION__` placeholders substituted.
+ * @param {{ name: string, capability?: string, sdk?: string, dir?: string }} options
  */
 export function create({ name, capability = "catalog", sdk, dir }) {
-  const id = name
-    .toLowerCase()
-    .replace(/[^a-z0-9\-_.]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  const id = name.toLowerCase().replace(/[^a-z0-9\-_.]+/g, "-").replace(/^-+|-+$/g, "");
   if (!id) fail(`"${name}" gives no usable plugin id (lowercase letters, digits, -, _ and .)`);
   if (!CAPABILITIES.includes(capability)) fail(`--capability is one of ${CAPABILITIES.join(", ")}`);
   const target = path.resolve(dir ?? id);
@@ -46,8 +21,9 @@ export function create({ name, capability = "catalog", sdk, dir }) {
   cpSync(path.join(templates, "common"), target, { recursive: true });
   cpSync(path.join(templates, capability), target, { recursive: true });
 
-  const version = JSON.parse(readFileSync(path.join(sdkDir, "package.json"), "utf8")).version;
-  for (const file of filesUnder(target)) {
+  const { version } = JSON.parse(readFileSync(path.join(sdkDir, "package.json"), "utf8"));
+  for (const rel of readdirSync(target, { recursive: true })) {
+    const file = path.join(target, rel);
     if (!TEXT.test(file) || !statSync(file).isFile()) continue;
     const text = readFileSync(file, "utf8")
       .replaceAll("__ID__", id)

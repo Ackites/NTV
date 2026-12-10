@@ -1,7 +1,9 @@
 // The ntvp command line: `ntvp <command> [options]`.
-//
-// Runs on Node 22+ and on Bun (only standard node: APIs and plain ESM are used).
-import { CliError, color, log } from "./util.mjs";
+// Runs on Node 22+ and on Bun using standard node: APIs and plain ESM.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { parseArgs as nodeParseArgs } from "node:util";
+import { CliError, color, log, sdkDir } from "./util.mjs";
 
 const USAGE = `${color.bold("ntvp")} — the NTV plugin SDK
 
@@ -41,47 +43,45 @@ Commands:
   -h, --help        this text (after a command too: ntvp build --help)
   -v, --version     the SDK's version`;
 
+const dashed = (key) => key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
 /**
- * Parses a command's arguments. Every option a command takes is named here, so a mistyped one fails
- * with the ones there are, rather than being taken for an option with a value and silently eating
- * the argument after it (`--ofline --quiet` would otherwise lose `--quiet`).
+ * Parses a command's arguments using Node's built-in `node:util` `parseArgs`, enforcing declared
+ * options (so a mistyped flag fails naming the valid ones instead of eating the next argument) and
+ * translating kebab-case option names to camelCase keys (`--no-check` -> `noCheck`).
  * @param {string[]} argv
- * @param {{ flags?: string[], values?: string[], lists?: string[] }} spec `flags` take no value,
- *   `values` take one, `lists` take one and may repeat; camelCase (`noCheck` is `--no-check`)
+ * @param {{ flags?: string[], values?: string[], lists?: string[] }} spec
  */
 export function parseArgs(argv, { flags = [], values = [], lists = [] } = {}) {
-  const options = {};
-  const positional = [];
-  const dashed = (key) => `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--") {
-      positional.push(...argv.slice(i + 1));
-      break;
+  const byDash = new Map();
+  const spec = {};
+  for (const [keys, def] of [
+    [flags, { type: "boolean" }],
+    [values, { type: "string" }],
+    [lists, { type: "string", multiple: true }],
+  ]) {
+    for (const key of keys) {
+      const name = dashed(key);
+      byDash.set(name, key);
+      spec[name] = def;
     }
-    if (!arg.startsWith("-")) {
-      positional.push(arg);
-      continue;
-    }
-    const [name, inline] = arg.replace(/^--?/, "").split(/=(.*)/s);
-    const key = name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (flags.includes(key)) {
-      if (inline !== undefined) throw new CliError(`--${name} takes no value`);
-      options[key] = true;
-      continue;
-    }
-    if (!values.includes(key) && !lists.includes(key)) {
-      const known = [...flags, ...values, ...lists].map(dashed);
-      throw new CliError(`unknown option --${name}${known.length ? ` (this command takes ${known.join(", ")})` : " (this command takes none)"}`);
-    }
-    const value = inline ?? argv[++i];
-    if (value === undefined || (inline === undefined && value.startsWith("--"))) {
-      throw new CliError(`--${name} needs a value`);
-    }
-    if (lists.includes(key)) (options[key] ??= []).push(value);
-    else options[key] = value;
   }
-  return { options, positional };
+  try {
+    const parsed = nodeParseArgs({ args: argv, options: spec, allowPositionals: true });
+    const options = Object.fromEntries(Object.entries(parsed.values).map(([k, v]) => [byDash.get(k), v]));
+    return { options, positional: parsed.positionals };
+  } catch (e) {
+    const name = /'(-{1,2}[^']+)'/.exec(e.message)?.[1]?.split(" ")[0];
+    if (e.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION" && name) {
+      const known = [...byDash.keys()].map((k) => `--${k}`);
+      const hint = known.length ? `(this command takes ${known.join(", ")})` : "(this command takes none)";
+      throw new CliError(`unknown option ${name} ${hint}`);
+    }
+    if (e.code === "ERR_PARSE_ARGS_INVALID_OPTION_VALUE" && name) {
+      throw new CliError(e.message.includes("does not take") ? `${name} takes no value` : `${name} needs a value`);
+    }
+    throw new CliError(e.message);
+  }
 }
 
 /** Config items given as `--config name=value` into an object. */
@@ -113,9 +113,6 @@ export async function main(argv) {
     return 0;
   }
   if (command === "-v" || command === "--version") {
-    const { readFileSync } = await import("node:fs");
-    const path = await import("node:path");
-    const { sdkDir } = await import("./util.mjs");
     const pkg = JSON.parse(readFileSync(path.join(sdkDir, "package.json"), "utf8"));
     console.log(`${pkg.version} (plugin API ${pkg.ntvApi})`);
     return 0;

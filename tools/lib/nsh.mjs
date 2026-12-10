@@ -1,13 +1,10 @@
-// Where the nsh CLI keeps its runtimes and downloads, found the same way on every host.
+// Locates the nsh CLI, its distribution directory, and cached downloads (e.g. TypeScript).
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { byVersion, output, which, windows } from "./run.mjs";
 
-/**
- * The nsh CLI on the PATH: its path, its version and its distribution directory (the CLI lives in `<dist>/bin` and the runtimes in
- * `<dist>/runtime`, also when the CLI on the PATH is a symlink, as the install scripts make it).
- */
+/** Resolves the `nsh` binary, version, and distribution root on PATH. */
 export function nsh() {
   const bin = which("nsh");
   if (!bin) throw new Error("nsh not found on the PATH: install it (docs/development.md)");
@@ -16,7 +13,7 @@ export function nsh() {
   return { bin, version, dist: path.dirname(path.dirname(realpathSync(bin))) };
 }
 
-/** The directories nsh may keep its downloads in (the TypeScript compiler `nsh check` fetches): NSH_CACHE, else this host's cache places. */
+/** Existing nsh cache directories for this host. */
 export function cacheDirs() {
   const home = os.homedir();
   const dirs = [
@@ -30,7 +27,7 @@ export function cacheDirs() {
   return [...new Set(dirs.filter((d) => d && existsSync(d)))];
 }
 
-/** The newest TypeScript compiler nsh downloaded (`typescript-<version>-<platform>/package/lib/tsc`), or null. */
+/** Newest TypeScript compiler downloaded by nsh, or null. */
 export function typescriptCompiler() {
   const found = [];
   for (const dir of cacheDirs()) {
@@ -41,6 +38,5 @@ export function typescriptCompiler() {
       }
     }
   }
-  found.sort((a, b) => byVersion(a.name, b.name));
-  return found.at(-1)?.tsc ?? null;
+  return found.sort((a, b) => byVersion(a.name, b.name)).at(-1)?.tsc ?? null;
 }

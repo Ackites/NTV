@@ -1,39 +1,27 @@
-// Makes the engine's platform packages: one npm package per platform, each carrying the
-// `ntv-plugin` binary for it, the way esbuild and biome ship theirs.
+// Creates per-platform npm packages carrying the `ntv-plugin` binary and wires them as
+// optionalDependencies into the SDK's package.json at publish time.
+// optionalDependencies are never committed: `package-lock.json` cannot hold unpublished packages
+// (`npm ci` rejects them), and each release pins engine packages to the version being published.
 //
-//   node tools/platform-package.mjs <platform> <binary> [--out <dir>]   one platform's package
-//   node tools/platform-package.mjs --dependencies                      add them to the SDK's package.json
-//
-// `os` and `cpu` in the package.json make npm install only the one matching the machine; the SDK
-// lists them all as optionalDependencies, so the others are skipped without failing the install
-// (and an unpublished platform does not break it either). The SDK finds the binary by resolving
-// the package (plugin-sdk/src/engine.mjs `fromPackage`).
-//
-// The optionalDependencies are added only when publishing (--dependencies), never committed. The
-// SDK's package-lock.json cannot hold them before they are published, and `npm ci` refuses a
-// package.json that lists what its lock does not; and since each release pins the engine to the
-// version being released, a committed list would always point at packages not published yet.
-// esbuild publishes its platform packages the same way.
-//
-// The release workflow runs this once per platform, publishes each directory, then publishes the SDK.
+//   node tools/platform-package.mjs <platform> <binary> [--out <dir>]
+//   node tools/platform-package.mjs --dependencies
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { packageName } from "../src/engine.mjs";
+import { PLATFORMS, packageName } from "../src/engine.mjs";
 
 const sdk = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-/** The platforms a package is published for, and how npm names their os/cpu. */
-export const TARGETS = {
-  "linux-x64": { os: "linux", cpu: "x64" },
-  "linux-arm64": { os: "linux", cpu: "arm64" },
-  "darwin-arm64": { os: "darwin", cpu: "arm64" },
-  "darwin-x64": { os: "darwin", cpu: "x64" },
-  "win32-x64": { os: "win32", cpu: "x64" },
-};
+/** Supported platforms mapped to npm `os`/`cpu` metadata, derived directly from PLATFORMS. */
+export const TARGETS = Object.fromEntries(
+  PLATFORMS.map((platform) => {
+    const [os, cpu] = platform.split("-");
+    return [platform, { os, cpu }];
+  }),
+);
 
 /**
- * Writes the platform package for `platform` into `outDir`, with `binary` copied in.
+ * Writes the platform package for `platform` into `outDir` with `binary` copied in.
  * @returns {{ dir: string, name: string, version: string }}
  */
 export function platformPackage(platform, binary, outDir) {
@@ -54,12 +42,9 @@ export function platformPackage(platform, binary, outDir) {
     homepage: sdkPackage.homepage,
     os: [target.os],
     cpu: [target.cpu],
-    // Yarn's Plug'n'Play would otherwise keep the package zipped, and a binary cannot be run from
-    // inside a zip: this has it unpacked to disk (as esbuild's platform packages do)
+    // Prevent Yarn Plug'n'Play from keeping the binary zipped (binaries cannot execute from a zip);
+    // no `bin` entry because the SDK resolves the binary directly and repairs mode bits if needed
     preferUnplugged: true,
-    // No bin: the SDK resolves the file itself rather than putting it on the PATH, and marks it
-    // executable when needed (src/engine.mjs ensureExecutable)
-    // The license copy Apache-2.0 asks distributions to carry
     files: ["bin", "LICENSE"],
     publishConfig: { access: "public" },
   };
@@ -81,17 +66,16 @@ export function platformPackage(platform, binary, outDir) {
   );
   const into = path.join(dir, "bin", `ntv-plugin${exe}`);
   copyFileSync(binary, into);
-  // Executable for everyone: npm keeps the mode of files in a package
   if (exe === "") chmodSync(into, 0o755);
   return { dir, name, version: manifest.version };
 }
 
-/** The SDK's optionalDependencies on every engine package, pinned to the SDK's own version. */
+/** Optional dependency map pinning every platform engine package to `version`. */
 export function engineDependencies(version) {
-  return Object.fromEntries(Object.keys(TARGETS).map((platform) => [packageName(platform), version]));
+  return Object.fromEntries(PLATFORMS.map((platform) => [packageName(platform), version]));
 }
 
-/** Adds the engine packages to the SDK's package.json as optionalDependencies, for publishing. */
+/** Adds platform engine packages to the SDK's package.json as optionalDependencies for publishing. */
 export function addEngineDependencies(file = path.join(sdk, "package.json")) {
   const manifest = JSON.parse(readFileSync(file, "utf8"));
   manifest.optionalDependencies = engineDependencies(manifest.version);
@@ -105,8 +89,7 @@ if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1])))
     console.log(`optionalDependencies: ${Object.entries(added).map(([n, v]) => `${n}@${v}`).join(", ")}`);
     process.exit(0);
   }
-  const args = process.argv.slice(2).filter((a) => a !== "--out");
-  const [platform, binary, out = path.join(sdk, "packages")] = args;
+  const [platform, binary, out = path.join(sdk, "packages")] = process.argv.slice(2).filter((a) => a !== "--out");
   if (!platform || !binary) {
     console.error("Usage: node tools/platform-package.mjs <platform> <binary> [--out <dir>]");
     process.exit(2);

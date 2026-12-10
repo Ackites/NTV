@@ -1,16 +1,9 @@
-// Generates the third-party notices from what the Android app ships: THIRD_PARTY_NOTICES.md (the list, for readers of the repository)
-// and assets/licenses.json (the list with every license text, shown in the app under About → Open source licenses).
-//
-// - Rust crates: the dependency graph nsh compiles into the app, read with cargo metadata from the runner workspace nsh generates in
-//   .nsh/rust-describe (so run `nsh check` first), for aarch64-linux-android and normal dependencies only. Each crate's own license and notice
-//   files come along; a crate shipping none gets the standard text of its license (for `A OR B`, the first one in PREFERRED).
-//   nsh resolves that workspace's lock file itself, so the list can change between machines and over time: the release build runs
-//   this script again, so an APK always carries the list of what it was built from.
-// - Android libraries: the Maven artifacts in ext/ntv-player/android/maven/maven.json, with the license of their group (MAVEN below:
-//   a new group stops the script until its license is checked and added) and the license and notice files packed in them, plus
-//   Media3's FFmpeg decoder built in this repository.
-// - Native libraries: FFmpeg, libass with what it links, libc++ and the Rust standard library (native() below), with their upstream
-//   license files kept in tools/licenses/ next to the standard texts.
+// Generates THIRD_PARTY_NOTICES.md and assets/licenses.json from what the Android app ships:
+// - Rust crates: normal deps for aarch64-linux-android from nsh's .nsh/rust-describe workspace
+//   (run `nsh check` first); crates without a license file get the preferred SPDX text.
+// - Android libraries: Maven artifacts in ext/ntv-player/android/maven/maven.json (checked against
+//   MAVEN below so new groups fail until audited) plus the local Media3 FFmpeg decoder.
+// - Native libraries: FFmpeg, libass/deps, libc++, and Rust std, with license files in tools/licenses/.
 //
 // Usage: node tools/licenses.mjs
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -23,12 +16,13 @@ const JSON_OUT = path.join(repo, "assets", "licenses.json");
 const MD_OUT = path.join(repo, "THIRD_PARTY_NOTICES.md");
 const TEXTS = path.join(repo, "tools", "licenses");
 const ANDROID = path.join(repo, "ext", "ntv-player", "android");
-/** The ABI whose dependency graph is listed: the others differ only in platform crates of the same projects. */
 const TARGET = "aarch64-linux-android";
-/** Under `A OR B` the first of these that is offered is the one whose standard text is shown. */
 const PREFERRED = ["Apache-2.0", "MIT", "BSD-3-Clause", "MPL-2.0", "CC0-1.0"];
 
-/** The license of each Maven group (the POMs are not kept), longest prefix first. */
+/**
+ * License metadata per Maven group prefix (longest prefix first so specific entries match before
+ * broad ones like `androidx.` or `org.jetbrains`; unknown groups fail until audited and added).
+ */
 const MAVEN = [
   ["androidx.media3", "Apache-2.0", "https://github.com/androidx/media"],
   ["androidx.", "Apache-2.0", "https://developer.android.com/jetpack/androidx"],
@@ -41,17 +35,15 @@ const MAVEN = [
   ["org.jetbrains.kotlinx", "Apache-2.0", "https://github.com/Kotlin/kotlinx.coroutines"],
   ["org.jetbrains.kotlin", "Apache-2.0", "https://github.com/JetBrains/kotlin"],
   ["org.jetbrains", "Apache-2.0", "https://github.com/JetBrains/java-annotations"],
-  // Its own text (packed in the jar too), which names the copyright holders the standard MIT text leaves as a placeholder
   ["org.checkerframework", "MIT", "https://github.com/typetools/checker-framework", "checker-qual-LICENSE.txt"],
   ["io.github.peerless2012", "MIT", "https://github.com/peerless2012/libass-android", "libass-android-LICENSE.txt"],
 ];
 
-/** The license texts, each kept once; components refer to them by index. */
+/** Deduplicated table of license texts referenced by index. */
 class Texts {
   list = [];
   #index = new Map();
 
-  /** The index of `text`, normalized (LF line ends, no trailing blank space). */
   add(text) {
     const normalized = text.replace(/\r\n?/g, "\n").replace(/\s+$/, "");
     if (!this.#index.has(normalized)) {
@@ -61,12 +53,10 @@ class Texts {
     return this.#index.get(normalized);
   }
 
-  /** The index of a file in tools/licenses/. */
   file(name) {
     return this.add(readFileSync(path.join(TEXTS, name), "utf8"));
   }
 
-  /** The index of the standard text of `id`, the placeholder of the copyright line filled with `holders` where the text has one. */
   standard(id, holders = []) {
     const file = path.join(TEXTS, `spdx-${id}.txt`);
     if (!existsSync(file)) throw new Error(`no standard text for ${id}: add tools/licenses/spdx-${id}.txt from spdx/license-list-data`);
@@ -76,10 +66,11 @@ class Texts {
   }
 }
 
-/** The licenses an SPDX expression needs texts for: every term of an AND, the preferred one of an OR; `MIT/Apache-2.0` is old cargo syntax. */
+/** Extracts license IDs needed for an SPDX expression (all terms of AND, highest-ranked of OR). */
 function licensesOf(expression) {
   const tokens = expression.replaceAll("/", " OR ").match(/\(|\)|[A-Za-z0-9.+-]+/g) ?? [];
   let at = 0;
+  const rank = (ids) => Math.max(...ids.map((id) => (PREFERRED.includes(id) ? PREFERRED.indexOf(id) : PREFERRED.length)));
   const term = () => {
     if (tokens[at] === "(") {
       at++;
@@ -108,13 +99,12 @@ function licensesOf(expression) {
       at++;
       options.push(and());
     }
-    const rank = (ids) => Math.max(...ids.map((id) => (PREFERRED.includes(id) ? PREFERRED.indexOf(id) : PREFERRED.length)));
     return options.sort((a, b) => rank(a) - rank(b))[0];
   };
   return or();
 }
 
-/** The license and notice files at the top of a directory, sorted by name. */
+/** License and notice files in the top level of `dir`, sorted. */
 function licenseFiles(dir) {
   return readdirSync(dir)
     .filter((name) => /^(licen[cs]e|copying|copyright|notice)/i.test(name) && statSync(path.join(dir, name)).isFile())
@@ -122,7 +112,7 @@ function licenseFiles(dir) {
     .map((name) => path.join(dir, name));
 }
 
-/** The Rust crates compiled into the app. */
+/** Third-party Rust crates compiled into the Android runner workspace. */
 function rustCrates(texts) {
   const dir = path.join(repo, ".nsh", "rust-describe");
   const workspace = path.join(dir, "Cargo.toml");
@@ -136,29 +126,31 @@ function rustCrates(texts) {
   const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
   const runner = metadata.packages.find((p) => path.relative(path.join(dir, "android"), path.dirname(p.manifest_path)) === "");
   if (!runner) throw new Error("no Android runner in .nsh/rust-describe: run nsh check first");
+
   const shipped = new Set();
   const pending = [runner.id];
   while (pending.length) {
     const id = pending.pop();
     if (shipped.has(id)) continue;
     shipped.add(id);
-    for (const dep of nodes.get(id).deps) if (dep.dep_kinds.some((k) => k.kind === null)) pending.push(dep.pkg);
+    for (const dep of nodes.get(id).deps) {
+      if (dep.dep_kinds.some((k) => k.kind === null)) pending.push(dep.pkg);
+    }
   }
   return [...shipped]
     .map((id) => packages.get(id))
-    .filter((p) => p.source) // this repository's own crates and the runner are not third-party
+    .filter((p) => p.source)
     .map((p) => {
-      const dir = path.dirname(p.manifest_path);
-      const files = licenseFiles(dir);
-      if (p.license_file && !files.includes(path.join(dir, p.license_file))) files.push(path.join(dir, p.license_file));
-      const license = p.license ?? `see ${p.license_file}`;
+      const crateDir = path.dirname(p.manifest_path);
+      const files = licenseFiles(crateDir);
+      if (p.license_file && !files.includes(path.join(crateDir, p.license_file))) files.push(path.join(crateDir, p.license_file));
       const holders = p.authors.map((a) => a.replace(/\s*<[^>]*>/, "")).filter(Boolean);
       const ids = files.length ? [] : licensesOf(p.license ?? "");
       return {
         group: "rust",
         name: p.name,
         version: p.version,
-        license,
+        license: p.license ?? `see ${p.license_file}`,
         url: p.repository ?? p.homepage ?? `https://crates.io/crates/${p.name}`,
         texts: files.length
           ? files.map((f) => texts.add(readFileSync(f, "utf8")))
@@ -167,7 +159,7 @@ function rustCrates(texts) {
     });
 }
 
-/** The license and notice files packed in a jar or an AAR (and the classes.jar inside it). */
+/** License and notice files packed in a jar/AAR (and its nested classes.jar). */
 function packedLicenseFiles(file) {
   const isLicense = (name) => /(^|\/)(licen[cs]e|notice|copying)[^/]*$/i.test(name);
   const entries = unzip(file);
@@ -177,16 +169,12 @@ function packedLicenseFiles(file) {
   return found.map((e) => e.read().toString("utf8"));
 }
 
-/** The Android libraries: the Maven artifacts and Media3's FFmpeg decoder built here. */
-function androidLibraries(texts) {
-  const { resolved } = JSON.parse(readFileSync(path.join(ANDROID, "maven", "maven.json"), "utf8"));
+/** Resolved Maven artifacts plus Media3's locally built FFmpeg decoder. */
+function androidLibraries(texts, resolved = JSON.parse(readFileSync(path.join(ANDROID, "maven", "maven.json"), "utf8")).resolved) {
   const libraries = resolved
     .map(({ library, path: file }) => {
       const [group, artifact, version] = library.split(":");
-      // Guava's placeholder artifact holds no code
       if (version.startsWith("9999.0-empty")) return null;
-      // `androidx.` covers every group under it; `org.jetbrains` is that group and its subgroups (the list is ordered so that the
-      // more specific entries come first)
       const known = MAVEN.find(([prefix]) => (prefix.endsWith(".") ? group.startsWith(prefix) : group === prefix || group.startsWith(`${prefix}.`)));
       if (!known) throw new Error(`no license recorded for the Maven group ${group}: check it and add it to MAVEN in tools/licenses.mjs`);
       const [, license, url, upstream] = known;
@@ -197,7 +185,6 @@ function androidLibraries(texts) {
         version,
         license,
         url,
-        // A packed copy of the upstream text is the same text: each listed once
         texts: [...new Set([upstream ? texts.file(upstream) : texts.standard(license), ...packed.map((t) => texts.add(t))])],
       };
     })
@@ -214,76 +201,59 @@ function androidLibraries(texts) {
   return libraries;
 }
 
-/** The native libraries that are not Rust crates. */
-function nativeLibraries(texts) {
-  const { resolved } = JSON.parse(readFileSync(path.join(ANDROID, "maven", "maven.json"), "utf8"));
+/** Non-Rust native libraries shipped in the Android app. */
+function nativeLibraries(texts, resolved = JSON.parse(readFileSync(path.join(ANDROID, "maven", "maven.json"), "utf8")).resolved) {
   const assKt = resolved.find((r) => r.library.startsWith("io.github.peerless2012:ass-kt:"))?.library.split(":")[2];
   if (!assKt) throw new Error("ass-kt is no longer in maven.json: update the libass entries of tools/licenses.mjs");
   const inAssKt = `in ass-kt ${assKt}`;
   const assSources = "Built and linked into libass.so by ass-kt (https://github.com/peerless2012/libass-cmake).";
   const toolchain = readFileSync(path.join(repo, "rust-toolchain.toml"), "utf8").match(/^channel = "([^"]+)"/m)?.[1];
-  return [
-    {
-      name: "FFmpeg",
-      version: FFMPEG_TAG,
-      license: "LGPL-2.1-or-later",
-      url: `https://github.com/FFmpeg/FFmpeg/tree/${FFMPEG_TAG}`,
-      note:
-        `Linked statically into libffmpegJNI.so, configured without --enable-gpl and with only the audio decoders ${DECODERS.join(", ")}. ` +
-        "The source is at the URL above, and ext/ntv-player/android/ffmpeg/ in this app's source repository rebuilds the library from it, " +
-        "so it can be relinked with a modified FFmpeg.",
-      texts: [texts.file("ffmpeg-LICENSE.md"), texts.file("ffmpeg-COPYING.LGPLv2.1.txt")],
-    },
-    { name: "libass", version: inAssKt, license: "ISC", url: "https://github.com/libass/libass", texts: [texts.file("libass-COPYING.txt")] },
-    {
-      name: "FriBidi",
-      version: inAssKt,
-      license: "LGPL-2.1-or-later",
-      url: "https://github.com/fribidi/fribidi",
-      note: `${assSources} Its source is at the URL above.`,
-      texts: [texts.file("fribidi-COPYING.txt")],
-    },
-    { name: "FreeType", version: inAssKt, license: "FTL", url: "https://freetype.org", note: assSources, texts: [texts.file("freetype-FTL.txt")] },
-    { name: "HarfBuzz", version: inAssKt, license: "MIT", url: "https://github.com/harfbuzz/harfbuzz", note: assSources, texts: [texts.file("harfbuzz-COPYING.txt")] },
-    { name: "libunibreak", version: inAssKt, license: "Zlib", url: "https://github.com/adah1972/libunibreak", note: assSources, texts: [texts.file("libunibreak-LICENCE.txt")] },
-    { name: "libpng", version: inAssKt, license: "libpng-2.0", url: "https://github.com/pnggroup/libpng", note: assSources, texts: [texts.file("libpng-LICENSE.txt")] },
-    {
-      name: "libc++",
-      version: inAssKt,
-      license: "Apache-2.0 WITH LLVM-exception",
-      url: "https://github.com/llvm/llvm-project/tree/main/libcxx",
-      texts: [texts.file("libcxx-LICENSE.txt")],
-    },
-    {
-      name: "Rust standard library",
-      version: toolchain,
-      license: "MIT OR Apache-2.0",
-      url: "https://github.com/rust-lang/rust",
-      texts: [texts.file("rust-LICENSE-MIT.txt")],
-    },
-  ].map((c) => ({ group: "native", ...c }));
+  const ffmpegNote =
+    `Linked statically into libffmpegJNI.so, configured without --enable-gpl and with only the audio decoders ${DECODERS.join(", ")}. ` +
+    "The source is at the URL above, and ext/ntv-player/android/ffmpeg/ in this app's source repository rebuilds the library from it, " +
+    "so it can be relinked with a modified FFmpeg.";
+  const table = [
+    ["FFmpeg", FFMPEG_TAG, "LGPL-2.1-or-later", `https://github.com/FFmpeg/FFmpeg/tree/${FFMPEG_TAG}`, ["ffmpeg-LICENSE.md", "ffmpeg-COPYING.LGPLv2.1.txt"], ffmpegNote],
+    ["libass", inAssKt, "ISC", "https://github.com/libass/libass", ["libass-COPYING.txt"]],
+    ["FriBidi", inAssKt, "LGPL-2.1-or-later", "https://github.com/fribidi/fribidi", ["fribidi-COPYING.txt"], `${assSources} Its source is at the URL above.`],
+    ["FreeType", inAssKt, "FTL", "https://freetype.org", ["freetype-FTL.txt"], assSources],
+    ["HarfBuzz", inAssKt, "MIT", "https://github.com/harfbuzz/harfbuzz", ["harfbuzz-COPYING.txt"], assSources],
+    ["libunibreak", inAssKt, "Zlib", "https://github.com/adah1972/libunibreak", ["libunibreak-LICENCE.txt"], assSources],
+    ["libpng", inAssKt, "libpng-2.0", "https://github.com/pnggroup/libpng", ["libpng-LICENSE.txt"], assSources],
+    ["libc++", inAssKt, "Apache-2.0 WITH LLVM-exception", "https://github.com/llvm/llvm-project/tree/main/libcxx", ["libcxx-LICENSE.txt"]],
+    ["Rust standard library", toolchain, "MIT OR Apache-2.0", "https://github.com/rust-lang/rust", ["rust-LICENSE-MIT.txt"]],
+  ];
+  return table.map(([name, version, license, url, files, note]) => ({
+    group: "native",
+    name,
+    version,
+    license,
+    url,
+    ...(note ? { note } : {}),
+    texts: files.map((f) => texts.file(f)),
+  }));
 }
 
-/** The notices: every component sorted by group and name, and the texts they refer to. */
+/** Collects all third-party notices sorted by group and name. */
 export function collect() {
   const texts = new Texts();
+  const { resolved } = JSON.parse(readFileSync(path.join(ANDROID, "maven", "maven.json"), "utf8"));
   const byName = (a, b) => a.name.localeCompare(b.name, "en") || a.version.localeCompare(b.version, "en");
   const components = [
-    ...nativeLibraries(texts).sort(byName),
-    ...androidLibraries(texts).sort(byName),
+    ...nativeLibraries(texts, resolved).sort(byName),
+    ...androidLibraries(texts, resolved).sort(byName),
     ...rustCrates(texts).sort(byName),
   ];
   return { components, texts: texts.list };
 }
 
-/** THIRD_PARTY_NOTICES.md. */
+/** Renders THIRD_PARTY_NOTICES.md. */
 function markdown({ components }) {
   const cell = (s) => String(s).replaceAll("|", "\\|");
   const table = (group, title) => {
     const rows = components.filter((c) => c.group === group).map((c) => `| [${cell(c.name)}](${c.url}) | ${cell(c.version)} | ${cell(c.license)} |`);
     return `## ${title}\n\n| Component | Version | License |\n|---|---|---|\n${rows.join("\n")}\n`;
   };
-  const notes = components.filter((c) => c.note).map((c) => `- **${c.name}**: ${c.note}`);
   return [
     "# Third-party notices",
     "",
@@ -293,7 +263,7 @@ function markdown({ components }) {
     "",
     "## Notes",
     "",
-    ...notes,
+    ...components.filter((c) => c.note).map((c) => `- **${c.name}**: ${c.note}`),
     "",
     table("native", "Native libraries"),
     table("android", "Android libraries"),
@@ -301,7 +271,7 @@ function markdown({ components }) {
   ].join("\n");
 }
 
-/** Writes both files and returns the number of components. */
+/** Writes assets/licenses.json and THIRD_PARTY_NOTICES.md and returns component count. */
 export function writeNotices() {
   const notices = collect();
   writeFileSync(JSON_OUT, `${JSON.stringify(notices)}\n`);

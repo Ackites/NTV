@@ -1,45 +1,31 @@
-// The version of every Rust dependency the app ships, kept in the repository as Cargo.lock at its root.
+// Keeps the repository's root Cargo.lock in sync with nsh's generated workspaces (.nsh/rust-describe
+// and .nsh/rust). Cargo ignores ext/*/Cargo.lock when building those workspaces, so without copying
+// this lock in first every fresh clone/CI run would drift to newer crates; generated `nsh-app-*`
+// runner entries are stripped on --save. Once nsh reads a root Cargo.lock directly, this script goes.
 //
-// nsh builds the crates of nsh.json "rust" in generated Cargo workspaces under .nsh/ (gitignored): .nsh/rust-describe/ for `nsh check`,
-// `nsh build` and `nsh package` (what ships), and .nsh/rust/ for `nsh test`, `nsh dev` and `nsh run`. Each workspace's Cargo.lock decides
-// the versions it builds with: the crates' own ext/*/Cargo.lock files only count when a crate is built alone (cargo test, clippy), as
-// Cargo reads the lock of the workspace it builds and no other. Without those lock files (a fresh clone, a deleted .nsh/, every CI run)
-// nsh resolves the newest compatible versions, so a build could ship dependencies nobody tested and one tag built twice could differ.
-// Cargo.lock is that lock without nsh's own runner packages (nsh-app-*: nsh generates them and Cargo adds their entries again); put in
-// both workspaces before nsh builds, it keeps every version. nsh 0.9.0 has no setting for this and reads no Cargo.lock beside nsh.json;
-// once it does, this script goes. See "The app's Rust lock" in docs/development.md.
-//
-// Usage: node tools/rust-lock.mjs            puts Cargo.lock in nsh's workspaces (nothing to do when their versions are its own already)
-//        node tools/rust-lock.mjs --check    fails when any workspace's Cargo.lock differs from Cargo.lock's, listing them
-//        node tools/rust-lock.mjs --save     writes the updated workspace Cargo.lock's versions to Cargo.lock and syncs both workspaces
+// Usage: node tools/rust-lock.mjs           copy Cargo.lock into nsh workspaces
+//        node tools/rust-lock.mjs --check   fail if any workspace differs from Cargo.lock
+//        node tools/rust-lock.mjs --save    write workspace lock back to Cargo.lock (stripping nsh-app-* runners)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { isMain, main, repo } from "./lib/run.mjs";
 
-/** The lock kept in the repository. */
 const KEPT = path.join(repo, "Cargo.lock");
-/** The generated workspaces nsh builds the app in: rust-describe (check, build, package) and rust (test, dev, run). */
 const WORKSPACES = ["rust-describe", "rust"];
-/** The Cargo.lock of one generated workspace. */
 const builtPath = (workspace) => path.join(repo, ".nsh", workspace, "Cargo.lock");
-/** crates.io, where most packages come from: their versions are shown alone, those of any other source with the source. */
 const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index";
 
-/** What Cargo.lock starts with instead of Cargo's own two comment lines. */
 const HEADER = [
   "# The version of every Rust dependency the app ships: the Cargo.lock of the workspaces nsh builds the app in (.nsh/rust-describe/",
   "# and .nsh/rust/), without nsh's own runner packages. node tools/rust-lock.mjs puts it in place, and --save writes it after a",
   '# deliberate dependency change; it is not edited by hand. See "The app\'s Rust lock" in docs/development.md.',
 ];
 
-/** The blocks of a Cargo.lock, which blank lines separate: the header, then one per [[package]]. */
 const blocksOf = (text) => text.replace(/\r\n/g, "\n").trim().split(/\n{2,}/);
-
-/** Whether a block is a package of nsh's runner, which nsh generates (and Cargo adds to the lock again). */
 const isRunner = (block) => block.startsWith("[[package]]") && /^name = "nsh-app-/m.test(block);
 
-/** The versions of the packages that come from a registry or Git, by name; path packages (the app's crates, nsh's runner) have none to keep. */
+/** Map of crate name -> sorted version strings for non-path (registry/git) packages. */
 function versionsOf(text) {
   const byName = new Map();
   for (const block of blocksOf(text)) {
@@ -52,7 +38,7 @@ function versionsOf(text) {
   return byName;
 }
 
-/** The crates whose versions differ between two locks, one line each: `name 1.0.0 → 1.0.1`. */
+/** Crates whose versions differ between two lockfile texts. */
 function differences(kept, built) {
   const [a, b] = [versionsOf(kept), versionsOf(built)];
   return [...new Set([...a.keys(), ...b.keys()])]
@@ -66,7 +52,7 @@ function readKept() {
   return readFileSync(KEPT, "utf8");
 }
 
-/** Puts Cargo.lock in nsh's workspaces, where nsh then keeps its versions; false when all of them have its versions already. */
+/** Copies Cargo.lock into nsh workspaces whose versions differ; returns whether any changed. */
 export function applyLock() {
   const kept = readKept();
   let updated = false;
@@ -80,10 +66,10 @@ export function applyLock() {
   return updated;
 }
 
-/** Throws, listing them, when any existing workspace's versions differ from Cargo.lock's; returns how many it compared. */
+/** Throws if any existing nsh workspace diverges from Cargo.lock; returns locked crate count. */
 export function checkLock() {
   const kept = readKept();
-  const present = WORKSPACES.filter((workspace) => existsSync(builtPath(workspace)));
+  const present = WORKSPACES.filter((w) => existsSync(builtPath(w)));
   if (present.length === 0) {
     throw new Error(".nsh/rust-describe/Cargo.lock and .nsh/rust/Cargo.lock are missing: run node tools/rust-lock.mjs, then nsh check");
   }
@@ -99,13 +85,13 @@ export function checkLock() {
   return [...versionsOf(kept).values()].reduce((count, versions) => count + versions.length, 0);
 }
 
-/** Writes the updated workspace's Cargo.lock to Cargo.lock without nsh's runner packages and syncs the other workspace. */
+/** Saves an updated workspace lockfile back to Cargo.lock (without nsh-app-* runners) and syncs both workspaces. */
 export function saveLock() {
   const present = WORKSPACES.map((workspace) => ({ workspace, file: builtPath(workspace) })).filter(({ file }) => existsSync(file));
   if (present.length === 0) throw new Error(".nsh/rust-describe/Cargo.lock is missing: run nsh check first");
   const kept = existsSync(KEPT) ? readFileSync(KEPT, "utf8") : null;
   const changed = kept ? present.filter(({ file }) => differences(kept, readFileSync(file, "utf8")).length > 0) : present;
-  const source = changed.length > 0 ? changed[0] : present[0];
+  const source = changed[0] ?? present[0];
   for (const other of changed.slice(1)) {
     const diff = differences(readFileSync(source.file, "utf8"), readFileSync(other.file, "utf8"));
     if (diff.length) {

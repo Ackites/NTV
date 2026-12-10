@@ -94,6 +94,7 @@ test("a mistyped option fails instead of swallowing the argument after it", () =
   // The bug this guards: --ofline took "--quiet" for its value, so --quiet was silently lost
   assert.throws(() => parseArgs(["--ofline", "--quiet"], spec), /unknown option --ofline.*--offline/s);
   assert.throws(() => parseArgs(["--minfiy", "./project"], { flags: ["minify"] }), /unknown option --minfiy/);
+  assert.throws(() => parseArgs(["-x", "./project"], { flags: ["minify"] }), /unknown option -x.*--minify/);
   assert.throws(() => parseArgs(["--language", "--quiet"], spec), /--language needs a value/);
   assert.throws(() => parseArgs(["--quiet=yes"], spec), /--quiet takes no value/);
   assert.throws(() => parseArgs(["--x"], {}), /this command takes none/);

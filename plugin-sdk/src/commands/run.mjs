@@ -1,26 +1,21 @@
-// `ntvp run` and `ntvp record`: one call of the plugin in the real sandbox (the engine), printing
-// what the host normalized — exactly the data the app would get.
-//
-// `record` is the same run with the responses saved into a fixture directory, so the next runs (and
-// the project's tests) need no network: `ntvp run ... --offline --fixtures fixtures/index.json`.
-// The fixtures go to <project>/fixtures, or the directory `--into` names; a second recording adds to them.
-import path from "node:path";
+// `ntvp run` and `ntvp record`: runs one call of a plugin in the host engine sandbox,
+// printing the normalized result and optionally recording network responses as offline fixtures.
 import { existsSync } from "node:fs";
-import { build } from "./build.mjs";
+import path from "node:path";
+import { withBuiltPlugin } from "./build.mjs";
 import { call } from "../engine.mjs";
 import { checkConfig } from "../config.mjs";
 import { stackMapper } from "../stack.mjs";
 import { project } from "../project.mjs";
-import { color, dropTempDir, fail, log, tempDir } from "../util.mjs";
+import { color, fail, log } from "../util.mjs";
 
 /**
- * A call name as the engine takes it: `<extension point>.<function>`, the QR sign-in's `login.start`
- * and `login.poll`, the plugin-level `validate`, or `manifest`. Paths never have this shape (`./p`, `p.js`, `../plugins/x.js`), except a plugin
- * file named after one, such as `theme.js`; that case is settled by what exists on disk.
+ * Call shape (`<capability>.<fn>`, `login.start|poll`, `validate`, `manifest`). Paths never match
+ * this except a file named after a capability (e.g. `theme.js`), disambiguated via `existsSync`.
  */
 const CALL = /^(?:(?:catalog|source|resolver|theme|login)\.[A-Za-z_$][\w$]*|validate|manifest)$/;
 
-/** Whether the first positional is the target (a project directory or a plugin file), not the call. */
+/** Whether the first positional is a target path rather than a call name. */
 export function isTarget(positional) {
   const [first] = positional;
   if (first === undefined) return false;
@@ -39,14 +34,11 @@ export const OPTIONS = {
 export async function cli(argv, command) {
   const { parseArgs, configOf } = await import("../cli.mjs");
   const { options, positional } = parseArgs(argv, OPTIONS);
-  // Both `ntvp run catalog.home` (the project in the current directory) and
-  // `ntvp run ./p catalog.home` / `ntvp run plugin.js catalog.home` work
   const target = isTarget(positional) ? positional.shift() : undefined;
   const [name, ...words] = positional;
   if (!name) fail(`${command} needs a call, such as catalog.home or source.search`);
-  // Typed on a command line, an argument is JSON when it parses as JSON (`2` a number, `{"a":1}` an
-  // object) and text otherwise, the engine's own rule; quote it as JSON (`'"1988"'`) for text that
-  // would parse
+
+  // Arguments that parse as JSON are passed as JSON values; all others stay strings
   const args = words.map((word) => {
     try {
       return JSON.parse(word);
@@ -56,12 +48,9 @@ export async function cli(argv, command) {
   });
 
   const { root, entry } = project(target);
-  const outDir = tempDir("ntvp-run");
-  try {
-    const built = await build({ entry, outDir, sourcemap: true, quiet: true });
+  return withBuiltPlugin("ntvp-run", { entry, sourcemap: true }, async (built) => {
     const config = configOf(options.config);
     checkConfig(built.manifest, config);
-
     const record = command === "record" ? path.resolve(options.into ?? path.join(root, "fixtures")) : undefined;
     const result = await call(built.file, name, args, {
       config,
@@ -73,7 +62,6 @@ export async function cli(argv, command) {
       record,
     });
 
-    // The sandbox names lines of the bundle: shown as the project's own files and lines
     const toSource = (built.map && stackMapper(built.map, root)) || ((t) => t);
     if (!options.quiet) process.stderr.write(toSource(result.log));
     if (!result.ok) {
@@ -83,8 +71,5 @@ export async function cli(argv, command) {
     console.log(JSON.stringify(result.value, null, 2));
     if (record) log.ok(`fixtures in ${color.dim(path.relative(process.cwd(), record))}`);
     return 0;
-  } finally {
-    // The bundle and its map are read by now; nothing waits on them past here
-    dropTempDir(outDir);
-  }
+  });
 }

@@ -1,30 +1,16 @@
-// Builds the Android release packages signed with the release key: one APK per ABI in build/, with their checksums.
+// Builds signed Android release APKs (one per ABI) into build/ with SHA256SUMS and update.json.
+// `build/` is emptied first and `.nsh/release/<abi>` staging is removed in finally (Rust caches stay).
+// The keystore password reaches `nsh package` solely via NSH_KEYSTORE_PASSWORD and is never printed;
+// every APK's release certificate (not debug) and patched classes.dex runtime are verified before finish.
 //
-//   build/NTV-<version>-arm64-v8a.apk      almost every phone
-//   build/NTV-<version>-armeabi-v7a.apk    old 32-bit phones
-//   build/NTV-<version>-x86_64.apk         emulators
-//   build/SHA256SUMS                       in the format `sha256sum -c` reads
-//   build/update.json                      the manifest the installed app reads to find this release (tools/update-manifest.mjs)
-// build/ is emptied first. Each ABI is packaged into .nsh/release/<abi>, deleted once its APK is taken out (on a failure too);
-// the Rust build caches (.nsh/rust-describe, .nsh/rust, target) stay for the next build. The Java glue is rebuilt, the third-party notices are generated again
-// from the dependencies being built (tools/licenses.mjs, which reads the runner workspace `nsh check` writes) and nsh's patched runtime
-// is used.
-//
-// The key: --keystore (default keys/ntv-release.p12) and --alias (default ntv, or NTV_KEY_ALIAS). Its password comes from
-// NSH_KEYSTORE_PASSWORD when set (the release workflow sets it from a secret), else from --password-file (default
-// keys/ntv-release.password). It reaches `nsh package` only through that environment variable and is never printed.
-// Every APK's certificate is checked, so a debug-signed one fails, and so is its runtime: its classes.dex must be the patched one.
-// The Rust dependencies must be the versions of Cargo.lock (tools/rust-lock.mjs, run before nsh check), before packaging and after.
-// See docs/release.md.
-//
-// Usage: node tools/release-android.mjs [--abi arm64-v8a --abi x86_64] [--keystore <file>] [--password-file <file>] [--alias <alias>]
-//                                       [--install [--serial <device>]]
+// Usage: node tools/release-android.mjs [--abi arm64-v8a --abi x86_64] [--keystore <file>]
+//                                       [--password-file <file>] [--alias <alias>] [--install [--serial <device>]]
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { buildGlue } from "../ext/ntv-player/android/build-glue.mjs";
-import { adb, apksigner } from "./lib/java.mjs";
+import { ABIS, adb, apksigner } from "./lib/java.mjs";
 import { nsh } from "./lib/nsh.mjs";
 import { writeNotices } from "./licenses.mjs";
 import { unzip } from "./lib/zip.mjs";
@@ -32,8 +18,6 @@ import { main, output, repo, run, windows } from "./lib/run.mjs";
 import { patchedRuntime } from "./nsh-runtime.mjs";
 import { writeManifest } from "./update-manifest.mjs";
 import { checkLock } from "./rust-lock.mjs";
-
-const ABIS = ["arm64-v8a", "armeabi-v7a", "x86_64"];
 
 main(() => {
   const { values } = parseArgs({
@@ -55,13 +39,11 @@ main(() => {
   const app = JSON.parse(readFileSync(path.join(repo, "nsh.json"), "utf8"));
   const cli = nsh();
   const env = { ...process.env, NSH_KEYSTORE_PASSWORD: password };
-  // LLVM's default place on Windows, for QuickJS's bindgen (elsewhere libclang is found on its own)
+  // Default LLVM path on Windows for QuickJS's bindgen (other platforms locate libclang automatically)
   const llvm = windows && path.join(process.env.ProgramFiles ?? "C:/Program Files", "LLVM", "bin");
   if (!env.LIBCLANG_PATH && llvm && existsSync(llvm)) env.LIBCLANG_PATH = llvm;
 
-  // The versions that were tested: Cargo.lock's, which node tools/rust-lock.mjs put in nsh's workspace before nsh check
   console.log(`${checkLock()} Rust dependencies at the versions of Cargo.lock`);
-  // nsh packaging compiles no Java, so the glue is rebuilt from its sources; nsh's runtime is swapped for the patched one
   buildGlue();
   console.log(`${writeNotices()} third-party components in the notices`);
   const runtime = patchedRuntime();
@@ -86,11 +68,9 @@ main(() => {
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
-  // Packaging kept them
   checkLock();
   const sums = apks.map((apk) => `${createHash("sha256").update(readFileSync(apk)).digest("hex")}  ${path.basename(apk)}`);
   writeFileSync(path.join(build, "SHA256SUMS"), `${sums.join("\n")}\n`);
-  // The manifest the installed app reads to find this release, beside the APKs it describes
   const manifest = writeManifest(build);
   console.log("release packages:");
   for (const apk of apks) console.log(`  ${path.relative(repo, apk)} (${(statSync(apk).size / 1024 / 1024).toFixed(1)} MB)`);
@@ -98,20 +78,19 @@ main(() => {
   if (values.install) install(app, apks, values.abi, values.serial);
 });
 
-/** The keystore password from `file`, which keys/ keeps beside the key. */
 function readPassword(file) {
   if (!existsSync(file)) throw new Error(`set NSH_KEYSTORE_PASSWORD or put the password file at ${file} (docs/release.md)`);
   return readFileSync(file, "utf8").trim();
 }
 
-/** Verifies the APK's signature and prints its certificate, which must not be the debug key's. */
+/** Verifies the APK signature is not the debug key and prints its certificate summary. */
 function checkSigned(apk) {
   const certs = apksigner(["verify", "--print-certs", apk]);
   if (certs.includes("CN=Android Debug")) throw new Error(`${path.basename(apk)} is signed with the debug key`);
   for (const line of certs.split(/\r?\n/).filter((l) => /DN:|SHA-256/.test(l)).slice(0, 2)) console.log(`  ${line.trim()}`);
 }
 
-/** Verifies the APK carries the patched nsh runtime: its classes.dex is the runtime's, byte for byte (nsh packs it unchanged). */
+/** Verifies the APK carries the patched nsh runtime classes.dex byte for byte. */
 function checkRuntime(apk, runtime) {
   const expected = readFileSync(path.join(runtime, "android", "release", "classes.dex"));
   const packed = unzip(apk).find((entry) => entry.name === "classes.dex");
@@ -121,7 +100,7 @@ function checkRuntime(apk, runtime) {
   console.log("  the patched nsh runtime");
 }
 
-/** Installs the APK built for the device's preferred ABI over the installed app. */
+/** Installs the APK matching the device's preferred ABI. */
 function install(app, apks, abis, serial) {
   const target = serial ? ["-s", serial] : [];
   const supported = output(adb(), [...target, "shell", "getprop", "ro.product.cpu.abilist"]).split(",");
@@ -131,7 +110,6 @@ function install(app, apks, abis, serial) {
   try {
     run(adb(), [...target, "install", "-r", apk]);
   } catch (error) {
-    // INSTALL_FAILED_UPDATE_INCOMPATIBLE: a debug-signed build of the same package is installed and has to be uninstalled first (losing its data)
     throw new Error(`${error.message}; with a debug build installed run adb uninstall ${app.id} first`);
   }
   console.log(`installed ${path.relative(repo, apk)}`);

@@ -1,14 +1,11 @@
-// Finding and running the engine: the host's command line plugin runner (`ntv-plugin`, the
-// `cli` feature of ext/ntv-native). It runs a plugin in the very sandbox the app uses and returns
-// what the host normalized, so `ntvp run`, `record` and `test` check the real thing, not a mock.
+// Finding and running the engine (`ntv-plugin`, the `cli` feature of ext/ntv-native): runs plugins
+// in the exact sandbox the app uses so `ntvp run`, `record`, and `test` check the real thing.
 //
-// Where the engine comes from, in order:
-//   1. NTV_ENGINE: the path of an ntv-plugin binary;
-//   2. inside the NTV repository: built with cargo (incremental, so a no-op when nothing changed);
-//   3. the platform package ntv-plugin-<platform> of the SDK's version, installed as an optional
-//      dependency (the one for the running platform installs, the rest are skipped), the way esbuild
-//      and biome ship their binaries. The package of the SDK's own version carries the engine whose
-//      manifest rules and API the SDK mirrors, so the two never drift apart.
+// Resolution order:
+//   1. NTV_ENGINE: explicit path to an `ntv-plugin` binary
+//   2. inside the NTV repository: incremental cargo build of `ext/ntv-native`
+//   3. optional platform package `ntv-plugin-<platform>` installed alongside the SDK (pinned to
+//      the SDK's version so the engine's manifest rules and API stay in sync with the SDK mirror)
 import { execFile, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { accessSync, chmodSync, constants, existsSync } from "node:fs";
@@ -19,21 +16,16 @@ import { CliError, fail, sdkDir } from "./util.mjs";
 const run = promisify(execFile);
 const exe = process.platform === "win32" ? ".exe" : "";
 
-/** The platforms a platform package is published for (`<platform>-<arch>`, as Node names them). */
+/** Platforms with a published engine package (`<platform>-<arch>`). */
 export const PLATFORMS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64"];
 
-/**
- * The platform suffixes whose package name is not the platform name: npm's spam filter rejects a new unscoped name
- * ending in `win32` (`403 Package name triggered spam detection`, which it does not do for the other four), so the
- * Windows engine ships as `ntv-plugin-windows-x64`. Only the name differs: its manifest still declares `os: win32`,
- * which is what npm installs by, and code asks for it through [`packageName`].
- */
+// npm's spam filter rejects unscoped names ending in `win32`, so Windows ships as `windows-x64`
+// (while its package.json still declares `os: ["win32"]` for npm platform selection).
 const PACKAGE_NAME = { "win32-x64": "windows-x64" };
 
-/** The platform package name for a platform: `ntv-plugin-linux-x64` (`ntv-plugin-windows-x64` for Windows). */
-export function packageName(platform = `${process.platform}-${process.arch}`) {
-  return `ntv-plugin-${PACKAGE_NAME[platform] ?? platform}`;
-}
+/** The platform package name for a platform (`ntv-plugin-windows-x64` on Windows). */
+export const packageName = (platform = `${process.platform}-${process.arch}`) =>
+  `ntv-plugin-${PACKAGE_NAME[platform] ?? platform}`;
 
 /** The binary's name inside a platform package. */
 export const binaryName = `ntv-plugin${exe}`;
@@ -57,39 +49,14 @@ function buildInRepository(crate) {
   } catch {
     fail(`Building the engine failed (cargo build --features cli --bin ntv-plugin in ${crate})`);
   }
-  // Cargo honours CARGO_TARGET_DIR; otherwise the crate's own target/
+  // Honour CARGO_TARGET_DIR when set; otherwise fall back to the crate's target/
   const target = process.env.CARGO_TARGET_DIR ?? path.join(crate, "target");
   return path.join(target, "debug", binaryName);
 }
 
 /**
- * The engine from the installed platform package, or null when it is not installed (another
- * platform, or the optional dependencies were skipped). Resolved the way Node resolves the SDK's
- * own dependencies, from `from` (the SDK's directory).
- */
-export function fromPackage(from = sdkDir) {
-  const platform = `${process.platform}-${process.arch}`;
-  if (!PLATFORMS.includes(platform)) return null;
-  const name = packageName(platform);
-  const require = createRequire(path.join(from, "package.json"));
-  let dir;
-  try {
-    // The package.json is always resolvable; the binary sits beside it
-    dir = path.dirname(require.resolve(`${name}/package.json`));
-  } catch {
-    return null;
-  }
-  const binary = path.join(dir, "bin", binaryName);
-  if (!existsSync(binary)) return null;
-  ensureExecutable(binary);
-  return binary;
-}
-
-/**
- * Makes sure the binary may be run. npm only marks a package's `bin` entries executable when it
- * packs, and the engine is deliberately not one (it is not meant to be on the PATH); and a CI
- * artifact round trip drops the mode bits besides. So the mode is checked here and set when it is
- * missing, as esbuild does for its own binary. Windows has no such bit.
+ * Ensures the binary is executable. npm only chmods `bin` entries (the engine is deliberately not
+ * on PATH), and CI artifact round-trips drop mode bits; Windows has no executable bit.
  */
 function ensureExecutable(binary) {
   if (process.platform === "win32") return;
@@ -104,7 +71,24 @@ function ensureExecutable(binary) {
   }
 }
 
-/** How to get the engine when neither NTV_ENGINE nor the repository nor a platform package has it. */
+/** The engine binary from the installed platform package, or null when unavailable. */
+export function fromPackage(from = sdkDir) {
+  const platform = `${process.platform}-${process.arch}`;
+  if (!PLATFORMS.includes(platform)) return null;
+  const require = createRequire(path.join(from, "package.json"));
+  let dir;
+  try {
+    dir = path.dirname(require.resolve(`${packageName(platform)}/package.json`));
+  } catch {
+    return null;
+  }
+  const binary = path.join(dir, "bin", binaryName);
+  if (!existsSync(binary)) return null;
+  ensureExecutable(binary);
+  return binary;
+}
+
+/** Guidance when no engine source succeeded. */
 function missing() {
   const platform = `${process.platform}-${process.arch}`;
   if (!PLATFORMS.includes(platform)) {
@@ -126,7 +110,7 @@ export function engine() {
   if (resolved) return resolved;
   const given = process.env.NTV_ENGINE;
   if (given) {
-    // Absolute, so a bare name is not looked up on the PATH instead
+    // Resolve to an absolute path so a bare name is not looked up on PATH
     const binary = path.resolve(given);
     if (!existsSync(binary)) fail(`NTV_ENGINE names ${given}, which does not exist`);
     return (resolved = binary);
@@ -138,42 +122,39 @@ export function engine() {
   return (resolved = packaged);
 }
 
-/**
- * Runs one call of a plugin file in the engine.
- *
- * The arguments are JavaScript values and reach the plugin as exactly those values: each is passed
- * to the engine as JSON. (The engine reads an argument that parses as JSON as that JSON, and any
- * other as a string, for the command line's sake; so a bare `"1988"` would arrive as a number and
- * `"true"` as a boolean, which a `--raw` call hands to the plugin as is.)
- * @param {string} file the built plugin file
- * @param {string} call such as "catalog.list", "source.search", "manifest"
- * @param {unknown[]} [args] the call's arguments (JSON values)
- * @param {{ config?: Record<string, string | boolean>, fixtures?: string[], fixture?: Record<string, string>,
- *   offline?: boolean, record?: string, storage?: string, raw?: boolean, language?: string }} [options]
- * @returns {Promise<{ ok: true, value: any, log: string } | { ok: false, error: string, log: string }>}
- */
-export async function call(file, call, args = [], options = {}) {
-  const argv = [file, call, ...args.map((a) => JSON.stringify(a) ?? "null")];
-  for (const [name, value] of Object.entries(options.config ?? {})) argv.push("--config", `${name}=${value}`);
+/** Builds CLI arguments for `ntv-plugin`, JSON-encoding call args so `"1988"` stays a string. */
+function buildArgv(file, name, args = [], options = {}) {
+  const argv = [file, name, ...args.map((a) => JSON.stringify(a) ?? "null")];
+  for (const [k, v] of Object.entries(options.config ?? {})) argv.push("--config", `${k}=${v}`);
   for (const set of options.fixtures ?? []) argv.push("--fixtures", set);
   for (const [url, f] of Object.entries(options.fixture ?? {})) argv.push("--fixture", `${url}=${f}`);
-  if (options.offline) argv.push("--offline");
-  if (options.record) argv.push("--record", options.record);
-  if (options.storage) argv.push("--storage", options.storage);
-  if (options.raw) argv.push("--raw");
-  if (options.language) argv.push("--language", options.language);
-  const bin = engine();
+  for (const flag of ["offline", "raw"]) if (options[flag]) argv.push(`--${flag}`);
+  for (const opt of ["record", "storage", "language"]) if (options[opt]) argv.push(`--${opt}`, options[opt]);
+  return argv;
+}
+
+/** Converts an engine non-zero exit into `{ ok: false, error, log }` for plugin errors (exit 1), or throws. */
+function handleError(e, name) {
+  const stderr = String(e.stderr ?? "");
+  const reason = stderr.split(/\r?\n/).reverse().find((l) => l.startsWith("error: "));
+  if ((e.status ?? e.exitCode ?? e.code) === 1 && reason) {
+    return { ok: false, error: reason.slice("error: ".length), log: stderr };
+  }
+  throw new CliError(`The engine failed to run ${name}: ${stderr.trim() || e.message}`);
+}
+
+/**
+ * Runs one call of a plugin file in the engine asynchronously.
+ * @returns {Promise<{ ok: true, value: any, log: string } | { ok: false, error: string, log: string }>}
+ */
+export async function call(file, name, args = [], options = {}) {
   try {
-    const { stdout, stderr } = await run(bin, argv, { maxBuffer: 256 * 1024 * 1024, encoding: "utf8" });
+    const { stdout, stderr } = await run(engine(), buildArgv(file, name, args, options), {
+      maxBuffer: 256 * 1024 * 1024,
+      encoding: "utf8",
+    });
     return { ok: true, value: JSON.parse(stdout), log: stderr };
   } catch (e) {
-    // Exit code 1 is a plugin error: the last "error: ..." line of stderr is the reason the app shows
-    const stderr = String(e.stderr ?? "");
-    const reason = stderr
-      .split(/\r?\n/)
-      .reverse()
-      .find((l) => l.startsWith("error: "));
-    if (e.code === 1 && reason) return { ok: false, error: reason.slice("error: ".length), log: stderr };
-    throw new CliError(`The engine failed to run ${call}: ${stderr.trim() || e.message}`);
+    return handleError(e, name);
   }
 }

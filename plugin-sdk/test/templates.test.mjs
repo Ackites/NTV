@@ -30,25 +30,18 @@ test("a scaffolded project depends on the SDK that made it, and keeps no placeho
   // The engine is pinned to the SDK's version, so a project must not ask for another major
   assert.equal(manifest.devDependencies["ntv-plugin-sdk"], `^${sdk.version}`);
   // Every placeholder the templates use is one `create` fills in
-  const templates = path.join(sdkDir, "templates");
-  const used = new Set();
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else for (const m of readFileSync(full, "utf8").matchAll(/__[A-Z_]+__/g)) used.add(m[0]);
+  const placeholders = (dir) => {
+    const found = new Set();
+    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      if (entry.isFile()) {
+        const text = readFileSync(path.join(entry.parentPath, entry.name), "utf8");
+        for (const m of text.matchAll(/__[A-Z_]+__/g)) found.add(m[0]);
+      }
     }
+    return found;
   };
-  walk(templates);
-  const left = new Set();
-  const scan = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) scan(full);
-      else for (const m of readFileSync(full, "utf8").matchAll(/__[A-Z_]+__/g)) left.add(m[0]);
-    }
-  };
-  scan(target);
+  const used = placeholders(path.join(sdkDir, "templates"));
+  const left = placeholders(target);
   assert.ok(used.size > 0, "the templates do use placeholders");
   assert.deepEqual([...left], [], `placeholders left unfilled (the templates use ${[...used].join(", ")})`);
 });
