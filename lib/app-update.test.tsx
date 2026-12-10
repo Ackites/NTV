@@ -41,12 +41,24 @@ test("the APK URLs resolve against the release, and a name leaving it is dropped
   expect(Object.keys(tampered.apks)).toEqual(["armeabi-v7a"]);
 });
 
-test("notes are read in the language shown, falling back to English", () => {
+test("notes are read in the language shown, falling back to English and then any available language", () => {
   const update = parseManifest(manifest(5), 1) as AppUpdate;
   expect(updateNotes(update, "zh")).toBe("修复");
   expect(updateNotes(update, "en")).toBe("Fixes");
   const englishOnly = parseManifest(manifest(5, { notes: "Only English" }), 1) as AppUpdate;
   expect(updateNotes(englishOnly, "zh")).toBe("Only English");
+  const zhOnly = parseManifest(manifest(5, { notes: { zh: "### 新增\n- 仅中文说明" } }), 1) as AppUpdate;
+  expect(updateNotes(zhOnly, "en")).toBe("### 新增\n- 仅中文说明");
+});
+
+test("notes normalize CRLF and legacy CR line endings while preserving Markdown structure", () => {
+  const crlfNotes = "## What's Changed\r\n\r\n- **Player**: `libmpv` engine\r\n  - nested item\r\n\r\n**Full Changelog**: https://github.com/Ackites/NTV/compare/v1.0.0...v1.1.0\r\n";
+  const crNotes = "### 新增\r\r- **统一引擎**：支持 `mediacodec`";
+  const update = parseManifest(manifest(5, { notes: { en: crlfNotes, zh: crNotes } }), 1) as AppUpdate;
+  expect(updateNotes(update, "en")).toBe(
+    "## What's Changed\n\n- **Player**: `libmpv` engine\n  - nested item\n\n**Full Changelog**: https://github.com/Ackites/NTV/compare/v1.0.0...v1.1.0",
+  );
+  expect(updateNotes(update, "zh")).toBe("### 新增\n\n- **统一引擎**：支持 `mediacodec`");
 });
 
 test("a damaged manifest, a missing version or build, and no usable APK are refused", () => {

@@ -100,11 +100,13 @@ function assetUrl(name: string): string | null {
   return url.href.startsWith(RELEASE) ? url.href : null;
 }
 
-/** The notes of each language the app shows: a plain string counts as English, and anything but a non-empty string is left out. */
+/** The notes of each language the app shows: a plain string counts as English, line endings are normalized to LF, and anything but a non-empty string is left out. */
 function parseNotes(raw: unknown): Partial<Record<UiLanguage, string>> {
   const notes: Partial<Record<UiLanguage, string>> = {};
   const add = (language: UiLanguage, text: unknown) => {
-    if (typeof text === "string" && text.trim()) notes[language] = text.trim();
+    if (typeof text !== "string") return;
+    const normalized = text.replace(/\r\n?/g, "\n").trim();
+    if (normalized) notes[language] = normalized;
   };
   if (typeof raw === "string") add("en", raw);
   else if (typeof raw === "object" && raw !== null) {
@@ -115,8 +117,9 @@ function parseNotes(raw: unknown): Partial<Record<UiLanguage, string>> {
   return notes;
 }
 
-/** An update's notes in `language`, else in English; empty when it has none. */
-export const updateNotes = (update: AppUpdate, language: UiLanguage) => update.notes[language] ?? update.notes.en ?? "";
+/** An update's notes in `language`, falling back to English then any available language; empty when it has none. */
+export const updateNotes = (update: AppUpdate, language: UiLanguage) =>
+  update.notes[language] ?? update.notes.en ?? update.notes.zh ?? "";
 
 /**
  * Asks the release for a newer app: the manifest is downloaded (at most MAX_MANIFEST bytes) and compared with this build. Resolves with

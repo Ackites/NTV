@@ -9,6 +9,8 @@ export { dismissKeyboard, Pressable, TAP_THROUGH } from "./interaction";
 export { hideLaunchCover, LaunchCover } from "./launch-cover";
 export { compactGrid, GUTTER, GUTTER_MX, GUTTER_X, PAGE_END, posterColumns, READABLE, TABLET, wideLayout } from "./layout";
 export { createLightboxPrefix, LightboxHost, LightboxImage } from "./lightbox";
+export { hasMarkdownContent, Markdown } from "./markdown";
+export type { MarkdownProps } from "./markdown";
 export { ENTER, EXIT, SPRING } from "./motion";
 export { Page, PageBody, PaneLevel } from "./page";
 export { pageSignal, pending } from "./pending";

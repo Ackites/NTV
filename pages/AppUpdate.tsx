@@ -1,6 +1,6 @@
 // App self-update page ("我的 -> 关于 -> 应用更新"): opening checks for an update if none is known yet,
 // displays release notes in the active language, downloads the device ABI APK and hands it to the system installer.
-import { appInfo, Text, untracked, View } from "nsh";
+import { appInfo, computed, Text, untracked, View } from "nsh";
 import { type AppUpdate as Release, updateNotes } from "../lib/app-update";
 import { t, uiLanguage } from "../lib/i18n";
 import { nav } from "../nav";
@@ -16,7 +16,7 @@ import {
   skipAppUpdate,
   startAppUpdateDownload,
 } from "../store/app-update";
-import { Button, Card, Empty, Page, PageBody, Spinner } from "../ui";
+import { Button, Card, Empty, hasMarkdownContent, Markdown, Page, PageBody, Spinner } from "../ui";
 
 export function AppUpdate() {
   // Check immediately on open unless an update is already known or a check is already running
@@ -58,7 +58,10 @@ function NoUpdate() {
 }
 
 function Available(props: { update: Release }) {
-  const notes = () => updateNotes(props.update, uiLanguage());
+  const notes = computed(() => {
+    const text = updateNotes(props.update, uiLanguage());
+    return hasMarkdownContent(text) ? text : "";
+  });
   const installed = appInfo().version;
   const download = () => appUpdateDownload();
   const fits = () => apkForDevice(props.update) !== null;
@@ -87,7 +90,7 @@ function Available(props: { update: Release }) {
       <If when={notes()}>
         {(text) => (
           <Card padded>
-            <Text class="text-[15px] leading-6 text-foreground">{text()}</Text>
+            <Markdown text={text()} />
           </Card>
         )}
       </If>
