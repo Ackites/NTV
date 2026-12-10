@@ -15,7 +15,7 @@ import {
   watchDownloads,
 } from "../store/downloads";
 import { historyOf } from "../store/history";
-import { IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
+import { DividedList, IconButton, IconTile, ListItem, ListSection, Page, PageBody } from "../ui";
 import { t } from "../lib/i18n";
 
 export function DownloadDetail(props: { catalog: string; id: string; season: number | null }) {
@@ -73,23 +73,18 @@ export function DownloadDetail(props: { catalog: string; id: string; season: num
         <Each of={lines()} key={(l) => l.name}>
           {(line) => (
             <ListSection title={line().title}>
-              <Each of={line().items} key={(d) => d.id}>
-                {(d, index) => (
-                  <View>
-                    <If when={index() > 0}>
-                      <Separator inset />
-                    </If>
-                    <ListItem
-                      title={d().meta.episodeName}
-                      subtitle={d().state === "done" ? formatBytes(d().bytes) : stateLabel(d())}
-                      leading={<IconTile icon={d().state === "done" ? "play" : "download"} color={d().state === "done" ? "green" : d().state === "failed" ? "red" : "blue"} />}
-                      trailing={<Actions download={d()} />}
-                      chevron={false}
-                      onPress={d().state === "done" ? () => play(d()) : undefined}
-                    />
-                  </View>
+              <DividedList each={line().items} key={(d) => d.id} inset>
+                {(d) => (
+                  <ListItem
+                    title={d().meta.episodeName}
+                    subtitle={d().state === "done" ? formatBytes(d().bytes) : stateLabel(d())}
+                    leading={<IconTile icon={d().state === "done" ? "play" : "download"} color={d().state === "done" ? "green" : d().state === "failed" ? "red" : "blue"} />}
+                    trailing={<Actions download={d()} />}
+                    chevron={false}
+                    onPress={d().state === "done" ? () => play(d()) : undefined}
+                  />
                 )}
-              </Each>
+              </DividedList>
             </ListSection>
           )}
         </Each>

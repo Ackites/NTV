@@ -3,7 +3,7 @@ import { type JSX, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "./icon";
 import { innerRadius } from "./layout";
-import { PRESS_TRANSITION } from "./press";
+import { PRESS_TRANSITION } from "./interaction";
 import { TabBarSpacer } from "./tab-layout";
 import { TABULAR } from "./typography";
 
@@ -19,6 +19,27 @@ export function Card(props: { children: JSX.Element; padded?: boolean; class?: s
 /** A thin divider: its right end lines up with the row's content (not reaching the card's edge) and `inset` starts its left end at the row's text (for rows with an icon tile). */
 export function Separator(props: { inset?: boolean }) {
   return <View class={`mr-4 h-px bg-border ${props.inset ? "ml-[60px]" : "ml-4"}`} />;
+}
+
+/** Renders `each` inside a card or list with a `Separator` between consecutive rows. */
+export function DividedList<T>(props: {
+  each: readonly T[];
+  key?: "index" | ((item: T, index: number) => unknown);
+  inset?: boolean;
+  children: (item: () => T, index: () => number) => JSX.Element;
+}) {
+  return (
+    <Each of={props.each} key={props.key}>
+      {(item, index) => (
+        <View>
+          <If when={index() > 0}>
+            <Separator inset={props.inset} />
+          </If>
+          {props.children(item, index)}
+        </View>
+      )}
+    </Each>
+  );
 }
 
 /** The icon tile's color. */
@@ -57,8 +78,6 @@ export interface ListItemProps {
   onPress?: () => void;
   /** Shows an arrow at the right when tappable (the default). */
   chevron?: boolean;
-  /** A destructive row with its title in the danger color. */
-  destructive?: boolean;
   disabled?: boolean;
 }
 
@@ -69,12 +88,7 @@ export function ListItem(props: ListItemProps) {
     <>
       {props.leading}
       <View class="flex-1 gap-0.5">
-        <Text
-          class="text-[17px] line-clamp-1"
-          classList={{ "text-destructive": !!props.destructive, "text-foreground": !props.destructive }}
-        >
-          {props.title}
-        </Text>
+        <Text class="text-[17px] text-foreground line-clamp-1">{props.title}</Text>
         <If when={props.subtitle}>
           {/* A row's caption is where the counts, sizes and states live, so its digits are equal width (ui/typography's TABULAR) */}
           {(subtitle) => <Text class="text-[13px] text-muted-foreground line-clamp-2" style={TABULAR}>{subtitle()}</Text>}
@@ -111,13 +125,12 @@ export function ListSection(props: { title?: string; children: JSX.Element; clas
 }
 
 /** neutral is ordinary information, outline a label such as a rating or a quality ("TV-14"), highlight an emphasis and the rest the state colors. */
-export type BadgeVariant = "neutral" | "outline" | "highlight" | "success" | "warning" | "danger";
+export type BadgeVariant = "neutral" | "outline" | "highlight" | "warning" | "danger";
 
 const BADGE: Record<BadgeVariant, { frame: string; label: string }> = {
   neutral: { frame: "bg-secondary", label: "text-muted-foreground" },
   outline: { frame: "border border-muted-foreground", label: "text-muted-foreground" },
   highlight: { frame: "bg-highlight/20", label: "text-highlight" },
-  success: { frame: "bg-success/20", label: "text-success" },
   warning: { frame: "bg-warning/20", label: "text-warning" },
   danger: { frame: "bg-destructive/20", label: "text-destructive" },
 };

@@ -36,9 +36,6 @@ export const GUTTER_X = TABLET ? "px-12" : "px-4";
 /** The class of the page's horizontal outer margins, for blocks without padding of their own (cards). */
 export const GUTTER_MX = TABLET ? "mx-12" : "mx-4";
 
-/** Cancels the outer page margins and fills the page width (where the outer layer has margins and this block has to scroll sideways to the edges). */
-export const BLEED_X = TABLET ? "-mx-12" : "-mx-4";
-
 /** A readable width column, centered and at most 720 points on a tablet and the full width on a phone. */
 export const READABLE = "w-full max-w-[720px] self-center";
 

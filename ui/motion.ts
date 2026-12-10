@@ -25,7 +25,7 @@ export const DURATION = {
 } as const;
 
 /** The curves for `ViewStyle.transitionTimingFunction` (CSS spelling). */
-export const TRANSITION_EASE = {
+const TRANSITION_EASE = {
   enter: "ease-out",
   exit: "ease-in",
   move: "ease-in-out",
@@ -40,8 +40,6 @@ export const EASE = {
   move: "easeInOut",
   /** A direct tap (see `TRANSITION_EASE.snap`). */
   snap: [0.2, 0.9, 0.2, 1],
-  /** Travels about 10% past its mark and settles back: small confirmations only (a check mark, a badge), never a panel or a page. */
-  overshoot: [0.34, 1.46, 0.64, 1],
 } as const satisfies Record<string, Easing>;
 
 /** The timing of an entrance, spread into a `play` call or a keyframe timing. */
@@ -49,9 +47,6 @@ export const ENTER = { duration: DURATION.enter, easing: EASE.enter } as const;
 
 /** The timing of an exit. */
 export const EXIT = { duration: DURATION.exit, easing: EASE.exit } as const;
-
-/** The timing of a move on screen. */
-export const MOVE = { duration: DURATION.move, easing: EASE.move } as const;
 
 /**
  * The springs, as physical springs (`stiffness`, `damping`, `mass`), so they time themselves and last until they settle.
@@ -62,8 +57,6 @@ export const SPRING = {
   box: { stiffness: 260, damping: 28 },
   /** Rows closing the gap a deleted one left, and the neighbours answering: no visible overshoot, since a whole list rebounding shakes the screen. */
   reflow: { stiffness: 220, damping: 30 },
-  /** A released gesture carrying its velocity into place (a panel snapping back). */
-  release: { stiffness: 200, damping: 24 },
 } as const satisfies Record<string, LayoutAnimationAnimation & { stiffness: number }>;
 
 /** How long a transition of each rhythm takes: `snap` is a press's own feedback, the others their namesake duration. */

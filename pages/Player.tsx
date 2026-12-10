@@ -39,25 +39,12 @@ import { bindPlayerKeys } from "../components/player/player-keys";
 import { boostOf, playerSession } from "../components/player/session";
 import { darkWhile } from "../lib/theme";
 import { nav } from "../nav";
-import { castPause, castPlay, castSeek, castStatus, castVolume } from "../store/cast";
+import { castPause, castPlay, castSeek, castStatus } from "../store/cast";
 import { fetchDetail } from "../store/catalog";
 import { downloadedSourceName, downloadOf } from "../store/downloads";
 import { imageReferer, pluginById } from "../store/plugins";
 import { instanceById } from "../store/instances";
-import {
-  playbackRate,
-  quality,
-  resizeMode,
-  setPlaybackRate,
-  setQuality,
-  setResizeMode,
-  setSkip,
-  setSubtitleBox,
-  setSubtitleSize,
-  subtitleBox,
-  subtitleSize,
-  subtitleStyle,
-} from "../store/player-prefs";
+import { playbackRate, quality, resizeMode, setSkip, subtitleStyle } from "../store/player-prefs";
 import type { MediaSnapshot } from "../store/snapshot";
 import { Button, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, Spinner, TABLET, wideLayout } from "../ui";
 import { t } from "../lib/i18n";
@@ -238,26 +225,27 @@ export function Player(props: {
   }));
 
   /** What the notification and lock screen actions apply to: the TV while casting and the local player otherwise. */
-  const mediaTarget = (): MediaTarget =>
-    untracked(casting.castingTo)
-      ? {
-          play: castPlay,
-          pause: castPause,
-          seek: castSeek,
-          position: () => untracked(castStatus).position,
-          duration: () => untracked(castStatus).duration,
-          hasNext: () => untracked(session.hasNext),
-          next: session.advance,
-        }
-      : {
-          play: () => session.setPaused(false),
-          pause: () => session.setPaused(true),
-          seek: session.seekTo,
-          position: () => untracked(session.time),
-          duration: () => untracked(session.duration),
-          hasNext: () => untracked(session.hasNext),
-          next: session.advance,
-        };
+  const mediaTarget = (): MediaTarget => {
+    const shared = { hasNext: () => untracked(session.hasNext), next: session.advance };
+    if (untracked(casting.castingTo)) {
+      return {
+        ...shared,
+        play: castPlay,
+        pause: castPause,
+        seek: castSeek,
+        position: () => untracked(castStatus).position,
+        duration: () => untracked(castStatus).duration,
+      };
+    }
+    return {
+      ...shared,
+      play: () => session.setPaused(false),
+      pause: () => session.setPaused(true),
+      seek: session.seekTo,
+      position: () => untracked(session.time),
+      duration: () => untracked(session.duration),
+    };
+  };
 
   // The hardware keyboard does nothing with a panel open, while casting or on an error (the panel keeps its own keys)
   bindPlayerKeys({
@@ -276,36 +264,28 @@ export function Player(props: {
   });
   const fullscreenBoxStyle = computed(() => (fullscreen() ? { height: windowSize().height } : undefined));
 
-  /** The content below the video (in its own scroll view in portrait and right after the video in landscape; the two never appear together). */
-  const below = () => (
-    <View class={`gap-7 pt-6 ${PAGE_END}`}>
-      <NowPlaying media={props.media} subtitle={subtitle()} detail={detail()} />
-      <If when={detail()?.media.overview}>{(text) => <TextBlock text={text()} lines={3} />}</If>
-      <EpisodePanel
-        variant="page"
-        lines={props.lines}
-        line={session.lineIndex()}
-        episode={session.episodeIndex()}
-        onLine={session.switchLine}
-        onEpisode={(index) => session.playEpisode(session.lineIndex(), index)}
-      />
-      <If when={people().length > 0}>
-        <PeopleRow title={t("sections.cast")} people={people()} referer={catalogReferer} />
-      </If>
-      <View class="h-4" />
-    </View>
-  );
-
-  /** The lines and episodes in the "选集" panel on the right in full screen. */
-  const episodes = () => (
+  const episodeList = (variant: "page" | "panel") => (
     <EpisodePanel
-      variant="panel"
+      variant={variant}
       lines={props.lines}
       line={session.lineIndex()}
       episode={session.episodeIndex()}
       onLine={session.switchLine}
       onEpisode={(index) => session.playEpisode(session.lineIndex(), index)}
     />
+  );
+
+  /** The content below the video (in its own scroll view in portrait and right after the video in landscape; the two never appear together). */
+  const below = () => (
+    <View class={`gap-7 pt-6 ${PAGE_END}`}>
+      <NowPlaying media={props.media} subtitle={subtitle()} detail={detail()} />
+      <If when={detail()?.media.overview}>{(text) => <TextBlock text={text()} lines={3} />}</If>
+      {episodeList("page")}
+      <If when={people().length > 0}>
+        <PeopleRow title={t("sections.cast")} people={people()} referer={catalogReferer} />
+      </If>
+      <View class="h-4" />
+    </View>
   );
 
   return (
@@ -449,17 +429,7 @@ export function Player(props: {
                 />
               </View>
               <If when={casting.castingTo()}>
-                <CastOverlay
-                  status={castStatus()}
-                  title={props.media.title}
-                  fullscreen={fullscreen()}
-                  onBack={back}
-                  onPlay={castPlay}
-                  onPause={castPause}
-                  onSeek={castSeek}
-                  onVolume={castVolume}
-                  onStop={casting.end}
-                />
+                <CastOverlay title={props.media.title} fullscreen={fullscreen()} onBack={back} onStop={casting.end} />
               </If>
               {/* A tablet outside full screen: a back button always shown, pinned to the video's top left (the controls leave room for it); on a phone it is only in the controls */}
               <If when={TABLET && !fullscreen()}>
@@ -483,10 +453,6 @@ export function Player(props: {
 
       <Panel open={panel() === "settings"} side={panelSide()} title={t("player.settings")} onClose={closePanel}>
         <PlayerSettings
-          rate={playbackRate()}
-          onRate={setPlaybackRate}
-          resizeMode={resizeMode()}
-          onResizeMode={setResizeMode}
           skip={session.skip()}
           time={session.time()}
           duration={session.duration()}
@@ -496,12 +462,6 @@ export function Player(props: {
           textOff={session.tracks().textOff}
           onTrack={(type, id) => player?.command("selectTrack", { type, id })}
           heights={session.tracks().video}
-          quality={quality()}
-          onQuality={setQuality}
-          subtitleSize={subtitleSize()}
-          onSubtitleSize={setSubtitleSize}
-          subtitleBox={subtitleBox()}
-          onSubtitleBox={setSubtitleBox}
           info={streamInfo()}
           subtitleDelay={subtitleDelay()}
           onSubtitleDelay={(s) => subtitleDelay.set(s)}
@@ -510,7 +470,7 @@ export function Player(props: {
         />
       </Panel>
       <Panel open={panel() === "episodes"} side="right" title={t("player.episodes")} onClose={closePanel}>
-        {episodes()}
+        {episodeList("panel")}
       </Panel>
       <Panel open={panel() === "cast"} side={panelSide()} title={t("player.cast")} onClose={closePanel}>
         <CastPanel

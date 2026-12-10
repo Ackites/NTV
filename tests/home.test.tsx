@@ -1,7 +1,7 @@
 // Flow tests (phone form): the media library's home page, the detail page and its sections, search, the related items and the recommendations.
 // The shared fake data and stand-ins are in fixtures.ts.
 import { expect, test } from "nsh/test";
-import { DOUBAN, DOUBAN_NETWORK, openApp, PLUGIN_URL, sectionsPlugin, snap, subscribed } from "./fixtures";
+import { DOUBAN, DOUBAN_NETWORK, historyEntry, historyStorage, openApp, openShawshank, PLUGIN_URL, sectionsPlugin, snap, subscribed } from "./fixtures";
 
 test("switching to English reloads the home page in English: the plugin's sections come back in the new language", async () => {
   const app = await openApp({ network: DOUBAN_NETWORK });
@@ -24,8 +24,7 @@ test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进�
   const app = await openApp({ network: DOUBAN_NETWORK });
   await app.waitFor("豆瓣电影 Top250");
   await app.waitFor("分类");
-  await app.waitFor("label:肖申克的救赎");
-  await app.press("label:肖申克的救赎");
+  await openShawshank(app);
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
   await app.waitFor("1994 · 美国 · 142分钟");
   await app.waitFor("剧情 / 犯罪");
@@ -102,8 +101,7 @@ test("媒体库：分类方块进入榜单页", async () => {
 test("相关推荐：详情页列出插件给的推荐，去掉自己；点开进那部的详情", async () => {
   const truman = { body: { id: "1292064", title: "楚门的世界", year: "1998", intro: "楚门的一生都在镜头前。" } };
   const app = await openApp({ network: { ...DOUBAN_NETWORK, [`${DOUBAN}/movie/1292064`]: truman } });
-  await app.waitFor("label:肖申克的救赎");
-  await app.press("label:肖申克的救赎");
+  await openShawshank(app);
   await app.waitFor("相关推荐");
   await app.waitFor("label:楚门的世界");
   await app.press("label:楚门的世界");
@@ -111,21 +109,9 @@ test("相关推荐：详情页列出插件给的推荐，去掉自己；点开�
 });
 
 test("猜你喜欢：按看过的影视的相关推荐合成一排，不列看过的", async () => {
-  const seen = {
-    "ntv.history.v3": JSON.stringify([
-      {
-        media: snap("movie/1292052", "肖申克的救赎"),
-        instance: "a",
-        itemId: "1",
-        lineName: "m3u8",
-        episodeIndex: 0,
-        episodeName: "正片",
-        position: 60,
-        duration: 8000,
-        updatedAt: 1,
-      },
-    ]),
-  };
+  const seen = historyStorage(
+    historyEntry({ media: snap("movie/1292052", "肖申克的救赎"), episodeIndex: 0, episodeName: "正片", position: 60, duration: 8000 }),
+  );
   const app = await openApp({ storage: seen, network: DOUBAN_NETWORK });
   await app.waitFor("猜你喜欢");
   await app.waitFor("label:楚门的世界");

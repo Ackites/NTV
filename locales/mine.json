@@ -16,10 +16,6 @@
     "en": "Other",
     "zh": "其他"
   },
-  "mine.group.development": {
-    "en": "Development",
-    "zh": "开发"
-  },
   "mine.history": {
     "en": "Playback history",
     "zh": "播放历史"
@@ -59,10 +55,6 @@
   "mine.about": {
     "en": "About",
     "zh": "关于"
-  },
-  "mine.gallery": {
-    "en": "Component gallery",
-    "zh": "组件展示"
   },
   "mine.titles.one": {
     "en": "%{count} title",

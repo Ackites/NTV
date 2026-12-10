@@ -21,6 +21,7 @@ import {
   Button,
   Chip,
   createSelector,
+  DividedList,
   Empty,
   GUTTER_X,
   HoldMenu,
@@ -30,7 +31,6 @@ import {
   Page,
   PAGE_END,
   Panel,
-  Separator,
   Spinner,
   TABLET,
 } from "../ui";
@@ -179,30 +179,25 @@ function SourceSheet(props: { tile: WallTile | null; onClose: () => void }) {
   return (
     <Panel open={!!props.tile} side="bottom" title={t("playback.choose_source")} onClose={props.onClose}>
       <View>
-        <Each of={props.tile?.entries ?? []} key={(e) => `${e.instance}|${e.itemId}`}>
-          {(entry, index) => (
-            <View>
-              <If when={index() > 0}>
-                <Separator inset />
-              </If>
-              <ListItem
-                title={instanceById(entry().instance)?.name ?? entry().instance}
-                subtitle={[entry().title, entry().year, entry().remarks].filter(Boolean).join(" · ")}
-                chevron={false}
-                trailing={
-                  <If when={current() && sameBinding(current()!, { instance: entry().instance, itemId: entry().itemId, title: "" })}>
-                    <Icon name="check" size="sm" tone="highlight" />
-                  </If>
-                }
-                onPress={() => {
-                  const tile = props.tile;
-                  props.onClose();
-                  if (tile) openEntry(tile, entry());
-                }}
-              />
-            </View>
+        <DividedList each={props.tile?.entries ?? []} key={(e) => `${e.instance}|${e.itemId}`} inset>
+          {(entry) => (
+            <ListItem
+              title={instanceById(entry().instance)?.name ?? entry().instance}
+              subtitle={[entry().title, entry().year, entry().remarks].filter(Boolean).join(" · ")}
+              chevron={false}
+              trailing={
+                <If when={current() && sameBinding(current()!, { instance: entry().instance, itemId: entry().itemId, title: "" })}>
+                  <Icon name="check" size="sm" tone="highlight" />
+                </If>
+              }
+              onPress={() => {
+                const tile = props.tile;
+                props.onClose();
+                if (tile) openEntry(tile, entry());
+              }}
+            />
           )}
-        </Each>
+        </DividedList>
       </View>
     </Panel>
   );

@@ -4,7 +4,7 @@
 import type { ConfigField } from "ntv-native";
 import { View } from "nsh";
 import { isTextual, valueOf } from "../lib/config-fields";
-import { Card, Field, ListItem, SelectRow, Separator, TextField, Toggle } from "../ui";
+import { Card, DividedList, Field, ListItem, SelectRow, TextField, Toggle } from "../ui";
 
 export function ConfigForm(props: {
   fields: readonly ConfigField[];
@@ -37,16 +37,9 @@ export function ConfigForm(props: {
       </Each>
       <If when={choices().length > 0}>
         <Card>
-          <Each of={choices()} key={(f) => f.name}>
-            {(field, index) => (
-              <View>
-                <If when={index() > 0}>
-                  <Separator />
-                </If>
-                <ChoiceField field={field()} values={props.values} onChange={props.onChange} />
-              </View>
-            )}
-          </Each>
+          <DividedList each={choices()} key={(f) => f.name}>
+            {(field) => <ChoiceField field={field()} values={props.values} onChange={props.onChange} />}
+          </DividedList>
         </Card>
       </If>
     </View>

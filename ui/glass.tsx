@@ -4,7 +4,7 @@
 //
 // Usage: the glass control itself is a rounded capsule or a circle (rounded-full) whose first child is <GlassBackdrop />, filling it and taking no touches.
 // Small controls appearing in rows on cards (the play buttons on posters and stills) use <GlassBackdrop frosted />, which stays frosted glass even under a shader theme.
-import { computed, type JSX, Shader, type ShaderUniform, shadersAvailable, signal, View } from "nsh";
+import { computed, Shader, type ShaderUniform, shadersAvailable, signal, View } from "nsh";
 
 /** The glass look: the blur radius (points), the shader (WGSL, with only the blur without one) and its uniforms. */
 export interface GlassLook {
@@ -31,9 +31,6 @@ function markRefused(source: string, message: string) {
 export function setGlassLook(next: GlassLook | null) {
   look.set(next ?? DEFAULT_LOOK);
 }
-
-/** The current glass look (subscribed where it is read). */
-export const glassLook = () => look();
 
 /**
  * The material behind a glass control: it fills the rounded control it sits in and is drawn under the other children.
@@ -81,15 +78,5 @@ export function GlassTint(props: { class?: string }) {
       class={`absolute inset-0 border border-glass-border bg-glass ${props.class ?? "rounded-full"}`}
       style={POINTER_NONE}
     />
-  );
-}
-
-/** A glass capsule grouping a few icon buttons (the "sort / refresh" at the top right). */
-export function GlassGroup(props: { children: JSX.Element; class?: string }) {
-  return (
-    <View class={`flex-row items-center rounded-full p-0.5 ${props.class ?? ""}`}>
-      <GlassBackdrop />
-      {props.children}
-    </View>
   );
 }

@@ -29,7 +29,6 @@ import { SourceAdd } from "./SourceAdd";
 import { SourceEdit } from "./SourceEdit";
 import { Sources } from "./Sources";
 import { Themes } from "./Themes";
-import { UiGallery } from "./UiGallery";
 
 export function renderRoute(route: Route): JSX.Element {
   switch (route.name) {
@@ -51,8 +50,6 @@ export function renderRoute(route: Route): JSX.Element {
       return <Downloads />;
     case "download-detail":
       return <DownloadDetail catalog={route.catalog} id={route.id} season={route.season} />;
-    case "gallery":
-      return <UiGallery />;
     case "language":
       return <Language />;
     case "about":
@@ -80,17 +77,7 @@ export function renderRoute(route: Route): JSX.Element {
     case "media-list":
       return <MediaList catalog={route.catalog} listId={route.listId} title={route.title} />;
     case "media":
-      return (
-        <MediaDetail
-          catalog={route.catalog}
-          id={route.id}
-          title={route.title}
-          poster={route.poster}
-          backdrop={route.backdrop}
-          season={route.season}
-          prefer={route.prefer}
-        />
-      );
+      return <MediaDetail {...route} />;
     case "library":
       return <Library />;
     case "library-folders":
@@ -100,18 +87,8 @@ export function renderRoute(route: Route): JSX.Element {
     case "library-match":
       return <LibraryMatch title={route.title} entries={route.entries} />;
     case "match":
-      return <Match media={{ catalog: route.catalog, id: route.id, season: route.season }} target={route.target} />;
+      return <Match media={route} target={route.target} />;
     case "player":
-      return (
-        <Player
-          media={route.media}
-          instance={route.instance}
-          itemId={route.itemId}
-          lines={route.lines}
-          line={route.line}
-          episode={route.episode}
-          start={route.start}
-        />
-      );
+      return <Player {...route} />;
   }
 }

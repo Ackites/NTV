@@ -4,8 +4,7 @@
 // from the first frame and the rows fill in where they already are.
 import { View } from "nsh";
 import { GUTTER_X, PosterSkeleton, Skeleton } from "../../ui";
-import { POSTER_TILE } from "../MediaRow";
-import { wideWidth } from "./media-rows";
+import { POSTER_TILE, wideWidth } from "../MediaRow";
 
 /** A section title's placeholder: the 36 point tall header row with a bar where the 22 point title would be. */
 function HeaderSkeleton() {

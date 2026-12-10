@@ -15,13 +15,13 @@ const DELAY = 300;
 const MIN_VISIBLE = 400;
 
 /**
- * Whether to show a loading indicator for `loading`: false while the load is still young, true once it has lasted `DELAY`,
- * and then true for at least `MIN_VISIBLE` even when the data has already arrived.
+ * Whether to show a loading indicator for `loading`: false while the load is still young (`delay`), true once it has lasted `delay`
+ * (or immediately when `delay <= 0`), and then true for at least `minVisible` even when the data has already arrived.
  *
  * Used where the wait is covered by a spinner or a skeleton; a resource whose previous content is still on screen needs none of this
  * (keeping the old content is better than any indicator).
  */
-export function pending(loading: () => boolean): () => boolean {
+export function pending(loading: () => boolean, delay = DELAY, minVisible = MIN_VISIBLE): () => boolean {
   const shown = signal(false);
   let since = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -33,17 +33,26 @@ export function pending(loading: () => boolean): () => boolean {
       if (busy) {
         // Already up: it stays (a second load does not restart the delay and make it blink)
         if (shown()) return;
-        timer = setTimeout(() => {
+        const show = () => {
           since = Date.now();
           shown.set(true);
-        }, DELAY);
+        };
+        if (delay <= 0) show();
+        else timer = setTimeout(show, delay);
         return;
       }
       if (!shown()) return;
-      const left = MIN_VISIBLE - (Date.now() - since);
+      const left = minVisible - (Date.now() - since);
       if (left <= 0) shown.set(false);
       else timer = setTimeout(() => shown.set(false), left);
     });
   });
   return () => shown();
+}
+
+/** An AbortSignal tied to the current component's lifetime: aborts on unmount (used for cancellable calls and alive guards). */
+export function pageSignal(): AbortSignal {
+  const controller = new AbortController();
+  cleanup(() => controller.abort());
+  return controller.signal;
 }

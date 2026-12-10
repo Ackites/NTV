@@ -3,7 +3,7 @@
 import { Text, type TextStyle, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { GUTTER_X } from "./layout";
-import { PRESS_TRANSITION, touchSlop } from "./press";
+import { PRESS_TRANSITION, touchSlop } from "./interaction";
 import { t } from "../lib/i18n";
 
 /**

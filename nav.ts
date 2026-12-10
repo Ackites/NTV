@@ -27,8 +27,6 @@ export type Route =
   | { name: "downloads" }
   | { name: "download-detail"; catalog: string; id: string; season: number | null }
   | { name: "favorites" }
-  /** The component gallery, reachable only from a development build's "我的". */
-  | { name: "gallery" }
   | { name: "language" }
   | { name: "about" }
   /** A newer release of the app: its notes, downloading it and handing it to the system installer. */
@@ -75,27 +73,30 @@ export type Route =
 /** The routes the column may hold: the pages of "我的". */
 export type PaneRoute = Extract<Route, { name: (typeof PANE_ROUTE_NAMES)[number] }>;
 
-const PANE_ROUTE_NAMES = [
+const SIDEBAR_ROUTE_NAMES = [
   "history",
   "favorites",
   "downloads",
-  "download-detail",
   "catalogs",
   "sources",
-  "source-add",
-  "source-edit",
   "resolvers",
   "themes",
   "plugins",
+  "language",
+  "about",
+] as const;
+
+const PANE_ROUTE_NAMES = [
+  ...SIDEBAR_ROUTE_NAMES,
+  "download-detail",
+  "source-add",
+  "source-edit",
   "plugin",
   "plugin-add",
   "plugin-index",
-  "language",
-  "about",
   "app-update",
   "licenses",
   "license",
-  "gallery",
 ] as const;
 
 const PANE_ROUTES: ReadonlySet<string> = new Set(PANE_ROUTE_NAMES);
@@ -103,19 +104,7 @@ const PANE_ROUTES: ReadonlySet<string> = new Set(PANE_ROUTE_NAMES);
 const isPaneRoute = (route: Route): route is PaneRoute => PANE_ROUTES.has(route.name);
 
 /** The items of a tablet's "我的" left column, which are the only ones the column's first page can be. */
-const SIDEBAR_ROUTES: ReadonlySet<string> = new Set([
-  "history",
-  "favorites",
-  "downloads",
-  "catalogs",
-  "sources",
-  "resolvers",
-  "themes",
-  "plugins",
-  "language",
-  "about",
-  "gallery",
-] satisfies PaneRoute["name"][]);
+const SIDEBAR_ROUTES: ReadonlySet<string> = new Set(SIDEBAR_ROUTE_NAMES);
 
 /** The root navigation stack (rendered by App.tsx). */
 export const rootStack = createNavStack<Route>([{ name: "main" }]);

@@ -1,20 +1,26 @@
 // The page skeleton: the system title bar is hidden and replaced by a transparent top bar (a frosted glass back button on the left, the title between the two sides and frosted glass actions on the right).
 // Every navigation stack page uses it rather than NavPage directly. List and form pages put their body in PageBody (centered into a readable width column on a tablet).
-// The pages of a tablet's "我的" side column use it too (ui/pane): the column's first page has nothing to go back to and shows no back button.
-import { type JSX, Scroll, Text, untracked, View } from "nsh";
+// The pages of a tablet's "我的" side column use PaneLevel: the column's first page has nothing to go back to and shows no back button.
+import { type Accessor, context, type JSX, Scroll, Text, untracked, View } from "nsh";
 import { NavPage } from "nsh/base";
 import { IconButton } from "./button";
-import { TAP_THROUGH } from "./keyboard";
+import { TAP_THROUGH } from "./interaction";
 import { PAGE_END, READABLE } from "./layout";
-import { PaneLevel } from "./pane";
 import { t } from "../lib/i18n";
+
+/** Provided outside a tablet's right-column NavStack (NavStack requires each route's outermost element to be a NavPage) so `Page` suppresses the back button on depth 1. */
+export interface PaneLevel {
+  depth: Accessor<number>;
+}
+
+export const PaneLevel = context<PaneLevel | null>(null);
 
 export interface PageProps {
   /** The page title, shown in the top bar between the back button and the actions, and used as the name in the screen reader and the system's task switcher. */
   title: string;
   /** A back button is shown; usually `() => nav.pop()`. */
   onBack?: () => void;
-  /** The right of the top bar: a frosted glass icon button or a `GlassGroup`. */
+  /** The right of the top bar: frosted glass icon buttons or actions. */
   actions?: JSX.Element;
   /**
    * standard: the top bar takes its space and the content starts below it;

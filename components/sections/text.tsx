@@ -2,7 +2,7 @@
 // Like the horizontal rows they fill the page width and leave the page margins themselves; on a tablet the line width is capped (720 points at most) so a long passage does not stretch across the whole screen.
 import { signal, Text, View } from "nsh";
 import type { Fact } from "ntv-native";
-import { Card, GUTTER_MX, GUTTER_X, SectionHeader, Separator, TABLET } from "../../ui";
+import { Card, DividedList, GUTTER_MX, GUTTER_X, SectionHeader, TABLET } from "../../ui";
 import { t } from "../../lib/i18n";
 
 /** Only beyond this many characters is the text collapsed with "更多" showing. */
@@ -45,19 +45,14 @@ export function FactList(props: { title: string; facts: readonly Fact[] }) {
     <View class="gap-3">
       <SectionHeader title={props.title} />
       <Card class={`${GUTTER_MX} ${MEASURE}`}>
-        <Each of={props.facts as Fact[]} key={(f, i) => `${f.label}-${i}`}>
-          {(fact, i) => (
-            <View>
-              <If when={i() > 0}>
-                <Separator />
-              </If>
-              <View class="min-h-11 flex-row gap-3 px-4 py-2.5">
-                <Text class="w-24 text-[15px] text-muted-foreground">{fact().label}</Text>
-                <Text class="flex-1 text-[15px] text-foreground">{fact().value}</Text>
-              </View>
+        <DividedList each={props.facts} key={(f, i) => `${f.label}-${i}`}>
+          {(fact) => (
+            <View class="min-h-11 flex-row gap-3 px-4 py-2.5">
+              <Text class="w-24 text-[15px] text-muted-foreground">{fact().label}</Text>
+              <Text class="flex-1 text-[15px] text-foreground">{fact().value}</Text>
             </View>
           )}
-        </Each>
+        </DividedList>
       </Card>
     </View>
   );

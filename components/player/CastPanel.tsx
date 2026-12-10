@@ -1,9 +1,8 @@
-// The casting panel: opening it searches the LAN for TVs (DLNA), lists the devices and casts on a tap.
-// The right of the "设备" section holds a spinner while searching and a search again button afterwards; a device is a full width row of the panel (sharing the title's left margin) with thin dividers between rows.
-import { Text, View } from "nsh";
-import { castDevices, searchDevices } from "../../store/cast";
-import { IconButton, IconTile, ListItem, PanelSection, Separator, Spinner } from "../../ui";
+// The casting panel: searches the LAN for TVs (DLNA), lists discovered devices and casts on a tap.
+import { Text } from "nsh";
 import { t } from "../../lib/i18n";
+import { castDevices, searchDevices } from "../../store/cast";
+import { DividedList, IconButton, IconTile, ListItem, PanelSection, Spinner } from "../../ui";
 
 export function CastPanel(props: { onPick: (device: { id: string; name: string }) => void }) {
   searchDevices();
@@ -17,21 +16,16 @@ export function CastPanel(props: { onPick: (device: { id: string; name: string }
         </If>
       }
     >
-      <Each of={d().devices} key={(x) => x.id}>
-        {(device, index) => (
-          <View>
-            <If when={index() > 0}>
-              <Separator inset />
-            </If>
-            <ListItem
-              title={device().name}
-              leading={<IconTile icon="tv" color="indigo" />}
-              chevron={false}
-              onPress={() => props.onPick(device())}
-            />
-          </View>
+      <DividedList each={d().devices} key={(x) => x.id} inset>
+        {(device) => (
+          <ListItem
+            title={device().name}
+            leading={<IconTile icon="tv" color="indigo" />}
+            chevron={false}
+            onPress={() => props.onPick(device())}
+          />
         )}
-      </Each>
+      </DividedList>
       <If when={d().error}>{(error) => <Text class="px-4 text-[13px] text-destructive">{error()}</Text>}</If>
       <If when={!d().searching && !d().error && d().devices.length === 0}>
         <Text class="px-4 text-[15px] text-muted-foreground">{t("cast.no_devices")}</Text>

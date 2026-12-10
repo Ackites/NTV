@@ -4,10 +4,9 @@
 // a section with a ranking offering "查看全部" to the ranking page.
 import { computed, effect, resource, Scroll, untracked, View } from "nsh";
 import { BackdropTile } from "../components/MediaTiles";
-import { MediaRow } from "../components/MediaRow";
+import { MediaRow, ScrollRow, wideWidth } from "../components/MediaRow";
 import { SectionBlock } from "../components/sections/SectionBlock";
 import { SectionsSkeleton } from "../components/sections/SectionsSkeleton";
-import { wideWidth } from "../components/sections/media-rows";
 import { errorMessage } from "../lib/error";
 import { nav, openMedia } from "../nav";
 import { mergeRelated } from "../lib/recommend";
@@ -16,7 +15,7 @@ import { allFavorites } from "../store/favorites";
 import { allHistory, hasHistory, progressCaption, progressOf } from "../store/history";
 import { type Plugin, refererFor } from "../store/plugins";
 import { mediaKeyOf } from "../store/snapshot";
-import { Button, Empty, GUTTER_X, SectionHeader, TabBarSpacer } from "../ui";
+import { Button, Empty, TabBarSpacer } from "../ui";
 import { t } from "../lib/i18n";
 
 /**
@@ -71,24 +70,21 @@ function ContinueRow() {
   const recent = computed(() => allHistory().slice(0, 10));
   const cardStyle = computed(() => ({ width: wideWidth() }));
   return (
-    <View class="gap-3">
-      <SectionHeader title={t("home.continue")} action={t("common.all")} onAction={() => nav.push({ name: "history" })} />
-      <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
-        <Each of={recent()} key={(e) => mediaKeyOf(e.media)}>
-          {(entry) => (
-            <View style={cardStyle()}>
-              <BackdropTile
-                media={entry().media}
-                referer={refererFor(entry().media.catalog)}
-                caption={progressCaption(entry())}
-                progress={progressOf(entry())}
-                onPress={() => openMedia(entry().media.catalog, entry().media)}
-              />
-            </View>
-          )}
-        </Each>
-      </Scroll>
-    </View>
+    <ScrollRow title={t("home.continue")} action={t("common.all")} onMore={() => nav.push({ name: "history" })}>
+      <Each of={recent()} key={(e) => mediaKeyOf(e.media)}>
+        {(entry) => (
+          <View style={cardStyle()}>
+            <BackdropTile
+              media={entry().media}
+              referer={refererFor(entry().media.catalog)}
+              caption={progressCaption(entry())}
+              progress={progressOf(entry())}
+              onPress={() => openMedia(entry().media.catalog, entry().media)}
+            />
+          </View>
+        )}
+      </Each>
+    </ScrollRow>
   );
 }
 

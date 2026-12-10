@@ -1,58 +1,32 @@
-// The spinner and the skeletons showing a load in progress.
+// The spinner, progress ring and skeletons showing a load in progress.
 // Which to use (and when to show nothing): a skeleton where the layout of what is coming is known (a poster grid, a grouped list, a row of cards),
 // so the page keeps its shape and the content lands in place; a spinner for a short action or where nothing about the shape is known;
 // and, for a centered spinner, `pending` (ui/pending) so a load faster than 300 ms shows nothing at all.
-// The spinner draws an arc on a Canvas and rotates the whole canvas with the built-in spin animation, since an Android border colored per side cannot be drawn as a ring.
-import { Canvas, token, View, type ViewStyle } from "nsh";
+// Spinner and ProgressRing draw arcs on a Canvas (Android borders colored per side cannot be drawn as a ring).
+import { Canvas, type CanvasRenderingContext2D, token, View, type ViewStyle } from "nsh";
 import { t } from "../lib/i18n";
+import { DividedList } from "./surface";
 
 export type SpinnerSize = "sm" | "md" | "lg";
 export type SpinnerTone = "foreground" | "muted" | "on-primary" | "on-scrim";
 
-/** The diameter and the line width (points). */
-const SIZE: Record<SpinnerSize, { diameter: number; stroke: number; box: ViewStyle; canvas: ViewStyle }> = {
-  sm: {
-    diameter: 16,
-    stroke: 2,
-    box: { width: 16, height: 16 },
-    canvas: {
-      width: 16,
-      height: 16,
-      pointerEvents: "none",
-      animationName: "spin",
-      animationDuration: 800,
-      animationTimingFunction: "linear",
-      animationIterationCount: "infinite",
-    },
-  },
-  md: {
-    diameter: 24,
-    stroke: 2.5,
-    box: { width: 24, height: 24 },
-    canvas: {
-      width: 24,
-      height: 24,
-      pointerEvents: "none",
-      animationName: "spin",
-      animationDuration: 800,
-      animationTimingFunction: "linear",
-      animationIterationCount: "infinite",
-    },
-  },
-  lg: {
-    diameter: 36,
-    stroke: 3,
-    box: { width: 36, height: 36 },
-    canvas: {
-      width: 36,
-      height: 36,
-      pointerEvents: "none",
-      animationName: "spin",
-      animationDuration: 800,
-      animationTimingFunction: "linear",
-      animationIterationCount: "infinite",
-    },
-  },
+const SPIN_ANIM: ViewStyle = {
+  pointerEvents: "none",
+  animationName: "spin",
+  animationDuration: 800,
+  animationTimingFunction: "linear",
+  animationIterationCount: "infinite",
+};
+
+function spinSpec(diameter: number, stroke: number) {
+  const box: ViewStyle = { width: diameter, height: diameter };
+  return { stroke, box, canvas: { ...box, ...SPIN_ANIM } as ViewStyle };
+}
+
+const SIZE: Record<SpinnerSize, ReturnType<typeof spinSpec>> = {
+  sm: spinSpec(16, 2),
+  md: spinSpec(24, 2.5),
+  lg: spinSpec(36, 3),
 };
 
 const POSTER_RATIO: ViewStyle = { aspectRatio: 2 / 3 };
@@ -66,6 +40,33 @@ const TONE_TOKEN = {
   "on-scrim": "scrim-foreground",
 } as const;
 
+/** Draws a faint full ring with an optional solid foreground arc starting at 12 o'clock. */
+function drawRing(
+  cx: CanvasRenderingContext2D,
+  width: number,
+  stroke: number,
+  trackColor: string,
+  trackAlpha: number,
+  arcColor: string,
+  sweep: number,
+) {
+  const r = (width - stroke) / 2;
+  const c = width / 2;
+  cx.lineWidth = stroke;
+  cx.lineCap = "round";
+  cx.strokeStyle = trackColor;
+  cx.globalAlpha = trackAlpha;
+  cx.beginPath();
+  cx.arc(c, c, r, 0, Math.PI * 2);
+  cx.stroke();
+  if (sweep <= 0) return;
+  cx.globalAlpha = 1;
+  cx.strokeStyle = arcColor;
+  cx.beginPath();
+  cx.arc(c, c, r, -Math.PI / 2, -Math.PI / 2 + sweep);
+  cx.stroke();
+}
+
 /** The spinning loader: a faint ring with a solid quarter arc over it. */
 export function Spinner(props: { size?: SpinnerSize; tone?: SpinnerTone }) {
   const size = () => SIZE[props.size ?? "md"];
@@ -74,22 +75,9 @@ export function Spinner(props: { size?: SpinnerSize; tone?: SpinnerTone }) {
       <Canvas
         style={size().canvas}
         draw={(cx, { width }) => {
-          // The tokens are read in draw, so switching light and dark redraws it by itself
+          // Tokens are read in draw, so switching light and dark redraws automatically
           const color = token(TONE_TOKEN[props.tone ?? "foreground"]);
-          const stroke = size().stroke;
-          const r = (width - stroke) / 2;
-          const c = width / 2;
-          cx.lineWidth = stroke;
-          cx.lineCap = "round";
-          cx.strokeStyle = color;
-          cx.globalAlpha = 0.25;
-          cx.beginPath();
-          cx.arc(c, c, r, 0, Math.PI * 2);
-          cx.stroke();
-          cx.globalAlpha = 1;
-          cx.beginPath();
-          cx.arc(c, c, r, -Math.PI / 2, 0);
-          cx.stroke();
+          drawRing(cx, width, size().stroke, color, 0.25, color, Math.PI / 2);
         }}
       />
     </View>
@@ -97,9 +85,23 @@ export function Spinner(props: { size?: SpinnerSize; tone?: SpinnerTone }) {
 }
 
 /**
- * A skeleton block holding a place before its content loads, sized and laid out by the caller's `class` (such as `h-4 w-24`).
- * `inset` is for a skeleton inside a card (a list row's lines), where the card's own color would hide it.
+ * A progress ring filling its parent (`absolute inset-0`, the parent being square). Purely decorative, taking no taps.
+ * Goes around the play button of a "continue watching" card and at the corner of a poster, growing clockwise from 12 o'clock.
  */
+export function ProgressRing(props: { value: number; stroke?: number }) {
+  return (
+    <Canvas
+      class="absolute inset-0"
+      style={{ pointerEvents: "none" }}
+      draw={(cx, { width }) => {
+        const value = Math.min(1, Math.max(0, props.value));
+        drawRing(cx, width, props.stroke ?? 3, token("foreground"), 0.3, token("highlight"), value * Math.PI * 2);
+      }}
+    />
+  );
+}
+
+/** A skeleton block holding a place before its content loads; `inset` contrasts inside a card. */
 export function Skeleton(props: { class?: string; round?: boolean; inset?: boolean; style?: ViewStyle }) {
   return (
     <View
@@ -110,15 +112,11 @@ export function Skeleton(props: { class?: string; round?: boolean; inset?: boole
   );
 }
 
-/**
- * The skeleton of one poster cell, the same geometry as a poster tile (a 2:3 image and one title line under it),
- * so the real tiles take its place without the grid moving.
- */
+/** The skeleton of one poster cell (a 2:3 image and one title line under it) so the grid never reflows. */
 export function PosterSkeleton(props: { class?: string }) {
   return (
     <View class={`gap-1.5 ${props.class ?? ""}`} accessibilityElementsHidden>
       <Skeleton class="rounded-(--radius-artwork)" style={POSTER_RATIO} />
-      {/* A 15 point title line is 20 points tall: the bar sits in a box of that height */}
       <View class="h-5 justify-center">
         <Skeleton class="h-3 w-3/4" round />
       </View>
@@ -129,39 +127,32 @@ export function PosterSkeleton(props: { class?: string }) {
 /**
  * The skeleton of a grouped list (`ListSection` with `ListItem`s): a card of `rows` rows at the rows' own height,
  * each with a tile and two lines when `leading` (rows with an icon tile or a logo) and one line otherwise.
- * A list page shows it on its first load instead of a spinner in an empty page: the page keeps its shape, and the rows land where their placeholders were.
+ * Widths vary by row so the block reads as text rather than a grid of bars.
  */
 export function ListSkeleton(props: { rows: number; leading?: boolean; title?: boolean }) {
   return (
     <View class="gap-1.5" accessibilityLabel={t("common.loading")}>
       <If when={props.title}>
-        {/* The group title's line (15 points, 20 tall) */}
         <View class="h-5 justify-center px-1">
           <Skeleton class="h-3 w-24" round />
         </View>
       </If>
       <View class="overflow-hidden rounded-(--radius) bg-card">
-        <Each of={Array.from({ length: props.rows }, (_, i) => i)}>
+        <DividedList each={Array.from({ length: props.rows }, (_, i) => i)} inset={props.leading}>
           {(i) => (
-            <View>
-              <If when={i() > 0}>
-                <View class={`mr-4 h-px bg-border ${props.leading ? "ml-[60px]" : "ml-4"}`} />
+            <View class="min-h-[52px] flex-row items-center gap-3 px-4 py-2.5">
+              <If when={props.leading}>
+                <Skeleton inset class="size-7 rounded-[7px]" />
               </If>
-              <View class="min-h-[52px] flex-row items-center gap-3 px-4 py-2.5">
+              <View class="flex-1 gap-2">
+                <Skeleton inset round class="h-3.5" style={TITLE_WIDTHS[i() % 4]} />
                 <If when={props.leading}>
-                  <Skeleton inset class="size-7 rounded-[7px]" />
+                  <Skeleton inset round class="h-2.5" style={SUB_WIDTHS[i() % 4]} />
                 </If>
-                <View class="flex-1 gap-2">
-                  {/* Widths vary by row so the block reads as text, not as a grid of bars */}
-                  <Skeleton inset round class="h-3.5" style={TITLE_WIDTHS[i() % 4]} />
-                  <If when={props.leading}>
-                    <Skeleton inset round class="h-2.5" style={SUB_WIDTHS[i() % 4]} />
-                  </If>
-                </View>
               </View>
             </View>
           )}
-        </Each>
+        </DividedList>
       </View>
     </View>
   );

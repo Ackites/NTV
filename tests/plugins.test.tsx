@@ -1,7 +1,29 @@
 // Flow tests (phone form): subscribing, updating, configuring and uninstalling plugins, the home source, web resolving, the theme and the plugin repositories.
 // The shared fake data and stand-ins are in fixtures.ts.
 import { expect, test } from "nsh/test";
-import { cmsInstances, demoPlugin, DOUBAN_NETWORK, DRIVE_PLUGIN, DRIVE_URL, fakeDownloads, openApp, pasted, PLUGIN_URL, RESOLVER_PLUGIN, RESOLVER_URL, sharedOnly, SITE_A, subscribed } from "./fixtures";
+import {
+  cmsInstances,
+  demoPlugin,
+  DOUBAN_NETWORK,
+  DRIVE_PLUGIN,
+  DRIVE_URL,
+  fakeDownloads,
+  makePlugin,
+  openAddPlugin,
+  openApp,
+  openMine,
+  pasted,
+  playShawshank,
+  PLUGIN_URL,
+  RESOLVER_PLUGIN,
+  RESOLVER_URL,
+  sharedOnly,
+  SITE_A,
+  subscribed,
+} from "./fixtures";
+
+const diskStorage = (source: string) =>
+  subscribed(source, { "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "disk", name: "网盘", config: {} }]) }, "https://ext.example/disk.js");
 
 test("首页来源：填写 TMDB 令牌、测试连接后选为首页来源", async () => {
   const app = await openApp({
@@ -17,8 +39,7 @@ test("首页来源：填写 TMDB 令牌、测试连接后选为首页来源", as
       },
     },
   });
-  await app.press("role:tab[我的]");
-  await app.press("首页来源");
+  await openMine(app, "首页来源");
   // Without the token it cannot be chosen: it reads "需要配置" and a tap opens its page to fill it in
   await app.waitFor("需要配置");
   await app.press("TMDB");
@@ -44,17 +65,14 @@ test("插件：存储里损坏的配置项视为没填，首页仍用豆瓣", as
     network: DOUBAN_NETWORK,
   });
   await app.waitFor("豆瓣电影 Top250");
-  await app.press("role:tab[我的]");
-  await app.press("插件");
+  await openMine(app, "插件");
   await app.waitFor("需要配置");
 });
 
 test("插件订阅：按地址下载，确认版本与域名后添加，设为首页来源，首页按插件给的排布", async () => {
   const app = await openApp({ network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(1) } } });
   app.onDialog((d) => (d.title === "添加「示例来源」？" ? "添加" : null));
-  await app.press("role:tab[我的]");
-  await app.press("插件");
-  await app.press("role:button[添加插件]");
+  await openAddPlugin(app);
   await app.type("label:插件地址或脚本", PLUGIN_URL);
   await app.press("role:button[下载并添加]");
   await app.waitFor("版本 1 · 订阅");
@@ -81,9 +99,7 @@ test("插件订阅：按地址下载，确认版本与域名后添加，设为�
 test("粘贴脚本：直接粘贴插件脚本添加（本地，不检查更新）；再粘贴同一个插件的新版本即为更新，新增的域名列出来", async () => {
   const app = await openApp({ network: DOUBAN_NETWORK });
   app.onDialog((d) => (d.title === "添加「示例来源」？" ? "添加" : d.title === "更新「示例来源」到版本 2？" ? "更新" : null));
-  await app.press("role:tab[我的]");
-  await app.press("插件");
-  await app.press("role:button[添加插件]");
+  await openAddPlugin(app);
   await app.type("label:插件地址或脚本", demoPlugin(1));
   // A script was filled in: the button becomes "添加脚本" and nothing goes online
   await app.press("role:button[添加脚本]");
@@ -118,26 +134,19 @@ test("粘贴脚本：直接粘贴插件脚本添加（本地，不检查更新�
   await app.waitFor("插件 id「douban」与内置插件重名");
 });
 
-/** A playback source plugin needing nothing filled in (no @field) beyond the plugin level token. */
-const SOLO_PLUGIN = [
-  "// ==NTVPlugin==",
-  "// @id solo",
-  "// @name 单源网盘",
-  "// @version 1",
-  "// @api 2",
-  "// @provides source",
-  "// @hosts api.solo.example",
-  "// @setting TOKEN secret 访问令牌",
-  "// ==/NTVPlugin==",
-  "export const source = { search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
-].join("\n");
+const SOLO_PLUGIN = makePlugin({
+  id: "solo",
+  name: "单源网盘",
+  provides: "source",
+  hosts: "api.solo.example",
+  meta: ["// @setting TOKEN secret 访问令牌"],
+  body: "export const source = { search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
+});
 
 test("播放源插件：添加时什么都不用填的，装上就建好它的播放源（令牌没填时不可用）；删了以后在插件页的“播放源”一行再建回来", async () => {
   const app = await openApp({ network: DOUBAN_NETWORK });
   app.onDialog((d) => (d.title === "添加「单源网盘」？" ? "添加" : d.title === "删除“单源网盘”？" ? "删除" : null));
-  await app.press("role:tab[我的]");
-  await app.press("插件");
-  await app.press("role:button[添加插件]");
+  await openAddPlugin(app);
   await app.type("label:插件地址或脚本", SOLO_PLUGIN);
   await app.press("role:button[添加脚本]");
   await app.waitFor("版本 1 · 本地");
@@ -178,28 +187,24 @@ test("播放源插件：添加时什么都不用填的，装上就建好它的�
   expect(app.enabled("苹果 CMS")).toBe(true);
 });
 
-/** A playback source plugin supporting a QR code sign-in: the first poll still waits, the second is scanned and the third confirms and hands the token back; validate accepts only that token. */
-const LOGIN_PLUGIN = [
-  "// ==NTVPlugin==",
-  "// @id scan",
-  "// @name 扫码网盘",
-  "// @version 1",
-  "// @api 2",
-  "// @provides source",
-  "// @hosts api.scan.example",
-  "// @setting TOKEN secret 令牌",
-  "// @login qrcode TOKEN",
-  "// ==/NTVPlugin==",
-  'export function validate() { if (config.TOKEN !== "from-scan") throw new Error("令牌不对"); }',
-  "export const source = { search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
-  "export const login = {",
-  '  start() { return { qrcode: "https://login.scan.example/q?t=1", session: "s1" }; },',
-  "  async poll(session) {",
-  '    const n = Number(await http.get("https://api.scan.example/poll"));',
-  '    return n === 1 ? { status: "waiting" } : n === 2 ? { status: "scanned" } : { status: "done", values: { TOKEN: "from-scan" } };',
-  "  },",
-  "};",
-].join("\n");
+const LOGIN_PLUGIN = makePlugin({
+  id: "scan",
+  name: "扫码网盘",
+  provides: "source",
+  hosts: "api.scan.example",
+  meta: ["// @setting TOKEN secret 令牌", "// @login qrcode TOKEN"],
+  body: [
+    'export function validate() { if (config.TOKEN !== "from-scan") throw new Error("令牌不对"); }',
+    "export const source = { search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
+    "export const login = {",
+    '  start() { return { qrcode: "https://login.scan.example/q?t=1", session: "s1" }; },',
+    "  async poll(session) {",
+    '    const n = Number(await http.get("https://api.scan.example/poll"));',
+    '    return n === 1 ? { status: "waiting" } : n === 2 ? { status: "scanned" } : { status: "done", values: { TOKEN: "from-scan" } };',
+    "  },",
+    "};",
+  ],
+});
 
 test("扫码登录：凭据在插件级配置项时插件页显示二维码，登录前标“需要登录”，确认后令牌写进配置项并测试连接", async () => {
   let polls = 0;
@@ -207,8 +212,7 @@ test("扫码登录：凭据在插件级配置项时插件页显示二维码，�
     storage: subscribed(LOGIN_PLUGIN, {}, "https://ext.example/scan.js"),
     network: { ...DOUBAN_NETWORK, "https://api.scan.example/poll": () => ({ body: String(++polls) }) },
   });
-  await app.press("role:tab[我的]");
-  await app.press("插件");
+  await openMine(app, "插件");
   await app.press("扫码网盘");
   // Capabilities → the playback source row: the credentials are what is missing
   await app.waitFor("需要登录");
@@ -221,34 +225,30 @@ test("扫码登录：凭据在插件级配置项时插件页显示二维码，�
   expect(JSON.parse(app.storage()["ntv.plugin-settings.v1"]).scan).toEqual({ TOKEN: "from-scan" });
 });
 
-/**
- * One plugin serving several cloud drives: which one is an instance option and the credentials are instance level too (each source signing in on its own).
- * The QR code comes from the chosen drive, the nth poll confirms and hands back "网盘-n" and validate accepts only its own credentials.
- */
-const DRIVES_PLUGIN = [
-  "// ==NTVPlugin==",
-  "// @id drives",
-  "// @name 网盘合集",
-  "// @version 1",
-  "// @api 2",
-  "// @provides source",
-  "// @hosts api.drives.example",
-  "// @field DRIVE select 网盘",
-  "// @option DRIVE quark 夸克网盘",
-  "// @option DRIVE ali 阿里云盘",
-  "// @field COOKIE secret Cookie",
-  "// @login qrcode COOKIE",
-  "// ==/NTVPlugin==",
-  "export const source = {",
-  "  search() { return { items: [], hasMore: false }; },",
-  "  detail() { return null; },",
-  '  validate() { if (!config.COOKIE.startsWith(config.DRIVE + "-")) throw new Error("不是这家的 Cookie"); },',
-  "};",
-  "export const login = {",
-  "  start() { return { qrcode: `https://login.${config.DRIVE}.example/q`, session: config.DRIVE }; },",
-  '  async poll(drive) { const n = await http.get("https://api.drives.example/poll"); return { status: "done", values: { COOKIE: `${drive}-${n}` } }; },',
-  "};",
-].join("\n");
+const DRIVES_PLUGIN = makePlugin({
+  id: "drives",
+  name: "网盘合集",
+  provides: "source",
+  hosts: "api.drives.example",
+  meta: [
+    "// @field DRIVE select 网盘",
+    "// @option DRIVE quark 夸克网盘",
+    "// @option DRIVE ali 阿里云盘",
+    "// @field COOKIE secret Cookie",
+    "// @login qrcode COOKIE",
+  ],
+  body: [
+    "export const source = {",
+    "  search() { return { items: [], hasMore: false }; },",
+    "  detail() { return null; },",
+    '  validate() { if (!config.COOKIE.startsWith(config.DRIVE + "-")) throw new Error("不是这家的 Cookie"); },',
+    "};",
+    "export const login = {",
+    "  start() { return { qrcode: `https://login.${config.DRIVE}.example/q`, session: config.DRIVE }; },",
+    '  async poll(drive) { const n = await http.get("https://api.drives.example/poll"); return { status: "done", values: { COOKIE: `${drive}-${n}` } }; },',
+    "};",
+  ],
+});
 
 test("扫码登录：凭据在实例级配置项时，添加播放源时按选的网盘扫码、名称默认用选中项；编辑时重新扫码换凭据", async () => {
   let polls = 0;
@@ -258,8 +258,7 @@ test("扫码登录：凭据在实例级配置项时，添加播放源时按选�
   });
   const instances = () => JSON.parse(app.storage()["ntv.instances.v1"] ?? "[]") as { name: string; plugin: string; config: Record<string, string> }[];
   // No QR code sign-in on the plugin page, since the credentials are not plugin level
-  await app.press("role:tab[我的]");
-  await app.press("插件");
+  await openMine(app, "插件");
   await app.press("网盘合集");
   await app.waitFor("未添加播放源");
   expect(app.count("role:button[扫码登录]")).toBe(0);
@@ -317,8 +316,7 @@ test("leaving the page while a playback source is being tested cancels the plugi
     await app.back();
     await app.waitUntil(() => cancelled.includes(token));
   };
-  await app.press("role:tab[我的]");
-  await app.press("播放源");
+  await openMine(app, "播放源");
   await app.press("role:button[添加播放源] >> nth=0");
   await app.press("苹果 CMS");
   await app.type("label:接口地址", "https://cms.example/api.php/provide/vod/");
@@ -355,9 +353,7 @@ test("plugin manifests in the language shown: @name:en and @description:en in En
 
 test("粘贴脚本：与按地址订阅的插件 id 相同时不顶替它", async () => {
   const app = await openApp({ storage: subscribed(demoPlugin(1)), network: DOUBAN_NETWORK });
-  await app.press("role:tab[我的]");
-  await app.press("插件");
-  await app.press("role:button[添加插件]");
+  await openAddPlugin(app);
   await app.type("label:插件地址或脚本", demoPlugin(2));
   await app.press("role:button[添加脚本]");
   await app.waitFor("已经有 id 为「demo」的插件");
@@ -365,9 +361,7 @@ test("粘贴脚本：与按地址订阅的插件 id 相同时不顶替它", asyn
 
 test("插件订阅：与粘贴的插件 id 相同时同样不顶替它，提示不说成订阅过", async () => {
   const app = await openApp({ storage: pasted(demoPlugin(1)), network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(2) } } });
-  await app.press("role:tab[我的]");
-  await app.press("插件");
-  await app.press("role:button[添加插件]");
+  await openAddPlugin(app);
   await app.type("label:插件地址或脚本", PLUGIN_URL);
   await app.press("role:button[下载并添加]");
   await app.waitFor("已经有 id 为「demo」的插件");
@@ -392,9 +386,7 @@ test("插件订阅：取消确认不添加；重名、不是插件、API 版本�
     },
   });
   // No answer is set, so the confirmation box is cancelled
-  await app.press("role:tab[我的]");
-  await app.press("插件");
-  await app.press("role:button[添加插件]");
+  await openAddPlugin(app);
   const tryAdd = async (url: string) => {
     await app.clear("label:插件地址或脚本");
     await app.type("label:插件地址或脚本", url);
@@ -447,8 +439,7 @@ test("插件订阅：启动时自动更新没有新增域名的新版本", async
     storage: subscribed(demoPlugin(1)),
     network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(2) } },
   });
-  await app.press("role:tab[我的]");
-  await app.press("插件");
+  await openMine(app, "插件");
   await app.press("示例来源");
   await app.waitFor("版本 2 · 订阅");
 });
@@ -458,8 +449,7 @@ test("插件订阅：新增域名的新版本要确认后才更新", async () =>
     storage: subscribed(demoPlugin(1)),
     network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: demoPlugin(3, "api.demo.example cdn.other.example") } },
   });
-  await app.press("role:tab[我的]");
-  await app.press("插件");
+  await openMine(app, "插件");
   await app.waitFor("有更新");
   await app.press("示例来源");
   await app.waitFor("版本 1 · 订阅");
@@ -478,8 +468,7 @@ test("插件订阅：删除正在使用的插件，首页退回豆瓣", async ()
   });
   await app.waitFor("示例的片hot");
   app.onDialog((d) => (d.title === "删除「示例来源」？" ? "删除" : null));
-  await app.press("role:tab[我的]");
-  await app.press("插件");
+  await openMine(app, "插件");
   await app.press("示例来源");
   await app.press("role:button[删除插件]");
   await app.waitFor("role:button[添加插件]");
@@ -504,10 +493,7 @@ test("网页解析：没有解析插件时网页播放页线路不能播，订�
     storage: cmsInstances(["a", "甲站", SITE_A]),
     network: { ...DOUBAN_NETWORK, [`${SITE_A}*`]: sharedOnly() },
   });
-  await withoutResolver.waitFor("label:肖申克的救赎");
-  await withoutResolver.press("label:肖申克的救赎");
-  await withoutResolver.press("role:button[播放]");
-  await withoutResolver.waitFor("没有找到匹配的播放源");
+  await playShawshank(withoutResolver, "没有找到匹配的播放源");
 
   let parsed = 0;
   const app = await openApp({
@@ -521,10 +507,7 @@ test("网页解析：没有解析插件时网页播放页线路不能播，订�
       },
     },
   });
-  await app.waitFor("label:肖申克的救赎");
-  await app.press("label:肖申克的救赎");
-  await app.press("role:button[播放]");
-  await app.waitFor("甲站 · 第01集");
+  await playShawshank(app);
   await app.waitUntil(() => parsed === 1);
   expect(app.count("重试")).toBe(0);
   // An unresolvable episode: the error layer states the reason
@@ -532,62 +515,52 @@ test("网页解析：没有解析插件时网页播放页线路不能播，订�
   await app.waitFor("播放失败：无法解析播放地址：「示例解析」没能解析这个地址");
 });
 
-/** A cloud drive type source whose episode URLs use its own notation (fid:1) and which resolves a signed direct link itself before playback (source.resolve) over 4 connections. */
-/** When `expiresIn` (ms) is given the resolved direct link carries an expiry. */
 const diskPlugin = (expiresIn?: number) =>
-  [
-  "// ==NTVPlugin==",
-  "// @id disk",
-  "// @name 示例网盘",
-  "// @version 1",
-  "// @api 2",
-  "// @provides source",
-  "// @hosts api.disk.example",
-  "// ==/NTVPlugin==",
-  "export const source = {",
-  '  search(kw) { return { items: [{ id: "1", title: "肖申克的救赎", year: 1994, kind: "movie" }], hasMore: false }; },',
-  '  detail(id) { return { id, title: "肖申克的救赎", year: 1994, lines: [{ name: "原画", episodes: [{ name: "正片", url: "fid:1", resolve: true, connections: 4 }] }] }; },',
-  "  async resolve(url) {",
-  '    const r = await http.request({ method: "POST", url: "https://api.disk.example/link", body: url });',
-  `    return { url: JSON.parse(r.body).link, headers: { Cookie: "s=1" }${expiresIn ? `, expiresAt: Date.now() + ${expiresIn}` : ""} };`,
-  "  },",
-  "};",
-].join("\n");
+  makePlugin({
+    id: "disk",
+    name: "示例网盘",
+    provides: "source",
+    hosts: "api.disk.example",
+    body: [
+      "export const source = {",
+      '  search(kw) { return { items: [{ id: "1", title: "肖申克的救赎", year: 1994, kind: "movie" }], hasMore: false }; },',
+      '  detail(id) { return { id, title: "肖申克的救赎", year: 1994, lines: [{ name: "原画", episodes: [{ name: "正片", url: "fid:1", resolve: true, connections: 4 }] }] }; },',
+      "  async resolve(url) {",
+      '    const r = await http.request({ method: "POST", url: "https://api.disk.example/link", body: url });',
+      `    return { url: JSON.parse(r.body).link, headers: { Cookie: "s=1" }${expiresIn ? `, expiresAt: Date.now() + ${expiresIn}` : ""} };`,
+      "  },",
+      "};",
+    ],
+  });
 
 const DISK_PLUGIN = diskPlugin();
 
-/** A cloud drive with external subtitles: the episode carries one (and another in an unrecognized format) and what resolve gives wins. */
 const subtitledDisk = (resolveSubs: boolean) =>
-  [
-  "// ==NTVPlugin==",
-  "// @id disk",
-  "// @name 示例网盘",
-  "// @version 1",
-  "// @api 2",
-  "// @provides source",
-  "// ==/NTVPlugin==",
-  "const subs = [{ url: 'https://cdn.disk.example/1.chs.srt', name: '简体' }, { url: 'https://cdn.disk.example/1.idx' }];",
-  "export const source = {",
-  '  search(kw) { return { items: [{ id: "1", title: "肖申克的救赎", year: 1994, kind: "movie" }], hasMore: false }; },',
-  '  detail(id) { return { id, title: "肖申克的救赎", year: 1994, lines: [{ name: "原画", episodes: [{ name: "正片", url: "fid:1", resolve: true, subtitles: subs }] }] }; },',
-  "  resolve(url) {",
-  `    return { url: 'https://cdn.disk.example/1.mkv'${resolveSubs ? ", subtitles: [{ url: 'https://cdn.disk.example/1.eng.ass?sign=2', lang: 'en' }]" : ""} };`,
-  "  },",
-  "};",
-].join("\n");
+  makePlugin({
+    id: "disk",
+    name: "示例网盘",
+    provides: "source",
+    body: [
+      "const subs = [{ url: 'https://cdn.disk.example/1.chs.srt', name: '简体' }, { url: 'https://cdn.disk.example/1.idx' }];",
+      "export const source = {",
+      '  search(kw) { return { items: [{ id: "1", title: "肖申克的救赎", year: 1994, kind: "movie" }], hasMore: false }; },',
+      '  detail(id) { return { id, title: "肖申克的救赎", year: 1994, lines: [{ name: "原画", episodes: [{ name: "正片", url: "fid:1", resolve: true, subtitles: subs }] }] }; },',
+      "  resolve(url) {",
+      `    return { url: 'https://cdn.disk.example/1.mkv'${resolveSubs ? ", subtitles: [{ url: 'https://cdn.disk.example/1.eng.ass?sign=2', lang: 'en' }]" : ""} };`,
+      "  },",
+      "};",
+    ],
+  });
 
 test("外挂字幕：选集带的整理后交给播放器，resolve 给了就以 resolve 的为准", async () => {
   for (const resolveSubs of [false, true]) {
     const fake = fakeDownloads();
     const app = await openApp({
-      storage: subscribed(subtitledDisk(resolveSubs), { "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "disk", name: "网盘", config: {} }]) }, "https://ext.example/disk.js"),
+      storage: diskStorage(subtitledDisk(resolveSubs)),
       modules: { "ntv-player": fake.module },
       network: DOUBAN_NETWORK,
     });
-    await app.waitFor("label:肖申克的救赎");
-    await app.press("label:肖申克的救赎");
-    await app.press("role:button[播放]");
-    await app.waitFor("网盘 · 正片");
+    await playShawshank(app, "网盘 · 正片");
     await app.press("role:button[下载]");
     await app.press("label:下载正片");
     await app.waitUntil(() => fake.tasks.length === 1);
@@ -602,7 +575,7 @@ test("播放源自己换地址：resolve 的选集能匹配、播放与下载，
   let links = 0;
   const fake = fakeDownloads();
   const app = await openApp({
-    storage: subscribed(DISK_PLUGIN, { "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "disk", name: "网盘", config: {} }]) }, "https://ext.example/disk.js"),
+    storage: diskStorage(DISK_PLUGIN),
     modules: { "ntv-player": fake.module },
     network: {
       ...DOUBAN_NETWORK,
@@ -612,10 +585,7 @@ test("播放源自己换地址：resolve 的选集能匹配、播放与下载，
       },
     },
   });
-  await app.waitFor("label:肖申克的救赎");
-  await app.press("label:肖申克的救赎");
-  await app.press("role:button[播放]");
-  await app.waitFor("网盘 · 正片");
+  await playShawshank(app, "网盘 · 正片");
   await app.waitUntil(() => links === 1);
   expect(app.count("重试")).toBe(0);
   await app.press("role:button[下载]");
@@ -634,7 +604,7 @@ test("播放源自己换地址：直链写了过期时间的，下载在到期�
   let links = 0;
   const fake = fakeDownloads();
   const app = await openApp({
-    storage: subscribed(diskPlugin(10_000), { "ntv.instances.v1": JSON.stringify([{ id: "d", plugin: "disk", name: "网盘", config: {} }]) }, "https://ext.example/disk.js"),
+    storage: diskStorage(diskPlugin(10_000)),
     modules: { "ntv-player": fake.module },
     network: {
       ...DOUBAN_NETWORK,
@@ -644,10 +614,7 @@ test("播放源自己换地址：直链写了过期时间的，下载在到期�
       },
     },
   });
-  await app.waitFor("label:肖申克的救赎");
-  await app.press("label:肖申克的救赎");
-  await app.press("role:button[播放]");
-  await app.waitFor("网盘 · 正片");
+  await playShawshank(app, "网盘 · 正片");
   await app.press("role:button[下载]");
   await app.press("label:下载正片");
   await app.waitUntil(() => fake.tasks.length === 1);
@@ -676,10 +643,7 @@ test("网页解析：解析出的地址能续期，下载的链接过期后用�
       },
     },
   });
-  await app.waitFor("label:肖申克的救赎");
-  await app.press("label:肖申克的救赎");
-  await app.press("role:button[播放]");
-  await app.waitFor("甲站 · 第01集");
+  await playShawshank(app);
   await app.press("role:button[下载]");
   await app.waitFor("label:下载第01集");
   await app.press("label:下载第01集");
@@ -700,18 +664,14 @@ test("网页解析：在我的 → 网页解析停用后，网页播放页线路
     storage: subscribed(RESOLVER_PLUGIN, cmsInstances(["a", "甲站", SITE_A]), RESOLVER_URL),
     network: { ...DOUBAN_NETWORK, [`${SITE_A}*`]: sharedOnly() },
   });
-  await app.press("role:tab[我的]");
-  await app.press("网页解析");
+  await openMine(app, "网页解析");
   await app.waitFor("*.share.example");
   await app.waitFor("label:启用示例解析");
   await app.press("label:启用示例解析");
   await app.back();
   await app.waitFor("已启用 0 个 · 共 1 个");
   await app.press("role:tab[首页]");
-  await app.waitFor("label:肖申克的救赎");
-  await app.press("label:肖申克的救赎");
-  await app.press("role:button[播放]");
-  await app.waitFor("没有找到匹配的播放源");
+  await playShawshank(app, "没有找到匹配的播放源");
 });
 
 test("主题：在我的 → 主题选用内置的液态玻璃，插件列表标为使用中，可恢复默认", async () => {
@@ -732,22 +692,15 @@ test("主题：在我的 → 主题选用内置的液态玻璃，插件列表标
 });
 
 test("主题：浅色主题（浅色色板、圆角、按选项换强调色）能套用", async () => {
-  const light = [
-    "// ==NTVPlugin==",
-    "// @id light",
-    "// @name 浅色",
-    "// @version 1",
-    "// @api 2",
-    "// @provides theme",
-    "// @setting ACCENT select 强调色",
-    "// @option ACCENT blue 蓝",
-    "// @option ACCENT orange 橙",
-    "// ==/NTVPlugin==",
-    'export const theme = { get() { return { appearance: "light", colors: { highlight: config.ACCENT === "orange" ? "#ff9500" : "#007aff" }, shape: { radius: 18, artworkRadius: 14 } }; } };',
-  ].join("\n");
+  const light = makePlugin({
+    id: "light",
+    name: "浅色",
+    provides: "theme",
+    meta: ["// @setting ACCENT select 强调色", "// @option ACCENT blue 蓝", "// @option ACCENT orange 橙"],
+    body: 'export const theme = { get() { return { appearance: "light", colors: { highlight: config.ACCENT === "orange" ? "#ff9500" : "#007aff" }, shape: { radius: 18, artworkRadius: 14 } }; } };',
+  });
   const app = await openApp({ storage: subscribed(light, {}, "https://ext.example/light.js"), network: DOUBAN_NETWORK });
-  await app.press("role:tab[我的]");
-  await app.press("主题");
+  await openMine(app, "主题");
   await app.press("浅色");
   await app.back();
   // It is recorded only after applying successfully: nsh can read the whole light palette
@@ -763,19 +716,14 @@ test("主题：浅色主题（浅色色板、圆角、按选项换强调色）�
 });
 
 test("主题：插件给出的主题出错时不选用，并说明原因", async () => {
-  const broken = [
-    "// ==NTVPlugin==",
-    "// @id broken-theme",
-    "// @name 坏主题",
-    "// @version 1",
-    "// @api 2",
-    "// @provides theme",
-    "// ==/NTVPlugin==",
-    'export const theme = { get() { throw new Error("颜色表丢了"); } };',
-  ].join("\n");
+  const broken = makePlugin({
+    id: "broken-theme",
+    name: "坏主题",
+    provides: "theme",
+    body: 'export const theme = { get() { throw new Error("颜色表丢了"); } };',
+  });
   const app = await openApp({ storage: subscribed(broken, {}, "https://ext.example/theme.js"), network: DOUBAN_NETWORK });
-  await app.press("role:tab[我的]");
-  await app.press("主题");
+  await openMine(app, "主题");
   await app.press("坏主题");
   await app.waitFor("主题套用失败：插件的 theme.get 出错：颜色表丢了");
   await app.back();
@@ -803,9 +751,7 @@ test("插件仓库：添加仓库地址后列出其中的插件，逐个添加�
     },
   });
   app.onDialog((d) => (d.title === "添加「示例来源」？" ? "添加" : null));
-  await app.press("role:tab[我的]");
-  await app.press("插件");
-  await app.press("role:button[添加插件]");
+  await openAddPlugin(app);
   await app.type("label:插件地址或脚本", INDEX_URL);
   await app.press("role:button[下载并添加]");
   await app.waitFor("测试用的插件仓库");
@@ -840,8 +786,7 @@ test("插件仓库：删除仓库不影响已装的插件", async () => {
     },
   });
   app.onDialog((d) => (d.title === "删除仓库「示例仓库」？" ? "删除" : null));
-  await app.press("role:tab[我的]");
-  await app.press("插件");
+  await openMine(app, "插件");
   await app.press("示例仓库");
   await app.waitFor("已安装");
   await app.press("role:button[删除仓库]");
@@ -857,8 +802,7 @@ test("插件页按功能筛选：一个插件一行，副标题写提供的功�
     storage: { ...cmsInstances(["a", "甲站", SITE_A]), ...subscribed(allInOne) },
     network: DOUBAN_NETWORK,
   });
-  await app.press("role:tab[我的]");
-  await app.press("插件");
+  await openMine(app, "插件");
   // Without a web resolver plugin there is no such filter
   for (const chip of ["全部", "媒体库", "播放源", "主题"]) await app.waitFor(`role:button[${chip}]`);
   expect(app.count("role:button[网页解析]")).toBe(0);

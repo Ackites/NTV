@@ -1,79 +1,63 @@
-// Themes: the app's default theme and the plugins providing one, with the current one ticked. A tap applies one first and records it only on success (a failure stating the reason below with the UI unchanged);
-// a plugin with incomplete required settings cannot be chosen, reads "需要配置" and opens its page to fill them in. A theme plugin's options (the accent color and the like) are changed on its page.
-import { cleanup, signal, Text, View } from "nsh";
+// Theme picker: default theme plus installed theme plugins, applying before persisting.
+import { signal, Text } from "nsh";
 import { ChoiceMark } from "../components/ChoiceMark";
 import { errorMessage } from "../lib/error";
+import { t } from "../lib/i18n";
 import { applyTheme } from "../lib/theme";
 import { nav } from "../nav";
 import { originText, type Plugin, pluginsProviding } from "../store/plugins";
 import { isConfigured } from "../store/settings";
 import { activeTheme, setActiveTheme } from "../store/theme";
-import { IconTile, ListItem, ListSection, Page, PageBody, Separator, Spinner } from "../ui";
-import { t } from "../lib/i18n";
+import { DividedList, IconTile, ListItem, ListSection, Page, PageBody, pageSignal, Spinner } from "../ui";
 
 export function Themes() {
-  /** The id of the plugin being applied. */
   const busy = signal<string | null>(null);
   const error = signal<string | null>(null);
-  let alive = true;
-  cleanup(() => {
-    alive = false;
-  });
+  const sig = pageSignal();
   const current = () => activeTheme()?.manifest.id ?? null;
 
   const choose = async (plugin: Plugin | null) => {
     if (busy()) return;
-    if (plugin && !isConfigured(plugin)) {
-      nav.push({ name: "plugin", id: plugin.manifest.id });
-      return;
-    }
+    if (plugin && !isConfigured(plugin)) return nav.push({ name: "plugin", id: plugin.manifest.id });
     error.set(null);
-    if (!plugin) {
-      setActiveTheme(null);
-      return;
-    }
+    if (!plugin) return setActiveTheme(null);
     busy.set(plugin.manifest.id);
     try {
       await applyTheme(plugin);
       setActiveTheme(plugin);
     } catch (e) {
-      if (alive) error.set(t("themes.apply_failed", { reason: errorMessage(e) }));
+      if (!sig.aborted) error.set(t("themes.apply_failed", { reason: errorMessage(e) }));
     } finally {
-      if (alive) busy.set(null);
+      if (!sig.aborted) busy.set(null);
     }
   };
+
+  const choices = (): (Plugin | null)[] => [null, ...pluginsProviding("theme")];
 
   return (
     <Page title={t("mine.themes")} onBack={() => nav.pop()}>
       <PageBody class="gap-3">
         <ListSection>
-          <ListItem
-            title={t("mine.theme.default")}
-            subtitle={t("plugins.origin.builtin")}
-            leading={<IconTile icon="sparkles" color={current() === null ? "purple" : "gray"} />}
-            trailing={<ChoiceMark plugin={null} chosen={current() === null} />}
-            onPress={() => choose(null)}
-            chevron={false}
-          />
-          <Each of={pluginsProviding("theme")} key={(p) => p.manifest.id}>
-            {(plugin) => (
-              <View>
-                <Separator inset />
+          <DividedList each={choices()} key={(p) => p?.manifest.id ?? ""} inset>
+            {(plugin) => {
+              const id = () => plugin()?.manifest.id ?? null;
+              const selected = () => current() === id();
+              return (
                 <ListItem
-                  title={plugin().manifest.name}
-                  subtitle={originText(plugin())}
-                  leading={<IconTile icon="sparkles" color={current() === plugin().manifest.id ? "purple" : "gray"} />}
+                  title={plugin()?.manifest.name ?? t("mine.theme.default")}
+                  subtitle={plugin() ? originText(plugin()!) : t("plugins.origin.builtin")}
+                  leading={<IconTile icon="sparkles" color={selected() ? "purple" : "gray"} />}
                   trailing={
-                    <If when={busy() === plugin().manifest.id} else={<ChoiceMark plugin={plugin()} chosen={current() === plugin().manifest.id} />}>
+                    <If when={id() !== null && busy() === id()} else={<ChoiceMark plugin={plugin()} chosen={selected()} />}>
                       <Spinner size="sm" />
                     </If>
                   }
                   onPress={() => choose(plugin())}
                   chevron={false}
                 />
-              </View>
-            )}
-          </Each>
+              );
+            }}
+          </DividedList>
         </ListSection>
         <If when={error()}>{(text) => <Text class="px-1 text-[15px] text-destructive">{text()}</Text>}</If>
       </PageBody>

@@ -1,6 +1,5 @@
-// A newer release of the app ("我的 → 关于 → 应用更新"): the version found, what changed, and the one button that downloads the APK of
-// this device's ABI and hands it to the system installer. The check itself is store/app-update (it runs once per start in the background);
-// opening this page checks again when no update is known yet, so the user sees the result of a fresh check.
+// App self-update page ("我的 -> 关于 -> 应用更新"): opening checks for an update if none is known yet,
+// displays release notes in the active language, downloads the device ABI APK and hands it to the system installer.
 import { appInfo, Text, untracked, View } from "nsh";
 import { type AppUpdate as Release, updateNotes } from "../lib/app-update";
 import { t, uiLanguage } from "../lib/i18n";
@@ -20,7 +19,7 @@ import {
 import { Button, Card, Empty, Page, PageBody, Spinner } from "../ui";
 
 export function AppUpdate() {
-  // Opened to see whether there is one: checks unless one is already known or a check is running
+  // Check immediately on open unless an update is already known or a check is already running
   untracked(() => {
     if (!appUpdateToOffer() && !appUpdateChecking()) void checkAppUpdate();
   });
@@ -35,7 +34,6 @@ export function AppUpdate() {
   );
 }
 
-/** Nothing to offer: the check is running, it failed (with its reason), or the app is up to date. */
 function NoUpdate() {
   return (
     <If
@@ -59,10 +57,25 @@ function NoUpdate() {
   );
 }
 
-/** The update found: its version against the installed one, its notes and the download and install actions. */
 function Available(props: { update: Release }) {
   const notes = () => updateNotes(props.update, uiLanguage());
   const installed = appInfo().version;
+  const download = () => appUpdateDownload();
+  const fits = () => apkForDevice(props.update) !== null;
+  const label = () => {
+    const d = download();
+    if (d.state === "downloading") return t("update.downloading", { percent: Math.round(d.percent) });
+    if (d.state === "ready") return t("update.install");
+    if (d.state === "failed") return t("update.retry");
+    return t("update.download");
+  };
+  const press = () => {
+    const state = untracked(download).state;
+    if (state === "ready") return installAppUpdate();
+    if (state === "failed") resetAppUpdateDownload();
+    if (state === "failed" || state === "idle") startAppUpdateDownload(props.update);
+  };
+
   return (
     <>
       <View class="gap-1 pt-2">
@@ -78,72 +91,29 @@ function Available(props: { update: Release }) {
           </Card>
         )}
       </If>
-      <Actions update={props.update} />
+      <View class="gap-3">
+        <If when={download().error}>
+          {(reason) => <Text class="text-[14px] text-destructive">{t("update.download_failed", { reason: reason() })}</Text>}
+        </If>
+        <If when={!fits()}>
+          <Text class="text-[14px] text-destructive">{t("update.no_apk")}</Text>
+        </If>
+        <Button
+          label={label()}
+          icon={download().state === "failed" ? "refresh" : "download"}
+          progress={download().state === "downloading" ? download().percent / 100 : undefined}
+          disabled={!fits() || download().state === "downloading"}
+          onPress={press}
+        />
+        <Button
+          label={t("update.skip")}
+          variant="ghost"
+          onPress={() => {
+            skipAppUpdate(props.update.build);
+            nav.pop();
+          }}
+        />
+      </View>
     </>
-  );
-}
-
-/** The button the download's state decides (update, its progress, install, retry), the failure reason and skipping the version. */
-function Actions(props: { update: Release }) {
-  const download = () => appUpdateDownload();
-  const fits = () => apkForDevice(props.update) !== null;
-  return (
-    <View class="gap-3">
-      <If when={download().error}>
-        {(reason) => <Text class="text-[14px] text-destructive">{t("update.download_failed", { reason: reason() })}</Text>}
-      </If>
-      <If when={!fits()}>
-        <Text class="text-[14px] text-destructive">{t("update.no_apk")}</Text>
-      </If>
-      <PrimaryAction update={props.update} disabled={!fits()} />
-      <Button
-        label={t("update.skip")}
-        variant="ghost"
-        onPress={() => {
-          skipAppUpdate(props.update.build);
-          nav.pop();
-        }}
-      />
-    </View>
-  );
-}
-
-/** One button whose label, progress and action follow the download: update → downloading n% → install, or retry after a failure. */
-function PrimaryAction(props: { update: Release; disabled: boolean }) {
-  const download = () => appUpdateDownload();
-  const label = () => {
-    switch (download().state) {
-      case "downloading":
-        return t("update.downloading", { percent: Math.round(download().percent) });
-      case "ready":
-        return t("update.install");
-      case "failed":
-        return t("update.retry");
-      default:
-        return t("update.download");
-    }
-  };
-  const press = () => {
-    switch (untracked(download).state) {
-      case "ready":
-        installAppUpdate();
-        return;
-      case "failed":
-        resetAppUpdateDownload();
-        startAppUpdateDownload(props.update);
-        return;
-      case "idle":
-        startAppUpdateDownload(props.update);
-        return;
-    }
-  };
-  return (
-    <Button
-      label={label()}
-      icon={download().state === "failed" ? "refresh" : "download"}
-      progress={download().state === "downloading" ? download().percent / 100 : undefined}
-      disabled={props.disabled || download().state === "downloading"}
-      onPress={press}
-    />
   );
 }

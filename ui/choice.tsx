@@ -3,7 +3,7 @@
 import { Text, View } from "nsh";
 import { Select, Switch } from "nsh/base";
 import { Icon } from "./icon";
-import { PRESS_TRANSITION } from "./press";
+import { PRESS_TRANSITION } from "./interaction";
 import { BOTTOM_LIST, SHEET_BACKDROP } from "./sheet";
 import { TABULAR } from "./typography";
 

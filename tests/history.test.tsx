@@ -1,7 +1,7 @@
 // Flow tests (phone form): the playback history and the favorites.
 // The shared fake data and stand-ins are in fixtures.ts.
 import { expect, test } from "nsh/test";
-import { DOUBAN_NETWORK, HISTORY, openApp, snap } from "./fixtures";
+import { DOUBAN_NETWORK, HISTORY, openApp, openShawshank, snap } from "./fixtures";
 
 test("播放历史：首页继续观看，我的页显示条数，历史页列出进度，编辑后删除，删光为空", async () => {
   const app = await openApp({ storage: HISTORY });
@@ -18,6 +18,32 @@ test("播放历史：首页继续观看，我的页显示条数，历史页列�
   await app.press("role:button[删除测试影片的记录]");
   await app.waitFor("还没有播放记录");
   expect(app.count("role:button[编辑]")).toBe(0);
+});
+
+test("播放历史：删除后可撤销恢复，悬停暂停倒计时，离开后自动消失", async () => {
+  const app = await openApp({ storage: HISTORY, clock: {}, platform: "macos" });
+  await app.press("role:tab[我的]");
+  await app.press("播放历史");
+  await app.waitFor("测试影片");
+  await app.press("role:button[编辑]");
+  await app.press("role:button[删除测试影片的记录]");
+  await app.waitFor("已移除");
+  await app.waitFor("role:button[撤销]");
+  // Tap Undo, then tap again while exiting to verify double-tap during fade-out is guarded
+  await app.press("role:button[撤销]");
+  if (app.shows("role:button[撤销]")) await app.press("role:button[撤销]");
+  await app.waitFor("测试影片");
+  await app.waitFor("已移除", { state: "gone" });
+  // Delete again: hovering the toast stack pauses expiry past 5s; leaving resumes and expires it
+  await app.press("role:button[删除测试影片的记录]");
+  await app.waitFor("已移除");
+  await app.wait(100);
+  await app.hover("已移除");
+  await app.wait(6000);
+  expect(app.shows("已移除")).toBe(true);
+  await app.hover("播放历史");
+  await app.wait(5500);
+  await app.waitFor("已移除", { state: "gone" });
 });
 
 test("the playback history in English: continue watching, the count under Mine, the history page, deleting while editing", async () => {
@@ -62,9 +88,7 @@ test("播放历史：损坏的数据被丢弃", async () => {
 
 test("收藏：详情页点星标收藏，我的页出现", async () => {
   const app = await openApp({ network: DOUBAN_NETWORK });
-  await app.waitFor("label:肖申克的救赎");
-  await app.press("label:肖申克的救赎");
-  // Favoriting needs the details loaded
+  await openShawshank(app);
   await app.waitUntil(() => app.enabled("role:button[收藏]"));
   await app.press("role:button[收藏]");
   await app.waitFor("role:button[取消收藏]");
@@ -75,8 +99,7 @@ test("收藏：详情页点星标收藏，我的页出现", async () => {
 
 test("favoriting from the detail page in English", async () => {
   const app = await openApp({ network: DOUBAN_NETWORK, locale: "en-US" });
-  await app.waitFor("label:肖申克的救赎");
-  await app.press("label:肖申克的救赎");
+  await openShawshank(app);
   await app.waitUntil(() => app.enabled("role:button[Favorite]"));
   await app.press("role:button[Favorite]");
   await app.waitFor("role:button[Remove from favorites]");

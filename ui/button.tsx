@@ -1,11 +1,11 @@
 // Buttons, icon buttons and choice chips (always capsule shaped, a primary button being black text on light grey and one floating over a picture using frosted glass).
 // The caller gives only the semantics (variant, size, state) and the content while `class` only serves the layout (width, flex, margins, alignment).
-import { cleanup, effect, signal, Text, untracked, View } from "nsh";
+import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { GlassBackdrop, GlassTint } from "./glass";
 import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
-import { dismissKeyboard } from "./keyboard";
-import { PRESS_TRANSITION, pressSink, touchSlop } from "./press";
+import { dismissKeyboard, PRESS_TRANSITION, pressSink, touchSlop } from "./interaction";
+import { pending } from "./pending";
 import { Spinner, type SpinnerTone } from "./spinner";
 import { TABULAR } from "./typography";
 
@@ -16,50 +16,54 @@ import { TABULAR } from "./typography";
  */
 export type ButtonVariant = "primary" | "secondary" | "glass" | "video" | "ghost" | "danger";
 
+/** glass is a round button over a picture (back), video one over the video (the player controls, see GlassTint), scrim one over a dark full-screen scrim, secondary has a dark grey background and ghost a transparent one. */
+export type IconButtonVariant = "glass" | "video" | "scrim" | "secondary" | "ghost";
+
 /** The heights: sm 36, md 44 and lg 50 points, with every tappable area at least 48 points. */
 export type ButtonSize = "sm" | "md" | "lg";
 
-const FRAME: Record<ButtonVariant, string> = {
-  primary: "bg-primary active:bg-primary/80",
+const SURFACE_FRAME = {
   secondary: "bg-secondary active:bg-accent",
   glass: "active:bg-accent",
   // Pressing brightens it (translucent white) rather than using accent, which is an opaque dark grey in a dark theme and would look like a black flash over the video
   video: "active:bg-scrim-foreground/20",
   ghost: "active:bg-secondary",
+} as const;
+
+const FRAME: Record<ButtonVariant, string> = {
+  ...SURFACE_FRAME,
+  primary: "bg-primary active:bg-primary/80",
   danger: "bg-destructive/15 active:bg-destructive/25",
 };
 
-const LABEL: Record<ButtonVariant, string> = {
-  primary: "text-primary-foreground",
-  secondary: "text-foreground",
-  glass: "text-foreground",
-  video: "text-foreground",
-  ghost: "text-foreground",
-  danger: "text-destructive",
+const ICON_FRAME: Record<IconButtonVariant, string> = {
+  ...SURFACE_FRAME,
+  scrim: "border border-scrim-foreground/15 bg-scrim-foreground/15 active:bg-scrim-foreground/25",
 };
 
-const ICON_TONE: Record<ButtonVariant, IconTone> = {
-  primary: "on-primary",
-  secondary: "foreground",
-  glass: "foreground",
-  video: "foreground",
-  ghost: "foreground",
-  danger: "destructive",
-};
+interface VariantTokens {
+  label: string;
+  icon: IconTone;
+  spinner: SpinnerTone;
+}
 
-const SPINNER_TONE: Record<ButtonVariant, SpinnerTone> = {
-  primary: "on-primary",
-  secondary: "foreground",
-  glass: "foreground",
-  video: "foreground",
-  ghost: "foreground",
-  danger: "muted",
+const DEFAULT_TOKENS: VariantTokens = { label: "text-foreground", icon: "foreground", spinner: "foreground" };
+const VARIANT_TOKENS: Partial<Record<ButtonVariant, VariantTokens>> = {
+  primary: { label: "text-primary-foreground", icon: "on-primary", spinner: "on-primary" },
+  danger: { label: "text-destructive", icon: "destructive", spinner: "muted" },
 };
+const tokensOf = (v: ButtonVariant): VariantTokens => VARIANT_TOKENS[v] ?? DEFAULT_TOKENS;
 
 const SIZE: Record<ButtonSize, { frame: string; label: string; icon: IconSize; height: number }> = {
   sm: { frame: "h-9 gap-1.5 px-4", label: "text-[15px]", icon: "sm", height: 36 },
   md: { frame: "h-11 gap-2 px-5", label: "text-[17px]", icon: "md", height: 44 },
   lg: { frame: "h-[50px] gap-2 px-6", label: "text-[17px]", icon: "md", height: 50 },
+};
+
+const ICON_BUTTON_SIZE: Record<ButtonSize, { frame: string; icon: IconSize; height: number }> = {
+  sm: { frame: "size-9", icon: "md", height: 36 },
+  md: { frame: "size-11", icon: "md", height: 44 },
+  lg: { frame: "size-16", icon: "xl", height: 64 },
 };
 
 export interface ButtonProps {
@@ -91,32 +95,25 @@ const MIN_BUSY = 600;
 const CHIP_HIT_SLOP = touchSlop(36);
 const NEVER_BUSY = () => false;
 
+function ButtonChrome(props: { variant: ButtonVariant | IconButtonVariant }) {
+  return (
+    <>
+      <If when={props.variant === "glass"}>
+        <GlassBackdrop />
+      </If>
+      <If when={props.variant === "video"}>
+        <GlassTint />
+      </If>
+    </>
+  );
+}
+
 /** A capsule button with text. */
 export function Button(props: ButtonProps) {
   /** Shows the spinner and busyLabel: skip signal/effect/cleanup setup when `busy` is not passed. */
-  let showBusy: () => boolean = NEVER_BUSY;
-  if ("busy" in props) {
-    const busyState = signal(false);
-    let since = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    cleanup(() => clearTimeout(timer));
-    effect(() => {
-      const busy = !!props.busy;
-      untracked(() => {
-        clearTimeout(timer);
-        if (busy) {
-          if (!busyState()) since = Date.now();
-          busyState.set(true);
-          return;
-        }
-        const left = MIN_BUSY - (Date.now() - since);
-        if (left <= 0) busyState.set(false);
-        else timer = setTimeout(() => busyState.set(false), left);
-      });
-    });
-    showBusy = busyState;
-  }
+  const showBusy = "busy" in props ? pending(() => !!props.busy, 0, MIN_BUSY) : NEVER_BUSY;
   const variant = () => props.variant ?? "primary";
+  const look = () => tokensOf(variant());
   const size = () => SIZE[props.size ?? "md"];
   const progress = () => Math.min(1, Math.max(0, props.progress ?? 0));
   return (
@@ -134,12 +131,7 @@ export function Button(props: ButtonProps) {
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
-      <If when={variant() === "glass"}>
-        <GlassBackdrop />
-      </If>
-      <If when={variant() === "video"}>
-        <GlassTint />
-      </If>
+      <ButtonChrome variant={variant()} />
       <If when={progress() > 0}>
         <View
           class="absolute inset-y-0 left-0 bg-primary-foreground/15"
@@ -148,31 +140,16 @@ export function Button(props: ButtonProps) {
       </If>
       <If
         when={showBusy()}
-        else={<If when={props.icon}>{(name) => <Icon name={name()} size={size().icon} tone={ICON_TONE[variant()]} />}</If>}
+        else={<If when={props.icon}>{(name) => <Icon name={name()} size={size().icon} tone={look().icon} />}</If>}
       >
-        <Spinner size="sm" tone={SPINNER_TONE[variant()]} />
+        <Spinner size="sm" tone={look().spinner} />
       </If>
-      <Text class={`font-semibold line-clamp-1 ${LABEL[variant()]} ${size().label}`}>{showBusy() && props.busyLabel ? props.busyLabel : props.label}</Text>
+      <Text class={`font-semibold line-clamp-1 ${look().label} ${size().label}`}>
+        {showBusy() && props.busyLabel ? props.busyLabel : props.label}
+      </Text>
     </BaseButton>
   );
 }
-
-/** glass is a round button over a picture (back, more), video one over the video (the player controls, see GlassTint), secondary has a dark grey background and ghost a transparent one. */
-export type IconButtonVariant = "glass" | "video" | "secondary" | "ghost";
-
-const ICON_FRAME: Record<IconButtonVariant, string> = {
-  glass: "active:bg-accent",
-  // Pressing brightens it (translucent white) rather than using accent, which is an opaque dark grey in a dark theme and would look like a black flash over the video
-  video: "active:bg-scrim-foreground/20",
-  secondary: "bg-secondary active:bg-accent",
-  ghost: "active:bg-secondary",
-};
-
-const ICON_BUTTON_SIZE: Record<ButtonSize, { frame: string; icon: IconSize; height: number }> = {
-  sm: { frame: "size-9", icon: "md", height: 36 },
-  md: { frame: "size-11", icon: "md", height: 44 },
-  lg: { frame: "size-16", icon: "xl", height: 64 },
-};
 
 /** A round button holding only an icon, with `label` its required screen reader text. */
 export function IconButton(props: {
@@ -198,12 +175,7 @@ export function IconButton(props: {
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
-      <If when={variant() === "glass"}>
-        <GlassBackdrop />
-      </If>
-      <If when={variant() === "video"}>
-        <GlassTint />
-      </If>
+      <ButtonChrome variant={variant()} />
       <Icon name={props.icon} size={size().icon} tone={props.tone ?? "foreground"} />
     </BaseButton>
   );

@@ -2,7 +2,7 @@
 // with the selected item on a slightly lighter background. The caller holds the selection (usually the route of the column's first page).
 import { type JSX, Text, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { PRESS_TRANSITION } from "./press";
+import { PRESS_TRANSITION } from "./interaction";
 import { IconTile, type TileColor } from "./surface";
 import type { IconName } from "./icon";
 import { t } from "../lib/i18n";

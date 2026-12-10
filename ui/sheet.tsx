@@ -1,10 +1,8 @@
-// A panel sliding in from the edge of the screen over the page (nsh/base's Sheet with the app's own look).
-// The right panel serves a full screen landscape player (the episodes, the playback settings) and the bottom panel portrait. A tap on the background or the back key closes it, and the bottom panel also closes on a downward swipe.
-// The look: a drag handle at the top of a bottom panel with a 17 point bold title below and PanelSection (a 13 point grey subtitle) for the sections,
-// everything sharing the title's 16 point left margin. The option lists popping up from the bottom (choose one, the long press menu) share the panel's background, radii and scrim.
+// Overlays and sheets: edge-sliding panels, long-press bottom menus and system confirmation dialogs sharing the same dark surface, radii and scrim.
 import { type JSX, Scroll, Text, View } from "nsh";
-import { Sheet } from "nsh/base";
-import { TAP_THROUGH } from "./keyboard";
+import { AlertDialog, ContextMenu, MenuItem, Sheet } from "nsh/base";
+import { t } from "../lib/i18n";
+import { TAP_THROUGH } from "./interaction";
 import { TABLET } from "./layout";
 
 /** The scrim behind the panel. */
@@ -14,7 +12,7 @@ export const SHEET_BACKDROP = "bg-scrim/60";
  * A bottom panel (the option lists of choose one and the long press menu included) has 20 point radii on its top edge and 12 points beyond the safe area at the bottom, keeping clear of the gesture bar.
  * On a tablet it does not fill the screen's width but centers at 600 points at most (what Material's bottom panels do on large screens).
  */
-export const BOTTOM_SHEET = `rounded-t-[20px] bg-card pb-[calc(env(safe-area-inset-bottom)+12px)] ${TABLET ? "w-full max-w-[600px] mx-auto" : ""}`;
+const BOTTOM_SHEET = `rounded-t-[20px] bg-card pb-[calc(env(safe-area-inset-bottom)+12px)] ${TABLET ? "w-full max-w-[600px] mx-auto" : ""}`;
 
 /**
  * The option lists popping up from the bottom (choose one, the long press menu) keep a top padding equal to their radius (20 points).
@@ -76,5 +74,64 @@ export function PanelSection(props: { title: string; trailing?: JSX.Element; chi
       </View>
       {props.children}
     </View>
+  );
+}
+
+/** Shows a system confirmation dialog, returning true when the user taps the confirm button. */
+export async function confirm(options: {
+  title: string;
+  description?: string;
+  confirmLabel: string;
+  destructive?: boolean;
+}): Promise<boolean> {
+  const { action } = await AlertDialog.show({
+    title: options.title,
+    description: options.description,
+    actions: [
+      { id: "cancel", label: t("common.cancel"), role: "cancel" },
+      { id: "confirm", label: options.confirmLabel, ...(options.destructive ? { role: "destructive" as const } : {}) },
+    ],
+  });
+  return action === "confirm";
+}
+
+/** One long-press menu action. */
+export interface MenuAction {
+  id: string;
+  label: string;
+  destructive?: boolean;
+  disabled?: boolean;
+}
+
+/** Long-press bottom menu: holding a row pops the actions up from the bottom sheet. */
+export function HoldMenu(props: {
+  actions: readonly MenuAction[];
+  onSelect: (id: string) => void;
+  children: JSX.Element;
+  disabled?: boolean;
+}) {
+  return (
+    <ContextMenu
+      trigger={props.children}
+      disabled={props.disabled || props.actions.length === 0}
+      // Always a bottom sheet (matching SelectRow and BOTTOM_LIST): nsh 0.9+ otherwise presents ContextMenu as an anchored popup on regular-width Android tablets
+      presentation="sheet"
+      backdropClass={SHEET_BACKDROP}
+      popupClass={BOTTOM_LIST}
+    >
+      <Each of={props.actions as MenuAction[]} key={(a) => a.id}>
+        {(action) => (
+          <MenuItem
+            disabled={action().disabled}
+            onSelect={() => props.onSelect(action().id)}
+            class="min-h-[52px] justify-center px-4 active:bg-accent disabled:opacity-40"
+          >
+            <Text class="text-[17px]" classList={{ "text-destructive": !!action().destructive, "text-foreground": !action().destructive }}>
+              {action().label}
+            </Text>
+          </MenuItem>
+        )}
+      </Each>
+    </ContextMenu>
   );
 }

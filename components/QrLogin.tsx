@@ -6,6 +6,7 @@
 // An occasional failed poll (a network hiccup) does not interrupt it and the reason only shows after MAX_ERRORS failures in a row.
 import { effect, signal, Text, untracked, View } from "nsh";
 import { Plugins, type QrMatrix } from "ntv-native";
+import { sleepAbortable } from "../lib/async";
 import { cancellable } from "../lib/cancel";
 import { errorMessage } from "../lib/error";
 import type { Plugin } from "../store/plugins";
@@ -50,18 +51,14 @@ export function QrLoginPanel(props: {
 
 function QrLoginBody(props: { plugin: Plugin; config: Record<string, string>; onDone: (values: Record<string, string>) => void }) {
   const state = signal<State>({ kind: "loading" });
-  /** The state while the QR code shows; null otherwise. */
+  /** The state while the QR code shows, or null otherwise. */
   const ready = () => {
     const s = state();
     return s.kind === "ready" ? s : null;
   };
-  /** The reason for a failure; null without one. */
-  const failure = () => {
-    const s = state();
-    return s.kind === "error" ? s.message : null;
-  };
   /** Refreshing: adding one starts over. */
   const round = signal(0);
+  const restart = () => round.update((n) => n + 1);
 
   effect(() => {
     round();
@@ -81,7 +78,7 @@ function QrLoginBody(props: { plugin: Plugin; config: Record<string, string>; on
       const deadline = start.expiresIn ? Date.now() + start.expiresIn * 1000 : Number.POSITIVE_INFINITY;
       let errors = 0;
       while (!signal.aborted) {
-        await wait(POLL_MS, signal);
+        await sleepAbortable(POLL_MS, signal);
         if (signal.aborted) return;
         if (Date.now() > deadline) return state.set({ kind: "expired" });
         let result;
@@ -112,31 +109,20 @@ function QrLoginBody(props: { plugin: Plugin; config: Record<string, string>; on
         </If>
       </View>
       <If when={ready()}>{(s) => <Text class="text-[15px] text-muted-foreground">{statusText(s().status)}</Text>}</If>
-      <If when={state().kind === "expired"}>
-        <Text class="text-[15px] text-muted-foreground">{t("login.expired")}</Text>
-        <Button label={t("common.refresh")} icon="refresh" variant="secondary" onPress={() => round.update((n) => n + 1)} />
-      </If>
-      <If when={failure()}>
-        {(message) => (
-          <>
-            <Text class="text-center text-[15px] text-destructive">{message()}</Text>
-            <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => round.update((n) => n + 1)} />
-          </>
-        )}
+      <If when={state().kind === "expired" || state().kind === "error"}>
+        {() => {
+          const s = state();
+          const expired = s.kind === "expired";
+          return (
+            <>
+              <Text class={`text-center text-[15px] ${expired ? "text-muted-foreground" : "text-destructive"}`}>
+                {expired ? t("login.expired") : s.kind === "error" ? s.message : ""}
+              </Text>
+              <Button label={expired ? t("common.refresh") : t("common.retry")} icon="refresh" variant="secondary" onPress={restart} />
+            </>
+          );
+        }}
       </If>
     </View>
   );
-}
-
-/** Waits `ms` milliseconds, ending at once on cancellation. The listener is removed afterwards: one signal is waited on hundreds of times (every 2 seconds while the QR code lives) and would pile up otherwise. */
-function wait(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", done, { once: true });
-  });
 }

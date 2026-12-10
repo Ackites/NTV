@@ -1,7 +1,7 @@
 // Flow tests in the tablet form: no tabs, the home page carrying the search box, the downloads and "我的" at the top; the search box expanding in place and collapsing on cancel; "我的" as two columns whose right one has its own navigation stack.
 // A headless run is always the phone form, so platform.idiom is replaced to imitate a tablet (ui/layout's TABLET reading it at load).
 import { expect, test } from "nsh/test";
-import { DOUBAN, openApp } from "./fixtures";
+import { DOUBAN, historyEntry, historyStorage, openApp } from "./fixtures";
 
 const TABLET = { width: 1280, height: 800, modules: { nsh: { "platform.idiom": "pad" } } };
 
@@ -101,14 +101,9 @@ test("平板：首页的下载钮打开我的并选中下载", async () => {
 });
 
 test("平板我的：右栏里点海报，详情页铺满整屏压在分栏页上，返回回到分栏页", async () => {
-  const media = { catalog: "douban", id: "movie/1", title: "测试影片", poster: null, backdrop: null, year: "1994", rating: 9.7 };
   const app = await openApp({
     ...TABLET,
-    storage: {
-      "ntv.history.v3": JSON.stringify([
-        { media, instance: "a", itemId: "1", lineName: "m3u8", episodeIndex: 0, episodeName: "第01集", position: 60, duration: 2700, updatedAt: 1 },
-      ]),
-    },
+    storage: historyStorage(historyEntry({ episodeIndex: 0, episodeName: "第01集", position: 60 })),
   });
   await app.waitFor("label:搜索片名");
   await app.press("role:button[我的]");

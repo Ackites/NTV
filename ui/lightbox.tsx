@@ -2,32 +2,24 @@
 // tapping a thumbnail lifts its exact frame and corner radius smoothly to the center of the screen over a fading black scrim,
 // and closing (tap backdrop, close button, Escape or Android back) flies the currently viewed image straight back into its thumbnail slot unclipped.
 //
-// Pairing lifecycle (why thumbnails drop their sharedBounds key while another image is open):
+// Pairing lifecycle:
 // - Idle: every thumbnail carries `sharedBounds={key}`.
-// - Open #0: thumbnail #0 unmounts with its key while the lightbox mounts with the same key → exact pair.
-//   All other thumbnails clear their key (no leaving/entering events).
-// - Switch #0 → #2 inside the lightbox: thumbnail #0 remounts without a key, thumbnail #2 unmounts without a key,
-//   and the lightbox updates its key to #2 with `leaving` empty → no spurious jump from thumbnail #2.
-// - Close from #2: lightbox unmounts with key #2 while thumbnail #2 remounts with key #2 → exact pair back to slot #2.
-//
-// LightboxHost is mounted once at the app's root (App.tsx, beside ToastHost), so its Overlay sits above every navigation bar and tab bar,
-// its core parent sits at window origin (0, 0) for accurate shared-bounds coordinates, and the leaving lightbox image flies back unclipped above all pages.
+// - Open #0: thumbnail #0 unmounts with its key while the lightbox mounts with the same key -> exact pair; other thumbnails clear their key.
+// - Switch #0 -> #2 inside the lightbox: thumbnails mount/unmount keyless while the lightbox updates its key -> no spurious jump.
+// - Close from #2: lightbox unmounts with key #2 while thumbnail #2 remounts with key #2 -> exact pair back to slot #2.
 import { cleanup, computed, createMotion, effect, keymap, Overlay, PanResponder, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
-import { Button as BaseButton } from "nsh/base";
 import { t } from "../lib/i18n";
 import { Artwork } from "./artwork";
-import { Icon, type IconName } from "./icon";
+import { IconButton } from "./button";
+import { Pressable } from "./interaction";
 import { ENTER, EXIT, SPRING } from "./motion";
 import { pending } from "./pending";
-import { PRESS_TRANSITION, pressSink, touchSlop } from "./press";
-import { Pressable } from "./pressable";
 import { Spinner } from "./spinner";
 import { TABULAR } from "./typography";
 
 /** Critically damped spring (no overshoot for a full-screen media surface, ui/motion). */
 const SHARED_TRANSITION = { type: "spring", ...SPRING.reflow } as const;
 const POINTER_NONE = { pointerEvents: "none" } as const;
-
 /** Movement below this many points counts as a tap rather than a swipe. */
 const SWIPE_SLOP = 12;
 
@@ -44,19 +36,6 @@ const RADIUS_CLASS = {
   card: "rounded-(--radius)",
 } as const;
 
-export interface LightboxOptions {
-  /** The ordered image URLs in this gallery. */
-  images: readonly string[];
-  /** Index of the image to open on (clamped to valid bounds). */
-  index: number;
-  /** The Referer the images load with (plugin manifest's @imageReferer). */
-  referer?: string | null;
-  /** Prefix for `sharedBounds` keys (`${sharedPrefix}:${index}`), shared with the source `LightboxImage` thumbnails. */
-  sharedPrefix: string;
-  /** Aspect ratio of the shared frame (16 / 9 by default). */
-  ratio?: number;
-}
-
 interface LightboxSession {
   images: readonly string[];
   index: number;
@@ -67,7 +46,7 @@ interface LightboxSession {
 
 const session = signal<LightboxSession | null>(null);
 
-/** Natural aspect ratios (width / height) observed on image load so non-16:9 stills (such as 3:2 DSLR stills) fill edge-to-edge without black pillarboxes. */
+/** Natural aspect ratios (width / height) observed on image load so non-16:9 stills fill edge-to-edge without black pillarboxes. */
 const ratios = new Map<string, number>();
 const ratioTick = signal(0);
 
@@ -85,8 +64,7 @@ function naturalRatio(src: string | null | undefined, fallback: number): number 
   return (src && ratios.get(src)) || fallback;
 }
 
-/** Opens the full-screen lightbox on `options.images[options.index]`. */
-export function openLightbox(options: LightboxOptions) {
+function openLightbox(options: { images: readonly string[]; index: number; referer?: string | null; sharedPrefix: string; ratio?: number }) {
   if (options.images.length === 0) return;
   const index = Math.min(Math.max(0, Math.trunc(options.index)), options.images.length - 1);
   session.set({
@@ -98,21 +76,15 @@ export function openLightbox(options: LightboxOptions) {
   });
 }
 
-/** Closes the lightbox (flying the current image back into its thumbnail slot if visible). */
-export function closeLightbox() {
+function closeLightbox() {
   if (session() !== null) session.set(null);
 }
 
-/** Whether the lightbox is currently open. */
-export const lightboxOpen = () => session() !== null;
-
-/** The `sharedBounds` key of the image currently shown in the lightbox, or null when closed. */
-export const lightboxKey = (): string | null => {
+const lightboxKey = (): string | null => {
   const s = session();
   return s ? `${s.sharedPrefix}:${s.index}` : null;
 };
 
-/** Moves to an adjacent image in the open gallery, clamped at both ends. */
 function stepLightbox(delta: number) {
   const s = untracked(session);
   if (!s) return;
@@ -127,10 +99,7 @@ export function createLightboxPrefix(): string {
   return `lb-${++nextGalleryId}`;
 }
 
-/**
- * A thumbnail bound to the shared-bounds lightbox: keeps its slot size stable while previewed
- * and morphs smoothly into and back out of `LightboxHost`. `class` only sets layout (width, flex, margins).
- */
+/** A thumbnail bound to the shared-bounds lightbox: keeps its slot size stable while previewed and morphs into and out of `LightboxHost`. */
 export function LightboxImage(props: {
   images: readonly string[];
   index: number;
@@ -144,26 +113,20 @@ export function LightboxImage(props: {
   const ratio = () => props.ratio ?? 16 / 9;
   const key = () => `${props.prefix}:${props.index}`;
   const src = () => props.images[props.index] ?? null;
-  // First load fades in normally; once opened or swiped through in the lightbox, returning disables the native fade to avoid double-fading over sharedBounds
+  // Once opened or swiped through in the lightbox, returning disables the native fade to avoid double-fading over sharedBounds
   let seen = false;
   effect(() => {
     if (lightboxKey() === key()) seen = true;
   });
   const open = () => {
     seen = true;
-    openLightbox({
-      images: props.images,
-      index: props.index,
-      referer: props.referer,
-      sharedPrefix: props.prefix,
-      ratio: ratio(),
-    });
+    openLightbox({ images: props.images, index: props.index, referer: props.referer, sharedPrefix: props.prefix, ratio: ratio() });
   };
   return (
     <View class={props.class} style={{ aspectRatio: ratio() }}>
       <If when={lightboxKey() !== key()}>
         <View
-          sharedBounds={lightboxOpen() && lightboxKey() !== key() ? undefined : key()}
+          sharedBounds={session() !== null && lightboxKey() !== key() ? undefined : key()}
           sharedTransition={SHARED_TRANSITION}
           class={`size-full overflow-hidden ${RADIUS_CLASS[props.radius ?? "artwork"]}`}
         >
@@ -177,32 +140,14 @@ export function LightboxImage(props: {
 }
 
 /** Fits a box of aspect ratio `ratio` inside the safe viewport without distorting the shared-bounds morph. */
-function stageBox(ratio: number): { width: number; height: number } {
+function stageBox(ratio: number) {
   const win = windowSize();
   const insets = safeArea();
   const availW = Math.max(1, win.width - insets.left - insets.right);
   const availH = Math.max(1, win.height - insets.top - insets.bottom);
-  if (availW / availH > ratio) {
-    return { width: Math.round(availH * ratio), height: Math.round(availH) };
-  }
-  return { width: Math.round(availW), height: Math.round(availW / ratio) };
-}
-
-/** A circular dark-scrim icon button that stays white and legible in both light and dark themes. */
-function ScrimIconButton(props: { icon: IconName; label: string; disabled?: boolean; onPress: () => void }) {
-  return (
-    <BaseButton
-      disabled={props.disabled}
-      accessibilityLabel={props.label}
-      hitSlop={touchSlop(44)}
-      onPress={() => props.onPress()}
-      class="size-11 items-center justify-center rounded-full border border-scrim-foreground/15 bg-scrim-foreground/15 active:bg-scrim-foreground/25 disabled:opacity-35"
-      style={PRESS_TRANSITION}
-      activeStyle={pressSink()}
-    >
-      <Icon name={props.icon} size="md" tone="on-scrim" />
-    </BaseButton>
-  );
+  return availW / availH > ratio
+    ? { width: Math.round(availH * ratio), height: Math.round(availH) }
+    : { width: Math.round(availW), height: Math.round(availW / ratio) };
 }
 
 /** The interactive lightbox overlay mounted only while a session is active. */
@@ -225,17 +170,16 @@ function LightboxOverlay() {
 
   // Hardware keyboard left / right navigation while open (Escape and Android back are handled by Overlay.onCancel)
   const unbindKeys = keymap.bind(
-    {
-      left: () => stepLightbox(-1),
-      right: () => stepLightbox(1),
-    },
+    { left: () => stepLightbox(-1), right: () => stepLightbox(1) },
     { when: "notEditing", repeat: true },
   );
-  cleanup(() => {
-    unbindKeys();
-  });
+  cleanup(unbindKeys);
 
   let swiping = false;
+  const resetDrag = () => {
+    swiping = false;
+    dragX.set(0);
+  };
   const pan = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
@@ -246,8 +190,7 @@ function LightboxOverlay() {
       const s = untracked(session);
       if (!s || s.images.length <= 1) return;
       if (!swiping) {
-        if (Math.abs(g.dx) < SWIPE_SLOP && Math.abs(g.dy) < SWIPE_SLOP) return;
-        if (Math.abs(g.dx) <= Math.abs(g.dy)) return;
+        if ((Math.abs(g.dx) < SWIPE_SLOP && Math.abs(g.dy) < SWIPE_SLOP) || Math.abs(g.dx) <= Math.abs(g.dy)) return;
         swiping = true;
       }
       const atEdge = (s.index === 0 && g.dx > 0) || (s.index === s.images.length - 1 && g.dx < 0);
@@ -255,21 +198,16 @@ function LightboxOverlay() {
     },
     onPanResponderRelease: (_, g) => {
       const s = untracked(session);
-      if (swiping && s && s.images.length > 1) {
-        swiping = false;
-        dragX.set(0);
+      const wasSwiping = swiping;
+      resetDrag();
+      if (wasSwiping && s && s.images.length > 1) {
         if ((g.dx < -SWIPE_DISTANCE || g.vx < -SWIPE_VELOCITY) && s.index < s.images.length - 1) stepLightbox(1);
         else if ((g.dx > SWIPE_DISTANCE || g.vx > SWIPE_VELOCITY) && s.index > 0) stepLightbox(-1);
         return;
       }
-      swiping = false;
-      dragX.set(0);
       if (Math.abs(g.dx) < SWIPE_SLOP && Math.abs(g.dy) < SWIPE_SLOP) closeLightbox();
     },
-    onPanResponderTerminate: () => {
-      swiping = false;
-      dragX.set(0);
-    },
+    onPanResponderTerminate: resetDrag,
     onShouldBlockNativeResponder: () => true,
   });
 
@@ -325,7 +263,7 @@ function LightboxOverlay() {
         class="absolute inset-x-0 top-0 flex-row items-center justify-end pt-[calc(env(safe-area-inset-top)+8px)] pl-[calc(env(safe-area-inset-left)+16px)] pr-[calc(env(safe-area-inset-right)+16px)]"
         style={chromeBarStyle}
       >
-        <ScrimIconButton icon="close" label={t("common.close")} onPress={closeLightbox} />
+        <IconButton icon="close" label={t("common.close")} variant="scrim" tone="on-scrim" onPress={closeLightbox} />
       </View>
 
       {/* Bottom pager (only when there are several images): prev, tabular index counter, next */}
@@ -334,13 +272,27 @@ function LightboxOverlay() {
           class="absolute inset-x-0 bottom-0 flex-row items-center justify-center gap-4 pb-[calc(env(safe-area-inset-bottom)+16px)] pl-[calc(env(safe-area-inset-left)+16px)] pr-[calc(env(safe-area-inset-right)+16px)]"
           style={chromeBarStyle}
         >
-          <ScrimIconButton icon="back" label={t("common.previous")} disabled={index() === 0} onPress={() => stepLightbox(-1)} />
+          <IconButton
+            icon="back"
+            label={t("common.previous")}
+            variant="scrim"
+            tone="on-scrim"
+            disabled={index() === 0}
+            onPress={() => stepLightbox(-1)}
+          />
           <View class="min-w-16 items-center justify-center rounded-full border border-scrim-foreground/15 bg-scrim px-3 py-1.5" style={POINTER_NONE}>
             <Text class="text-[15px] font-medium text-scrim-foreground" style={TABULAR}>
               {`${index() + 1} / ${total()}`}
             </Text>
           </View>
-          <ScrimIconButton icon="forward" label={t("common.next")} disabled={index() >= total() - 1} onPress={() => stepLightbox(1)} />
+          <IconButton
+            icon="forward"
+            label={t("common.next")}
+            variant="scrim"
+            tone="on-scrim"
+            disabled={index() >= total() - 1}
+            onPress={() => stepLightbox(1)}
+          />
         </View>
       </If>
     </Overlay>

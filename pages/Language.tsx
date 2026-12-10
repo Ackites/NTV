@@ -1,44 +1,34 @@
-// Language ("我的" → language): follow the system, or show the app in one of its languages. Each language is named in itself, the tick
-// marks the current choice and a tap applies it at once (store/language keeps it for the next start).
-import { View } from "nsh";
+// Language picker ("我的" -> language): follow system or pick an app language.
 import { ChoiceMark } from "../components/ChoiceMark";
 import { t } from "../lib/i18n";
 import { nav } from "../nav";
 import { LANGUAGE_CHOICES, type LanguageChoice, languageChoice, setLanguageChoice } from "../store/language";
-import { ListItem, ListSection, Page, PageBody, Separator } from "../ui";
+import { DividedList, ListItem, ListSection, Page, PageBody } from "../ui";
 
-/** A choice's name: following the system in the language shown now, each language in itself. */
-export function languageName(choice: LanguageChoice): string {
-  switch (choice) {
-    case "system":
-      return t("language.system");
-    case "zh":
-      return t("language.name.zh");
-    case "en":
-      return t("language.name.en");
-  }
-}
+const CHOICE_LABEL: Record<LanguageChoice, () => string> = {
+  system: () => t("language.system"),
+  zh: () => t("language.name.zh"),
+  en: () => t("language.name.en"),
+};
+
+/** Display name for a language choice: "follow system" in active language, each language in its own name. */
+export const languageName = (choice: LanguageChoice): string => CHOICE_LABEL[choice]();
 
 export function Language() {
   return (
     <Page title={t("language.title")} onBack={() => nav.pop()}>
       <PageBody>
         <ListSection>
-          <Each of={[...LANGUAGE_CHOICES]} key={(c) => c}>
-            {(choice, index) => (
-              <View>
-                <If when={index() > 0}>
-                  <Separator />
-                </If>
-                <ListItem
-                  title={languageName(choice())}
-                  trailing={<ChoiceMark plugin={null} chosen={languageChoice() === choice()} />}
-                  onPress={() => setLanguageChoice(choice())}
-                  chevron={false}
-                />
-              </View>
+          <DividedList each={LANGUAGE_CHOICES} key={(c) => c}>
+            {(choice) => (
+              <ListItem
+                title={languageName(choice())}
+                trailing={<ChoiceMark plugin={null} chosen={languageChoice() === choice()} />}
+                onPress={() => setLanguageChoice(choice())}
+                chevron={false}
+              />
             )}
-          </Each>
+          </DividedList>
         </ListSection>
       </PageBody>
     </Page>

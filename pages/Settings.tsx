@@ -12,7 +12,7 @@ import { t } from "../lib/i18n";
 import { closeSettings, paneStack, type Route, selectPane } from "../nav";
 import { watchDownloads } from "../store/downloads";
 import { IconButton, Page, PAGE_END, PaneLevel, SidebarItem, SidebarSection, sidebarWidth, TAP_THROUGH } from "../ui";
-import { CONTENT, featureGroup, type MineEntry, otherGroups } from "./mine/entries";
+import { type MineEntry, mineGroups } from "./mine/entries";
 
 export function Settings(props: {
   /** The route to page mapping (pages/routes), passed in by the caller so the two do not reference each other. */
@@ -46,7 +46,7 @@ function Sidebar() {
       <Scroll class="flex-1" scrollbar={false} keyboardShouldPersistTaps={TAP_THROUGH}>
         <View class={`gap-7 px-4 pt-2 ${PAGE_END}`}>
           <IconButton icon="back" label={t("common.back")} variant="secondary" onPress={closeSettings} />
-          <Each of={[CONTENT, featureGroup(), ...otherGroups()]} key={(g) => g.id}>
+          <Each of={mineGroups()} key={(g) => g.id}>
             {(group) => (
               <SidebarSection title={group().title()}>
                 <Each of={group().entries} key={(e) => e.route.name}>

@@ -6,8 +6,7 @@ import { capabilityLabel } from "../lib/plugin-source";
 import { Chip, type IconName, IconTile, type TileColor } from "../ui";
 import { t } from "../lib/i18n";
 
-/** The order the capabilities appear in. */
-export const CAPABILITY_ORDER: readonly Capability[] = ["catalog", "source", "resolver", "theme"];
+const CAPABILITY_ORDER: readonly Capability[] = ["catalog", "source", "resolver", "theme"];
 
 /** The icon and colors of each capability. */
 export const CAPABILITY_LOOKS: Record<Capability, { icon: IconName; color: TileColor }> = {

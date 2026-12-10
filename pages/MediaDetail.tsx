@@ -1,39 +1,33 @@
-// A media detail. The title, poster and backdrop from the card stand in before the information loads. There are two layouts (switching on rotation without losing the playback area's state):
-//
-// - portrait (a phone or an upright tablet): a large backdrop fills the top and fades into the page's base color, with the title (or logo), a line of facts and the rating badge and a line of genres centered over it;
-//   the play button and action buttons follow centered below (components/playback/PlayActions) and then the seasons, the episodes and the body.
-// - side column (a sideways tablet): the backdrop fills the screen, fading out from the left and the bottom, and a column on the left holds the title, the facts, the genres,
-//   the synopsis (collapsed to 3 lines) and the play and action buttons, while the seasons, episodes and the rest of the body start in the lower part of the first screen over the fading backdrop.
-//
-// The body holds the sections the media library plugin gives in the detail: the built-in ones (synopsis, credits, stills, related) are drawn where the plugin places them (with the side column layout's synopsis already on the left)
-// and the plugin's own through components/sections, with an on-demand section failing or coming up empty left out.
+// A media detail. The title, poster and backdrop from the card stand in before the information loads. Two layouts switch on rotation without losing playback state:
+// - portrait (phone / upright tablet): large backdrop fading into background with centered title, facts, genres, PlayActions, then seasons/episodes and body.
+// - side column (sideways tablet): full-screen backdrop fading from left and bottom with a left column holding title, facts, genres, 3-line synopsis and PlayActions.
+// The body draws the plugin's sections in order (built-in sections use detail's own data; failed/empty on-demand sections stay hidden).
 import { computed, effect, type JSX, resource, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { MediaDetail as Detail, Season, Section } from "ntv-native";
+import { MediaRow } from "../components/MediaRow";
 import { createPlaybackController } from "../components/playback/controller";
 import { EpisodeRows } from "../components/playback/EpisodeRows";
 import { PlayActions } from "../components/playback/PlayActions";
-import { MediaRow } from "../components/MediaRow";
-import { SectionBlock } from "../components/sections/SectionBlock";
 import { creditsOf, ImageRow, PeopleRow } from "../components/sections/rows";
+import { SectionBlock } from "../components/sections/SectionBlock";
 import { TextBlock } from "../components/sections/text";
 import { errorMessage } from "../lib/error";
+import { t, tn } from "../lib/i18n";
 import { type MatchTarget, matchTargetOf, titleTarget } from "../lib/match/target";
 import { nav } from "../nav";
-import { fetchDetail, fetchRelated } from "../store/catalog";
 import { type Binding, setBinding } from "../store/bindings";
+import { fetchDetail, fetchRelated } from "../store/catalog";
 import { isFavorite, toggleFavorite } from "../store/favorites";
 import { lastSeasonOf } from "../store/history";
 import { imageReferer, type Plugin, pluginById } from "../store/plugins";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
 import { ActionButton, Artwork, Badge, Button, Empty, GUTTER_X, Page, PAGE_END, Skeleton, TABLET, wideLayout } from "../ui";
-import { t, tn } from "../lib/i18n";
 
 /** The most stills shown. */
 const MAX_STILLS = 12;
 
-/** The side column layout: the share of the screen height the information column takes on the first screen, with the start of the episodes or the body showing below it as a hint that there is more to scroll. */
+/** Side column layout: share of screen height the info column takes so the start of episodes/body hints there is more to scroll. */
 const SIDE_HERO_HEIGHT = 0.84;
-
 const POINTER_NONE = { pointerEvents: "none" } as const;
 
 export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
@@ -52,28 +46,27 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
     const list = detail()?.seasons ?? [];
     return list.length > 1 ? list : [];
   });
-  /** The season the user picked. */
   const chosen = signal<number | null>(null);
-  /** The current season: the one picked, otherwise the one named on opening (continue watching, the history), otherwise the one last watched and otherwise the first; null without seasons. */
+  /** The current season: chosen, then opened-on, then last watched, then first; null without seasons. */
   const season = computed<Season | null>(() => {
     const list = seasons();
     if (list.length === 0) return null;
     const want = chosen() ?? props.season ?? lastSeasonOf(show);
     return list.find((s) => s.number === want) ?? list[0];
   });
-  /** The snapshot of this season (of the film without seasons), for the history, the downloads and the binding, using the card's information before the details load. */
+  /** Snapshot for history, downloads and bindings, falling back to card info before details load. */
   const snapshot = computed<MediaSnapshot>(() => {
     const m = media();
     if (m) return snapshotOf(props.catalog, m, season());
     return { catalog: props.catalog, id: props.id, title: props.title, poster: props.poster ?? null, backdrop: props.backdrop ?? null, year: null, rating: null };
   });
-  /** The information used to match a source (title, alternative titles, year, kind, external ids, credits and this season of a multi-season show): null while loading and only the title after a failure or with the plugin gone. */
+  /** Match target for source lookup: null while loading, title-only on failure or missing plugin. */
   const target = computed<MatchTarget | null>(() => {
     const d = detail();
     if (d) return matchTargetOf(d, season());
     return detail.loading() ? null : titleTarget(props.title);
   });
-  // Opened from the library: the chosen source film becomes this media's (this season's) source. It waits for the details, since whether there are seasons comes from them (bindings being per season)
+  // Opened from the library: wait for details so multi-season binding targets the right season
   let preferred = false;
   effect(() => {
     if (preferred || !props.prefer || detail.loading()) return;
@@ -83,7 +76,6 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
   });
   const playback = createPlaybackController({ media: snapshot, target });
 
-  /** The favorite button (favoriting the whole show), which needs the details loaded (to store the title and poster). It is a component since each layout carries one. */
   const Favorite = () => {
     const favorite = () => isFavorite(show);
     return (
@@ -110,7 +102,12 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
             when={wideLayout()}
             else={
               <>
-                <StackedHero {...hero} />
+                <Artwork src={backdrop()} referer={referer} ratio={TABLET ? 1 : 4 / 5} class="w-full">
+                  <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={POINTER_NONE} />
+                  <View class="absolute inset-x-0 bottom-0 items-center gap-1.5 px-6 pb-3">
+                    <HeroHeading {...hero} align="center" />
+                  </View>
+                </Artwork>
                 <View class={`pt-3 ${GUTTER_X}`}>
                   <PlayActions playback={playback} align="center">
                     <Favorite />
@@ -128,21 +125,42 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
 
           <View class={`gap-7 pt-7 ${PAGE_END}`}>
             <EpisodeRows playback={playback} seasons={seasons()} onSeason={(n) => chosen.set(n)} />
-            <If when={!detail.error()} else={
-              <Empty icon="alert" title={t("media.load_failed")} description={errorMessage(detail.error())}>
-                <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => detail.refetch()} />
-              </Empty>
-            }>
-              <If when={detail()} else={
-                <If when={detail.loading()}>
-                  <View class={`gap-2 ${GUTTER_X}`}>
-                    <Skeleton class="h-4 w-full" />
-                    <Skeleton class="h-4 w-11/12" />
-                    <Skeleton class="h-4 w-2/3" />
+            <If
+              when={!detail.error()}
+              else={
+                <Empty icon="alert" title={t("media.load_failed")} description={errorMessage(detail.error())}>
+                  <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => detail.refetch()} />
+                </Empty>
+              }
+            >
+              <If
+                when={detail()}
+                else={
+                  <If when={detail.loading()}>
+                    <View class={`gap-2 ${GUTTER_X}`}>
+                      <Skeleton class="h-4 w-full" />
+                      <Skeleton class="h-4 w-11/12" />
+                      <Skeleton class="h-4 w-2/3" />
+                    </View>
+                  </If>
+                }
+              >
+                {(d) => (
+                  <View class="gap-7">
+                    <Each of={d().sections} key={(s) => s.id}>
+                      {(section) => (
+                        <DetailSection
+                          plugin={plugin!}
+                          id={props.id}
+                          detail={d()}
+                          referer={referer}
+                          overview={!wideLayout()}
+                          section={section()}
+                        />
+                      )}
+                    </Each>
                   </View>
-                </If>
-              }>
-                {(d) => <DetailBody plugin={plugin!} id={props.id} detail={d()} referer={referer} overview={!wideLayout()} />}
+                )}
               </If>
               <If when={detail() === null}>
                 <Empty icon="film" title={t("media.not_found")} />
@@ -156,7 +174,6 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
   );
 }
 
-/** The data the two layouts' headers share. */
 interface HeroProps {
   title: () => string;
   backdrop: () => string | null;
@@ -165,23 +182,6 @@ interface HeroProps {
   plugin: Plugin | undefined;
 }
 
-/** The portrait header: a large backdrop (4:5 on a phone, 1:1 on an upright tablet) fading into the base color with the title, the facts and the genres centered at the bottom. */
-function StackedHero(props: HeroProps) {
-  return (
-    <Artwork src={props.backdrop()} referer={props.referer} ratio={TABLET ? 1 : 4 / 5} class="w-full">
-      <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={POINTER_NONE} />
-      <View class="absolute inset-x-0 bottom-0 items-center gap-1.5 px-6 pb-3">
-        <TitleArt {...props} align="center" />
-        <MetaLines {...props} align="center" />
-      </View>
-    </Artwork>
-  );
-}
-
-/**
- * The side column header: the backdrop fills the screen (as tall as it and reaching behind the episodes and body below), fading out to the left and at the bottom,
- * with a column on the left (560 points at most) aligned low holding the title, the facts, the genres, the synopsis and the play and action buttons (children).
- */
 function SideHero(props: HeroProps & { children: JSX.Element }) {
   const overview = () => props.detail()?.media.overview ?? null;
   return (
@@ -194,8 +194,7 @@ function SideHero(props: HeroProps & { children: JSX.Element }) {
       <View class="justify-end pt-[env(safe-area-inset-top)]" style={{ minHeight: Math.round(windowSize().height * SIDE_HERO_HEIGHT) }}>
         <View class={`w-1/2 max-w-[560px] gap-5 pt-20 ${GUTTER_X}`}>
           <View class="gap-2">
-            <TitleArt {...props} align="start" />
-            <MetaLines {...props} align="start" />
+            <HeroHeading {...props} align="start" />
           </View>
           <If when={overview()}>{(text) => <TextBlock text={text()} lines={3} flush />}</If>
           {props.children}
@@ -205,54 +204,51 @@ function SideHero(props: HeroProps & { children: JSX.Element }) {
   );
 }
 
-/** The title: a logo on a transparent background when there is one and large bold text otherwise. */
-function TitleArt(props: HeroProps & { align: "center" | "start" }) {
+/** Logo (or bold title), facts + rating badge, and genres line shared by stacked and side heroes. */
+function HeroHeading(props: HeroProps & { align: "center" | "start" }) {
   const start = () => props.align === "start";
   return (
-    <If
-      when={props.detail()?.media.logo}
-      else={
-        <Text
-          class={`font-bold text-foreground line-clamp-2 ${start() ? "text-[40px] leading-[46px]" : "text-[32px] leading-[38px] text-center"}`}
-        >
-          {props.title()}
-        </Text>
-      }
-    >
-      {(logo) => (
-        <View accessibilityLabel={props.title()} class={start() ? "h-28 w-full max-w-[400px]" : "h-24 w-4/5 items-center"}>
-          <Artwork src={logo()} referer={props.referer} fit="contain" position={start() ? "left bottom" : undefined} class="size-full" />
-        </View>
-      )}
-    </If>
-  );
-}
-
-/** The facts line (year · country or region · runtime or episode count with the rating badge) and the genres line, which only appear once the details load. */
-function MetaLines(props: HeroProps & { align: "center" | "start" }) {
-  const start = () => props.align === "start";
-  return (
-    <If when={props.detail()}>
-      {(d) => (
-        <>
-          <View class={`flex-row flex-wrap items-center gap-x-2 gap-y-1 ${start() ? "" : "justify-center"}`}>
-            <Text class="text-[15px] text-muted-foreground line-clamp-1">{metaLine(d())}</Text>
-            <If when={d().media.rating}>
-              {(rating) => <Badge label={`${props.plugin?.manifest.name ?? ""} ${rating().toFixed(1)}`} variant="outline" />}
-            </If>
+    <>
+      <If
+        when={props.detail()?.media.logo}
+        else={
+          <Text class={`font-bold text-foreground line-clamp-2 ${start() ? "text-[40px] leading-[46px]" : "text-[32px] leading-[38px] text-center"}`}>
+            {props.title()}
+          </Text>
+        }
+      >
+        {(logo) => (
+          <View accessibilityLabel={props.title()} class={start() ? "h-28 w-full max-w-[400px]" : "h-24 w-4/5 items-center"}>
+            <Artwork src={logo()} referer={props.referer} fit="contain" position={start() ? "left bottom" : undefined} class="size-full" />
           </View>
-          <If when={d().genres.length > 0}>
-            <Text class={`text-[13px] text-muted-foreground line-clamp-1 ${start() ? "" : "text-center"}`}>
-              {d().genres.slice(0, 4).join(" / ")}
-            </Text>
-          </If>
-        </>
-      )}
-    </If>
+        )}
+      </If>
+      <If when={props.detail()}>
+        {(d) => {
+          const length = () => (d().episodeCount ? tn("media.episodes", d().episodeCount!) : d().runtime);
+          const meta = () => [d().media.year, d().countries.slice(0, 2).join(" "), length()].filter(Boolean).join(" · ");
+          return (
+            <>
+              <View class={`flex-row flex-wrap items-center gap-x-2 gap-y-1 ${start() ? "" : "justify-center"}`}>
+                <Text class="text-[15px] text-muted-foreground line-clamp-1">{meta()}</Text>
+                <If when={d().media.rating}>
+                  {(rating) => <Badge label={`${props.plugin?.manifest.name ?? ""} ${rating().toFixed(1)}`} variant="outline" />}
+                </If>
+              </View>
+              <If when={d().genres.length > 0}>
+                <Text class={`text-[13px] text-muted-foreground line-clamp-1 ${start() ? "" : "text-center"}`}>
+                  {d().genres.slice(0, 4).join(" / ")}
+                </Text>
+              </If>
+            </>
+          );
+        }}
+      </If>
+    </>
   );
 }
 
-/** The related items: the row stays hidden when the plugin offers none, fails or comes up empty. */
+/** Related items row: stays hidden when the plugin offers none, fails or comes up empty. */
 function RelatedRow(props: { plugin: Plugin; id: string; title: string }) {
   const items = resource(() => props.id, (id, { signal }) => fetchRelated(props.plugin, id, signal));
   return (
@@ -262,24 +258,6 @@ function RelatedRow(props: { plugin: Plugin; id: string; title: string }) {
   );
 }
 
-/** Year · country or region · runtime or episode count (the genres on their own line). */
-function metaLine(d: Detail): string {
-  const length = d.episodeCount ? tn("media.episodes", d.episodeCount) : d.runtime;
-  return [d.media.year, d.countries.slice(0, 2).join(" "), length].filter(Boolean).join(" · ");
-}
-
-/** The body: the detail's sections in order, filling the page width and leaving the page margins themselves; an `overview` of false draws no synopsis (the side column layout has it on the left). */
-function DetailBody(props: { plugin: Plugin; id: string; detail: Detail; referer: string | null; overview: boolean }) {
-  return (
-    <View class="gap-7">
-      <Each of={props.detail.sections} key={(s) => s.id}>
-        {(section) => <DetailSection {...props} section={section()} />}
-      </Each>
-    </View>
-  );
-}
-
-/** One section: a built-in one uses the detail's own data (hidden without any) and a plugin's goes to SectionBlock, with a default title when none is given. */
 function DetailSection(props: { plugin: Plugin; id: string; detail: Detail; referer: string | null; overview: boolean; section: Section }) {
   const d = props.detail;
   const title = (fallback: string) => props.section.title || fallback;
@@ -309,4 +287,3 @@ function DetailSection(props: { plugin: Plugin; id: string; detail: Detail; refe
       return <SectionBlock plugin={props.plugin} section={props.section} quiet />;
   }
 }
-

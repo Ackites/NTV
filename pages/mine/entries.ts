@@ -1,7 +1,6 @@
 // The entries of "我的": the phone's "我的" tab (pages/Mine, a grouped list) and the tablet's two column page (pages/Settings, its left column) share one list, drawn differently.
 // Each entry is a route (the column's first page on a tablet), a name, an icon and a one line caption (a count, the plugin in use).
 // Names and captions are functions, read while rendering, so they follow the language.
-import { appInfo } from "nsh";
 import { downloadCaption } from "../../lib/download-label";
 import { t, tn } from "../../lib/i18n";
 import type { PaneRoute } from "../../nav";
@@ -28,7 +27,7 @@ export interface MineEntry {
   caption: () => string | undefined;
 }
 
-export interface MineGroup {
+interface MineGroup {
   /** Stable across languages, for keyed lists. */
   id: string;
   title: () => string;
@@ -43,7 +42,7 @@ const enabledCaption = (enabled: number, total: number) =>
   total === 0 ? t("common.none") : enabled === total ? t("common.count", { count: total }) : t("mine.enabled", { enabled, total });
 
 /** Content: the playback history, the favorites and the downloads. */
-export const CONTENT: MineGroup = {
+const CONTENT: MineGroup = {
   id: "content",
   title: () => t("mine.group.content"),
   entries: [
@@ -57,7 +56,7 @@ export const CONTENT: MineGroup = {
  * Capabilities: choosing and managing each capability the plugins provide plus the plugins themselves (subscribed where read). Web resolving is an advanced capability left out while no such plugin is installed,
  * since an ordinary user only touches the home source, the playback sources and the theme.
  */
-export const featureGroup = (): MineGroup => ({
+const featureGroup = (): MineGroup => ({
   id: "features",
   title: () => t("mine.group.features"),
   entries: [
@@ -95,24 +94,14 @@ function aboutCaption(): string | undefined {
   return update ? t("update.available", { version: update.version }) : versionLabel() || undefined;
 }
 
-/** Other: the language and about, plus the component gallery in a development build (nsh run / dev / test) which a release does not have. */
-export function otherGroups(): MineGroup[] {
-  const groups: MineGroup[] = [
-    {
-      id: "others",
-      title: () => t("mine.group.others"),
-      entries: [
-        { route: { name: "language" }, title: () => t("mine.language"), icon: "globe", color: "blue", caption: () => languageName(languageChoice()) },
-        { route: { name: "about" }, title: () => t("mine.about"), icon: "info", color: "gray", caption: aboutCaption },
-      ],
-    },
-  ];
-  if (appInfo().development) {
-    groups.push({
-      id: "development",
-      title: () => t("mine.group.development"),
-      entries: [{ route: { name: "gallery" }, title: () => t("mine.gallery"), icon: "grid", color: "purple", caption: () => undefined }],
-    });
-  }
-  return groups;
-}
+/** Other: language and about. */
+const OTHERS: MineGroup = {
+  id: "others",
+  title: () => t("mine.group.others"),
+  entries: [
+    { route: { name: "language" }, title: () => t("mine.language"), icon: "globe", color: "blue", caption: () => languageName(languageChoice()) },
+    { route: { name: "about" }, title: () => t("mine.about"), icon: "info", color: "gray", caption: aboutCaption },
+  ],
+};
+
+export const mineGroups = (): MineGroup[] => [CONTENT, featureGroup(), OTHERS];

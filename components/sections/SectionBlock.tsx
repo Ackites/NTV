@@ -7,8 +7,7 @@ import { errorMessage } from "../../lib/error";
 import { nav } from "../../nav";
 import { fetchList } from "../../store/catalog";
 import { imageReferer, type Plugin } from "../../store/plugins";
-import { MediaRow } from "../MediaRow";
-import { BackdropRow } from "./media-rows";
+import { BackdropRow, MediaRow } from "../MediaRow";
 import { ImageRow, PeopleRow, TileRow } from "./rows";
 import { FactList, TextBlock } from "./text";
 

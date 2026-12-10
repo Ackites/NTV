@@ -1,21 +1,18 @@
 // Flow tests (phone form): scraping (filling in posters for a cloud drive type source that only has file names) and the library. The shared fake data and stand-ins are in fixtures.ts.
 import { expect, test } from "nsh/test";
-import { DOUBAN, DOUBAN_NETWORK, openApp, subscribed } from "./fixtures";
+import { DOUBAN, DOUBAN_NETWORK, makePlugin, openApp, openShawshank, subscribed } from "./fixtures";
 
-/** A source with file names only (no posters) returning a film of the same title whatever is searched. */
-const NAMES_ONLY = [
-  "// ==NTVPlugin==",
-  "// @id names",
-  "// @name 文件盘",
-  "// @version 1",
-  "// @api 2",
-  "// @provides source",
-  "// ==/NTVPlugin==",
-  "export const source = {",
-  '  search(kw) { return { items: [{ id: "1", title: "肖申克的救赎", year: "1994", kind: "movie", remarks: "原画" }], hasMore: false }; },',
-  '  detail(id) { return { id, title: "肖申克的救赎", lines: [{ name: "原画", episodes: [{ name: "正片", url: "https://cdn.example/1.mkv" }] }] }; },',
-  "};",
-].join("\n");
+const NAMES_ONLY = makePlugin({
+  id: "names",
+  name: "文件盘",
+  provides: "source",
+  body: [
+    "export const source = {",
+    '  search(kw) { return { items: [{ id: "1", title: "肖申克的救赎", year: "1994", kind: "movie", remarks: "原画" }], hasMore: false }; },',
+    '  detail(id) { return { id, title: "肖申克的救赎", lines: [{ name: "原画", episodes: [{ name: "正片", url: "https://cdn.example/1.mkv" }] }] }; },',
+    "};",
+  ],
+});
 
 const POSTER = "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p9.jpg";
 
@@ -47,8 +44,7 @@ test("选择播放源：没有海报的片子按片名在首页来源里刮一�
       },
     },
   });
-  await app.waitFor("label:肖申克的救赎");
-  await app.press("label:肖申克的救赎");
+  await openShawshank(app);
   await app.press("role:button[更换播放源]");
   await app.waitFor("文件盘");
   await app.waitUntil(() => searches === 1);
@@ -91,8 +87,7 @@ test("刮削：片名搜不到时用插件认出的又名搜（英文名、文�
       },
     },
   });
-  await app.waitFor("label:肖申克的救赎");
-  await app.press("label:肖申克的救赎");
+  await openShawshank(app);
   await app.press("role:button[更换播放源]");
   await app.waitFor("刺激1995");
   // The title is searched first and the alternative title then finds it, recording the scrape (whose poster replaces the old one)
@@ -105,28 +100,25 @@ test("刮削：片名搜不到时用插件认出的又名搜（英文名、文�
   expect(result.media.poster).toContain("p9.jpg");
 });
 
-/** Cloud drives supporting a library (two instances, A and B): the root holds "电影" and "纪录片", with A's film directory holding one more unscraped home video. */
-const DRIVE = [
-  "// ==NTVPlugin==",
-  "// @id lib",
-  "// @name 片库网盘",
-  "// @version 1",
-  "// @api 2",
-  "// @provides source",
-  "// @field site text 站点",
-  "// ==/NTVPlugin==",
-  "const MOVIES = { a: [['f1', '肖申克的救赎', '1994'], ['h1', '家庭录像', '2020']], b: [['x9', '肖申克的救赎', '1994']] };",
-  "export const source = {",
-  "  search() { return { items: [], hasMore: false }; },",
-  "  detail(id) { return { id, title: id, lines: [{ name: '原画', episodes: [{ name: '正片', url: 'https://cdn.example/' + config.site + '/' + id + '.mkv' }] }] }; },",
-  "  browse(path) {",
-  "    if (path === '') return { folders: [{ path: 'movies', name: '电影' }, { path: 'docs', name: '纪录片' }] };",
-  "    if (path === 'docs') return { items: [{ id: 'd1', title: '地球脉动', year: '2006', kind: 'tv' }] };",
-  "    if (path === 'movies') return { items: MOVIES[config.site].map(([id, title, year]) => ({ id, title, year, kind: 'movie', remarks: '原画' })) };",
-  "    return null;",
-  "  },",
-  "};",
-].join("\n");
+const DRIVE = makePlugin({
+  id: "lib",
+  name: "片库网盘",
+  provides: "source",
+  meta: ["// @field site text 站点"],
+  body: [
+    "const MOVIES = { a: [['f1', '肖申克的救赎', '1994'], ['h1', '家庭录像', '2020']], b: [['x9', '肖申克的救赎', '1994']] };",
+    "export const source = {",
+    "  search() { return { items: [], hasMore: false }; },",
+    "  detail(id) { return { id, title: id, lines: [{ name: '原画', episodes: [{ name: '正片', url: 'https://cdn.example/' + config.site + '/' + id + '.mkv' }] }] }; },",
+    "  browse(path) {",
+    "    if (path === '') return { folders: [{ path: 'movies', name: '电影' }, { path: 'docs', name: '纪录片' }] };",
+    "    if (path === 'docs') return { items: [{ id: 'd1', title: '地球脉动', year: '2006', kind: 'tv' }] };",
+    "    if (path === 'movies') return { items: MOVIES[config.site].map(([id, title, year]) => ({ id, title, year, kind: 'movie', remarks: '原画' })) };",
+    "    return null;",
+    "  },",
+    "};",
+  ],
+});
 
 /** Douban search: only "肖申克" is found. */
 const DOUBAN_SEARCH = {

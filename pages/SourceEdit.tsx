@@ -1,49 +1,45 @@
-// Editing a playback source: changing the name (shown as the source on the detail page) and the switch and option settings, or deleting it.
-// A text setting (an API address and the like) is only shown rather than changed and a secret is not shown at all: a new address takes deleting and adding again (which tests the connection anew),
-// while switches and options do not affect whether it connects, so changing them saves directly without a test.
-// A QR code sign-in for credentials in the instance settings (a @login qrcode setting) offers "扫码登录": an expired credential is scanned again and the new one, once it tests fine, is saved together with the name
-// and the options before going back, while a failed test states the reason and changes nothing.
+// Editing a playback source: rename, adjust switch/option fields (text/URL fields are read-only and secrets are hidden since a new address needs re-adding + validation),
+// re-authenticate via QR login (validated before saving; aborted on unmount via pageSignal), or delete.
+import { signal, Text, View } from "nsh";
 import { Sources as SourceApi } from "ntv-native";
-import { cleanup, signal, Text, View } from "nsh";
-import { QrLoginPanel } from "../components/QrLogin";
 import { ConfigForm } from "../components/ConfigForm";
+import { QrLoginPanel } from "../components/QrLogin";
 import { cancellable } from "../lib/cancel";
 import { completeValues, isTextual } from "../lib/config-fields";
 import { errorMessage } from "../lib/error";
+import { t } from "../lib/i18n";
 import { nav } from "../nav";
 import { instanceById, removeInstance, updateInstance } from "../store/instances";
 import { pluginById } from "../store/plugins";
 import { loginAt, refOf } from "../store/settings";
-import { Button, Centered, confirm, Empty, Field, Page, PageBody, TextField } from "../ui";
-import { t } from "../lib/i18n";
+import { Button, Centered, confirm, Empty, Field, Page, PageBody, pageSignal, TextField } from "../ui";
 
 export function SourceEdit(props: { id: string }) {
   const instance = instanceById(props.id);
-  const all = () => (instance ? (pluginById(instance.plugin)?.manifest.fields ?? []) : []);
+  const plugin = () => (instance ? pluginById(instance.plugin) : undefined);
+  const all = () => plugin()?.manifest.fields ?? [];
   const shown = () => all().filter((f) => isTextual(f) && f.kind !== "secret");
   const choices = () => all().filter((f) => !isTextual(f));
   const name = signal(instance?.name ?? "");
   const config = signal<Record<string, string>>({ ...(instance?.config ?? {}) });
-  const plugin = () => (instance ? pluginById(instance.plugin) : undefined);
   const login = () => {
     const p = plugin();
     return p ? loginAt(p, "instance") : null;
   };
   const scanning = signal(false);
-  /** Testing the new credentials after signing in again. */
   const busy = signal(false);
   const error = signal<string | null>(null);
-  // Leaving the page cancels a test in progress, whose result no longer counts
-  const page = new AbortController();
-  cleanup(() => page.abort());
+  const sig = pageSignal();
   const merged = () => ({ ...config(), ...completeValues(choices(), config()) });
+
   const save = () => {
     const value = name().trim();
     if (!instance || !value || busy()) return;
     updateInstance(instance.id, value, merged());
     nav.pop();
   };
-  /** A successful new QR code sign-in: the new credentials are saved only once they test fine (with what the plugin tidied over them). */
+
+  /** Re-authenticated via QR login: validate the fresh credentials before persisting name and options. */
   const loggedIn = async (fresh: Record<string, string>) => {
     scanning.set(false);
     const p = plugin();
@@ -52,17 +48,18 @@ export function SourceEdit(props: { id: string }) {
     busy.set(true);
     error.set(null);
     try {
-      const normalized = await SourceApi.validate(cancellable(refOf(p, next), page.signal));
-      if (page.signal.aborted) return;
+      const normalized = await SourceApi.validate(cancellable(refOf(p, next), sig));
+      if (sig.aborted) return;
       config.set({ ...next, ...(normalized ?? {}) });
       busy.set(false);
       save();
     } catch (e) {
-      if (!page.signal.aborted) error.set(t("common.connection_failed", { reason: errorMessage(e) }));
+      if (!sig.aborted) error.set(t("common.connection_failed", { reason: errorMessage(e) }));
     } finally {
-      if (!page.signal.aborted) busy.set(false);
+      if (!sig.aborted) busy.set(false);
     }
   };
+
   const remove = async () => {
     if (!instance) return;
     const ok = await confirm({

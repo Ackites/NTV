@@ -22,6 +22,7 @@ import { playbackRate, skipOf } from "../../store/player-prefs";
 import type { MediaSnapshot } from "../../store/snapshot";
 import type { Track } from "../VideoPlayer";
 import { t } from "../../lib/i18n";
+import { pending } from "../../ui";
 
 /** The minimum interval (ms) between history records during playback. */
 const SAVE_INTERVAL = 5000;
@@ -108,7 +109,6 @@ export function playerSession(deps: {
   let outroDone = false;
   let lastSave = 0;
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
-  let stallTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** Records the playback history. */
   const save = () => {
@@ -136,8 +136,9 @@ export function playerSession(deps: {
     disposed = true;
     save();
     clearTimeout(reloadTimer);
-    clearTimeout(stallTimer);
     clearTimeout(renewTimer);
+    clearTimeout(seekTimer);
+    renewing.abort();
   });
 
   // The URL is quietly renewed before it expires: the new one goes back under the same key (a mutate that skips the loading state and does not enter the error layer on failure) and the player carries on fetching in place.
@@ -145,7 +146,6 @@ export function playerSession(deps: {
   let disposed = false;
   let renewTimer: ReturnType<typeof setTimeout> | undefined;
   const renewing = new AbortController();
-  cleanup(() => renewing.abort());
   const renewEarly = async () => {
     const e = untracked(episode);
     if (!e || disposed) return;
@@ -179,16 +179,9 @@ export function playerSession(deps: {
     });
   });
 
-  /** Whether the spinner shows: at once while this episode loads, after STALL_DELAY of buffering once playing and hidden at once when it ends. */
-  const stalled = signal(true);
-  effect(() => {
-    const isBuffering = buffering();
-    const started = duration() > 0;
-    clearTimeout(stallTimer);
-    if (!isBuffering) stalled.set(false);
-    else if (!started) stalled.set(true);
-    else stallTimer = setTimeout(() => stalled.set(true), STALL_DELAY);
-  });
+  /** Whether the spinner shows: immediately while loading, after STALL_DELAY once playing, and hidden immediately when buffering ends. */
+  const delayedStall = pending(() => buffering() && duration() > 0, STALL_DELAY, 0);
+  const stalled = computed(() => (buffering() && duration() <= 0) || delayedStall());
 
   /**
    * Seek coalescing: repeated taps on forward or back move the position on screen at once while only the last target after the taps stop reaches the player (bursts within SEEK_SETTLE becoming one)
@@ -206,7 +199,6 @@ export function playerSession(deps: {
     seekTarget = null;
     save();
   };
-  cleanup(() => clearTimeout(seekTimer));
 
   /** Seeks to second `seconds` (the end of a drag and the seeks from the keyboard and the notification all come through here); `settle` marks a burst of skips handed over only once it stops. */
   const seekTo = (seconds: number, settle = false) => {
@@ -382,7 +374,7 @@ export function playerSession(deps: {
     position,
     scrubbing,
     /** Shows the spinner. */
-    stalled: () => stalled(),
+    stalled,
     error: () => error(),
     tracks: () => tracks(),
 
