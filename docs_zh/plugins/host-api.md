@@ -407,7 +407,7 @@ const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { usern
 - 季集：`S01E02`、`1x02`、`E02` / `EP 02`、第二季 / 第3集 / 第五期、`Season 2`、字幕组的 `[120]`、`Show - 01`，只有一个小数字的文件名（`05.mp4`）；分段：`CD1`、`Part 2`、（上）/（下）；
 - 网站广告（`【xx网 www.xx.com】`、`[电影天堂www…]`）、字幕组与分类标签（`[GM-Team][国漫]`）去掉；《书名号》里的就是片名；防屏蔽的“【标.准.人】”拼回“标准人”；“H 好搭档”的首字母归档前缀去掉；
 - 中英混写拆开：中文是片名，英文进 `aliases`（刮削时片名搜不到再用它搜）；
-- `extra`：预告、花絮、样片；`video`：扩展名是视频（含 m2ts、iso）。
+- `extra`：预告、花絮、样片；`video`：扩展名是 22 种已识别视频/光盘扩展名之一（含 `m2ts`、`vob`、`rmvb`、`wmv`、`iso` 等）。
 
 `classify` 的 `works` 是认出的影片：
 
@@ -430,12 +430,12 @@ const entries = await smb.list("smb://192.168.1.10/%E5%BD%B1%E8%A7%86/", { usern
 - 剧集：带集号的视频按“片名 + 季”合成一部，线路里按集排（集名“第N集”），几个版本各一条线路；电影：分段合成一条线路（“第N部分”）；样片、花絮不算；
 - 只有一个版本、没写画质时线路名是空串，插件用自己的名字（“原画”“SMB”）；
 - 季文件夹（`Season 1`、“第2季（2026）【共16集】”）是一部：带 `folder`（它的下标）与 `context`（列那个目录时作为 `folder` 交给 `classify` 的名字，如“好搭档 第1季 (2024)”），`lines` 为空；
-- 有 `BDMV` 的目录本身是一部原盘：`disc: true`、`lines` 为空，正片由插件在 `BDMV/STREAM` 里找（最大的 m2ts）；
+- 有 `BDMV`（蓝光）或 `VIDEO_TS`（DVD）的目录本身是一部原盘：`disc: true`、`lines` 为空，正片由插件在 `BDMV/STREAM`（最大的 `.m2ts`）或 `VIDEO_TS`（最大主标题集的 `VTS_XX_[1-9].VOB`，跳过菜单）里找；
 - 花絮、字幕、系统文件夹（`Extras`、`@eaDir`）跳过。
 
 ### 外挂字幕
 
-`classify` 把目录里的字幕文件（`.srt`、`.ass` / `.ssa`、`.vtt`；`.sub` / `.idx` / `.sup` 播放器不能外挂，不配）配给各个视频，写在线路里每个文件的 `subtitles`：`{ index, format, name?, language? }`，中文在前。插件把 `index` 换成字幕文件的地址，放进选集的 [`subtitles`](source.md#详情-sourcedetail)（`format` 照抄：网盘直链没有扩展名时靠它）。
+`classify` 把目录里全部 9 种受支持格式的字幕文件（`.srt`、`.ass` / `.ssa`、`.vtt`、`.sup`、`.sub`、`.idx`、`.smi` / `.sami`、`.ttml` / `.dfxp`、`.lrc`）配给各个视频，写在线路里每个文件的 `subtitles`：`{ index, format, name?, language? }`，中文在前。同目录下同名的 VobSub `.idx` 索引与 `.sub` 数据配对时只保留 `.idx`（播放器会自动拉取同伴 `.sub`），独立的 `.sub` 文本字幕照常保留。插件把 `index` 换成字幕文件的地址，放进选集的 [`subtitles`](source.md#详情-sourcedetail)（`format` 照抄：网盘直链没有扩展名时靠它）。
 
 一条字幕依次按下面的规则找视频，前一条配上了就不看后面的：
 

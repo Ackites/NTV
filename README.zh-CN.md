@@ -35,7 +35,7 @@ APK 在 [Releases](../../releases) 页：`arm64-v8a` 适合几乎所有手机和
 | | |
 |---|---|
 | **一切皆插件** | 媒体库、播放源、网页解析、主题都是插件；按地址订阅或直接粘贴脚本，一个插件仓库可以一次提供多个。内置 6 个 |
-| **别的播放器不放的它也能放** | 蓝光原盘（M2TS、BDMV、ISO）、经 SurfaceView 输出的 HDR10 / HLG / 杜比视界、由自带 FFmpeg 解码的 TrueHD / DTS-HD / E-AC-3、PGS / VobSub / ASS 字幕（libass） |
+| **别的播放器不放的它也能放** | 统一 LGPL `libmpv` 引擎（完整 FFmpeg + `dav1d` 软解，硬解优先并自动回退软解，支持手动切换纯软解）：22 种视频容器、蓝光原盘（M2TS、BDMV、多片段 `.mpls` ISO）与未加密 DVD 原盘（`VIDEO_TS`、UDF / ISO-9660 ISO）、经 SurfaceView 输出的 HDR10 / HLG / 杜比视界、TrueHD / DTS-HD / E-AC-3 / RealAudio / WMA 音频、内置 `libass` 与 PGS / VobSub / DVB 及 9 种外挂字幕格式（支持中日韩编码自动识别） |
 | **自己的存储** | WebDAV 目录和 SMB 共享（纯 Rust，经 JNI 直读）都能当播放源：多台 NAS、多个账号同时用，字幕自动配对 |
 | **一个片库装下所有** | 扫描网盘、WebDAV、SMB 的目录，按片名刮削海报与资料，拼成一面海报墙；匹配错了长按就能改 |
 | **下载与投屏** | 可续传的后台下载（同样去广告），DLNA 投屏延续进度、自动连播、记入历史，锁屏后都照常工作 |
@@ -87,7 +87,7 @@ NTV/
 ├── assets/                  # 自适应图标（SVG 源文件与 PNG）、启动画面
 ├── plugin-sdk/              # 插件作者用的东西：SDK（ntvp：脚手架、TypeScript 打包、检查、真沙箱测试、开发服务）、类型定义（ntv-plugin.d.ts）与示例插件（examples/quark/src/index.js）
 ├── tools/                   # Node 脚本，各系统通用：发布、第三方声明、打补丁的 nsh 运行时、应用的 Rust 锁文件、语言文案检查、插件类型检查
-├── .github/                 # CI、发布与 FFmpeg 扩展的工作流
+├── .github/                 # CI、发布与 libmpv Android AAR 的工作流
 ├── rust-toolchain.toml      # Rust 工具链，各台机器与 CI 一致
 ├── LICENSE                  # Apache License 2.0
 ├── CHANGELOG.md             # 各版本的发布说明，发布工作流会把它写进 GitHub Release
@@ -98,7 +98,7 @@ NTV/
     ├── ntv-i18n/            # Rust crate 的文字，按应用显示的语言（语言设置与 locales/ 读取）
     ├── ntv-smb/             # SMB 客户端（纯 Rust 的 smb2）：插件列目录与播放器读文件共用的连接池
     ├── ntv-native/          # 插件运行时 nshm：清单、各扩展点、QuickJS 沙箱与宿主能力；plugins/ 是内置插件（豆瓣、TMDB、液态玻璃、苹果 CMS、WebDAV、SMB）
-    └── ntv-player/          # 播放器 nshm：Android 原生组件 `ntv.player`（Media3 ExoPlayer，自编的 FFmpeg 音频解码扩展在 android/ffmpeg/）、去广告、后台播放（媒体会话与前台服务）、离线下载、投屏（DLNA 与代理）、分段并发传输（transfer/）
+    └── ntv-player/          # 播放器 nshm：Android 原生组件 `ntv.player`（统一 LGPL libmpv 引擎在 src/mpv/ 与 android/mpv/，Media3 仅保留用于离线下载、缓存与数据源管道）、去广告、后台播放（媒体会话与前台服务）、离线下载、投屏（DLNA 与代理）、分段并发传输（transfer/）
 ```
 
 ## 文档

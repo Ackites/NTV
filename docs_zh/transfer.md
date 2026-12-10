@@ -8,7 +8,7 @@
 | 4 条连接同时拉相邻区间 | 约 300 Mbps |
 | 8 条连接 | 约 62 Mbps（被限流） |
 
-播放器（ExoPlayer）、下载器（Media3）和电视拉单个文件时都只用一条连接，4K 原盘（40～80 Mbps）会一直卡。所以 `ntv-player` 里有一个传输引擎：把文件切成块，用几条连接同时拉，按顺序交给读的人。播放、下载与投屏中转都用它。
+单连接的播放器、下载器（Media3）和电视拉单个文件时都只用一条连接，4K 原盘（40～80 Mbps）会一直卡。所以 `ntv-player` 里有一个传输引擎：把文件切成块，用几条连接同时拉，按顺序交给读的人。播放、下载与投屏中转都用它。
 
 ## 插件怎么用
 
@@ -32,16 +32,16 @@
   │
 TSX lib/playability.ts playUrlOf ──▶ PlayMedia { url, headers, key, connections, renewable }
   │                                    （ext/ntv-player/src/media.rs，Java com.ntv.player.Media 读同一份 JSON）
-  ├─ 播放：<VideoPlayer media>              NtvPlayerView
+  ├─ 播放：<VideoPlayer media>              NtvPlayerView ──▶ libmpv (ntv://) ──▶ StreamBridge
   ├─ 下载：Downloads.add({ media })         Downloads（DownloadRequest.data 里存着 media）
   └─ 投屏：Cast.start({ media })            CastProxy（会话里存着 media）
                       │
           Http.network(media)：单个文件且 connections > 1 或 renewable 时
                       ▼
-          TransferDataSource（Media3 数据源）──▶ TransferHub（进程内唯一）──▶ OkHttp（只用 HTTP/1.1）
+          TransferDataSource（Media3 DataSource）──▶ TransferHub（进程内唯一）──▶ OkHttp（只用 HTTP/1.1）
 ```
 
-- **缓存标识**：单个文件的 `MediaItem.customCacheKey` / `DownloadRequest.customCacheKey` 设成 `key`。下载缓存按它存取：直链换了，下载过的照样读本地、下了一半的接着下。HLS 不设（分片各有各的地址）。
+- **缓存标识**：单个文件的 `DataSpec.key`（`StreamBridge` / `CastProxy`）与 `DownloadRequest.customCacheKey`（`Downloads`）设成 `key`。下载缓存（`SimpleCache`）按它存取：直链换了，下载过的照样读本地、下了一半的接着下。HLS 不设（分片各有各的地址）。
 - **HTTP/1.1 与连接池**：播放、下载、更新与投屏代理共用的 `Http.CLIENT` 使用 16 连接池（空闲保活 2 分钟）；传输引擎的 OkHttp 客户端只用 HTTP/1.1，并带独立的 16 连接空闲池（保活 1 分钟）以保持并发分段连接温热。HTTP/2 会把几个请求合进同一条 TCP 连接，按连接限速的站上并发就白做了。
 - **不支持分段的站**：响应是 200（无视 Range）或没有 `Content-Range` 时，记下这个站（协议 + 主机 + 端口），这次与以后都改用普通的单连接读取。
 
@@ -64,13 +64,13 @@ TSX lib/playability.ts playUrlOf ──▶ PlayMedia { url, headers, key, connec
 |---|---|---|
 | 块 | 2 MiB | 缓存、读取与记账的单位 |
 | 一个请求最多 | 8 块（16 MiB） | 再小则请求数与首字节等待的占比上去（夸克实测 16 MiB，OpenList 10 MiB） |
-| 内存预算 | Java 堆上限的 1/4，32～64 MiB | 所有流合计；一个读者最多预读预算的一半。ART 上 12 KiB 及以上的 `byte[]` 位于不移动的 Large Object Space，同样算在 Java 堆上限里（多数手机 256 MiB，与设备内存无关），播放器自己的缓冲另占 1/4（`Http.playerBufferBytes`，Media3 默认的 130 MB 放不下）。原先按设备内存的 1/64 算，16 GB 的手机上 128 MiB，4K 片源连点前进时 OutOfMemoryError 闪退 |
+| 内存预算 | Java 堆上限的 1/4，32～64 MiB | 所有流合计；一个读者最多预读预算的一半。ART 上 12 KiB 及以上的 `byte[]` 位于不移动的 Large Object Space，同样算在 Java 堆上限里（多数手机 256 MiB，与设备内存无关）。`libmpv` 自己的解复用缓冲（前向 `64 MiB` / 回退 `32 MiB`）位于原生内存、不占 Java 堆，而 `TransferHub` 保持在 Java 堆上限的 1/4 以防止 `OutOfMemoryError`（原先按设备内存的 1/64 算，16 GB 手机上 128 MiB，4K 连点前进会闪退） |
 | 读者走开后保留 | 10 秒 | 播放器跳转、电视换连接时常常马上回来接着读 |
 | 等续期 | 30 秒 | 超过仍没有新地址，读者收到过期的状态码 |
 
 ### 调度
 
-- **窗口与有界探测夹紧**：每个读者从它所在的块往前预读。预读量随它顺序读过的字节数翻倍增长（慢启动）：刚打开（level 0）时只拉当前这一块，若打开请求带了明确的小长度（如 40 KiB 文件头 / 索引探测），则只拉到 `reader.end` 而不超拉整块 2 MiB（后续读取从 `block.filled` 无缝接着拉）。顺序读满 256 KiB 后开始预读，之后每翻一倍，单个请求的块数也翻一倍，直到每个请求 8 块、窗口铺满全部连接。预算不够铺满时把请求切小，保证几条连接都用上。
+- **窗口与有界探测夹紧**：每个读者从它所在的块往前预读。预读量随它顺序读过的字节数翻倍增长（慢启动）：刚打开（level 0）时只拉当前这一块，若打开请求带了明确的小长度（如 64 KiB 光盘 / 文件头探测），则只拉到 `reader.end` 而不超拉整块 2 MiB（后续读取从 `block.filled` 无缝接着拉）。顺序读满 256 KiB 后开始预读，之后每翻一倍，单个请求的块数也翻一倍，直到每个请求 8 块、窗口铺满全部连接。预算不够铺满时把请求切小，保证几条连接都用上。
 - **请求与重定向缓存**：按离读者的远近，给窗口里还没拉、也没有请求在拉的连续块发请求，同时最多“连接数”个。文件长度不知道时只发一个（第一个响应带回总长）。源站 API 经 302 重定向到带签名的 CDN 节点后，后续分段请求直接访问缓存的重定向后地址（跨源时去掉凭据头），并带上每次续期都会递增的 `urlVersion` 快照，避免旧地址迟到的在途响应污染 `resolvedUrl` 或误判已续期流过期；缓存的 CDN 地址失败（401 / 403 / 410 / 404 或 I/O 错误）时清掉缓存并退回原地址重试一次。
 - **取消与回收**：请求正在收的块不在任何窗口里（读者跳走了）就取消；窗口之外的块（每个读者身后留一块，给小幅回退）只在既无写入者（`owner == null`）也无读者钉住（`pins == 0`）时才放回内存池，避免并发读取或关流时释放仍在使用中的数组。
 - **影子**：读者关闭后，它的位置与预读量保留 10 秒：期间附近的块与在途请求照留（不再为它发新请求），新读者在附近打开时接着用、继承它的预读量。新读者要连接而连接都被影子占着时，取消影子的请求让给它。

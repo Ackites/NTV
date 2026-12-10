@@ -95,11 +95,11 @@ async function validate() {
 | `name` | 集名，如“第01集”“HD”；空的补成“第N集” |
 | `url` | 播放地址：媒体地址，或要经[网页解析](resolver.md)的网页播放页等 |
 | `resolve` | 写 `true` 时，播放前交给本插件的 `source.resolve(url)` 换地址（见下文“自己换播放地址”）；这时 `url` 是插件自己定的写法（如 `fid:123`），不按地址判断能不能播 |
-| `playable` | 能不能直接交给播放器。**不写时按地址判断**：http(s) 且路径以 `.m3u8`、`.mpd`（DASH）、`.mp4`、`.flv`、`.mkv`、`.webm`、`.mov`、`.m4v`、`.ts`、`.avi`、`.m2ts` / `.mts`（蓝光）、`.iso`（蓝光原盘镜像）结尾。地址没有扩展名但确实是视频（网盘直链常这样）时写 `true` |
+| `playable` | 能不能直接交给播放器。**不写时按地址判断**：http(s) 或 `smb://` 且路径以 `.m3u8`、`.mpd`（DASH）或 22 种视频容器/光盘扩展名（`.mp4`、`.m4v`、`.mkv`、`.webm`、`.mov`、`.flv`、`.f4v`、`.avi`、`.divx`、`.wmv`、`.asf`、`.rm`、`.rmvb`、`.mpg`、`.mpeg`、`.ts`、`.m2ts`、`.mts`、`.vob`、`.3gp`、`.ogv`、`.iso`）结尾。地址没有扩展名但确实是视频（网盘直链常这样）时写 `true` |
 | `headers` | 播放时带的请求头（`Referer`、`User-Agent`、`Authorization`、`Cookie`），作用于播放列表与全部分片。名称含空白或冒号、值含换行的会被丢掉。重定向跳到别的站（协议、主机或端口不同）时不再带 `Authorization`、`Cookie`、`Proxy-Authorization` |
 | `connections` | 同时用几条连接分段拉取（1～8，不写为 1）。只对单个文件（mp4、mkv 等）有效。网盘按单条连接限速时写 4（夸克实测：单连接约 10 Mbps，4 条约 300 Mbps，8 条反而被限流）。见 [分段并发传输](../transfer.md) |
 | `key` | 文件的稳定标识（如网盘文件 id）。选集直接给每次不同的签名直链时写上：下载缓存、断点续传与续期按它认同一个文件。不写为选集地址，经 `resolver` 解析的选集地址本身就是稳定的，一般不用写 |
-| `subtitles` | 外挂字幕：`[{ url, name?, language?, format? }]`，与片源里的字幕一起列在播放器的“字幕”里。`url` 须为 http(s)，或 SMB 共享里的 `smb://`，用这一集的 `headers` 去取；`name` 是显示的名称（不写时按语言起名）；`language` 是 BCP 47 语言代码（`zh-Hans`、`en`，可简写为 `lang`）；`format` 为 `srt`、`ass`（含 `ssa`）或 `vtt`，不写时按地址的扩展名判断。认不出格式、地址不对的那一条丢掉；按地址去重，最多 20 条。ASS 按脚本渲染（libass）。取不到或解析不了时只是没有这条字幕，不影响播放；下载不缓存字幕文件。`resolve` 的选集也可以在 `resolve` 的返回值里给（签名地址常与视频一起换），给了就以那边的为准 |
+| `subtitles` | 外挂字幕：`[{ url, name?, language?, format? }]`，与片源里的字幕一起列在播放器的“字幕”里。`url` 须为 http(s)，或 SMB 共享里的 `smb://`，在选中时带这一集的 `headers` 懒加载；`name` 是显示的名称（不写时按语言起名）；`language` 是 BCP 47 语言代码（`zh-Hans`、`en`，可简写为 `lang`）；`format` 支持 9 种格式——`srt`（`subrip`）、`ass`（`ssa`）、`vtt`（`webvtt`）、`sup`（`pgs`）、`sub`（`microdvd`）、`idx`（`vobsub`）、`smi`（`sami`）、`ttml`（`dfxp`）、`lrc`——不写时按地址的扩展名判断。认不出格式、地址不对的那一条丢掉；同路径前缀的 VobSub `.idx`+`.sub` 对自动去重仅留 `.idx`（播放器自动拉取同伴 `.sub`）；按地址去重，最多 20 条。ASS 由 `libmpv` 内置 `libass` 原生渲染，文本字幕自动识别 GB18030/GBK、Big5、Shift-JIS、EUC-KR、UTF-16、Windows-1252 并转 UTF-8。取不到或解析不了时只是没有这条字幕，不影响播放；下载不缓存字幕文件。`resolve` 的选集也可以在 `resolve` 的返回值里给（签名地址常与视频一起换），给了就以那边的为准 |
 
 宿主整理：
 
@@ -170,7 +170,7 @@ export const source = { search, detail, resolve };
   - Cookie 在 `@setting`，可以扫码登录（`@login qrcode COOKIE`，见[扫码登录](login.md)）也可以手动粘贴；接口换发 `__puus` 时更新进 `storage`（用户改了 Cookie 就从新的开始）；
   - 直链里的 `Expires` 交给宿主（`expiresAt`），到期前换新；接口请求遇到网络错误、429、5xx 时退避重试，带上网页版的 `Origin`、`Referer` 与 PC 客户端的 UA。
 - SMB 共享（Windows 共享文件夹、NAS）：内置的 `smb.js`，结构与 WebDAV 相同，列目录用宿主的 `smb.list`（见[宿主能力](host-api.md#smbsmb-共享)）；用户写的 Windows 地址（`\\主机\共享\目录`）在 `validate` 里整理成 `smb://`；选集地址是 `smb://主机/共享/路径`、账号在 `Authorization: Basic` 请求头里（访客不带），带视频扩展名的不用写 `playable`；外挂字幕的地址也是 `smb://`。
-- 蓝光原盘：ISO 镜像、散放的 `.m2ts` 直接作为一集给出（地址没有扩展名也行，播放器开播时自己认）；BDMV 文件夹由插件找正片，一般是 `BDMV/STREAM` 里最大的 `.m2ts`（`media.classify` 遇到有 `BDMV` 的目录给出 `disc: true`，WebDAV、SMB 与夸克都这样找正片）。
+- 蓝光与 DVD 原盘：ISO 镜像（支持 `.mpls` 多片段的蓝光 UDF，或未加密 DVD UDF / ISO-9660）与散放的 `.m2ts`/`.vob` 直接作为一集给出（地址没有扩展名也行，播放器开播时自己认）；原盘文件夹（`media.classify` 遇到含 `BDMV` 或 `VIDEO_TS` 的目录都给出 `disc: true`）由插件找正片——蓝光取 `BDMV/STREAM` 里最大的 `.m2ts`，DVD 取 `VIDEO_TS` 里最大主标题集的 `VTS_XX_[1-9].VOB`（内置 WebDAV 与 SMB 都这样处理）。
 
 ## 片库 `browse`
 
@@ -187,7 +187,7 @@ async function browse(path) {
 ```
 
 - **一次只列一层**。宿主用它做两件事：选目录的界面一层层点进去；扫描时从选定的目录往下走（最多 8 层、每个播放源 2000 个目录）。
-- **在这一层认出影片**：视频文件是一部电影；剧集文件夹（里面是分集）、蓝光原盘文件夹（里面是 `BDMV`）本身算一部，作为 `items` 给出，不要再放进 `folders`。判断只看这一层的内容（被列出的目录自己），不要为了判断去列每个子目录：列“剧集/请回答1988/”时发现里面全是分集，就把它自己作为一部剧给出、`folders` 为空。
+- **在这一层认出影片**：视频文件是一部电影；剧集文件夹（里面是分集）、原盘文件夹（里面是 `BDMV` 或 `VIDEO_TS`）本身算一部，作为 `items` 给出，不要再放进 `folders`。判断只看这一层的内容（被列出的目录自己），不要为了判断去列每个子目录：列“剧集/请回答1988/”时发现里面全是分集，就把它自己作为一部剧给出、`folders` 为空。
 - 影片与搜索结果的格式相同：`id` 交回 `detail`，`title` 只写片名本身，能看出年份、类型的写上（刮削时用来比对）；`aliases` 写上英文名、文件夹名等（片名在媒体库里搜不到时再用它们搜）。
 - `path` 是你自己定的写法（网盘的文件夹 id、WebDAV 的地址），要稳定：片库按它记住用户选的目录，扫描时也按它认出“这是另一个已添加的片库目录”（嵌套的目录见下）。目录没了返回 `null`。
 - 列表放进 `cache` 几分钟：扫描会一个个目录列下去。

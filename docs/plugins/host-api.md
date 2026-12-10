@@ -408,7 +408,7 @@ Forms `parseName` recognizes:
 - Seasons and episodes: `S01E02`, `1x02`, `E02` / `EP 02`, 第二季 / 第3集 / 第五期, `Season 2`, a fansub group's `[120]`, `Show - 01`, a file name that is only a small number (`05.mp4`); parts: `CD1`, `Part 2`, （上）/（下）;
 - Site adverts (`【xx网 www.xx.com】`, `[电影天堂www…]`), fansub group and category tags (`[GM-Team][国漫]`) are removed; whatever is inside 《》 is the title; a split anti-censorship form such as "【标.准.人】" is joined back into "标准人"; a leading alphabetical filing prefix such as "H 好搭档" is removed;
 - Mixed Chinese and English is split: the Chinese part is the title and the English part goes into `aliases` (used for scraping when the title finds nothing);
-- `extra`: trailers, bloopers, samples; `video`: the extension is a video one (including m2ts and iso).
+- `extra`: trailers, bloopers, samples; `video`: the extension is one of the 22 recognized video/disc extensions (including `m2ts`, `vob`, `rmvb`, `wmv`, `iso`, etc.).
 
 The `works` of `classify` are the recognized videos:
 
@@ -432,12 +432,12 @@ The `works` of `classify` are the recognized videos:
 - Series: videos with an episode number are merged into one per "title + season", ordered by episode in the line (episode names "第N集"), several versions become separate lines; movies: parts merge into one line ("第N部分"); samples and bloopers do not count;
 - With a single version and no quality tag the line name is an empty string and the plugin uses its own name ("原画", "SMB");
 - A season folder (`Season 1`, "第2季（2026）【共16集】") is one work: it carries `folder` (its index) and `context` (the name to pass to `classify` as `folder` when listing that directory, e.g. "好搭档 第1季 (2024)") and an empty `lines`;
-- A directory containing `BDMV` is a disc itself: `disc: true` and an empty `lines`, the main feature is found by the plugin in `BDMV/STREAM` (the largest m2ts);
+- A directory containing `BDMV` (Blu-ray) or `VIDEO_TS` (DVD) is a disc itself: `disc: true` and an empty `lines`, the main feature found by the plugin in `BDMV/STREAM` (the largest `.m2ts`) or `VIDEO_TS` (the largest title set's `VTS_XX_[1-9].VOB` files, skipping menus);
 - Bloopers, subtitles and system folders (`Extras`, `@eaDir`) are skipped.
 
 ### External subtitles
 
-`classify` pairs the subtitle files in a directory (`.srt`, `.ass` / `.ssa`, `.vtt`; `.sub` / `.idx` / `.sup` cannot be used as external subtitles by the player and are not paired) with the videos and writes them into each file's `subtitles` in the lines: `{ index, format, name?, language? }`, Chinese first. The plugin turns `index` into the subtitle file's URL and puts it into the episode's [`subtitles`](source.md#detail-sourcedetail) (copy `format` as is: a cloud drive direct link has no extension to tell it from).
+`classify` pairs the subtitle files in a directory across all 9 supported formats (`.srt`, `.ass` / `.ssa`, `.vtt`, `.sup`, `.sub`, `.idx`, `.smi` / `.sami`, `.ttml` / `.dfxp`, `.lrc`) with the videos and writes them into each file's `subtitles` in the lines: `{ index, format, name?, language? }`, Chinese first. When a VobSub `.idx` index and its matching `.sub` payload share the same stem in the same folder, only `.idx` is kept (the player fetches the companion `.sub` automatically), while standalone `.sub` text subtitles stay as is. The plugin turns `index` into the subtitle file's URL and puts it into the episode's [`subtitles`](source.md#detail-sourcedetail) (copy `format` as is: a cloud drive direct link has no extension to tell it from).
 
 A subtitle finds its video by the following rules in order, and stops at the first that pairs it:
 

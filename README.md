@@ -35,7 +35,7 @@ Media information from [Douban](https://movie.douban.com); the clip playing is [
 | | |
 |---|---|
 | **Plugins for everything** | The media library, playback sources, web page resolution and themes are plugins; subscribe by URL or paste a script, and a plugin repository offers several at once. Six are built in |
-| **Plays what players usually refuse** | Blu-ray discs (M2TS, BDMV, ISO), HDR10 / HLG / Dolby Vision through a SurfaceView, TrueHD / DTS-HD / E-AC-3 decoded by the bundled FFmpeg, PGS / VobSub / ASS subtitles (libass) |
+| **Plays what players usually refuse** | Unified LGPL `libmpv` engine (full FFmpeg + `dav1d` software decoding with hardware-first auto fallback and a manual software-decode toggle): 22 video containers, Blu-ray discs (M2TS, BDMV, `.mpls` multi-clip ISOs) & unencrypted DVD discs (`VIDEO_TS`, UDF / ISO-9660 ISOs), HDR10 / HLG / Dolby Vision through a SurfaceView, TrueHD / DTS-HD / E-AC-3 / RealAudio / WMA audio, built-in `libass` & PGS / VobSub / DVB plus 9 external subtitle formats with CJK charset auto-detection |
 | **Your own storage** | WebDAV directories and SMB shares (pure Rust, read straight over JNI) as playback sources: several NAS boxes and accounts at once, with subtitles paired automatically |
 | **One library out of everything** | Scans the directories of cloud drives, WebDAV and SMB, scrapes posters and facts by title and assembles one poster wall; a wrong match is corrected by long press |
 | **Downloads and casting** | Resumable background downloads (ads stripped too) and DLNA casting that keeps the position, the episode order and the history, both working with the screen off |
@@ -86,7 +86,7 @@ NTV/
 ├── lib/                     # logic that is not persisted (only runtime state such as caches and counters): plugin download / install / repositories, playability and web resolution, playback source matching and aggregated search, applying themes, title parsing and matching scores, paging, image loading, playback error messages
 ├── assets/                  # the adaptive icon (SVG sources and PNGs), the splash screen
 ├── tools/                   # Node scripts that run on any OS: release, third-party notices, the patched nsh runtime, the app's Rust lock, locale checks, plugin type checks
-├── .github/                 # CI, release and FFmpeg extension workflows
+├── .github/                 # CI, release and libmpv Android AAR workflows
 ├── rust-toolchain.toml      # the Rust toolchain, the same on every machine and in CI
 ├── LICENSE                  # Apache License 2.0
 ├── CHANGELOG.md             # the release notes of each version, which the release workflow puts into the GitHub release
@@ -98,7 +98,7 @@ NTV/
     ├── ntv-i18n/            # the Rust crates' texts in the language the app shows (the language setting and a locales/ reader)
     ├── ntv-smb/             # the SMB client (pure Rust smb2): the connection pool shared by plugin directory listings and player file reads
     ├── ntv-native/          # the plugin runtime nshm: manifests, extension points, the QuickJS sandbox and host capabilities; plugins/ holds the built-in plugins (Douban, TMDB, Liquid Glass, Apple CMS, WebDAV, SMB)
-    └── ntv-player/          # the player nshm: the Android native component `ntv.player` (Media3 ExoPlayer, the self-built FFmpeg audio decoding extension in android/ffmpeg/), ad stripping, background playback (media session and foreground service), offline downloads, casting (DLNA and the proxy), the parallel ranged transfer (transfer/)
+    └── ntv-player/          # the player nshm: the Android native component `ntv.player` (unified LGPL libmpv engine in src/mpv/ and android/mpv/, Media3 retained for offline downloads, cache and DataSource plumbing), ad stripping, background playback (media session and foreground service), offline downloads, casting (DLNA and the proxy), the parallel ranged transfer (transfer/)
 ```
 
 ## Documentation
