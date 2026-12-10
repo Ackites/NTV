@@ -9,6 +9,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DECODERS, FFMPEG_TAG, MEDIA3_VERSION } from "../ext/ntv-player/android/ffmpeg/build.mjs";
+import { MPV_AAR, readAarMetadata } from "../ext/ntv-player/android/mpv/pack-aar.mjs";
 import { isMain, main, output, repo } from "./lib/run.mjs";
 import { unzip } from "./lib/zip.mjs";
 
@@ -169,8 +170,18 @@ function packedLicenseFiles(file) {
   return found.map((e) => e.read().toString("utf8"));
 }
 
-/** Resolved Maven artifacts plus Media3's locally built FFmpeg decoder. */
+/** Reads `ext/ntv-player/Cargo.toml` to detect which local native player AARs are currently linked. */
+function linkedPlayerAars() {
+  const cargoToml = readFileSync(path.join(repo, "ext", "ntv-player", "Cargo.toml"), "utf8");
+  return {
+    usesLibmpv: /"android\/mpv\/ntv-libmpv\.aar"/.test(cargoToml),
+    usesMedia3Ffmpeg: /"android\/ffmpeg\/media3-decoder-ffmpeg-[^"]+\.aar"/.test(cargoToml),
+  };
+}
+
+/** Resolved Maven artifacts plus any locally built Android decoder AARs linked by `ext/ntv-player/Cargo.toml`. */
 function androidLibraries(texts, resolved = JSON.parse(readFileSync(path.join(ANDROID, "maven", "maven.json"), "utf8")).resolved) {
+  const { usesMedia3Ffmpeg } = linkedPlayerAars();
   const libraries = resolved
     .map(({ library, path: file }) => {
       const [group, artifact, version] = library.split(":");
@@ -189,40 +200,90 @@ function androidLibraries(texts, resolved = JSON.parse(readFileSync(path.join(AN
       };
     })
     .filter(Boolean);
-  libraries.push({
-    group: "android",
-    name: "androidx.media3:media3-decoder-ffmpeg",
-    version: MEDIA3_VERSION,
-    license: "Apache-2.0",
-    url: `https://github.com/androidx/media/tree/${MEDIA3_VERSION}/libraries/decoder_ffmpeg`,
-    note: "Built in this repository by ext/ntv-player/android/ffmpeg/build.mjs (its Java classes and JNI wrapper, linked with FFmpeg).",
-    texts: [texts.standard("Apache-2.0")],
-  });
+  if (usesMedia3Ffmpeg) {
+    libraries.push({
+      group: "android",
+      name: "androidx.media3:media3-decoder-ffmpeg",
+      version: MEDIA3_VERSION,
+      license: "Apache-2.0",
+      url: `https://github.com/androidx/media/tree/${MEDIA3_VERSION}/libraries/decoder_ffmpeg`,
+      note: "Built in this repository by ext/ntv-player/android/ffmpeg/build.mjs (its Java classes and JNI wrapper, linked with FFmpeg).",
+      texts: [texts.standard("Apache-2.0")],
+    });
+  }
   return libraries;
+}
+
+/** Native components linked inside `ext/ntv-player/android/mpv/ntv-libmpv.aar` (read from its embedded metadata). */
+function libmpvNativeEntries(meta) {
+  const c = meta.components ?? {};
+  const originNote =
+    meta.origin === "prebuilt"
+      ? `Statically linked inside libmpv.so from audited non-GPL ${meta.sourceRepo} (${meta.flavor} flavor); ext/ntv-player/android/mpv/ rebuilds libmpv.so from source so it can be relinked.`
+      : "Statically linked inside libmpv.so by ext/ntv-player/android/mpv/build.mjs; the repository's build scripts rebuild libmpv.so from upstream sources so it can be relinked.";
+  const entries = [];
+  const add = (key, name, url, files, note) => {
+    const info = c[key];
+    if (!info) return;
+    entries.push([name, info.version, info.license, url, files, note]);
+  };
+  add("mpv", "mpv (libmpv)", "https://github.com/mpv-player/mpv", ["mpv-Copyright.txt", "ffmpeg-COPYING.LGPLv2.1.txt"], `Configured with -Dgpl=false (LGPL-2.1-or-later). ${originNote}`);
+  if (c.ffmpeg) {
+    const isV3 = String(c.ffmpeg.license).includes("3.0");
+    const files = isV3 ? ["ffmpeg-LICENSE.md", "ffmpeg-COPYING.LGPLv3.txt", "ffmpeg-COPYING.LGPLv2.1.txt"] : ["ffmpeg-LICENSE.md", "ffmpeg-COPYING.LGPLv2.1.txt"];
+    add("ffmpeg", "FFmpeg", `https://github.com/FFmpeg/FFmpeg/tree/${c.ffmpeg.version}`, files, `Configured without --enable-gpl (${c.ffmpeg.license}). ${originNote}`);
+  }
+  add("libplacebo", "libplacebo", "https://github.com/haasn/libplacebo", ["libplacebo-LICENSE.txt"], originNote);
+  add("dav1d", "dav1d", "https://code.videolan.org/videolan/dav1d", ["dav1d-COPYING.txt"], originNote);
+  add("libass", "libass", "https://github.com/libass/libass", ["libass-COPYING.txt"], originNote);
+  add("freetype", "FreeType", "https://freetype.org", ["freetype-FTL.txt"], originNote);
+  add("fribidi", "FriBidi", "https://github.com/fribidi/fribidi", ["fribidi-COPYING.txt"], originNote);
+  add("harfbuzz", "HarfBuzz", "https://github.com/harfbuzz/harfbuzz", ["harfbuzz-COPYING.txt"], originNote);
+  add("libunibreak", "libunibreak", "https://github.com/adah1972/libunibreak", ["libunibreak-LICENCE.txt"], originNote);
+  add("libpng", "libpng", "https://github.com/pnggroup/libpng", ["libpng-LICENSE.txt"], originNote);
+  add("libxml2", "libxml2", "https://gitlab.gnome.org/GNOME/libxml2", ["libxml2-Copyright.txt"], originNote);
+  add("mbedtls", "Mbed TLS", "https://github.com/Mbed-TLS/mbedtls", ["spdx-Apache-2.0.txt"], originNote);
+  add("uchardet", "uchardet", "https://gitlab.freedesktop.org/uchardet/uchardet", ["uchardet-COPYING.txt"], originNote);
+  add("libiconv", "GNU libiconv", "https://www.gnu.org/software/libiconv/", ["ffmpeg-COPYING.LGPLv2.1.txt"], originNote);
+  return entries;
 }
 
 /** Non-Rust native libraries shipped in the Android app. */
 function nativeLibraries(texts, resolved = JSON.parse(readFileSync(path.join(ANDROID, "maven", "maven.json"), "utf8")).resolved) {
+  const { usesLibmpv, usesMedia3Ffmpeg } = linkedPlayerAars();
   const assKt = resolved.find((r) => r.library.startsWith("io.github.peerless2012:ass-kt:"))?.library.split(":")[2];
-  if (!assKt) throw new Error("ass-kt is no longer in maven.json: update the libass entries of tools/licenses.mjs");
-  const inAssKt = `in ass-kt ${assKt}`;
-  const assSources = "Built and linked into libass.so by ass-kt (https://github.com/peerless2012/libass-cmake).";
   const toolchain = readFileSync(path.join(repo, "rust-toolchain.toml"), "utf8").match(/^channel = "([^"]+)"/m)?.[1];
-  const ffmpegNote =
-    `Linked statically into libffmpegJNI.so, configured without --enable-gpl and with only the audio decoders ${DECODERS.join(", ")}. ` +
-    "The source is at the URL above, and ext/ntv-player/android/ffmpeg/ in this app's source repository rebuilds the library from it, " +
-    "so it can be relinked with a modified FFmpeg.";
-  const table = [
-    ["FFmpeg", FFMPEG_TAG, "LGPL-2.1-or-later", `https://github.com/FFmpeg/FFmpeg/tree/${FFMPEG_TAG}`, ["ffmpeg-LICENSE.md", "ffmpeg-COPYING.LGPLv2.1.txt"], ffmpegNote],
-    ["libass", inAssKt, "ISC", "https://github.com/libass/libass", ["libass-COPYING.txt"]],
-    ["FriBidi", inAssKt, "LGPL-2.1-or-later", "https://github.com/fribidi/fribidi", ["fribidi-COPYING.txt"], `${assSources} Its source is at the URL above.`],
-    ["FreeType", inAssKt, "FTL", "https://freetype.org", ["freetype-FTL.txt"], assSources],
-    ["HarfBuzz", inAssKt, "MIT", "https://github.com/harfbuzz/harfbuzz", ["harfbuzz-COPYING.txt"], assSources],
-    ["libunibreak", inAssKt, "Zlib", "https://github.com/adah1972/libunibreak", ["libunibreak-LICENCE.txt"], assSources],
-    ["libpng", inAssKt, "libpng-2.0", "https://github.com/pnggroup/libpng", ["libpng-LICENSE.txt"], assSources],
-    ["libc++", inAssKt, "Apache-2.0 WITH LLVM-exception", "https://github.com/llvm/llvm-project/tree/main/libcxx", ["libcxx-LICENSE.txt"]],
-    ["Rust standard library", toolchain, "MIT OR Apache-2.0", "https://github.com/rust-lang/rust", ["rust-LICENSE-MIT.txt"]],
-  ];
+  const table = [];
+
+  if (usesLibmpv) {
+    const meta = readAarMetadata(MPV_AAR);
+    if (!meta) throw new Error("android/mpv/ntv-libmpv.aar is missing or lacks META-INF/ntv-mpv-metadata.json");
+    table.push(...libmpvNativeEntries(meta));
+  }
+  if (usesMedia3Ffmpeg) {
+    const ffmpegNote =
+      `Linked statically into libffmpegJNI.so, configured without --enable-gpl and with only the audio decoders ${DECODERS.join(", ")}. ` +
+      "The source is at the URL above, and ext/ntv-player/android/ffmpeg/ in this app's source repository rebuilds the library from it, " +
+      "so it can be relinked with a modified FFmpeg.";
+    table.push(["FFmpeg", FFMPEG_TAG, "LGPL-2.1-or-later", `https://github.com/FFmpeg/FFmpeg/tree/${FFMPEG_TAG}`, ["ffmpeg-LICENSE.md", "ffmpeg-COPYING.LGPLv2.1.txt"], ffmpegNote]);
+  }
+  if (assKt) {
+    const inAssKt = `in ass-kt ${assKt}`;
+    const assSources = "Built and linked into libass.so by ass-kt (https://github.com/peerless2012/libass-cmake).";
+    table.push(
+      ["libass", inAssKt, "ISC", "https://github.com/libass/libass", ["libass-COPYING.txt"]],
+      ["FriBidi", inAssKt, "LGPL-2.1-or-later", "https://github.com/fribidi/fribidi", ["fribidi-COPYING.txt"], `${assSources} Its source is at the URL above.`],
+      ["FreeType", inAssKt, "FTL", "https://freetype.org", ["freetype-FTL.txt"], assSources],
+      ["HarfBuzz", inAssKt, "MIT", "https://github.com/harfbuzz/harfbuzz", ["harfbuzz-COPYING.txt"], assSources],
+      ["libunibreak", inAssKt, "Zlib", "https://github.com/adah1972/libunibreak", ["libunibreak-LICENCE.txt"], assSources],
+      ["libpng", inAssKt, "libpng-2.0", "https://github.com/pnggroup/libpng", ["libpng-LICENSE.txt"], assSources],
+      ["libc++", inAssKt, "Apache-2.0 WITH LLVM-exception", "https://github.com/llvm/llvm-project/tree/main/libcxx", ["libcxx-LICENSE.txt"]],
+    );
+  } else if (!usesLibmpv) {
+    throw new Error("neither ntv-libmpv.aar nor ass-kt is configured: update tools/licenses.mjs");
+  }
+  table.push(["Rust standard library", toolchain, "MIT OR Apache-2.0", "https://github.com/rust-lang/rust", ["rust-LICENSE-MIT.txt"]]);
+
   return table.map(([name, version, license, url, files, note]) => ({
     group: "native",
     name,

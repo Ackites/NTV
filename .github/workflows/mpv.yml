@@ -1,0 +1,58 @@
+# Builds NTV's self-compiled non-GPL (LGPL) libmpv Android AAR (ext/ntv-player/android/mpv/ntv-libmpv.aar) on Linux,
+# started by hand: for upgrading mpv, FFmpeg, libplacebo, dav1d, libass, or uchardet without a Linux machine at hand.
+# The audited AAR comes back as a workflow artifact, to be committed after verifying playback on a device/emulator.
+name: libmpv Android AAR
+
+on:
+  workflow_dispatch:
+    inputs:
+      enable_mbedtls:
+        description: "Include mbedTLS for direct FFmpeg HTTPS/TLS (LGPL-3.0-or-later); uncheck for strict LGPL-2.1-or-later"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  NDK_VERSION: 27.1.12297006
+
+jobs:
+  build:
+    name: Build LGPL ntv-libmpv.aar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install native cross-compilation tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            autoconf automake libtool pkg-config nasm gperf \
+            meson ninja-build python3-jinja2 python3-glad
+      - name: Android SDK packages
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "ndk;$NDK_VERSION" "cmake;3.22.1" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Build LGPL libmpv (arm64-v8a, armeabi-v7a, x86_64)
+        env:
+          ENABLE_MBEDTLS: ${{ inputs.enable_mbedtls }}
+        run: |
+          flags=()
+          if [ "$ENABLE_MBEDTLS" = "false" ]; then
+            flags+=(--no-mbedtls)
+          fi
+          node ext/ntv-player/android/mpv/build.mjs "${flags[@]}"
+      - name: Verify AAR (16 KB alignment, SONAME, DT_NEEDED, symbols, non-GPL)
+        run: node ext/ntv-player/android/mpv/pack-aar.mjs --check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ntv-libmpv
+          path: ext/ntv-player/android/mpv/ntv-libmpv.aar
+          if-no-files-found: error
