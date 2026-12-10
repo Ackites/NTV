@@ -88,6 +88,6 @@ TSX lib/playability.ts playUrlOf ──▶ PlayMedia { url, headers, key, connec
 
 ## 测试
 
-`node ext/ntv-player/android/test-transfer.mjs`（桌面 JVM，不在 `nsh test` 里）：对着本机的假网盘（`android/test/…/FakeDrive.java`：按单条连接限速的 Range 服务，可以注入掐断、无视 Range、302 重定向、首字节延迟、令牌过期）验证字节逐个正确、按连接限速时并发提速（单连接 2 MiB/s 的假网盘上 4 条连接约 3.5～3.8 倍）、慢启动、随机区间与越界、两个读者同时读、关闭后附近重开不重复拉取、断线续传、不支持分段、过期（不能续期立即报错、读到一半续期、续期超时、续期后旧地址换成新的、提前续期不被旧在途请求污染的 `urlVersion` 校验）、重定向后 CDN 地址缓存与回退、level-0 有界探测不超拉且无缝续读、并发关流不释放使用中的块、打断等待、内存预算、跳转后连接让给新位置。`TransferHubTest` 也带桌面 JVM 基准（`benchThroughput64MiB`、`benchRedirect302`、`benchBoundedProbe40KiB`、`benchThrottleRecovery`）。
+`node ext/ntv-player/android/test-transfer.mjs`（桌面 JVM，不在 `nsh test` 里）：对着本机的假网盘（`android/test/…/FakeDrive.java`：按单条连接限速的 Range 服务，可以注入掐断、无视 Range、302 重定向、首字节延迟、令牌过期）验证字节逐个正确、按连接限速时并发提速（单连接 2 MiB/s 的假网盘上 4 条连接约 3.5～3.8 倍）、慢启动、随机区间与越界、两个读者同时读、关闭后附近重开不重复拉取、断线续传、不支持分段、过期（不能续期立即报错、读到一半续期、续期超时、续期后旧地址换成新的、提前续期不被旧在途请求污染的 `urlVersion` 校验）、重定向后 CDN 地址缓存与回退、level-0 有界探测不超拉且无缝续读、并发关流不释放使用中的块、打断等待、内存预算、跳转后连接让给新位置。
 
 真机上看吞吐：播放夸克的大文件时 `adb shell cat /proc/net/dev` 隔几秒取两次，比较接收字节；`dumpsys` 看不到连接数时，在假网盘上跑测试里的提速用例。

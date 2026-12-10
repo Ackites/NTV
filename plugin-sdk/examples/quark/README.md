@@ -20,14 +20,14 @@ It is **one source file** (`src/index.js`): the parts share the login state, the
 the cache, so splitting them would buy nothing. A project of several files is shown by the
 `catalog` template (`ntvp new … --capability catalog`), whose API client sits in its own module.
 
-JavaScript with `// @ts-check` and JSDoc types, not TypeScript: it is also the file the host's own
-Rust tests run (`ext/ntv-native/src/application/doc_examples.rs` includes it directly), so it stays
-a plugin that needs no build step. A new plugin is better off in TypeScript — that is what
-`ntvp new` scaffolds.
+JavaScript with `// @ts-check` and JSDoc types, not TypeScript: it stays a plugin that needs no
+build step, while still checked against `ntv-plugin.d.ts` by `npm run check`. A new plugin is better
+off in TypeScript — that is what `ntvp new` scaffolds.
 
-`fixtures/` holds the recorded API responses the tests replay offline; they were written by hand
-against the API's shapes rather than recorded from a real account (the drive needs a sign-in). The
-thorough tests of this plugin are the Rust ones in `doc_examples.rs`, against a fake Quark API.
+`fixtures/` holds the recorded API responses that `test/quark.test.mjs` replays offline (`npm test`);
+they were written by hand against the API's shapes rather than recorded from a real account (the
+drive needs a sign-in). The SDK's own test suite (`plugin-sdk/test/example-quark.test.mjs`) runs
+`check`, `test`, and `build` against this project end to end.
 
 `ntvp check` reports one warning here, and it is correct to leave it:
 

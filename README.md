@@ -79,13 +79,13 @@ NTV/
 ├── nav.ts                   # navigation: the root stack, the tablet "Mine" right pane's stack, the nav dispatching by route and the route types
 ├── pages/                   # pages: routes (route to page), Main (three Tabs on phones / main/TabletHome on tablets), Home, Search, Mine, Settings (the tablet "Mine" panes),
 │                            #        mine/entries (the "Mine" entry list), MediaList, MediaDetail, Match, Player, History, Favorites, Downloads, DownloadDetail,
-│                            #        Plugins, PluginDetail, PluginAdd, PluginIndex, Catalogs, Themes, Resolvers, Sources, SourceAdd, SourceEdit, UiGallery, About, AppUpdate, Licenses
+│                            #        Plugins, PluginDetail, PluginAdd, PluginIndex, Catalogs, Themes, Resolvers, Sources, SourceAdd, SourceEdit, About, AppUpdate, Licenses
 ├── components/              # components that know business data: media cards and poster grids, home and detail sections (sections/), the detail playback area, player controls, playback source result groups, config item forms, VideoPlayer
 ├── ui/                      # the app's own design system: buttons, icons, inputs, the tab bar, the glass material; pages take controls only from here
 ├── store/                   # persisted state: plugin subscriptions and config items, playback source instances, home source, theme, plugin repositories, bindings, history, favorites
 ├── lib/                     # logic that is not persisted (only runtime state such as caches and counters): plugin download / install / repositories, playability and web resolution, playback source matching and aggregated search, applying themes, title parsing and matching scores, paging, image loading, playback error messages
 ├── assets/                  # the adaptive icon (SVG sources and PNGs), the splash screen
-├── tools/                   # Node scripts that run on any OS: release, third-party notices, the patched nsh runtime, the app's Rust lock, icon and documentation artwork generation, device helpers, the fake resource site and TV, the Referer proxy
+├── tools/                   # Node scripts that run on any OS: release, third-party notices, the patched nsh runtime, the app's Rust lock, locale checks, plugin type checks
 ├── .github/                 # CI, release and FFmpeg extension workflows
 ├── rust-toolchain.toml      # the Rust toolchain, the same on every machine and in CI
 ├── LICENSE                  # Apache License 2.0
@@ -108,7 +108,7 @@ NTV/
 - [docs/transfer.md](docs/transfer.md): the parallel ranged transfer (several connections at once for a cloud drive that throttles per connection, renewing an expired direct link automatically)
 - [docs/architecture.md](docs/architecture.md): the layering of the framework and the plugin runtime, the data flow, the native component protocol, key design decisions
 - [docs/development.md](docs/development.md): environment, commands, upgrading nsh, changing Java / Android dependencies, changing the icon, refreshing the README artwork
-- [docs/testing.md](docs/testing.md): headless tests, on-device verification scripts, the fake resource site and stream drop tests
+- [docs/testing.md](docs/testing.md): headless tests, on-device verification and the regression checklist
 - [docs/release.md](docs/release.md): version numbers, releasing through GitHub Actions, signing
 - [CONTRIBUTING.md](CONTRIBUTING.md): setting up, the checks a pull request passes, the conventions, translations
 - [SECURITY.md](SECURITY.md): reporting a vulnerability privately

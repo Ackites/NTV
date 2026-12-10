@@ -47,16 +47,16 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 |---|---|
 | `domain/` | `plugin.rs` 清单与校验；`config.rs` 配置项（类型、选项、按类型交给插件的值、`validate` 交回值的采用规则）；`media.rs` 媒体库数据（`Media`、`MediaDetail`、`Person`）；`section.rs` 区块（排布 `SectionLayout`、详情页内置区块 `BuiltinSection`、按页整理，详情没写时的默认顺序）；`source.rs` 播放源数据（`SourceItem`、`SourceDetail`、`PlayLine`、`Episode` 带 `headers`，按扩展名推断可播放、可播放线路排前）；`subtitle.rs` 外挂字幕（选集与换来的地址带的 `subtitles`：只认 http(s) 与 smb、按扩展名推断格式、去重、最多 20 条）；`resolve.rs`；`theme.rs`；`naming/` 片名识别（`parse_name`：文件名、文件夹名 → 片名、别名、年份、季集、分段、版本、是否花絮；`classify`：一层目录 → 影片（几个版本各一条线路、分集、季文件夹、原盘）、要往下走的子目录与字幕文件夹；`subtitles.rs` 把目录里的字幕配给视频（同名开头、集号、唯一一部电影，字幕文件夹里的文件由插件带上 `folder` 交回），`subtitle_label.rs` 从字幕名末尾的标注认语言与显示名；`words.rs` 是词表），经宿主全局 `media` 给存储类播放源插件用。这些类型既导出给 TSX，也是插件返回值的格式，各带整理规则 |
 | `application/` | `runtime.rs` 插件运行时：读 `PluginRef` 里源码的清单，检查 `@provides`，按「扩展点.函数名」调用，只交出清单声明过的配置项（按类型转换），两层 `validate`（`Scope::Plugin` 顶层 / `Scope::Instance` 的 `source.validate`），以及各用例共用的返回值读取（`decode`、`array`、`page_parts`：形状不对时报“插件返回的数据无效”）；`catalog.rs`、`source.rs`、`resolver.rs`、`theme.rs` 各扩展点用例（调用并整理返回值，单个无效条目丢弃）；`builtins.rs` 内置插件 |
-| `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 运行时池、执行与限制，`bridge.rs` JS ↔ Rust 直接转换（`to_js`、`from_js`、单遍 `deserialize_js`），`bytecode.rs` 按内容哈希缓存字节码与已解析清单，`cancel.rs` 取消，`host/` 宿主能力（`http`、`http_cache`、`ttl_cache`、`util`、`html`、`crypto`、`storage`、`memo`、`console`、`config`、`smb`：列 SMB 目录，经 `Services.shares`，另开线程调 ntv-smb，主机按 `@hosts` 检查；`media`：认片，转调 `domain/naming`，只做计算） |
-| `infrastructure/worker.rs`、`net.rs`、`host_limit.rs` | 插件线程池：调用在 2～4 个专用线程上并行执行，网络与计时经通道回到引擎线程（`net.rs`：nsh 的 `fetch`、`timer`；`host_limit.rs`：同一站点同时最多 6 个请求，多出的排队，排队的不等了就让给下一个） |
-| `infrastructure/http.rs` | 基于 nsh `fetch`：统一 UA 与 15 秒超时；`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）。`charset.rs` 推断正文编码 |
+| `infrastructure/script/` | QuickJS 沙箱（见下节）：`mod.rs` 运行时池、执行、限制与 JS ↔ Rust JSON 桥（`to_js` / `from_js_json`），`bytecode.rs` 按内容哈希缓存字节码与已解析清单，`cancel.rs` 取消，`host/` 宿主能力（`http`、`http_cache`、`ttl_cache`、`util`、`html`、`crypto`、`storage`、`memo`、`console`、`config`、`smb`：列 SMB 目录，经 `Services.shares`，另开线程调 ntv-smb，主机按 `@hosts` 检查；`media`：认片，转调 `domain/naming`，只做计算） |
+| `infrastructure/worker.rs`、`host_limit.rs` | 插件线程池：调用在 2～4 个专用线程上并行执行，网络与计时经通道回到引擎线程（`http.rs`：nsh 的 `fetch`、`timer`；`host_limit.rs`：同一站点同时最多 6 个请求，多出的排队，排队的不等了就让给下一个） |
+| `infrastructure/http.rs`、`atomic_io.rs` | `http.rs` 基于 nsh `fetch` 与 `timer`（`engine()`）：统一 UA 与 15 秒超时，`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）；`charset.rs` 推断正文编码；`atomic_io.rs` 提供 `LibraryFiles` 与插件存储共用的临时文件原子写入 |
 | `library_files.rs` | `LibraryFiles`：片库索引文件的读出与整个写入（`<应用数据目录>/library/index.json`；没有应用数据目录时只在内存里），直接读取 `nsh_core::data_dir()`；`save` 把临时文件加原子改名落盘交给单个合并写入的后台线程（`ntv-library-io`），数 MB 写入不阻塞界面线程，同时 `load` 优先读取待写 / 在途快照再退回磁盘，保持线性一致 |
 | `cli.rs`、`infrastructure/cli_net.rs`、`bin/ntv-plugin.rs` | 命令行插件运行器（`--features cli`，应用不打开）：与应用相同的用例与沙箱，网络换成 `ureq`（每个请求一个线程）与按地址指定的本地样本，结果按 TSX 看到的字段名输出 JSON（领域类型为此带 `Serialize`） |
 | `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`，错误转成中文字符串 |
 
 插件作者用的东西都在 `plugin-sdk/`，不在应用的构建范围内：类型定义 `ntv-plugin.d.ts`（手写，与宿主一起维护），以及 SDK——它是独立的 npm 包，`ntvp` 命令负责生成工程、打包、检查与测试插件（[docs_zh/plugins/sdk.md](plugins/sdk.md)）。应用的 `tsconfig.json` 排除了 `plugin-sdk`（插件的全局对象不能混进应用），`plugin-sdk/tsconfig.json` 单独检查示例与内置插件（`tools/check-plugins.mjs`）。SDK 用上面那个命令行运行器跑插件，并把它按平台发布成 npm 包 `ntv-plugin-<平台>`；SDK 自己的测试会逐字核对它用 JavaScript 镜像的清单规则与宿主是否一致。
 
-`tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（6 个站，按文件名前缀称 lz、ff、bf、hn、kk、gs，域名已换成保留的 `.example` 名字）。内置插件各有测试（`application/catalog/`、`application/source/` 的 `maccms_tests.rs`、`webdav_tests.rs`、`smb_tests.rs`，`builtins.rs`）；`plugin-sdk/examples/quark/src/index.js`（唯一的示例插件，夸克网盘）由 `application/doc_examples.rs` 跑着。
+`tests/fixtures/` 是真实接口样本：豆瓣、TMDB、18 份苹果 CMS 资源站响应（6 个站，按文件名前缀称 lz、ff、bf、hn、kk、gs，域名已换成保留的 `.example` 名字）。内置插件各有测试（`application/catalog/`、`application/source/` 的 `maccms_tests.rs`、`webdav_tests.rs`、`smb_tests.rs`，`builtins.rs`）；`plugin-sdk/examples/quark/src/index.js`（唯一的示例插件，夸克网盘）经插件 SDK 端到端检查与测试（`plugin-sdk/examples/quark/test/quark.test.mjs` 与 `plugin-sdk/test/example-quark.test.mjs`）。
 
 ### 插件运行时
 
@@ -64,7 +64,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 - **池化运行时，每次调用全新上下文**：每个插件工作线程维护一个线程局部的 `AsyncRuntime` 池（每线程最多保留 2 个空闲运行时），复用 C `JSRuntime` 与标准 atom 初始化，同时**每次调用仍运行在全新的 `AsyncContext::full` 中**（模块顶层每次都执行，插件之间、调用之间互不影响）。归还池前先检查 `is_job_pending()`（仍有未完成微任务或孤立 future 的直接丢弃），跑一次 `run_gc()` 回收循环引用，GC 后 `malloc_size` 仍超过 4 MiB 的也直接丢弃，防止 QuickJS 不会收缩的 atom 表长期占住全局预算。单次调用限额不变：内存 64 MB（QuickJS 自己记账）；同时运行的调用合计 256 MB（`script/memory.rs`：插件的运行时用一个记全局账的分配器，在 Rust 全局分配器之上先记账，合计超出总额就拒绝这次分配、不记，只有那次调用失败，同时运行的其他调用不受影响；打开了 `quickjs-jit` 的 `allocator` 特性，未打开会改掉所有运行时默认分配器的 `rust-alloc`，nsh 运行界面的运行时不受影响）；栈 1 MB、执行量按 QuickJS 的中断计数限制（约 4 亿条指令，等待网络不计，由复用的 `InterruptState` 按次装载），死循环报“执行太久，已中断”。
 - **字节码与清单缓存**（`bytecode.rs`）：同一份源码的编译字节码（`Arc<[u8]>`）与默认语言的已解析清单（`Arc<PluginManifest>`）各只编译 / 解析一次，按 `(len, fnv1a_64)` 分桶并核对原文相等（最多 64 份，最久没用的先丢），所有插件工作线程共用。
 - **时限与取消**：一次调用最多 30 秒（网络等待算在内，按真实时间：不用 nsh 的计时器，无头测试的手动时钟也跳不过去）。TSX 给调用带上取消凭据（`PluginRef.cancel`，`lib/cancel.ts`：resource 的 `signal`、分页与播放源搜索的“只有最新一次算数”，以及添加、编辑播放源时的连接测试随离开页面取消（结果已不算数）；插件配置的测试会跑完，因为它整理出的值要存下），中止时 `Plugins.cancel`：等待中的网络与 `util.sleep` 立即放弃，正在执行的脚本在下一次中断检查时停下，调用以“已取消”结束——即使脚本接住了异常照常返回也一样。
-- **JS ↔ Rust 直接桥**（`bridge.rs`）：调用参数、宿主函数载荷与返回值直接在 `rquickjs::Value` 与 Rust 之间转换（`to_js`、`from_js`，以及经 `deserialize_js` / `call_typed` 的单遍 `serde::Deserializer`），去掉了 `JSON.stringify` / `ctx.json_parse` 和中间 `serde_json::Value` DOM 往返，同时保持 JSON 语义（用预留 `Atom` 调用 `Date` 等对象的 `toJSON()`、对象属性上略去 `undefined` / 函数 / symbol、保留 JS getter 抛出的真实异常消息、递归深度上限 128）。
+- **JS ↔ Rust JSON 桥**（`script/mod.rs`）：调用参数与返回值直接经 QuickJS 原生 C 的 `JSON.parse` / `JSON.stringify`（`to_js` / `from_js_json`）在 Rust 与 JS 间转换，保持标准 JSON 语义（`toJSON()`、对象属性略去 `undefined` / 函数 / symbol、顶层非 JSON 返回值转为 `null`）。
 - **宿主能力**（[plugins/host-api.md](plugins/host-api.md)）：
   - `http.get` / `http.request`：只能访问 `@hosts` 内的域名（WHATWG URL 解析后比对，检查与请求用同一个结果），重定向由运行时逐跳跟随、每跳重新检查，最多 5 次，Fetch 规范的 303 / POST 降级，跳到别的源（协议、主机或端口不同）时去掉 `Authorization`、`Cookie`、`Proxy-Authorization`；`request` 支持任意方法、请求体、响应头与 `Set-Cookie`、手动重定向、Base64 正文；
   - 写了 `cache: 秒数` 的请求在有效期内直接用缓存的响应（`host/http_cache.rs`：挂在每个 `Services` 上的 `HttpCache` 实例——应用内所有插件线程共用一份，单元测试各自新建互不干扰——底层是 O(1) 侵入式链表 `TtlCache`，按插件隔开，只缓存 2xx、合计 16 MB、单条最多 2 MB，同一时刻同样的可缓存请求单飞去重，并在 `CachedResponse` 上用 `OnceLock<Arc<str>>` 懒缓存解码后的 UTF-8 正文，命中缓存时不再重复解码）；
@@ -174,11 +174,11 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `Plugins.tsx` | 插件列表：一个插件一行（副标题写提供的功能、来源与播放源数量，徽章：使用中 / 需要配置 / 有更新），按功能筛选（一体插件在每个对应的筛选里都出现）；插件仓库、添加插件 |
 | `PluginDetail.tsx` | 说明与可访问域名；插件级配置项（`components/ConfigForm.tsx` 按清单生成：文本类输入框，开关与选项行；保存时调顶层 `validate` 测试）；“功能”一组列出每种功能和用到了没有，点按进对应的选用页；“播放源”一行：还没有播放源时点按直接添加这个插件的播放源（配置项没填全时标“需要配置”、点不了），有了进播放源页；订阅的：地址、检查更新（新增域名要确认）、删除；粘贴的（标“本地”）：粘贴新版本（同一个 id 才更新）、删除 |
 | `Catalogs.tsx`、`Themes.tsx` | 首页来源、主题的选择：当前的打勾，点按即换（主题先套用，成功才记下，失败写出原因）；必填配置项没填全的标“需要配置”，点按进插件页（`components/ChoiceMark.tsx`） |
-| `Resolvers.tsx` | 网页解析插件：按优先级列出，开关启用，长按调整顺序（`ui/menu.tsx` 的 `HoldMenu`，`lib/order.ts`） |
+| `Resolvers.tsx` | 网页解析插件：按优先级列出，开关启用，长按调整顺序（`ui/sheet.tsx` 的 `HoldMenu`，`lib/order.ts`） |
 | `PluginAdd.tsx` | 一个输入框：插件地址、插件仓库地址或直接粘贴的脚本（自动识别），“粘贴”钮从剪贴板取 |
 | `PluginIndex.tsx` | 插件仓库：列出插件，已装的标出，其余逐个添加；删除仓库 |
 | `Sources.tsx`、`SourceAdd.tsx`、`SourceEdit.tsx` | 播放源实例：列表（不可用的标出，缺插件级登录凭据的标“需要登录”，开关启用，长按调整顺序）；添加（先选插件，只有一个能添加的时直接用它，只能有一个播放源、已经有了的标“已添加”、点不了；表单按 `@field` 生成，加名称（没有实例配置项的插件默认用插件名，第一个配置项是选项时默认用选中项的显示名，`lib/config-fields.ts` 的 `defaultInstanceName`），`source.validate` 测试并整理配置项，重复的不加；凭据是实例级的可扫码登录，登录后接着测试并保存）；改名、改开关与选项、重新扫码换凭据（测试通过才换）、删除 |
-| `Mine.tsx`、`Settings.tsx` | “我的”：播放历史、收藏、下载；“功能”：首页来源（写名称）、播放源与网页解析（写启用数；网页解析只在装了这类插件时列出）、主题（写名称）、插件（写数量）；关于（写版本）；组件展示只在开发构建（`appInfo().development`）里有入口。入口清单在 `mine/entries.ts`：手机的 `Mine.tsx` 画成分组列表；平板的 `Settings.tsx` 是左右分栏（左栏 `ui/sidebar.tsx`：粗标题的分组列表，选中项衬底；右栏是 `paneStack`，第一页是左栏选中的项、不显示返回钮——`ui/pane.ts` 提供在右栏导航栈外，`Page` 按创建时右栏的页数判断） |
+| `Mine.tsx`、`Settings.tsx` | “我的”：播放历史、收藏、下载；“功能”：首页来源（写名称）、播放源与网页解析（写启用数；网页解析只在装了这类插件时列出）、主题（写名称）、插件（写数量）；关于（写版本）。入口清单在 `mine/entries.ts`：手机的 `Mine.tsx` 画成分组列表；平板的 `Settings.tsx` 是左右分栏（左栏 `ui/sidebar.tsx`：粗标题的分组列表，选中项衬底；右栏是 `paneStack`，第一页是左栏选中的项、不显示返回钮——`ui/page.tsx` 的 `PaneLevel` 提供在右栏导航栈外，`Page` 按创建时右栏的页数判断） |
 | `About.tsx` | 关于：logo、名称、版本（取自构建时的 `nsh.json`）、应用更新入口、开源许可的入口 |
 | `Licenses.tsx` | 开源许可：应用分发的每个第三方组件（`lib/licenses.ts` 读一次生成的 `assets/licenses.json`），分原生库、Android 库、Rust 库放在虚拟列表里；点开一项显示它的许可证全文 |
 
@@ -238,9 +238,8 @@ SMB 客户端，ntv-native（插件的 `smb.list`）与 ntv-player（播放器�
 | `credentials.rs` | 账号：选集的 `Authorization: Basic` 请求头或插件给的用户名密码，没有时为访客；`Debug` 不打密码 |
 | `client.rs` | 连接池：每个“服务器 + 账号”（用户名与密码：会话只给自己也登录得上的调用方复用；单飞异步登录合并并发请求且不阻塞执行器线程，登录被拒后记 10 分钟、期间不联网直接报登录失败，密码错的播放源不会把账号锁住）一个 `Session`，持有无锁的 `Connection`、已连上的共享 `Arc<Tree>`（单飞连接共享），以及只用于首次连共享和 DFS 转介（`STATUS_PATH_NOT_COVERED`）的异步锁 `SmbClient`。列目录与打开文件经 `Connection::clone()` + `Arc<Tree>`（`Tree::open_directory_reader`、`Tree::open_file_reader`）**无锁并行**执行；列目录经 `DirectoryReader` 分批流式读取并在达到 `MAX_ENTRIES`（10,000）时立即关闭句柄；smb2 自己重连（只重放读、列目录），断线或句柄失效时剔除旧会话/共享并重试一次 |
 | `reader.rs` | 高吞吐按位置读取器（`SmbFile`）：两层优化——单次调用内并发拆块读取（超出协商的 `MaxReadSize` 时单波最多 16 个并发 SMB2 READ）与带 epoch 守卫的自适应顺序滑动窗口后台预读（512 KiB 块，最多 4 个在途 / 3 MiB 窗口 / 4 MiB 缓存；随机探测零预读开销，按完整块可用性门控派发以防 ExoPlayer 小读切碎，跳转递增 epoch 立即取消陈旧预读） |
-| `sync.rs` | 零外部依赖、可取消的最小 `AsyncMutex`（通过 `Waker::will_wake` 去重等待者），只串行化偶发的 `&mut SmbClient` 操作且不阻塞执行器线程 |
 | `error.rs` | 出错原因（中文）：登录失败、没有权限、找不到、文件 / 目录不对、连不上（可重连再试）、其他 |
-| `live_tests.rs`、`bench.rs` | 对着真服务器的测试（`live_tests.rs`，设了 `NTV_SMB_TEST` 才跑）与本地假 SMB2 服务器测试 / 基准套件（`bench.rs`，见 testing.md） |
+| `live_tests.rs`、`mock_tests.rs` | 对着真服务器的测试（`live_tests.rs`，设了 `NTV_SMB_TEST` 才跑）与本地假 SMB2 服务器集成测试（`mock_tests.rs`，见 testing.md） |
 
 ## ntv-player（`ext/ntv-player`）
 
@@ -360,12 +359,12 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 - **玻璃材质与 Android 渲染补丁**（`ui/glass.tsx`、`tools/nsh-patches/`）：浮层控件（底部导航、返回钮、播放钮、工具组）第一个子元素放 `GlassBackdrop`。默认毛玻璃：`backdropFilter: blur(24px)` + `glass` 底色 + `glass-border` 细边（Android 12+ 由 nsh 用 `RenderEffect` 模糊，更早的系统只剩半透明底）。主题插件给了着色器时改用 nsh 的 `Shader`（WGSL，`sample_backdrop` 读背后的画面），下面垫一层不模糊的 `glass` 底色：nsh 取到背后画面之前（刚挂上、切回 Tab 的头几帧）`sample_backdrop` 是透明的，着色器按它的透明度输出，就露出底色而不是黑块。设备不支持着色器或运行时 GPU 驱动拒绝管线（`Shader.onError`）时仍是毛玻璃；着色器在取主题时先编译检查，编译不过就丢掉。卡片上的播放钮用 `GlassBackdrop frosted`，着色器主题下也只用毛玻璃以保证 120 Hz 滑动流畅。两份 Android 运行时补丁把玻璃与大半径模糊的开销压低（全部 7 份补丁见 [development.md](development.md#nsh-补丁)）：`0006` 将图片网络/文件 IO（`IO_POOL`）与解码/模糊（`DECODE_POOL`）拆池，并在解码期对大模糊半径图片（如 `AmbientBackdrop` 的 `blur=40`）降采样、将 CPU StackBlur 半径上限封在 12 px；`0007` 为 `BACKDROP` 着色器容器加上脏追踪（`Box.backdropShaders`，在 API 29+ 上对齐 `Backdrop.java` 语义），背后未变时跳过逐帧抓拍，并复用 `ImageBox`、`Backdrop`、`Box`、`Pictures` 的临时对象。底部导航的选中底块用 `glass-active`（默认不透明深灰，主题可改）。
 - **文字层级**：分区标题 22 粗体加强调色“全部”（`SectionHeader`）、正文 17、卡片标题 15、说明 13。Tab 根页面不放页面大标题。
 - **面板**（`ui/sheet.tsx`）：底部面板上沿 20 圆角、顶端拖动条、17 号粗体标题；面板里的分区用 `PanelSection`（13 号灰色小标题，右侧可放一个操作），内容与标题同一条 16 点左边距。多选一的选项列表、长按菜单共用 `BOTTOM_SHEET` / `SHEET_BACKDROP`。
-- **选择类控件**：开关（`ui/choice.tsx` 的 `Toggle`，iOS 式，开时为强调色）、“多选一”行（`SelectRow`，点按从底部弹出选项）、长按菜单（`ui/menu.tsx` 的 `HoldMenu`，排序等）。配置项表单、播放源与网页解析的启用都用它们。
-- **区块**（`components/sections/`）：首页与详情页按插件给的排布画：`SectionBlock` 按排布分派，影视排布给了榜单时按需加载并有“查看全部”；横版行（`media-rows.tsx`）、分类方块 / 人物 / 图片（`rows.tsx`）、资料与文字（`text.tsx`）。
+- **选择类控件**：开关（`ui/choice.tsx` 的 `Toggle`，iOS 式，开时为强调色）、“多选一”行（`SelectRow`，点按从底部弹出选项）、长按菜单（`ui/sheet.tsx` 的 `HoldMenu`，排序等）。配置项表单、播放源与网页解析的启用都用它们。
+- **区块**（`components/sections/`）：首页与详情页按插件给的排布画：`SectionBlock` 按排布分派，影视排布给了榜单时按需加载并有“查看全部”；海报与横版行（`components/MediaRow.tsx`）、分类方块 / 人物 / 图片（`rows.tsx`）、资料与文字（`text.tsx`）。
 - **页面骨架**（`ui/page.tsx`）：隐藏系统标题栏，自绘透明顶栏；`bar="overlay"` 时内容铺到状态栏下；`bar="bare"` 什么都不加，内容自己避开状态栏（“我的”分栏页：Android 上每个导航栈页面都按整屏报告状态栏的高度，右栏里的页面会自己留，外层再留就重复了）。列表、表单、说明类页面的正文用 `PageBody`（可滚动，平板上居中成最宽 720 的一栏）。
 - **平板适配**（`ui/layout.ts`，页面与组件只从这里取，不各自判断设备）：
   - `TABLET`：`platform.idiom === "pad"`（Android 上最短边 ≥ 600dp），运行期间不变；`wideLayout()`：平板横放，随旋转变化（`windowSize` 订阅）。
-  - 页边距 `GUTTER_X` / `GUTTER_MX`：手机 16、平板 48。分区标题、横向滚动行的 `contentClass`、正文、海报网格（`PosterGrid` 的内边距加格子间距）都用它，内容左缘对齐成一条线；`BLEED_X` 抵消外层边距。
+  - 页边距 `GUTTER_X` / `GUTTER_MX`：手机 16、平板 48。分区标题、横向滚动行的 `contentClass`、正文、海报网格（`PosterGrid` 的内边距加格子间距）都用它，内容左缘对齐成一条线。
   - 可读宽度 `READABLE`（最宽 720、居中）：`PageBody`、正文与资料卡片的最大行宽；底部面板（`BOTTOM_SHEET`）最宽 600 居中（`mx-auto`：nsh 的底部面板忽略 `self-center`）。
   - 尺寸大一档：海报行 w-36、小横版卡 w-72、分类方块 w-44 × h-24、头像 w-24、剧照 w-80；首页大横版卡按屏宽扣掉页边距横放排 2.2 张、竖放 1.25 张。
   - 海报网格的列数（`posterColumns`）按网格量出来的宽度（`onLayout`），每列至少 128、至少 3 列；窄于 600 的网格（竖放的“我的”右栏）边距按手机（`compactGrid`）；旋转后列数变了重建列表。
@@ -377,8 +376,8 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 - **页面末尾留白**（`ui/layout.ts` 的 `PAGE_END`）：可滚动页面的最后一块在安全区之上再留 24 点（`PageBody`、海报网格、详情页、播放页、选择播放源页、平板“我的”左栏都用它）；只写安全区不够，三键导航与没有手势条的设备上它是 0。底部面板在安全区之上留 12 点。
 - **操作进行中不闪**：按钮的 `busy` 不响应点击，立即显示加载圈与 `busyLabel`（“正在保存”），至少显示 0.6 秒（很快完成的操作也不一闪就没）；表单保存中输入框只是暂时不能改（`readonly`，不变暗）；保存成功在按钮上写“已保存”两秒，不插一行字把下面的内容推开，出错才在下面写原因。
 - **不显示滚动条**：所有竖向 `Scroll` / `List` 都写 `scrollbar={false}`。
-- **观看进度**（`ui/progress-ring.tsx`）：环形进度画在圆形玻璃播放钮的外圈。
-- **启动画面**：系统启动屏只有深石墨底色（`android.launchScreen.image` 是透明的 `assets/launch/blank.png`；不放图片时 Android 12+ 会显示启动器图标）。应用挂上后由启动遮罩（`ui/launch-cover.tsx`）在同样的底色上立即以完全不透明画出正中 96dp 的应用 logo（`assets/launch/logo@3x.png`，由 `tools/gen-icon.mjs` 生成），首页第一屏就绪时 logo 微微放大、遮罩淡出（插件太慢时 1.5 秒后也退场）。系统启动屏不画 logo 是因为它在应用第一帧就撤掉，而遮罩要等 JS 挂上，中间会空几帧，logo 会消失再出现；nsh 没有拖住系统启动屏的办法。
+- **观看进度**（`ui/spinner.tsx` 的 `ProgressRing`）：环形进度画在圆形玻璃播放钮的外圈。
+- **启动画面**：系统启动屏只有深石墨底色（`android.launchScreen.image` 是透明的 `assets/launch/blank.png`；不放图片时 Android 12+ 会显示启动器图标）。应用挂上后由启动遮罩（`ui/launch-cover.tsx`）在同样的底色上立即以完全不透明画出正中 96dp 的应用 logo（`assets/launch/logo@3x.png`），首页第一屏就绪时 logo 微微放大、遮罩淡出（插件太慢时 1.5 秒后也退场）。系统启动屏不画 logo 是因为它在应用第一帧就撤掉，而遮罩要等 JS 挂上，中间会空几帧，logo 会消失再出现；nsh 没有拖住系统启动屏的办法。
 - **影视图片**（`ui/artwork.tsx` + `lib/remote-image.ts`）：插件声明了 `@imageReferer` 时用 `fetch` 带 Referer 下载成 blob URL；同时最多下载 6 张（由 O(1) 头指针 FIFO 队列调度），瞬时失败重试一次（非 429 的 4xx 与超过 16 MiB 的直接失败不重试：下载在那里就停了，`lib/read-limit.ts`），LRU 缓存同时按条数（300 张）与解码后字节总量（64 MiB）双上限控制（已解析的地址经 `cachedImageSource` 同步复用，避免共享边界过渡首帧空白）。`Artwork` 把 resource 的 `AbortSignal` 传给 `imageSource`，滚出视口或复用的单元格会立即取消排队中或无人共享的拉取。
 - **剧照灯箱**（`ui/lightbox.tsx`，`LightboxHost` 挂在 `App.tsx` 根节点、`ToastHost` 旁）：点按剧照（`ImageRow` 中的 `LightboxImage`）经 nsh 的 `sharedBounds`（使用临界阻尼 `SPRING.reflow`，大面积不回弹）将位置与圆角平滑过渡到全屏 `Overlay` 并淡入 `bg-player` 遮罩；在灯箱内切换图片时临时卸掉其他缩略图的键，避免误触发缩略图飞入，而关闭（点按背景、关闭按钮、Escape 或 Android 返回键，由 `Overlay.onCancel` 接管）则直接飞回当前所看那张剧照的原位，不受横向滚动裁剪、也不被导航栏遮挡。
 

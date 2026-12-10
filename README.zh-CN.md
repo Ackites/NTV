@@ -79,14 +79,14 @@ NTV/
 ├── nav.ts                   # 导航：根导航栈、平板“我的”右栏的导航栈、按路由分流的 nav 与路由类型
 ├── pages/                   # 页面：routes（路由到页面）、Main（手机三个 Tab / 平板 main/TabletHome）、Home、Search、Mine、Settings（平板“我的”分栏）、
 │                            #       mine/entries（“我的”的入口清单）、MediaList、MediaDetail、Match、Player、History、Favorites、Downloads、DownloadDetail、
-│                            #       Plugins、PluginDetail、PluginAdd、PluginIndex、Catalogs、Themes、Resolvers、Sources、SourceAdd、SourceEdit、UiGallery、About、AppUpdate、Licenses
+│                            #       Plugins、PluginDetail、PluginAdd、PluginIndex、Catalogs、Themes、Resolvers、Sources、SourceAdd、SourceEdit、About、AppUpdate、Licenses
 ├── components/              # 懂业务数据的组件：影视卡片与海报网格、首页与详情页的区块（sections/）、详情页播放区、播放器控制层、播放源结果分组、配置项表单、VideoPlayer
 ├── ui/                      # 应用自己的设计系统：按钮、图标、输入框、底栏、玻璃材质等；页面只从这里取控件
 ├── store/                   # 持久化状态：插件订阅与配置项、播放源实例、首页来源、主题、插件仓库、绑定、历史、收藏
 ├── lib/                     # 不持久化的逻辑（只有缓存与计数这类运行时状态）：插件下载/安装/仓库、能否播放与网页解析、播放源匹配与聚合搜索、套用主题、片名解析与匹配打分、分页、图片加载、播放错误文案
 ├── assets/                  # 自适应图标（SVG 源文件与 PNG）、启动画面
 ├── plugin-sdk/              # 插件作者用的东西：SDK（ntvp：脚手架、TypeScript 打包、检查、真沙箱测试、开发服务）、类型定义（ntv-plugin.d.ts）与示例插件（examples/quark/src/index.js）
-├── tools/                   # Node 脚本，各系统通用：发布、第三方声明、打补丁的 nsh 运行时、应用的 Rust 锁文件、图标与文档配图生成、真机辅助、假资源站与假电视、Referer 代理
+├── tools/                   # Node 脚本，各系统通用：发布、第三方声明、打补丁的 nsh 运行时、应用的 Rust 锁文件、语言文案检查、插件类型检查
 ├── .github/                 # CI、发布与 FFmpeg 扩展的工作流
 ├── rust-toolchain.toml      # Rust 工具链，各台机器与 CI 一致
 ├── LICENSE                  # Apache License 2.0
@@ -108,7 +108,7 @@ NTV/
 - [docs_zh/transfer.md](docs_zh/transfer.md)：分段并发传输（网盘按单条连接限速时几条连接同时拉，直链过期自动续期）
 - [docs_zh/architecture.md](docs_zh/architecture.md)：框架与插件运行时的分层、数据流、原生组件协议、关键设计决定
 - [docs_zh/development.md](docs_zh/development.md)：环境、命令、升级 nsh、改 Java / Android 依赖、改图标、更新 README 配图
-- [docs_zh/testing.md](docs_zh/testing.md)：无头测试、真机验证脚本、假资源站与断流测试
+- [docs_zh/testing.md](docs_zh/testing.md)：无头测试、真机验证与回归清单
 - [docs_zh/release.md](docs_zh/release.md)：版本号、经 GitHub Actions 发布、签名
 - [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)：搭环境、PR 要过的检查、约定、翻译
 - [SECURITY.zh-CN.md](SECURITY.zh-CN.md)：私下报告安全漏洞

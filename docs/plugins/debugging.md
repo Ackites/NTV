@@ -52,7 +52,7 @@ adb reverse tcp:8092 tcp:8092
 
 In the app go to "Mine → Plugins → Add plugin" and enter `http://127.0.0.1:8092/file.js`. After changing the file: bump `@version` and tap "Check for updates" on the plugin page. The same goes for plugin repositories (`http://127.0.0.1:8092/index.json`).
 
-When the API you want to try is on the computer (a fake resource site, WebDAV), forward it the same way with `adb reverse tcp:<port> tcp:<port>` and use `http://127.0.0.1:<port>` in the plugin (`@hosts 127.0.0.1`). `tools/fake-cms.mjs` in the repository is a fake Apple CMS resource site you can model yours on.
+When the API you want to try is on the computer (a local mock resource site, WebDAV), forward it the same way with `adb reverse tcp:<port> tcp:<port>` and use `http://127.0.0.1:<port>` in the plugin (`@hosts 127.0.0.1`).
 
 ## Read the log
 
@@ -97,19 +97,17 @@ A plugin is purely functional ("give arguments, get JSON back"), which suits off
 |---|---|
 | `src/application/catalog/tests.rs` | The Douban plugin against the real responses in `tests/fixtures/douban/` |
 | `src/application/catalog/tmdb_tests.rs` | The TMDB plugin: the token, 401, mixed results |
-| `src/application/doc_examples.rs` | The example plugin `plugin-sdk/examples/quark/src/index.js`: a fake Quark API (full-drive search, directories, direct links, transcoding, QR code login, API error retries) |
 | `src/application/source/webdav_tests.rs`, `smb_tests.rs` | The built-in WebDAV and SMB plugins: a fake WebDAV server (authentication, Digest, Chinese paths, finding videos a few levels down, subtitles, discs, caching) and a fake SMB share |
 | `src/infrastructure/script/host_tests.rs` | Host capabilities: `http.request`, redirects, body decoding (GBK), `util` (including `parseJson` with big integers), `storage` |
 | `src/application/source/maccms_tests.rs` | The built-in Apple CMS plugin against 18 real resource site samples: a fake resource site answering by `ac`, HTTP errors and network failures, GBK bodies |
 | `src/infrastructure/script/tests.rs` | The sandbox: functions inside the exported object are called with the object as `this`, config items are given by type, a missing export |
 | `src/application/builtins.rs` | The manifests of the built-in plugins; the Liquid Glass shader is checked with nsh's compiler |
 
-To write a test for a new plugin: save the real API responses into `tests/fixtures/<plugin>/`, write a `Fetcher` that answers by URL the way `doc_examples.rs` or `source/webdav_tests.rs` does, and call the plugin through the use case functions such as `catalog::list` and `source::search`, asserting on the normalized result.
+To write a test for a new built-in plugin: save the real API responses into `tests/fixtures/<plugin>/`, write a `Fetcher` that answers by URL the way `source/webdav_tests.rs` does, and call the plugin through the use case functions such as `catalog::list` and `source::search`, asserting on the normalized result. Third-party plugins and the Quark example (`plugin-sdk/examples/quark/`) test offline against recorded fixtures with `ntvp test` (see `plugin-sdk/examples/quark/test/quark.test.mjs`).
 
 ```sh
 cd ext/ntv-native
-cargo test                       # everything
-cargo test doc_examples          # only the example plugin (Quark)
+cargo test                       # all host and built-in plugin tests
 ```
 
 **Type checking**: `node tools/check-plugins.mjs` checks the built-in plugins and the Quark example against [ntv-plugin.d.ts](../../plugin-sdk/ntv-plugin.d.ts) using `plugin-sdk/tsconfig.json` (with the native TypeScript compiler that `nsh check` downloads). When you change a host capability or a return value format, change `ntv-plugin.d.ts` too and this step tells you which plugins have to follow.
@@ -120,19 +118,6 @@ cargo test doc_examples          # only the example plugin (Quark)
 
 ## Performance
 
-`cargo test --release bench -- --ignored --nocapture` prints the runtime timings (measured on the desktop):
-
-| Item | Time |
-|---|---|
-| An empty call (a fresh context + a minimal module) | ≈ 0.12 ms |
-| The Douban plugin's `catalog.home()` | ≈ 0.15 ms |
-| Parsing 83 KB of JSON | ≈ 0.6 ms |
-| The Douban plugin's `catalog.list()` (parsing one page of 20) | ≈ 0.7 ms |
-| The Apple CMS plugin searching one page (87 KB of JSON) | ≈ 2.2 ms |
-| The Apple CMS plugin searching one page (51 KB of Ocean CMS XML) | ≈ 2.4 ms |
-| `html.parse` scraping a 60 KB list page and taking 300 entries (3 `selectOne` each) | ≈ 2.6 ms |
-| The Apple CMS plugin taking a very long series (5 lines × 1000 episodes, 253 KB) | ≈ 13 ms (of which about 1.9 ms converts the result from JS back to Rust, the rest splits play strings) |
-
-Plugins run on a dedicated plugin thread pool (2 to 4 threads, pooling clean `AsyncRuntime`s per thread with a fresh context per call) and never occupy the engine thread the UI runs on; the same source is compiled only once. Responses of several calls that arrive together are parsed in parallel: `cargo test --release pool_bench -- --ignored --nocapture` measures 8 Apple CMS searches arriving at once (`bench_host_and_plugins` and `bench_naming` measure host APIs and media naming). Even so, do not spend hundreds of milliseconds computing inside one call: it occupies a thread and every other call on that thread has to wait.
+Plugins run on a dedicated plugin thread pool (2 to 4 threads, pooling clean `AsyncRuntime`s per thread with a fresh context per call) and never occupy the engine thread the UI runs on; the same source is compiled to bytecode only once and responses from several concurrent calls are parsed in parallel. Even so, do not spend hundreds of milliseconds computing inside one call: it occupies a thread and every other call on that thread has to wait.
 
 Every call leaves a line in the app log, `ntv.plugin: <plugin id> <call> queued ... ms, computed ... ms, total ... ms` (debug level; a warning when queueing or computing exceeds 100 ms): "computed" is the time the script really ran without waiting on the network, and "total" minus "computed" is roughly the network time.

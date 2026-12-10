@@ -49,7 +49,7 @@ CLI、宿主与 crate 必须是同一版本：
 - `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.9.0` 严格锁定；
 - `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.9.0 与 0.8.x、0.7.2 一样是 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
 - CI 从 `.github/actions/setup-nsh` 安装 CLI（里面写着版本与压缩包的 SHA-256），`rust-toolchain.toml` 锁定 Rust 版本（不低于 nsh-core 的 `rust-version`）：两处都随 nsh 一起改；
-- 升级时先装新 CLI（`nsh upgrade stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，各 crate 里 `cargo update`，更新应用的锁文件（`node tools/rust-lock.mjs`、`nsh check`、`node tools/rust-lock.mjs --save`：Cargo 只挪 nsh 的 crate 和它们要求的依赖，其余版本不变），然后跑一遍检查、测试（含 `cargo test --release bench -- --ignored --nocapture` 对比插件运行时的耗时）和真机回归（见 testing.md）。
+- 升级时先装新 CLI（`nsh upgrade stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，各 crate 里 `cargo update`，更新应用的锁文件（`node tools/rust-lock.mjs`、`nsh check`、`node tools/rust-lock.mjs --save`：Cargo 只挪 nsh 的 crate 和它们要求的依赖，其余版本不变），然后跑一遍检查、测试和真机回归（见 testing.md）。
 - 0.6.x 正式版的 `#[native_components]` 不支持 `android`，所以最低 0.7.0。
 
 ## 应用的 Rust 锁文件
@@ -99,27 +99,27 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 - 插件的写法、约定与示例见 [plugins/README.md](plugins/README.md)。
 - 内置脚本插件在 `ext/ntv-native/plugins/`（`douban.js`、`tmdb.js`、`liquid-glass.js`、`maccms.js`、`webdav.js`、`smb.js`），由 `application/builtins.rs` 的 `include_str!` 编进应用；新增内置插件时加到那里的 `SCRIPTS`，并补测试（参考 `application/catalog/tests.rs`、`application/source/maccms_tests.rs`）。
 - 内置插件的 id 不能被订阅的插件占用；改内置插件时同样要增大 `@version`（订阅判断、主题重新套用都看它）。
-- 内置插件（`ext/ntv-native/plugins/`）的测试在 `application/catalog/`、`application/source/`、`builtins.rs`；唯一的示例插件 `plugin-sdk/examples/quark/src/index.js` 由 `application/doc_examples.rs` 测试。改了宿主能力或约定，内置插件、示例与文档要一起改。
+- 内置插件（`ext/ntv-native/plugins/`）的测试在 `application/catalog/`、`application/source/`、`builtins.rs`；唯一的示例插件 `plugin-sdk/examples/quark/src/index.js` 经插件 SDK 测试（`plugin-sdk/examples/quark/test/quark.test.mjs` 与 `plugin-sdk/test/example-quark.test.mjs`）。改了宿主能力或约定，内置插件、示例与文档要一起改。
 - 宿主新增能力或改了约定：改 `@api` 版本要慎重（`@api` 必须与应用一致，旧插件会被拒绝安装）；只新增可选的能力时不改版本。
 
 ## 主题与图标
 
 - 颜色只写在 `theme.json`（`light` / `dark` 两套，色值相同、只有深色；额外 token：`highlight`（唯一强调色）、`success`、`warning`、`scrim`、`scrim-foreground`、`glass`、`glass-border`、`glass-active`（玻璃上的选中块）、`player`、分类方块的 `tile-*`），格式为 `#rrggbb` / `#rrggbbaa`。主题插件在它之上覆盖颜色（`lib/theme.ts`），新增 token 时同步更新 [plugins/theme.md](plugins/theme.md) 的 token 表。
-- 应用图标是 Android 自适应图标（绿色渐变底，前面是一枚左下角翻起的白色圆角播放键，后面斜开一叠绿色卡片）。SVG 按设计稿逐像素对齐重绘：组内坐标就是设计稿（1254px，圆角方块约 945px 见方）的像素，缩放到启动器显示的中间 72dp。设计源文件是 `assets/icon/` 下的三个 SVG（108×108dp 画布，主体在中心半径 33dp 的安全圆内）：`foreground.svg`、`background.svg`、`monochrome.svg`（Android 13+ 主题图标，只取透明度）。改了 SVG 后运行 `node tools/gen-icon.mjs`：用 Chromium 内核浏览器（Edge 或 Chrome）的无头模式渲染成同名 864×864 PNG（`nsh.json` 引用的就是这三张），同时生成启动画面的 logo `assets/launch/logo@3x.png`（288×288，圆角方形的图标，由应用的启动遮罩 `ui/launch-cover.tsx` 显示；系统启动屏只有底色，改了底色要同时改 `nsh.json` 的 `android.launchScreen.background` 与 `theme.json` 的 `background`），并输出合成预览 `.nsh/icon-preview.png`；找不到浏览器时用环境变量 `NTV_BROWSER` 指定。图标配色独立于应用主题，不读 `theme.json`。
+- 应用图标是 Android 自适应图标（绿色渐变底，前面是一枚左下角翻起的白色圆角播放键，后面斜开一叠绿色卡片）。设计源文件是 `assets/icon/` 下的三个 SVG（108×108dp 画布，主体在中心半径 33dp 的安全圆内）：`foreground.svg`、`background.svg`、`monochrome.svg`（Android 13+ 主题图标，只取透明度），同目录下是 `nsh.json` 引用的同名 864×864 PNG。启动画面的 logo `assets/launch/logo@3x.png`（288×288）由应用的启动遮罩 `ui/launch-cover.tsx` 显示（系统启动屏只有底色，改了底色要同时改 `nsh.json` 的 `android.launchScreen.background` 与 `theme.json` 的 `background`）。图标配色独立于应用主题，不读 `theme.json`。
 
 ## README 配图
 
-README 的图片在 `docs/images/`：`logo.svg`（应用标志：把自适应图标压平成一个独立的圆角方块；改了 `assets/icon/` 要同步改这里）、`banner.png` / `banner.zh-CN.png`（两个 README 的头图）、`showcase.png`（一排四台手机）。头图和 showcase 由 `node tools/gen-promo.mjs` 用 `docs/images/screens/` 里的截图（`home`、`detail`、`player`、`plugins`）生成，渲染用的是和图标相同的无头浏览器（`tools/lib/browser.mjs`）。
+README 的图片在 `docs/images/`：`logo.svg`（应用标志：把自适应图标压平成一个独立的圆角方块；改了 `assets/icon/` 要同步改这里）、`banner.png` / `banner.zh-CN.png`（两个 README 的头图）、`showcase.png`（由 `docs/images/screens/` 里的 `home`、`detail`、`player`、`plugins` 四张截图拼成的一排四台手机）。
 
-更新截图时，在手机形态的真机或模拟器上用英文界面（我的 → 语言），清空播放历史和收藏，让首页第一行是大剧照卡片，截图后缩到 720 像素宽：`ffmpeg -i shot.png -vf scale=720:-1 -q:v 3 docs/images/screens/home.jpg`。播放页截图通过假资源站（`docs_zh/testing.md`）播放一部开放许可的影片，比如 Sintel 预告片（豆瓣条目是“寻龙记”），并像 README 那样在 showcase 下方注明出处。模拟器上 `screencap` 有时截不到视频层（SurfaceView），画面是黑的；点一下画面调出控件再截一次。之后运行 `node tools/gen-promo.mjs`，把截图和生成的图片一起提交。
+更新截图时，在手机形态的真机或模拟器上用英文界面（我的 → 语言），清空播放历史和收藏，让首页第一行是大剧照卡片，截图后缩到 720 像素宽：`ffmpeg -i shot.png -vf scale=720:-1 -q:v 3 docs/images/screens/home.jpg`。播放页截图播放一部开放许可的影片（如 Sintel 预告片），并像 README 那样在 showcase 下方注明出处。模拟器上 `screencap` 有时截不到视频层（SurfaceView），画面是黑的；点一下画面调出控件再截一次。
 
 ## 约定
 
 - `"rust"` 里的每个 crate 都要有 `#[native_module]`；`ntv-player` 只注册原生组件，导出一个空的 UI 集。
-- 页面只从 `ui/` 引入控件；新控件先在 `ui/` 实现，并加到 `pages/UiGallery.tsx`（「我的 → 组件展示」，只在 `nsh run` / `nsh dev` 等开发构建里有入口，正式包没有）。浮在画面上的控件用 `GlassBackdrop` 做背后的玻璃，不要自己写模糊与底色（主题插件要能换）。
+- 页面只从 `ui/` 引入控件；新控件先在 `ui/` 实现。浮在画面上的控件用 `GlassBackdrop` 做背后的玻璃，不要自己写模糊与底色（主题插件要能换）。
 - **平板适配**：边距、可读宽度、宽屏判断与网格列数只从 `ui/layout.ts` 取（`GUTTER_X`、`READABLE`、`wideLayout()`、`posterColumns` 等，见 [architecture.md](architecture.md#界面)），不在页面里判断设备或写死 `px-4`；列表、表单类页面的正文用 `PageBody`。
 - **导航**：页面只用 `nav.push / pop / replace`（`nav.ts`），不直接碰 `rootStack` / `paneStack`；新增“我的”里的页面时把路由名加进 `nav.ts` 的 `PANE_ROUTE_NAMES`（左栏的项还要加进 `SIDEBAR_ROUTES` 与 `pages/mine/entries.ts`），并在 `pages/routes.tsx` 里接上页面。页面的最外层必须是 `Page`（`NavStack` 要求每个路由渲染出来的最外层就是 `NavPage`）。
-- **键盘与点按**：装着输入框、或与输入框同屏的滚动视图设 `keyboardShouldPersistTaps={TAP_THROUGH}`（`ui/keyboard.ts`；`PageBody`、`Panel`、海报网格已设）。nsh 默认的 `"never"` 让键盘弹出时第一下点按只收起键盘，表单要点两次“保存”。`Button`、`Pressable` 按下时先收起键盘。
+- **键盘与点按**：装着输入框、或与输入框同屏的滚动视图设 `keyboardShouldPersistTaps={TAP_THROUGH}`（`ui/interaction.tsx`；`PageBody`、`Panel`、海报网格已设）。nsh 默认的 `"never"` 让键盘弹出时第一下点按只收起键盘，表单要点两次“保存”。`Button`、`Pressable` 按下时先收起键盘。
 - **页面不加说明文字**：不写分组下的解释、输入框下的提示、空状态里的操作指引、功能介绍段落。界面靠标题、图标、徽章和控件状态（禁用等）自己说明白；只显示信息与状态（版本、数量、出错原因、“正在使用”）。所以 `ListSection` 没有 footer、`Field` 没有 hint。
 - 存储键带版本号（如 `ntv.history.v3`，全部键见 [architecture.md](architecture.md#插件的状态store)）；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
 - 标识符用英文，测试函数名也是：Rust 测试用 `snake_case` 写成一句话，说明检查的行为（`refused_login_fails_without_going_online`），Java 测试用 `testCamelCase`（测试运行器按 `test` 前缀找方法）。
