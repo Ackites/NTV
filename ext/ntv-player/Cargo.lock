@@ -1529,7 +1529,9 @@ dependencies = [
 name = "ntv-player"
 version = "0.1.0"
 dependencies = [
+ "encoding_rs",
  "form_urlencoded",
+ "libc",
  "log",
  "nsh-core",
  "nsh-platform-android",

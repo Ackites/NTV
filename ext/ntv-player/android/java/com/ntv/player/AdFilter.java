@@ -2,39 +2,17 @@ package com.ntv.player;
 
 import android.net.Uri;
 import android.util.Log;
-import androidx.annotation.Nullable;
-import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistParserFactory;
-import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist;
-import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist;
-import androidx.media3.exoplayer.hls.playlist.HlsPlaylist;
-import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory;
-import androidx.media3.exoplayer.upstream.ParsingLoadable;
-import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 
 /**
- * HLS playlist parser factory that removes spliced ad segments in Rust ({@code ads.rs}) via raw UTF-8 {@code byte[]}
- * before handing the playlist to Media3's default parser.
+ * HLS ad-segment stripping helper backed by Rust ({@code ads.rs}), shared by offline downloads
+ * ({@link AdFreeDataSource}), DLNA casting ({@link CastProxy}), and local playback ({@link LocalMediaProxy}).
  */
-final class AdFilter implements HlsPlaylistParserFactory {
+final class AdFilter {
     private static final String TAG = "ntv.player";
     private static final byte[] ENDLIST = "#EXT-X-ENDLIST".getBytes(StandardCharsets.US_ASCII);
-    private final HlsPlaylistParserFactory delegate = new DefaultHlsPlaylistParserFactory();
 
-    @Override
-    public ParsingLoadable.Parser<HlsPlaylist> createPlaylistParser() {
-        return wrap(delegate.createPlaylistParser());
-    }
-
-    @Override
-    public ParsingLoadable.Parser<HlsPlaylist> createPlaylistParser(
-            HlsMultivariantPlaylist multivariantPlaylist, @Nullable HlsMediaPlaylist previousMediaPlaylist) {
-        return wrap(delegate.createPlaylistParser(multivariantPlaylist, previousMediaPlaylist));
-    }
-
-    private static ParsingLoadable.Parser<HlsPlaylist> wrap(ParsingLoadable.Parser<HlsPlaylist> parser) {
-        return (uri, input) -> parser.parse(uri, new ByteArrayInputStream(strip(uri, Http.readAll(input))));
-    }
+    private AdFilter() {}
 
     /** Returns playlist bytes without ads, or the original bytes when nothing is removed. */
     static byte[] strip(Uri uri, byte[] bytes) {

@@ -1,6 +1,5 @@
 package com.ntv.player;
 
-import androidx.media3.common.MimeTypes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -19,7 +18,7 @@ import org.json.JSONObject;
  *       so a downloaded episode with a new direct link is still read locally;
  *   <li>{@link #connections}: how many connections fetch ranges at once (single files only, since HLS is a series of short requests anyway);
  *   <li>{@link #renewable}: the URL was resolved by a plugin and can be resolved again after expiry (on expiry the app is first awaited to renew instead of erroring at once);
- *   <li>{@link #subtitles}: external subtitles (normalized by the plugin), listed with the ones inside the source during playback ({@link MediaSources}).
+ *   <li>{@link #subtitles}: external subtitles (normalized by the plugin), loaded lazily on selection by {@code libmpv}.
  * </ul>
  */
 final class Media {
@@ -124,7 +123,15 @@ final class Media {
         return url.hashCode() * 31 + key.hashCode();
     }
 
-    /** One external subtitle: the URL, the name, the language (BCP 47) and the format (srt / ass / vtt, already recognized when the plugin normalized it). */
+    /** Serializes this episode's external subtitles list to JSON for Rust {@code libmpv}. */
+    String subtitlesJson() {
+        if (subtitles.isEmpty()) return "[]";
+        JSONArray list = new JSONArray();
+        for (Subtitle s : subtitles) list.put(s.toJson());
+        return list.toString();
+    }
+
+    /** One external subtitle: URL, display name, language (BCP 47), and format matching {@code MediaSubtitleFormat}. */
     static final class Subtitle {
         final String url;
         final String name;
@@ -138,7 +145,7 @@ final class Media {
             this.format = format;
         }
 
-        /** Reads a list of subtitles, skipping ones with a bad URL or format (TSX hands over normalized data and this only guards against broken input). */
+        /** Reads a list of subtitles, skipping ones with a bad URL or unsupported format. */
         static List<Subtitle> list(JSONArray array) {
             List<Subtitle> result = new ArrayList<>();
             if (array == null) return result;
@@ -146,24 +153,27 @@ final class Media {
                 JSONObject o = array.optJSONObject(i);
                 if (o == null) continue;
                 String url = o.optString("url", "").trim();
-                String format = o.optString("format", "");
-                if (url.isEmpty() || mimeOf(format) == null) continue;
+                String format = o.optString("format", "").trim().toLowerCase(Locale.ROOT);
+                if (url.isEmpty() || !isSupportedFormat(format)) continue;
                 result.add(new Subtitle(url, text(o, "name"), text(o, "language"), format));
             }
             return result;
         }
 
-        /** The MIME type handed to Media3; ASS and SSA go to libass through ass-media's parser. */
-        String mimeType() {
-            return mimeOf(format);
-        }
-
-        private static String mimeOf(String format) {
+        private static boolean isSupportedFormat(String format) {
             switch (format) {
-                case "srt": return MimeTypes.APPLICATION_SUBRIP;
-                case "ass": return MimeTypes.TEXT_SSA;
-                case "vtt": return MimeTypes.TEXT_VTT;
-                default: return null;
+                case "srt":
+                case "ass":
+                case "vtt":
+                case "sup":
+                case "sub":
+                case "idx":
+                case "smi":
+                case "ttml":
+                case "lrc":
+                    return true;
+                default:
+                    return false;
             }
         }
 

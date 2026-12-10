@@ -1,4 +1,4 @@
-//! The NTV player nshm: it registers the native component `ntv.player` (Media3 ExoPlayer) on Android and exports the offline download and casting modules.
+//! The NTV player nshm: it registers the native component `ntv.player` (unified LGPL `libmpv`) on Android and exports the offline download and casting modules.
 //!
 //! TSX declares the player with `nativeComponent("ntv.player")` (an empty view on other platforms)
 //! and uses casting and downloads through `import { Cast, Downloads } from "ntv-player"`; `Update` downloads a new release and hands it to
@@ -11,6 +11,9 @@ mod cast;
 mod downloads;
 mod i18n;
 mod media;
+/// Unified LGPL `libmpv` playback engine (domain/subtitle/tracks modules on all targets; FFI/stream/engine on Android).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod mpv;
 /// Reads files in an SMB share: over JNI to Java's `SmbDataSource` on Android (playback, downloads and the casting relay).
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod smb;

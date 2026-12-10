@@ -113,14 +113,6 @@ final class Http {
         return Math.max(MIN_BUDGET, Math.min(MAX_BUDGET, Runtime.getRuntime().maxMemory() / 4));
     }
 
-    /**
-     * The player buffer limit (bytes): a quarter of the Java heap limit. Media3 gives video 130 MB by default, which a 256 MiB heap cannot hold along with range transfers.
-     * That buffers six or seven seconds of a 4K source (about 60 to 80 Mbps) and the range transfer prefetches a few seconds further, which a cloud drive's speed keeps up with.
-     */
-    static int playerBufferBytes() {
-        return (int) Math.min(Integer.MAX_VALUE, Runtime.getRuntime().maxMemory() / 4);
-    }
-
     /** The network data source of an episode: SMB goes to {@link Smb}, one needing range transfers to {@link TransferDataSource} (a site without range support falls back to plain reads) and the rest to plain HTTP. */
     static DataSource.Factory network(Media media) {
         // A file in an SMB share: the protocol is in Rust and the credentials are the episode's Authorization (see Smb)

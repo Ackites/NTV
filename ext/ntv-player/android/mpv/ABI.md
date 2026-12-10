@@ -12,7 +12,7 @@ Two reproducible pipelines emit the exact same AAR structure (`AndroidManifest.x
    - `mpv_client_api_version()`: `0x00020002` (**API 2.2**).
    - Codecs/demuxers: full FFmpeg `--enable-decoders --enable-demuxers --enable-parsers` (TrueHD/MLP, DTS/DCA, AC-3/E-AC-3, RealVideo RV10–40, RealAudio Cook/Sipro, VC-1, WMV1/2/3, ProRes, Theora, VP6/8/9, H.264 8/10-bit, HEVC 8/10/12-bit, AV1 via `dav1d`, PGS/VobSub/DVB/ASS/SRT/VTT, RM, ASF, Matroska, MOV/MP4, MPEG-TS/PS, Ogg, FLV, AVI, HLS, DASH via `libxml2`, RTSP, HTTPS via `mbedTLS`, MediaCodec JNI).
    - Known gaps vs. CI self-build (solved by running `.github/workflows/mpv.yml`):
-     - `-Dlibplacebo=disabled -Dvulkan=disabled`: no `vo=gpu-next` / Dolby Vision Profile 5 IPT-PQ reshaping yet (uses `vo=gpu` OpenGL ES + HDR->SDR tone-mapping shaders, plus `vo=mediacodec_embed` / `hwdec=mediacodec-copy` / `hwdec=no`).
+     - `-Dlibplacebo=disabled -Dvulkan=disabled`: no `vo=gpu-next` / Dolby Vision Profile 5 IPT-PQ reshaping yet (uses `vo=gpu` OpenGL ES + HDR->SDR tone-mapping shaders with zero-copy `hwdec=mediacodec` via NDK `hwdec_aimagereader` / `hwdec=mediacodec-copy` / `hwdec=no`, plus `vo=mediacodec_embed`).
      - `-Diconv=disabled`, no `uchardet`: non-UTF-8 external subtitles should be transcoded to UTF-8 (e.g. via Rust `encoding_rs`) until the CI self-build replaces the AAR.
      - FFmpeg `n6.0`: no native `vvc` (H.266) decoder or FFmpeg 7.1 Enhanced-FLV updates.
 2. **Reproducible CI self-build (`.github/workflows/mpv.yml` -> `node ext/ntv-player/android/mpv/build.mjs`)**:
@@ -40,7 +40,7 @@ Two reproducible pipelines emit the exact same AAR structure (`AndroidManifest.x
    - Set `gpu-context=android` and `opengl-es=yes` for `vo=gpu` / `vo=gpu-next` over EGL.
    - Audio output: `ao=audiotrack,opensles`.
 3. **Decoding mode (`decoderMode`)**:
-   - `"auto"`: `hwdec=mediacodec-copy` (or `mediacodec,mediacodec-copy` with automatic FFmpeg CPU software fallback when MediaCodec rejects a codec/profile/10-bit/Hi10P stream).
+   - `"auto"`: `hwdec=mediacodec,mediacodec-copy` with `vd-lavc-software-fallback=yes` (3-tier fallback: zero-copy `mediacodec` via NDK `AImageReader` + `AHardwareBuffer` EGL interop first, `mediacodec-copy` frame-copy fallback when zero-copy is unavailable, and automatic FFmpeg/`dav1d` CPU software fallback when MediaCodec rejects a codec/profile/10-bit/Hi10P stream).
    - `"software"`: `hwdec=no` (100% FFmpeg + `dav1d` CPU software decoding, zero OS MediaCodec dependency).
 4. **Custom Seekable Data Source (`mpv_stream_cb_add_ro`)**:
    - Exported in both prebuilt (API 2.2) and self-build (API 2.5).

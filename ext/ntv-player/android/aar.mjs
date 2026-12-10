@@ -1,4 +1,4 @@
-// Building an Android library (AAR) without Gradle, shared by build-glue.mjs (the Java glue) and ffmpeg/build.mjs (the FFmpeg audio extension).
+// Building an Android library (AAR) without Gradle, shared by build-glue.mjs (the Java glue) and mpv/pack-aar.mjs (the libmpv AAR).
 //
 // nsh packaging only takes ready-made jar / aar / dex files and compiles no Java source, so these scripts compile with javac, pack the result
 // into an AAR (classes.jar, AndroidManifest.xml, an empty R.txt and, for native code, jni/<abi>/) and the AAR is committed.

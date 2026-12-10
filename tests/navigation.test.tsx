@@ -30,7 +30,8 @@ test("开源许可：关于页列出随应用分发的第三方组件，点开�
   await openMine(app, "关于");
   await app.press("开源许可");
   await app.waitFor("原生库");
-  await app.waitFor("n6.0.1 · LGPL-2.1-or-later");
+  await app.waitFor("mpv (libmpv)");
+  await app.waitUntil(() => app.texts().some((t) => t.includes("LGPL-")));
   await app.press("FFmpeg");
   await app.waitUntil(() => app.texts().some((t) => t.includes("GNU LESSER GENERAL PUBLIC LICENSE")));
   await app.back();

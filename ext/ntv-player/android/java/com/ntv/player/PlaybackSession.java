@@ -8,25 +8,17 @@ import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import androidx.media3.common.C;
-import androidx.media3.common.Player;
-import androidx.media3.exoplayer.ExoPlayer;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * A playback page's "now playing": the system media session (controlled from the notification bar, the lock screen and the headphone buttons) and the background playback foreground service.
+ * A playback page's "now playing": the system media session (controlled from the notification bar, the lock screen
+ * and headphone buttons), CPU/Wi-Fi wake locks for background playback &amp; casting, and {@link NtvPlaybackService}.
  *
- * <ul>
- *   <li>The session takes effect once TSX gives the title and the rest ({@link #setInfo}), {@link NtvPlaybackService} puts up the media notification and keeps the process alive:
- *       playback continues in the background and with the screen off, and going on to the next episode when one ends works as usual (the engine thread does not stop);
- *   <li>For local playback the state comes from the player; while casting ({@link #setCast}) it comes from the TV, and a playing TV holds a wake lock and a Wi-Fi lock: the local player is paused,
- *       nothing else keeps the CPU and Wi-Fi working with the screen off, and polling the TV's progress, casting the next episode and relaying segments all depend on them;
- *   <li>Actions on the notification and the session never change the player directly but are all handed to TSX as {@code media} events ({@link Listener}),
- *       which the playback page carries out locally or on the TV: TSX is the only source of the playback state.
- * </ul>
+ * <p>Decoupled from any concrete player implementation via {@link StateSource}: actions on the notification and
+ * session never mutate the player directly but emit {@code media} events to TSX, which remains the single source of truth.
  *
- * Every method is called on the main thread.
+ * <p>Every method is called on the main thread.
  */
 final class PlaybackSession {
     /** The seconds the back and forward buttons skip. */
@@ -34,13 +26,23 @@ final class PlaybackSession {
     static final String CUSTOM_REWIND = "ntv.rewind";
     static final String CUSTOM_FORWARD = "ntv.forward";
 
+    /** Read-only view of the local player's playback state (used when not casting). */
+    interface StateSource {
+        boolean isPlaying();
+        boolean isBuffering();
+        boolean isEnded();
+        long positionMs();
+        long durationMs();
+        float speed();
+    }
+
     /** An action on the notification or the session: {"action":"play"|"pause"|"seek"|"skip"|"next", "position"?, "delta"?}. */
     interface Listener {
         void onMediaAction(JSONObject action);
     }
 
     private final Context context;
-    private final ExoPlayer player;
+    private final StateSource stateSource;
     private final Listener listener;
     private final MediaSession session;
     private final PowerManager.WakeLock wakeLock;
@@ -53,9 +55,9 @@ final class PlaybackSession {
     /** The casting TV's state; null for local playback. */
     private JSONObject cast;
 
-    PlaybackSession(Context context, ExoPlayer player, Listener listener) {
+    PlaybackSession(Context context, StateSource stateSource, Listener listener) {
         this.context = context.getApplicationContext();
-        this.player = player;
+        this.stateSource = stateSource;
         this.listener = listener;
         session = new MediaSession(this.context, "ntv.player");
         session.setCallback(new MediaSession.Callback() {
@@ -102,18 +104,16 @@ final class PlaybackSession {
         });
         session.setSessionActivity(DownloadNotice.openApp(this.context));
         PowerManager power = this.context.getSystemService(PowerManager.class);
-        wakeLock = power == null ? null : power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ntv:cast");
+        wakeLock = power == null ? null : power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ntv:playback");
         if (wakeLock != null) wakeLock.setReferenceCounted(false);
         WifiManager wifi = this.context.getSystemService(WifiManager.class);
-        // The same kind of lock ExoPlayer's WAKE_MODE_NETWORK uses. From Android 14 on it only works in the foreground with the screen on (the system switched to a low latency lock),
-        // and those versions keep Wi-Fi up with the screen off anyway; what matters is mainly the wake lock
-        wifiLock = wifi == null ? null : wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ntv:cast");
+        wifiLock = wifi == null ? null : wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ntv:playback");
         if (wifiLock != null) wifiLock.setReferenceCounted(false);
     }
 
     // ---------------------------------------------------------------- The state TSX gives
 
-    /** The title, the subtitle (line · episode name) and whether there is a next episode; null or an empty string means nothing is playing (the session lapses and the notification goes away). */
+    /** The title, the subtitle (line · episode name) and whether there is a next episode; null or an empty string clears the session. */
     void setInfo(String json) {
         JSONObject info = parse(json);
         if (info == null) {
@@ -134,15 +134,13 @@ final class PlaybackSession {
     /** The casting TV's state {"state","position","duration","deviceName"}; null or an empty string for local playback. */
     void setCast(String json) {
         cast = parse(json);
-        String state = cast == null ? "" : cast.optString("state", "");
-        // Released when the TV pauses or stops: a long pause should not keep drawing power, so it is taken again on resume
-        boolean busy = state.equals("connecting") || state.equals("loading") || state.equals("playing");
-        hold(busy);
+        updateWakeLocks();
         invalidate();
     }
 
-    /** The player's state changed (playing or paused, buffering, a seek, the speed): the session and the notification are updated. */
+    /** Refreshes MediaSession metadata/state, wake locks, and the foreground notification. */
     void invalidate() {
+        updateWakeLocks();
         if (!active) return;
         session.setMetadata(new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
@@ -154,7 +152,6 @@ final class PlaybackSession {
                 | PlaybackState.ACTION_STOP;
         if (hasNext) actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
         int code = stateCode();
-        // From Android 13 on the media control buttons come from here: back in the previous slot, forward when there is no next episode
         PlaybackState state = new PlaybackState.Builder()
                 .setActions(actions)
                 .setState(code, positionMs(), speed(code), SystemClock.elapsedRealtime())
@@ -165,7 +162,7 @@ final class PlaybackSession {
         NtvPlaybackService.invalidate(this);
     }
 
-    /** Releases: the session lapses, the notification goes away and the locks are released. It is not used afterwards. */
+    /** Releases the session, stops the foreground service, and drops wake locks. */
     void release() {
         deactivate();
         session.release();
@@ -181,7 +178,7 @@ final class PlaybackSession {
         return title;
     }
 
-    /** The notification's second line: "casting to device" while casting, otherwise the line · the episode name. */
+    /** The notification's second line: "casting to device" while casting, otherwise the line · episode name. */
     String text() {
         if (cast == null) return subtitle;
         String device = cast.optString("deviceName", "");
@@ -192,13 +189,11 @@ final class PlaybackSession {
         return hasNext;
     }
 
-    /** Whether it is playing (about to play counts: buffering, the TV loading), in which case the notification shows the pause button. */
     boolean playing() {
         int s = stateCode();
         return s == PlaybackState.STATE_PLAYING || s == PlaybackState.STATE_BUFFERING || s == PlaybackState.STATE_CONNECTING;
     }
 
-    /** The actions of the notification buttons (Android 12 and below) and of the headphone buttons. */
     void dispatch(String name) {
         switch (name) {
             case NtvPlaybackService.ACTION_PLAY_PAUSE:
@@ -218,7 +213,7 @@ final class PlaybackSession {
         }
     }
 
-    /** The system stopped the service (a swiped task): local playback pauses, since nothing should keep making sound without a UI. */
+    /** The system stopped the service (swiped task): local playback pauses. */
     void stoppedBySystem() {
         active = false;
         if (cast == null) emit("pause");
@@ -232,6 +227,18 @@ final class PlaybackSession {
         active = false;
         session.setActive(false);
         NtvPlaybackService.hide(this);
+    }
+
+    /** Holds CPU &amp; Wi-Fi locks whenever either casting or local playback is actively playing/buffering. */
+    private void updateWakeLocks() {
+        boolean busy;
+        if (cast != null) {
+            String state = cast.optString("state", "");
+            busy = state.equals("connecting") || state.equals("loading") || state.equals("playing");
+        } else {
+            busy = stateSource.isPlaying() || stateSource.isBuffering();
+        }
+        hold(busy);
     }
 
     private void hold(boolean on) {
@@ -261,27 +268,25 @@ final class PlaybackSession {
                     return PlaybackState.STATE_PAUSED;
             }
         }
-        if (player.isPlaying()) return PlaybackState.STATE_PLAYING;
-        if (player.getPlayWhenReady() && player.getPlaybackState() == Player.STATE_BUFFERING) return PlaybackState.STATE_BUFFERING;
-        if (player.getPlaybackState() == Player.STATE_ENDED) return PlaybackState.STATE_STOPPED;
+        if (stateSource.isPlaying()) return PlaybackState.STATE_PLAYING;
+        if (stateSource.isBuffering()) return PlaybackState.STATE_BUFFERING;
+        if (stateSource.isEnded()) return PlaybackState.STATE_STOPPED;
         return PlaybackState.STATE_PAUSED;
     }
 
     private long positionMs() {
         if (cast != null) return Math.round(cast.optDouble("position", 0) * 1000);
-        return Math.max(0, player.getCurrentPosition());
+        return Math.max(0, stateSource.positionMs());
     }
 
     private long durationMs() {
         if (cast != null) return Math.round(cast.optDouble("duration", 0) * 1000);
-        long d = player.getDuration();
-        return d == C.TIME_UNSET ? 0 : d;
+        return Math.max(0, stateSource.durationMs());
     }
 
-    /** The rate at which the progress is extrapolated: the playback speed while playing (1 for the TV), otherwise 0. */
     private float speed(int code) {
         if (code != PlaybackState.STATE_PLAYING) return 0f;
-        return cast != null ? 1f : player.getPlaybackParameters().speed;
+        return cast != null ? 1f : stateSource.speed();
     }
 
     private void skip(int delta) {

@@ -1,0 +1,875 @@
+//! Parses `libmpv` `track-list`, `video-params`, and `audio-params` into NTV's `tracks` and `info` events.
+//!
+//! Pure data transformation over `serde_json::Value` (populated from `MPV_FORMAT_NODE` on Android) so every
+//! codec name, channel label, HDR range, language display name, quality tier selection, and track menu mapping
+//! is unit-tested on the host.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ntv_i18n::Language;
+use serde_json::{Value, json};
+
+use crate::{
+    i18n::tr,
+    mpv::state::{ExternalSub, QualityPref},
+};
+
+/// One selectable track parsed from `mpv`'s `track-list` node.
+#[derive(Debug, Clone)]
+pub(crate) struct MpvTrack {
+    pub(crate) id: i64,
+    pub(crate) kind: String,
+    pub(crate) title: Option<String>,
+    pub(crate) lang: Option<String>,
+    pub(crate) codec: Option<String>,
+    pub(crate) selected: bool,
+    pub(crate) external: bool,
+    /// Demuxer-assigned stream ID (for MPEG-TS / Blu-ray M2TS, the elementary stream PID).
+    pub(crate) demux_id: Option<i64>,
+    pub(crate) demux_h: i64,
+    pub(crate) demux_bitrate: i64,
+    pub(crate) demux_channels: i64,
+}
+
+/// Parses `mpv`'s `track-list` JSON array (converted from `MPV_FORMAT_NODE`).
+pub(crate) fn parse_track_list(node: &Value) -> Vec<MpvTrack> {
+    let Some(items) = node.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let id = obj.get("id")?.as_i64()?;
+            let kind = obj.get("type")?.as_str()?.to_owned();
+            Some(MpvTrack {
+                id,
+                kind,
+                title: non_empty_str(obj.get("title")),
+                lang: non_empty_str(obj.get("lang")),
+                codec: non_empty_str(obj.get("codec")),
+                selected: obj
+                    .get("selected")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                external: obj
+                    .get("external")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                demux_id: obj.get("demux-id").and_then(Value::as_i64),
+                demux_h: obj.get("demux-h").and_then(Value::as_i64).unwrap_or(0),
+                demux_bitrate: obj
+                    .get("demux-bitrate")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+                demux_channels: obj
+                    .get("demux-channel-count")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+/// Parses a JSON object mapping MPEG-TS PID strings (e.g. `{"4352":"eng","4608":"zho"}`) from
+/// `StreamBridge.trackLanguages` into a PID -> ISO 639-2 language map.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn parse_disc_track_languages(raw_json: &str) -> BTreeMap<i64, String> {
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw_json) else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    for (k, v) in map {
+        let Ok(pid) = k.trim().parse::<i64>() else {
+            continue;
+        };
+        if pid < 0 {
+            continue;
+        }
+        let Some(lang) = v.as_str().map(str::trim) else {
+            continue;
+        };
+        if !is_missing_lang(Some(lang)) {
+            out.insert(pid, lang.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/// Enriches embedded audio and subtitle tracks that lack a known language tag using Blu-ray `.mpls`
+/// STN PID -> ISO 639-2 language metadata (matched against mpv's `demux-id`).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn enrich_track_languages(
+    tracks: &mut [MpvTrack],
+    pid_languages: &BTreeMap<i64, String>,
+) {
+    if pid_languages.is_empty() {
+        return;
+    }
+    for track in tracks {
+        if track.external || (track.kind != "audio" && track.kind != "sub") {
+            continue;
+        }
+        if !is_missing_lang(track.lang.as_deref()) {
+            continue;
+        }
+        if let Some(pid) = track.demux_id
+            && let Some(lang) = pid_languages.get(&pid)
+        {
+            track.lang = Some(lang.clone());
+        }
+    }
+}
+
+fn is_missing_lang(lang: Option<&str>) -> bool {
+    match lang.map(str::trim) {
+        None | Some("") => true,
+        Some(tag) => tag.eq_ignore_ascii_case("und") || tag.eq_ignore_ascii_case("unknown"),
+    }
+}
+
+/// Builds the `tracks` event payload `{ audio, text, textOff, video }` matching `components/VideoPlayer.ts`.
+pub(crate) fn build_tracks_event(tracks: &[MpvTrack], external_subs: &[ExternalSub]) -> Value {
+    let mut audio = Vec::new();
+    let mut text = Vec::new();
+    let mut text_selected = false;
+
+    let selected_sub_sid = tracks
+        .iter()
+        .find(|t| t.kind == "sub" && t.selected)
+        .map(|t| t.id);
+
+    for t in tracks {
+        if t.kind == "audio" {
+            let ordinal = audio.len() + 1;
+            let base = track_label(
+                t.title.as_deref(),
+                t.lang.as_deref(),
+                t.codec.as_deref(),
+                ordinal,
+                true,
+            );
+            let detail = audio_detail(t.codec.as_deref(), t.demux_channels);
+            let label = if detail.is_empty() {
+                base
+            } else {
+                format!("{base} · {detail}")
+            };
+            audio.push(json!({
+                "id": format!("a:{}", t.id),
+                "label": label,
+                "selected": t.selected,
+            }));
+        } else if t.kind == "sub" {
+            // Skip tracks that correspond to an ExternalSub entry (shown below under stable `ext:<index>` IDs).
+            if external_subs.iter().any(|e| e.mpv_sid == Some(t.id)) {
+                continue;
+            }
+            if t.external {
+                continue;
+            }
+            let ordinal = text.len() + 1;
+            if t.selected {
+                text_selected = true;
+            }
+            let label = track_label(
+                t.title.as_deref(),
+                t.lang.as_deref(),
+                t.codec.as_deref(),
+                ordinal,
+                false,
+            );
+            text.push(json!({
+                "id": format!("s:{}", t.id),
+                "label": label,
+                "selected": t.selected,
+            }));
+        }
+    }
+
+    for ext in external_subs {
+        let ordinal = text.len() + 1;
+        let selected = ext.mpv_sid.is_some() && ext.mpv_sid == selected_sub_sid;
+        if selected {
+            text_selected = true;
+        }
+        let label = track_label(
+            ext.name.as_deref(),
+            ext.language.as_deref(),
+            None,
+            ordinal,
+            false,
+        );
+        text.push(json!({
+            "id": format!("ext:{}", ext.index),
+            "label": label,
+            "selected": selected,
+        }));
+    }
+
+    let video = selectable_video_heights(tracks);
+
+    json!({
+        "audio": audio,
+        "text": text,
+        "textOff": !text_selected,
+        "video": video,
+    })
+}
+
+/// Deduplicated video heights sorted highest-first; empty when fewer than 2 distinct heights exist.
+pub(crate) fn selectable_video_heights(tracks: &[MpvTrack]) -> Vec<i64> {
+    let heights: BTreeSet<i64> = tracks
+        .iter()
+        .filter(|t| t.kind == "video" && t.demux_h > 0)
+        .map(|t| t.demux_h)
+        .collect();
+    if heights.len() < 2 {
+        return Vec::new();
+    }
+    heights.into_iter().rev().collect()
+}
+
+/// Chooses the `libmpv` video track ID (`vid`) matching `pref`, or `None` for `"auto"` / single-variant streams.
+///
+/// Mirrors `components/player/quality.ts`:
+/// - `Highest`: picks the highest resolution (breaking ties by highest bitrate).
+/// - `MaxHeight(h)`: picks the highest resolution `<= h`, or the lowest available height if all exceed `h`.
+pub(crate) fn choose_video_track_id(tracks: &[MpvTrack], pref: QualityPref) -> Option<i64> {
+    let videos: Vec<&MpvTrack> = tracks
+        .iter()
+        .filter(|t| t.kind == "video" && t.demux_h > 0)
+        .collect();
+    let distinct: BTreeSet<i64> = videos.iter().map(|t| t.demux_h).collect();
+    if distinct.len() < 2 {
+        return None;
+    }
+    match pref {
+        QualityPref::Auto => None,
+        QualityPref::Highest => videos
+            .into_iter()
+            .max_by_key(|t| (t.demux_h, t.demux_bitrate))
+            .map(|t| t.id),
+        QualityPref::MaxHeight(limit) => {
+            let under = videos
+                .iter()
+                .copied()
+                .filter(|t| t.demux_h <= limit)
+                .max_by_key(|t| (t.demux_h, t.demux_bitrate));
+            under
+                .or_else(|| {
+                    videos
+                        .into_iter()
+                        .min_by_key(|t| (t.demux_h, -t.demux_bitrate))
+                })
+                .map(|t| t.id)
+        }
+    }
+}
+
+/// Telemetry snapshot aggregated from observed `libmpv` properties for `VideoPlayerEvents["info"]`.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct StreamTelemetry {
+    pub(crate) video_params: Value,
+    pub(crate) audio_params: Value,
+    pub(crate) video_codec: String,
+    pub(crate) audio_codec_name: String,
+    pub(crate) audio_codec_desc: String,
+    pub(crate) hwdec_current: String,
+    pub(crate) container_fps: f64,
+    pub(crate) estimated_vf_fps: f64,
+    pub(crate) video_bitrate: f64,
+    pub(crate) audio_bitrate: f64,
+    pub(crate) dropped_frames: i64,
+    pub(crate) display_hdr: Vec<String>,
+}
+
+impl StreamTelemetry {
+    /// Clears per-episode format fields while keeping the cached display HDR list.
+    pub(crate) fn reset_for_episode(&mut self) {
+        self.video_params = Value::Null;
+        self.audio_params = Value::Null;
+        self.video_codec.clear();
+        self.audio_codec_name.clear();
+        self.audio_codec_desc.clear();
+        self.hwdec_current.clear();
+        self.container_fps = 0.0;
+        self.estimated_vf_fps = 0.0;
+        self.video_bitrate = 0.0;
+        self.audio_bitrate = 0.0;
+        self.dropped_frames = 0;
+    }
+
+    /// Serializes into NTV's `StreamInfo` schema (`components/VideoPlayer.ts`).
+    pub(crate) fn to_json(&self) -> Value {
+        let video = self.video_json();
+        let audio = self.audio_json();
+        json!({
+            "video": video,
+            "audio": audio,
+            "droppedFrames": self.dropped_frames.max(0),
+            "displayHdr": self.display_hdr,
+        })
+    }
+
+    fn video_json(&self) -> Value {
+        let vp = self.video_params.as_object();
+        let width = vp
+            .and_then(|m| m.get("w"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let height = vp
+            .and_then(|m| m.get("h"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if width <= 0 && height <= 0 && self.video_codec.is_empty() {
+            return Value::Null;
+        }
+        let fps = if self.container_fps > 0.0 {
+            self.container_fps
+        } else if self.estimated_vf_fps > 0.0 {
+            self.estimated_vf_fps
+        } else {
+            0.0
+        };
+        let codec = format_video_codec(&self.video_codec);
+        let range = format_dynamic_range(vp);
+        let bit_depth = detect_bit_depth(vp);
+        let bitrate = if self.video_bitrate > 0.0 && self.video_bitrate.is_finite() {
+            self.video_bitrate.round() as i64
+        } else {
+            0
+        };
+        let decoder = format_video_decoder(&self.hwdec_current, &self.video_codec);
+        json!({
+            "width": width.max(0),
+            "height": height.max(0),
+            "frameRate": fps,
+            "codec": codec,
+            "range": range,
+            "bitDepth": bit_depth,
+            "bitrate": bitrate,
+            "decoder": decoder,
+        })
+    }
+
+    fn audio_json(&self) -> Value {
+        let ap = self.audio_params.as_object();
+        let sample_rate = ap
+            .and_then(|m| m.get("samplerate"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let channel_count = ap
+            .and_then(|m| m.get("channel-count"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if sample_rate <= 0 && channel_count <= 0 && self.audio_codec_name.is_empty() {
+            return Value::Null;
+        }
+        let codec = format_audio_codec(&self.audio_codec_name);
+        let channels = format_channels(channel_count);
+        let bitrate = if self.audio_bitrate > 0.0 && self.audio_bitrate.is_finite() {
+            self.audio_bitrate.round() as i64
+        } else {
+            0
+        };
+        let decoder = format_audio_decoder(&self.audio_codec_name, &self.audio_codec_desc);
+        json!({
+            "codec": codec,
+            "channels": channels,
+            "sampleRate": sample_rate.max(0),
+            "bitrate": bitrate,
+            "decoder": decoder,
+        })
+    }
+}
+
+/// Conventional video codec name from FFmpeg/mpv codec identifier (`video-format` / `video-codec` / track `codec`).
+pub(crate) fn format_video_codec(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return String::new();
+    }
+    if lower.contains("h264") || lower.contains("avc") {
+        "H.264".to_owned()
+    } else if lower.contains("hevc") || lower.contains("h265") {
+        "HEVC".to_owned()
+    } else if lower.contains("vvc") || lower.contains("h266") {
+        "H.266".to_owned()
+    } else if lower.contains("av1") || lower.contains("dav1d") {
+        "AV1".to_owned()
+    } else if lower.contains("vp9") {
+        "VP9".to_owned()
+    } else if lower.contains("vp8") {
+        "VP8".to_owned()
+    } else if lower.contains("vp6") {
+        "VP6".to_owned()
+    } else if lower.contains("mpeg2") {
+        "MPEG-2".to_owned()
+    } else if lower.contains("mpeg1") {
+        "MPEG-1".to_owned()
+    } else if lower.contains("mpeg4") || lower.contains("divx") || lower.contains("xvid") {
+        "MPEG-4".to_owned()
+    } else if lower.contains("vc1") {
+        "VC-1".to_owned()
+    } else if lower.contains("wmv") {
+        "WMV".to_owned()
+    } else if lower.starts_with("rv") || lower.contains("realvideo") {
+        "RealVideo".to_owned()
+    } else if lower.contains("prores") {
+        "ProRes".to_owned()
+    } else if lower.contains("theora") {
+        "Theora".to_owned()
+    } else if lower.contains("flv1") || lower.contains("sorenson") {
+        "FLV".to_owned()
+    } else if lower.contains("h263") {
+        "H.263".to_owned()
+    } else if lower.contains("mjpeg") {
+        "MJPEG".to_owned()
+    } else {
+        raw.trim().to_ascii_uppercase()
+    }
+}
+
+/// Conventional audio codec name from FFmpeg/mpv `audio-codec-name` / track `codec`.
+pub(crate) fn format_audio_codec(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return String::new();
+    }
+    match lower.as_str() {
+        "aac" | "aac_latm" => "AAC".to_owned(),
+        "mp3" | "mp3float" => "MP3".to_owned(),
+        "mp2" | "mp2float" => "MP2".to_owned(),
+        "ac3" => "AC-3".to_owned(),
+        "eac3" => "E-AC-3".to_owned(),
+        "ac4" => "AC-4".to_owned(),
+        "truehd" => "TrueHD".to_owned(),
+        "mlp" => "MLP".to_owned(),
+        "dts" | "dca" => "DTS".to_owned(),
+        "flac" => "FLAC".to_owned(),
+        "alac" => "ALAC".to_owned(),
+        "opus" => "Opus".to_owned(),
+        "vorbis" => "Vorbis".to_owned(),
+        "wmav1" | "wmav2" => "WMA".to_owned(),
+        "wmapro" => "WMA Pro".to_owned(),
+        "wmalossless" => "WMA Lossless".to_owned(),
+        "cook" | "sipr" | "ra_144" | "ra_288" | "ralf" => "RealAudio".to_owned(),
+        "amr_nb" | "amr_wb" => "AMR".to_owned(),
+        "ape" => "APE".to_owned(),
+        "wavpack" => "WavPack".to_owned(),
+        "atrac3" | "atrac3p" => "ATRAC3".to_owned(),
+        _ if lower.starts_with("pcm_") => "PCM".to_owned(),
+        _ => raw.trim().to_ascii_uppercase(),
+    }
+}
+
+/// Localized channel count label (`Mono`, `Stereo`, `5.1`, `7.1`, or `N channels`).
+pub(crate) fn format_channels(count: i64) -> String {
+    match count {
+        1 => tr!("codec.mono"),
+        2 => tr!("codec.stereo"),
+        6 => "5.1".to_owned(),
+        8 => "7.1".to_owned(),
+        n if n > 0 => tr!("codec.channels", count = n),
+        _ => String::new(),
+    }
+}
+
+fn audio_detail(codec: Option<&str>, channels: i64) -> String {
+    let c = codec.map(format_audio_codec).unwrap_or_default();
+    let ch = format_channels(channels);
+    match (c.is_empty(), ch.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => c,
+        (true, false) => ch,
+        (false, false) => format!("{c} {ch}"),
+    }
+}
+
+fn format_dynamic_range(vp: Option<&serde_json::Map<String, Value>>) -> String {
+    let Some(vp) = vp else {
+        return "SDR".to_owned();
+    };
+    let colormatrix = vp.get("colormatrix").and_then(Value::as_str).unwrap_or("");
+    if colormatrix.eq_ignore_ascii_case("dolbyvision") {
+        if let Some(profile) = vp.get("dv-profile").and_then(Value::as_i64) {
+            return tr!("codec.dolby_vision_profile", profile = profile);
+        }
+        return tr!("codec.dolby_vision");
+    }
+    let gamma = vp.get("gamma").and_then(Value::as_str).unwrap_or("");
+    if gamma.eq_ignore_ascii_case("pq") {
+        return "HDR10".to_owned();
+    }
+    if gamma.eq_ignore_ascii_case("hlg") {
+        return "HLG".to_owned();
+    }
+    "SDR".to_owned()
+}
+
+fn detect_bit_depth(vp: Option<&serde_json::Map<String, Value>>) -> i64 {
+    let Some(vp) = vp else {
+        return 0;
+    };
+    for key in ["hw-pixelformat", "pixelformat"] {
+        if let Some(fmt) = vp.get(key).and_then(Value::as_str) {
+            let lower = fmt.to_ascii_lowercase();
+            if lower.contains("p12") || lower.contains("12le") || lower.contains("12be") {
+                return 12;
+            }
+            if lower.contains("p10")
+                || lower.contains("p010")
+                || lower.contains("10le")
+                || lower.contains("10be")
+            {
+                return 10;
+            }
+            if lower.contains("p16") || lower.contains("p016") {
+                return 16;
+            }
+            if lower.starts_with("yuv") || lower == "nv12" || lower == "nv21" {
+                return 8;
+            }
+        }
+    }
+    0
+}
+
+fn format_video_decoder(hwdec: &str, video_codec: &str) -> String {
+    let hw = hwdec.trim();
+    if !hw.is_empty() && !hw.eq_ignore_ascii_case("no") {
+        return format!("MediaCodec ({hw})");
+    }
+    let vc = video_codec.trim();
+    if vc.is_empty() {
+        return "FFmpeg (SW)".to_owned();
+    }
+    if vc.to_ascii_lowercase().contains("dav1d") {
+        return "dav1d (SW)".to_owned();
+    }
+    let short = vc.split_whitespace().next().unwrap_or(vc);
+    format!("FFmpeg ({short})")
+}
+
+fn format_audio_decoder(codec_name: &str, codec_desc: &str) -> String {
+    let name = codec_name.trim();
+    if !name.is_empty() {
+        return format!("FFmpeg ({name})");
+    }
+    let desc = codec_desc.trim();
+    if desc.is_empty() {
+        String::new()
+    } else {
+        format!("FFmpeg ({desc})")
+    }
+}
+
+fn track_label(
+    title: Option<&str>,
+    lang: Option<&str>,
+    codec: Option<&str>,
+    ordinal: usize,
+    is_audio: bool,
+) -> String {
+    if let Some(t) = title
+        && !t.trim().is_empty()
+    {
+        return t.trim().to_owned();
+    }
+    if let Some(l) = lang
+        && let Some(name) = language_display_name(l)
+    {
+        return name.to_owned();
+    }
+    if !is_audio
+        && let Some(c) = codec
+        && (c.eq_ignore_ascii_case("eia_608") || c.to_ascii_lowercase().contains("cea"))
+    {
+        return "CC".to_owned();
+    }
+    if is_audio {
+        tr!("codec.audio_track", number = ordinal)
+    } else {
+        tr!("codec.subtitle_track", number = ordinal)
+    }
+}
+
+/// Maps ISO 639-1 / 639-2 / BCP-47 language tags to a localized display name in the active UI language.
+pub(crate) fn language_display_name(raw: &str) -> Option<&'static str> {
+    language_display_name_for(raw, ntv_i18n::language())
+}
+
+fn language_display_name_for(raw: &str, lang: Language) -> Option<&'static str> {
+    let tag = raw.trim().to_ascii_lowercase();
+    if tag.is_empty() || tag == "und" || tag == "unknown" {
+        return None;
+    }
+    let zh = lang == Language::Zh;
+    let pick = |en: &'static str, cn: &'static str| Some(if zh { cn } else { en });
+    if tag.starts_with("zh-hans") || tag == "zh-cn" || tag == "chs" || tag == "sc" {
+        return pick("Chinese (Simplified)", "简体中文");
+    }
+    if tag.starts_with("zh-hant") || tag == "zh-tw" || tag == "zh-hk" || tag == "cht" || tag == "tc"
+    {
+        return pick("Chinese (Traditional)", "繁体中文");
+    }
+    let primary = tag.split(['-', '_']).next().unwrap_or(&tag);
+    match primary {
+        "zh" | "chi" | "zho" => pick("Chinese", "中文"),
+        "yue" => pick("Cantonese", "粤语"),
+        "en" | "eng" => pick("English", "英语"),
+        "ja" | "jpn" => pick("Japanese", "日语"),
+        "ko" | "kor" => pick("Korean", "韩语"),
+        "fr" | "fre" | "fra" => pick("French", "法语"),
+        "de" | "ger" | "deu" => pick("German", "德语"),
+        "es" | "spa" => pick("Spanish", "西班牙语"),
+        "it" | "ita" => pick("Italian", "意大利语"),
+        "pt" | "por" => pick("Portuguese", "葡萄牙语"),
+        "ru" | "rus" => pick("Russian", "俄语"),
+        "ar" | "ara" => pick("Arabic", "阿拉伯语"),
+        "hi" | "hin" => pick("Hindi", "印地语"),
+        "th" | "tha" => pick("Thai", "泰语"),
+        "vi" | "vie" => pick("Vietnamese", "越南语"),
+        "id" | "ind" => pick("Indonesian", "印尼语"),
+        "ms" | "msa" | "may" => pick("Malay", "马来语"),
+        "nl" | "nld" | "dut" => pick("Dutch", "荷兰语"),
+        "pl" | "pol" => pick("Polish", "波兰语"),
+        "tr" | "tur" => pick("Turkish", "土耳其语"),
+        "uk" | "ukr" => pick("Ukrainian", "乌克兰语"),
+        "sv" | "swe" => pick("Swedish", "瑞典语"),
+        "da" | "dan" => pick("Danish", "丹麦语"),
+        "no" | "nor" | "nb" | "nn" => pick("Norwegian", "挪威语"),
+        "fi" | "fin" => pick("Finnish", "芬兰语"),
+        "cs" | "ces" | "cze" => pick("Czech", "捷克语"),
+        "el" | "ell" | "gre" => pick("Greek", "希腊语"),
+        "he" | "heb" => pick("Hebrew", "希伯来语"),
+        "hu" | "hun" => pick("Hungarian", "匈牙利语"),
+        "ro" | "ron" | "rum" => pick("Romanian", "罗马尼亚语"),
+        _ => None,
+    }
+}
+
+fn non_empty_str(v: Option<&Value>) -> Option<String> {
+    v.and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::MediaSubtitleFormat;
+
+    #[test]
+    fn builds_audio_subtitle_and_video_quality_tracks() {
+        let raw = json!([
+            { "id": 1, "type": "video", "demux-w": 1920, "demux-h": 1080, "demux-bitrate": 6000000, "selected": true },
+            { "id": 2, "type": "video", "demux-w": 1280, "demux-h": 720, "demux-bitrate": 2500000, "selected": false },
+            { "id": 1, "type": "audio", "lang": "eng", "codec": "truehd", "demux-channel-count": 8, "selected": true },
+            { "id": 2, "type": "audio", "lang": "jpn", "codec": "aac", "demux-channel-count": 2, "selected": false },
+            { "id": 1, "type": "sub", "title": "Signs & Songs", "lang": "eng", "codec": "ass", "selected": false }
+        ]);
+        let parsed = parse_track_list(&raw);
+        let ext = vec![ExternalSub {
+            index: 0,
+            url: "https://a.com/zh.srt".to_owned(),
+            name: Some("简体中文".to_owned()),
+            language: Some("zh-Hans".to_owned()),
+            format: MediaSubtitleFormat::Srt,
+            mpv_sid: None,
+        }];
+        let event = build_tracks_event(&parsed, &ext);
+        let eng = language_display_name("eng").unwrap();
+        let jpn = language_display_name("jpn").unwrap();
+        let stereo = tr!("codec.stereo");
+        assert_eq!(event["audio"][0]["id"], "a:1");
+        assert_eq!(event["audio"][0]["label"], format!("{eng} · TrueHD 7.1"));
+        assert_eq!(event["audio"][1]["label"], format!("{jpn} · AAC {stereo}"));
+        assert_eq!(event["text"][0]["id"], "s:1");
+        assert_eq!(event["text"][0]["label"], "Signs & Songs");
+        assert_eq!(event["text"][1]["id"], "ext:0");
+        assert_eq!(event["text"][1]["label"], "简体中文");
+        assert_eq!(event["textOff"], true);
+        assert_eq!(event["video"], json!([1080, 720]));
+        assert_eq!(
+            language_display_name_for("eng", Language::En),
+            Some("English")
+        );
+        assert_eq!(language_display_name_for("eng", Language::Zh), Some("英语"));
+        assert_eq!(
+            language_display_name_for("zh-Hans", Language::Zh),
+            Some("简体中文")
+        );
+    }
+
+    #[test]
+    fn quality_selection_matches_tier_rules() {
+        let raw = json!([
+            { "id": 1, "type": "video", "demux-h": 2160, "demux-bitrate": 15000000 },
+            { "id": 2, "type": "video", "demux-h": 1080, "demux-bitrate": 5000000 },
+            { "id": 3, "type": "video", "demux-h": 720, "demux-bitrate": 2000000 }
+        ]);
+        let tracks = parse_track_list(&raw);
+        assert_eq!(choose_video_track_id(&tracks, QualityPref::Auto), None);
+        assert_eq!(
+            choose_video_track_id(&tracks, QualityPref::Highest),
+            Some(1)
+        );
+        assert_eq!(
+            choose_video_track_id(&tracks, QualityPref::MaxHeight(1080)),
+            Some(2)
+        );
+        assert_eq!(
+            choose_video_track_id(&tracks, QualityPref::MaxHeight(480)),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn telemetry_formats_hdr_bit_depth_and_decoders() {
+        let t = StreamTelemetry {
+            video_params: json!({
+                "w": 3840,
+                "h": 2160,
+                "gamma": "pq",
+                "pixelformat": "p010"
+            }),
+            audio_params: json!({
+                "samplerate": 48000,
+                "channel-count": 6
+            }),
+            video_codec: "hevc (HEVC)".to_owned(),
+            audio_codec_name: "eac3".to_owned(),
+            audio_codec_desc: "ATSC A/52B".to_owned(),
+            hwdec_current: "no".to_owned(),
+            container_fps: 23.976,
+            estimated_vf_fps: 24.0,
+            video_bitrate: 18_500_000.0,
+            audio_bitrate: 640_000.0,
+            dropped_frames: 2,
+            display_hdr: vec!["HDR10".to_owned(), "HLG".to_owned()],
+        };
+        let out = t.to_json();
+        assert_eq!(out["video"]["width"], 3840);
+        assert_eq!(out["video"]["codec"], "HEVC");
+        assert_eq!(out["video"]["range"], "HDR10");
+        assert_eq!(out["video"]["bitDepth"], 10);
+        assert_eq!(out["video"]["decoder"], "FFmpeg (hevc)");
+        assert_eq!(out["audio"]["codec"], "E-AC-3");
+        assert_eq!(out["audio"]["channels"], "5.1");
+        assert_eq!(out["audio"]["decoder"], "FFmpeg (eac3)");
+        assert_eq!(out["droppedFrames"], 2);
+        assert_eq!(out["displayHdr"], json!(["HDR10", "HLG"]));
+    }
+
+    #[test]
+    fn enriches_missing_and_und_bluray_track_languages_by_demux_id() {
+        let raw = json!([
+            { "id": 1, "type": "video", "demux-id": 0x1011, "demux-h": 2160, "selected": true },
+            { "id": 1, "type": "audio", "demux-id": 0x1100, "codec": "truehd", "demux-channel-count": 8, "selected": true },
+            { "id": 2, "type": "audio", "demux-id": 0x1101, "lang": "und", "codec": "ac3", "demux-channel-count": 6, "selected": false },
+            { "id": 3, "type": "audio", "demux-id": 0x1102, "lang": "fra", "codec": "dts", "demux-channel-count": 6, "selected": false },
+            { "id": 1, "type": "sub", "demux-id": 0x1200, "codec": "hdmv_pgs_subtitle", "selected": false },
+            { "id": 2, "type": "sub", "demux-id": 0x1201, "external": true, "codec": "subrip", "selected": false },
+            { "id": 3, "type": "sub", "codec": "hdmv_pgs_subtitle", "selected": false }
+        ]);
+        let pid_langs = parse_disc_track_languages(
+            r#"{"4113":"eng","4352":"eng","4353":"zho","4354":"jpn","4608":"jpn","4609":"kor","bad":"eng","-1":"eng","4700":"und"}"#,
+        );
+        assert_eq!(pid_langs.get(&0x1100).map(String::as_str), Some("eng"));
+        assert_eq!(pid_langs.get(&0x1101).map(String::as_str), Some("zho"));
+        assert_eq!(pid_langs.get(&0x1200).map(String::as_str), Some("jpn"));
+        assert!(!pid_langs.contains_key(&-1));
+        assert!(!pid_langs.contains_key(&4700));
+
+        let mut tracks = parse_track_list(&raw);
+        enrich_track_languages(&mut tracks, &pid_langs);
+
+        // Video and external subtitle tracks are never mutated.
+        assert_eq!(tracks[0].lang, None);
+        assert_eq!(tracks[5].lang, None);
+        // Existing non-und container language is preserved.
+        assert_eq!(tracks[3].lang.as_deref(), Some("fra"));
+        // Track without demux-id stays unenriched.
+        assert_eq!(tracks[6].lang, None);
+        // Embedded audio/subtitle tracks with missing or `und` lang get MPLS language by PID.
+        assert_eq!(tracks[1].lang.as_deref(), Some("eng"));
+        assert_eq!(tracks[2].lang.as_deref(), Some("zho"));
+        assert_eq!(tracks[4].lang.as_deref(), Some("jpn"));
+
+        let event = build_tracks_event(&tracks, &[]);
+        let eng = language_display_name("eng").unwrap();
+        let zho = language_display_name("zho").unwrap();
+        let fra = language_display_name("fra").unwrap();
+        let jpn = language_display_name("jpn").unwrap();
+        assert_eq!(event["audio"][0]["label"], format!("{eng} · TrueHD 7.1"));
+        assert_eq!(event["audio"][1]["label"], format!("{zho} · AC-3 5.1"));
+        assert_eq!(event["audio"][2]["label"], format!("{fra} · DTS 5.1"));
+        assert_eq!(event["text"][0]["label"], jpn);
+    }
+
+    #[test]
+    fn parse_disc_track_languages_handles_invalid_inputs() {
+        assert!(parse_disc_track_languages("").is_empty());
+        assert!(parse_disc_track_languages("not json").is_empty());
+        assert!(parse_disc_track_languages("[]").is_empty());
+    }
+
+    #[test]
+    fn format_video_decoder_handles_zero_copy_copy_and_software() {
+        // Zero-copy MediaCodec (AImageReader + EGL interop) and frame-copy MediaCodec.
+        assert_eq!(
+            format_video_decoder("mediacodec", "h264 (H.264 / AVC)"),
+            "MediaCodec (mediacodec)"
+        );
+        assert_eq!(
+            format_video_decoder(" mediacodec ", "hevc (HEVC)"),
+            "MediaCodec (mediacodec)"
+        );
+        assert_eq!(
+            format_video_decoder("mediacodec-copy", "hevc (HEVC)"),
+            "MediaCodec (mediacodec-copy)"
+        );
+
+        // Software fallback: `hwdec-current` == "no" or unavailable (None -> "").
+        assert_eq!(format_video_decoder("no", "hevc (HEVC)"), "FFmpeg (hevc)");
+        assert_eq!(format_video_decoder("NO", "h264 (H.264)"), "FFmpeg (h264)");
+        assert_eq!(format_video_decoder("", "h264 (H.264)"), "FFmpeg (h264)");
+        assert_eq!(
+            format_video_decoder("", "libdav1d (dav1d AV1 decoder)"),
+            "dav1d (SW)"
+        );
+        assert_eq!(
+            format_video_decoder("no", "libdav1d (dav1d AV1 decoder)"),
+            "dav1d (SW)"
+        );
+        assert_eq!(format_video_decoder("", ""), "FFmpeg (SW)");
+
+        // End-to-end telemetry serialization for zero-copy `mediacodec` and `mediacodec-copy`.
+        let mut telemetry = StreamTelemetry {
+            video_params: json!({
+                "w": 1920,
+                "h": 1080,
+                "pixelformat": "mediacodec",
+                "hw-pixelformat": "nv12"
+            }),
+            video_codec: "h264 (H.264 / AVC / MPEG-4 AVC)".to_owned(),
+            hwdec_current: "mediacodec".to_owned(),
+            ..Default::default()
+        };
+        let zero_copy = telemetry.to_json();
+        assert_eq!(zero_copy["video"]["decoder"], "MediaCodec (mediacodec)");
+        assert_eq!(zero_copy["video"]["bitDepth"], 8);
+
+        telemetry.hwdec_current = "mediacodec-copy".to_owned();
+        assert_eq!(
+            telemetry.to_json()["video"]["decoder"],
+            "MediaCodec (mediacodec-copy)"
+        );
+
+        telemetry.hwdec_current.clear();
+        assert_eq!(telemetry.to_json()["video"]["decoder"], "FFmpeg (h264)");
+    }
+}

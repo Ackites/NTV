@@ -1,4 +1,4 @@
-// The TSX declaration of the `ntv.player` native player component (ext/ntv-player, Media3 ExoPlayer on Android).
+// The TSX declaration of the `ntv.player` native player component (ext/ntv-player, unified LGPL libmpv on Android).
 // The props match set_prop in ext/ntv-player/src/android.rs and the events match emit in NtvPlayerView.java.
 // media is this episode (URL, headers, transfer settings): the same key with only a new URL or headers is a renewal, where the player does not reload but carries on;
 // an expired range transfer link sends expired and the playback page resolves a new URL and hands back media with the same key.
@@ -90,7 +90,7 @@ export interface VideoPlayerEvents {
   load: { duration: number; size: { width: number; height: number } };
   progress: { currentTime: number; duration: number };
   buffer: { isBuffering: boolean };
-  /** code: ExoPlayer's error code name (such as ERROR_CODE_IO_BAD_HTTP_STATUS); status: the HTTP status code, when there is one. */
+  /** code: normalized playback error code (such as ERROR_CODE_IO_BAD_HTTP_STATUS); status: the HTTP status code, when there is one. */
   /** `reason`: a reason the player can show the user directly (an SMB login failure, say), sometimes preferred for display. */
   error: { message: string; code?: string; status?: number; reason?: string };
   end: Record<string, never>;

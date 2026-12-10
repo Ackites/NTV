@@ -640,6 +640,11 @@ public final class CastProxy {
         out.flush();
     }
 
+    /** Package-private wrapper so {@link LocalMediaProxy} shares the exact Rust HLS rewriter &amp; ad stripper. */
+    static byte[] rewritePlaylist(String url, byte[] bytes, String base, boolean relay) {
+        return nativeRewrite(url, bytes, base, relay);
+    }
+
     /**
      * Implemented in Rust (ntv-player's android.rs → cast::rewrite): rewrites raw UTF-8 playlist bytes for the TV.
      * Returns `[u32 BE playlist_len][playlist UTF-8][route + ' ' + target1]\0[...]` in one JNI array; null on failure.

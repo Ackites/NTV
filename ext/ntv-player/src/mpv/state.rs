@@ -1,0 +1,247 @@
+//! Pure playback configuration and property calculation helpers for the `libmpv` backend.
+//!
+//! Keeps option mapping (`decoderMode`, `resizeMode`, `subtitleStyle`, `subtitleInset`, `quality`,
+//! `rate`, audio/subtitle delays) deterministic and testable on the host without an Android runtime.
+
+use serde::Deserialize;
+
+use crate::media::{MediaSubtitle, MediaSubtitleFormat};
+
+/// Video decoding mode matching `store/player-prefs.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum DecoderMode {
+    /// Hardware MediaCodec (zero-copy `aimagereader` first, frame-copy fallback) with automatic
+    /// fallback to FFmpeg/`dav1d` CPU software decode.
+    #[default]
+    Auto,
+    /// Pure CPU FFmpeg/`dav1d` software decode (`hwdec=no`).
+    Software,
+}
+
+impl DecoderMode {
+    pub(crate) fn parse(raw: &str) -> Self {
+        if raw.trim().eq_ignore_ascii_case("software") {
+            Self::Software
+        } else {
+            Self::Auto
+        }
+    }
+
+    /// The `libmpv` `hwdec` property value for this mode.
+    ///
+    /// Uses `mediacodec,mediacodec-copy` in `Auto` mode for a 3-tier fallback chain:
+    /// 1. Zero-copy `mediacodec` via Android NDK `AImageReader` + `AHardwareBuffer` EGL interop
+    ///    (`hwdec_aimagereader` on `vo=gpu`/`vo=gpu-next`, Android API 26+);
+    /// 2. Frame-copy `mediacodec-copy` when zero-copy is unavailable (e.g. `vo=null` during
+    ///    background playback, missing EGL interop, or surface contention);
+    /// 3. FFmpeg/`dav1d` CPU software decode via `vd-lavc-software-fallback=yes` whenever hardware
+    ///    rejects a codec or profile (Hi10P, 10-bit H.264, High 4:4:4, RV40, WMV, VC-1, etc.).
+    pub(crate) fn mpv_hwdec(self) -> &'static str {
+        match self {
+            Self::Auto => "mediacodec,mediacodec-copy",
+            Self::Software => "no",
+        }
+    }
+}
+
+/// Aspect / scaling mode matching `store/player-prefs.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ResizeMode {
+    #[default]
+    Fit,
+    Fill,
+    Aspect16x9,
+    Aspect4x3,
+}
+
+impl ResizeMode {
+    pub(crate) fn parse(raw: &str) -> Self {
+        match raw.trim() {
+            "fill" => Self::Fill,
+            "16:9" => Self::Aspect16x9,
+            "4:3" => Self::Aspect4x3,
+            _ => Self::Fit,
+        }
+    }
+
+    /// Returns `(panscan, video-aspect-override)` for `libmpv`.
+    pub(crate) fn mpv_properties(self) -> (f64, &'static str) {
+        match self {
+            Self::Fit => (0.0, "-1"),
+            Self::Fill => (1.0, "-1"),
+            Self::Aspect16x9 => (0.0, "16:9"),
+            Self::Aspect4x3 => (0.0, "4:3"),
+        }
+    }
+}
+
+/// Quality preference matching `store/player-prefs.ts` (`"auto"`, `"highest"`, or a target height in pixels).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum QualityPref {
+    #[default]
+    Auto,
+    Highest,
+    MaxHeight(i64),
+}
+
+impl QualityPref {
+    pub(crate) fn parse(raw: &str) -> Self {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("highest") {
+            return Self::Highest;
+        }
+        if let Ok(h) = trimmed.parse::<i64>()
+            && h > 0
+        {
+            return Self::MaxHeight(h);
+        }
+        Self::Auto
+    }
+}
+
+/// Text subtitle appearance matching `VideoPlayerProps["subtitleStyle"]`.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub(crate) struct SubtitleStyle {
+    #[serde(default = "default_scale")]
+    pub(crate) scale: f64,
+    #[serde(default)]
+    pub(crate) box_bg: bool,
+}
+
+fn default_scale() -> f64 {
+    1.0
+}
+
+impl Default for SubtitleStyle {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            box_bg: false,
+        }
+    }
+}
+
+impl SubtitleStyle {
+    pub(crate) fn parse_json(json: &str) -> Self {
+        #[derive(Deserialize)]
+        struct Raw {
+            #[serde(default = "default_scale")]
+            scale: f64,
+            #[serde(default, rename = "box")]
+            box_bg: bool,
+        }
+        serde_json::from_str::<Raw>(json)
+            .map(|r| Self {
+                scale: if r.scale.is_finite() {
+                    r.scale.clamp(0.5, 2.0)
+                } else {
+                    1.0
+                },
+                box_bg: r.box_bg,
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// Clamps playback speed to `[0.25, 4.0]`.
+pub(crate) fn clamp_rate(rate: f64) -> f64 {
+    if rate.is_finite() {
+        rate.clamp(0.25, 4.0)
+    } else {
+        1.0
+    }
+}
+
+/// Clamps audio or subtitle delay (seconds) to `[-10.0, 10.0]`.
+pub(crate) fn clamp_delay(seconds: f64) -> f64 {
+    if seconds.is_finite() {
+        seconds.clamp(-10.0, 10.0)
+    } else {
+        0.0
+    }
+}
+
+/// Converts a bottom avoidance inset (px) relative to the player view height (px) into `libmpv`'s `sub-margin-y`
+/// (which is expressed on a 720p virtual canvas, with a 22-unit floor when controls are hidden).
+pub(crate) fn subtitle_margin_y(inset_px: f64, view_height_px: i32) -> i64 {
+    const BASE_MARGIN: f64 = 22.0;
+    const MAX_MARGIN: f64 = 320.0;
+    if !inset_px.is_finite() || inset_px <= 0.0 || view_height_px <= 0 {
+        return BASE_MARGIN as i64;
+    }
+    let extra = (inset_px / f64::from(view_height_px)) * 720.0;
+    (BASE_MARGIN + extra).round().clamp(BASE_MARGIN, MAX_MARGIN) as i64
+}
+
+/// External subtitle sidecar registered for the current episode, loaded lazily on selection.
+#[derive(Debug, Clone)]
+pub(crate) struct ExternalSub {
+    pub(crate) index: usize,
+    pub(crate) url: String,
+    pub(crate) name: Option<String>,
+    pub(crate) language: Option<String>,
+    pub(crate) format: MediaSubtitleFormat,
+    /// `libmpv` `sid` assigned once loaded via `sub-add`, or `None` while still lazy.
+    pub(crate) mpv_sid: Option<i64>,
+}
+
+impl ExternalSub {
+    pub(crate) fn from_media(subtitles: &[MediaSubtitle]) -> Vec<Self> {
+        subtitles
+            .iter()
+            .enumerate()
+            .map(|(index, s)| Self {
+                index,
+                url: s.url.clone(),
+                name: s.name.clone(),
+                language: s.language.clone(),
+                format: s.format,
+                mpv_sid: None,
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decoder_mode_mapping() {
+        assert_eq!(DecoderMode::parse("auto"), DecoderMode::Auto);
+        assert_eq!(DecoderMode::parse(""), DecoderMode::Auto);
+        assert_eq!(DecoderMode::parse("software"), DecoderMode::Software);
+        assert_eq!(DecoderMode::parse("SOFTWARE"), DecoderMode::Software);
+        assert_eq!(DecoderMode::Auto.mpv_hwdec(), "mediacodec,mediacodec-copy");
+        assert_eq!(DecoderMode::Software.mpv_hwdec(), "no");
+    }
+
+    #[test]
+    fn resize_mode_mapping() {
+        assert_eq!(ResizeMode::parse("fit").mpv_properties(), (0.0, "-1"));
+        assert_eq!(ResizeMode::parse("fill").mpv_properties(), (1.0, "-1"));
+        assert_eq!(ResizeMode::parse("16:9").mpv_properties(), (0.0, "16:9"));
+        assert_eq!(ResizeMode::parse("4:3").mpv_properties(), (0.0, "4:3"));
+    }
+
+    #[test]
+    fn quality_pref_parsing() {
+        assert_eq!(QualityPref::parse("auto"), QualityPref::Auto);
+        assert_eq!(QualityPref::parse("highest"), QualityPref::Highest);
+        assert_eq!(QualityPref::parse("720"), QualityPref::MaxHeight(720));
+        assert_eq!(QualityPref::parse("-10"), QualityPref::Auto);
+        assert_eq!(QualityPref::parse("bogus"), QualityPref::Auto);
+    }
+
+    #[test]
+    fn subtitle_style_and_margin() {
+        let style = SubtitleStyle::parse_json(r#"{"scale":1.5,"box":true}"#);
+        assert_eq!(style.scale, 1.5);
+        assert!(style.box_bg);
+        let clamped = SubtitleStyle::parse_json(r#"{"scale":9.0,"box":false}"#);
+        assert_eq!(clamped.scale, 2.0);
+        assert!(!clamped.box_bg);
+        assert_eq!(subtitle_margin_y(0.0, 1080), 22);
+        assert_eq!(subtitle_margin_y(168.0, 1080), 134);
+    }
+}

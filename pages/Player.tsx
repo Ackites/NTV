@@ -44,7 +44,7 @@ import { fetchDetail } from "../store/catalog";
 import { completedDownloadFor, downloadedSourceName } from "../store/downloads";
 import { imageReferer, pluginById } from "../store/plugins";
 import { instanceById } from "../store/instances";
-import { playbackRate, quality, resizeMode, setSkip, subtitleStyle } from "../store/player-prefs";
+import { decoderMode, playbackRate, quality, resizeMode, setSkip, subtitleStyle } from "../store/player-prefs";
 import type { MediaSnapshot } from "../store/snapshot";
 import { Button, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, Spinner, TABLET, wideLayout } from "../ui";
 import { t } from "../lib/i18n";
@@ -326,6 +326,7 @@ export function Player(props: {
                 paused={session.paused() || casting.castingTo() !== null}
                 rate={session.rate()}
                 resizeMode={resizeMode()}
+                decoderMode={decoderMode()}
                 subtitleInset={controls() ? SUBTITLE_INSET_CONTROLS : 0}
                 quality={quality()}
                 subtitleStyle={subtitleStyle()}
