@@ -14,7 +14,11 @@
   },
   "rust": [
     "ext/ntv-native",
-    "ext/ntv-player"
+    "ext/ntv-player",
+    "ext/ntv-torrent"
+  ],
+  "schemes": [
+    "stremio"
   ],
   "android": {
     "launchScreen": {
