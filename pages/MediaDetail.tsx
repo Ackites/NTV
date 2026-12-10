@@ -1,7 +1,7 @@
 // A media detail. The title, poster and backdrop from the card stand in before the information loads. Two layouts switch on rotation without losing playback state:
 // - portrait (phone / upright tablet): large backdrop fading into background with centered title, facts, genres, PlayActions, then seasons/episodes and body.
 // - side column (sideways tablet): full-screen backdrop fading from left and bottom with a left column holding title, facts, genres, 3-line synopsis and PlayActions.
-// The body draws the plugin's sections in order (built-in sections use detail's own data; failed/empty on-demand sections stay hidden).
+// Supports both NTV catalog plugins and Stremio addons (`stremio:<instanceId>` via `lib/stremio-meta.ts`), running NTV.Source and Stremio stream pipelines in parallel.
 import { computed, effect, type JSX, resource, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { MediaDetail as Detail, Season, Section } from "ntv-native";
 import { MediaRow } from "../components/MediaRow";
@@ -14,6 +14,12 @@ import { TextBlock } from "../components/sections/text";
 import { errorMessage } from "../lib/error";
 import { t, tn } from "../lib/i18n";
 import { type MatchTarget, matchTargetOf, titleTarget } from "../lib/match/target";
+import { isStremioCatalog } from "../lib/stremio-match";
+import {
+  fetchStremioMediaDetail,
+  type StremioMediaDetailResult,
+  videosForSeason,
+} from "../lib/stremio-meta";
 import { nav } from "../nav";
 import { type Binding, setBinding } from "../store/bindings";
 import { fetchDetail, fetchRelated } from "../store/catalog";
@@ -30,14 +36,36 @@ const MAX_STILLS = 12;
 const SIDE_HERO_HEIGHT = 0.84;
 const POINTER_NONE = { pointerEvents: "none" } as const;
 
+type DetailPayload = { kind: "ntv"; detail: Detail | null } | { kind: "stremio"; result: StremioMediaDetailResult | null };
+
 export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
   const show = { catalog: props.catalog, id: props.id };
-  const plugin = pluginById(props.catalog);
+  const isStremio = isStremioCatalog(props.catalog);
+  const plugin = isStremio ? undefined : pluginById(props.catalog);
   const referer = plugin ? imageReferer(plugin) : null;
-  const detail = resource(
-    () => (plugin ? props.id : null),
-    (id, { signal }) => fetchDetail(plugin!, id, signal),
+
+  const detailRes = resource(
+    () => (isStremio || plugin ? props.id : null),
+    async (id, { signal }): Promise<DetailPayload> => {
+      if (isStremio) {
+        const result = await fetchStremioMediaDetail(props.catalog, id, undefined, signal);
+        return { kind: "stremio", result };
+      }
+      const d = await fetchDetail(plugin!, id, signal);
+      return { kind: "ntv", detail: d };
+    },
   );
+
+  const stremioMeta = computed<StremioMediaDetailResult | null>(() => {
+    const payload = detailRes();
+    return payload?.kind === "stremio" ? payload.result : null;
+  });
+  const detail = computed<Detail | null | undefined>(() => {
+    const payload = detailRes();
+    if (!payload) return undefined;
+    return payload.kind === "stremio" ? (payload.result?.detail ?? null) : payload.detail;
+  });
+
   const media = computed(() => detail()?.media);
   const title = computed(() => media()?.title ?? props.title);
   const backdrop = computed(() => media()?.backdrop ?? props.backdrop ?? media()?.poster ?? props.poster ?? null);
@@ -54,6 +82,27 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
     const want = chosen() ?? props.season ?? lastSeasonOf(show);
     return list.find((s) => s.number === want) ?? list[0];
   });
+  /** Effective season number even for single-season series (for episode chips & Stremio video IDs). */
+  const activeSeasonNumber = computed<number | null>(() => {
+    const s = season();
+    if (s) return s.number;
+    const allSeasons = detail()?.seasons ?? [];
+    return allSeasons.length === 1 ? allSeasons[0].number : null;
+  });
+  /** Stremio `meta.videos[]` filtered to the active season. */
+  const stremioVideos = computed(() => {
+    const meta = stremioMeta();
+    return meta ? videosForSeason(meta, activeSeasonNumber()) : [];
+  });
+  /** Episode count of the active season (for TMDB/Douban TV shows with Stremio stream addons). */
+  const seasonEpisodeCount = computed<number | null>(() => {
+    const s = season();
+    if (s?.episodeCount) return s.episodeCount;
+    const d = detail();
+    if (!d || d.media.kind !== "tv") return null;
+    if (d.seasons.length === 1 && d.seasons[0].episodeCount) return d.seasons[0].episodeCount;
+    return d.episodeCount ?? null;
+  });
   /** Snapshot for history, downloads and bindings, falling back to card info before details load. */
   const snapshot = computed<MediaSnapshot>(() => {
     const m = media();
@@ -64,17 +113,22 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
   const target = computed<MatchTarget | null>(() => {
     const d = detail();
     if (d) return matchTargetOf(d, season());
-    return detail.loading() ? null : titleTarget(props.title);
+    return detailRes.loading() ? null : titleTarget(props.title);
   });
   // Opened from the library: wait for details so multi-season binding targets the right season
   let preferred = false;
   effect(() => {
-    if (preferred || !props.prefer || detail.loading()) return;
+    if (preferred || !props.prefer || detailRes.loading()) return;
     preferred = true;
     const s = snapshot();
     untracked(() => setBinding({ catalog: s.catalog, id: s.id, season: s.season ?? null }, props.prefer!));
   });
-  const playback = createPlaybackController({ media: snapshot, target });
+  const playback = createPlaybackController({
+    media: snapshot,
+    target,
+    detail: () => (isStremio ? stremioMeta() : detail()),
+    defaultVideoId: () => stremioMeta()?.defaultVideoId ?? null,
+  });
 
   const Favorite = () => {
     const favorite = () => isFavorite(show);
@@ -92,7 +146,8 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
       />
     );
   };
-  const hero = { title, backdrop, referer, detail: () => detail(), plugin };
+  const sourceName = computed(() => plugin?.manifest.name ?? stremioMeta()?.addonName ?? "");
+  const hero = { title, backdrop, referer, detail: () => detail(), sourceName };
 
   return (
     <Page title={title()} bar="overlay" onBack={() => nav.pop()}>
@@ -124,19 +179,26 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
           </If>
 
           <View class={`gap-7 pt-7 ${PAGE_END}`}>
-            <EpisodeRows playback={playback} seasons={seasons()} onSeason={(n) => chosen.set(n)} />
+            <EpisodeRows
+              playback={playback}
+              seasons={seasons()}
+              onSeason={(n) => chosen.set(n)}
+              stremioVideos={stremioVideos()}
+              episodeCount={seasonEpisodeCount()}
+              seasonNumber={activeSeasonNumber()}
+            />
             <If
-              when={!detail.error()}
+              when={!detailRes.error()}
               else={
-                <Empty icon="alert" title={t("media.load_failed")} description={errorMessage(detail.error())}>
-                  <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => detail.refetch()} />
+                <Empty icon="alert" title={t("media.load_failed")} description={errorMessage(detailRes.error())}>
+                  <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => detailRes.refetch()} />
                 </Empty>
               }
             >
               <If
                 when={detail()}
                 else={
-                  <If when={detail.loading()}>
+                  <If when={detailRes.loading()}>
                     <View class={`gap-2 ${GUTTER_X}`}>
                       <Skeleton class="h-4 w-full" />
                       <Skeleton class="h-4 w-11/12" />
@@ -150,7 +212,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
                     <Each of={d().sections} key={(s) => s.id}>
                       {(section) => (
                         <DetailSection
-                          plugin={plugin!}
+                          plugin={plugin}
                           id={props.id}
                           detail={d()}
                           referer={referer}
@@ -179,7 +241,7 @@ interface HeroProps {
   backdrop: () => string | null;
   referer: string | null;
   detail: () => Detail | null | undefined;
-  plugin: Plugin | undefined;
+  sourceName: () => string;
 }
 
 function SideHero(props: HeroProps & { children: JSX.Element }) {
@@ -232,7 +294,11 @@ function HeroHeading(props: HeroProps & { align: "center" | "start" }) {
               <View class={`flex-row flex-wrap items-center gap-x-2 gap-y-1 ${start() ? "" : "justify-center"}`}>
                 <Text class="text-[15px] text-muted-foreground line-clamp-1">{meta()}</Text>
                 <If when={d().media.rating}>
-                  {(rating) => <Badge label={`${props.plugin?.manifest.name ?? ""} ${rating().toFixed(1)}`} variant="outline" />}
+                  {(rating) => {
+                    const name = props.sourceName().trim();
+                    const label = name ? `${name} ${rating().toFixed(1)}` : rating().toFixed(1);
+                    return <Badge label={label} variant="outline" />;
+                  }}
                 </If>
               </View>
               <If when={d().genres.length > 0}>
@@ -258,7 +324,7 @@ function RelatedRow(props: { plugin: Plugin; id: string; title: string }) {
   );
 }
 
-function DetailSection(props: { plugin: Plugin; id: string; detail: Detail; referer: string | null; overview: boolean; section: Section }) {
+function DetailSection(props: { plugin?: Plugin; id: string; detail: Detail; referer: string | null; overview: boolean; section: Section }) {
   const d = props.detail;
   const title = (fallback: string) => props.section.title || fallback;
   const people = computed(() => creditsOf(props.detail));
@@ -282,8 +348,8 @@ function DetailSection(props: { plugin: Plugin; id: string; detail: Detail; refe
         </If>
       );
     case "related":
-      return <RelatedRow plugin={props.plugin} id={props.id} title={title(t("sections.related"))} />;
+      return props.plugin ? <RelatedRow plugin={props.plugin} id={props.id} title={title(t("sections.related"))} /> : null;
     default:
-      return <SectionBlock plugin={props.plugin} section={props.section} quiet />;
+      return props.plugin ? <SectionBlock plugin={props.plugin} section={props.section} quiet /> : null;
   }
 }

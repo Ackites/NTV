@@ -1,17 +1,19 @@
 // The play button and action buttons of the detail page: the play button (with a history it reads "继续播放 第02集 12:34" and carries the progress)
-// with a row of round action buttons below: the playback source (its current site written underneath and tapping it switches), downloads (opening the same bottom download panel as the playback page) and whatever the caller puts in (the favorite);
+// with a row of round action buttons below: playback source, Stremio streams (when Stremio stream addons or inline streams are available),
+// downloads (opening the same bottom download panel as the playback page) and whatever the caller puts in (the favorite);
 // only when nothing was found or something failed does a small line below give the reason.
 // align: center centers them (on a phone and an upright tablet, under the still) and start puts them left (in the side column of a sideways tablet).
 import { type JSX, Text, View } from "nsh";
+import { t } from "../../lib/i18n";
 import { ActionButton, Button, Panel } from "../../ui";
 import { DownloadPanel } from "../player/DownloadPanel";
+import { StreamPicker } from "../stremio/StreamPicker";
 import type { PlaybackController } from "./controller";
-import { t } from "../../lib/i18n";
 
 export function PlayActions(props: {
   playback: PlaybackController;
   align: "center" | "start";
-  /** The action buttons placed after "播放源" and "下载" (`ActionButton`). */
+  /** The action buttons placed after playback actions (`ActionButton`). */
   children?: JSX.Element;
 }) {
   const p = props.playback;
@@ -29,14 +31,26 @@ export function PlayActions(props: {
       />
       {/* Aligned left, the row moves 8 points left: each round button (48) is centered in a 64 wide cell, so the first one's left edge lines up with the play button */}
       <View class={`flex-row gap-1 ${start() ? "-ml-2 justify-start" : "justify-center"}`}>
-        <ActionButton
-          icon="server"
-          label={p.ready()?.source.instance.name ?? t("playback.source")}
-          accessibilityLabel={p.sourceLabel()}
-          disabled={!p.canChoose()}
-          onPress={p.choose}
-        />
-        <ActionButton icon="download" label={t("playback.download")} disabled={!p.canDownload()} onPress={p.download} />
+        <If when={!p.stremioOnly()}>
+          <ActionButton
+            icon="server"
+            label={p.ready()?.source.instance.name ?? t("playback.source")}
+            accessibilityLabel={p.sourceLabel()}
+            disabled={!p.canChoose()}
+            onPress={p.choose}
+          />
+        </If>
+        <If when={p.stremioAvailable()}>
+          <ActionButton
+            icon="bolt"
+            label={t("stremio.streams")}
+            accessibilityLabel={t("stremio.streams")}
+            onPress={p.openStreams}
+          />
+        </If>
+        <If when={!p.stremioOnly()}>
+          <ActionButton icon="download" label={t("playback.download")} disabled={!p.canDownload()} onPress={p.download} />
+        </If>
         {props.children}
       </View>
       <If when={p.note()}>
@@ -52,6 +66,17 @@ export function PlayActions(props: {
             </If>
           )}
         </If>
+      </Panel>
+      <Panel open={p.stremioOpen()} side="bottom" title={p.stremioPanelTitle()} onClose={p.closeStreams}>
+        <StreamPicker
+          groups={p.stremioGroups()}
+          loading={p.stremioLoading()}
+          error={p.stremioError()}
+          launchingStreamKey={p.stremioLaunchingKey()}
+          live={p.stremioLive()}
+          onSelect={(stream, group) => void p.selectStremioStream(stream, group)}
+          onRetry={(addonId) => void p.retryStreams(addonId)}
+        />
       </Panel>
     </View>
   );

@@ -1,59 +1,75 @@
 // The playback page: the video area (the gesture layer and the controls of components/player, hidden after 3 seconds without input) and below it "now playing" (the cover, the title, the source and the episode name,
-// the year, region, genres and rating from components/player/NowPlaying), the synopsis, the lines and episodes and the credits (the synopsis and credits coming from the media library plugin's detail);
-// when not full screen a blurred, darkened still fills the page behind (AmbientBackdrop). Everything is stacked vertically without columns, the whole page being one scroll view with the video as its first block:
-// - portrait (a phone or an upright tablet): the video is at the top and full width with the page not scrolling, and the content below sits in its own scroll view filling the space under the video.
-//   The video is not pinned with sticky, since nsh's content clipping (a scroll view only building native views for what is near the viewport) judges the views inside a sticky element by where they would be unpinned,
-//   so controls and spinners appearing after the page scrolls far would never be built (taps on the video doing nothing) and, with the video overlapping the content, the gesture layer would take no native presses and a tap on the video would hit the episodes underneath.
-// - a sideways tablet, not full screen: the video is a large rounded block between the page margins taking most of the first screen and scrolling with the page, where a vertical swipe over it scrolls too (changing no brightness or volume).
-// - the back button: on a phone it sits in the controls (appearing when a tap shows them, covering no picture) and on a tablet not full screen it is always at the video's top left (upright or sideways).
-// - full screen: the video block fills the screen with the page back at the top and not scrolling, and the back button sits in the controls.
-// The layouts only change sizes, class names and styles while the video stays the same node, so rotating and entering or leaving full screen never reloads it.
-// The state and rules of "now playing" (the episodes, resolving URLs, resuming, skipping the intro and end credits, recording the history, moving on when an episode ends, retrying after an error) are in components/player/session
-// while this only handles the layouts, the showing of the controls and the wiring of the parts.
-// Full screen locks landscape, hides the status bar and makes the back key leave it first; the episodes and the playback settings are a right side panel in full screen and on a tablet, while on an upright phone the settings are a bottom panel.
-// Casting (DLNA): the local player pauses and the picture becomes the casting controls (CastOverlay), a new episode is cast when one is picked, the next is cast when the TV finishes an episode,
-// the progress is recorded as usual, ending the cast carries on from the TV's position on the phone and leaving the page ends the cast.
-// In the background the player hooks up the system media session (controllable from the notification bar and the lock screen), local playback and casting both continue in the background and with the screen off, an episode ending moves on as usual
-// and the actions on the notification (media events) land on the local or the casting side as it stands (components/player/media-actions).
-// The hardware keyboard: space / K play and pause, ← / → back and forward 10 seconds, ↑ / ↓ the volume and F full screen (components/player/player-keys).
-import { cleanup, computed, effect, type NativeComponentRef, resource, Scroll, type ScrollRef, signal, Text, untracked, View, windowSize } from "nsh";
+// the year, region, genres and rating from components/player/NowPlaying), the synopsis, the lines and episodes and the credits (the synopsis and credits coming from the media library plugin's detail or Stremio `meta`);
+// when not full screen a blurred, darkened still fills the page behind (AmbientBackdrop).
+// Supports both NTV.Source playback and Stremio streams (direct URL, P2P BitTorrent with live TorrentHud, Live TV without watch-progress history,
+// runtime Stremio subtitle injection on start & `onVideoHash`, `bingeGroup` auto-next episode switching, and in-player StreamPicker switching).
+import { batch, cleanup, computed, effect, type NativeComponentRef, resource, Scroll, type ScrollRef, signal, Text, untracked, View, windowSize } from "nsh";
 import { NavPage } from "nsh/base";
-import type { PlayLine } from "ntv-native";
-import { lineCanPlay } from "../lib/playability";
+import { type MediaDetail, type PlayLine, Stremio, type StremioStream } from "ntv-native";
+import type { PlayMedia } from "ntv-player";
+import { Torrent } from "ntv-torrent";
 import { type StreamInfo, VideoPlayer } from "../components/VideoPlayer";
-import { EpisodePanel } from "../components/player/EpisodePanel";
-import { AmbientBackdrop, NowPlaying } from "../components/player/NowPlaying";
-import { creditsOf, PeopleRow } from "../components/sections/rows";
-import { TextBlock } from "../components/sections/text";
-import { GestureHud } from "../components/player/GestureHud";
-import { gestureState } from "../components/player/gesture-state";
-import { PlayerControls } from "../components/player/PlayerControls";
-import { PlayerGestures } from "../components/player/PlayerGestures";
 import { CastOverlay } from "../components/player/CastOverlay";
 import { CastPanel } from "../components/player/CastPanel";
-import { castControl } from "../components/player/cast-control";
-import { applyMediaAction, type MediaTarget } from "../components/player/media-actions";
 import { DownloadPanel } from "../components/player/DownloadPanel";
+import { EpisodePanel } from "../components/player/EpisodePanel";
+import { GestureHud } from "../components/player/GestureHud";
+import { AmbientBackdrop, NowPlaying } from "../components/player/NowPlaying";
+import { PlayerControls } from "../components/player/PlayerControls";
+import { PlayerGestures } from "../components/player/PlayerGestures";
 import { PlayerSettings } from "../components/player/PlayerSettings";
+import { castControl } from "../components/player/cast-control";
+import { gestureState } from "../components/player/gesture-state";
+import { applyMediaAction, type MediaTarget } from "../components/player/media-actions";
 import { bindPlayerKeys } from "../components/player/player-keys";
 import { boostOf, playerSession } from "../components/player/session";
+import { creditsOf, PeopleRow } from "../components/sections/rows";
+import { TextBlock } from "../components/sections/text";
+import { StreamPicker } from "../components/stremio/StreamPicker";
+import { TorrentHud } from "../components/stremio/TorrentHud";
+import { errorMessage } from "../lib/error";
+import { t } from "../lib/i18n";
+import { lineCanPlay } from "../lib/playability";
+import { addonHandlesResource, buildStremioVideoId, isStremioCatalog } from "../lib/stremio-match";
+import {
+  fetchStremioMediaDetail,
+  formatStremioVideoLabel,
+  nextVideoInMeta,
+  type StremioMediaDetailResult,
+  videosForSeason,
+} from "../lib/stremio-meta";
+import {
+  type AddonStreamGroup,
+  getStremioStreamExtras,
+  launchStremioStream,
+  queryStremioStreams,
+  resolveBingeNextStream,
+  resolveStremioTarget,
+  stremioStreamIdentity,
+  type StremioTarget,
+} from "../lib/stremio-playback";
+import { createStremioSubtitleLoader } from "../lib/stremio-subtitles";
 import { darkWhile } from "../lib/theme";
-import { nav } from "../nav";
+import { nav, type StremioPlayerContext } from "../nav";
 import { castPause, castPlay, castSeek, castStatus } from "../store/cast";
 import { fetchDetail } from "../store/catalog";
 import { completedDownloadFor, downloadedSourceName } from "../store/downloads";
-import { imageReferer, pluginById } from "../store/plugins";
 import { instanceById } from "../store/instances";
 import { decoderMode, playbackRate, quality, resizeMode, setSkip, subtitleStyle } from "../store/player-prefs";
+import { imageReferer, pluginById } from "../store/plugins";
 import type { MediaSnapshot } from "../store/snapshot";
-import { Button, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, Spinner, TABLET, wideLayout } from "../ui";
-import { t } from "../lib/i18n";
+import { addonByInstanceId, enabledStremioAddons } from "../store/stremio";
+import { activeTorrentHandle, stopActiveTorrent } from "../store/torrent";
+import { Button, Chip, createSelector, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, PanelSection, SectionHeader, Spinner, TABLET, wideLayout } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
 
 /** The height (points) the subtitles keep clear of while the controls show, for the progress bar and times along the bottom. */
 const SUBTITLE_INSET_CONTROLS = 56;
+
+/** Brief null gap (ms) when reloading an overridden stream after a playback error. */
+const RELOAD_GAP = 50;
 
 /** Not full screen on a phone locks portrait, since merely releasing a landscape lock would leave it sideways without a gravity sensor (or with auto-rotate turned off). A tablet is not locked. */
 const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = TABLET ? undefined : ["portrait"];
@@ -62,6 +78,17 @@ const ASPECT_VIDEO = { aspectRatio: 16 / 9 } as const;
 const FILL_ABSOLUTE = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
 const POINTER_NONE = { pointerEvents: "none" } as const;
 const BOX_NONE = { pointerEvents: "box-none" } as const;
+
+type DetailPayload = { kind: "ntv"; detail: MediaDetail | null } | { kind: "stremio"; result: StremioMediaDetailResult | null };
+
+interface NextStremioEpisode {
+  type: string;
+  videoId: string;
+  showId: string;
+  season: number | null;
+  episode: number | null;
+  title: string | null;
+}
 
 /**
  * The video's size (points) on a sideways tablet not full screen: the width always fills between the page margins (lining up with the content, no gap at the right) and the height follows 16:9 without exceeding the first screen less the status bar,
@@ -72,6 +99,22 @@ function windowedVideo(): { width: number; height: number } {
   const { width, height } = windowSize();
   const w = width - 2 * GUTTER;
   return { width: w, height: Math.min(Math.round((w * 9) / 16), height - 64) };
+}
+
+function initialStremioStreamKey(
+  ctx: StremioPlayerContext | undefined,
+  episodeUrl: string | undefined,
+  episodeKey: string | null | undefined,
+): string | null {
+  if (!ctx) return null;
+  const addonId = ctx.addonInstanceId ?? "inline";
+  if (ctx.torrentHandleId && episodeKey?.startsWith("stremio:torrent:")) {
+    return `${addonId}|torrent|${episodeKey.slice("stremio:torrent:".length)}`;
+  }
+  if (episodeUrl) {
+    return `${addonId}|url|${episodeUrl}`;
+  }
+  return null;
 }
 
 export function Player(props: {
@@ -85,11 +128,24 @@ export function Player(props: {
   episode: number;
   /** Where playback starts (seconds), 0 for the beginning. */
   start: number;
+  /** Optional Stremio / P2P BitTorrent / Live playback context. */
+  stremio?: StremioPlayerContext;
 }) {
   // The playback page is always dark (a light theme included), since the controls are drawn over the picture and the episode and settings panels stay dark like a cinema
   darkWhile();
   let player: NativeComponentRef | undefined;
   let scroll: ScrollRef | undefined;
+
+  const stremioCtx = signal<StremioPlayerContext | null>(props.stremio ?? null);
+  const initialEp = props.lines[props.line]?.episodes[props.episode];
+  const initialKey = initialStremioStreamKey(props.stremio, initialEp?.url, initialEp?.key);
+  /** In-player stream override applied when switching streams via StreamPicker or bingeGroup auto-next. */
+  const streamOverride = signal<{ media: PlayMedia; subtitle: string; activeKey: string } | null>(null);
+  const overrideReloading = signal(false);
+  /** Suppresses a stale session error after switching to a new stream until another error occurs. */
+  const clearedErrorUrl = signal<string | null>(null);
+  let overrideReloadTimer: ReturnType<typeof setTimeout> | undefined;
+
   const session = playerSession({
     media: props.media,
     instance: props.instance,
@@ -98,9 +154,38 @@ export function Player(props: {
     line: props.line,
     episode: props.episode,
     start: props.start,
+    live: props.stremio?.live === true,
     player: () => player,
     onActivity: () => poke(),
   });
+
+  const isLive = computed(() => session.live() || stremioCtx()?.live === true);
+
+  /** Effective PlayMedia handed to VideoPlayer (enriches Stremio streams with streamHint/live/responseHeaders). */
+  const videoMedia = computed<PlayMedia | null>(() => {
+    if (overrideReloading()) return null;
+    const overridden = streamOverride();
+    if (overridden) return overridden.media;
+    const base = session.media();
+    if (!base) return null;
+    const ctx = stremioCtx();
+    if (!ctx) return base;
+    const extras = getStremioStreamExtras(base.key);
+    return {
+      ...base,
+      streamHint: base.streamHint ?? "auto",
+      live: ctx.live === true,
+      ...(extras?.responseHeaders ? { responseHeaders: { ...extras.responseHeaders } } : {}),
+    };
+  });
+
+  const activeError = computed(() => {
+    const err = session.error();
+    if (!err) return null;
+    const curUrl = videoMedia()?.url ?? null;
+    return curUrl && clearedErrorUrl() === curUrl ? null : err;
+  });
+
   const fullscreen = signal(false);
   /** A landscape window: a sideways tablet not full screen (the page scrolls and the video with it). */
   const landscape = computed(() => !fullscreen() && wideLayout());
@@ -110,7 +195,7 @@ export function Player(props: {
   const panelSide = computed<"right" | "bottom">(() => (fullscreen() || TABLET ? "right" : "bottom"));
   const controls = signal(true);
   const locked = signal(false);
-  const panel = signal<"settings" | "episodes" | "download" | "cast" | null>(null);
+  const panel = signal<"settings" | "episodes" | "download" | "cast" | "streams" | null>(null);
   const levels = signal({ brightness: 0.5, volume: 0.5 });
   /** The video information (the "info" in the playback settings), reported empty first on an episode change and updated once the formats and decoders come in. */
   const streamInfo = signal<StreamInfo | null>(null);
@@ -122,24 +207,470 @@ export function Player(props: {
     if (fullscreen()) untracked(() => scroll?.scrollTo({ y: 0, animated: false }));
   });
 
-  /** The media detail (from the media library plugin) for the facts line, the synopsis and the credits below the video, none of which show when the plugin is gone or loading failed. */
-  const catalog = pluginById(props.media.catalog);
+  /** The media detail (from an NTV catalog plugin or Stremio `meta`) for facts, synopsis, credits, and bingeGroup episode ordering. */
+  const isStremioCat = isStremioCatalog(props.media.catalog);
+  const catalog = isStremioCat ? undefined : pluginById(props.media.catalog);
   const catalogReferer = catalog ? imageReferer(catalog) : null;
   const detailRes = resource(
-    () => (catalog ? props.media.id : null),
-    (id, { signal }) => fetchDetail(catalog!, id, signal),
+    () => (isStremioCat || catalog ? props.media.id : null),
+    async (id, { signal }): Promise<DetailPayload> => {
+      if (isStremioCat) {
+        const result = await fetchStremioMediaDetail(props.media.catalog, id, undefined, signal);
+        return { kind: "stremio", result };
+      }
+      const d = await fetchDetail(catalog!, id, signal);
+      return { kind: "ntv", detail: d };
+    },
   );
-  const detail = computed(() => (detailRes.error() ? null : (detailRes() ?? null)));
+  const stremioMeta = computed<StremioMediaDetailResult | null>(() => {
+    if (detailRes.error()) return null;
+    const payload = detailRes();
+    return payload?.kind === "stremio" ? payload.result : null;
+  });
+  const detail = computed<MediaDetail | null>(() => {
+    if (detailRes.error()) return null;
+    const payload = detailRes();
+    if (!payload) return null;
+    return payload.kind === "stremio" ? (payload.result?.detail ?? null) : payload.detail;
+  });
   const people = computed(() => {
     const d = detail();
     return d ? creditsOf(d) : [];
   });
 
+  // ---------------- Runtime Stremio subtitles + onVideoHash injection ----------------
+
+  const subtitleLoader = createStremioSubtitleLoader(() => player);
+
+  // Fire an initial Stremio subtitle query immediately on playback start, episode switch, or same-episode stream switch.
+  // Including `videoMedia()?.key` resets `subtitleLoader` when switching streams of the same episode (since the native player
+  // clears prior external subtitles on media key change), while URL renewal keeps the same key and avoids duplicate fetches.
+  const subtitleTargetKey = computed(() => {
+    const ctx = stremioCtx();
+    const media = videoMedia();
+    if (!ctx || !media) return null;
+    return `${ctx.type}|${ctx.videoId}|${ctx.live ? "1" : "0"}|${media.key}`;
+  });
+  effect(() => {
+    const key = subtitleTargetKey();
+    if (!key) {
+      void subtitleLoader.start(null);
+      return;
+    }
+    const ctx = untracked(stremioCtx);
+    const streamExtras = getStremioStreamExtras(untracked(videoMedia)?.key);
+    void subtitleLoader.start(ctx, streamExtras?.inlineSubtitles);
+  });
+
+  // ---------------- In-player StreamPicker switcher & bingeGroup auto-next ----------------
+
+  const pickerGroups = signal<AddonStreamGroup[]>([]);
+  const pickerLoading = signal(false);
+  const pickerError = signal<string | null>(null);
+  const pickerLaunchingKey = signal<string | null>(null);
+  const pickerTarget = signal<StremioTarget | null>(null);
+  const pickerEpisodeTitle = signal<string | null>(null);
+  let pickerAbort: AbortController | null = null;
+  let pickerGen = 0;
+  let bingeAbort: AbortController | null = null;
+  let bingeBusy = false;
+  let playerDisposed = false;
+  let switchGen = 0;
+  let activeSwitchToken: string | null = null;
+  let switchTokenSeq = 0;
+
+  const cancelPendingSwitch = () => {
+    switchGen += 1;
+    if (activeSwitchToken) {
+      const token = activeSwitchToken;
+      activeSwitchToken = null;
+      try {
+        Torrent.cancel(token);
+      } catch {
+        // Best-effort cancellation if the native Torrent module is mocked without `cancel`.
+      }
+    }
+  };
+
+  const activeStreamKey = computed<string | null>(() => streamOverride()?.activeKey ?? initialKey);
+
+  const nextStremioEpisode = computed<NextStremioEpisode | null>(() => {
+    const ctx = stremioCtx();
+    if (!ctx || ctx.live) return null;
+    const meta = stremioMeta();
+    if (meta && meta.videos.length > 0) {
+      const next = nextVideoInMeta(meta, ctx.videoId, ctx.season, ctx.episode);
+      if (!next) return null;
+      return {
+        type: ctx.type,
+        videoId: next.id,
+        showId: ctx.showId,
+        season: next.season ?? null,
+        episode: next.episode ?? null,
+        title: next.title ?? null,
+      };
+    }
+    if (ctx.type === "series" && ctx.season != null && ctx.episode != null && ctx.showId) {
+      const d = detail();
+      if (d && d.seasons.length > 0) {
+        const curSeason = d.seasons.find((s) => s.number === ctx.season);
+        if (!curSeason?.episodeCount || ctx.episode < curSeason.episodeCount) {
+          const ep = ctx.episode + 1;
+          return {
+            type: ctx.type,
+            videoId: buildStremioVideoId(ctx.showId, ctx.season, ep),
+            showId: ctx.showId,
+            season: ctx.season,
+            episode: ep,
+            title: null,
+          };
+        }
+        const nextSeason = d.seasons.find((s) => s.number === ctx.season! + 1);
+        if (nextSeason) {
+          return {
+            type: ctx.type,
+            videoId: buildStremioVideoId(ctx.showId, nextSeason.number, 1),
+            showId: ctx.showId,
+            season: nextSeason.number,
+            episode: 1,
+            title: null,
+          };
+        }
+        return null;
+      }
+      if (d?.episodeCount && ctx.episode >= d.episodeCount) return null;
+      const ep = ctx.episode + 1;
+      return {
+        type: ctx.type,
+        videoId: buildStremioVideoId(ctx.showId, ctx.season, ep),
+        showId: ctx.showId,
+        season: ctx.season,
+        episode: ep,
+        title: null,
+      };
+    }
+    return null;
+  });
+
+  const effectiveHasNext = computed(() => session.hasNext() || (!isLive() && nextStremioEpisode() !== null));
+
+  const applySwitchedStream = async (
+    stream: StremioStream,
+    addon: { instanceId: string; name: string },
+    target: Pick<StremioTarget, "type" | "videoId" | "showId" | "season" | "episode">,
+    episodeTitle: string | null,
+  ): Promise<boolean> => {
+    if (playerDisposed) return false;
+    cancelPendingSwitch();
+    const mySwitchGen = switchGen;
+    const token = stream.kind === "torrent" ? `stremio-switch:${++switchTokenSeq}` : undefined;
+    if (token) activeSwitchToken = token;
+
+    const prevTorrentId = untracked(stremioCtx)?.torrentHandleId ?? null;
+    const res = await launchStremioStream({
+      stream,
+      addon,
+      target,
+      media: props.media,
+      season: target.season,
+      episode: target.episode,
+      episodeTitle,
+      start: 0,
+      navigate: "none",
+      token,
+    });
+    if (token && activeSwitchToken === token) activeSwitchToken = null;
+    if (playerDisposed || mySwitchGen !== switchGen) {
+      const handleId = res.action === "player" ? res.route.stremio?.torrentHandleId : null;
+      if (handleId) {
+        if (untracked(activeTorrentHandle)?.handleId === handleId) {
+          void stopActiveTorrent(false).catch(() => {});
+        } else {
+          void Torrent.stop(handleId, false).catch(() => {});
+        }
+      }
+      return false;
+    }
+    if (res.action === "error") {
+      pickerError.set(res.message);
+      return false;
+    }
+    if (res.action === "external") {
+      closePanel();
+      return true;
+    }
+    // Stopping an older torrent handle when switching to a direct URL stream avoids leaking loopback server/peers.
+    if (prevTorrentId && !res.route.stremio?.torrentHandleId) {
+      await stopActiveTorrent(false).catch(() => {});
+    }
+    if (playerDisposed || mySwitchGen !== switchGen) return false;
+    const nextCtx = res.route.stremio ?? null;
+    const epName = res.route.lines[0]?.episodes[0]?.name ?? "";
+    const subParts = [addon.name, epName, nextCtx?.streamTitle].filter(Boolean);
+    const idKey = stremioStreamIdentity(addon.instanceId, stream);
+    batch(() => {
+      clearedErrorUrl.set(res.playMedia.url);
+      streamInfo.set(null);
+      streamOverride.set({
+        media: res.playMedia,
+        subtitle: subParts.join(" · "),
+        activeKey: idKey,
+      });
+      stremioCtx.set(nextCtx);
+    });
+    session.setPaused(false);
+    closePanel();
+    return true;
+  };
+
+  const loadStreamSwitcher = async (targetEpisode?: NextStremioEpisode | null) => {
+    pickerAbort?.abort();
+    const controller = new AbortController();
+    pickerAbort = controller;
+    const gen = ++pickerGen;
+
+    batch(() => {
+      pickerError.set(null);
+      pickerGroups.set([]);
+      pickerLoading.set(true);
+      pickerEpisodeTitle.set(targetEpisode?.title ?? null);
+    });
+
+    try {
+      const ctx = untracked(stremioCtx);
+      const detailInput = untracked(() => (isStremioCat ? stremioMeta() : detail()));
+      let resolved: StremioTarget | null = null;
+      if (targetEpisode) {
+        resolved = await resolveStremioTarget(
+          props.media.catalog,
+          props.media.id,
+          detailInput,
+          targetEpisode.season,
+          targetEpisode.episode,
+          targetEpisode.videoId,
+        );
+        if (!resolved) {
+          resolved = {
+            type: targetEpisode.type,
+            videoId: targetEpisode.videoId,
+            showId: targetEpisode.showId,
+            season: targetEpisode.season,
+            episode: targetEpisode.episode,
+            candidates: [{ type: targetEpisode.type, videoId: targetEpisode.videoId }],
+          };
+        }
+      } else if (ctx) {
+        resolved = await resolveStremioTarget(
+          props.media.catalog,
+          props.media.id,
+          detailInput,
+          ctx.season,
+          ctx.episode,
+          ctx.videoId,
+        );
+        if (!resolved) {
+          resolved = {
+            type: ctx.type,
+            videoId: ctx.videoId,
+            showId: ctx.showId,
+            season: ctx.season ?? null,
+            episode: ctx.episode ?? null,
+            candidates: [{ type: ctx.type, videoId: ctx.videoId }],
+          };
+        }
+      } else {
+        resolved = await resolveStremioTarget(
+          props.media.catalog,
+          props.media.id,
+          detailInput,
+          props.media.season ?? null,
+          untracked(session.episodeIndex) + 1,
+        );
+      }
+
+      if (gen !== pickerGen || controller.signal.aborted) return;
+      pickerTarget.set(resolved);
+      if (!resolved) {
+        pickerLoading.set(false);
+        return;
+      }
+
+      const addonOrder = new Map(untracked(enabledStremioAddons).map((a, i) => [a.instanceId, i]));
+      const groups = await queryStremioStreams(
+        resolved,
+        (settled) => {
+          if (gen !== pickerGen || controller.signal.aborted) return;
+          pickerGroups.update((prev) => {
+            const filtered = prev.filter(
+              (g) => !(g.addonInstanceId === settled.addonInstanceId && !!g.inline === !!settled.inline),
+            );
+            const next = [...filtered, settled];
+            next.sort((a, b) => {
+              if (a.inline && !b.inline) return -1;
+              if (!a.inline && b.inline) return 1;
+              return (addonOrder.get(a.addonInstanceId) ?? 9999) - (addonOrder.get(b.addonInstanceId) ?? 9999);
+            });
+            return next;
+          });
+        },
+        undefined,
+        controller.signal,
+      );
+
+      if (gen !== pickerGen || controller.signal.aborted) return;
+      batch(() => {
+        pickerGroups.set(groups);
+        pickerLoading.set(false);
+      });
+    } catch (err) {
+      if (gen !== pickerGen || controller.signal.aborted) return;
+      batch(() => {
+        pickerError.set(errorMessage(err));
+        pickerLoading.set(false);
+      });
+    }
+  };
+
+  const openStreamSwitcher = (targetEpisode?: NextStremioEpisode | null) => {
+    openPanel("streams");
+    void loadStreamSwitcher(targetEpisode ?? null);
+  };
+
+  const handleSelectSwitchedStream = async (stream: StremioStream, group: AddonStreamGroup) => {
+    if (stream.kind === "unsupported") return;
+    const tgt = untracked(pickerTarget);
+    if (!tgt) return;
+    const key = stremioStreamIdentity(group.addonInstanceId, stream);
+    batch(() => {
+      pickerError.set(null);
+      pickerLaunchingKey.set(key);
+    });
+    try {
+      await applySwitchedStream(
+        stream,
+        { instanceId: group.addonInstanceId, name: group.addonName },
+        tgt,
+        untracked(pickerEpisodeTitle),
+      );
+    } finally {
+      if (!playerDisposed) pickerLaunchingKey.set(null);
+    }
+  };
+
+  const retryStreamSwitcher = async (addonInstanceId?: string) => {
+    if (!addonInstanceId) {
+      await loadStreamSwitcher();
+      return;
+    }
+    const tgt = untracked(pickerTarget);
+    const addon = untracked(() => addonByInstanceId(addonInstanceId));
+    if (!tgt || !addon || !addon.enabled) {
+      await loadStreamSwitcher();
+      return;
+    }
+    const candidate = tgt.candidates.find((c) => addonHandlesResource(addon.manifest, "stream", c.type, c.videoId));
+    if (!candidate) return;
+    try {
+      const streams = await Stremio.fetchStreams({
+        transportUrl: addon.transportUrl,
+        type: candidate.type,
+        id: candidate.videoId,
+      });
+      pickerGroups.update((prev) =>
+        prev.map((g) => (g.addonInstanceId === addonInstanceId ? { ...g, streams, error: null } : g)),
+      );
+    } catch (err) {
+      pickerGroups.update((prev) =>
+        prev.map((g) => (g.addonInstanceId === addonInstanceId ? { ...g, error: errorMessage(err) } : g)),
+      );
+    }
+  };
+
+  const advanceBingeOrPick = async (next: NextStremioEpisode) => {
+    if (bingeBusy) return;
+    bingeBusy = true;
+    bingeAbort?.abort();
+    const controller = new AbortController();
+    bingeAbort = controller;
+    try {
+      const ctx = untracked(stremioCtx);
+      if (ctx?.bingeGroup && ctx.addonInstanceId) {
+        const matched = await resolveBingeNextStream(ctx, next.videoId);
+        if (controller.signal.aborted) return;
+        if (matched) {
+          const addon = untracked(() => addonByInstanceId(ctx.addonInstanceId!));
+          const switched = await applySwitchedStream(
+            matched,
+            {
+              instanceId: ctx.addonInstanceId,
+              name: addon?.manifest.name ?? t("stremio.streams"),
+            },
+            next,
+            next.title,
+          );
+          if (switched) return;
+        }
+      }
+      if (!controller.signal.aborted) {
+        openStreamSwitcher(next);
+      }
+    } finally {
+      bingeBusy = false;
+    }
+  };
+
+  /** Drops any active Stremio stream override and stops its torrent handle before returning control to `session` (`NTV.Source`). */
+  const clearStreamOverrideForSource = () => {
+    cancelPendingSwitch();
+    if (untracked(stremioCtx)?.torrentHandleId) void stopActiveTorrent(false).catch(() => {});
+    batch(() => {
+      streamOverride.set(null);
+      clearedErrorUrl.set(null);
+      stremioCtx.set(props.stremio ? { ...props.stremio, torrentHandleId: null } : null);
+    });
+  };
+
+  const handleNext = () => {
+    if (untracked(session.hasNext)) {
+      clearStreamOverrideForSource();
+      session.advance();
+      return;
+    }
+    const next = untracked(nextStremioEpisode);
+    if (next && !untracked(isLive)) {
+      void advanceBingeOrPick(next);
+    }
+  };
+
+  const handleEnd = () => {
+    if (untracked(session.hasNext)) {
+      clearStreamOverrideForSource();
+      session.onEnd();
+      return;
+    }
+    const next = untracked(nextStremioEpisode);
+    if (next && !untracked(isLive)) {
+      void advanceBingeOrPick(next);
+      return;
+    }
+    session.onEnd();
+  };
+
+  const handleRetry = () => {
+    clearedErrorUrl.set(null);
+    if (untracked(streamOverride)) {
+      overrideReloading.set(true);
+      clearTimeout(overrideReloadTimer);
+      overrideReloadTimer = setTimeout(() => overrideReloading.set(false), RELOAD_GAP);
+    }
+    session.retry();
+  };
+
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
   const gestures = gestureState({
     time: () => untracked(session.time),
-    duration: () => untracked(session.duration),
+    duration: () => (untracked(isLive) ? 0 : untracked(session.duration)),
     levels: () => untracked(levels),
     preview: session.preview,
     commitSeek: session.seekTo,
@@ -147,8 +678,17 @@ export function Player(props: {
   });
 
   cleanup(() => {
+    playerDisposed = true;
     clearTimeout(hideTimer);
+    clearTimeout(overrideReloadTimer);
+    subtitleLoader.dispose();
+    pickerAbort?.abort();
+    bingeAbort?.abort();
+    cancelPendingSwitch();
     gestures.dispose();
+    if (untracked(stremioCtx)?.torrentHandleId) {
+      void stopActiveTorrent(false).catch(() => {});
+    }
   });
 
   /** Shows the controls and times their hiding while playing (they stay up while paused, on an error, during a drag and with a panel open, while a pause after locking still hides them). */
@@ -156,7 +696,7 @@ export function Player(props: {
     controls.set(true);
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if ((!session.paused() || locked()) && !session.error() && !session.scrubbing() && panel() === null) controls.set(false);
+      if ((!session.paused() || locked()) && !activeError() && !session.scrubbing() && panel() === null) controls.set(false);
     }, CONTROLS_TIMEOUT);
   };
   poke();
@@ -171,7 +711,7 @@ export function Player(props: {
     poke();
   };
 
-  const openPanel = (which: "settings" | "episodes" | "download" | "cast") => {
+  const openPanel = (which: "settings" | "episodes" | "download" | "cast" | "streams") => {
     panel.set(which);
     controls.set(true);
     clearTimeout(hideTimer);
@@ -184,32 +724,49 @@ export function Player(props: {
 
   const casting = castControl({
     current: () => {
-      const url = session.playUrl();
+      const url = videoMedia();
       const l = session.line();
       const e = session.episode();
       if (!url || !l || !e) return null;
-      const local = !!completedDownloadFor(props.media, l.name, session.episodeIndex(), url.key);
+      const local = !stremioCtx() && !!completedDownloadFor(props.media, l.name, session.episodeIndex(), url.key);
       return { media: url, title: `${props.media.title} ${e.name}`, local };
     },
     time: () => session.time(),
     onProgress: session.castProgress,
     onEnded: () => {
-      if (untracked(session.hasNext)) session.advance();
+      if (untracked(effectiveHasNext)) handleNext();
     },
     onEnd: session.resumeAt,
   });
 
   /**
-   * The "source · episode name" under the title: the source is the name the user gave (such as "我的资源站") and a resource site's line names are mostly codes (lzm3u8),
-   * so a line name is only written with several playable lines to tell apart.
+   * The "source · episode name" under the title: uses Stremio addon/stream title when playing a
+   * Stremio stream, or NTV.Source instance name + line + episode name for NTV.Source playback.
    */
   const multiLine = computed(() => props.lines.filter(lineCanPlay).length > 1);
   const subtitle = computed(() => {
+    const overridden = streamOverride();
+    if (overridden) return overridden.subtitle;
+    const ctx = stremioCtx();
+    if (ctx) {
+      const addonName = ctx.addonInstanceId ? addonByInstanceId(ctx.addonInstanceId)?.manifest.name : null;
+      return [addonName ?? session.line()?.name, session.episode()?.name, ctx.streamTitle]
+        .filter((s, i, arr) => !!s && arr.indexOf(s) === i)
+        .join(" · ");
+    }
     // The source is deleted (playing a downloaded episode offline): the name recorded at download time is used
     return [instanceById(props.instance)?.name ?? downloadedSourceName(props.media, props.instance), multiLine() ? session.line()?.name : null, session.episode()?.name]
       .filter(Boolean)
       .join(" · ");
   });
+
+  const canSwitchStreams = computed(
+    () =>
+      stremioCtx() !== null ||
+      enabledStremioAddons().some((a) => a.manifest.resources.some((r) => r.name === "stream")),
+  );
+
+  const canDownload = computed(() => !isLive() && stremioCtx() === null);
 
   /** The casting TV's state (handed to the player's media session); null for local playback. */
   const castInfo = computed(() => {
@@ -221,12 +778,12 @@ export function Player(props: {
   const mediaSession = computed(() => ({
     title: props.media.title,
     subtitle: subtitle(),
-    hasNext: session.hasNext(),
+    hasNext: effectiveHasNext(),
   }));
 
   /** What the notification and lock screen actions apply to: the TV while casting and the local player otherwise. */
   const mediaTarget = (): MediaTarget => {
-    const shared = { hasNext: () => untracked(session.hasNext), next: session.advance };
+    const shared = { hasNext: () => untracked(effectiveHasNext), next: handleNext };
     if (untracked(casting.castingTo)) {
       return {
         ...shared,
@@ -249,7 +806,7 @@ export function Player(props: {
 
   // The hardware keyboard does nothing with a panel open, while casting or on an error (the panel keeps its own keys)
   bindPlayerKeys({
-    enabled: () => panel() === null && casting.castingTo() === null && !session.error(),
+    enabled: () => panel() === null && casting.castingTo() === null && !activeError(),
     togglePaused: session.togglePaused,
     skip: session.skipBy,
     volume: (delta) => gestures.nudge("volume", delta),
@@ -264,15 +821,72 @@ export function Player(props: {
   });
   const fullscreenBoxStyle = computed(() => (fullscreen() ? { height: windowSize().height } : undefined));
 
+  const switchToSourceEpisode = (fn: () => void) => {
+    clearStreamOverrideForSource();
+    fn();
+  };
+
+  const playerStremioVideos = computed(() => {
+    const ctx = stremioCtx();
+    const meta = stremioMeta();
+    if (!ctx || !meta || props.lines.length > 1 || (props.lines[0]?.episodes.length ?? 0) > 1) return [];
+    const list = videosForSeason(meta, ctx.season ?? props.media.season ?? null);
+    return list.length > 1 ? list : [];
+  });
+  const isCurrentStremioVideo = createSelector(() => stremioCtx()?.videoId ?? "");
+
   const episodeList = (variant: "page" | "panel") => (
-    <EpisodePanel
-      variant={variant}
-      lines={props.lines}
-      line={session.lineIndex()}
-      episode={session.episodeIndex()}
-      onLine={session.switchLine}
-      onEpisode={(index) => session.playEpisode(session.lineIndex(), index)}
-    />
+    <If
+      when={playerStremioVideos().length > 1}
+      else={
+        <EpisodePanel
+          variant={variant}
+          lines={props.lines}
+          line={session.lineIndex()}
+          episode={session.episodeIndex()}
+          onLine={(index) => switchToSourceEpisode(() => session.switchLine(index))}
+          onEpisode={(index) => switchToSourceEpisode(() => session.playEpisode(session.lineIndex(), index))}
+        />
+      }
+    >
+      {(() => {
+        const inset = variant === "panel" ? "px-4" : GUTTER_X;
+        const chips = (
+          <View class={`flex-row flex-wrap gap-2 ${inset}`}>
+            <Each of={playerStremioVideos()} key={(v) => v.id}>
+              {(v, i) => (
+                <Chip
+                  label={formatStremioVideoLabel(v(), i())}
+                  selected={isCurrentStremioVideo(v().id)}
+                  class="max-w-56"
+                  onPress={() => {
+                    const ctx = untracked(stremioCtx);
+                    if (!ctx || ctx.videoId === v().id) return;
+                    if (variant === "panel") closePanel();
+                    void advanceBingeOrPick({
+                      type: ctx.type,
+                      videoId: v().id,
+                      showId: ctx.showId,
+                      season: v().season ?? ctx.season ?? null,
+                      episode: v().episode ?? i() + 1,
+                      title: v().title,
+                    });
+                  }}
+                />
+              )}
+            </Each>
+          </View>
+        );
+        return variant === "panel" ? (
+          <PanelSection title={t("playback.episodes_count", { count: playerStremioVideos().length })}>{chips}</PanelSection>
+        ) : (
+          <View class="gap-3">
+            <SectionHeader title={t("playback.episodes_count", { count: playerStremioVideos().length })} />
+            {chips}
+          </View>
+        );
+      })()}
+    </If>
   );
 
   /** The content below the video (in its own scroll view in portrait and right after the video in landscape; the two never appear together). */
@@ -321,10 +935,13 @@ export function Player(props: {
               style={videoStyle()}
             >
               <VideoPlayer
-                ref={player}
-                media={session.media()}
+                ref={(node: NativeComponentRef) => {
+                  player = node;
+                  subtitleLoader.flush(node);
+                }}
+                media={videoMedia()}
                 paused={session.paused() || casting.castingTo() !== null}
-                rate={session.rate()}
+                rate={isLive() ? 1 : session.rate()}
                 resizeMode={resizeMode()}
                 decoderMode={decoderMode()}
                 subtitleInset={controls() ? SUBTITLE_INSET_CONTROLS : 0}
@@ -335,20 +952,26 @@ export function Player(props: {
                 session={mediaSession()}
                 cast={castInfo()}
                 style={FILL_ABSOLUTE}
-                onLoad={session.onLoad}
+                onLoad={(e) => session.onLoad(untracked(isLive) ? { duration: 0 } : e)}
                 onProgress={session.onProgress}
                 onBuffer={session.onBuffer}
-                onError={session.onError}
-                onEnd={session.onEnd}
+                onError={(e) => {
+                  clearedErrorUrl.set(null);
+                  session.onError(e);
+                }}
+                onEnd={handleEnd}
                 onTracks={session.onTracks}
                 onInfo={(e) => streamInfo.set(e)}
                 onExpired={session.onExpired}
                 onLevels={(e) => levels.set(e)}
                 onMedia={(e) => applyMediaAction(e, mediaTarget())}
+                onVideoHash={(e) => {
+                  void subtitleLoader.onVideoHash(e.hash, e.size);
+                }}
               />
               <PlayerGestures
                 locked={locked()}
-                duration={session.error() ? 0 : session.duration()}
+                duration={activeError() || isLive() ? 0 : session.duration()}
                 pageScroll={landscape()}
                 onTap={() => {
                   if (untracked(controls)) controls.set(false);
@@ -358,9 +981,10 @@ export function Player(props: {
                 onBoost={(on) => {
                   session.boost(on);
                   if (on && untracked(controls)) controls.set(false);
-                  gestures.boost(on ? boostOf(playbackRate()) : null);
+                  gestures.boost(on && !untracked(isLive) ? boostOf(playbackRate()) : null);
                 }}
                 onSeek={(delta, done) => {
+                  if (untracked(isLive)) return;
                   // During a gesture only the hint stays (the target time and the duration) and the controls fold away rather than overlapping it
                   if (untracked(controls)) controls.set(false);
                   gestures.seek(delta, done);
@@ -370,17 +994,23 @@ export function Player(props: {
                   gestures.level(kind, delta, done);
                 }}
               />
+              {/* Compact live P2P BitTorrent HUD pill when playing a torrent stream */}
+              <If when={stremioCtx()?.torrentHandleId && !casting.castingTo()}>
+                <View class={`absolute right-3 ${controls() ? "top-14" : "top-3"}`} style={POINTER_NONE}>
+                  <TorrentHud />
+                </View>
+              </If>
               {/* The buffering spinner shows while the controls are hidden too */}
-              <If when={session.stalled() && !session.error() && !controls()}>
+              <If when={session.stalled() && !activeError() && !controls()}>
                 <View class="absolute inset-0 items-center justify-center" style={POINTER_NONE}>
                   <Spinner size="lg" />
                 </View>
               </If>
-              <If when={session.error()}>
+              <If when={activeError()}>
                 {(message) => (
                   <View class="absolute inset-0 items-center justify-center gap-3 bg-scrim p-6">
                     <Text class="text-sm text-scrim-foreground text-center line-clamp-3">{t("player.failed", { reason: message() })}</Text>
-                    <Button label={t("common.retry")} icon="refresh" size="sm" onPress={session.retry} />
+                    <Button label={t("common.retry")} icon="refresh" size="sm" onPress={handleRetry} />
                   </View>
                 )}
               </If>
@@ -397,10 +1027,11 @@ export function Player(props: {
                   subtitle={subtitle()}
                   paused={session.paused()}
                   buffering={controls() ? session.stalled() : false}
-                  error={!!session.error()}
+                  error={!!activeError()}
                   time={controls() ? session.position() : 0}
                   duration={session.duration()}
-                  hasNext={session.hasNext()}
+                  live={isLive()}
+                  hasNext={effectiveHasNext()}
                   fullscreen={fullscreen()}
                   locked={locked()}
                   onToggleLock={() => {
@@ -409,17 +1040,26 @@ export function Player(props: {
                   }}
                   onSettings={() => openPanel("settings")}
                   onEpisodes={fullscreen() ? () => openPanel("episodes") : undefined}
+                  onDownload={canDownload() ? () => openPanel("download") : undefined}
                   actions={
                     <>
+                      <If when={canSwitchStreams()}>
+                        <IconButton
+                          icon="bolt"
+                          label={t("stremio.switchStream")}
+                          variant="video"
+                          size="sm"
+                          onPress={() => openStreamSwitcher()}
+                        />
+                      </If>
                       <IconButton icon="cast" label={t("player.cast")} variant="video" size="sm" onPress={() => openPanel("cast")} />
-                      <IconButton icon="download" label={t("playback.download")} variant="video" size="sm" onPress={() => openPanel("download")} />
                     </>
                   }
                   onBack={back}
                   back={fullscreen() || !TABLET ? "button" : "slot"}
                   onTogglePaused={session.togglePaused}
                   onSkip={session.skipBy}
-                  onNext={session.advance}
+                  onNext={handleNext}
                   onToggleFullscreen={toggleFullscreen}
                   onSeeking={(seconds) => {
                     session.preview(seconds);
@@ -457,6 +1097,7 @@ export function Player(props: {
           skip={session.skip()}
           time={session.time()}
           duration={session.duration()}
+          live={isLive()}
           onSkip={(next) => setSkip(props.media, next)}
           audio={session.tracks().audio}
           text={session.tracks().text}
@@ -472,6 +1113,18 @@ export function Player(props: {
       </Panel>
       <Panel open={panel() === "episodes"} side="right" title={t("player.episodes")} onClose={closePanel}>
         {episodeList("panel")}
+      </Panel>
+      <Panel open={panel() === "streams"} side={panelSide()} title={t("stremio.switchStream")} onClose={closePanel}>
+        <StreamPicker
+          groups={pickerGroups()}
+          loading={pickerLoading()}
+          error={pickerError()}
+          activeStreamKey={activeStreamKey()}
+          launchingStreamKey={pickerLaunchingKey()}
+          live={isLive()}
+          onSelect={(stream, group) => void handleSelectSwitchedStream(stream, group)}
+          onRetry={(addonId) => void retryStreamSwitcher(addonId)}
+        />
       </Panel>
       <Panel open={panel() === "cast"} side={panelSide()} title={t("player.cast")} onClose={closePanel}>
         <CastPanel
