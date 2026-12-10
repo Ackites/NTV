@@ -17,7 +17,6 @@ import java.util.concurrent.Executors;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
-import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -155,7 +154,7 @@ public final class Updater {
                 long written = downloadTo(id, file, body, digest, size);
                 if (id != generation) return; // replaced by a newer download
                 if (written != size) throw new IOException("the update is " + written + " bytes, expected " + size);
-                String got = hex(digest.digest());
+                String got = Http.hex(digest.digest());
                 if (!got.equalsIgnoreCase(sha256)) throw new IOException("the update's checksum does not match");
             }
             ready = file;
@@ -195,21 +194,8 @@ public final class Updater {
 
     /** A snapshot JSON of the state, the percent (0 to 100) and the failure reason (null unless failed). */
     private static String state(String state, int percent, String error) {
-        try {
-            JSONObject object = new JSONObject();
-            object.put("state", state);
-            object.put("percent", percent);
-            if (error != null) object.put("error", error);
-            return object.toString();
-        } catch (JSONException e) {
-            return "{\"state\":\"" + state + "\",\"percent\":" + percent + "}";
-        }
-    }
-
-    /** Lowercase hex of a digest. */
-    private static String hex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder(bytes.length * 2);
-        for (byte b : bytes) sb.append(Character.forDigit((b >> 4) & 0xf, 16)).append(Character.forDigit(b & 0xf, 16));
-        return sb.toString();
+        JSONObject object = Http.put(Http.put(new JSONObject(), "state", state), "percent", percent);
+        if (error != null) Http.put(object, "error", error);
+        return object.toString();
     }
 }

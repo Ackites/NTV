@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -168,73 +169,47 @@ public final class Udf {
         Entry current = root;
         for (String name : path) {
             if (current == null || !current.directory) return null;
-            current = findChild(current, name);
+            List<Entry> match = scanDir(current, name, null);
+            current = match.isEmpty() ? null : match.get(0);
         }
         return current;
     }
 
-    /** Matches a child by FID name first so only the matching entry's File Entry sector is read. */
-    private Entry findChild(Entry directory, String target) throws IOException {
-        byte[] data = content(directory, MAX_DIRECTORY);
-        int pos = 0;
-        while (pos + 38 <= data.length) {
-            int tag = u16(data, pos);
-            if (tag != TAG_FID) break;
-            int characteristics = data[pos + 18] & 0xFF;
-            int nameLength = data[pos + 19] & 0xFF;
-            long icbLength = u32(data, pos + 20) & 0x3FFFFFFFL;
-            long icbBlock = u32(data, pos + 24);
-            int icbPartition = u16(data, pos + 28);
-            int implUseLength = u16(data, pos + 36);
-            int nameStart = pos + 38 + implUseLength;
-            boolean parent = (characteristics & 0x08) != 0;
-            boolean deleted = (characteristics & 0x04) != 0;
-            if (!parent && !deleted && icbLength > 0 && nameStart + nameLength <= data.length) {
-                String name = dString(data, nameStart, nameLength);
-                if (name.equalsIgnoreCase(target)) {
-                    return entry(name, icbBlock, icbPartition);
-                }
-            }
-            pos += (38 + implUseLength + nameLength + 3) & ~3;
-        }
-        return null;
-    }
-
     /** The files and subdirectories of a directory (without the parent entry). */
     public List<Entry> list(Entry directory) throws IOException {
-        return listFiltered(directory, null);
+        return scanDir(directory, null, null);
     }
 
     /** Lists only directory entries whose extension matches one of {@code extensions} (lowercase), avoiding File Entry reads for unrelated files. */
     List<Entry> listByExtensions(Entry directory, String... extensions) throws IOException {
-        return listFiltered(directory, extensions);
+        return scanDir(directory, null, extensions);
     }
 
-    private List<Entry> listFiltered(Entry directory, String[] extensions) throws IOException {
-        List<Entry> result = new ArrayList<>();
+    /** Scans a directory's FIDs; when {@code target} is non-null returns on the first case-insensitive match without reading other File Entries. */
+    private List<Entry> scanDir(Entry directory, String target, String[] extensions) throws IOException {
+        List<Entry> result = target == null ? new ArrayList<>() : null;
         byte[] data = content(directory, MAX_DIRECTORY);
         int pos = 0;
-        while (pos + 38 <= data.length) {
-            int tag = u16(data, pos);
-            if (tag != TAG_FID) break;
+        while (pos + 38 <= data.length && u16(data, pos) == TAG_FID) {
             int characteristics = data[pos + 18] & 0xFF;
             int nameLength = data[pos + 19] & 0xFF;
             long icbLength = u32(data, pos + 20) & 0x3FFFFFFFL;
-            long icbBlock = u32(data, pos + 24);
-            int icbPartition = u16(data, pos + 28);
             int implUseLength = u16(data, pos + 36);
             int nameStart = pos + 38 + implUseLength;
-            boolean parent = (characteristics & 0x08) != 0;
-            boolean deleted = (characteristics & 0x04) != 0;
-            if (!parent && !deleted && icbLength > 0 && nameStart + nameLength <= data.length) {
+            // Bit 0x08 = parent, bit 0x04 = deleted
+            if ((characteristics & 0x0C) == 0 && icbLength > 0 && nameStart + nameLength <= data.length) {
                 String name = dString(data, nameStart, nameLength);
-                if (extensions == null || matchesExtension(name, extensions)) {
-                    result.add(entry(name, icbBlock, icbPartition));
+                if (target != null) {
+                    if (name.equalsIgnoreCase(target)) {
+                        return Collections.singletonList(entry(name, u32(data, pos + 24), u16(data, pos + 28)));
+                    }
+                } else if (extensions == null || matchesExtension(name, extensions)) {
+                    result.add(entry(name, u32(data, pos + 24), u16(data, pos + 28)));
                 }
             }
             pos += (38 + implUseLength + nameLength + 3) & ~3;
         }
-        return result;
+        return result == null ? Collections.emptyList() : result;
     }
 
     private static boolean matchesExtension(String name, String[] extensions) {
@@ -272,7 +247,7 @@ public final class Udf {
         blockSize = (int) u32(lvd, 212);
         if (blockSize != SECTOR) throw new DiscException(Texts.get("disc.udf_block_size", "size", blockSize));
         readMaps(lvd);
-        byte[] fsd = read(lb(u32(lvd, 248 + 4), u16(lvd, 248 + 8)), SECTOR);
+        byte[] fsd = bytes.readFully(lb(u32(lvd, 248 + 4), u16(lvd, 248 + 8)), SECTOR);
         if (u16(fsd, 0) != TAG_FSD) throw new DiscException(Texts.get("disc.udf_no_fileset"));
         root = entry("", u32(fsd, 400 + 4), u16(fsd, 400 + 8));
         if (!root.directory) throw new DiscException(Texts.get("disc.udf_bad_root"));
@@ -326,7 +301,7 @@ public final class Udf {
      * marked as being in the physical partition by {@link #MAP_PHYSICAL_REF}) all go through it.
      */
     private Entry entry(String name, long block, int partition) throws IOException {
-        byte[] fe = read(lb(block, partition), SECTOR);
+        byte[] fe = bytes.readFully(lb(block, partition), SECTOR);
         int tag = u16(fe, 0);
         if (tag != TAG_FE && tag != TAG_EFE) throw new DiscException(Texts.get("disc.udf_bad_entry", "name", name));
         boolean directory = (fe[16 + 11] & 0xFF) == 4;
@@ -372,14 +347,14 @@ public final class Udf {
             if (extentType == 3) {
                 if (depth >= MAX_AED_DEPTH) throw new DiscException(Texts.get("disc.udf_ad_depth"));
                 // The whole sector is read in, since an extent length written shorter than the descriptor header would cut off fields of the header
-                byte[] aed = read(lb(block, ref), SECTOR);
+                byte[] aed = bytes.readFully(lb(block, ref), SECTOR);
                 if (u16(aed, 0) != TAG_AED) throw new DiscException(Texts.get("disc.udf_bad_aed"));
                 int next = (int) Math.min(u32(aed, 20), aed.length - 24);
                 descriptors(aed, 24, next, adType, partition, out, depth + 1);
                 return;
             }
-            // 0: allocated and recorded; 1 and 2: unrecorded data (reads as 0), which a playable file does not have, so treating it as 0 only affects this extent
-            out.add(new long[] {lb(block, ref), extentLength, extentType});
+            // 0: allocated and recorded; 1 and 2: unrecorded (treated as 0)
+            out.add(new long[] {lb(block, ref), extentLength});
         }
     }
 
@@ -430,10 +405,6 @@ public final class Udf {
 
     private long physical(long block) {
         return (physicalStart + block) * blockSize;
-    }
-
-    private byte[] read(long position, int length) throws IOException {
-        return bytes.readFully(position, length);
     }
 
     // ---------------------------------------------------------------- Little-endian integers and strings

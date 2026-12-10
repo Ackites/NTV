@@ -1,35 +1,15 @@
 package com.ntv.player;
 
-import java.lang.reflect.Method;
-import java.util.ArrayList;
+import static com.ntv.player.TestRunner.check;
+
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 /** Texts on a desktop JVM (plain Java, no Android): filling %{name}s from the texts handed over, and the stand-in without them. Run by test-disc.mjs. */
 public final class TextsTest {
     public static void main(String[] args) throws Exception {
-        int failed = 0;
-        List<Method> tests = new ArrayList<>();
-        for (Method m : TextsTest.class.getDeclaredMethods()) if (m.getName().startsWith("test")) tests.add(m);
-        tests.sort((a, b) -> a.getName().compareTo(b.getName()));
-        for (Method m : tests) {
-            try {
-                m.invoke(new TextsTest());
-                System.out.printf("ok    %s%n", m.getName());
-            } catch (java.lang.reflect.InvocationTargetException e) {
-                failed++;
-                System.out.printf("FAIL  %s%n", m.getName());
-                e.getCause().printStackTrace(System.out);
-            }
-        }
-        System.out.printf("%d tests, %d failed%n", tests.size(), failed);
-        System.exit(failed == 0 ? 0 : 1);
-    }
-
-    private static void check(boolean condition, String message) {
-        if (!condition) throw new AssertionError(message);
+        TestRunner.run(TextsTest.class, false);
     }
 
     /** Without texts the key, with its arguments, stands for the text. */

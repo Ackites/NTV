@@ -46,12 +46,10 @@ final class Smb {
         return null;
     }
 
-    /** Walks the cause chain for an SMB failure reason (Chinese, for the user); null without one. */
+    /** Walks the cause chain for an SMB failure reason (for the user); null without one. */
     static String reasonOf(Throwable error) {
-        for (Throwable t = error; t != null; t = t.getCause()) {
-            if (t instanceof SmbException) return t.getMessage();
-        }
-        return null;
+        SmbException found = Http.findCause(error, SmbException.class);
+        return found == null ? null : found.getMessage();
     }
 
     /** Why SMB cannot read it: the message is Chinese for the user (a login failure, a missing file, cannot connect and so on) and is thrown by Rust. */

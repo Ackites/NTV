@@ -29,10 +29,6 @@ final class FakeDrive implements AutoCloseable {
     volatile boolean ignoreRange;
     /** How long (ms) to wait before the first byte. */
     volatile long firstByteDelayMs;
-    /** How long (ms) to wait before answering a 302 redirect on /r/. */
-    volatile long redirectDelayMs;
-    /** When > 0, returns 503 on that 1-based /f/ request index (once) to simulate a transient throttle. */
-    volatile int throttleRequestIndex;
 
     /** The requests received, the body bytes sent and the peak number of responses in flight. */
     final AtomicInteger requests = new AtomicInteger();
@@ -65,7 +61,6 @@ final class FakeDrive implements AutoCloseable {
     private void handleRedirect(HttpExchange ex) throws IOException {
         redirectHits.incrementAndGet();
         try {
-            if (redirectDelayMs > 0) sleep(redirectDelayMs);
             String token = ex.getRequestURI().getPath().substring(3);
             ex.getResponseHeaders().set("Location", url(token));
             ex.sendResponseHeaders(302, -1);
@@ -79,15 +74,11 @@ final class FakeDrive implements AutoCloseable {
     }
 
     private void handle(HttpExchange exchange) throws IOException {
-        int reqNo = requests.incrementAndGet();
+        requests.incrementAndGet();
         int now = concurrent.incrementAndGet();
         peakConcurrent.accumulateAndGet(now, Math::max);
         HttpExchange ex = exchange;
         try {
-            if (throttleRequestIndex > 0 && reqNo == throttleRequestIndex) {
-                ex.sendResponseHeaders(503, -1);
-                return;
-            }
             String token = ex.getRequestURI().getPath().substring(3);
             if (!token.equals(validToken) && !token.equals(extraValidToken)) {
                 forbiddenHits.incrementAndGet();

@@ -1,7 +1,9 @@
 package com.ntv.player.disc;
 
+import static com.ntv.player.TestRunner.check;
+
+import com.ntv.player.TestRunner;
 import java.io.IOException;
-import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -19,32 +21,10 @@ public final class DiscTest {
 
     public static void main(String[] args) throws Exception {
         fixtures = Paths.get(args.length > 0 ? args[0] : "ext/ntv-player/tests/fixtures/disc");
-        boolean runBench = args.length > 1 && "bench".equals(args[1]);
-        int failed = 0;
-        List<Method> tests = new ArrayList<>();
-        for (Method m : DiscTest.class.getDeclaredMethods()) {
-            if (runBench ? m.getName().startsWith("bench") : m.getName().startsWith("test")) tests.add(m);
-        }
-        tests.sort((a, b) -> a.getName().compareTo(b.getName()));
-        for (Method m : tests) {
-            try {
-                m.invoke(new DiscTest());
-                System.out.printf("ok    %s%n", m.getName());
-            } catch (java.lang.reflect.InvocationTargetException e) {
-                failed++;
-                System.out.printf("FAIL  %s%n", m.getName());
-                e.getCause().printStackTrace(System.out);
-            }
-        }
-        System.out.printf("%d tests, %d failed%n", tests.size(), failed);
-        System.exit(failed == 0 ? 0 : 1);
+        TestRunner.run(DiscTest.class, false);
     }
 
     // ---------------------------------------------------------------- Utilities
-
-    private static void check(boolean condition, String message) {
-        if (!condition) throw new AssertionError(message);
-    }
 
     private static byte[] fixture(String name) throws IOException {
         return Files.readAllBytes(fixtures.resolve(name));
@@ -316,221 +296,5 @@ public final class DiscTest {
         };
         DiscLayout layout2 = DiscLayout.probe(strictUnknownLength, Arrays.copyOf(iso, DiscLayout.PROBE_BYTES), DiscLayout.PROBE_BYTES);
         check("00001.m2ts".equals(layout2.clip), "unexpected clip (unknown length): " + layout2.clip);
-    }
-
-    // ---------------------------------------------------------------- Benchmarks (run with `bench` arg)
-
-    /** Builds a valid UDF 2.50 Blu-ray ISO in memory with `clips` .m2ts files in BDMV/STREAM and realistic sibling directories. */
-    private static byte[] syntheticBluRayIso(int clips) {
-        final int S = 2048;
-        int physStart = 300;
-        // Metadata partition layout:
-        // block 0: FSD
-        // block 1: root FE, block 2: root dir data (AACS, CERTIFICATE, BDMV)
-        // block 3: dummy sibling FE
-        // block 4: BDMV FE, block 5: BDMV dir data (10 siblings + STREAM)
-        // block 6: STREAM FE
-        // blocks 7..22: STREAM dir data (up to 16 sectors = 32 KiB for 200+ FIDs)
-        // blocks 23..(23+clips-1): clip FEs
-        int metaBlocks = 23 + clips;
-        int videoPhysBlock = 1 + metaBlocks; // physical block for main clip data
-        int totalSectors = physStart + videoPhysBlock + 16;
-        byte[] iso = new byte[totalSectors * S];
-
-        // VRS at sector 16: NSR03
-        System.arraycopy("NSR03".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, iso, 16 * S + 1, 5);
-
-        // AVDP at sector 256 -> VDS starts at sector 257, length 16 sectors
-        int avdp = 256 * S;
-        put16(iso, avdp, 2);
-        put32(iso, avdp + 16, 16 * S);
-        put32(iso, avdp + 20, 257);
-
-        // VDS: 4 filler descriptors (PVD, IUVD, etc.), then PD at 261, LVD at 263, TD at 264
-        int pd = 261 * S;
-        put16(iso, pd, 5);
-        put16(iso, pd + 22, 0); // partition number
-        put32(iso, pd + 188, physStart);
-
-        int lvd = 263 * S;
-        put16(iso, lvd, 6);
-        put32(iso, lvd + 212, S);
-        put32(iso, lvd + 248 + 4, 0); // FSD block 0 in metadata partition (ref 1)
-        put16(iso, lvd + 248 + 8, 1);
-        put32(iso, lvd + 268, 2); // 2 partition maps
-        // Map 0: physical (type 1, len 6)
-        iso[lvd + 440] = 1;
-        iso[lvd + 441] = 6;
-        put16(iso, lvd + 444, 0);
-        // Map 1: metadata (type 2, len 64)
-        int m1 = lvd + 446;
-        iso[m1] = 2;
-        iso[m1 + 1] = 64;
-        byte[] metaId = "*UDF Metadata Partition".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        System.arraycopy(metaId, 0, iso, m1 + 5, metaId.length);
-        put16(iso, m1 + 38, 0);
-        put32(iso, m1 + 40, 0); // metadata FE at physical block 0
-
-        put16(iso, 264 * S, 8); // TD
-
-        // Physical block 0: Metadata file FE (extent at physical block 1, metaBlocks * S bytes)
-        writeFe(iso, physStart * S, false, (long) metaBlocks * S, 1, (long) metaBlocks * S);
-
-        int metaBase = (physStart + 1) * S;
-        // Meta block 0: FSD -> root FE at meta block 1, part 1
-        put16(iso, metaBase, 256);
-        put32(iso, metaBase + 400 + 4, 1);
-        put16(iso, metaBase + 400 + 8, 1);
-
-        // Meta block 3: dummy sibling FE (for non-matching dirs/files)
-        writeFe(iso, metaBase + 3 * S, true, 0, 0, 0);
-
-        // Root dir data at meta block 2
-        int rootDirLen = writeDir(iso, metaBase + 2 * S,
-                new String[] {"AACS", "CERTIFICATE", "ANY!", "BDMV"},
-                new int[] {3, 3, 3, 4});
-        writeFe(iso, metaBase + 1 * S, true, rootDirLen, 2, rootDirLen);
-
-        // BDMV dir data at meta block 5 (10 siblings + STREAM at the end)
-        String[] bdmvNames = {"AUXDATA", "BACKUP", "BDJO", "CLIPINF", "JAR", "META", "PLAYLIST", "index.bdmv", "MovieObject.bdmv", "STREAM"};
-        int[] bdmvBlocks = {3, 3, 3, 3, 3, 3, 3, 3, 3, 6};
-        int bdmvDirLen = writeDir(iso, metaBase + 5 * S, bdmvNames, bdmvBlocks);
-        writeFe(iso, metaBase + 4 * S, true, bdmvDirLen, 5, bdmvDirLen);
-
-        // STREAM dir data at meta blocks 7..22
-        String[] clipNames = new String[clips];
-        int[] clipBlocks = new int[clips];
-        for (int i = 0; i < clips; i++) {
-            clipNames[i] = String.format("%05d.m2ts", i);
-            clipBlocks[i] = 23 + i;
-            long clipSize = (i == clips * 3 / 4) ? 8L * S : S;
-            // adType=1 (long AD) pointing into physical partition (ref 0)
-            writeLongAdFe(iso, metaBase + (23 + i) * S, clipSize, videoPhysBlock, 0);
-        }
-        int streamDirLen = writeDir(iso, metaBase + 7 * S, clipNames, clipBlocks);
-        writeFe(iso, metaBase + 6 * S, true, streamDirLen, 7, streamDirLen);
-
-        // First M2TS sync byte in physical video sector
-        iso[(physStart + videoPhysBlock) * S + M2ts.HEADER] = 0x47;
-        return iso;
-    }
-
-    private static void writeFe(byte[] iso, int off, boolean dir, long size, int extentBlock, long extentLen) {
-        put16(iso, off, 261); // TAG_FE
-        iso[off + 16 + 11] = (byte) (dir ? 4 : 5);
-        put64(iso, off + 56, size);
-        put16(iso, off + 16 + 18, 0); // adType 0 (short)
-        put32(iso, off + 168, 0); // eaLength
-        if (extentLen > 0) {
-            put32(iso, off + 172, 8); // adLength
-            put32(iso, off + 176, (int) extentLen);
-            put32(iso, off + 180, extentBlock);
-        }
-    }
-
-    private static void writeLongAdFe(byte[] iso, int off, long size, int physBlock, int partRef) {
-        put16(iso, off, 261);
-        iso[off + 16 + 11] = 5;
-        put64(iso, off + 56, size);
-        put16(iso, off + 16 + 18, 1); // adType 1 (long)
-        put32(iso, off + 168, 0);
-        put32(iso, off + 172, 16);
-        put32(iso, off + 176, (int) size);
-        put32(iso, off + 180, physBlock);
-        put16(iso, off + 184, partRef);
-    }
-
-    private static int writeDir(byte[] iso, int off, String[] names, int[] icbBlocks) {
-        int pos = 0;
-        for (int i = 0; i < names.length; i++) {
-            byte[] ascii = names[i].getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
-            int nameLen = ascii.length + 1;
-            int at = off + pos;
-            put16(iso, at, 257); // TAG_FID
-            iso[at + 18] = 0;
-            iso[at + 19] = (byte) nameLen;
-            put32(iso, at + 20, 2048); // icbLength
-            put32(iso, at + 24, icbBlocks[i]);
-            put16(iso, at + 28, 1); // metadata partition ref 1
-            put16(iso, at + 36, 0); // implUse
-            iso[at + 38] = 8; // OSTA 8-bit compression
-            System.arraycopy(ascii, 0, iso, at + 39, ascii.length);
-            pos += (38 + nameLen + 3) & ~3;
-        }
-        return pos;
-    }
-
-    private static void put16(byte[] b, int off, int v) {
-        b[off] = (byte) (v & 0xFF);
-        b[off + 1] = (byte) ((v >>> 8) & 0xFF);
-    }
-
-    private static void put32(byte[] b, int off, int v) {
-        b[off] = (byte) (v & 0xFF);
-        b[off + 1] = (byte) ((v >>> 8) & 0xFF);
-        b[off + 2] = (byte) ((v >>> 16) & 0xFF);
-        b[off + 3] = (byte) ((v >>> 24) & 0xFF);
-    }
-
-    private static void put64(byte[] b, int off, long v) {
-        put32(b, off, (int) v);
-        put32(b, off + 4, (int) (v >>> 32));
-    }
-
-    /** Measures UDF Blu-ray ISO mount/probe read RPC count & simulated 20ms-RTT wall time on bd.iso and a 200-clip synthetic Blu-ray ISO. */
-    public void benchUdfIsoReads() throws Exception {
-        byte[] real = fixture("bd.iso");
-        List<long[]> realReads = new ArrayList<>();
-        DiscLayout realLayout = DiscLayout.probe(recording(real, realReads), Arrays.copyOf(real, DiscLayout.PROBE_BYTES), DiscLayout.PROBE_BYTES);
-        check("00001.m2ts".equals(realLayout.clip), realLayout.clip);
-        long realBytes = 0;
-        for (long[] r : realReads) realBytes += r[1];
-        System.out.printf("      [bench] UDF probe bd.iso:          %d read RPCs, %d bytes (sim 20ms RTT: %d ms)%n",
-                realReads.size(), realBytes, realReads.size() * 20L);
-
-        byte[] big = syntheticBluRayIso(200);
-        List<long[]> bigReads = new ArrayList<>();
-        long began = System.nanoTime();
-        DiscLayout bigLayout = DiscLayout.probe(recording(big, bigReads), Arrays.copyOf(big, DiscLayout.PROBE_BYTES), DiscLayout.PROBE_BYTES);
-        double cpuMs = (System.nanoTime() - began) / 1e6;
-        check("00150.m2ts".equals(bigLayout.clip), "expected 00150.m2ts, got " + bigLayout.clip);
-        long bigBytes = 0;
-        for (long[] r : bigReads) bigBytes += r[1];
-        System.out.printf("      [bench] UDF probe 200-clip BD ISO: %d read RPCs, %d bytes, cpu=%.2f ms (sim 20ms RTT: %d ms)%n",
-                bigReads.size(), bigBytes, cpuMs, bigReads.size() * 20L);
-    }
-
-    /** Measures 64 MiB M2TS 4-byte header stripping throughput & upstream read count using buffered M2ts.Stripper. */
-    public void benchM2tsStrip64MiB() throws Exception {
-        final int packets = 349_525; // ~64 MiB of 192-byte M2TS packets
-        final int rawLen = packets * M2ts.SOURCE_PACKET;
-        byte[] raw = new byte[rawLen];
-        for (int p = 0; p < packets; p++) raw[p * M2ts.SOURCE_PACKET + M2ts.HEADER] = 0x47;
-        final int[] upstreamCalls = {0};
-        final int[] pos = {0};
-        final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
-        M2ts.Stripper stripper = new M2ts.Stripper();
-        stripper.reset(0);
-        M2ts.Stripper.Source source = (dst, off, len) -> {
-            lock.lock();
-            try {
-                if (pos[0] >= rawLen) return -1;
-                upstreamCalls[0]++;
-                int k = Math.min(len, rawLen - pos[0]);
-                System.arraycopy(raw, pos[0], dst, off, k);
-                pos[0] += k;
-                return k;
-            } finally {
-                lock.unlock();
-            }
-        };
-        byte[] out = new byte[32 * 1024];
-        long began = System.nanoTime();
-        long totalOut = 0;
-        for (int n; (n = stripper.read(source, out, 0, out.length)) >= 0; ) totalOut += n;
-        double ms = (System.nanoTime() - began) / 1e6;
-        check(totalOut == (long) packets * M2ts.TS_PACKET, "wrong ts bytes: " + totalOut);
-        System.out.printf("      [bench] M2TS strip 64MiB: %.2f ms (%.1f MiB/s), upstreamCalls=%d%n",
-                ms, (totalOut / (1024.0 * 1024.0)) / (ms / 1000.0), upstreamCalls[0]);
     }
 }

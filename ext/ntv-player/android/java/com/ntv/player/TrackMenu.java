@@ -9,7 +9,6 @@ import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import java.util.Locale;
 import org.json.JSONArray;
-import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -39,21 +38,21 @@ final class TrackMenu {
                     boolean selected = group.isTrackSelected(i);
                     if (type == C.TRACK_TYPE_TEXT && selected) textSelected = true;
                     JSONObject item = new JSONObject();
-                    put(item, "id", index + ":" + i);
+                    Http.put(item, "id", index + ":" + i);
                     Format format = group.getTrackFormat(i);
                     String label = label(format, target.length() + 1, type);
                     String detail = type == C.TRACK_TYPE_AUDIO ? Codecs.audio(format) : "";
-                    put(item, "label", detail.isEmpty() ? label : label + " · " + detail);
-                    put(item, "selected", selected);
+                    Http.put(item, "label", detail.isEmpty() ? label : label + " · " + detail);
+                    Http.put(item, "selected", selected);
                     target.put(item);
                 }
             }
             index++;
         }
         JSONObject result = new JSONObject();
-        put(result, "audio", audio);
-        put(result, "text", text);
-        put(result, "textOff", !textSelected);
+        Http.put(result, "audio", audio);
+        Http.put(result, "text", text);
+        Http.put(result, "textOff", !textSelected);
         return result;
     }
 
@@ -97,13 +96,5 @@ final class TrackMenu {
         return type == C.TRACK_TYPE_AUDIO
                 ? Texts.get("codec.audio_track", "number", ordinal)
                 : Texts.get("codec.subtitle_track", "number", ordinal);
-    }
-
-    private static void put(JSONObject object, String key, Object value) {
-        try {
-            object.put(key, value);
-        } catch (JSONException ignored) {
-            // the key is non-null, so this cannot happen
-        }
     }
 }

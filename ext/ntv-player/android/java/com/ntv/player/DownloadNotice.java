@@ -18,10 +18,7 @@ import java.util.List;
 final class DownloadNotice {
     static final int ID = 0x4e5456;
     private static final String CHANNEL = "ntv.downloads";
-    /** Last localized channel name registered with NotificationManager so 1 Hz updates avoid redundant Binder IPC. */
     private static volatile String lastChannelName;
-    /** Cached launch PendingIntent shared across download and playback notifications. */
-    private static volatile PendingIntent cachedOpenApp;
 
     private DownloadNotice() {}
 
@@ -57,7 +54,6 @@ final class DownloadNotice {
         if (name.equals(lastChannelName)) return;
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm == null) return;
-        // Created or renamed only when the localized channel name changes.
         NotificationChannel channel = new NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_LOW);
         channel.setShowBadge(false);
         nm.createNotificationChannel(channel);
@@ -66,14 +62,10 @@ final class DownloadNotice {
 
     /** Tapping the notification opens the app (back on the current page); the playback notification uses it too. */
     static PendingIntent openApp(Context context) {
-        PendingIntent cached = cachedOpenApp;
-        if (cached != null) return cached;
         Context app = context.getApplicationContext();
         Intent intent = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
         if (intent == null) intent = new Intent();
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-        PendingIntent created = PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        cachedOpenApp = created;
-        return created;
+        return PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 }

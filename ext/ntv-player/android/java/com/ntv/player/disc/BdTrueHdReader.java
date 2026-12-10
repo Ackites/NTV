@@ -9,7 +9,6 @@ import androidx.media3.extractor.ExtractorOutput;
 import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.ts.ElementaryStreamReader;
 import androidx.media3.extractor.ts.TsPayloadReader;
-import java.util.Arrays;
 
 /**
  * Blu-ray TrueHD (0x83): one stream alternates TrueHD (MLP) access units with AC-3 compatibility frames (for old machines without TrueHD).
@@ -74,7 +73,7 @@ final class BdTrueHdReader implements ElementaryStreamReader {
     @Override
     public void consume(ParsableByteArray data) {
         int n = data.bytesLeft();
-        if (pendingSize + n > pending.length) pending = Arrays.copyOf(pending, Math.max(pending.length * 2, pendingSize + n));
+        pending = BdPayloadReaders.ensure(pending, pendingSize + n);
         data.readBytes(pending, pendingSize, n);
         pendingSize += n;
         split();
@@ -125,7 +124,7 @@ final class BdTrueHdReader implements ElementaryStreamReader {
         if (timeUs == C.TIME_UNSET) return;
         nextUs = timeUs + unitUs;
         if (sampleUnits == 0) sampleTimeUs = timeUs;
-        if (sampleSize + length > sample.length) sample = Arrays.copyOf(sample, Math.max(sample.length * 2, sampleSize + length));
+        sample = BdPayloadReaders.ensure(sample, sampleSize + length);
         System.arraycopy(pending, pos, sample, sampleSize, length);
         sampleSize += length;
         if (++sampleUnits >= UNITS_PER_SAMPLE) flush();
@@ -133,9 +132,7 @@ final class BdTrueHdReader implements ElementaryStreamReader {
 
     private void flush() {
         if (sampleUnits == 0) return;
-        sampleView.reset(sample, sampleSize);
-        output.sampleData(sampleView, sampleSize);
-        output.sampleMetadata(sampleTimeUs, C.BUFFER_FLAG_KEY_FRAME, sampleSize, 0, null);
+        BdPayloadReaders.emit(output, sampleView, sample, sampleSize, sampleTimeUs);
         sampleSize = 0;
         sampleUnits = 0;
     }

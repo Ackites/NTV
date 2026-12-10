@@ -22,7 +22,8 @@ import androidx.media3.extractor.text.SubtitleParser;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Dolby Vision profile 7 (nearly all Blu-ray UHD discs and REMUXes use it: dual layer, the base layer being HEVC Main10 HDR10 and the enhancement layer with the dynamic metadata in
@@ -39,8 +40,8 @@ import java.util.concurrent.ConcurrentHashMap;
 final class DolbyVisionFallback implements ExtractorsFactory {
     /** The profile rewritten: 7 (dvhe.07). Profile 5 has no compatibility layer and cannot be played this way while Media3 falls back by itself for 4 and 8. */
     private static final int PROFILE_DUAL_LAYER = 7;
-    /** Cached MediaCodec capability query results keyed by codec+dimensions to avoid repeated MediaCodecList scans. */
-    private static final ConcurrentHashMap<String, Boolean> DECODER_CACHE = new ConcurrentHashMap<>();
+    private static final Pattern DV_HEVC = Pattern.compile("(?i)^(?:dvhe|dvh1)\\.([0-9]{1,3})(?:\\..*|$)");
+    private static final Pattern DV_ANY = Pattern.compile("(?i)^(?:dvhe|dvh1|dav1|dvav|dva1)\\.([0-9]{1,3})(?:\\..*|$)");
 
     private final ExtractorsFactory inner;
     private final Context context;
@@ -113,44 +114,32 @@ final class DolbyVisionFallback implements ExtractorsFactory {
         return "hvc1.2.4." + (height > 1080 ? "L153" : "L123") + ".B0";
     }
 
-    /** The profile in a codec string: dvhe.07.06 → 7; -1 when it is not written as Dolby Vision. */
+    /** The HEVC Dolby Vision profile in {@code codecs} (`dvhe.`/`dvh1.`, e.g. `dvhe.07.06` -> 7), or -1. */
     static int profileOf(String codecs) {
-        if (codecs == null || codecs.length() < 6) return -1;
-        if (!(codecs.regionMatches(true, 0, "dvhe.", 0, 5) || codecs.regionMatches(true, 0, "dvh1.", 0, 5))) {
-            return -1;
-        }
-        int end = codecs.indexOf('.', 5);
-        int limit = end < 0 ? codecs.length() : end;
-        if (limit <= 5) return -1;
-        int value = 0;
-        for (int i = 5; i < limit; i++) {
-            char c = codecs.charAt(i);
-            if (c < '0' || c > '9') return -1;
-            value = value * 10 + (c - '0');
-            if (value > 1000) return -1;
-        }
-        return value;
+        return matchProfile(codecs, DV_HEVC);
     }
 
-    /** Whether the device has a Dolby Vision decoder declaring support for this format (profile, level). A failed query counts as none. */
+    /** Any Dolby Vision codec profile (`dvhe`/`dvh1`/`dav1`/`dvav`/`dva1`), or -1. */
+    static int anyProfileOf(String codecs) {
+        return matchProfile(codecs, DV_ANY);
+    }
+
+    private static int matchProfile(String codecs, Pattern pattern) {
+        if (codecs == null) return -1;
+        Matcher m = pattern.matcher(codecs);
+        return m.matches() ? Integer.parseInt(m.group(1)) : -1;
+    }
+
+    /** Whether the device has a Dolby Vision decoder declaring support for this format (profile, level). */
     private boolean hasDecoder(Format format) {
-        String key = (format.codecs == null ? "" : format.codecs) + "|" + format.width + "x" + format.height + "@" + format.frameRate;
-        Boolean cached = DECODER_CACHE.get(key);
-        if (cached != null) return cached;
         try {
-            boolean supported = false;
             for (MediaCodecInfo info : MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_DOLBY_VISION, false, false)) {
-                if (info.isFormatSupported(context, format)) {
-                    supported = true;
-                    break;
-                }
+                if (info.isFormatSupported(context, format)) return true;
             }
-            DECODER_CACHE.put(key, supported);
-            return supported;
         } catch (MediaCodecUtil.DecoderQueryException ignored) {
-            // Transient query failure: treated as none without poisoning the cache
-            return false;
+            // Query failure: fall back to HEVC Main10
         }
+        return false;
     }
 
     /** The extractor: the one swapping the output for the rewritten format, with everything else passed through. */

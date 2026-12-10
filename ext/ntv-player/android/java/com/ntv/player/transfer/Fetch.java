@@ -5,6 +5,8 @@ import java.io.InputStream;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import okhttp3.Call;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -164,7 +166,7 @@ final class Fetch implements Runnable {
             return stream.onExpired(this, spec.urlVersion, code) ? OUTCOME_RETRY_ORIGINAL : OUTCOME_DONE;
         }
         if (TransferException.isThrottle(code)) {
-            stream.onThrottled(this);
+            stream.onThrottled();
             throw TransferException.status(code);
         }
         stream.onFailure(this, TransferException.status(code));
@@ -196,18 +198,15 @@ final class Fetch implements Runnable {
             failures = 0;
             if (cancelled) return true;
             int newFilled = at + n;
-            // Release-store publishes bytes [at, newFilled) to lock-free readers before checking waitingReaders
             block.filled = newFilled;
             position += n;
-            long fullLen = stream.blockLength(block.index);
-            if (newFilled >= fullLen) {
+            if (newFilled >= stream.blockLength(block.index)) {
                 stream.onBlockComplete(this, block);
                 ti++;
-            } else if (stream.waitingReaders > 0) {
+            } else {
                 stream.notifyWaiters();
             }
         }
-        if (stream.waitingReaders > 0) stream.notifyWaiters();
         return true;
     }
 
@@ -229,11 +228,12 @@ final class Fetch implements Runnable {
         }
     }
 
-    /** Zero-allocation ASCII parser for `Content-Range: bytes start-end/total` and the 416 form `bytes *`/total. */
+    /** Parser for `Content-Range: bytes start-end/total` and the 416 form `bytes *`/total. */
     static final class ContentRange {
-        /** The start; -1 in the 416 form. */
+        private static final Pattern HEADER =
+                Pattern.compile("(?i)^\\s*bytes\\s+(?:(\\*)|([0-9]{1,18})-([0-9]{1,18}))/(\\*|[0-9]{1,18})\\s*$");
+
         final long start;
-        /** The file's total length; -1 when unknown (*). */
         final long total;
 
         private ContentRange(long start, long total) {
@@ -243,47 +243,11 @@ final class Fetch implements Runnable {
 
         static ContentRange parse(String header) {
             if (header == null) return null;
-            int len = header.length();
-            int i = 0;
-            while (i < len && header.charAt(i) <= ' ') i++;
-            while (len > i && header.charAt(len - 1) <= ' ') len--;
-            if (len - i < 8 || !header.regionMatches(true, i, "bytes", 0, 5)) return null;
-            i += 5;
-            if (i >= len || header.charAt(i) > ' ') return null;
-            while (i < len && header.charAt(i) <= ' ') i++;
-            int slash = header.indexOf('/', i);
-            if (slash < 0 || slash >= len - 1) return null;
-
-            long start;
-            if (slash - i == 1 && header.charAt(i) == '*') {
-                start = -1;
-            } else {
-                int dash = header.indexOf('-', i);
-                if (dash <= i || dash >= slash - 1) return null;
-                start = parseUnsigned(header, i, dash);
-                long end = parseUnsigned(header, dash + 1, slash);
-                if (start < 0 || end < 0) return null;
-            }
-
-            long total;
-            if (len - (slash + 1) == 1 && header.charAt(slash + 1) == '*') {
-                total = -1;
-            } else {
-                total = parseUnsigned(header, slash + 1, len);
-                if (total < 0) return null;
-            }
+            Matcher m = HEADER.matcher(header);
+            if (!m.matches()) return null;
+            long start = m.group(1) != null ? -1 : Long.parseLong(m.group(2));
+            long total = "*".equals(m.group(4)) ? -1 : Long.parseLong(m.group(4));
             return new ContentRange(start, total);
-        }
-
-        private static long parseUnsigned(String s, int from, int to) {
-            if (from >= to || to - from > 18) return -1;
-            long val = 0;
-            for (int k = from; k < to; k++) {
-                char c = s.charAt(k);
-                if (c < '0' || c > '9') return -1;
-                val = val * 10 + (c - '0');
-            }
-            return val;
         }
     }
 }

@@ -1,32 +1,11 @@
 package com.ntv.player;
 
-import java.lang.reflect.Method;
-import java.util.ArrayList;
-import java.util.List;
+import static com.ntv.player.TestRunner.check;
 
 /** ByteRange on a desktop JVM: the Range headers the casting proxy serves, and those it answers with the whole file. Run by test-disc.mjs. */
 public final class ByteRangeTest {
     public static void main(String[] args) throws Exception {
-        int failed = 0;
-        List<Method> tests = new ArrayList<>();
-        for (Method m : ByteRangeTest.class.getDeclaredMethods()) if (m.getName().startsWith("test")) tests.add(m);
-        tests.sort((a, b) -> a.getName().compareTo(b.getName()));
-        for (Method m : tests) {
-            try {
-                m.invoke(new ByteRangeTest());
-                System.out.printf("ok    %s%n", m.getName());
-            } catch (java.lang.reflect.InvocationTargetException e) {
-                failed++;
-                System.out.printf("FAIL  %s%n", m.getName());
-                e.getCause().printStackTrace(System.out);
-            }
-        }
-        System.out.printf("%d tests, %d failed%n", tests.size(), failed);
-        System.exit(failed == 0 ? 0 : 1);
-    }
-
-    private static void check(boolean condition, String message) {
-        if (!condition) throw new AssertionError(message);
+        TestRunner.run(ByteRangeTest.class, false);
     }
 
     private static String show(ByteRange range) {

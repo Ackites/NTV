@@ -61,7 +61,7 @@ final class BdPgsReader implements ElementaryStreamReader {
             data.skipBytes(n);
             return;
         }
-        if (size + n > buffer.length) buffer = java.util.Arrays.copyOf(buffer, Math.max(buffer.length * 2, size + n));
+        buffer = BdPayloadReaders.ensure(buffer, size + n);
         data.readBytes(buffer, size, n);
         size += n;
     }
@@ -69,9 +69,7 @@ final class BdPgsReader implements ElementaryStreamReader {
     @Override
     public void packetFinished() {
         if (!endsWithEnd() || timeUs == C.TIME_UNSET) return;
-        sampleView.reset(buffer, size);
-        output.sampleData(sampleView, size);
-        output.sampleMetadata(timeUs, C.BUFFER_FLAG_KEY_FRAME, size, 0, null);
+        BdPayloadReaders.emit(output, sampleView, buffer, size, timeUs);
         size = 0;
         timeUs = C.TIME_UNSET;
     }

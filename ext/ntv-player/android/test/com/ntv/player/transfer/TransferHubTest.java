@@ -1,10 +1,11 @@
 package com.ntv.player.transfer;
 
+import static com.ntv.player.TestRunner.check;
+
+import com.ntv.player.TestRunner;
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
@@ -24,32 +25,7 @@ public final class TransferHubTest {
     private static final int MB = 1024 * 1024;
 
     public static void main(String[] args) throws Exception {
-        int failed = 0;
-        boolean runBench = args.length == 1 && "bench".equals(args[0]);
-        List<Method> tests = new ArrayList<>();
-        for (Method m : TransferHubTest.class.getDeclaredMethods()) {
-            if (runBench) {
-                if (m.getName().startsWith("bench")) tests.add(m);
-            } else if (m.getName().startsWith("test") && (args.length == 0 || Arrays.asList(args).contains(m.getName()))) {
-                tests.add(m);
-            } else if (!runBench && args.length > 0 && Arrays.asList(args).contains(m.getName())) {
-                tests.add(m);
-            }
-        }
-        tests.sort((a, b) -> a.getName().compareTo(b.getName()));
-        for (Method m : tests) {
-            long began = System.nanoTime();
-            try {
-                m.invoke(new TransferHubTest());
-                System.out.printf("ok    %s (%d ms)%n", m.getName(), (System.nanoTime() - began) / 1_000_000);
-            } catch (java.lang.reflect.InvocationTargetException e) {
-                failed++;
-                System.out.printf("FAIL  %s%n", m.getName());
-                e.getCause().printStackTrace(System.out);
-            }
-        }
-        System.out.printf("%d tests, %d failed%n", tests.size(), failed);
-        System.exit(failed == 0 ? 0 : 1);
+        TestRunner.run(TransferHubTest.class, true, args);
     }
 
     // ---------------------------------------------------------------- Utilities
@@ -85,10 +61,6 @@ public final class TransferHubTest {
             }
             position += n;
         }
-    }
-
-    private static void check(boolean condition, String message) {
-        if (!condition) throw new AssertionError(message);
     }
 
     /** Waits for a condition (at most `ms` milliseconds). */
@@ -470,98 +442,6 @@ public final class TransferHubTest {
             check(read + rest == drive.size, "did not finish reading after proactive renewal");
             check(drive.forbiddenHits.get() == 0, "stale pre-renewal URL was reused after renewal (403 hits=" + drive.forbiddenHits.get() + ")");
             r.close();
-        }
-    }
-
-    // ---------------------------------------------------------------- Benchmarks (run with `bench` arg)
-
-    /** 64 MiB unthrottled 4-connection transfer throughput & lock-contention stress (reads in 16 KiB ExoPlayer-sized chunks). */
-    public void benchThroughput64MiB() throws Exception {
-        long size = 64L * MB;
-        try (FakeDrive drive = new FakeDrive(size)) {
-            TransferConfig cfg = new TransferConfig(2 * MB, 4, 32, 300, 1_500, 4, 20, 256 * KB);
-            TransferHub hub = new TransferHub(client(), cfg);
-            byte[] buf = new byte[16 * KB];
-            // Warm up JIT
-            try (AutoCloseable ignored = () -> {}) {
-                Reader w = hub.open(spec(drive, "ok", 4, false, 0, 8 * MB));
-                while (w.read(buf, 0, buf.length) >= 0) {}
-                w.close();
-            }
-            long began = System.nanoTime();
-            Reader r = hub.open(new TransferSpec("bench-64m", drive.url("ok"), Collections.emptyMap(), 4, false, 0, -1));
-            long got = 0;
-            for (int n; (n = r.read(buf, 0, buf.length)) >= 0; ) got += n;
-            r.close();
-            double ms = (System.nanoTime() - began) / 1e6;
-            check(got == size, "short read: " + got);
-            System.out.printf("      [bench] transfer 64MiB 4-conn: %.1f ms (%.1f MiB/s)%n", ms, 64.0 / (ms / 1000.0));
-        }
-    }
-
-    /** 16 MiB transfer via a 302-redirecting origin (50 ms redirect RTT): measures redirect hit count & wall time. */
-    public void benchRedirect302() throws Exception {
-        long size = 16L * MB;
-        try (FakeDrive drive = new FakeDrive(size)) {
-            drive.redirectDelayMs = 50;
-            TransferConfig cfg = new TransferConfig(512 * KB, 4, 32, 300, 1_500, 4, 20, 64 * KB);
-            TransferHub hub = new TransferHub(client(), cfg);
-            byte[] buf = new byte[32 * KB];
-            long began = System.nanoTime();
-            Reader r = hub.open(new TransferSpec("bench-302", drive.redirectUrl("ok"), Collections.emptyMap(), 4, false, 0, -1));
-            long got = 0;
-            for (int n; (n = r.read(buf, 0, buf.length)) >= 0; ) got += n;
-            r.close();
-            double ms = (System.nanoTime() - began) / 1e6;
-            check(got == size, "short read: " + got);
-            System.out.printf("      [bench] transfer 302-redirect 16MiB: %.1f ms, originRedirects=%d, cdnRequests=%d%n",
-                    ms, drive.redirectHits.get(), drive.requests.get());
-        }
-    }
-
-    /** 40 KiB bounded probe on a 2 MiB/s throttled drive: measures wire bytes transferred & probe latency. */
-    public void benchBoundedProbe40KiB() throws Exception {
-        try (FakeDrive drive = new FakeDrive(32L * MB)) {
-            drive.bytesPerSecond = 2 * MB;
-            TransferConfig cfg = new TransferConfig(2 * MB, 8, 16, 300, 1_500, 4, 20, 256 * KB);
-            TransferHub hub = new TransferHub(client(), cfg);
-            byte[] buf = new byte[40 * KB];
-            long began = System.nanoTime();
-            Reader r = hub.open(new TransferSpec("bench-probe", drive.url("ok"), Collections.emptyMap(), 4, false, 0, 40 * KB));
-            int got = 0;
-            while (got < buf.length) {
-                int n = r.read(buf, got, buf.length - got);
-                if (n < 0) break;
-                got += n;
-            }
-            r.close();
-            double ms = (System.nanoTime() - began) / 1e6;
-            // Let any stray over-fetch settle so wireBytes reflects true server bytes sent
-            Thread.sleep(200);
-            check(got == 40 * KB, "short probe: " + got);
-            System.out.printf("      [bench] transfer 40KiB bounded probe: %.1f ms, wireBytes=%d (%.1fx requested)%n",
-                    ms, drive.bytesSent.get(), drive.bytesSent.get() / (40.0 * KB));
-        }
-    }
-
-    /** Transient 503 throttle recovery: a single 503 on request #2 should recover concurrency instead of sticking at 1 connection forever. */
-    public void benchThrottleRecovery() throws Exception {
-        long size = 24L * MB;
-        try (FakeDrive drive = new FakeDrive(size)) {
-            drive.bytesPerSecond = 2 * MB;
-            drive.throttleRequestIndex = 2;
-            TransferConfig cfg = new TransferConfig(256 * KB, 2, 64, 300, 1_500, 4, 20, 16 * KB);
-            TransferHub hub = new TransferHub(client(), cfg);
-            byte[] buf = new byte[32 * KB];
-            long began = System.nanoTime();
-            Reader r = hub.open(new TransferSpec("bench-throttle", drive.url("ok"), Collections.emptyMap(), 4, false, 0, -1));
-            long got = 0;
-            for (int n; (n = r.read(buf, 0, buf.length)) >= 0; ) got += n;
-            r.close();
-            double ms = (System.nanoTime() - began) / 1e6;
-            check(got == size, "short read: " + got);
-            System.out.printf("      [bench] transfer 24MiB after transient 503: %.1f ms (%.1f MiB/s), peakConns=%d%n",
-                    ms, 24.0 / (ms / 1000.0), drive.peakConcurrent.get());
         }
     }
 }

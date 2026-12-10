@@ -18,6 +18,7 @@ main(() => {
     const sources = ["Bytes", "DiscException", "M2ts", "Udf", "DiscLayout"].map((n) => path.join(disc, `${n}.java`));
     // The disc code reads its texts through Texts (plain Java), tested here too
     sources.push(path.join(android, "java", "com", "ntv", "player", "Texts.java"));
+    sources.push(path.join(android, "test", "com", "ntv", "player", "TestRunner.java"));
     sources.push(path.join(android, "test", "com", "ntv", "player", "disc", "DiscTest.java"));
     sources.push(path.join(android, "test", "com", "ntv", "player", "TextsTest.java"));
     // So is the casting proxy's reading of Range headers
@@ -26,12 +27,7 @@ main(() => {
     javac({ sources, out: work, work });
     const fixtures = path.join(android, "..", "tests", "fixtures", "disc");
     const run = (main, ...args) => spawnSync(jdk("java"), ["-Dstdout.encoding=UTF-8", "-cp", work, main, ...args], { stdio: "inherit" }).status ?? 1;
-    const extra = process.argv.slice(2);
-    const discStatus = run("com.ntv.player.disc.DiscTest", fixtures, ...extra);
-    if (extra.includes("bench")) {
-      process.exitCode = discStatus;
-      return;
-    }
+    const discStatus = run("com.ntv.player.disc.DiscTest", fixtures);
     const textsStatus = run("com.ntv.player.TextsTest");
     const rangeStatus = run("com.ntv.player.ByteRangeTest");
     process.exitCode = discStatus || textsStatus || rangeStatus;

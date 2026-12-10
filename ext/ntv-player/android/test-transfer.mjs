@@ -23,6 +23,7 @@ main(() => {
     // Only the transfer tests: test/ also holds the disc tests (test-disc.mjs), which need the classes in disc/
     const sources = [
       ...under(path.join(android, "java", "com", "ntv", "player", "transfer")),
+      path.join(android, "test", "com", "ntv", "player", "TestRunner.java"),
       ...under(path.join(android, "test", "com", "ntv", "player", "transfer")),
     ];
     const classes = path.join(work, "classes");

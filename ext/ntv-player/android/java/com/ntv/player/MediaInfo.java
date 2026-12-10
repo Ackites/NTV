@@ -8,7 +8,6 @@ import androidx.media3.common.Format;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import org.json.JSONArray;
-import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -32,8 +31,6 @@ final class MediaInfo implements AnalyticsListener {
     private long lastDroppedNotifyAtMs;
     /** Cached display HDR capability types (queried once lazily to avoid per-update DisplayManager IPC). */
     private int[] supportedHdrTypes;
-    private String cachedDvLabel;
-    private JSONArray cachedHdr;
 
     MediaInfo(Context context, Runnable changed) {
         this.context = context;
@@ -106,33 +103,33 @@ final class MediaInfo implements AnalyticsListener {
      */
     JSONObject describe() {
         JSONObject o = new JSONObject();
-        put(o, "video", video == null ? JSONObject.NULL : videoJson(video));
-        put(o, "audio", audio == null ? JSONObject.NULL : audioJson(audio));
-        put(o, "droppedFrames", droppedFrames);
-        put(o, "displayHdr", displayHdr());
+        Http.put(o, "video", video == null ? JSONObject.NULL : videoJson(video));
+        Http.put(o, "audio", audio == null ? JSONObject.NULL : audioJson(audio));
+        Http.put(o, "droppedFrames", droppedFrames);
+        Http.put(o, "displayHdr", displayHdr());
         return o;
     }
 
     private JSONObject videoJson(Format f) {
         JSONObject o = new JSONObject();
-        put(o, "width", Math.max(0, f.width));
-        put(o, "height", Math.max(0, f.height));
-        put(o, "frameRate", f.frameRate > 0 ? (double) f.frameRate : 0d);
-        put(o, "codec", Codecs.videoCodec(f.sampleMimeType));
-        put(o, "range", Codecs.dynamicRange(f));
-        put(o, "bitDepth", Codecs.bitDepth(f));
-        put(o, "bitrate", Math.max(0, f.bitrate));
-        put(o, "decoder", videoDecoder == null ? "" : videoDecoder);
+        Http.put(o, "width", Math.max(0, f.width));
+        Http.put(o, "height", Math.max(0, f.height));
+        Http.put(o, "frameRate", f.frameRate > 0 ? (double) f.frameRate : 0d);
+        Http.put(o, "codec", Codecs.videoCodec(f.sampleMimeType));
+        Http.put(o, "range", Codecs.dynamicRange(f));
+        Http.put(o, "bitDepth", Codecs.bitDepth(f));
+        Http.put(o, "bitrate", Math.max(0, f.bitrate));
+        Http.put(o, "decoder", videoDecoder == null ? "" : videoDecoder);
         return o;
     }
 
     private JSONObject audioJson(Format f) {
         JSONObject o = new JSONObject();
-        put(o, "codec", Codecs.audioCodec(f.sampleMimeType));
-        put(o, "channels", Codecs.channels(f.channelCount));
-        put(o, "sampleRate", Math.max(0, f.sampleRate));
-        put(o, "bitrate", Math.max(0, f.bitrate));
-        put(o, "decoder", audioDecoder == null ? "" : audioDecoder);
+        Http.put(o, "codec", Codecs.audioCodec(f.sampleMimeType));
+        Http.put(o, "channels", Codecs.channels(f.channelCount));
+        Http.put(o, "sampleRate", Math.max(0, f.sampleRate));
+        Http.put(o, "bitrate", Math.max(0, f.bitrate));
+        Http.put(o, "decoder", audioDecoder == null ? "" : audioDecoder);
         return o;
     }
 
@@ -145,28 +142,16 @@ final class MediaInfo implements AnalyticsListener {
             Display.HdrCapabilities caps = display == null ? null : display.getHdrCapabilities();
             supportedHdrTypes = caps == null ? new int[0] : caps.getSupportedHdrTypes();
         }
-        String dvLabel = Texts.get("codec.dolby_vision");
-        if (cachedHdr != null && dvLabel.equals(cachedDvLabel)) return cachedHdr;
         JSONArray result = new JSONArray();
         for (int type : supportedHdrTypes) {
             switch (type) {
-                case Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION: result.put(dvLabel); break;
+                case Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION: result.put(Texts.get("codec.dolby_vision")); break;
                 case Display.HdrCapabilities.HDR_TYPE_HDR10: result.put("HDR10"); break;
                 case Display.HdrCapabilities.HDR_TYPE_HLG: result.put("HLG"); break;
                 case Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS: result.put("HDR10+"); break;
                 default: break;
             }
         }
-        cachedDvLabel = dvLabel;
-        cachedHdr = result;
         return result;
-    }
-
-    private static void put(JSONObject object, String key, Object value) {
-        try {
-            object.put(key, value);
-        } catch (JSONException ignored) {
-            // the keys are non-null and the numbers finite, so this cannot happen
-        }
     }
 }

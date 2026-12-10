@@ -8,7 +8,6 @@ import androidx.media3.common.C;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -17,7 +16,6 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
-import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -41,16 +39,14 @@ import org.json.JSONObject;
 public final class CastProxy {
     private static final String TAG = "ntv.cast";
     private static final int RELAY_BUFFER = 128 * 1024;
-    private static final int MAX_POOLED_BUFFERS = 8;
     private static final int SEND_BUFFER = 256 * 1024;
     /** The size limit of a playlist (bytes). */
     private static final int MAX_PLAYLIST = 8 * 1024 * 1024;
-    /** A session allows at most this many URLs: four hours of two-second segments is only seven thousand odd, so this only stops a runaway live playlist. */
+    /** A session allows at most this many URLs (stops runaway live playlists). */
     private static final int MAX_ALLOWED = 50_000;
     private static final int MAX_CACHED_PLAYLISTS = 16;
 
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final ArrayDeque<byte[]> BUFFER_POOL = new ArrayDeque<>();
 
     private static final Object LOCK = new Object();
     private static ServerSocket server;
@@ -63,12 +59,12 @@ public final class CastProxy {
         final String id;
         final Media media;
         final boolean relay;
-        /** The allowed URLs written as "path original URL" ({@code m https://...}), which is what the TV fetches from the playlist. Worker threads read and write it concurrently. */
-        private final Set<String> allowed = ConcurrentHashMap.newKeySet();
-        /** Cached rewritten VOD playlists keyed by `base + '\n' + url` so TV HEAD+GET and re-fetches skip upstream fetch + JNI. */
-        private final Map<String, byte[]> playlists = new ConcurrentHashMap<>();
-        /** Cached total byte lengths for relayed URLs, avoiding repeated offset-0 opens on suffix-range (`bytes=-N`) probes. */
-        private final Map<String, Long> lengths = new ConcurrentHashMap<>();
+        /** Allowed "route url" entries handed out in playlists (read/written concurrently by workers). */
+        final Set<String> allowed = ConcurrentHashMap.newKeySet();
+        /** Cached rewritten VOD playlists keyed by `base + '\n' + url`. */
+        final Map<String, byte[]> playlists = new ConcurrentHashMap<>();
+        /** Cached total byte lengths for relayed URLs (avoids repeated offset-0 opens on suffix ranges). */
+        final Map<String, Long> lengths = new ConcurrentHashMap<>();
 
         Session(String id, Media media, boolean relay, String first) {
             this.id = id;
@@ -77,52 +73,13 @@ public final class CastProxy {
             allowed.add(first);
         }
 
-        boolean allows(String route, String url) {
-            return allowed.contains(route + " " + url);
-        }
-
-        /** Allows the proxy URLs written into a rewritten playlist ("path original URL"). */
-        void allow(String entry) {
-            if (allowed.size() < MAX_ALLOWED) allowed.add(entry);
-        }
-
-        byte[] cachedPlaylist(String key) {
-            return playlists.get(key);
-        }
-
-        void cachePlaylist(String key, byte[] body) {
-            if (playlists.size() < MAX_CACHED_PLAYLISTS) playlists.put(key, body);
-        }
-
-        long cachedLength(String url) {
-            Long len = lengths.get(url);
-            return len == null ? C.LENGTH_UNSET : len;
-        }
-
-        void recordLength(String url, long total) {
-            if (total > 0 && lengths.size() < 64) lengths.put(url, total);
-        }
-
-        /** What is used to fetch `url`: this episode itself follows its transfer settings while a playlist's segments and keys only carry the headers. */
+        /** What is used to fetch `url`: this episode itself follows its transfer settings while playlist segments/keys only carry headers. */
         Media mediaFor(String url) {
             return url.equals(media.url) ? media : new Media(url, media.headers, null, 1, false, 0);
         }
     }
 
     private CastProxy() {}
-
-    private static byte[] acquireBuffer() {
-        synchronized (BUFFER_POOL) {
-            byte[] buf = BUFFER_POOL.pollFirst();
-            return buf != null ? buf : new byte[RELAY_BUFFER];
-        }
-    }
-
-    private static void releaseBuffer(byte[] buf) {
-        synchronized (BUFFER_POOL) {
-            if (BUFFER_POOL.size() < MAX_POOLED_BUFFERS) BUFFER_POOL.addFirst(buf);
-        }
-    }
 
     /** Holds the Wi-Fi multicast lock while discovering devices. */
     public static void multicast(boolean on) {
@@ -154,14 +111,7 @@ public final class CastProxy {
             if (server == null || server.isClosed()) start();
             byte[] random = new byte[12];
             RANDOM.nextBytes(random);
-            char[] hex = new char[24];
-            final char[] digits = "0123456789abcdef".toCharArray();
-            for (int i = 0; i < random.length; i++) {
-                int v = random[i] & 0xFF;
-                hex[i * 2] = digits[v >>> 4];
-                hex[i * 2 + 1] = digits[v & 0x0F];
-            }
-            String id = new String(hex);
+            String id = Http.hex(random);
             session = new Session(id, media, args.optBoolean("relay"), first);
             return "http://" + args.getString("ip") + ":" + server.getLocalPort() + "/" + id;
         }
@@ -179,9 +129,6 @@ public final class CastProxy {
             server = null;
             if (pool != null) pool.shutdownNow();
             pool = null;
-        }
-        synchronized (BUFFER_POOL) {
-            BUFFER_POOL.clear();
         }
     }
 
@@ -260,15 +207,15 @@ public final class CastProxy {
                     status(out, 404, "Not Found");
                     return;
                 }
-                if (!s.allows(route, target)) {
+                if (!s.allowed.contains(route + " " + target)) {
                     Log.w(TAG, "refused an address the proxy did not hand out: " + route + " " + target);
                     status(out, 403, "Forbidden");
                     return;
                 }
                 String base = "http://" + (host != null ? host : c.getLocalAddress().getHostAddress() + ":" + c.getLocalPort()) + "/" + s.id;
-                boolean keepAlive;
-                if (route.equals("m")) keepAlive = playlist(out, s, target, base, head, !clientClose);
-                else keepAlive = relay(out, s, target, range, head, !clientClose);
+                boolean keepAlive = route.equals("m")
+                        ? playlist(out, s, target, base, head, !clientClose)
+                        : relay(out, s, target, range, head, !clientClose);
                 if (!keepAlive) return;
             }
         } catch (IOException e) {
@@ -278,7 +225,7 @@ public final class CastProxy {
         }
     }
 
-    /** Reads one CRLF/LF-terminated ASCII header line directly from the buffered stream (without creating a Reader). */
+    /** Reads one CRLF/LF-terminated ASCII header line with a 16 KiB cap to guard against unbounded LAN inputs. */
     private static String readLine(InputStream in) throws IOException {
         StringBuilder sb = new StringBuilder(128);
         int b;
@@ -296,7 +243,7 @@ public final class CastProxy {
     private static boolean playlist(OutputStream out, Session s, String url, String base, boolean head, boolean keepAlive)
             throws IOException {
         String cacheKey = base + "\n" + url;
-        byte[] body = s.cachedPlaylist(cacheKey);
+        byte[] body = s.playlists.get(cacheKey);
         if (body == null) {
             try {
                 byte[] original = readAll(s, url);
@@ -313,7 +260,9 @@ public final class CastProxy {
                         int start = 4 + playlistLen;
                         for (int i = start; i < packed.length; i++) {
                             if (packed[i] == 0) {
-                                if (i > start) s.allow(new String(packed, start, i - start, StandardCharsets.UTF_8));
+                                if (i > start && s.allowed.size() < MAX_ALLOWED) {
+                                    s.allowed.add(new String(packed, start, i - start, StandardCharsets.UTF_8));
+                                }
                                 start = i + 1;
                             }
                         }
@@ -323,7 +272,7 @@ public final class CastProxy {
                 } else {
                     body = original;
                 }
-                if (AdFilter.hasEndlist(body)) s.cachePlaylist(cacheKey, body);
+                if (AdFilter.hasEndlist(body) && s.playlists.size() < MAX_CACHED_PLAYLISTS) s.playlists.put(cacheKey, body);
             } catch (IOException e) {
                 Log.w(TAG, "fetching the playlist failed: " + url, e);
                 status(out, 502, "Bad Gateway");
@@ -342,31 +291,29 @@ public final class CastProxy {
         return keepAlive;
     }
 
-    /**
-     * Relaying a segment or a whole file, serving one byte range of a {@code Range} header ({@link ByteRange}).
-     * Uses HTTP/1.1 keep-alive whenever Content-Length is known and streams through a pooled 128 KiB buffer.
-     */
+    /** Relays a segment or file, serving one byte range ({@link ByteRange}) with HTTP/1.1 keep-alive when length is known. */
     private static boolean relay(OutputStream out, Session s, String url, String header, boolean head, boolean allowKeepAlive)
             throws IOException {
         Media media = s.mediaFor(url);
         DataSource source = Http.cachedReadOnly(NtvInit.context(), media).createDataSource();
         try {
             ByteRange range = ByteRange.parse(header);
-            long total = s.cachedLength(url);
+            Long cached = s.lengths.get(url);
+            long total = cached == null ? C.LENGTH_UNSET : cached;
             long size;
             try {
                 if (range != null && range.suffix > 0) {
                     if (total == C.LENGTH_UNSET) {
                         total = source.open(spec(media, url, 0, C.LENGTH_UNSET));
                         source.close();
-                        s.recordLength(url, total);
+                        if (total > 0 && s.lengths.size() < 64) s.lengths.put(url, total);
                     }
                     range = range.in(total);
                 }
                 size = source.open(range == null ? spec(media, url, 0, C.LENGTH_UNSET) : spec(media, url, range.first, range.length()));
                 if (range == null && size != C.LENGTH_UNSET) {
                     total = size;
-                    s.recordLength(url, size);
+                    if (size > 0 && s.lengths.size() < 64) s.lengths.put(url, size);
                 }
             } catch (IOException e) {
                 Log.w(TAG, "fetching a segment failed: " + url, e);
@@ -388,18 +335,14 @@ public final class CastProxy {
             h.append("Access-Control-Allow-Origin: *\r\nConnection: ").append(keepAlive ? "keep-alive" : "close").append("\r\n\r\n");
             out.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));
             if (!head) {
-                byte[] buffer = acquireBuffer();
-                try {
-                    long sent = 0;
-                    for (int n; (n = source.read(buffer, 0, buffer.length)) != C.RESULT_END_OF_INPUT; ) {
-                        out.write(buffer, 0, n);
-                        sent += n;
-                    }
-                    // If upstream ended early before declared Content-Length, drop keep-alive so the TV sees EOF cleanly
-                    if (keepAlive && sent != size) keepAlive = false;
-                } finally {
-                    releaseBuffer(buffer);
+                byte[] buffer = new byte[RELAY_BUFFER];
+                long sent = 0;
+                for (int n; (n = source.read(buffer, 0, buffer.length)) != C.RESULT_END_OF_INPUT; ) {
+                    out.write(buffer, 0, n);
+                    sent += n;
                 }
+                // Drop keep-alive if upstream ended early before declared Content-Length so the TV sees EOF cleanly
+                if (keepAlive && sent != size) keepAlive = false;
             }
             out.flush();
             return keepAlive;
@@ -420,13 +363,9 @@ public final class CastProxy {
         DataSource source = Http.cachedReadOnly(NtvInit.context(), s.mediaFor(url)).createDataSource();
         try {
             source.open(new DataSpec(Uri.parse(url)));
-            ByteArrayOutputStream body = new ByteArrayOutputStream(32 * 1024);
-            byte[] buffer = new byte[16 * 1024];
-            for (int n; (n = source.read(buffer, 0, buffer.length)) != C.RESULT_END_OF_INPUT; ) {
-                body.write(buffer, 0, n);
-                if (body.size() > MAX_PLAYLIST) throw new IOException("the playlist is too large");
-            }
-            return body.toByteArray();
+            byte[] body = Http.readAll(source, null, 0, MAX_PLAYLIST);
+            if (body.length > MAX_PLAYLIST) throw new IOException("the playlist is too large");
+            return body;
         } finally {
             source.close();
         }

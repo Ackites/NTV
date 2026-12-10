@@ -1,13 +1,16 @@
 package com.ntv.player;
 
 import android.content.Context;
+import androidx.media3.common.C;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import com.ntv.player.transfer.TransferConfig;
 import com.ntv.player.transfer.TransferHub;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -22,6 +25,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -189,5 +193,51 @@ final class Http {
             }
         }
         return null;
+    }
+
+    /** Writes a non-null key into {@code object}, swallowing checked {@link JSONException} for known-safe inputs. */
+    static JSONObject put(JSONObject object, String key, Object value) {
+        try {
+            object.put(key, value);
+        } catch (JSONException ignored) {
+            // Keys are non-null and numbers are finite
+        }
+        return object;
+    }
+
+    /** Walks the cause chain and returns the first throwable matching {@code type}, or null. */
+    static <T extends Throwable> T findCause(Throwable error, Class<T> type) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (type.isInstance(t)) return type.cast(t);
+        }
+        return null;
+    }
+
+    /** Reads all bytes from {@code input} (Java 8/Android API < 33 equivalent of {@code InputStream.readAllBytes}). */
+    static byte[] readAll(InputStream input) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(32 * 1024);
+        byte[] buf = new byte[16 * 1024];
+        for (int n; (n = input.read(buf)) != -1; ) out.write(buf, 0, n);
+        return out.toByteArray();
+    }
+
+    /** Reads {@code source} until EOF or exceeding {@code max} bytes, optionally prepending {@code prefix[0..prefixLen)}. */
+    static byte[] readAll(DataSource source, byte[] prefix, int prefixLen, int max) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(32 * 1024);
+        if (prefix != null && prefixLen > 0) out.write(prefix, 0, prefixLen);
+        byte[] buf = new byte[16 * 1024];
+        while (out.size() <= max) {
+            int n = source.read(buf, 0, buf.length);
+            if (n == C.RESULT_END_OF_INPUT) break;
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    /** Encodes bytes as lowercase hexadecimal. */
+    static String hex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) sb.append(Character.forDigit((b >> 4) & 0xf, 16)).append(Character.forDigit(b & 0xf, 16));
+        return sb.toString();
     }
 }

@@ -7,7 +7,6 @@ import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.ExoPlaybackException;
-import java.util.Locale;
 
 /** The conventional spellings of codecs, channels and HDR, shared by track names ({@link TrackMenu}) and the video information ({@link MediaInfo}). Unrecognized ones are empty strings. */
 final class Codecs {
@@ -84,18 +83,9 @@ final class Codecs {
      * A source compatible with HDR10 such as Dolby Vision P8 plays as HDR10 on a device without a Dolby Vision decoder, and what is written here is the source itself.
      */
     static String dynamicRange(Format format) {
-        String codecs = format.codecs == null ? "" : format.codecs.toLowerCase(Locale.ROOT);
-        if (MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType) || codecs.matches("^(dvhe|dvh1|dav1|dvav|dva1)\\..*")) {
-            String[] parts = codecs.split("\\.");
-            if (parts.length > 1) {
-                try {
-                    return Texts.get("codec.dolby_vision_profile", "profile", Integer.parseInt(parts[1]));
-                } catch (NumberFormatException ignored) {
-                    // The profile is written unconventionally: no profile is given
-                }
-            }
-            return Texts.get("codec.dolby_vision");
-        }
+        int dvProfile = DolbyVisionFallback.anyProfileOf(format.codecs);
+        if (dvProfile >= 0) return Texts.get("codec.dolby_vision_profile", "profile", dvProfile);
+        if (MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType)) return Texts.get("codec.dolby_vision");
         ColorInfo color = format.colorInfo;
         if (color != null && color.colorTransfer == C.COLOR_TRANSFER_ST2084) return "HDR10";
         if (color != null && color.colorTransfer == C.COLOR_TRANSFER_HLG) return "HLG";

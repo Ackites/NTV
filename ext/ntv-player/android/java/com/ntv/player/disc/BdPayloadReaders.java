@@ -1,10 +1,14 @@
 package com.ntv.player.disc;
 
 import android.util.SparseArray;
+import androidx.media3.common.C;
+import androidx.media3.common.util.ParsableByteArray;
+import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.extractor.ts.PesReader;
 import androidx.media3.extractor.ts.TsExtractor;
 import androidx.media3.extractor.ts.TsPayloadReader;
+import java.util.Arrays;
 
 /**
  * Blu-ray M2TS stream types (HDMV numbers) → parsers. For Blu-ray only ({@link BluRayExtractors}): the same numbers mean something else in ordinary TS.
@@ -52,5 +56,17 @@ public final class BdPayloadReaders implements TsPayloadReader.Factory {
             default:
                 return defaults.createPayloadReader(streamType, esInfo);
         }
+    }
+
+    /** Doubles {@code buf} when needed to fit at least {@code needed} bytes. */
+    static byte[] ensure(byte[] buf, int needed) {
+        return needed <= buf.length ? buf : Arrays.copyOf(buf, Math.max(buf.length * 2, needed));
+    }
+
+    /** Emits one keyframe sample from {@code data[0..size)} to {@code output}. */
+    static void emit(TrackOutput output, ParsableByteArray view, byte[] data, int size, long timeUs) {
+        view.reset(data, size);
+        output.sampleData(view, size);
+        output.sampleMetadata(timeUs, C.BUFFER_FLAG_KEY_FRAME, size, 0, null);
     }
 }

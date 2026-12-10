@@ -23,11 +23,9 @@ import java.util.Map;
 public final class DiscDataSource implements DataSource {
     /** The detection result shared by one episode. */
     public static final class Probe {
-        private final boolean needed;
         private volatile DiscLayout layout;
 
         Probe(boolean needed) {
-            this.needed = needed;
             if (!needed) layout = DiscLayout.PLAIN;
         }
 
@@ -92,7 +90,6 @@ public final class DiscDataSource implements DataSource {
     private byte[] plainHead;
     private int plainHeadPos;
     private int plainHeadLen;
-    private boolean plainUpstreamOpen;
 
     private DiscDataSource(DataSource.Factory factory, Probe probe) {
         this.factory = factory;
@@ -110,24 +107,18 @@ public final class DiscDataSource implements DataSource {
         plainHead = null;
         plainHeadPos = 0;
         plainHeadLen = 0;
-        plainUpstreamOpen = false;
-        // Fast path for the first extensionless open at offset 0: probe on this same upstream stream so plain files skip a second open/download.
-        // Require at least PROBE_BYTES (or unbounded length) so small bounded opens cannot truncate UDF sector 16 and misclassify an ISO as PLAIN.
-        if (probe.layout == null && dataSpec.position == 0
-                && (dataSpec.length == C.LENGTH_UNSET || dataSpec.length >= DiscLayout.PROBE_BYTES)) {
-            long opened = detectWithUpstream(dataSpec);
-            if (layout.isPlain()) return opened;
-        } else {
-            layout = layout(dataSpec);
-            if (layout.isPlain()) return upstream.open(dataSpec);
-        }
+        // Reuse this upstream stream on the first offset-0 open with >= PROBE_BYTES so plain files skip a duplicate open.
+        boolean reuseUpstream = probe.layout == null && dataSpec.position == 0
+                && (dataSpec.length == C.LENGTH_UNSET || dataSpec.length >= DiscLayout.PROBE_BYTES);
+        long opened = resolveLayout(dataSpec, reuseUpstream);
+        if (layout.isPlain()) return opened;
         spec = dataSpec;
         long total = layout.tsLength();
         if (total >= 0 && dataSpec.position > total) throw new IOException("the position is past the end: " + dataSpec.position);
         long available = total < 0 ? C.LENGTH_UNSET : total - dataSpec.position;
         remaining = dataSpec.length != C.LENGTH_UNSET ? (available == C.LENGTH_UNSET ? dataSpec.length : Math.min(dataSpec.length, available))
                 : available;
-        // Reading starts at the corresponding position of the source packet holding this TS byte (inside the packet when it lands there, with Stripper skipping the source packet header)
+        // Reading starts at the corresponding position of the source packet holding this TS byte (Stripper skips the 4-byte header)
         source = M2ts.sourceOffset(dataSpec.position);
         if (stripper == null) stripper = new M2ts.Stripper();
         stripper.reset(source);
@@ -202,15 +193,6 @@ public final class DiscDataSource implements DataSource {
     @Override
     public void close() throws IOException {
         plainHead = null;
-        if (layout != null && layout.isPlain()) {
-            plainUpstreamOpen = false;
-            upstream.close();
-            return;
-        }
-        if (plainUpstreamOpen) {
-            plainUpstreamOpen = false;
-            upstream.close();
-        }
         closeUpstream();
     }
 
@@ -224,69 +206,63 @@ public final class DiscDataSource implements DataSource {
     // ---------------------------------------------------------------- Detection
 
     /**
-     * Probes the stream on {@link #upstream} directly when opening at offset 0: if the file turns out to be ordinary (non-disc),
-     * keeps {@link #upstream} open and replays the 40 KiB already read, avoiding a second HTTP/SMB open and download.
+     * Resolves {@link #layout} (probing once per episode) and opens {@link #upstream} directly when the file is plain.
+     * When {@code reuseUpstream} is true, probes on {@link #upstream} itself and replays the probed head if plain.
      */
-    private long detectWithUpstream(DataSpec dataSpec) throws IOException {
-        synchronized (probe) {
-            if (probe.layout != null) {
-                layout = probe.layout;
-                return layout.isPlain() ? upstream.open(dataSpec) : C.LENGTH_UNSET;
-            }
-            long opened = upstream.open(dataSpec);
-            plainUpstreamOpen = true;
-            try {
-                byte[] head = new byte[DiscLayout.PROBE_BYTES];
-                int got = 0;
-                int limit = dataSpec.length == C.LENGTH_UNSET ? head.length : (int) Math.min(head.length, dataSpec.length);
-                while (got < limit) {
-                    int n = upstream.read(head, got, limit - got);
-                    if (n == C.RESULT_END_OF_INPUT) break;
-                    got += n;
-                }
-                long fileLength = dataSpec.length == C.LENGTH_UNSET && opened != C.LENGTH_UNSET ? opened : -2;
-                RangeBytes bytes = new RangeBytes(factory.createDataSource(), dataSpec, fileLength);
-                DiscLayout detected = DiscLayout.probe(bytes, head, got);
-                probe.layout = detected;
-                layout = detected;
-                if (detected.isPlain()) {
-                    if (got > 0) {
-                        plainHead = head;
-                        plainHeadPos = 0;
-                        plainHeadLen = got;
-                    }
-                    return opened;
-                }
-                plainUpstreamOpen = false;
-                upstream.close();
-                return C.LENGTH_UNSET;
-            } catch (IOException | RuntimeException e) {
-                plainUpstreamOpen = false;
-                try {
-                    upstream.close();
-                } catch (IOException ignored) {
-                    // Preserve the original detection error
-                }
-                throw e;
-            }
-        }
-    }
-
-    /** How this episode is read: used directly once known, otherwise (the first open) the head is read to decide and for an ISO the UDF is parsed too. */
-    private DiscLayout layout(DataSpec dataSpec) throws IOException {
+    private long resolveLayout(DataSpec dataSpec, boolean reuseUpstream) throws IOException {
         DiscLayout known = probe.layout;
-        if (known != null) return known;
-        synchronized (probe) {
-            if (probe.layout == null) probe.layout = detect(dataSpec);
-            return probe.layout;
+        if (known == null) {
+            synchronized (probe) {
+                known = probe.layout;
+                if (known == null) {
+                    byte[] head = new byte[DiscLayout.PROBE_BYTES];
+                    if (reuseUpstream) {
+                        upstreamOpen = true;
+                        long opened = upstream.open(dataSpec);
+                        try {
+                            int limit = dataSpec.length == C.LENGTH_UNSET ? head.length : (int) Math.min(head.length, dataSpec.length);
+                            int got = readFully(upstream, head, 0, limit);
+                            long fileLength = dataSpec.length == C.LENGTH_UNSET && opened != C.LENGTH_UNSET ? opened : -2;
+                            known = probe.layout = DiscLayout.probe(new RangeBytes(factory.createDataSource(), dataSpec, fileLength), head, got);
+                            layout = known;
+                            if (known.isPlain()) {
+                                if (got > 0) {
+                                    plainHead = head;
+                                    plainHeadLen = got;
+                                }
+                                return opened;
+                            }
+                            closeUpstream();
+                            return C.LENGTH_UNSET;
+                        } catch (IOException | RuntimeException e) {
+                            try {
+                                closeUpstream();
+                            } catch (IOException ignored) {
+                                // Preserve the original detection error
+                            }
+                            throw e;
+                        }
+                    }
+                    RangeBytes bytes = new RangeBytes(factory.createDataSource(), dataSpec, -2);
+                    int got = Math.max(0, bytes.read(0, head, 0, head.length));
+                    known = probe.layout = DiscLayout.probe(bytes, head, got);
+                }
+            }
         }
+        layout = known;
+        if (!known.isPlain()) return C.LENGTH_UNSET;
+        upstreamOpen = true;
+        return upstream.open(dataSpec);
     }
 
-    private DiscLayout detect(DataSpec dataSpec) throws IOException {
-        RangeBytes bytes = new RangeBytes(factory.createDataSource(), dataSpec, -2);
-        byte[] head = new byte[DiscLayout.PROBE_BYTES];
-        int n = bytes.read(0, head, 0, head.length);
-        return DiscLayout.probe(bytes, head, Math.max(0, n));
+    private static int readFully(DataSource source, byte[] buffer, int offset, int length) throws IOException {
+        int total = 0;
+        while (total < length) {
+            int n = source.read(buffer, offset + total, length - total);
+            if (n == C.RESULT_END_OF_INPUT) break;
+            total += n;
+        }
+        return total;
     }
 
     /**
@@ -306,20 +282,14 @@ public final class DiscDataSource implements DataSource {
 
         @Override
         public int read(long position, byte[] buffer, int offset, int length) throws IOException {
-            int total = 0;
             try {
                 boolean first = this.length == -2;
                 long opened = source.open(base.buildUpon().setPosition(position).setLength(first ? C.LENGTH_UNSET : length).build());
                 if (first) this.length = opened == C.LENGTH_UNSET ? -1 : position + opened;
-                while (total < length) {
-                    int n = source.read(buffer, offset + total, length - total);
-                    if (n == C.RESULT_END_OF_INPUT) break;
-                    total += n;
-                }
+                return DiscDataSource.readFully(source, buffer, offset, length);
             } finally {
                 source.close();
             }
-            return total;
         }
 
         @Override

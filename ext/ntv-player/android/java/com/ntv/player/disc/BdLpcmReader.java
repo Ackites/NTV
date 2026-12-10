@@ -8,7 +8,6 @@ import androidx.media3.extractor.ExtractorOutput;
 import androidx.media3.extractor.TrackOutput;
 import androidx.media3.extractor.ts.ElementaryStreamReader;
 import androidx.media3.extractor.ts.TsPayloadReader;
-import java.util.Arrays;
 
 /**
  * Blu-ray LPCM (0x80): every PES starts with a 4 byte header (channel layout, sample rate, bit depth) followed by big-endian samples.
@@ -71,7 +70,7 @@ final class BdLpcmReader implements ElementaryStreamReader {
     @Override
     public void consume(ParsableByteArray data) {
         int n = data.bytesLeft();
-        if (size + n > packet.length) packet = Arrays.copyOf(packet, Math.max(packet.length * 2, size + n));
+        packet = BdPayloadReaders.ensure(packet, size + n);
         data.readBytes(packet, size, n);
         size += n;
     }
@@ -109,7 +108,7 @@ final class BdLpcmReader implements ElementaryStreamReader {
         int frames = (size - 4) / frame;
         if (frames == 0) return;
         int outSize = frames * order.length * sampleBytes;
-        if (pcmOut.length < outSize) pcmOut = new byte[Math.max(pcmOut.length * 2, outSize)];
+        pcmOut = BdPayloadReaders.ensure(pcmOut, outSize);
         byte[] out = pcmOut;
         int o = 0;
         for (int f = 0; f < frames; f++) {
@@ -124,8 +123,6 @@ final class BdLpcmReader implements ElementaryStreamReader {
                 for (int b = sampleBytes - 1; b >= 0; b--) out[o++] = packet[s + b];
             }
         }
-        sampleView.reset(out, outSize);
-        output.sampleData(sampleView, outSize);
-        output.sampleMetadata(timeUs, C.BUFFER_FLAG_KEY_FRAME, outSize, 0, null);
+        BdPayloadReaders.emit(output, sampleView, out, outSize, timeUs);
     }
 }

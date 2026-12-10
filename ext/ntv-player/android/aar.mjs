@@ -2,7 +2,7 @@
 //
 // nsh packaging only takes ready-made jar / aar / dex files and compiles no Java source, so these scripts compile with javac, pack the result
 // into an AAR (classes.jar, AndroidManifest.xml, an empty R.txt and, for native code, jni/<abi>/) and the AAR is committed.
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { androidJar } from "../../../tools/lib/java.mjs";
@@ -13,16 +13,10 @@ export const android = path.dirname(fileURLToPath(import.meta.url));
 
 /** Every file under `dir`, as paths relative to it with `/`, sorted by code point so the order is the same on every host. */
 export function filesUnder(dir) {
-  const out = [];
-  const walk = (rel) => {
-    for (const name of readdirSync(path.join(dir, rel))) {
-      const child = rel ? `${rel}/${name}` : name;
-      if (statSync(path.join(dir, child)).isDirectory()) walk(child);
-      else out.push(child);
-    }
-  };
-  walk("");
-  return out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => path.relative(dir, path.join(e.parentPath ?? e.path, e.name)).replaceAll("\\", "/"))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /**
@@ -53,16 +47,12 @@ export function classesJar(dir, { deflate = false } = {}) {
 }
 
 /**
- * Writes the AAR `out`: AndroidManifest.xml from `manifest`, an empty R.txt, `classes` (classes.jar's bytes) and `extra`
- * entries such as `{ name: "jni/arm64-v8a/libx.so", data }`, sorted by name.
- *
- * The manifest is copied with its line endings normalized to LF: `.gitattributes` keeps it LF in the repository, but a working tree
- * that was checked out before that rule (or written by a tool that uses CRLF on Windows) still has CRLF on disk, and copying those
- * bytes would make the AAR differ between a Windows and a Linux build of the same sources.
+ * Writes the AAR `out`: LF-normalized AndroidManifest.xml, an empty R.txt, `classes` (classes.jar's bytes),
+ * and `extra` entries (e.g. `jni/<abi>/libx.so`), sorted by entry name for deterministic builds across OSes.
  */
 export function writeAar({ out, manifest, classes, extra = [], deflate = false }) {
   const entries = [
-    { name: "AndroidManifest.xml", data: lf(readFileSync(manifest)) },
+    { name: "AndroidManifest.xml", data: Buffer.from(readFileSync(manifest, "utf8").replaceAll("\r\n", "\n"), "utf8") },
     { name: "R.txt", data: Buffer.alloc(0) },
     { name: "classes.jar", data: classes },
     ...extra,
@@ -73,15 +63,4 @@ export function writeAar({ out, manifest, classes, extra = [], deflate = false }
   mkdirSync(path.dirname(out), { recursive: true });
   writeFileSync(out, bytes);
   return bytes;
-}
-
-/** `bytes` with every CRLF turned into LF (a lone CR is left alone). */
-function lf(bytes) {
-  const out = Buffer.alloc(bytes.length);
-  let n = 0;
-  for (let i = 0; i < bytes.length; i++) {
-    if (bytes[i] === 0x0d && bytes[i + 1] === 0x0a) continue;
-    out[n++] = bytes[i];
-  }
-  return out.subarray(0, n);
 }

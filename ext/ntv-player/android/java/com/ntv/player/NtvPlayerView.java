@@ -332,13 +332,13 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     @Override
     public void onPlaybackStateChanged(int state) {
         if (state == Player.STATE_BUFFERING) {
-            emit("buffer", put(new JSONObject(), "isBuffering", true));
+            emit("buffer", Http.put(new JSONObject(), "isBuffering", true));
         } else if (state == Player.STATE_READY) {
-            emit("buffer", put(new JSONObject(), "isBuffering", false));
+            emit("buffer", Http.put(new JSONObject(), "isBuffering", false));
             if (!loadReported) {
                 loadReported = true;
-                JSONObject size = put(put(new JSONObject(), "width", videoWidth), "height", videoHeight);
-                emit("load", put(put(new JSONObject(), "duration", durationSeconds()), "size", size));
+                JSONObject size = Http.put(Http.put(new JSONObject(), "width", videoWidth), "height", videoHeight);
+                emit("load", Http.put(Http.put(new JSONObject(), "duration", durationSeconds()), "size", size));
             }
         } else if (state == Player.STATE_ENDED) {
             emit("end", new JSONObject());
@@ -351,7 +351,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
     public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
         if (!playWhenReady && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
                 || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)) {
-            emit("media", put(new JSONObject(), "action", "pause"));
+            emit("media", Http.put(new JSONObject(), "action", "pause"));
         }
         session.invalidate();
     }
@@ -377,14 +377,14 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
 
     @Override
     public void onTracksChanged(Tracks tracks) {
-        emit("tracks", put(TrackMenu.describe(tracks), "video", Quality.heights(tracks)));
-        // The device cannot decode any video track (Dolby Vision profile 5 and the like): Media3 would drop the video and play the sound alone, so this reports an error and stops instead of leaving a black screen with sound
+        emit("tracks", Http.put(TrackMenu.describe(tracks), "video", Quality.heights(tracks)));
+        // The device cannot decode any video track (Dolby Vision profile 5 and the like): report an error and stop instead of leaving a black screen with sound
         String reason = Codecs.unplayableVideo(tracks);
         if (reason != null) {
             player.stop();
-            JSONObject data = put(new JSONObject(), "message", reason);
-            put(data, "code", "ERROR_CODE_DECODING_FORMAT_UNSUPPORTED");
-            put(data, "reason", reason);
+            JSONObject data = Http.put(new JSONObject(), "message", reason);
+            Http.put(data, "code", "ERROR_CODE_DECODING_FORMAT_UNSUPPORTED");
+            Http.put(data, "reason", reason);
             emit("error", data);
         }
     }
@@ -396,28 +396,17 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
 
     @Override
     public void onPlayerError(PlaybackException error) {
-        // Only the facts are reported: the error code name, the original message and (when there is one) the HTTP status; the text the user sees is TSX's decision
+        // Only the facts are reported: the error code name, original message, and optional HTTP status / user-facing reason
         String message = error.getMessage() != null ? error.getMessage() : error.getErrorCodeName();
-        JSONObject data = put(new JSONObject(), "message", message);
-        put(data, "code", error.getErrorCodeName());
-        int status = httpStatus(error);
-        if (status > 0) put(data, "status", status);
-        // A reason the user can read directly (an SMB login failure, a missing file, a DVD ISO or an encrypted disc, a decoder that cannot handle this profile and so on)
+        JSONObject data = Http.put(new JSONObject(), "message", message);
+        Http.put(data, "code", error.getErrorCodeName());
+        HttpDataSource.InvalidResponseCodeException http = Http.findCause(error, HttpDataSource.InvalidResponseCodeException.class);
+        if (http != null && http.responseCode > 0) Http.put(data, "status", http.responseCode);
         String reason = Smb.reasonOf(error);
         if (reason == null) reason = DiscException.reasonOf(error);
         if (reason == null) reason = Codecs.unsupportedVideo(error);
-        if (reason != null) put(data, "reason", reason);
+        if (reason != null) Http.put(data, "reason", reason);
         emit("error", data);
-    }
-
-    /** Walks the cause chain for an HTTP response code exception (404, 503 and the like) and returns the status code, or 0 without one. */
-    private static int httpStatus(Throwable error) {
-        for (Throwable t = error; t != null; t = t.getCause()) {
-            if (t instanceof HttpDataSource.InvalidResponseCodeException) {
-                return ((HttpDataSource.InvalidResponseCodeException) t).responseCode;
-            }
-        }
-        return 0;
     }
 
     @Override
@@ -513,7 +502,7 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
         levelsPending = false;
         if (released) return;
         lastLevelsAtMs = SystemClock.elapsedRealtime();
-        emit("levels", put(put(new JSONObject(), "brightness", levels.brightness()), "volume", levels.volume()));
+        emit("levels", Http.put(Http.put(new JSONObject(), "brightness", levels.brightness()), "volume", levels.volume()));
     }
 
     private void reportProgress() {
@@ -529,15 +518,6 @@ public final class NtvPlayerView extends FrameLayout implements Player.Listener 
 
     private void emit(String name, JSONObject data) {
         if (handle != 0) nativeEvent(handle, name, data.toString());
-    }
-
-    private static JSONObject put(JSONObject object, String key, Object value) {
-        try {
-            object.put(key, value);
-        } catch (JSONException ignored) {
-            // Only thrown for a null key or an invalid number, which cannot happen here
-        }
-        return object;
     }
 
     /** Implemented in Rust (ntv-player's android.rs): typed fast path for periodic playback progress events. */

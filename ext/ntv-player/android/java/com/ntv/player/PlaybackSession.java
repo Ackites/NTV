@@ -52,15 +52,6 @@ final class PlaybackSession {
     private boolean active;
     /** The casting TV's state; null for local playback. */
     private JSONObject cast;
-    /** Last metadata pushed to MediaSession so unchanged playback events skip redundant Binder IPC. */
-    private String lastMetaTitle;
-    private String lastMetaArtist;
-    private long lastMetaDurationMs = Long.MIN_VALUE;
-    /** Cached custom skip actions keyed by localized label. */
-    private String cachedRewindLabel;
-    private PlaybackState.CustomAction cachedRewindAction;
-    private String cachedForwardLabel;
-    private PlaybackState.CustomAction cachedForwardAction;
 
     PlaybackSession(Context context, ExoPlayer player, Listener listener) {
         this.context = context.getApplicationContext();
@@ -80,7 +71,7 @@ final class PlaybackSession {
 
             @Override
             public void onSeekTo(long ms) {
-                emit(put(action("seek"), "position", ms / 1000.0));
+                emit(Http.put(action("seek"), "position", ms / 1000.0));
             }
 
             @Override
@@ -153,52 +144,25 @@ final class PlaybackSession {
     /** The player's state changed (playing or paused, buffering, a seek, the speed): the session and the notification are updated. */
     void invalidate() {
         if (!active) return;
-        String artist = text();
-        long duration = durationMs();
-        if (!title.equals(lastMetaTitle) || !artist.equals(lastMetaArtist) || duration != lastMetaDurationMs) {
-            lastMetaTitle = title;
-            lastMetaArtist = artist;
-            lastMetaDurationMs = duration;
-            session.setMetadata(new MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, duration)
-                    .build());
-        }
+        session.setMetadata(new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, text())
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs())
+                .build());
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_REWIND | PlaybackState.ACTION_FAST_FORWARD
                 | PlaybackState.ACTION_STOP;
         if (hasNext) actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
         int code = stateCode();
-        // From Android 13 on the media control buttons come from here: the previous slot holds back and the next slot forward when there is no next episode
+        // From Android 13 on the media control buttons come from here: back in the previous slot, forward when there is no next episode
         PlaybackState state = new PlaybackState.Builder()
                 .setActions(actions)
                 .setState(code, positionMs(), speed(code), SystemClock.elapsedRealtime())
-                .addCustomAction(rewindAction())
-                .addCustomAction(forwardAction())
+                .addCustomAction(CUSTOM_REWIND, Texts.get("notice.back_seconds", "seconds", SKIP_SECONDS), android.R.drawable.ic_media_rew)
+                .addCustomAction(CUSTOM_FORWARD, Texts.get("notice.forward_seconds", "seconds", SKIP_SECONDS), android.R.drawable.ic_media_ff)
                 .build();
         session.setPlaybackState(state);
         NtvPlaybackService.invalidate(this);
-    }
-
-    private PlaybackState.CustomAction rewindAction() {
-        String label = Texts.get("notice.back_seconds", "seconds", SKIP_SECONDS);
-        if (cachedRewindAction == null || !label.equals(cachedRewindLabel)) {
-            cachedRewindLabel = label;
-            cachedRewindAction = new PlaybackState.CustomAction.Builder(
-                    CUSTOM_REWIND, label, android.R.drawable.ic_media_rew).build();
-        }
-        return cachedRewindAction;
-    }
-
-    private PlaybackState.CustomAction forwardAction() {
-        String label = Texts.get("notice.forward_seconds", "seconds", SKIP_SECONDS);
-        if (cachedForwardAction == null || !label.equals(cachedForwardLabel)) {
-            cachedForwardLabel = label;
-            cachedForwardAction = new PlaybackState.CustomAction.Builder(
-                    CUSTOM_FORWARD, label, android.R.drawable.ic_media_ff).build();
-        }
-        return cachedForwardAction;
     }
 
     /** Releases: the session lapses, the notification goes away and the locks are released. It is not used afterwards. */
@@ -266,9 +230,6 @@ final class PlaybackSession {
         hold(false);
         if (!active) return;
         active = false;
-        lastMetaTitle = null;
-        lastMetaArtist = null;
-        lastMetaDurationMs = Long.MIN_VALUE;
         session.setActive(false);
         NtvPlaybackService.hide(this);
     }
@@ -324,7 +285,7 @@ final class PlaybackSession {
     }
 
     private void skip(int delta) {
-        emit(put(action("skip"), "delta", delta));
+        emit(Http.put(action("skip"), "delta", delta));
     }
 
     private void emit(String name) {
@@ -336,16 +297,7 @@ final class PlaybackSession {
     }
 
     private static JSONObject action(String name) {
-        return put(new JSONObject(), "action", name);
-    }
-
-    private static JSONObject put(JSONObject o, String key, Object value) {
-        try {
-            o.put(key, value);
-        } catch (JSONException ignored) {
-            // the keys are non-null and the numbers finite, so this cannot happen
-        }
-        return o;
+        return Http.put(new JSONObject(), "action", name);
     }
 
     private static JSONObject parse(String json) {

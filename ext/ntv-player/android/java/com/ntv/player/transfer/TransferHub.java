@@ -104,7 +104,9 @@ public final class TransferHub {
             String before = stream.url();
             Reader reader = stream.attach(spec);
             // Opening the same file with a new URL is a renewal too, so later opens with its previous URLs switch to this one
-            if (reader != null && before != null && !before.equals(spec.url)) superseded(spec, before);
+            if (reader != null && before != null && !before.equals(spec.url)) {
+                recordRenewal(spec.key, spec.url, new HashMap<>(spec.headers), before);
+            }
             if (reader == null) {
                 // The stream was just closed: it is removed and a new one built
                 synchronized (this) {
@@ -128,15 +130,7 @@ public final class TransferHub {
         Stream stream;
         synchronized (this) {
             stream = streams.get(key);
-            Renewed r = renewed.get(key);
-            if (r == null) {
-                r = new Renewed();
-                renewed.put(key, r);
-            }
-            r.replace(r.url);
-            r.url = url;
-            r.headers = copy;
-            r.stale.remove(url);
+            recordRenewal(key, url, copy, null);
         }
         if (stream != null) {
             String old = stream.renew(url, copy);
@@ -147,17 +141,13 @@ public final class TransferHub {
         }
     }
 
-    private synchronized void superseded(TransferSpec spec, String old) {
-        Renewed r = renewed.get(spec.key);
-        if (r == null) {
-            r = new Renewed();
-            renewed.put(spec.key, r);
-        }
+    private synchronized void recordRenewal(String key, String url, Map<String, String> headers, String extraOld) {
+        Renewed r = renewed.computeIfAbsent(key, k -> new Renewed());
         r.replace(r.url);
-        r.url = spec.url;
-        r.headers = new HashMap<>(spec.headers);
-        r.replace(old);
-        r.stale.remove(spec.url);
+        r.url = url;
+        r.headers = headers;
+        r.replace(extraOld);
+        r.stale.remove(url);
     }
 
     /** Opening with a URL a renewal replaced switches to the latest URL and headers while everything else stays (the new URL is news in itself). */

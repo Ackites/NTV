@@ -73,20 +73,16 @@ final class Media {
 
     JSONObject toJson() {
         JSONObject o = new JSONObject();
-        try {
-            o.put("url", url);
-            o.put("headers", new JSONObject(headers));
-            o.put("key", key);
-            o.put("connections", connections);
-            o.put("renewable", renewable);
-            if (expiresAt > 0) o.put("expiresAt", expiresAt);
-            if (!subtitles.isEmpty()) {
-                JSONArray list = new JSONArray();
-                for (Subtitle s : subtitles) list.put(s.toJson());
-                o.put("subtitles", list);
-            }
-        } catch (JSONException ignored) {
-            // the keys are all non-null
+        Http.put(o, "url", url);
+        Http.put(o, "headers", new JSONObject(headers));
+        Http.put(o, "key", key);
+        Http.put(o, "connections", connections);
+        Http.put(o, "renewable", renewable);
+        if (expiresAt > 0) Http.put(o, "expiresAt", expiresAt);
+        if (!subtitles.isEmpty()) {
+            JSONArray list = new JSONArray();
+            for (Subtitle s : subtitles) list.put(s.toJson());
+            Http.put(o, "subtitles", list);
         }
         return o;
     }
@@ -180,14 +176,10 @@ final class Media {
 
         JSONObject toJson() {
             JSONObject o = new JSONObject();
-            try {
-                o.put("url", url);
-                if (name != null) o.put("name", name);
-                if (language != null) o.put("language", language);
-                o.put("format", format);
-            } catch (JSONException ignored) {
-                // the keys are all non-null
-            }
+            Http.put(o, "url", url);
+            if (name != null) Http.put(o, "name", name);
+            if (language != null) Http.put(o, "language", language);
+            Http.put(o, "format", format);
             return o;
         }
 

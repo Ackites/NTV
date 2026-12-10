@@ -28,7 +28,6 @@ import androidx.media3.exoplayer.offline.ProgressiveDownloader;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -43,21 +42,16 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Offline downloads: Media3's download framework (resuming, downloading HLS segment by segment), with downloads and playback sharing one cache.
- *
- * <p>Snapshot caching: SQLite is read once at start-up ({@link #loadAll}); afterwards state transitions update only the changed entry
- * ({@link #onDownloadChanged} / {@link #onDownloadRemoved}) and the 1-second tick updates only active in-memory downloads,
- * keeping a dirty-tracked pre-serialized {@link #snapshotJson} string so {@link #list} never blocks the UI thread on SQLite or re-serializes unchanged lists.
+ * Offline downloads: Media3's download framework sharing one cache with playback.
+ * Loads SQLite entries once at start-up into {@link #known}, then updates in memory on state transitions
+ * and 1 Hz active ticks into {@link #snapshotJson} so {@link #list()} is always an O(1) lock-free read.
  */
 public final class Downloads {
     private static final String TAG = "ntv.downloads";
-    /** How many downloads run at once. */
     private static final int MAX_PARALLEL = 2;
-    /** Segment worker threads shared by parallel HLS/DASH/progressive downloads (paired with Http.CLIENT's 16-connection pool). */
     private static final int SEGMENT_THREADS = 8;
-    /** The interval (ms) at which active download progress is refreshed. */
     private static final long TICK_MS = 1000;
-    /** The stop reason used for pausing (any value other than {@link Download#STOP_REASON_NONE}). */
+    private static final long PENDING_TTL_MS = 10_000;
     private static final int STOP_PAUSED = 1;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -66,34 +60,21 @@ public final class Downloads {
     private static StandaloneDatabaseProvider database;
     private static volatile DownloadManager manager;
 
-    /** Parsed static request metadata cached per download id (avoids re-parsing request.data JSON on every 1s progress tick). */
-    private static final class CachedEntry {
-        byte[] rawData;
-        JSONObject media;
-        String meta;
-        String key;
-        JSONObject json;
-        String state;
-        float percent;
-        long bytes;
-        long addedAt;
-        boolean renew;
-        long expiry;
-        /** True only for provisional entries added by {@link #add} before DownloadManager confirms them. */
-        boolean optimistic;
-    }
-
-    /** id → cached entry (in order added); mutated exclusively on the main thread. */
-    private static final Map<String, CachedEntry> entries = new LinkedHashMap<>();
-    /** Pre-serialized JSON array for {@link #list()}, rebuilt only when {@link #entries} actually changes. */
+    /** Main-thread cache of known downloads (loaded from SQLite once, then kept current via listener & active ticks). */
+    private static final Map<String, Download> known = new LinkedHashMap<>();
+    /** Provisional "queued" items added by {@link #add} before DownloadManager confirms them (expires after 10s). */
+    private static final Map<String, JSONObject> pending = new LinkedHashMap<>();
+    /** Pre-serialized JSON array served lock-free by {@link #list()}. */
     private static volatile String snapshotJson = "[]";
-    private static final Runnable tick = Downloads::refreshActive;
+    private static final Runnable tick = () -> {
+        DownloadManager m = manager;
+        if (m != null) rebuild(m);
+    };
 
-    /** The identities ({@link Media#key}) of the files whose link expired and which wait for TSX to renew them. */
+    /** File identities ({@link Media#key}) whose links expired and await renewal from TSX. */
     private static final Set<String> expired = ConcurrentHashMap.newKeySet();
-    /** Latest renewed expiry per file key so in-progress downloads report fresh expiry without mutating stored DownloadRequests. */
+    /** Latest renewed expiry per file key so active downloads reflect fresh expiry without rewriting stored requests. */
     private static final Map<String, Long> latestExpiry = new ConcurrentHashMap<>();
-    /** The expiry notice has been registered with the transfer engine (read and written on the main thread). */
     private static boolean listening;
 
     private Downloads() {}
@@ -119,7 +100,7 @@ public final class Downloads {
         }
     }
 
-    /** The download manager (one per process), only touched on the main thread (both the service and the refresh are on it). */
+    /** Process-wide download manager (main thread only). */
     static DownloadManager manager(Context context) {
         synchronized (LOCK) {
             if (manager == null) {
@@ -134,59 +115,63 @@ public final class Downloads {
                 m.addListener(new DownloadManager.Listener() {
                     @Override
                     public void onInitialized(DownloadManager dm) {
+                        rebuild(dm);
                         keepAlive(app);
                     }
 
                     @Override
                     public void onDownloadChanged(DownloadManager dm, Download download, Exception error) {
                         if (error != null) Log.w(TAG, "download failed: " + download.request.id, error);
-                        upsert(download);
-                        publishSnapshot();
-                        scheduleTickIfActive(dm);
+                        known.put(download.request.id, download);
+                        pending.remove(download.request.id);
+                        rebuild(dm);
                         keepAlive(app);
                     }
 
                     @Override
                     public void onDownloadRemoved(DownloadManager dm, Download download) {
-                        if (entries.remove(download.request.id) != null) publishSnapshot();
-                        scheduleTickIfActive(dm);
+                        known.remove(download.request.id);
+                        pending.remove(download.request.id);
+                        rebuild(dm);
                     }
                 });
                 manager = m;
-                loadAll(m);
+                loadIndex(m);
             }
             return manager;
         }
     }
 
-    // ---------------------------------------------------------------- The interface for TSX (called from Rust over JNI, from any thread)
+    // ---------------------------------------------------------------- JNI interface (called from Rust on any thread)
 
-    /** Adds a download: {"id","media":{url,headers,key,connections,renewable},"title","meta"}; one with the same id is not downloaded twice. */
+    /** Adds a download: {"id","media":{url,headers,key,connections,renewable},"title","meta"}. */
     public static void add(String json) throws JSONException {
         Context context = NtvInit.context();
         JSONObject task = new JSONObject(json);
         String id = task.getString("id");
         Media media = Media.of(task.getJSONObject("media"));
         if (media == null) throw new JSONException("a download needs an address");
+        JSONObject mediaJson = media.toJson();
+        String meta = task.optString("meta", "");
         JSONObject data = new JSONObject();
-        data.put("media", media.toJson());
+        data.put("media", mediaJson);
         data.put("title", task.optString("title", ""));
-        data.put("meta", task.optString("meta", ""));
+        data.put("meta", meta);
         DownloadRequest built = request(id, media, data);
         MAIN.post(() -> {
-            manager(context).addDownload(built);
-            if (!entries.containsKey(id)) {
-                CachedEntry entry = buildEntry(id, built.data, data, "queued", 0, 0, System.currentTimeMillis());
-                entry.optimistic = true;
-                entries.put(id, entry);
-                publishSnapshot();
+            DownloadManager m = manager(context);
+            m.addDownload(built);
+            // Publish an immediate provisional "queued" entry so TSX polling right after add() sees active work.
+            if (!known.containsKey(id) && !pending.containsKey(id)) {
+                pending.put(id, itemJson(id, mediaJson, "queued", 0f, 0L, System.currentTimeMillis(), meta));
+                rebuild(m);
             }
         });
     }
 
     /**
-     * Renewal: this download's file has a new URL ({"url","headers","expiresAt"}, freshly resolved by TSX, either ahead of the expiry or after it). One in progress is handed to the transfer engine to carry on;
-     * one not running (failed, paused, queued) takes the new URL and a failed one restarts with it (what was downloaded stays in the cache by key and the download carries on).
+     * Renews a download's URL ({"url","headers","expiresAt"}): active transfers switch live in {@link Http#hub()},
+     * while stopped/queued/failed downloads re-enqueue with the new URL (retaining cached bytes by key).
      */
     public static void renew(String id, String json) throws JSONException {
         Context context = NtvInit.context();
@@ -204,32 +189,27 @@ public final class Downloads {
             expired.remove(media.key);
             latestExpiry.put(media.key, media.expiresAt);
             Http.hub().renew(media.key, media.url, media.headers);
-            try {
-                data.put("media", media.toJson());
-            } catch (JSONException ignored) {
-                // key is not null
-            }
+            Http.put(data, "media", media.toJson());
             if (d.state == Download.STATE_FAILED || d.state == Download.STATE_STOPPED || d.state == Download.STATE_QUEUED) {
                 m.addDownload(request(id, media, data), d.stopReason);
             }
-            // Refresh the entry's renew flag and expiry in place without touching SQLite
-            if (refreshMetadataFlags(id)) publishSnapshot();
-            scheduleTickIfActive(m);
+            rebuild(m);
         });
     }
 
-    /** The download request: a single file is cached by its stable identity while HLS and DASH segments go by their own URLs. */
     private static DownloadRequest request(String id, Media media, JSONObject data) {
-        DownloadRequest.Builder request = new DownloadRequest.Builder(id, Uri.parse(media.url))
+        DownloadRequest.Builder req = new DownloadRequest.Builder(id, Uri.parse(media.url))
                 .setData(data.toString().getBytes(StandardCharsets.UTF_8));
-        if (media.isHls()) request.setMimeType(MimeTypes.APPLICATION_M3U8);
-        else if (media.isDash()) request.setMimeType(MimeTypes.APPLICATION_MPD);
-        else request.setCustomCacheKey(media.key);
-        return request.build();
+        if (media.isHls()) req.setMimeType(MimeTypes.APPLICATION_M3U8);
+        else if (media.isDash()) req.setMimeType(MimeTypes.APPLICATION_MPD);
+        else req.setCustomCacheKey(media.key);
+        return req.build();
     }
 
     private static Download find(DownloadManager m, String id) {
         for (Download d : m.getCurrentDownloads()) if (d.request.id.equals(id)) return d;
+        Download cached = known.get(id);
+        if (cached != null) return cached;
         try {
             return m.getDownloadIndex().getDownload(id);
         } catch (Exception e) {
@@ -237,32 +217,25 @@ public final class Downloads {
         }
     }
 
-    /** Receives the expiry notice (on the main thread, registered once): marks affected entries in memory without querying SQLite. */
     private static void listen() {
         if (listening) return;
         listening = true;
         Http.hub().addRenewListener(key -> {
             expired.add(key);
             MAIN.post(() -> {
-                boolean changed = false;
-                for (CachedEntry e : entries.values()) {
-                    if (key.equals(e.key) && updateEntryFlags(e)) changed = true;
-                }
-                if (changed) publishSnapshot();
+                DownloadManager m = manager;
+                if (m != null) rebuild(m);
             });
         });
     }
 
-    /** Every download as a cached pre-serialized JSON array; lock-free O(1) read on every poll. */
+    /** Returns every download as a pre-serialized JSON array (lock-free O(1) read). */
     public static String list() {
         if (manager == null) MAIN.post(() -> manager(NtvInit.context()));
         return snapshotJson;
     }
 
-    /**
-     * Pauses or resumes. A failed download is a terminal state: the manager only changes the stop reason in the database for those and does not restart them,
-     * so resuming a failed download has to add its request once more (what was downloaded stays in the cache by its cache identity and the download carries on).
-     */
+    /** Pauses or resumes a download; resuming a terminal failed download re-adds its request. */
     public static void setPaused(String id, boolean paused) {
         Context context = NtvInit.context();
         MAIN.post(() -> {
@@ -277,15 +250,18 @@ public final class Downloads {
         });
     }
 
-    /** Deletes a download and its data (the episode's playlist and segments are removed from the cache, freeing the space). */
+    /** Deletes a download and its cached segments. */
     public static void remove(String id) {
         Context context = NtvInit.context();
-        MAIN.post(() -> manager(context).removeDownload(id));
+        MAIN.post(() -> {
+            DownloadManager m = manager(context);
+            if (pending.remove(id) != null) rebuild(m);
+            m.removeDownload(id);
+        });
     }
 
     // ---------------------------------------------------------------- Keeping the process alive
 
-    /** The app became visible (on the main thread, called by {@link NtvInit}): the manager is set up (unfinished downloads carry on) and the process is kept alive when there is work. */
     static void onAppVisible(Context context) {
         manager(context);
         keepAlive(context);
@@ -316,194 +292,89 @@ public final class Downloads {
         return false;
     }
 
-    // ---------------------------------------------------------------- Incremental in-memory snapshot
+    // ---------------------------------------------------------------- In-memory snapshot
 
-    /** Reads every download out of SQLite once at start-up. */
-    private static void loadAll(DownloadManager m) {
+    /** Reads SQLite once at start-up, purging unreadable legacy entries, then publishes the initial snapshot. */
+    private static void loadIndex(DownloadManager m) {
+        known.clear();
         List<String> unreadable = new ArrayList<>();
-        entries.clear();
         try (DownloadCursor cursor = m.getDownloadIndex().getDownloads()) {
             while (cursor.moveToNext()) {
                 Download d = cursor.getDownload();
-                JSONObject data = parseData(d.request.data);
-                JSONObject stored = data.optJSONObject("media");
-                if (stored != null && Media.of(stored) != null) {
-                    entries.put(d.request.id, buildEntry(d, data));
-                } else {
-                    unreadable.add(d.request.id);
-                }
+                JSONObject stored = parseData(d.request.data).optJSONObject("media");
+                if (stored != null && Media.of(stored) != null) known.put(d.request.id, d);
+                else unreadable.add(d.request.id);
             }
         } catch (Exception e) {
             Log.w(TAG, "reading the download list failed", e);
         }
-        for (Download d : m.getCurrentDownloads()) upsert(d);
         for (String id : unreadable) {
             Log.w(TAG, "deleting an unreadable download: " + id);
             m.removeDownload(id);
         }
-        publishSnapshot();
-        scheduleTickIfActive(m);
+        rebuild(m);
     }
 
-    /** Main thread 1 Hz tick: updates ONLY active in-memory downloads without touching SQLite or re-parsing completed items. */
-    private static void refreshActive() {
-        DownloadManager m = manager;
-        if (m == null) return;
+    /** Rebuilds {@link #snapshotJson} strictly from in-memory {@link #known}, live downloads, and {@link #pending} (no SQLite I/O). */
+    private static void rebuild(DownloadManager m) {
         MAIN.removeCallbacks(tick);
-        boolean active = false;
-        boolean dirty = false;
-        long now = System.currentTimeMillis();
-        // Prune optimistic "queued" entries that failed to enter the manager within 10 seconds
-        for (Iterator<Map.Entry<String, CachedEntry>> it = entries.entrySet().iterator(); it.hasNext(); ) {
-            CachedEntry e = it.next().getValue();
-            if (e.optimistic && now - e.addedAt >= 10_000) {
-                it.remove();
-                dirty = true;
-            }
-        }
         for (Download d : m.getCurrentDownloads()) {
-            if (upsert(d)) dirty = true;
+            known.put(d.request.id, d);
+            pending.remove(d.request.id);
+        }
+        long now = System.currentTimeMillis();
+        for (Iterator<Map.Entry<String, JSONObject>> it = pending.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<String, JSONObject> e = it.next();
+            if (known.containsKey(e.getKey()) || now - e.getValue().optLong("addedAt") >= PENDING_TTL_MS) it.remove();
+        }
+        JSONArray out = new JSONArray();
+        boolean active = !pending.isEmpty();
+        for (Download d : known.values()) {
+            JSONObject data = parseData(d.request.data);
+            JSONObject media = data.optJSONObject("media");
+            if (media == null) media = new JSONObject();
+            String state = stateName(d);
+            float percent = "done".equals(state) ? 100f : Math.max(0f, d.getPercentDownloaded());
+            out.put(itemJson(d.request.id, media, state, percent, d.getBytesDownloaded(), d.startTimeMs, data.optString("meta", "")));
             if (d.state == Download.STATE_DOWNLOADING || d.state == Download.STATE_QUEUED) active = true;
         }
-        if (dirty) publishSnapshot();
+        for (JSONObject p : pending.values()) out.put(p);
+        snapshotJson = out.toString();
         if (active) MAIN.postDelayed(tick, TICK_MS);
     }
 
-    private static void scheduleTickIfActive(DownloadManager m) {
-        MAIN.removeCallbacks(tick);
-        for (Download d : m.getCurrentDownloads()) {
-            if (d.state == Download.STATE_DOWNLOADING || d.state == Download.STATE_QUEUED) {
-                MAIN.postDelayed(tick, TICK_MS);
-                return;
-            }
+    private static JSONObject itemJson(String id, JSONObject media, String state, float percent, long bytes, long addedAt, String meta) {
+        String key = media.optString("key", "");
+        Long renewedExpiry = latestExpiry.get(key);
+        if (renewedExpiry != null) {
+            if (renewedExpiry > 0) Http.put(media, "expiresAt", renewedExpiry);
+            else media.remove("expiresAt");
         }
-    }
-
-    /** Inserts or updates one download entry in memory, reusing its parsed `media`/`meta` when `request.data` bytes have not changed. */
-    private static boolean upsert(Download d) {
-        String id = d.request.id;
-        String state = stateName(d);
-        float rawPercent = d.getPercentDownloaded();
-        float percent = "done".equals(state) ? 100f : (rawPercent < 0 ? 0f : rawPercent);
-        long bytes = d.getBytesDownloaded();
-        long addedAt = d.startTimeMs;
-
-        CachedEntry existing = entries.get(id);
-        if (existing != null && Arrays.equals(existing.rawData, d.request.data)) {
-            existing.optimistic = false;
-            boolean changed = !state.equals(existing.state)
-                    || Float.compare(percent, existing.percent) != 0
-                    || bytes != existing.bytes
-                    || addedAt != existing.addedAt;
-            changed |= updateEntryFlags(existing);
-            if (!changed) return false;
-            existing.state = state;
-            existing.percent = percent;
-            existing.bytes = bytes;
-            existing.addedAt = addedAt;
-            writeDynamicFields(existing);
-            return true;
-        }
-        entries.put(id, buildEntry(d, parseData(d.request.data)));
-        return true;
-    }
-
-    private static boolean refreshMetadataFlags(String id) {
-        CachedEntry e = entries.get(id);
-        return e != null && updateEntryFlags(e);
-    }
-
-    private static boolean updateEntryFlags(CachedEntry e) {
-        boolean nowRenew = expired.contains(e.key);
-        Long renewedExpiry = latestExpiry.get(e.key);
-        long nowExpiry = renewedExpiry != null ? renewedExpiry : -1L;
-        if (nowRenew == e.renew && nowExpiry == e.expiry) return false;
-        e.renew = nowRenew;
-        e.expiry = nowExpiry;
-        try {
-            if (renewedExpiry != null) {
-                if (renewedExpiry > 0) e.media.put("expiresAt", renewedExpiry);
-                else e.media.remove("expiresAt");
-            }
-            e.json.put("renew", nowRenew);
-        } catch (JSONException ignored) {
-            // keys are non-null
-        }
-        return true;
-    }
-
-    private static CachedEntry buildEntry(Download d, JSONObject data) {
-        String state = stateName(d);
-        float p = d.getPercentDownloaded();
-        return buildEntry(d.request.id, d.request.data, data, state, p < 0 ? 0 : p, d.getBytesDownloaded(), d.startTimeMs);
-    }
-
-    private static CachedEntry buildEntry(String id, byte[] rawData, JSONObject data, String state, float percent, long bytes, long addedAt) {
-        CachedEntry e = new CachedEntry();
-        e.rawData = rawData;
-        e.media = data.optJSONObject("media") == null ? new JSONObject() : data.optJSONObject("media");
-        e.meta = data.optString("meta", "");
-        e.key = e.media.optString("key", "");
-        e.state = state;
-        e.percent = "done".equals(state) ? 100f : percent;
-        e.bytes = bytes;
-        e.addedAt = addedAt;
-        e.renew = expired.contains(e.key);
-        Long renewedExpiry = latestExpiry.get(e.key);
-        e.expiry = renewedExpiry != null ? renewedExpiry : -1L;
-        e.json = new JSONObject();
-        try {
-            if (renewedExpiry != null) {
-                if (renewedExpiry > 0) e.media.put("expiresAt", renewedExpiry);
-                else e.media.remove("expiresAt");
-            }
-            e.json.put("id", id);
-            e.json.put("media", e.media);
-            e.json.put("renew", e.renew);
-            e.json.put("meta", e.meta);
-            writeDynamicFields(e);
-        } catch (JSONException ignored) {
-            // keys are non-null
-        }
-        return e;
-    }
-
-    private static void writeDynamicFields(CachedEntry e) {
-        try {
-            e.json.put("state", e.state);
-            e.json.put("percent", e.percent);
-            e.json.put("bytes", e.bytes);
-            e.json.put("addedAt", e.addedAt);
-        } catch (JSONException ignored) {
-            // keys are non-null
-        }
-    }
-
-    private static void publishSnapshot() {
-        JSONArray out = new JSONArray();
-        for (CachedEntry e : entries.values()) out.put(e.json);
-        snapshotJson = out.toString();
+        JSONObject item = new JSONObject();
+        Http.put(item, "id", id);
+        Http.put(item, "media", media);
+        Http.put(item, "state", state);
+        Http.put(item, "percent", percent);
+        Http.put(item, "bytes", bytes);
+        Http.put(item, "addedAt", addedAt);
+        Http.put(item, "renew", expired.contains(key));
+        Http.put(item, "meta", meta);
+        return item;
     }
 
     /** The state names: queued, downloading, paused, done, failed, removing. */
     private static String stateName(Download d) {
         switch (d.state) {
-            case Download.STATE_DOWNLOADING:
-                return "downloading";
-            case Download.STATE_COMPLETED:
-                return "done";
-            case Download.STATE_FAILED:
-                return "failed";
-            case Download.STATE_REMOVING:
-                return "removing";
-            case Download.STATE_STOPPED:
-                return "paused";
-            default:
-                return "queued";
+            case Download.STATE_DOWNLOADING: return "downloading";
+            case Download.STATE_COMPLETED: return "done";
+            case Download.STATE_FAILED: return "failed";
+            case Download.STATE_REMOVING: return "removing";
+            case Download.STATE_STOPPED: return "paused";
+            default: return "queued";
         }
     }
 
-    static JSONObject parseData(byte[] data) {
+    private static JSONObject parseData(byte[] data) {
         try {
             return new JSONObject(new String(data, StandardCharsets.UTF_8));
         } catch (JSONException | RuntimeException e) {
@@ -513,7 +384,7 @@ public final class Downloads {
 
     // ---------------------------------------------------------------- The downloader
 
-    /** Builds the downloader for a request: the episode's headers and transfer settings come from the request's data and playlists go through {@link AdFreeDataSource} for ad stripping. */
+    /** Builds the downloader for a request with headers, transfer settings, and HLS ad stripping. */
     private static final class Factory implements DownloaderFactory {
         private final Cache cache;
         private final ExecutorService executor = Executors.newFixedThreadPool(SEGMENT_THREADS);
