@@ -1,0 +1,71 @@
+{
+  "_version": 2,
+  "torrent.runtime_init_failed": {
+    "en": "Failed to start torrent runtime: %{reason}",
+    "zh": "无法启动种子运行时：%{reason}"
+  },
+  "torrent.session_init_failed": {
+    "en": "Failed to start P2P session: %{reason}",
+    "zh": "无法启动 P2P 会话：%{reason}"
+  },
+  "torrent.invalid_info_hash": {
+    "en": "Invalid torrent infoHash (expected 40 hex characters)",
+    "zh": "无效的种子 infoHash（需要 40 位十六进制字符）"
+  },
+  "torrent.invalid_server_url": {
+    "en": "Invalid streaming server URL (must be http or https)",
+    "zh": "无效的流媒体服务器地址（必须为 http 或 https）"
+  },
+  "torrent.external_url_missing": {
+    "en": "External streaming server URL is not configured",
+    "zh": "未配置外部流媒体服务器地址"
+  },
+  "torrent.external_unreachable": {
+    "en": "Streaming server unreachable: %{reason}",
+    "zh": "无法连接流媒体服务器：%{reason}"
+  },
+  "torrent.external_http_status": {
+    "en": "Streaming server returned HTTP %{status}",
+    "zh": "流媒体服务器返回 HTTP %{status}"
+  },
+  "torrent.external_invalid_response": {
+    "en": "Invalid response from streaming server: %{reason}",
+    "zh": "流媒体服务器响应无效：%{reason}"
+  },
+  "torrent.metadata_timeout": {
+    "en": "Timed out waiting for torrent metadata",
+    "zh": "等待种子元数据超时"
+  },
+  "torrent.no_playable_files": {
+    "en": "No playable media files found in torrent",
+    "zh": "种子中未找到可播放的媒体文件"
+  },
+  "torrent.file_index_out_of_range": {
+    "en": "File index %{index} is out of range for this torrent",
+    "zh": "文件索引 %{index} 超出该种子文件范围"
+  },
+  "torrent.add_failed": {
+    "en": "Failed to add torrent: %{reason}",
+    "zh": "添加种子失败：%{reason}"
+  },
+  "torrent.handle_not_found": {
+    "en": "Torrent stream handle not found",
+    "zh": "未找到对应的种子播放句柄"
+  },
+  "torrent.operation_failed": {
+    "en": "Torrent operation failed: %{reason}",
+    "zh": "种子操作失败：%{reason}"
+  },
+  "torrent.cancelled": {
+    "en": "Torrent operation was cancelled",
+    "zh": "种子操作已取消"
+  },
+  "torrent.cache_io_failed": {
+    "en": "Torrent cache I/O failed: %{reason}",
+    "zh": "种子缓存读写失败：%{reason}"
+  },
+  "torrent.server_bind_failed": {
+    "en": "Failed to start local torrent HTTP server: %{reason}",
+    "zh": "无法启动本地种子 HTTP 服务：%{reason}"
+  }
+}
