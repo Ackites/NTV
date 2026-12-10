@@ -15,8 +15,10 @@ export interface MatchTarget {
   year: string | null;
   /** A film or a series; null when unknown. */
   kind: MediaKind | null;
-  /** The external ids (`douban`, `tmdb`, `imdb`). */
+  /** The external ids (`douban`, `tmdb`, `imdb`) used for Chinese CMS matching; empty when a season is picked. */
   ids: Record<string, string>;
+  /** Original show-level external ids (`detail.ids`) preserved even when a season is picked, for ID-addressed Stremio addons. */
+  showIds?: Record<string, string>;
   /** The names of the directors and the cast. */
   people: string[];
   /** The picked season (used when the title states no season number); null without seasons. */
@@ -36,6 +38,7 @@ export function matchTargetOf(detail: MediaDetail, season: Season | null = null)
     year: (season ? season.year : null) ?? m.year ?? null,
     kind: m.kind,
     ids: season ? {} : detail.ids,
+    showIds: detail.ids,
     people: [...detail.directors, ...detail.cast.slice(0, MAX_CAST)].map((p) => p.name),
     season: season?.number ?? null,
   };
@@ -43,5 +46,5 @@ export function matchTargetOf(detail: MediaDetail, season: Season | null = null)
 
 /** The title alone (the detail failed to load or the media library plugin is gone). */
 export function titleTarget(title: string): MatchTarget {
-  return { title, originalTitle: null, aliases: [], year: null, kind: null, ids: {}, people: [], season: null };
+  return { title, originalTitle: null, aliases: [], year: null, kind: null, ids: {}, showIds: {}, people: [], season: null };
 }
