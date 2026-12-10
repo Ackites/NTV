@@ -72,6 +72,7 @@ final class LocalMediaProxy {
         final Media media;
         final Set<String> allowed = ConcurrentHashMap.newKeySet();
         final Set<String> allowedHosts = ConcurrentHashMap.newKeySet();
+        final Set<String> manifestUrls = ConcurrentHashMap.newKeySet();
         final Map<String, byte[]> playlists = new ConcurrentHashMap<>();
         volatile String lastErrorJson;
 
@@ -101,6 +102,8 @@ final class LocalMediaProxy {
             Uri parsed = Uri.parse(media.url);
             String hostPort = authorityOf(parsed);
             if (hostPort != null) session.allowedHosts.add(hostPort.toLowerCase(Locale.ROOT));
+            session.manifestUrls.add(media.url);
+            session.manifestUrls.add(canonicalDashUpstreamUrl(parsed));
             playbackUrl = dashProxyUrl(base, parsed);
         } else {
             session.allowed.add("m " + media.url);
@@ -276,12 +279,16 @@ final class LocalMediaProxy {
                 }
             }
         }
-        String headers = "HTTP/1.1 200 OK\r\n"
-                + "Content-Type: application/vnd.apple.mpegurl\r\n"
-                + "Content-Length: " + body.length + "\r\n"
-                + "Cache-Control: no-cache\r\n"
-                + "Connection: " + (keepAlive ? "keep-alive" : "close") + "\r\n\r\n";
-        out.write(headers.getBytes(StandardCharsets.ISO_8859_1));
+        StringBuilder headers = new StringBuilder(256);
+        headers.append("HTTP/1.1 200 OK\r\n");
+        headers.append("Content-Type: ")
+                .append(overrideContentType(s.media.responseHeaders, "application/vnd.apple.mpegurl"))
+                .append("\r\n");
+        headers.append("Content-Length: ").append(body.length).append("\r\n");
+        headers.append("Cache-Control: no-cache\r\n");
+        appendResponseHeaderOverrides(headers, s.media.responseHeaders);
+        headers.append("Connection: ").append(keepAlive ? "keep-alive" : "close").append("\r\n\r\n");
+        out.write(headers.toString().getBytes(StandardCharsets.ISO_8859_1));
         if (!head) out.write(body);
         out.flush();
         return keepAlive;
@@ -341,7 +348,7 @@ final class LocalMediaProxy {
         }
         String upstreamUrl = scheme + "://" + afterScheme;
         String pathOnly = afterScheme.substring(authorityEnd).split("\\?", 2)[0].toLowerCase(Locale.ROOT);
-        if (pathOnly.endsWith(".mpd")) {
+        if (pathOnly.endsWith(".mpd") || s.manifestUrls.contains(upstreamUrl)) {
             return serveDashManifest(out, s, upstreamUrl, base, head, keepAlive);
         }
         return serveBytes(out, s, upstreamUrl, range, head, keepAlive, "application/octet-stream");
@@ -357,8 +364,13 @@ final class LocalMediaProxy {
             if (!effectiveUrl.equals(url)) {
                 Uri eff = Uri.parse(effectiveUrl);
                 String auth = authorityOf(eff);
-                if (auth != null) {
+                String canonicalEff = canonicalDashUpstreamUrl(eff);
+                if (auth != null && !canonicalEff.equals(url)) {
                     s.allowedHosts.add(auth.toLowerCase(Locale.ROOT));
+                    if (s.manifestUrls.size() < MAX_ALLOWED) {
+                        s.manifestUrls.add(effectiveUrl);
+                        s.manifestUrls.add(canonicalEff);
+                    }
                     String location = dashProxyUrl(base, eff);
                     String redirect = "HTTP/1.1 302 Found\r\nLocation: " + location
                             + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -372,12 +384,16 @@ final class LocalMediaProxy {
             String xml = new String(original, StandardCharsets.UTF_8);
             String rewritten = rewriteDashBaseUrls(xml, base, s);
             byte[] body = rewritten.getBytes(StandardCharsets.UTF_8);
-            String headers = "HTTP/1.1 200 OK\r\n"
-                    + "Content-Type: application/dash+xml\r\n"
-                    + "Content-Length: " + body.length + "\r\n"
-                    + "Cache-Control: no-cache\r\n"
-                    + "Connection: " + (keepAlive ? "keep-alive" : "close") + "\r\n\r\n";
-            out.write(headers.getBytes(StandardCharsets.ISO_8859_1));
+            StringBuilder headers = new StringBuilder(256);
+            headers.append("HTTP/1.1 200 OK\r\n");
+            headers.append("Content-Type: ")
+                    .append(overrideContentType(s.media.responseHeaders, "application/dash+xml"))
+                    .append("\r\n");
+            headers.append("Content-Length: ").append(body.length).append("\r\n");
+            headers.append("Cache-Control: no-cache\r\n");
+            appendResponseHeaderOverrides(headers, s.media.responseHeaders);
+            headers.append("Connection: ").append(keepAlive ? "keep-alive" : "close").append("\r\n\r\n");
+            out.write(headers.toString().getBytes(StandardCharsets.ISO_8859_1));
             if (!head) out.write(body);
             out.flush();
             return keepAlive;
@@ -451,7 +467,7 @@ final class LocalMediaProxy {
             boolean keepAlive = allowKeepAlive && size != C.LENGTH_UNSET;
             StringBuilder h = new StringBuilder(256);
             h.append(range != null ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
-            h.append("Content-Type: ").append(fallbackMime).append("\r\n");
+            h.append("Content-Type: ").append(overrideContentType(s.media.responseHeaders, fallbackMime)).append("\r\n");
             h.append("Accept-Ranges: bytes\r\n");
             if (size != C.LENGTH_UNSET) {
                 h.append("Content-Length: ").append(size).append("\r\n");
@@ -461,6 +477,7 @@ final class LocalMediaProxy {
                             .append(total != C.LENGTH_UNSET ? Long.toString(total) : "*").append("\r\n");
                 }
             }
+            appendResponseHeaderOverrides(h, s.media.responseHeaders);
             h.append("Connection: ").append(keepAlive ? "keep-alive" : "close").append("\r\n\r\n");
             out.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));
             if (!head) {
@@ -491,14 +508,24 @@ final class LocalMediaProxy {
         }
     }
 
-    private static String dashProxyUrl(String base, Uri uri) {
+    /**
+     * Canonicalizes a DASH upstream URI with the exact scheme, authority, path, and query encoding
+     * used by {@link #dashProxyUrl} so extensionless manifests match before and after redirects.
+     */
+    private static String canonicalDashUpstreamUrl(Uri uri) {
         String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "https";
         String auth = authorityOf(uri);
         String encodedPath = uri.getEncodedPath();
         if (encodedPath == null || encodedPath.isEmpty()) encodedPath = "/";
         String query = uri.getEncodedQuery();
         String suffix = query != null && !query.isEmpty() ? "?" + query : "";
-        return base + "/d/" + scheme + "/" + (auth != null ? auth : "") + encodedPath + suffix;
+        return scheme + "://" + (auth != null ? auth : "") + encodedPath + suffix;
+    }
+
+    private static String dashProxyUrl(String base, Uri uri) {
+        String canonical = canonicalDashUpstreamUrl(uri);
+        int sep = canonical.indexOf("://");
+        return base + "/d/" + canonical.substring(0, sep) + "/" + canonical.substring(sep + 3);
     }
 
     private static String authorityOf(Uri uri) {
@@ -519,6 +546,47 @@ final class LocalMediaProxy {
             if (sb.length() > 16 * 1024) throw new IOException("header line too long");
         }
         return any ? sb.toString() : null;
+    }
+
+    private static String overrideContentType(Map<String, String> overrides, String fallback) {
+        if (overrides == null || overrides.isEmpty()) return fallback;
+        for (Map.Entry<String, String> e : overrides.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase("content-type")) {
+                String clean = sanitizeHeaderValue(e.getValue());
+                if (!clean.isEmpty()) return clean;
+            }
+        }
+        return fallback;
+    }
+
+    private static void appendResponseHeaderOverrides(StringBuilder out, Map<String, String> overrides) {
+        if (overrides == null || overrides.isEmpty()) return;
+        for (Map.Entry<String, String> e : overrides.entrySet()) {
+            String key = sanitizeHeaderValue(e.getKey());
+            String value = sanitizeHeaderValue(e.getValue());
+            if (key.isEmpty() || value.isEmpty()) continue;
+            String lower = key.toLowerCase(Locale.ROOT);
+            if (lower.equals("content-type")
+                    || lower.equals("content-length")
+                    || lower.equals("content-range")
+                    || lower.equals("transfer-encoding")
+                    || lower.equals("connection")
+                    || lower.equals("accept-ranges")
+                    || lower.equals("cache-control")) {
+                continue;
+            }
+            out.append(key).append(": ").append(value).append("\r\n");
+        }
+    }
+
+    private static String sanitizeHeaderValue(String raw) {
+        if (raw == null) return "";
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c != '\r' && c != '\n' && c != '\0') sb.append(c);
+        }
+        return sb.toString().trim();
     }
 
     private static void status(OutputStream out, int code, String reason) throws IOException {

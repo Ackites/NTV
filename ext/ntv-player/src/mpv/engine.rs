@@ -6,9 +6,10 @@
 
 use std::{
     collections::BTreeMap,
-    ffi::{CStr, c_void},
+    ffi::{CStr, CString, c_void},
     fs,
     path::{Path, PathBuf},
+    ptr,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -32,12 +33,12 @@ use crate::{
             MPV_EVENT_END_FILE, MPV_EVENT_FILE_LOADED, MPV_EVENT_LOG_MESSAGE,
             MPV_EVENT_PLAYBACK_RESTART, MPV_EVENT_PROPERTY_CHANGE, MPV_EVENT_SET_PROPERTY_REPLY,
             MPV_EVENT_SHUTDOWN, MPV_EVENT_START_FILE, MPV_EVENT_VIDEO_RECONFIG, MPV_FORMAT_DOUBLE,
-            MPV_FORMAT_FLAG, MPV_FORMAT_INT64, MPV_FORMAT_NODE, MPV_FORMAT_NONE, MPV_FORMAT_STRING,
-            MpvApi, mpv_event_end_file, mpv_event_log_message, mpv_event_property, mpv_handle,
-            mpv_node, node_to_json,
+            MPV_FORMAT_FLAG, MPV_FORMAT_INT64, MPV_FORMAT_NODE, MPV_FORMAT_NODE_ARRAY,
+            MPV_FORMAT_NONE, MPV_FORMAT_STRING, MpvApi, mpv_event_end_file, mpv_event_log_message,
+            mpv_event_property, mpv_handle, mpv_node, mpv_node_list, mpv_node_u, node_to_json,
         },
         state::{
-            DecoderMode, ExternalSub, QualityPref, ResizeMode, SubtitleStyle, clamp_delay,
+            self, DecoderMode, ExternalSub, QualityPref, ResizeMode, SubtitleStyle, clamp_delay,
             clamp_rate, subtitle_margin_y,
         },
         stream::StreamContext,
@@ -345,13 +346,16 @@ impl MpvEngine {
         }
     }
 
-    /// Loads a new media URL (`ntv://<id>/...` or `http://127.0.0.1:<port>/...`) with optional external subtitles.
+    /// Loads a new media URL (`ntv://<id>/...`, `http://127.0.0.1:<port>/...`, or direct `rtmp://`/`rtsp://`/`ftp://`)
+    /// with optional external subtitles, direct-protocol headers, and live-stream mode flag.
     pub(crate) fn load_media(
         &self,
         playback_url: &str,
         stream_id: i64,
         proxy_session: &str,
         subtitles_json: &str,
+        headers_json: &str,
+        live: bool,
     ) {
         if self.shared.shutting_down.load(Ordering::Acquire) {
             return;
@@ -403,7 +407,7 @@ impl MpvEngine {
                 info,
                 tr,
                 st.effective_paused(),
-                st.rate,
+                if live { 1.0 } else { st.rate },
                 st.decoder_mode,
                 st.subtitle_delay,
                 st.audio_delay,
@@ -415,6 +419,14 @@ impl MpvEngine {
         if reset_vo {
             self.reset_video_output_if_attached();
         }
+        // Apply or clear direct-stream headers before `loadfile` so credentials never leak across episodes.
+        let is_direct =
+            !playback_url.starts_with("ntv://") && !playback_url.starts_with("http://127.0.0.1:");
+        apply_direct_headers(
+            self.shared.api,
+            ctx,
+            if is_direct { headers_json } else { "" },
+        );
         self.shared.api.set_prop_flag_async(ctx, "pause", paused);
         self.shared.api.set_prop_f64_async(ctx, "speed", rate);
         self.shared
@@ -435,6 +447,29 @@ impl MpvEngine {
         emit_to_view(&self.shared, "info", &initial_info.to_string());
         emit_to_view(&self.shared, "tracks", &initial_tracks.to_string());
         notify_view_state(&self.shared);
+    }
+
+    /// Appends external subtitles dynamically without reloading playback (deduplicated by URL),
+    /// emitting an updated `tracks` event when at least one new track is added.
+    pub(crate) fn append_external_subtitles(&self, subtitles_json: &str) {
+        if self.shared.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        let incoming: Vec<MediaSubtitle> = serde_json::from_str(subtitles_json).unwrap_or_default();
+        if incoming.is_empty() {
+            return;
+        }
+        let tracks_json = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.has_media {
+                return;
+            }
+            if state::append_external_subtitles(&mut st.external_subs, &incoming) == 0 {
+                return;
+            }
+            tracks::build_tracks_event(&st.tracks, &st.external_subs)
+        };
+        emit_to_view(&self.shared, "tracks", &tracks_json.to_string());
     }
 
     /// Stops playback and clears the current playlist entry.
@@ -882,6 +917,59 @@ fn apply_subtitle_style(api: &MpvApi, ctx: *mut mpv_handle, style: SubtitleStyle
     }
 }
 
+fn apply_direct_headers(api: &MpvApi, ctx: *mut mpv_handle, headers_json: &str) {
+    let parsed = if headers_json.is_empty() {
+        state::DirectHeaders::default()
+    } else {
+        state::parse_direct_headers(headers_json)
+    };
+    api.set_prop_str(ctx, "user-agent", &parsed.user_agent);
+    api.set_prop_str(ctx, "referrer", &parsed.referrer);
+    set_string_list_prop(api, ctx, "http-header-fields", &parsed.http_fields);
+}
+
+fn set_string_list_prop(api: &MpvApi, ctx: *mut mpv_handle, name: &str, items: &[String]) {
+    let Ok(prop_name) = CString::new(name) else {
+        return;
+    };
+    let c_items: Vec<CString> = items
+        .iter()
+        .filter_map(|s| CString::new(s.as_str()).ok())
+        .collect();
+    let mut values: Vec<mpv_node> = c_items
+        .iter()
+        .map(|s| mpv_node {
+            u: mpv_node_u {
+                string: s.as_ptr().cast_mut(),
+            },
+            format: MPV_FORMAT_STRING,
+        })
+        .collect();
+    let mut list = mpv_node_list {
+        num: values.len() as i32,
+        values: if values.is_empty() {
+            ptr::null_mut()
+        } else {
+            values.as_mut_ptr()
+        },
+        keys: ptr::null_mut(),
+    };
+    let mut root = mpv_node {
+        u: mpv_node_u {
+            list: &mut list as *mut mpv_node_list,
+        },
+        format: MPV_FORMAT_NODE_ARRAY,
+    };
+    unsafe {
+        let _ = (api.set_property)(
+            ctx,
+            prop_name.as_ptr(),
+            MPV_FORMAT_NODE,
+            (&mut root as *mut mpv_node).cast(),
+        );
+    }
+}
+
 fn load_external_subtitle(shared: Arc<Shared>, generation: u64, stream_id: i64, sub: ExternalSub) {
     let is_text = subtitle::is_text_format(sub.format);
     let max_bytes = if is_text {
@@ -889,11 +977,19 @@ fn load_external_subtitle(shared: Arc<Shared>, generation: u64, stream_id: i64, 
     } else {
         MAX_BITMAP_SUB_BYTES
     };
-    let raw = match shared
-        .stream_ctx
-        .fetch_subtitle_bytes(stream_id, &sub.url, max_bytes)
-    {
-        Ok(bytes) => bytes,
+    let headers_json = if sub.headers.is_empty() {
+        String::new()
+    } else {
+        serde_json::to_string(&sub.headers).unwrap_or_default()
+    };
+    let (content_type, raw) = match shared.stream_ctx.fetch_subtitle(
+        stream_id,
+        &sub.url,
+        &headers_json,
+        sub.isolate_headers,
+        max_bytes,
+    ) {
+        Ok(res) => res,
         Err(err) => {
             log::warn!(
                 "ntv.player: failed to fetch external subtitle {}: {err}",
@@ -908,15 +1004,26 @@ fn load_external_subtitle(shared: Arc<Shared>, generation: u64, stream_id: i64, 
         return;
     }
 
-    let ext = subtitle::file_extension(sub.format);
+    let prepared = match subtitle::prepare_subtitle_payload(
+        sub.format,
+        &sub.url,
+        content_type.as_deref(),
+        &raw,
+    ) {
+        Ok(p) => p,
+        Err(err) => {
+            log::warn!(
+                "ntv.player: failed to decode external subtitle {}: {err}",
+                sub.url
+            );
+            return;
+        }
+    };
+
+    let ext = subtitle::file_extension(prepared.format);
     let stem = format!("g{generation}-{}", sub.index);
     let path = shared.sub_cache_dir.join(format!("{stem}.{ext}"));
-    let data = if is_text {
-        subtitle::normalize_to_utf8(&raw)
-    } else {
-        raw
-    };
-    if let Err(err) = fs::write(&path, &data) {
+    if let Err(err) = fs::write(&path, &prepared.bytes) {
         log::warn!(
             "ntv.player: failed to write subtitle cache {}: {err}",
             path.display()
@@ -925,12 +1032,15 @@ fn load_external_subtitle(shared: Arc<Shared>, generation: u64, stream_id: i64, 
     }
 
     // For VobSub `.idx`, also fetch the sibling `.sub` file next to it so FFmpeg's vobsub demuxer finds the bitmaps.
-    if matches!(sub.format, crate::media::MediaSubtitleFormat::Idx)
+    if matches!(prepared.format, crate::media::MediaSubtitleFormat::Idx)
         && let Some(sub_url) = subtitle::vobsub_companion_url(&sub.url)
-        && let Ok(sub_bytes) =
-            shared
-                .stream_ctx
-                .fetch_subtitle_bytes(stream_id, &sub_url, MAX_BITMAP_SUB_BYTES)
+        && let Ok((_, sub_bytes)) = shared.stream_ctx.fetch_subtitle(
+            stream_id,
+            &sub_url,
+            &headers_json,
+            sub.isolate_headers,
+            MAX_BITMAP_SUB_BYTES,
+        )
     {
         let companion_path = shared.sub_cache_dir.join(format!("{stem}.sub"));
         let _ = fs::write(&companion_path, &sub_bytes);

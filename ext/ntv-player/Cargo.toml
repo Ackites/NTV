@@ -58,6 +58,7 @@ ntv-smb = { version = "0.1.0", path = "../ntv-smb" }
 # The texts in the language the app shows (the cast, downloads and smb areas of locales/)
 ntv-i18n = { path = "../ntv-i18n" }
 encoding_rs = "0.8.44"
+flate2 = "1.1"
 
 # The Android backend: a dependency on Android only, used to register the native components (JNI) and dlopen libmpv
 [target.'cfg(target_os = "android")'.dependencies]

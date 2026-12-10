@@ -67,8 +67,10 @@ export function playerSession(deps: {
   line: number;
   episode: number;
   start: number;
+  /** Explicit live-stream flag when known before playback starts (e.g. Live TV channels). */
+  live?: boolean;
   /** The native player (undefined before it is attached), which seek commands go to. */
-  player: () => NativeComponentRef | undefined;
+  player: () => Pick<NativeComponentRef, "command"> | undefined;
   /** Something the user should see changed (a new episode, a seek, a pause, an error, the end), which makes the playback page show the controls. */
   onActivity: () => void;
 }) {
@@ -78,6 +80,7 @@ export function playerSession(deps: {
   const time = signal(0);
   const duration = signal(0);
   const buffering = signal(true);
+  const hasLoaded = signal(false);
   const error = signal<string | null>(null);
   /** The preview position while the progress bar (or a horizontal swipe) is dragged; null when it is not. */
   const scrub = signal<number | null>(null);
@@ -114,7 +117,9 @@ export function playerSession(deps: {
     },
   );
   const media = computed(() => (reloading() || playUrl.error() ? null : (playUrl() ?? null)));
-  const rate = computed(() => (boosting() ? boostOf(playbackRate()) : playbackRate()));
+  /** Live broadcast when explicitly marked on PlayMedia/session or once playback is loaded with no finite duration. */
+  const live = computed(() => deps.live === true || media()?.live === true || (hasLoaded() && duration() <= 0));
+  const rate = computed(() => (live() ? 1 : boosting() ? boostOf(playbackRate()) : playbackRate()));
   const position = computed(() => scrub() ?? time());
   const scrubbing = computed(() => scrub() !== null);
 
@@ -127,11 +132,11 @@ export function playerSession(deps: {
   let lastSave = 0;
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
-  /** Records the playback history. */
+  /** Records the playback history (skipped for live broadcasts). */
   const save = () => {
     const l = line();
     const e = episode();
-    if (!loaded || !l || !e) return;
+    if (!loaded || !l || !e || untracked(live)) return;
     lastSave = Date.now();
     recordHistory({
       media: deps.media,
@@ -196,9 +201,9 @@ export function playerSession(deps: {
     });
   });
 
-  /** Whether the spinner shows: immediately while loading, after STALL_DELAY once playing, and hidden immediately when buffering ends. */
-  const delayedStall = pending(() => buffering() && duration() > 0, STALL_DELAY, 0);
-  const stalled = computed(() => (buffering() && duration() <= 0) || delayedStall());
+  /** Whether the spinner shows: immediately before the stream loads, after STALL_DELAY once playing (VOD or live), and hidden immediately when buffering ends. */
+  const delayedStall = pending(() => buffering() && hasLoaded(), STALL_DELAY, 0);
+  const stalled = computed(() => (buffering() && !hasLoaded()) || delayedStall());
 
   /**
    * Seek coalescing: repeated taps on forward or back move the position on screen at once while only the last target after the taps stop reaches the player (bursts within SEEK_SETTLE becoming one)
@@ -219,6 +224,7 @@ export function playerSession(deps: {
 
   /** Seeks to second `seconds` (the end of a drag and the seeks from the keyboard and the notification all come through here); `settle` marks a burst of skips handed over only once it stops. */
   const seekTo = (seconds: number, settle = false) => {
+    if (untracked(live)) return;
     seekTarget = seconds;
     batch(() => {
       time.set(seconds);
@@ -244,6 +250,7 @@ export function playerSession(deps: {
       duration.set(0);
       error.set(null);
       paused.set(false);
+      hasLoaded.set(false);
       buffering.set(true);
     });
     deps.onActivity();
@@ -266,10 +273,11 @@ export function playerSession(deps: {
     // A seek not yet handed over is dropped: after reloading playback carries on from the on-screen position (time)
     clearTimeout(seekTimer);
     seekTarget = null;
-    pendingSeek = time();
+    pendingSeek = untracked(live) ? 0 : time();
     loaded = false;
     batch(() => {
       error.set(null);
+      hasLoaded.set(false);
       buffering.set(true);
       reloading.set(true);
     });
@@ -283,8 +291,9 @@ export function playerSession(deps: {
     deps.onActivity();
   };
 
-  /** A relative seek (forward or back 10 seconds) kept within this episode, with no seek while the duration is unknown. */
+  /** A relative seek (forward or back 10 seconds) kept within this episode, with no seek while live or the duration is unknown. */
   const skipBy = (delta: number) => {
+    if (untracked(live)) return;
     const d = duration();
     if (d <= 0) return;
     const from = seekTarget ?? time();
@@ -296,10 +305,16 @@ export function playerSession(deps: {
   const onLoad = (e: { duration: number }) => {
     loaded = true;
     outroDone = false;
+    const explicitLive = deps.live === true || untracked(media)?.live === true;
     batch(() => {
-      duration.set(e.duration);
+      duration.set(explicitLive ? 0 : e.duration);
+      hasLoaded.set(true);
       buffering.set(false);
     });
+    if (untracked(live)) {
+      pendingSeek = 0;
+      return;
+    }
     // An intro is set and playback starts from the beginning: it starts after the intro
     const intro = untracked(skip).intro;
     if (intro > 0 && pendingSeek < intro && (e.duration <= 0 || intro < e.duration - RESUME_MARGIN)) pendingSeek = intro;
@@ -312,11 +327,20 @@ export function playerSession(deps: {
   };
 
   const onProgress = (e: { currentTime: number; duration: number }) => {
+    const prevTime = untracked(time);
+    const explicitLive = deps.live === true || untracked(media)?.live === true;
     batch(() => {
       // While dragging or with a seek not yet handed to the player the player reports an old position, which does not override the on-screen one
       if (untracked(scrub) === null && seekTarget === null) time.set(e.currentTime);
-      if (e.duration > 0) duration.set(e.duration);
+      if (!explicitLive && e.duration > 0) duration.set(e.duration);
+      // Frames advancing proves playback is active: clear initial or stuck live buffering state.
+      if (e.currentTime > 0 && (!untracked(hasLoaded) || (untracked(buffering) && e.currentTime > prevTime))) {
+        loaded = true;
+        hasLoaded.set(true);
+        buffering.set(false);
+      }
     });
+    if (untracked(live)) return;
     // The set end credits are reached: straight to the next episode
     const outro = untracked(skip).outro;
     if (!outroDone && outro > 0 && e.duration > 0 && e.duration - e.currentTime <= outro && untracked(hasNext)) {
@@ -352,6 +376,7 @@ export function playerSession(deps: {
   const castProgress = (position: number, total: number) => {
     loaded = true;
     batch(() => {
+      hasLoaded.set(true);
       time.set(position);
       duration.set(total);
     });
@@ -380,6 +405,8 @@ export function playerSession(deps: {
      * without reloading, so it never reports "loaded" and the spinner keeps turning.
      */
     media,
+    /** Whether the active stream is a live broadcast. */
+    live,
     paused: () => paused(),
     /** The speed handed to the player, raised temporarily by a long press speed up. */
     rate,

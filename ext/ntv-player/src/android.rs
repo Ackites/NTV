@@ -180,6 +180,10 @@ impl NativeComponent for Player {
                 let json = args.get(0).unwrap_or(args).to_string();
                 call_with_string(env, view, "selectTrack", &json);
             }
+            "addSubtitles" => {
+                let payload = unwrap_subtitle_list_arg(args);
+                call_with_string(env, view, "addSubtitles", &payload.to_string());
+            }
             "brightness" | "volume" => {
                 let level = args
                     .as_f64()
@@ -262,6 +266,16 @@ fn call_void(
             let _ = env.exception_clear();
         }
     }
+}
+
+fn unwrap_subtitle_list_arg(args: &JsonValue) -> &JsonValue {
+    if let Some(arr) = args.as_array() {
+        if arr.len() == 1 && arr[0].is_array() {
+            return &arr[0];
+        }
+        return args;
+    }
+    args.get("subtitles").unwrap_or(args)
 }
 
 fn call_with_string(env: &mut JNIEnv<'_>, obj: &JObject<'_>, method: &str, value: &str) {
@@ -550,6 +564,8 @@ extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvLoad<'local>(
     stream_id: jlong,
     proxy_session: JString<'local>,
     subtitles_json: JString<'local>,
+    headers_json: JString<'local>,
+    live: jboolean,
 ) {
     let Some(engine) = (unsafe { engine_ref(mpv_handle) }) else {
         return;
@@ -559,7 +575,22 @@ extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvLoad<'local>(
     };
     let proxy = jvm::read_string(&mut env, &proxy_session).unwrap_or_default();
     let subs = jvm::read_string(&mut env, &subtitles_json).unwrap_or_default();
-    engine.load_media(&url, stream_id, &proxy, &subs);
+    let headers = jvm::read_string(&mut env, &headers_json).unwrap_or_default();
+    engine.load_media(&url, stream_id, &proxy, &subs, &headers, live != 0);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvAddSubtitles<'local>(
+    mut env: JNIEnv<'local>,
+    _: JClass<'local>,
+    mpv_handle: jlong,
+    subtitles_json: JString<'local>,
+) {
+    if let Some(engine) = unsafe { engine_ref(mpv_handle) }
+        && let Some(subs) = jvm::read_string(&mut env, &subtitles_json)
+    {
+        engine.append_external_subtitles(&subs);
+    }
 }
 
 #[unsafe(no_mangle)]

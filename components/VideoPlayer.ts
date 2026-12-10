@@ -2,7 +2,8 @@
 // The props match set_prop in ext/ntv-player/src/android.rs and the events match emit in NtvPlayerView.java.
 // media is this episode (URL, headers, transfer settings): the same key with only a new URL or headers is a renewal, where the player does not reload but carries on;
 // an expired range transfer link sends expired and the playback page resolves a new URL and hands back media with the same key.
-// Commands: ref.command("seek", seconds), ref.command("selectTrack", { type, id }) (an empty subtitle id turns them off)
+// Commands: ref.command("seek", seconds), ref.command("selectTrack", { type, id }) (an empty subtitle id turns them off),
+// ref.command("addSubtitles", subtitles) (dynamically appends external subtitles without reloading playback),
 // and ref.command("brightness", 0 to 1, a negative value following the system again) plus ref.command("volume", 0 to 1).
 // Background playback: a session hooks up the system media session and foreground service (the media notification, lock screen control and playback in the background with the screen off);
 // actions on the notification and the headphone buttons, and the system stopping it (another app making a sound, headphones unplugged) all come back as media events for the playback page to carry out.
@@ -85,6 +86,14 @@ export interface StreamInfo {
   displayHdr: string[];
 }
 
+/** OpenSubtitles 64-bit hash of the current seekable single-file stream (first 64 KiB + last 64 KiB + byte length). */
+export interface VideoHash {
+  /** 16-character lowercase hexadecimal OpenSubtitles hash. */
+  hash: string;
+  /** Exact file length in bytes. */
+  size: number;
+}
+
 export interface VideoPlayerEvents {
   loadStart: Record<string, never>;
   load: { duration: number; size: { width: number; height: number } };
@@ -103,6 +112,8 @@ export interface VideoPlayerEvents {
   media: MediaAction;
   /** An expired link (of a renewable range transfer): resolve a new URL and hand back media with the same key. */
   expired: Record<string, never>;
+  /** OpenSubtitles 64-bit media hash emitted asynchronously once a seekable single-file stream opens. */
+  videoHash: VideoHash;
 }
 
 export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>("ntv.player", {
@@ -120,5 +131,18 @@ export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>(
     "session",
     "cast",
   ],
-  events: ["loadStart", "load", "progress", "buffer", "error", "end", "tracks", "info", "levels", "media", "expired"],
+  events: [
+    "loadStart",
+    "load",
+    "progress",
+    "buffer",
+    "error",
+    "end",
+    "tracks",
+    "info",
+    "levels",
+    "media",
+    "expired",
+    "videoHash",
+  ],
 });

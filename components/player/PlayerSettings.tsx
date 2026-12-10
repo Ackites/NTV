@@ -34,6 +34,8 @@ export function PlayerSettings(props: {
   /** The current position and this episode's duration (seconds), for "设为当前". */
   time: number;
   duration: number;
+  /** Marks a live broadcast: hides VOD-only controls (playback speed and intro/outro skip). */
+  live?: boolean;
   onSkip: (next: Partial<Skip>) => void;
   audio: Track[];
   text: Track[];
@@ -47,18 +49,21 @@ export function PlayerSettings(props: {
   audioDelay: number;
   onAudioDelay: (seconds: number) => void;
 }) {
+  const isLive = computed(() => props.live === true || (props.live !== false && props.duration <= 0 && props.time > 0));
   const tier = computed(() => tierOf(quality(), props.heights));
   const playing = computed(() => props.info?.video?.height ?? 0);
   const facts = computed(() => infoFacts(props.info));
   return (
     <>
-      <ChipRow
-        title={t("player.speed")}
-        each={RATES}
-        value={playbackRate()}
-        label={(r) => `${r}×`}
-        onSelect={setPlaybackRate}
-      />
+      <If when={!isLive()}>
+        <ChipRow
+          title={t("player.speed")}
+          each={RATES}
+          value={playbackRate()}
+          label={(r) => `${r}×`}
+          onSelect={setPlaybackRate}
+        />
+      </If>
       <If when={props.heights.length > 1}>
         <ChipRow
           title={t("player.quality")}
@@ -96,20 +101,22 @@ export function PlayerSettings(props: {
         label={(d) => d.label()}
         onSelect={(d) => setDecoderMode(d.mode)}
       />
-      <SkipRow
-        title={t("player.skip_intro")}
-        value={props.skip.intro}
-        disabled={props.duration <= 0}
-        onSet={() => props.onSkip({ intro: Math.round(props.time) })}
-        onClear={() => props.onSkip({ intro: 0 })}
-      />
-      <SkipRow
-        title={t("player.skip_outro")}
-        value={props.skip.outro}
-        disabled={props.duration <= 0}
-        onSet={() => props.onSkip({ outro: Math.round(Math.max(0, props.duration - props.time)) })}
-        onClear={() => props.onSkip({ outro: 0 })}
-      />
+      <If when={!isLive()}>
+        <SkipRow
+          title={t("player.skip_intro")}
+          value={props.skip.intro}
+          disabled={props.duration <= 0}
+          onSet={() => props.onSkip({ intro: Math.round(props.time) })}
+          onClear={() => props.onSkip({ intro: 0 })}
+        />
+        <SkipRow
+          title={t("player.skip_outro")}
+          value={props.skip.outro}
+          disabled={props.duration <= 0}
+          onSet={() => props.onSkip({ outro: Math.round(Math.max(0, props.duration - props.time)) })}
+          onClear={() => props.onSkip({ outro: 0 })}
+        />
+      </If>
       <If when={props.audio.length > 1}>
         <Row title={t("player.audio_track")}>
           <Each of={props.audio} key={(track) => track.id}>

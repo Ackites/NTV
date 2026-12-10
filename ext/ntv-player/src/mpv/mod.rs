@@ -10,7 +10,6 @@ pub(crate) mod errors;
 #[cfg(target_os = "android")]
 pub(crate) mod ffi;
 pub(crate) mod state;
-#[cfg(target_os = "android")]
 pub(crate) mod stream;
 pub(crate) mod subtitle;
 pub(crate) mod tracks;

@@ -3,6 +3,8 @@
 //! Keeps option mapping (`decoderMode`, `resizeMode`, `subtitleStyle`, `subtitleInset`, `quality`,
 //! `rate`, audio/subtitle delays) deterministic and testable on the host without an Android runtime.
 
+use std::collections::{BTreeMap, HashSet};
+
 use serde::Deserialize;
 
 use crate::media::{MediaSubtitle, MediaSubtitleFormat};
@@ -174,32 +176,107 @@ pub(crate) fn subtitle_margin_y(inset_px: f64, view_height_px: i32) -> i64 {
 }
 
 /// External subtitle sidecar registered for the current episode, loaded lazily on selection.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExternalSub {
     pub(crate) index: usize,
     pub(crate) url: String,
     pub(crate) name: Option<String>,
     pub(crate) language: Option<String>,
     pub(crate) format: MediaSubtitleFormat,
+    /// Subtitle-specific HTTP headers; empty unless provided on the subtitle entry.
+    pub(crate) headers: BTreeMap<String, String>,
+    /// When true, never inherit the video's HTTP headers when fetching this subtitle.
+    pub(crate) isolate_headers: bool,
     /// `libmpv` `sid` assigned once loaded via `sub-add`, or `None` while still lazy.
     pub(crate) mpv_sid: Option<i64>,
 }
 
 impl ExternalSub {
     pub(crate) fn from_media(subtitles: &[MediaSubtitle]) -> Vec<Self> {
-        subtitles
-            .iter()
-            .enumerate()
-            .map(|(index, s)| Self {
-                index,
-                url: s.url.clone(),
-                name: s.name.clone(),
-                language: s.language.clone(),
-                format: s.format,
-                mpv_sid: None,
-            })
-            .collect()
+        let mut out = Vec::with_capacity(subtitles.len());
+        append_external_subtitles(&mut out, subtitles);
+        out
     }
+}
+
+/// Appends new external subtitles to `existing`, deduplicating by trimmed URL (existing entries win).
+///
+/// Returns the number of newly added subtitles.
+pub(crate) fn append_external_subtitles(
+    existing: &mut Vec<ExternalSub>,
+    incoming: &[MediaSubtitle],
+) -> usize {
+    let mut seen: HashSet<String> = existing.iter().map(|s| s.url.clone()).collect();
+    let mut added = 0;
+    for sub in incoming {
+        let url = sub.url.trim();
+        if url.is_empty() || !seen.insert(url.to_owned()) {
+            continue;
+        }
+        let headers = sub.headers.clone().unwrap_or_default();
+        let isolate_headers = sub.isolate_headers.unwrap_or(false) || !headers.is_empty();
+        let index = existing.len();
+        existing.push(ExternalSub {
+            index,
+            url: url.to_owned(),
+            name: sub
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            language: sub
+                .language
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            format: sub.format,
+            headers,
+            isolate_headers,
+            mpv_sid: None,
+        });
+        added += 1;
+    }
+    added
+}
+
+/// Sanitized header fields applied to `libmpv` for direct-protocol streams (`rtmp://`, `rtsp://`, `ftp://`, `direct`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DirectHeaders {
+    pub(crate) user_agent: String,
+    pub(crate) referrer: String,
+    pub(crate) http_fields: Vec<String>,
+}
+
+/// Splits a JSON map of HTTP request headers into `user-agent`, `referrer`, and `http-header-fields` entries,
+/// stripping CR/LF characters to prevent header injection.
+pub(crate) fn parse_direct_headers(headers_json: &str) -> DirectHeaders {
+    let map: BTreeMap<String, String> = serde_json::from_str(headers_json).unwrap_or_default();
+    let mut out = DirectHeaders::default();
+    for (raw_k, raw_v) in map {
+        let key = sanitize_header_part(&raw_k);
+        let val = sanitize_header_part(&raw_v);
+        if key.is_empty() || val.is_empty() {
+            continue;
+        }
+        if key.eq_ignore_ascii_case("user-agent") {
+            out.user_agent = val;
+        } else if key.eq_ignore_ascii_case("referer") || key.eq_ignore_ascii_case("referrer") {
+            out.referrer = val;
+        } else {
+            out.http_fields.push(format!("{key}: {val}"));
+        }
+    }
+    out
+}
+
+fn sanitize_header_part(raw: &str) -> String {
+    raw.chars()
+        .filter(|&c| c != '\r' && c != '\n' && c != '\0')
+        .collect::<String>()
+        .trim()
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -243,5 +320,103 @@ mod tests {
         assert!(!clamped.box_bg);
         assert_eq!(subtitle_margin_y(0.0, 1080), 22);
         assert_eq!(subtitle_margin_y(168.0, 1080), 134);
+    }
+
+    #[test]
+    fn append_external_subtitles_deduplicates_by_url_and_tracks_isolation() {
+        let initial = vec![MediaSubtitle {
+            url: "https://video.example/sub1.srt".to_owned(),
+            name: Some("Original".to_owned()),
+            language: Some("eng".to_owned()),
+            format: MediaSubtitleFormat::Srt,
+            headers: None,
+            isolate_headers: None,
+        }];
+        let mut list = ExternalSub::from_media(&initial);
+        assert_eq!(list.len(), 1);
+        assert!(!list[0].isolate_headers);
+
+        let mut custom = BTreeMap::new();
+        custom.insert("X-Sub-Key".to_owned(), "secret".to_owned());
+        let incoming = vec![
+            // Duplicate of existing URL (with whitespace) must be skipped.
+            MediaSubtitle {
+                url: "  https://video.example/sub1.srt  ".to_owned(),
+                name: Some("Duplicate".to_owned()),
+                language: Some("eng".to_owned()),
+                format: MediaSubtitleFormat::Auto,
+                headers: None,
+                isolate_headers: Some(true),
+            },
+            // New Stremio subtitle with explicit isolation.
+            MediaSubtitle {
+                url: "https://opensubtitles.example/sub2".to_owned(),
+                name: Some("OpenSubtitles EN".to_owned()),
+                language: Some("eng".to_owned()),
+                format: MediaSubtitleFormat::Auto,
+                headers: None,
+                isolate_headers: Some(true),
+            },
+            // Duplicate within the same incoming batch must also be skipped.
+            MediaSubtitle {
+                url: "https://opensubtitles.example/sub2".to_owned(),
+                name: Some("Duplicate Batch".to_owned()),
+                language: Some("eng".to_owned()),
+                format: MediaSubtitleFormat::Auto,
+                headers: None,
+                isolate_headers: Some(true),
+            },
+            // Subtitle supplying its own headers implies header isolation even without explicit flag.
+            MediaSubtitle {
+                url: "https://subdl.example/sub3.vtt".to_owned(),
+                name: None,
+                language: Some("pob".to_owned()),
+                format: MediaSubtitleFormat::Vtt,
+                headers: Some(custom),
+                isolate_headers: None,
+            },
+            // Blank URL is ignored.
+            MediaSubtitle {
+                url: "   ".to_owned(),
+                name: None,
+                language: None,
+                format: MediaSubtitleFormat::Auto,
+                headers: None,
+                isolate_headers: None,
+            },
+        ];
+
+        let added = append_external_subtitles(&mut list, &incoming);
+        assert_eq!(added, 2);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].index, 0);
+        assert_eq!(list[0].name.as_deref(), Some("Original"));
+        assert!(!list[0].isolate_headers);
+        assert_eq!(list[1].index, 1);
+        assert_eq!(list[1].url, "https://opensubtitles.example/sub2");
+        assert!(list[1].isolate_headers);
+        assert_eq!(list[2].index, 2);
+        assert_eq!(list[2].url, "https://subdl.example/sub3.vtt");
+        assert!(list[2].isolate_headers);
+        assert_eq!(
+            list[2].headers.get("X-Sub-Key").map(String::as_str),
+            Some("secret")
+        );
+
+        // Re-appending the same batch adds zero new tracks.
+        assert_eq!(append_external_subtitles(&mut list, &incoming), 0);
+    }
+
+    #[test]
+    fn parse_direct_headers_splits_ua_referer_and_strips_crlf() {
+        let parsed = parse_direct_headers(
+            r#"{"User-Agent":"NTV/1.0\r\nEvil: 1","Referer":"https://origin.example/","Authorization":"Bearer tok","X-Custom":"a, b"}"#,
+        );
+        assert_eq!(parsed.user_agent, "NTV/1.0Evil: 1");
+        assert_eq!(parsed.referrer, "https://origin.example/");
+        assert_eq!(
+            parsed.http_fields,
+            vec!["Authorization: Bearer tok", "X-Custom: a, b"]
+        );
     }
 }

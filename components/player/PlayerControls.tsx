@@ -100,6 +100,8 @@ export function PlayerControls(props: {
   /** The current position (the dragged one while dragging) and the total duration (seconds). */
   time: number;
   duration: number;
+  /** Marks a live broadcast: renders a compact LIVE badge instead of seek scrubber/duration and hides VOD-only controls. */
+  live?: boolean;
   hasNext: boolean;
   fullscreen: boolean;
   locked: boolean;
@@ -107,6 +109,8 @@ export function PlayerControls(props: {
   onSettings: () => void;
   /** Opens the episodes panel when full screen; no episodes button without one. */
   onEpisodes?: () => void;
+  /** Opens the download panel; hidden during live broadcasts. */
+  onDownload?: () => void;
   /** Extra actions at the top right (downloads, casting), placed before the settings button. */
   actions?: JSX.Element;
   onBack: () => void;
@@ -120,7 +124,8 @@ export function PlayerControls(props: {
   onSeeking: (seconds: number) => void;
   onSeek: (seconds: number) => void;
 }) {
-  const seekable = computed(() => props.duration > 0);
+  const isLive = computed(() => props.live === true || (props.live !== false && props.duration <= 0 && props.time > 0));
+  const seekable = computed(() => !isLive() && props.duration > 0);
   return (
     <If when={!props.locked} else={<LockButton locked onPress={props.onToggleLock} />}>
       <View class="absolute inset-0" style={BOX_NONE}>
@@ -144,13 +149,16 @@ export function PlayerControls(props: {
             <Text class="text-[13px] text-scrim-foreground/70 line-clamp-1">{props.subtitle}</Text>
           </View>
           {/* Upright the episodes sit right below the video and the top bar has no room for more buttons: next episode only in full screen */}
-          <If when={props.hasNext && props.fullscreen}>
+          <If when={props.hasNext && props.fullscreen && !isLive()}>
             <IconButton icon="forward" label={t("player.next_episode")} variant="video" size="sm" onPress={props.onNext} />
           </If>
           <If when={props.onEpisodes}>
             {(open) => <IconButton icon="list" label={t("player.episodes")} variant="video" size="sm" onPress={open()} />}
           </If>
           {props.actions}
+          <If when={!isLive() ? props.onDownload : undefined}>
+            {(open) => <IconButton icon="download" label={t("playback.download")} variant="video" size="sm" onPress={open()} />}
+          </If>
           <IconButton icon="gear" label={t("player.settings")} variant="video" size="sm" onPress={props.onSettings} />
         </View>
 
@@ -171,8 +179,20 @@ export function PlayerControls(props: {
           classList={bottomBarInsets(props.fullscreen, true)}
           style={BOX_NONE}
         >
-          <If when={seekable()}>
-            <TimeBar time={props.time} duration={props.duration} onSeeking={props.onSeeking} onSeek={props.onSeek} />
+          <If
+            when={!isLive()}
+            else={
+              <View class="flex-1 flex-row items-center" style={POINTER_NONE}>
+                <View class="flex-row items-center gap-1.5 rounded-[5px] bg-destructive px-2 py-0.5">
+                  <View class="size-1.5 rounded-full bg-scrim-foreground" />
+                  <Text class="text-[12px] font-semibold text-scrim-foreground">LIVE</Text>
+                </View>
+              </View>
+            }
+          >
+            <If when={seekable()}>
+              <TimeBar time={props.time} duration={props.duration} onSeeking={props.onSeeking} onSeek={props.onSeek} />
+            </If>
           </If>
           <IconButton
             icon={props.fullscreen ? "fullscreen-exit" : "fullscreen"}

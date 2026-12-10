@@ -601,20 +601,35 @@ pub(crate) fn language_display_name(raw: &str) -> Option<&'static str> {
 }
 
 fn language_display_name_for(raw: &str, lang: Language) -> Option<&'static str> {
-    let tag = raw.trim().to_ascii_lowercase();
+    let tag = raw.trim().to_ascii_lowercase().replace('_', "-");
     if tag.is_empty() || tag == "und" || tag == "unknown" {
         return None;
     }
     let zh = lang == Language::Zh;
     let pick = |en: &'static str, cn: &'static str| Some(if zh { cn } else { en });
-    if tag.starts_with("zh-hans") || tag == "zh-cn" || tag == "chs" || tag == "sc" {
+    if tag.starts_with("zh-hans")
+        || tag == "zh-cn"
+        || tag == "zh-sg"
+        || tag == "chs"
+        || tag == "sc"
+        || tag == "zhs"
+    {
         return pick("Chinese (Simplified)", "简体中文");
     }
-    if tag.starts_with("zh-hant") || tag == "zh-tw" || tag == "zh-hk" || tag == "cht" || tag == "tc"
+    if tag.starts_with("zh-hant")
+        || tag == "zh-tw"
+        || tag == "zh-hk"
+        || tag == "zh-mo"
+        || tag == "cht"
+        || tag == "tc"
+        || tag == "zht"
     {
         return pick("Chinese (Traditional)", "繁体中文");
     }
-    let primary = tag.split(['-', '_']).next().unwrap_or(&tag);
+    if tag == "pt-br" || tag == "pob" || tag == "pb" {
+        return pick("Portuguese (Brazil)", "巴西葡萄牙语");
+    }
+    let primary = tag.split('-').next().unwrap_or(&tag);
     match primary {
         "zh" | "chi" | "zho" => pick("Chinese", "中文"),
         "yue" => pick("Cantonese", "粤语"),
@@ -646,6 +661,35 @@ fn language_display_name_for(raw: &str, lang: Language) -> Option<&'static str> 
         "he" | "heb" => pick("Hebrew", "希伯来语"),
         "hu" | "hun" => pick("Hungarian", "匈牙利语"),
         "ro" | "ron" | "rum" => pick("Romanian", "罗马尼亚语"),
+        "bg" | "bul" => pick("Bulgarian", "保加利亚语"),
+        "hr" | "hrv" => pick("Croatian", "克罗地亚语"),
+        "sr" | "srp" | "scc" => pick("Serbian", "塞尔维亚语"),
+        "sl" | "slv" => pick("Slovenian", "斯洛文尼亚语"),
+        "sk" | "slk" | "slo" => pick("Slovak", "斯洛伐克语"),
+        "et" | "est" => pick("Estonian", "爱沙尼亚语"),
+        "lv" | "lav" => pick("Latvian", "拉脱维亚语"),
+        "lt" | "lit" => pick("Lithuanian", "立陶宛语"),
+        "ca" | "cat" => pick("Catalan", "加泰罗尼亚语"),
+        "eu" | "baq" | "eus" => pick("Basque", "巴斯克语"),
+        "gl" | "glg" => pick("Galician", "加利西亚语"),
+        "fa" | "per" | "fas" => pick("Persian", "波斯语"),
+        "bn" | "ben" => pick("Bengali", "孟加拉语"),
+        "ta" | "tam" => pick("Tamil", "泰米尔语"),
+        "te" | "tel" => pick("Telugu", "泰卢固语"),
+        "ur" | "urd" => pick("Urdu", "乌尔都语"),
+        "tl" | "tgl" | "fil" => pick("Tagalog", "他加禄语"),
+        "is" | "ice" | "isl" => pick("Icelandic", "冰岛语"),
+        "sq" | "alb" | "sqi" => pick("Albanian", "阿尔巴尼亚语"),
+        "mk" | "mac" | "mkd" => pick("Macedonian", "马其顿语"),
+        "bs" | "bos" => pick("Bosnian", "波斯尼亚语"),
+        "ka" | "geo" | "kat" => pick("Georgian", "格鲁吉亚语"),
+        "hy" | "arm" | "hye" => pick("Armenian", "亚美尼亚语"),
+        "az" | "aze" => pick("Azerbaijani", "阿塞拜疆语"),
+        "kk" | "kaz" => pick("Kazakh", "哈萨克语"),
+        "mn" | "mon" => pick("Mongolian", "蒙古语"),
+        "my" | "mya" | "bur" => pick("Burmese", "缅甸语"),
+        "km" | "khm" => pick("Khmer", "高棉语"),
+        "lo" | "lao" => pick("Lao", "老挝语"),
         _ => None,
     }
 }
@@ -678,6 +722,8 @@ mod tests {
             name: Some("简体中文".to_owned()),
             language: Some("zh-Hans".to_owned()),
             format: MediaSubtitleFormat::Srt,
+            headers: BTreeMap::new(),
+            isolate_headers: false,
             mpv_sid: None,
         }];
         let event = build_tracks_event(&parsed, &ext);
@@ -871,5 +917,65 @@ mod tests {
 
         telemetry.hwdec_current.clear();
         assert_eq!(telemetry.to_json()["video"]["decoder"], "FFmpeg (h264)");
+    }
+
+    #[test]
+    fn stremio_and_opensubtitles_iso_639_2_language_table_coverage() {
+        let cases = [
+            ("pob", "Portuguese (Brazil)", "巴西葡萄牙语"),
+            ("pb", "Portuguese (Brazil)", "巴西葡萄牙语"),
+            ("pt-BR", "Portuguese (Brazil)", "巴西葡萄牙语"),
+            ("zht", "Chinese (Traditional)", "繁体中文"),
+            ("zhs", "Chinese (Simplified)", "简体中文"),
+            ("bul", "Bulgarian", "保加利亚语"),
+            ("hrv", "Croatian", "克罗地亚语"),
+            ("srp", "Serbian", "塞尔维亚语"),
+            ("slv", "Slovenian", "斯洛文尼亚语"),
+            ("slk", "Slovak", "斯洛伐克语"),
+            ("est", "Estonian", "爱沙尼亚语"),
+            ("lav", "Latvian", "拉脱维亚语"),
+            ("lit", "Lithuanian", "立陶宛语"),
+            ("cat", "Catalan", "加泰罗尼亚语"),
+            ("baq", "Basque", "巴斯克语"),
+            ("eus", "Basque", "巴斯克语"),
+            ("glg", "Galician", "加利西亚语"),
+            ("per", "Persian", "波斯语"),
+            ("fas", "Persian", "波斯语"),
+            ("ben", "Bengali", "孟加拉语"),
+            ("tam", "Tamil", "泰米尔语"),
+            ("tel", "Telugu", "泰卢固语"),
+            ("urd", "Urdu", "乌尔都语"),
+            ("tgl", "Tagalog", "他加禄语"),
+            ("ice", "Icelandic", "冰岛语"),
+            ("isl", "Icelandic", "冰岛语"),
+            ("alb", "Albanian", "阿尔巴尼亚语"),
+            ("sqi", "Albanian", "阿尔巴尼亚语"),
+            ("mac", "Macedonian", "马其顿语"),
+            ("mkd", "Macedonian", "马其顿语"),
+            ("bos", "Bosnian", "波斯尼亚语"),
+            ("geo", "Georgian", "格鲁吉亚语"),
+            ("kat", "Georgian", "格鲁吉亚语"),
+            ("arm", "Armenian", "亚美尼亚语"),
+            ("hye", "Armenian", "亚美尼亚语"),
+            ("aze", "Azerbaijani", "阿塞拜疆语"),
+            ("kaz", "Kazakh", "哈萨克语"),
+            ("mon", "Mongolian", "蒙古语"),
+            ("mya", "Burmese", "缅甸语"),
+            ("bur", "Burmese", "缅甸语"),
+            ("khm", "Khmer", "高棉语"),
+            ("lao", "Lao", "老挝语"),
+        ];
+        for (code, expected_en, expected_zh) in cases {
+            assert_eq!(
+                language_display_name_for(code, Language::En),
+                Some(expected_en),
+                "EN mismatch for {code}"
+            );
+            assert_eq!(
+                language_display_name_for(code, Language::Zh),
+                Some(expected_zh),
+                "ZH mismatch for {code}"
+            );
+        }
     }
 }

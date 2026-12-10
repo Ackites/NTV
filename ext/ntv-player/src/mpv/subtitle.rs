@@ -1,16 +1,33 @@
-//! External subtitle classification, VobSub companion URL resolution, and character-set normalization to UTF-8.
+//! External subtitle classification, gzip decompression, format sniffing, VobSub companion URL
+//! resolution, and character-set normalization to UTF-8.
 //!
 //! Prebuilt `libmpv` AARs compiled without `libiconv` / `uchardet` expect UTF-8 text subtitles. Normalizing
 //! external text subtitles (`.srt`, `.ass`, `.ssa`, `.vtt`, `.smi`, `.ttml`, `.lrc`) to UTF-8 in Rust guarantees
 //! reliable CJK rendering (GB18030/GBK, Big5, Shift-JIS, EUC-KR, UTF-16 LE/BE) across both prebuilt and CI AARs,
 //! while bitmap subtitles (`.sup`, `.sub`, `.idx`) are passed through untouched.
 
+use std::io::Read;
+
 use encoding_rs::{BIG5, EUC_KR, Encoding, GB18030, SHIFT_JIS, UTF_16BE, UTF_16LE, WINDOWS_1252};
+use flate2::read::GzDecoder;
 
 use crate::media::MediaSubtitleFormat;
 
 /// Maximum bytes to inspect when scoring candidate legacy character encodings.
 const DETECT_SAMPLE_BYTES: usize = 16 * 1024;
+
+/// Strict upper bound (16 MiB) on decompressed subtitle payloads to reject zip-bombs.
+pub(crate) const MAX_DECOMPRESSED_SUB_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum UTF-8 bytes inspected when sniffing subtitle format from text content.
+const SNIFF_SAMPLE_BYTES: usize = 4 * 1024;
+
+/// Decompressed, normalized, and format-resolved external subtitle payload ready for `libmpv` `sub-add`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PreparedSubtitle {
+    pub(crate) format: MediaSubtitleFormat,
+    pub(crate) bytes: Vec<u8>,
+}
 
 /// High-frequency Simplified Chinese characters (distinctive of GBK / GB18030).
 const COMMON_SIMPLIFIED: &str = "的一是在不了有和人这中大为上个国我以要他时来用们生到作地于出就分对成会可主发年动同工也能下过子说产种面而方后多定行学法所民得经十三之进着等部度家电力里如水化高自二理起小物现实加量都两体制机当使点从业本去把性好应开它合还因由其些然前外天政四日那社义事平形相全表间样与关各重新线内数正心反你明看原又么利比或但质气第向道命此变条只没结解问意建月公无系军很情者最立代想已通并提直题党程展五果料象员革位入常文总次品式活设及管特件长求老头基资边流路级少图山统接知较将组见计别她手角期根论运农指几九区强放决西被干做必战先回则任取据处队南给色光门即保治北造百规热领七海口东导器压志世金增争济阶油思术极交受联什认六共权收证改清己美再采转更单风切打白教速花带安场身车例真务具万每目至达走积示议声报斗完类八离华名确才科张信马节话米整空元况今集温传土许步群广石记需段研界拉林律叫且究观越织装影算低持音众书布复容儿须际商非验连断深难近矿千周委素技备半办青省列习响约支般史感劳便团往酸历市克何除消构府称太准精值号率族维划选标写存候毛亲快效斯院查江型眼王按格养易置派层片始却专状育厂京识适属圆包火住调满县局照参红细引听该铁价严";
@@ -25,12 +42,14 @@ const COMMON_KOREAN: &str = "이가는을를에의도다한하서로고어지자
 /// Standard full-width CJK punctuation shared across Chinese and Japanese subtitles.
 const CJK_PUNCTUATION: &str = "，。！？、“”‘’：；（）【】《》—…·「」『』";
 
-/// Whether `format` is a text subtitle format whose encoding should be normalized to UTF-8.
+/// Whether `format` is a text (or auto-sniffed) subtitle format whose encoding should be normalized to UTF-8.
 pub(crate) fn is_text_format(format: MediaSubtitleFormat) -> bool {
     matches!(
         format,
-        MediaSubtitleFormat::Srt
+        MediaSubtitleFormat::Auto
+            | MediaSubtitleFormat::Srt
             | MediaSubtitleFormat::Ass
+            | MediaSubtitleFormat::Ssa
             | MediaSubtitleFormat::Vtt
             | MediaSubtitleFormat::Smi
             | MediaSubtitleFormat::Ttml
@@ -41,8 +60,9 @@ pub(crate) fn is_text_format(format: MediaSubtitleFormat) -> bool {
 /// Canonical lowercase filename extension for `format` when writing cached subtitle files for libmpv.
 pub(crate) fn file_extension(format: MediaSubtitleFormat) -> &'static str {
     match format {
-        MediaSubtitleFormat::Srt => "srt",
+        MediaSubtitleFormat::Auto | MediaSubtitleFormat::Srt => "srt",
         MediaSubtitleFormat::Ass => "ass",
+        MediaSubtitleFormat::Ssa => "ssa",
         MediaSubtitleFormat::Vtt => "vtt",
         MediaSubtitleFormat::Sup => "sup",
         MediaSubtitleFormat::Sub => "sub",
@@ -51,6 +71,238 @@ pub(crate) fn file_extension(format: MediaSubtitleFormat) -> &'static str {
         MediaSubtitleFormat::Ttml => "ttml",
         MediaSubtitleFormat::Lrc => "lrc",
     }
+}
+
+/// Transparently decompresses gzip payloads (`\x1f\x8b`) via [`GzDecoder`] with a strict `max_bytes` cap.
+///
+/// Non-gzip inputs pass through unchanged provided they do not exceed `max_bytes`.
+pub(crate) fn decompress_if_gzip(bytes: &[u8], max_bytes: usize) -> Result<Vec<u8>, String> {
+    if bytes.len() >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B {
+        let limit = (max_bytes as u64).saturating_add(1);
+        let mut decoder = GzDecoder::new(bytes).take(limit);
+        let mut out = Vec::new();
+        decoder
+            .read_to_end(&mut out)
+            .map_err(|e| format!("invalid gzip subtitle payload: {e}"))?;
+        if out.len() > max_bytes {
+            return Err(format!(
+                "decompressed subtitle exceeds limit of {max_bytes} bytes"
+            ));
+        }
+        return Ok(out);
+    }
+    if bytes.len() > max_bytes {
+        return Err(format!("subtitle exceeds limit of {max_bytes} bytes"));
+    }
+    Ok(bytes.to_vec())
+}
+
+/// Sniffs subtitle format when `requested == MediaSubtitleFormat::Auto` using HTTP `Content-Type`,
+/// decoded subtitle text signatures (`WEBVTT`, `[Script Info]`, `<tt`, `<SAMI`, `-->`, `[00:`),
+/// and URL path extension (stripping trailing `.gz`).
+pub(crate) fn sniff_format(
+    requested: MediaSubtitleFormat,
+    url: &str,
+    content_type: Option<&str>,
+    decoded_text: &str,
+) -> MediaSubtitleFormat {
+    if requested != MediaSubtitleFormat::Auto {
+        return requested;
+    }
+    if let Some(fmt) = format_from_content_type(content_type, decoded_text) {
+        return fmt;
+    }
+    if let Some(fmt) = format_from_text(decoded_text) {
+        return fmt;
+    }
+    if let Some(fmt) = format_from_url(url) {
+        return fmt;
+    }
+    MediaSubtitleFormat::Srt
+}
+
+/// Decompresses gzip (capped at 16 MiB), normalizes text encodings to UTF-8, and resolves `"auto"` format.
+pub(crate) fn prepare_subtitle_payload(
+    requested: MediaSubtitleFormat,
+    url: &str,
+    content_type: Option<&str>,
+    raw: &[u8],
+) -> Result<PreparedSubtitle, String> {
+    if !is_text_format(requested) {
+        return Ok(PreparedSubtitle {
+            format: requested,
+            bytes: raw.to_vec(),
+        });
+    }
+    let decompressed = decompress_if_gzip(raw, MAX_DECOMPRESSED_SUB_BYTES)?;
+    if requested == MediaSubtitleFormat::Auto && is_pgs_binary(&decompressed) {
+        return Ok(PreparedSubtitle {
+            format: MediaSubtitleFormat::Sup,
+            bytes: decompressed,
+        });
+    }
+    let utf8 = normalize_to_utf8(&decompressed);
+    let text = std::str::from_utf8(&utf8).unwrap_or("");
+    let format = sniff_format(requested, url, content_type, text);
+    Ok(PreparedSubtitle {
+        format,
+        bytes: utf8,
+    })
+}
+
+fn is_pgs_binary(bytes: &[u8]) -> bool {
+    // Blu-ray PGS (.sup) packets always begin with magic "PG" (`0x50 0x47`) followed by binary PTS/DTS/type fields.
+    bytes.len() >= 13
+        && bytes[0] == b'P'
+        && bytes[1] == b'G'
+        && matches!(bytes[10], 0x14 | 0x15 | 0x16 | 0x17 | 0x80)
+}
+
+fn format_from_content_type(
+    content_type: Option<&str>,
+    decoded_text: &str,
+) -> Option<MediaSubtitleFormat> {
+    let mime = content_type?.split(';').next()?.trim().to_ascii_lowercase();
+    match mime.as_str() {
+        "text/vtt" => Some(MediaSubtitleFormat::Vtt),
+        "application/x-subrip" | "text/srt" | "application/x-srt" => Some(MediaSubtitleFormat::Srt),
+        "text/x-ass" | "application/x-ass" => Some(MediaSubtitleFormat::Ass),
+        "text/x-ssa" | "application/x-ssa" => {
+            if contains_ignore_case(decoded_text, "[v4+ styles]") {
+                Some(MediaSubtitleFormat::Ass)
+            } else {
+                Some(MediaSubtitleFormat::Ssa)
+            }
+        }
+        "application/ttml+xml" | "application/xml+ttml" | "text/ttml" => {
+            Some(MediaSubtitleFormat::Ttml)
+        }
+        "application/x-sami" | "application/smil" | "text/sami" => Some(MediaSubtitleFormat::Smi),
+        "text/x-lrc" | "application/lrc" => Some(MediaSubtitleFormat::Lrc),
+        "application/pgs" => Some(MediaSubtitleFormat::Sup),
+        "application/vobsub" => Some(MediaSubtitleFormat::Idx),
+        _ => None,
+    }
+}
+
+fn format_from_text(decoded_text: &str) -> Option<MediaSubtitleFormat> {
+    let end = floor_char_boundary(decoded_text, SNIFF_SAMPLE_BYTES);
+    let sample = decoded_text[..end]
+        .trim_start_matches('\u{FEFF}')
+        .trim_start();
+    if sample.is_empty() {
+        return None;
+    }
+    if sample.len() >= 6
+        && sample[..6].eq_ignore_ascii_case("WEBVTT")
+        && sample[6..]
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_ascii_whitespace() || c == '-')
+    {
+        return Some(MediaSubtitleFormat::Vtt);
+    }
+    if contains_ignore_case(sample, "[script info]")
+        || contains_ignore_case(sample, "[v4+ styles]")
+        || contains_ignore_case(sample, "[v4 styles]")
+    {
+        if contains_ignore_case(sample, "[v4 styles]")
+            && !contains_ignore_case(sample, "[v4+ styles]")
+        {
+            return Some(MediaSubtitleFormat::Ssa);
+        }
+        return Some(MediaSubtitleFormat::Ass);
+    }
+    if has_ttml_tag(sample) || contains_ignore_case(sample, "http://www.w3.org/ns/ttml") {
+        return Some(MediaSubtitleFormat::Ttml);
+    }
+    if contains_ignore_case(sample, "<sami") {
+        return Some(MediaSubtitleFormat::Smi);
+    }
+    if sample.len() >= 19 && sample[..19].eq_ignore_ascii_case("# vobsub index file") {
+        return Some(MediaSubtitleFormat::Idx);
+    }
+    if sample.contains("-->") {
+        return Some(MediaSubtitleFormat::Srt);
+    }
+    if has_lrc_timestamp(sample) {
+        return Some(MediaSubtitleFormat::Lrc);
+    }
+    None
+}
+
+fn has_ttml_tag(sample: &str) -> bool {
+    let lower = sample.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    for (idx, _) in lower.match_indices("<tt") {
+        let after = bytes.get(idx + 3).copied();
+        if matches!(
+            after,
+            Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b':') | None
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_lrc_timestamp(sample: &str) -> bool {
+    sample.lines().take(32).any(|line| {
+        let b = line.trim_start().as_bytes();
+        b.len() >= 6
+            && b[0] == b'['
+            && b[1].is_ascii_digit()
+            && b[2].is_ascii_digit()
+            && b[3] == b':'
+            && b[4].is_ascii_digit()
+            && b[5].is_ascii_digit()
+    })
+}
+
+fn format_from_url(url: &str) -> Option<MediaSubtitleFormat> {
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    let file = path.rsplit('/').next().unwrap_or("");
+    let stripped = if file.len() > 3 && file[file.len() - 3..].eq_ignore_ascii_case(".gz") {
+        &file[..file.len() - 3]
+    } else {
+        file
+    };
+    let (stem, ext) = stripped.rsplit_once('.')?;
+    if stem.is_empty() {
+        return None;
+    }
+    match ext.to_ascii_lowercase().as_str() {
+        "srt" => Some(MediaSubtitleFormat::Srt),
+        "vtt" => Some(MediaSubtitleFormat::Vtt),
+        "ass" => Some(MediaSubtitleFormat::Ass),
+        "ssa" => Some(MediaSubtitleFormat::Ssa),
+        "ttml" | "dfxp" => Some(MediaSubtitleFormat::Ttml),
+        "smi" | "sami" => Some(MediaSubtitleFormat::Smi),
+        "lrc" => Some(MediaSubtitleFormat::Lrc),
+        "sup" => Some(MediaSubtitleFormat::Sup),
+        "idx" => Some(MediaSubtitleFormat::Idx),
+        "sub" => Some(MediaSubtitleFormat::Sub),
+        _ => None,
+    }
+}
+
+fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    let needle = needle_lower.as_bytes();
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
+    if max_bytes >= s.len() {
+        return s.len();
+    }
+    let mut i = max_bytes;
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
 }
 
 /// Derives the sibling `.sub` URL for a VobSub `.idx` index URL, preserving any query or fragment.
@@ -396,8 +648,10 @@ mod tests {
     #[test]
     fn format_classification() {
         for f in [
+            MediaSubtitleFormat::Auto,
             MediaSubtitleFormat::Srt,
             MediaSubtitleFormat::Ass,
+            MediaSubtitleFormat::Ssa,
             MediaSubtitleFormat::Vtt,
             MediaSubtitleFormat::Smi,
             MediaSubtitleFormat::Ttml,
@@ -412,5 +666,123 @@ mod tests {
         ] {
             assert!(!is_text_format(f));
         }
+    }
+
+    fn gzip_bytes(input: &[u8]) -> Vec<u8> {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write;
+        let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+        enc.write_all(input).unwrap();
+        enc.finish().unwrap()
+    }
+
+    #[test]
+    fn decompresses_valid_gzip_and_rejects_oversized_zip_bomb() {
+        let srt = "1\n00:00:01,000 --> 00:00:03,000\nGzip subtitle line\n";
+        let gz = gzip_bytes(srt.as_bytes());
+        assert_eq!(&gz[..2], &[0x1F, 0x8B]);
+
+        let prepared = prepare_subtitle_payload(
+            MediaSubtitleFormat::Auto,
+            "https://subs.example/download/42",
+            Some("application/x-gzip"),
+            &gz,
+        )
+        .unwrap();
+        assert_eq!(prepared.format, MediaSubtitleFormat::Srt);
+        assert_eq!(String::from_utf8(prepared.bytes).unwrap(), srt);
+
+        // A 16 MiB + 64 KiB payload of zeros compresses to ~16 KiB but must be rejected by the 16 MiB cap.
+        let bomb_plain = vec![b'A'; MAX_DECOMPRESSED_SUB_BYTES + 65_536];
+        let bomb_gz = gzip_bytes(&bomb_plain);
+        assert!(bomb_gz.len() < 128 * 1024);
+        let err = decompress_if_gzip(&bomb_gz, MAX_DECOMPRESSED_SUB_BYTES).unwrap_err();
+        assert!(err.contains("exceeds limit"));
+
+        // Corrupt gzip payload fails cleanly without panicking.
+        let corrupt = [0x1F, 0x8B, 0x08, 0x00, 0xFF, 0xFF];
+        assert!(decompress_if_gzip(&corrupt, MAX_DECOMPRESSED_SUB_BYTES).is_err());
+    }
+
+    #[test]
+    fn sniffs_extensionless_subtitle_formats_from_content_and_headers() {
+        let cases = [
+            (
+                "https://subs.example/1",
+                None,
+                "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n",
+                MediaSubtitleFormat::Vtt,
+            ),
+            (
+                "https://subs.example/2",
+                Some("text/plain"),
+                "[Script Info]\nScriptType: v4.00+\n[V4+ Styles]\n",
+                MediaSubtitleFormat::Ass,
+            ),
+            (
+                "https://subs.example/3",
+                None,
+                "[Script Info]\nScriptType: v4.00\n[V4 Styles]\n",
+                MediaSubtitleFormat::Ssa,
+            ),
+            (
+                "https://subs.example/4",
+                None,
+                "<?xml version=\"1.0\"?><tt xmlns=\"http://www.w3.org/ns/ttml\"><body></body></tt>",
+                MediaSubtitleFormat::Ttml,
+            ),
+            (
+                "https://subs.example/5",
+                None,
+                "<SAMI><HEAD></HEAD><BODY><SYNC Start=1000></BODY></SAMI>",
+                MediaSubtitleFormat::Smi,
+            ),
+            (
+                "https://subs.example/6",
+                Some("application/octet-stream"),
+                "1\n00:00:01,000 --> 00:00:04,000\nHello world\n",
+                MediaSubtitleFormat::Srt,
+            ),
+            (
+                "https://subs.example/7",
+                None,
+                "[00:01.50]First lyric line\n[00:05.00]Second line\n",
+                MediaSubtitleFormat::Lrc,
+            ),
+            (
+                "https://subs.example/8",
+                Some("text/vtt; charset=utf-8"),
+                "00:00:01.000 --> 00:00:02.000\nHeader-typed VTT",
+                MediaSubtitleFormat::Vtt,
+            ),
+            (
+                "https://subs.example/sub.ttml.gz?token=abc",
+                None,
+                "",
+                MediaSubtitleFormat::Ttml,
+            ),
+        ];
+        for (url, ct, body, expected) in cases {
+            assert_eq!(
+                sniff_format(MediaSubtitleFormat::Auto, url, ct, body),
+                expected,
+                "mismatch for {url}"
+            );
+        }
+
+        // Gzipped GB18030 SRT is decompressed, converted to UTF-8, and sniffed as SRT.
+        let zh_srt = "1\n00:00:01,000 --> 00:00:05,000\n我们今天去电影院看一部非常经典的电影，这真的是太好了！\n";
+        let (gb, _, had_err) = GB18030.encode(zh_srt);
+        assert!(!had_err);
+        let gz_gb = gzip_bytes(&gb);
+        let prepared = prepare_subtitle_payload(
+            MediaSubtitleFormat::Auto,
+            "https://subs.example/gb",
+            None,
+            &gz_gb,
+        )
+        .unwrap();
+        assert_eq!(prepared.format, MediaSubtitleFormat::Srt);
+        assert_eq!(String::from_utf8(prepared.bytes).unwrap(), zh_srt);
     }
 }

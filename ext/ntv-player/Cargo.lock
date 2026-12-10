@@ -1530,6 +1530,7 @@ name = "ntv-player"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+ "flate2",
  "form_urlencoded",
  "libc",
  "log",

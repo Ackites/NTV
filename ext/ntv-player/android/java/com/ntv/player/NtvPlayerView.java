@@ -3,6 +3,7 @@ package com.ntv.player;
 import android.content.Context;
 import android.graphics.Color;
 import android.hardware.display.DisplayManager;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -13,9 +14,20 @@ import android.view.Display;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.widget.FrameLayout;
+import androidx.media3.common.C;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSpec;
 import com.ntv.player.transfer.TransferHub;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -41,6 +53,14 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
     private static final String TAG = "ntv.player";
     /** Minimum interval (ms) between coalesced brightness/volume events during gesture drags. */
     private static final long LEVELS_INTERVAL_MS = 100;
+    /** Byte sample size for extensionless HTTP(S) transport sniffing (`#EXTM3U` / `<MPD`). */
+    private static final int PROBE_HEAD_BYTES = 512;
+
+    private static final ExecutorService PROBE_EXECUTOR = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "ntv-transport-probe");
+        t.setDaemon(true);
+        return t;
+    });
 
     /**
      * Currently active player view on the Android UI thread.
@@ -90,6 +110,9 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
     private Media media;
     private Media pendingMedia;
     private boolean sourcePending;
+    private boolean probeInFlight;
+    private long loadGeneration;
+    private final List<Media.Subtitle> queuedSubtitles = new ArrayList<>();
     private boolean userPaused;
     private boolean casting;
     private boolean released;
@@ -176,7 +199,16 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
     // ---------------------------------------------------------------- Props (called from Rust on UI thread)
 
     public void setMedia(String json) {
-        pendingMedia = Media.parse(json);
+        Media next = Media.parse(json);
+        Media currentTarget = sourcePending ? pendingMedia : media;
+        boolean same = next == null ? currentTarget == null : next.equals(currentTarget);
+        boolean renewal = next != null && next.renews(currentTarget);
+        if (!same && !renewal) {
+            loadGeneration++;
+            probeInFlight = false;
+            queuedSubtitles.clear();
+        }
+        pendingMedia = next;
         scheduleSource();
     }
 
@@ -247,6 +279,28 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
         }
     }
 
+    /** Dynamically appends external subtitles to the active episode without reloading playback. */
+    public void addSubtitles(String json) {
+        if (released || mpvHandle == 0 || json == null || json.isEmpty()) return;
+        try {
+            JSONArray raw = new JSONArray(json);
+            List<Media.Subtitle> parsed = Media.Subtitle.list(raw);
+            if (parsed.isEmpty()) return;
+            if (sourcePending) {
+                if (pendingMedia != null) queuedSubtitles.addAll(parsed);
+                return;
+            }
+            if (probeInFlight) {
+                queuedSubtitles.addAll(parsed);
+                return;
+            }
+            if (media == null) return;
+            nativeMpvAddSubtitles(mpvHandle, Media.subtitlesJson(parsed));
+        } catch (JSONException ignored) {
+            // Malformed command arguments: ignore
+        }
+    }
+
     public void setBrightness(double value) {
         if (released) return;
         levels.setBrightness(value);
@@ -263,6 +317,9 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
     public void release() {
         if (released) return;
         released = true;
+        loadGeneration++;
+        probeInFlight = false;
+        queuedSubtitles.clear();
         if (activeInstance == this) activeInstance = null;
         handle = 0;
         ui.removeCallbacks(applySource);
@@ -294,44 +351,160 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
         sourcePending = false;
         if (released || mpvHandle == 0) return;
         Media next = pendingMedia;
-        if (next == null ? media == null : next.equals(media)) return;
+        if (next == null ? media == null : next.equals(media)) {
+            if (next == null) {
+                queuedSubtitles.clear();
+            } else if (!probeInFlight) {
+                flushQueuedSubtitles();
+            }
+            return;
+        }
         // Signed direct-link renewal for the same file key: update TransferHub in place without reloading libmpv.
         if (next != null && next.renews(media)) {
             media = next;
             Http.hub().renew(next.key, next.url, next.headers);
+            if (!probeInFlight) flushQueuedSubtitles();
             return;
         }
+        final long gen = ++loadGeneration;
+        probeInFlight = false;
         media = next;
         updateAudioFocus();
         releaseActiveMediaPlumbing();
 
         if (next == null) {
+            queuedSubtitles.clear();
             nativeMpvStop(mpvHandle);
             return;
         }
 
-        long streamId = StreamBridge.register(getContext(), next);
+        if (next.needsTransportProbe()) {
+            probeInFlight = true;
+            emit("loadStart", new JSONObject());
+            PROBE_EXECUTOR.execute(() -> {
+                String resolvedHint = probeHttpTransport(next);
+                ui.post(() -> {
+                    if (released || mpvHandle == 0 || loadGeneration != gen) return;
+                    probeInFlight = false;
+                    startResolvedMedia(next.withStreamHint(resolvedHint), /* emitLoadStart= */ false);
+                });
+            });
+            return;
+        }
+
+        startResolvedMedia(next, /* emitLoadStart= */ true);
+    }
+
+    private void startResolvedMedia(Media resolved, boolean emitLoadStart) {
+        final long[] registeredId = new long[1];
+        long streamId = StreamBridge.register(getContext(), resolved, (hash, size) -> ui.post(() -> {
+            if (!released && handle != 0 && activeStreamId == registeredId[0]) {
+                emit("videoHash", Http.put(Http.put(new JSONObject(), "hash", hash), "size", size));
+            }
+        }));
+        registeredId[0] = streamId;
         activeStreamId = streamId;
+
         String playbackUrl;
         String proxyId = "";
-        if (next.isHls() || next.isDash()) {
+        boolean isDirect = resolved.isDirectProtocol();
+        if (isDirect) {
+            playbackUrl = resolved.url;
+        } else if (resolved.isHls() || resolved.isDash()) {
             try {
-                LocalMediaProxy.Handle proxy = LocalMediaProxy.open(getContext(), next);
+                LocalMediaProxy.Handle proxy = LocalMediaProxy.open(getContext(), resolved);
                 proxyId = proxy.sessionId;
                 playbackUrl = proxy.playbackUrl;
                 activeProxySession = proxyId;
             } catch (IOException e) {
+                queuedSubtitles.clear();
                 Log.w(TAG, "opening local media proxy failed", e);
                 emit("error", Http.put(Http.put(new JSONObject(), "message", e.getMessage()),
                         "code", "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"));
                 return;
             }
         } else {
-            playbackUrl = StreamBridge.playbackUrl(streamId, next);
+            playbackUrl = StreamBridge.playbackUrl(streamId, resolved);
         }
 
-        nativeMpvLoad(mpvHandle, playbackUrl, streamId, proxyId, next.subtitlesJson());
-        emit("loadStart", new JSONObject());
+        List<Media.Subtitle> initialSubs = mergeQueuedSubtitles(resolved.subtitles);
+        String directHeaders = isDirect ? resolved.headersJson() : "";
+        nativeMpvLoad(mpvHandle, playbackUrl, streamId, proxyId, Media.subtitlesJson(initialSubs), directHeaders,
+                resolved.isLive());
+        if (emitLoadStart) emit("loadStart", new JSONObject());
+    }
+
+    private void flushQueuedSubtitles() {
+        if (queuedSubtitles.isEmpty() || mpvHandle == 0) return;
+        List<Media.Subtitle> batch = new ArrayList<>(queuedSubtitles);
+        queuedSubtitles.clear();
+        nativeMpvAddSubtitles(mpvHandle, Media.subtitlesJson(batch));
+    }
+
+    private List<Media.Subtitle> mergeQueuedSubtitles(List<Media.Subtitle> base) {
+        if (queuedSubtitles.isEmpty()) return base;
+        List<Media.Subtitle> merged = new ArrayList<>(base.size() + queuedSubtitles.size());
+        Set<String> seen = new HashSet<>();
+        for (Media.Subtitle s : base) {
+            if (seen.add(s.url)) merged.add(s);
+        }
+        for (Media.Subtitle s : queuedSubtitles) {
+            if (seen.add(s.url)) merged.add(s);
+        }
+        queuedSubtitles.clear();
+        return merged;
+    }
+
+    /**
+     * Probes an extensionless HTTP(S) URL's {@code Content-Type}, final post-redirect URI, and first 512 bytes
+     * to distinguish HLS ({@code #EXTM3U}) and DASH ({@code <MPD}) manifests from progressive streams.
+     */
+    private static String probeHttpTransport(Media media) {
+        DataSource source = Http.http(media.headers).createDataSource();
+        try {
+            source.open(new DataSpec(Uri.parse(media.url)));
+            Uri opened = source.getUri();
+            String effectiveUrl = opened != null ? opened.toString() : media.url;
+            String contentType = StreamBridge.firstHeader(source.getResponseHeaders(), "content-type");
+            byte[] head = new byte[PROBE_HEAD_BYTES];
+            int len = 0;
+            while (len < head.length) {
+                int n = source.read(head, len, head.length - len);
+                if (n == C.RESULT_END_OF_INPUT || n <= 0) break;
+                len += n;
+            }
+            return classifyTransport(effectiveUrl, contentType, head, len);
+        } catch (Throwable t) {
+            Log.d(TAG, "extensionless transport probe fell back to progressive: " + t.getMessage());
+            return Media.HINT_PROGRESSIVE;
+        } finally {
+            try {
+                source.close();
+            } catch (IOException | RuntimeException ignored) {
+                // Best-effort close
+            }
+        }
+    }
+
+    static String classifyTransport(String url, String contentType, byte[] head, int headLen) {
+        if (Media.isDirectProtocol(url)) return Media.HINT_DIRECT;
+        if (contentType != null) {
+            String mime = contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+            if (mime.contains("mpegurl")) return Media.HINT_HLS;
+            if (mime.contains("dash+xml")) return Media.HINT_DASH;
+        }
+        if (Media.isHls(url)) return Media.HINT_HLS;
+        if (Media.isDash(url)) return Media.HINT_DASH;
+        if (head != null && headLen > 0) {
+            int offset = 0;
+            if (headLen >= 3 && (head[0] & 0xFF) == 0xEF && (head[1] & 0xFF) == 0xBB && (head[2] & 0xFF) == 0xBF) {
+                offset = 3;
+            }
+            String sample = new String(head, offset, headLen - offset, StandardCharsets.UTF_8).trim();
+            if (sample.regionMatches(true, 0, "#EXTM3U", 0, 7)) return Media.HINT_HLS;
+            if (sample.toUpperCase(Locale.ROOT).contains("<MPD")) return Media.HINT_DASH;
+        }
+        return Media.HINT_PROGRESSIVE;
     }
 
     private void releaseActiveMediaPlumbing() {
@@ -526,7 +699,8 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
     private static native void nativeMpvAttachSurface(long mpvHandle, android.view.Surface surface);
     private static native void nativeMpvResizeSurface(long mpvHandle, int width, int height);
     private static native void nativeMpvDetachSurface(long mpvHandle);
-    private static native void nativeMpvLoad(long mpvHandle, String playbackUrl, long streamId, String proxySession, String subtitlesJson);
+    private static native void nativeMpvLoad(long mpvHandle, String playbackUrl, long streamId, String proxySession, String subtitlesJson, String headersJson, boolean live);
+    private static native void nativeMpvAddSubtitles(long mpvHandle, String subtitlesJson);
     private static native void nativeMpvStop(long mpvHandle);
     private static native void nativeMpvSetPaused(long mpvHandle, boolean paused);
     private static native void nativeMpvSetTransientPaused(long mpvHandle, boolean paused);
