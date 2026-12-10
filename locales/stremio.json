@@ -1,0 +1,79 @@
+{
+  "_version": 2,
+  "stremio.url_empty": {
+    "en": "Addon URL is empty",
+    "zh": "插件地址为空"
+  },
+  "stremio.url_invalid": {
+    "en": "Invalid addon URL",
+    "zh": "插件地址无效"
+  },
+  "stremio.url_scheme": {
+    "en": "Addon URL must use http://, https://, or stremio://",
+    "zh": "插件地址必须使用 http://、https:// 或 stremio://"
+  },
+  "stremio.url_userinfo": {
+    "en": "Addon URL must not contain embedded credentials",
+    "zh": "插件地址不能包含内嵌凭据"
+  },
+  "stremio.url_blocked_host": {
+    "en": "Blocked addon host: %{host}",
+    "zh": "已拦截不安全的插件主机：%{host}"
+  },
+  "stremio.resource_invalid": {
+    "en": "Invalid Stremio resource parameters",
+    "zh": "Stremio 资源参数无效"
+  },
+  "stremio.cancelled": {
+    "en": "Request cancelled",
+    "zh": "请求已取消"
+  },
+  "stremio.timeout": {
+    "en": "Request timed out: %{url}",
+    "zh": "请求超时：%{url}"
+  },
+  "stremio.network": {
+    "en": "Network error for %{url}: %{reason}",
+    "zh": "访问 %{url} 网络错误：%{reason}"
+  },
+  "stremio.http_status": {
+    "en": "Server returned HTTP %{status} for %{url}",
+    "zh": "访问 %{url} 返回 HTTP %{status}"
+  },
+  "stremio.too_large": {
+    "en": "Response from %{url} exceeds %{max} KB",
+    "zh": "%{url} 返回的内容超过 %{max} KB 上限"
+  },
+  "stremio.bad_redirect": {
+    "en": "Invalid redirect target from %{url}",
+    "zh": "%{url} 返回了无效的重定向地址"
+  },
+  "stremio.too_many_redirects": {
+    "en": "Too many redirects for %{url}",
+    "zh": "访问 %{url} 重定向次数过多"
+  },
+  "stremio.invalid_json": {
+    "en": "Invalid JSON response from %{url}: %{reason}",
+    "zh": "%{url} 返回的 JSON 无效：%{reason}"
+  },
+  "stremio.invalid_manifest": {
+    "en": "Invalid Stremio manifest: %{reason}",
+    "zh": "无效的 Stremio 清单：%{reason}"
+  },
+  "stremio.manifest_missing_field": {
+    "en": "missing required field '%{field}'",
+    "zh": "缺少必填字段「%{field}」"
+  },
+  "stremio.manifest_not_object": {
+    "en": "manifest must be a JSON object",
+    "zh": "清单必须是 JSON 对象"
+  },
+  "stremio.manifest_bad_field": {
+    "en": "field '%{field}' has an invalid type",
+    "zh": "字段「%{field}」类型无效"
+  },
+  "stremio.manifest_empty": {
+    "en": "manifest declares no resources or catalogs",
+    "zh": "清单未声明任何资源或目录"
+  }
+}

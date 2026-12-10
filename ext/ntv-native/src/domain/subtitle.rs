@@ -14,14 +14,16 @@ use serde::{Deserialize, Serialize};
 use super::media::{clean, lenient};
 use crate::i18n::tr;
 
-pub const MAX_SUBTITLES: usize = 20;
+pub const MAX_SUBTITLES: usize = 200;
 
 /// Subtitle parser format (shared by external subtitles and filename-based subtitle pairing).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SubtitleFormat {
+    Auto,
     Srt,
     Ass,
+    Ssa,
     Vtt,
     Sup,
     Sub,
@@ -35,8 +37,10 @@ impl SubtitleFormat {
     /// Canonical lowercase format identifier matching the serialized JSON representation.
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Auto => "auto",
             Self::Srt => "srt",
             Self::Ass => "ass",
+            Self::Ssa => "ssa",
             Self::Vtt => "vtt",
             Self::Sup => "sup",
             Self::Sub => "sub",
@@ -50,8 +54,9 @@ impl SubtitleFormat {
     /// Standard MIME type for this subtitle format.
     pub const fn mime_type(self) -> &'static str {
         match self {
+            Self::Auto => "text/plain",
             Self::Srt => "application/x-subrip",
-            Self::Ass => "text/x-ssa",
+            Self::Ass | Self::Ssa => "text/x-ssa",
             Self::Vtt => "text/vtt",
             Self::Sup => "application/pgs",
             Self::Sub => "text/x-microdvd",
@@ -62,7 +67,7 @@ impl SubtitleFormat {
         }
     }
 
-    /// Parses a format name, alias, or file extension (`srt`/`subrip`, `ass`/`ssa`,
+    /// Parses a format name, alias, or file extension (`auto`, `srt`/`subrip`, `ass`, `ssa`,
     /// `vtt`/`webvtt`, `sup`/`pgs`, `sub`/`microdvd`, `idx`/`vobsub`, `smi`/`sami`,
     /// `ttml`/`dfxp`, `lrc`).
     pub fn parse(text: &str) -> Option<Self> {
@@ -72,8 +77,10 @@ impl SubtitleFormat {
             .to_ascii_lowercase()
             .as_str()
         {
+            "auto" => Some(Self::Auto),
             "srt" | "subrip" => Some(Self::Srt),
-            "ass" | "ssa" => Some(Self::Ass),
+            "ass" => Some(Self::Ass),
+            "ssa" => Some(Self::Ssa),
             "vtt" | "webvtt" => Some(Self::Vtt),
             "sup" | "pgs" | "hdmv_pgs_subtitle" => Some(Self::Sup),
             "sub" | "microdvd" => Some(Self::Sub),
@@ -98,7 +105,8 @@ impl SubtitleFormat {
         }
         match std::str::from_utf8(&buf[..bytes.len()]).ok()? {
             "srt" => Some(Self::Srt),
-            "ass" | "ssa" => Some(Self::Ass),
+            "ass" => Some(Self::Ass),
+            "ssa" => Some(Self::Ssa),
             "vtt" => Some(Self::Vtt),
             "sup" => Some(Self::Sup),
             "sub" => Some(Self::Sub),
@@ -110,7 +118,7 @@ impl SubtitleFormat {
         }
     }
 
-    fn of_url(url: &str) -> Option<Self> {
+    pub(crate) fn of_url(url: &str) -> Option<Self> {
         let path = url.split(['?', '#']).next().unwrap_or_default();
         let after_host = path
             .split_once("://")
@@ -245,7 +253,7 @@ mod tests {
                 SubtitleFormat::Srt,
                 SubtitleFormat::Vtt,
                 SubtitleFormat::Srt,
-                SubtitleFormat::Ass,
+                SubtitleFormat::Ssa,
                 SubtitleFormat::Sup,
                 SubtitleFormat::Sub,
                 SubtitleFormat::Idx,
@@ -278,6 +286,7 @@ mod tests {
         for fmt in [
             SubtitleFormat::Srt,
             SubtitleFormat::Ass,
+            SubtitleFormat::Ssa,
             SubtitleFormat::Vtt,
             SubtitleFormat::Sup,
             SubtitleFormat::Sub,
@@ -293,12 +302,29 @@ mod tests {
         }
         assert_eq!(SubtitleFormat::Srt.mime_type(), "application/x-subrip");
         assert_eq!(SubtitleFormat::Ass.mime_type(), "text/x-ssa");
+        assert_eq!(SubtitleFormat::Ssa.mime_type(), "text/x-ssa");
         assert_eq!(SubtitleFormat::Vtt.mime_type(), "text/vtt");
         assert_eq!(SubtitleFormat::Sup.mime_type(), "application/pgs");
         assert_eq!(SubtitleFormat::Idx.mime_type(), "application/vobsub");
         assert_eq!(SubtitleFormat::Ttml.mime_type(), "application/ttml+xml");
         assert_eq!(SubtitleFormat::from_extension("subrip"), None);
         assert_eq!(SubtitleFormat::from_extension("webvtt"), None);
+        assert_eq!(serde_json::to_value(SubtitleFormat::Auto).unwrap(), "auto");
+        assert_eq!(SubtitleFormat::Auto.as_str(), "auto");
+        assert_eq!(SubtitleFormat::Auto.mime_type(), "text/plain");
+        assert_eq!(SubtitleFormat::parse("auto"), Some(SubtitleFormat::Auto));
+        assert_eq!(SubtitleFormat::from_extension("auto"), None);
+    }
+
+    #[test]
+    fn explicit_auto_format_accepts_extensionless_urls() {
+        let s = list(json!([
+            { "url": "https://subs.example/download/42?token=abc", "format": "auto", "lang": "en" },
+            { "url": "https://subs.example/download/43" },
+        ]));
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].format, SubtitleFormat::Auto);
+        assert_eq!(s[0].language.as_deref(), Some("en"));
     }
 
     #[test]
@@ -344,7 +370,7 @@ mod tests {
 
     #[test]
     fn dedupes_by_url_and_caps() {
-        let many: Vec<_> = (0..30)
+        let many: Vec<_> = (0..(MAX_SUBTITLES + 10))
             .map(|i| json!({ "url": format!("https://a.com/{i}.srt") }))
             .collect();
         assert_eq!(list(json!(many)).len(), MAX_SUBTITLES);

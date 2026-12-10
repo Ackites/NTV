@@ -14,10 +14,20 @@ mod domain;
 mod i18n;
 mod infrastructure;
 mod library_files;
+mod stremio;
 #[cfg(test)]
 pub(crate) mod test_support;
 
 pub use library_files::LibraryFiles;
+pub use stremio::{
+    Stremio, StremioAddonCatalogRequest, StremioAddonDescriptor, StremioBehaviorHints,
+    StremioCatalogPage, StremioCatalogRequest, StremioCatalogSpec, StremioConfigField,
+    StremioConfigKind, StremioExtraMap, StremioExtraSpec, StremioImdbResolveRequest, StremioLink,
+    StremioManifest, StremioManifestResult, StremioMetaDetail, StremioMetaPreview,
+    StremioMetaRequest, StremioResourceSpec, StremioStream, StremioStreamKind,
+    StremioStreamRequest, StremioSubtitle, StremioSubtitleFormat, StremioSubtitleRequest,
+    StremioTrailer, StremioUnsupportedReason, StremioVideo,
+};
 
 use std::{collections::BTreeMap, future::Future};
 
@@ -50,6 +60,7 @@ fn native(registry: &mut Registry) {
     registry.module::<Resolvers>();
     registry.module::<Themes>();
     registry.module::<LibraryFiles>();
+    registry.module::<Stremio>();
 }
 
 /// Executes a plugin call on a worker thread in `plugin.language` with cancellation tracking.
