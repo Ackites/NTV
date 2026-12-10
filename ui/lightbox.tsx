@@ -1,34 +1,68 @@
-// Full-screen image lightbox with shared-bounds continuity (nsh 0.9.0 sharedBounds):
+// Full-screen image lightbox with shared-bounds open/close continuity and a UI-thread horizontal carousel:
 // tapping a thumbnail lifts its exact frame and corner radius smoothly to the center of the screen over a fading black scrim,
-// and closing (tap backdrop, close button, Escape or Android back) flies the currently viewed image straight back into its thumbnail slot unclipped.
+// swiping or stepping glides continuously across pre-mounted, pre-decoded neighbor slides on the native UI thread with critically damped spring physics,
+// and closing (tap backdrop, close button, Escape or Android back) flies the currently viewed image straight back into its visible thumbnail slot unclipped.
 //
 // Pairing lifecycle:
 // - Idle: every thumbnail carries `sharedBounds={key}`.
-// - Open #0: thumbnail #0 unmounts with its key while the lightbox mounts with the same key -> exact pair; other thumbnails clear their key.
-// - Switch #0 -> #2 inside the lightbox: thumbnails mount/unmount keyless while the lightbox updates its key -> no spurious jump.
-// - Close from #2: lightbox unmounts with key #2 while thumbnail #2 remounts with key #2 -> exact pair back to slot #2.
-import { cleanup, computed, createMotion, effect, keymap, Overlay, PanResponder, safeArea, signal, Text, untracked, View, windowSize } from "nsh";
+// - Open #0: thumbnail #0 unmounts with its key while active slide #0 mounts centered with the same key -> exact pair; other thumbnails clear their key.
+// - Switch #0 -> #2 inside the lightbox: thumbnails mount/unmount keyless (O(1) via createSelector) and the active slot reveals itself quietly behind the scrim,
+//   while mounted slides translate continuously via UI-thread AnimatedNodes -> no spurious shared-bounds jump and zero remount flicker.
+// - Close from #2: active slide #2 unmounts with key #2 while thumbnail #2 remounts with key #2 -> exact pair back to visible slot #2.
+import {
+  type AnimatedNode,
+  cleanup,
+  computed,
+  createAnimatedValue,
+  createMotion,
+  type Edges,
+  effect,
+  Image,
+  keymap,
+  Overlay,
+  type PanEvent,
+  type PressEvent,
+  reduceMotion,
+  safeArea,
+  signal,
+  type Size,
+  Text,
+  untracked,
+  View,
+  type ViewRef,
+  type WheelEvent,
+  windowSize,
+} from "nsh";
 import { t } from "../lib/i18n";
+import { cachedImageSource, imageSource } from "../lib/remote-image";
 import { Artwork } from "./artwork";
 import { IconButton } from "./button";
+import { Icon } from "./icon";
 import { Pressable } from "./interaction";
+import {
+  clampIndex,
+  clampSpringVelocity,
+  createPrefetchTracker,
+  createWheelPager,
+  EDGE_RESISTANCE,
+  jumpStartOffset,
+  mountedSlideIndices,
+  prefetchIndices,
+  resolveSwipeTarget,
+  slideStride,
+  stageBox,
+  TAP_SLOP,
+} from "./lightbox-carousel";
 import { ENTER, EXIT, SPRING } from "./motion";
 import { pending } from "./pending";
+import { createSelector } from "./selector";
 import { Spinner } from "./spinner";
 import { TABULAR } from "./typography";
 
 /** Critically damped spring (no overshoot for a full-screen media surface, ui/motion). */
 const SHARED_TRANSITION = { type: "spring", ...SPRING.reflow } as const;
 const POINTER_NONE = { pointerEvents: "none" } as const;
-/** Movement below this many points counts as a tap rather than a swipe. */
-const SWIPE_SLOP = 12;
-
-/** Horizontal drag distance (points) or release velocity (points/ms) that switches to the previous or next image. */
-const SWIPE_DISTANCE = 48;
-const SWIPE_VELOCITY = 0.4;
-
-/** Rubber-band damping factor when dragging past the first or last image. */
-const EDGE_RESISTANCE = 0.25;
+const POINTER_BOX_NONE = { pointerEvents: "box-none" } as const;
 
 /** Corner radius styles supported by `LightboxImage` (placed on the `sharedBounds` view so corners morph smoothly). */
 const RADIUS_CLASS = {
@@ -37,6 +71,7 @@ const RADIUS_CLASS = {
 } as const;
 
 interface LightboxSession {
+  id: number;
   images: readonly string[];
   index: number;
   referer: string | null;
@@ -44,7 +79,18 @@ interface LightboxSession {
   ratio: number;
 }
 
+let nextSessionId = 0;
 const session = signal<LightboxSession | null>(null);
+const lightboxOpen = computed(() => session() !== null);
+const lightboxKey = computed<string | null>(() => {
+  const s = session();
+  return s ? `${s.sharedPrefix}:${s.index}` : null;
+});
+/** O(1) active-key subscription so switching images inside the lightbox only notifies the departing and arriving thumbnails. */
+const isLightboxKey = createSelector(lightboxKey);
+
+/** Key of the thumbnail currently being tapped open so its reveal effect skips touching scroll during the opening shared-bounds snapshot. */
+let openingKey: string | null = null;
 
 /** Natural aspect ratios (width / height) observed on image load so non-16:9 stills fill edge-to-edge without black pillarboxes. */
 const ratios = new Map<string, number>();
@@ -66,8 +112,9 @@ function naturalRatio(src: string | null | undefined, fallback: number): number 
 
 function openLightbox(options: { images: readonly string[]; index: number; referer?: string | null; sharedPrefix: string; ratio?: number }) {
   if (options.images.length === 0) return;
-  const index = Math.min(Math.max(0, Math.trunc(options.index)), options.images.length - 1);
+  const index = clampIndex(options.index, options.images.length);
   session.set({
+    id: ++nextSessionId,
     images: options.images,
     index,
     referer: options.referer ?? null,
@@ -77,19 +124,8 @@ function openLightbox(options: { images: readonly string[]; index: number; refer
 }
 
 function closeLightbox() {
-  if (session() !== null) session.set(null);
-}
-
-const lightboxKey = (): string | null => {
-  const s = session();
-  return s ? `${s.sharedPrefix}:${s.index}` : null;
-};
-
-function stepLightbox(delta: number) {
-  const s = untracked(session);
-  if (!s) return;
-  const next = Math.min(Math.max(0, s.index + delta), s.images.length - 1);
-  if (next !== s.index) session.set({ ...s, index: next });
+  openingKey = null;
+  if (untracked(session) !== null) session.set(null);
 }
 
 let nextGalleryId = 0;
@@ -113,20 +149,31 @@ export function LightboxImage(props: {
   const ratio = () => props.ratio ?? 16 / 9;
   const key = () => `${props.prefix}:${props.index}`;
   const src = () => props.images[props.index] ?? null;
-  // Once opened or swiped through in the lightbox, returning disables the native fade to avoid double-fading over sharedBounds
+  const active = () => isLightboxKey(key());
+  let slotRef: ViewRef | undefined;
+  // Once opened or swiped through in the lightbox, returning disables the native fade to avoid double-fading over sharedBounds.
   let seen = false;
   effect(() => {
-    if (lightboxKey() === key()) seen = true;
+    const k = key();
+    if (!isLightboxKey(k)) return;
+    seen = true;
+    if (openingKey === k) {
+      openingKey = null;
+      return;
+    }
+    // Keep the currently viewed still's thumbnail scrolled inside its horizontal row behind the opaque scrim so close always flies back on screen.
+    slotRef?.reveal({ horizontal: "nearest", vertical: "nearest", animated: false });
   });
   const open = () => {
     seen = true;
+    openingKey = key();
     openLightbox({ images: props.images, index: props.index, referer: props.referer, sharedPrefix: props.prefix, ratio: ratio() });
   };
   return (
-    <View class={props.class} style={{ aspectRatio: ratio() }}>
-      <If when={lightboxKey() !== key()}>
+    <View ref={(node) => (slotRef = node)} class={props.class} style={{ aspectRatio: ratio() }}>
+      <If when={!active()}>
         <View
-          sharedBounds={session() !== null && lightboxKey() !== key() ? undefined : key()}
+          sharedBounds={lightboxOpen() ? undefined : key()}
           sharedTransition={SHARED_TRANSITION}
           class={`size-full overflow-hidden ${RADIUS_CLASS[props.radius ?? "artwork"]}`}
         >
@@ -139,123 +186,355 @@ export function LightboxImage(props: {
   );
 }
 
-/** Fits a box of aspect ratio `ratio` inside the safe viewport without distorting the shared-bounds morph. */
-function stageBox(ratio: number) {
-  const win = windowSize();
-  const insets = safeArea();
-  const availW = Math.max(1, win.width - insets.left - insets.right);
-  const availH = Math.max(1, win.height - insets.top - insets.bottom);
-  return availW / availH > ratio
-    ? { width: Math.round(availH * ratio), height: Math.round(availH) }
-    : { width: Math.round(availW), height: Math.round(availW / ratio) };
+/** One pre-mounted slide in the horizontal carousel: owns its fitted box, UI-thread offset, load/error status and retry control. */
+function LightboxSlide(props: {
+  index: number;
+  src: string | null;
+  referer: string | null;
+  fallbackRatio: number;
+  active: boolean;
+  sharedKey: string | undefined;
+  track: AnimatedNode;
+  stride: number;
+  insets: Edges;
+  viewport: Size;
+}) {
+  const status = signal<"loading" | "loaded" | "error">(untracked(() => (props.src ? "loading" : "error")));
+  const attempt = signal(0);
+  // Only the active slide runs a delayed spinner so off-screen pre-decoded slides never animate idle Canvas frames.
+  const showSpinner = pending(() => props.active && status() === "loading");
+  const isError = () => props.active && status() === "error";
+  const box = computed(() => stageBox(props.viewport, props.insets, naturalRatio(props.src, props.fallbackRatio)));
+  // Derived natively on the UI thread: `dampedTrackX + index * stride` never runs JS per frame during drags or springs.
+  const slideX = computed(() => props.track.add(props.index * props.stride));
+  const layerStyle = computed(() => ({
+    pointerEvents: isError() ? ("box-none" as const) : ("none" as const),
+    paddingTop: props.insets.top,
+    paddingBottom: props.insets.bottom,
+    paddingLeft: props.insets.left,
+    paddingRight: props.insets.right,
+    transform: [{ translateX: slideX() }],
+  }));
+  const frameStyle = computed(() => ({
+    pointerEvents: isError() ? ("box-none" as const) : ("none" as const),
+    width: box().width,
+    height: box().height,
+  }));
+  const retry = () => {
+    status.set("loading");
+    attempt.update((n) => n + 1);
+  };
+
+  return (
+    <View class="absolute inset-0 items-center justify-center" style={layerStyle()}>
+      <View
+        sharedBounds={props.active ? props.sharedKey : undefined}
+        sharedTransition={SHARED_TRANSITION}
+        class="overflow-hidden rounded-none"
+        style={frameStyle()}
+      >
+        <Each of={[attempt()]} key={(n) => n}>
+          {() => (
+            <View class="size-full" style={POINTER_NONE}>
+              <Artwork
+                src={props.src}
+                referer={props.referer}
+                fit="contain"
+                fade={false}
+                onLoad={(size) => {
+                  recordRatio(props.src, size);
+                  status.set("loaded");
+                }}
+                onError={() => status.set("error")}
+                onLoadEnd={() => {
+                  if (untracked(status) === "loading") status.set("loaded");
+                }}
+                class="size-full"
+              />
+            </View>
+          )}
+        </Each>
+        <If when={showSpinner() && status() === "loading"}>
+          <View class="absolute inset-0 items-center justify-center" style={POINTER_NONE}>
+            <Spinner size="lg" tone="on-scrim" />
+          </View>
+        </If>
+        <If when={isError()}>
+          <View class="absolute inset-0 items-center justify-center gap-3" style={POINTER_BOX_NONE}>
+            <Icon name="alert" size="lg" tone="on-scrim" />
+            <IconButton icon="refresh" label={t("common.retry")} variant="scrim" tone="on-scrim" onPress={retry} />
+          </View>
+        </If>
+      </View>
+    </View>
+  );
 }
 
 /** The interactive lightbox overlay mounted only while a session is active. */
 function LightboxOverlay() {
   const chrome = createMotion({ enter: { keyframes: { opacity: [0, 1] }, ...ENTER } });
-  const dragX = signal(0);
-  const ready = signal(false);
-  const currentSrc = () => {
-    const s = session();
-    return s ? (s.images[s.index] ?? null) : null;
-  };
-  const total = () => session()?.images.length ?? 0;
-  const index = () => session()?.index ?? 0;
+  const initialSession = untracked(session);
+  const initialIndex = initialSession?.index ?? 0;
 
-  effect(() => {
-    currentSrc();
-    ready.set(false);
+  const viewport = computed(() => windowSize());
+  const insets = computed(() => safeArea());
+  const stride = computed(() => slideStride(viewport().width));
+  const total = computed(() => session()?.images.length ?? 0);
+  const index = computed(() => session()?.index ?? 0);
+  const sessionId = computed(() => session()?.id ?? 0);
+  const isActiveSlide = createSelector(index);
+
+  // Continuous horizontal track coordinate in points (index `k` rests at `-k * stride`), driven directly by native pan & springs.
+  const trackX = createAnimatedValue(-initialIndex * untracked(stride));
+  const settledIndex = signal(initialIndex);
+  let animGen = 0;
+  let lastDirection = 1;
+  let lastSessionId = initialSession?.id ?? 0;
+  let pressDown: { x: number; y: number } | null = null;
+  let pannedInGesture = false;
+  let panResetTimer: ReturnType<typeof setTimeout> | undefined;
+  const prefetcher = createPrefetchTracker();
+
+  // Native UI-thread rubber-band damping past the first/last still (1:1 inside bounds, 0.28 outside bounds, zero JS per frame).
+  const dampedTrackX = computed<AnimatedNode>(() => {
+    const n = total();
+    const s = stride();
+    if (n <= 1) return trackX;
+    const min = -(n - 1) * s;
+    return trackX.interpolate({
+      inputRange: [min - s, min, 0, s],
+      outputRange: [min - s * EDGE_RESISTANCE, min, 0, s * EDGE_RESISTANCE],
+      extrapolate: "extend",
+    });
   });
-  const showSpinner = pending(() => !ready());
 
-  // Hardware keyboard left / right navigation while open (Escape and Android back are handled by Overlay.onCancel)
+  const mountedSlides = computed(() => mountedSlideIndices(index(), settledIndex(), total()));
+
+  const goTo = (rawIndex: number, velocity?: number) => {
+    const s = untracked(session);
+    if (!s || s.images.length === 0) return;
+    const next = clampIndex(rawIndex, s.images.length);
+    const prev = s.index;
+    // Skip no-op programmatic jumps (e.g. holding Home/End at an edge or on a single-image gallery).
+    if (next === prev && velocity === undefined) return;
+    const step = untracked(stride);
+    const targetX = -next * step;
+    const gen = ++animGen;
+
+    if (next !== prev) {
+      lastDirection = next > prev ? 1 : -1;
+      session.set({ ...s, index: next });
+    }
+
+    if (untracked(reduceMotion)) {
+      trackX.set(targetX);
+      settledIndex.set(next);
+      return;
+    }
+
+    // Reposition long programmatic jumps (Home / End) one slide away so the target glides in cleanly without flying across unmounted slots.
+    if (velocity === undefined) {
+      const jumpStart = jumpStartOffset(prev, next, step);
+      if (jumpStart !== null) {
+        settledIndex.set(next - Math.sign(next - prev));
+        trackX.set(jumpStart);
+      }
+    }
+
+    const springOpts =
+      velocity !== undefined ? { ...SPRING.slide, velocity: clampSpringVelocity(velocity) } : SPRING.slide;
+    void trackX.spring(targetX, springOpts).then(({ finished }) => {
+      if (finished && animGen === gen) settledIndex.set(next);
+    });
+  };
+
+  const stepBy = (delta: number) => {
+    const s = untracked(session);
+    if (!s || s.images.length <= 1) return;
+    const next = clampIndex(s.index + delta, s.images.length);
+    if (next !== s.index) goTo(next);
+  };
+
+  const wheel = createWheelPager((delta) => stepBy(delta));
+
+  // Keep track coordinates aligned when the window resizes or rotates while open.
+  let lastStride = untracked(stride);
+  effect(() => {
+    const nextStride = stride();
+    if (nextStride === lastStride) return;
+    lastStride = nextStride;
+    untracked(() => {
+      const idx = session()?.index ?? 0;
+      animGen++;
+      trackX.set(-idx * nextStride);
+      settledIndex.set(idx);
+    });
+  });
+
+  // Reset track cleanly if another gallery replaces the active session without closing first.
+  effect(() => {
+    const s = session();
+    if (!s || s.id === lastSessionId) return;
+    lastSessionId = s.id;
+    untracked(() => {
+      animGen++;
+      lastDirection = 1;
+      prefetcher.clear();
+      wheel.reset();
+      trackX.set(-s.index * stride());
+      settledIndex.set(s.index);
+    });
+  });
+
+  // Proactively warm lookahead slides beyond the mounted ±1 window (both Referer blob cache and native Image prefetch).
+  // Per-URL controllers keep still-needed downloads alive across consecutive steps so stepping 0 -> 1 hands img2 to Slide 2 via joinFlight without aborting or restarting.
+  effect(() => {
+    const s = session();
+    if (!s || s.images.length <= 2) {
+      prefetcher.abortInflight();
+      return;
+    }
+    const order = prefetchIndices(s.index, s.images.length, lastDirection);
+    const keep = new Set<string>();
+    for (const i of mountedSlideIndices(s.index, untracked(settledIndex), s.images.length)) {
+      const u = s.images[i];
+      if (u) keep.add(u);
+    }
+    const targets: string[] = [];
+    for (const i of order) {
+      const u = s.images[i];
+      if (!u) continue;
+      keep.add(u);
+      targets.push(u);
+    }
+    prefetcher.markSeen(s.images[s.index]);
+    const referer = s.referer;
+    prefetcher.sync(keep, targets, {
+      isCached: (src) => !referer || cachedImageSource(src, referer) !== null,
+      warm: (src) => {
+        const resolved = referer ? cachedImageSource(src, referer) : src;
+        if (resolved) void Image.prefetch(resolved).catch(() => {});
+      },
+      load: async (src, signal) => {
+        const blobUrl = await imageSource(src, referer, signal);
+        if (!signal.aborted) await Image.prefetch(blobUrl);
+      },
+    });
+  });
+
+  // Hardware keyboard navigation while open (Escape and Android back are handled by Overlay.onCancel).
   const unbindKeys = keymap.bind(
-    { left: () => stepLightbox(-1), right: () => stepLightbox(1) },
+    {
+      left: () => stepBy(-1),
+      right: () => stepBy(1),
+      home: () => goTo(0),
+      end: () => goTo(Math.max(0, untracked(total) - 1)),
+    },
     { when: "notEditing", repeat: true },
   );
-  cleanup(unbindKeys);
+  cleanup(() => {
+    animGen++;
+    clearTimeout(panResetTimer);
+    prefetcher.clear();
+    wheel.reset();
+    unbindKeys();
+  });
 
-  let swiping = false;
-  const resetDrag = () => {
-    swiping = false;
-    dragX.set(0);
+  const onPanStart = (e: PanEvent) => {
+    const s = untracked(session);
+    if (!s || s.images.length <= 1) return;
+    clearTimeout(panResetTimer);
+    pannedInGesture = true;
+    pressDown = null;
+    animGen++;
+    wheel.reset();
+    const step = untracked(stride);
+    const pos = e.value?.x ?? -s.index * step;
+    // Retain both slides straddling `pos` if the user caught a running spring mid-flight.
+    const raw = -pos / step;
+    const edge = raw < s.index ? Math.floor(raw) : Math.ceil(raw);
+    settledIndex.set(clampIndex(edge, s.images.length));
   };
-  const pan = PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: () => {
-      swiping = false;
-    },
-    onPanResponderMove: (_, g) => {
-      const s = untracked(session);
-      if (!s || s.images.length <= 1) return;
-      if (!swiping) {
-        if ((Math.abs(g.dx) < SWIPE_SLOP && Math.abs(g.dy) < SWIPE_SLOP) || Math.abs(g.dx) <= Math.abs(g.dy)) return;
-        swiping = true;
-      }
-      const atEdge = (s.index === 0 && g.dx > 0) || (s.index === s.images.length - 1 && g.dx < 0);
-      dragX.set(atEdge ? g.dx * EDGE_RESISTANCE : g.dx);
-    },
-    onPanResponderRelease: (_, g) => {
-      const s = untracked(session);
-      const wasSwiping = swiping;
-      resetDrag();
-      if (wasSwiping && s && s.images.length > 1) {
-        if ((g.dx < -SWIPE_DISTANCE || g.vx < -SWIPE_VELOCITY) && s.index < s.images.length - 1) stepLightbox(1);
-        else if ((g.dx > SWIPE_DISTANCE || g.vx > SWIPE_VELOCITY) && s.index > 0) stepLightbox(-1);
-        return;
-      }
-      if (Math.abs(g.dx) < SWIPE_SLOP && Math.abs(g.dy) < SWIPE_SLOP) closeLightbox();
-    },
-    onPanResponderTerminate: resetDrag,
-    onShouldBlockNativeResponder: () => true,
-  });
 
-  const insetsStyle = computed(() => {
-    const insets = safeArea();
-    return {
-      pointerEvents: "none" as const,
-      paddingTop: insets.top,
-      paddingBottom: insets.bottom,
-      paddingLeft: insets.left,
-      paddingRight: insets.right,
-    };
-  });
-  const box = computed(() => stageBox(naturalRatio(currentSrc(), session()?.ratio ?? 16 / 9)));
+  const onPanEnd = (e: PanEvent) => {
+    const s = untracked(session);
+    pressDown = null;
+    clearTimeout(panResetTimer);
+    // Clear after any same-release press event has been ignored so subsequent synthetic/keyboard presses still work.
+    panResetTimer = setTimeout(() => {
+      pannedInGesture = false;
+    }, 0);
+    if (!s || s.images.length <= 1) return;
+    const step = untracked(stride);
+    const target = resolveSwipeTarget({
+      translationX: e.translation.x,
+      velocityX: e.velocity.x,
+      activeIndex: s.index,
+      stride: step,
+      total: s.images.length,
+      cancelled: e.cancelled,
+    });
+    goTo(target, e.cancelled ? 0 : e.velocity.x);
+  };
+
+  const onPressDown = (e: PressEvent) => {
+    clearTimeout(panResetTimer);
+    pannedInGesture = false;
+    pressDown = e.pagePosition;
+  };
+
+  const onPress = (e: PressEvent) => {
+    const panned = pannedInGesture;
+    const down = pressDown;
+    clearTimeout(panResetTimer);
+    pannedInGesture = false;
+    pressDown = null;
+    if (panned) return;
+    // Ignore releases after a vertical drag that stayed inside the full-screen backdrop without triggering horizontal pan.
+    if (down && e.clickCount > 0 && Math.hypot(e.pagePosition.x - down.x, e.pagePosition.y - down.y) > TAP_SLOP) return;
+    closeLightbox();
+  };
+
+  const onWheel = (e: WheelEvent) => {
+    if (untracked(total) <= 1) return;
+    wheel.handle({ deltaX: e.delta.x, deltaY: e.delta.y, deltaMode: e.deltaMode });
+  };
+
   const chromeBarStyle = { ...chrome.style, pointerEvents: "box-none" } as const;
 
   return (
     <Overlay class="inset-0" onCancel={closeLightbox}>
       {/* Full-screen gesture layer sits outside the sharedBounds subtree so shared-element z-lifting never covers the chrome buttons */}
-      <View class="absolute inset-0" {...pan.panHandlers} />
+      <View
+        testID="lightbox-stage"
+        focusable={false}
+        class="absolute inset-0"
+        pan={total() > 1 ? { x: trackX } : undefined}
+        onPanStart={total() > 1 ? onPanStart : undefined}
+        onPanEnd={total() > 1 ? onPanEnd : undefined}
+        onPressDown={onPressDown}
+        onPress={onPress}
+        onWheel={total() > 1 ? onWheel : undefined}
+      />
 
-      <View class="absolute inset-0 items-center justify-center" style={insetsStyle()}>
-        <View
-          sharedBounds={lightboxKey() ?? undefined}
-          sharedTransition={SHARED_TRANSITION}
-          class="overflow-hidden rounded-none"
-          style={{
-            pointerEvents: "none",
-            width: box().width,
-            height: box().height,
-            transform: dragX() ? [{ translateX: dragX() }] : undefined,
-          }}
-        >
-          <If when={showSpinner()}>
-            <View class="absolute inset-0 items-center justify-center" style={POINTER_NONE}>
-              <Spinner size="lg" tone="on-scrim" />
-            </View>
-          </If>
-          <Artwork
-            src={currentSrc()}
-            referer={session()?.referer ?? null}
-            fit="contain"
-            fade={false}
-            onLoad={(size) => recordRatio(currentSrc(), size)}
-            onLoadEnd={() => ready.set(true)}
-            class="size-full"
-          />
-        </View>
+      {/* Pre-mounted sliding stage: each slide owns its fitted frame and translates on the native UI thread */}
+      <View class="absolute inset-0 overflow-hidden" style={POINTER_BOX_NONE}>
+        <Each of={mountedSlides()} key={(i) => `${sessionId()}:${i}`}>
+          {(slideIndex) => (
+            <LightboxSlide
+              index={slideIndex()}
+              src={session()?.images[slideIndex()] ?? null}
+              referer={session()?.referer ?? null}
+              fallbackRatio={session()?.ratio ?? 16 / 9}
+              active={isActiveSlide(slideIndex())}
+              sharedKey={lightboxKey() ?? undefined}
+              track={dampedTrackX()}
+              stride={stride()}
+              insets={insets()}
+              viewport={viewport()}
+            />
+          )}
+        </Each>
       </View>
 
       {/* Top bar: close button, clear of the status bar and display cutouts */}
@@ -278,9 +557,13 @@ function LightboxOverlay() {
             variant="scrim"
             tone="on-scrim"
             disabled={index() === 0}
-            onPress={() => stepLightbox(-1)}
+            onPress={() => stepBy(-1)}
           />
-          <View class="min-w-16 items-center justify-center rounded-full border border-scrim-foreground/15 bg-scrim px-3 py-1.5" style={POINTER_NONE}>
+          <View
+            accessibilityLiveRegion="polite"
+            class="min-w-16 items-center justify-center rounded-full border border-scrim-foreground/15 bg-scrim px-3 py-1.5"
+            style={POINTER_NONE}
+          >
             <Text class="text-[15px] font-medium text-scrim-foreground" style={TABULAR}>
               {`${index() + 1} / ${total()}`}
             </Text>
@@ -291,7 +574,7 @@ function LightboxOverlay() {
             variant="scrim"
             tone="on-scrim"
             disabled={index() >= total() - 1}
-            onPress={() => stepLightbox(1)}
+            onPress={() => stepBy(1)}
           />
         </View>
       </If>
@@ -306,7 +589,7 @@ export function LightboxHost() {
   let gen = 0;
 
   effect(() => {
-    const open = session() !== null;
+    const open = lightboxOpen();
     untracked(() => {
       const id = ++gen;
       if (open) {
@@ -323,6 +606,7 @@ export function LightboxHost() {
 
   cleanup(() => {
     gen++;
+    openingKey = null;
     session.set(null);
   });
 
@@ -335,7 +619,7 @@ export function LightboxHost() {
           accessibilityElementsHidden
         />
       </If>
-      <If when={session() !== null}>
+      <If when={lightboxOpen()}>
         <LightboxOverlay />
       </If>
     </>

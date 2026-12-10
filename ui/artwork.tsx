@@ -3,7 +3,7 @@
 // The box always takes its final size before the image arrives (`ratio` or the caller's `class`), so a poster wall never reflows as pictures land, and the picture
 // itself fades in over the placeholder (the platform's own fade, at the app's entrance duration) instead of snapping in: with a screen full of posters,
 // snapping reads as the page flickering while they trickle in. The fade is native, so hundreds of images cost no JS.
-import { computed, Image, type JSX, reduceMotion, resource, View } from "nsh";
+import { computed, effect, Image, type JSX, reduceMotion, resource, View } from "nsh";
 import { cachedImageSource, imageSource } from "../lib/remote-image";
 import { DURATION } from "./motion";
 
@@ -37,6 +37,8 @@ export function Artwork(props: {
   fade?: boolean;
   /** Called with the source image's pixel dimensions once loaded. */
   onLoad?: (size: { width: number; height: number }) => void;
+  /** Called if downloading or decoding the image fails. */
+  onError?: () => void;
   /** Called once the image finishes decoding or fails to load (used by the lightbox loading indicator). */
   onLoadEnd?: () => void;
   children?: JSX.Element;
@@ -50,6 +52,16 @@ export function Artwork(props: {
     ({ src, referer }, { signal }) => imageSource(src, referer, signal),
   );
   const url = computed(() => (props.src ? (immediate() ?? loaded() ?? null) : null));
+  // Forward Referer-fetch rejections so callers waiting on onError/onLoadEnd never spin forever when <Image> never mounts.
+  // Skip the effect on ordinary poster/avatar cells that pass neither callback.
+  if ("onError" in props || "onLoadEnd" in props) {
+    effect(() => {
+      if (props.src && !immediate() && loaded.error()) {
+        props.onError?.();
+        props.onLoadEnd?.();
+      }
+    });
+  }
   const fadeDuration = computed(() => (props.fade === false || reduceMotion() ? 0 : DURATION.enter));
   const imageStyle = computed(() => {
     const fit = props.fit ?? "cover";
@@ -68,6 +80,7 @@ export function Artwork(props: {
             blurRadius={props.blur}
             fadeDuration={fadeDuration()}
             onLoad={props.onLoad ? (e) => props.onLoad?.(e.size) : undefined}
+            onError={props.onError ? () => props.onError?.() : undefined}
             onLoadEnd={props.onLoadEnd}
             class="absolute inset-0 size-full"
             style={imageStyle()}

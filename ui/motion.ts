@@ -57,6 +57,8 @@ export const SPRING = {
   box: { stiffness: 260, damping: 28 },
   /** Rows closing the gap a deleted one left, and the neighbours answering: no visible overshoot, since a whole list rebounding shakes the screen. */
   reflow: { stiffness: 220, damping: 30 },
+  /** Full-screen media paging (the stills lightbox): critically damped so slides glide crisply into place (~260 ms visual settle) with zero bounce. */
+  slide: { stiffness: 360, damping: 38 },
 } as const satisfies Record<string, LayoutAnimationAnimation & { stiffness: number }>;
 
 /** How long a transition of each rhythm takes: `snap` is a press's own feedback, the others their namesake duration. */
