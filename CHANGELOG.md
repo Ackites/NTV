@@ -2,6 +2,48 @@
 
 The release notes of each version, newest first. A version's section here becomes its GitHub release notes (`tools/release-notes.mjs`, used by the release workflow); a version without an entry falls back to the notes GitHub generates from the commits. Format: [Keep a Changelog](https://keepachangelog.com), [semantic versions](https://semver.org).
 
+## 1.1.0 - 2026-12-10
+
+Unified LGPL libmpv playback engine, broader container/subtitle and optical disc support, full-screen stills lightbox, NSH 0.9.0 with a full-stack performance overhaul, and downloaded-video DLNA casting fixes.
+
+### Added
+
+- **Unified LGPL libmpv playback engine**: Replaces Media3 ExoPlayer video/audio/subtitle playback with libmpv (full non-GPL FFmpeg + dav1d). Defaults to **Auto** zero-copy hardware decoding (`mediacodec` -> `mediacodec-copy` -> automatic CPU fallback for 10-bit/Hi10P, RealVideo, VC-1, WMV, ProRes, etc.) with a live-switchable **Software** decode toggle in playback settings, native `libass` rendering using system CJK/Latin fonts, and HDR10 / HLG / Dolby Vision tone-mapping.
+- **Expanded container & external subtitle formats**: Recognizes and plays 22 video/disc formats (`.mp4`, `.m4v`, `.mkv`, `.webm`, `.mov`, `.flv`, `.f4v`, `.avi`, `.divx`, `.wmv`, `.asf`, `.rm`, `.rmvb`, `.mpg`, `.mpeg`, `.ts`, `.m2ts`, `.mts`, `.vob`, `.3gp`, `.ogv`, `.iso`) and 9 external subtitle formats (`srt`, `ass`/`ssa`, `vtt`, `sup`, `sub`, `idx`, `smi`/`sami`, `ttml`/`dfxp`, `lrc`) with automatic CJK/legacy charset detection (GB18030/GBK, Big5, Shift-JIS, EUC-KR, UTF-16, Windows-1252) and VobSub `.idx` + `.sub` companion loading.
+- **Unencrypted DVD & Blu-ray MPLS disc support**: Adds DVD `VIDEO_TS` folder and DVD ISO playback (UDF with ECMA-119 ISO-9660 fallback and automatic main title-set selection), plus Blu-ray `.mpls` multi-clip seamless branching playlists with STN audio/subtitle track language metadata.
+- **Full-screen stills lightbox**: Tap any still on a media detail page to view it full-screen with shared-bounds spring transitions and swipe, button, or keyboard navigation.
+
+### Changed
+
+- **NSH 0.9.0 & UI polish**: Upgraded to NSH 0.9.0 with fullscreen display-cutout safe-area padding in the player and cast overlay, sheet-style context menus on tablets, frosted-glass fallback when a shader pipeline is declined, and Liquid Glass stability fixes on GLES/EGL devices.
+- **Full-stack performance overhaul**: Faster cold start with lazy tab mounting; downsampled backdrop blur and dirty-rect shader tracking; smoother player controls and episode/source lists; faster library scanning, scraping, and title matching; pooled QuickJS plugin execution; faster SMB2/3 parallel reads, 4-connection cloud transfers, and HLS ad stripping.
+
+### Fixed
+
+- **Downloaded-video DLNA casting**: Fixed offline single-file and HLS casting from local cache with accurate `media.key` download matching, RFC 9110 Range seeking (`206`/`416`), container MIME detection, DLNA streaming headers, and Media3-compatible RFC 3986 HLS cache-key resolution across redirects.
+- **Plugin ID conflict message**: Subscribing a plugin URL whose ID is already held by a locally pasted plugin now reports a neutral existing-ID error instead of calling it subscribed.
+
+---
+
+升级至统一 LGPL libmpv 播放引擎，扩展容器、字幕与光盘原盘支持，新增全屏剧照灯箱，升级 NSH 0.9.0 并完成全链路性能优化，同时修复已下载视频的 DLNA 投屏问题。
+
+### 新增
+
+- **统一 LGPL libmpv 播放引擎**：以 libmpv（完整非 GPL FFmpeg + dav1d）取代 Media3 ExoPlayer 负责音视频与字幕播放。默认启用**自动**零拷贝硬解三级回退（`mediacodec` -> `mediacodec-copy` -> 自动 CPU 软解，覆盖 10-bit/Hi10P、RealVideo、VC-1、WMV、ProRes 等），播放设置新增可实时切换的**软解**开关；内置 `libass` 结合系统 CJK/拉丁字体原生渲染 ASS/SSA，支持 HDR10 / HLG / 杜比视界色调映射。
+- **扩展视频容器与外挂字幕格式**：统一支持 22 种视频与光盘格式（`.mp4`、`.m4v`、`.mkv`、`.webm`、`.mov`、`.flv`、`.f4v`、`.avi`、`.divx`、`.wmv`、`.asf`、`.rm`、`.rmvb`、`.mpg`、`.mpeg`、`.ts`、`.m2ts`、`.mts`、`.vob`、`.3gp`、`.ogv`、`.iso`）与 9 种外挂字幕格式（`srt`、`ass`/`ssa`、`vtt`、`sup`、`sub`、`idx`、`smi`/`sami`、`ttml`/`dfxp`、`lrc`），支持 GB18030/GBK、Big5、Shift-JIS、EUC-KR、UTF-16、Windows-1252 编码自动识别转 UTF-8，以及 VobSub `.idx` + `.sub` 自动配对加载。
+- **未加密 DVD 与蓝光 MPLS 原盘支持**：支持 DVD `VIDEO_TS` 文件夹与 DVD ISO 镜像播放（UDF + ECMA-119 ISO-9660 回退，自动识别主正片标题集），并支持蓝光 `.mpls` 多片段无缝分支播放列表与 STN 音轨/字幕语言元数据。
+- **全屏剧照灯箱**：在影视详情页点击剧照可进入带共享边界弹簧过渡的全屏灯箱，支持左右滑动、按钮与键盘切换。
+
+### 改进
+
+- **NSH 0.9.0 与界面优化**：升级至 NSH 0.9.0，为全屏播放器与投屏浮层补充异形屏安全区留白，平板保持底部表单式长按菜单，着色器管线不可用时自动回退毛玻璃，并修复 GLES/EGL 设备上的液态玻璃稳定性。
+- **全链路性能优化**：惰性挂载 Tab 加快冷启动；背景模糊解码降采样与着色器脏区追踪大幅降低开销；优化播放器控制层与选集/播放源列表响应；提速片库扫描、刮削与片名匹配；优化 QuickJS 插件运行时池化、SMB2/3 并发读取、网盘多连接分段并发传输与 HLS 去广告。
+
+### 修复
+
+- **已下载视频 DLNA 投屏**：修复已下载单文件与 HLS 视频从本地缓存投屏的问题，完善 `media.key` 下载匹配、RFC 9110 Range 拖动（`206`/`416`）、容器 MIME 识别、DLNA 流媒体响应头以及重定向后的 RFC 3986 HLS 缓存键解析。
+- **插件 ID 冲突提示**：订阅与本地粘贴插件同 ID 的链接时，改为中性提示「已有该 ID 的插件」，不再误称为「已订阅」。
+
 ## 1.0.0 - 2026-12-08
 
 The first release. NTV is a video-on-demand aggregator for Android phones and tablets: the app is a minimal framework and the media library, playback sources, web play page resolution and themes all come from plugins. English and Simplified Chinese.

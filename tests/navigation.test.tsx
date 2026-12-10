@@ -1,5 +1,6 @@
 // Flow tests (phone form): the bottom navigation and the entries in "我的" (playback sources, about, language). The tablet form is in tablet.test.tsx.
 // The shared fake data and stand-ins are in fixtures.ts.
+import { appInfo } from "nsh";
 import { expect, test } from "nsh/test";
 import { openApp, openMine } from "./fixtures";
 
@@ -22,7 +23,7 @@ test("切到我的 Tab 进入播放源并返回", async () => {
 test("关于页可从我的 Tab 打开，显示版本", async () => {
   const app = await openApp();
   await openMine(app, "关于");
-  await app.waitFor("版本 1.0.0");
+  await app.waitFor(`版本 ${appInfo().version}`);
 });
 
 test("开源许可：关于页列出随应用分发的第三方组件，点开一项显示它的许可证全文", async () => {
