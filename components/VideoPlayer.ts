@@ -9,7 +9,7 @@
 // Subtitles are drawn natively (bitmap subtitles, the source's styling) and TSX only gives the height to keep clear (subtitleInset).
 import { nativeComponent } from "nsh";
 import type { CastState, PlayMedia } from "ntv-player";
-import type { Quality, ResizeMode } from "../store/player-prefs";
+import type { DecoderMode, Quality, ResizeMode } from "../store/player-prefs";
 
 export interface VideoPlayerProps {
   /** This episode; null stops it. */
@@ -19,6 +19,8 @@ export interface VideoPlayerProps {
   /** The playback speed, 1 by default, kept across episodes. */
   rate?: number;
   resizeMode?: ResizeMode;
+  /** Video decoding mode: "auto" (hardware with software fallback, default) or "software" (forced CPU decode). */
+  decoderMode?: DecoderMode;
   /** The height (points) subtitles keep clear of the component's bottom edge, making room for the progress bar while the controls show; 0 by default, no avoidance. */
   subtitleInset?: number;
   /** The subtitle and audio delay (seconds, positive meaning later, ±10); 0 by default, kept across episodes. */
@@ -104,6 +106,19 @@ export interface VideoPlayerEvents {
 }
 
 export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>("ntv.player", {
-  props: ["media", "paused", "rate", "resizeMode", "subtitleInset", "subtitleDelay", "audioDelay", "quality", "subtitleStyle", "session", "cast"],
+  props: [
+    "media",
+    "paused",
+    "rate",
+    "resizeMode",
+    "decoderMode",
+    "subtitleInset",
+    "subtitleDelay",
+    "audioDelay",
+    "quality",
+    "subtitleStyle",
+    "session",
+    "cast",
+  ],
   events: ["loadStart", "load", "progress", "buffer", "error", "end", "tracks", "info", "levels", "media", "expired"],
 });

@@ -3,6 +3,8 @@
 //! Lookup tables are kept in strict lexicographic order for `binary_search`, using stack-allocated
 //! ASCII lowercasing to avoid per-token heap allocations.
 
+use crate::domain::{source::VIDEO_EXTENSIONS, subtitle::SubtitleFormat};
+
 /// Lowercases an ASCII slice into a fixed stack buffer without heap allocation.
 /// Returns `None` if `s` exceeds `N` bytes or contains non-ASCII bytes.
 #[inline]
@@ -17,14 +19,11 @@ pub(super) fn ascii_lower<'a, const N: usize>(s: &str, buf: &'a mut [u8; N]) -> 
     std::str::from_utf8(&buf[..bytes.len()]).ok()
 }
 
-const VIDEO_EXTS: &[&str] = &[
-    "3gp", "avi", "divx", "f4v", "flv", "iso", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg",
-    "mts", "ogv", "rm", "rmvb", "ts", "vob", "webm", "wmv",
-];
-
+/// Non-video, non-subtitle file extensions stripped during filename parsing (strictly sorted).
+/// Video extensions come from [`VIDEO_EXTENSIONS`] and subtitle extensions from [`SubtitleFormat`].
 const OTHER_EXTS: &[&str] = &[
-    "7z", "ass", "idx", "jpeg", "jpg", "md", "nfo", "png", "rar", "srt", "ssa", "strm", "sub",
-    "sup", "torrent", "txt", "url", "vtt", "webp", "zip",
+    "7z", "bup", "ifo", "jpeg", "jpg", "md", "nfo", "png", "rar", "strm", "torrent", "txt", "url",
+    "webp", "zip",
 ];
 
 /// Exact-match release tags (lowercase ASCII); title-colliding words (max, web, it, cam, ma) excluded.
@@ -306,7 +305,6 @@ const SKIPPED_ASCII: &[&str] = &[
     "sample",
     "samples",
     "trailers",
-    "video_ts",
 ];
 
 #[inline]
@@ -317,12 +315,12 @@ fn has_ascii(table: &[&str], word: &str) -> bool {
 
 #[inline]
 pub(super) fn is_video_extension(ext: &str) -> bool {
-    has_ascii(VIDEO_EXTS, ext)
+    has_ascii(VIDEO_EXTENSIONS, ext)
 }
 
 #[inline]
 pub(super) fn is_other_extension(ext: &str) -> bool {
-    has_ascii(OTHER_EXTS, ext)
+    has_ascii(OTHER_EXTS, ext) || SubtitleFormat::from_extension(ext).is_some()
 }
 
 /// Han characters, kana and hangul (used for mixed CJK/Latin detection and word joining).
@@ -451,7 +449,7 @@ mod tests {
     #[test]
     fn binary_search_tables_are_strictly_sorted() {
         for table in [
-            VIDEO_EXTS,
+            VIDEO_EXTENSIONS,
             OTHER_EXTS,
             RELEASE_TAGS,
             BRACKET_LABELS,

@@ -1,4 +1,4 @@
-// The playback preferences: speed, aspect, quality and subtitle style (global) plus each media's intro and end credits skipping (recorded per media and shared by its episodes).
+// The playback preferences: speed, aspect, decoder mode, quality and subtitle style (global) plus each media's intro and end credits skipping (recorded per media and shared by its episodes).
 import { computed } from "nsh";
 import { t } from "../lib/i18n";
 import { persisted } from "./persist";
@@ -16,6 +16,15 @@ export const RESIZE_MODES: { mode: ResizeMode; label: () => string }[] = [
   { mode: "fill", label: () => t("player.aspect.fill") },
   { mode: "16:9", label: () => "16:9" },
   { mode: "4:3", label: () => "4:3" },
+];
+
+/** Video decoding mode: auto uses hardware decoding with automatic software fallback; software forces CPU decoding. */
+export type DecoderMode = "auto" | "software";
+
+/** Selectable decoder modes and their localized labels (read while rendering, so they follow the language). */
+export const DECODER_MODES: { mode: DecoderMode; label: () => string }[] = [
+  { mode: "auto", label: () => t("player.decoder.auto") },
+  { mode: "software", label: () => t("player.decoder.software") },
 ];
 
 /**
@@ -45,6 +54,7 @@ const NO_SKIP: Skip = Object.freeze({ intro: 0, outro: 0 });
 interface Prefs {
   rate: number;
   resizeMode: ResizeMode;
+  decoderMode: DecoderMode;
   quality: Quality;
   subtitleSize: SubtitleSize;
   /** Subtitles use a translucent black background (a black outline otherwise). */
@@ -55,7 +65,15 @@ interface Prefs {
 
 /** The skipping settings are remembered for this many media at most (dropping the earliest beyond). */
 const MAX_SKIPS = 300;
-const DEFAULTS: Prefs = { rate: 1, resizeMode: "fit", quality: "auto", subtitleSize: "normal", subtitleBox: false, skips: {} };
+const DEFAULTS: Prefs = {
+  rate: 1,
+  resizeMode: "fit",
+  decoderMode: "auto",
+  quality: "auto",
+  subtitleSize: "normal",
+  subtitleBox: false,
+  skips: {},
+};
 const state = persisted<Prefs>("ntv.player.v1", DEFAULTS, parsePrefs);
 
 const setPref = <K extends keyof Prefs>(key: K, value: Prefs[K]) =>
@@ -63,12 +81,14 @@ const setPref = <K extends keyof Prefs>(key: K, value: Prefs[K]) =>
 
 export const playbackRate = () => state.get().rate;
 export const resizeMode = () => state.get().resizeMode;
+export const decoderMode = () => state.get().decoderMode;
 export const quality = () => state.get().quality;
 export const subtitleSize = () => state.get().subtitleSize;
 export const subtitleBox = () => state.get().subtitleBox;
 
 export const setPlaybackRate = (rate: number) => setPref("rate", rate);
 export const setResizeMode = (mode: ResizeMode) => setPref("resizeMode", mode);
+export const setDecoderMode = (mode: DecoderMode) => setPref("decoderMode", mode);
 export const setQuality = (next: Quality) => setPref("quality", next);
 export const setSubtitleSize = (size: SubtitleSize) => setPref("subtitleSize", size);
 export const setSubtitleBox = (box: boolean) => setPref("subtitleBox", box);
@@ -103,6 +123,7 @@ export function setSkip(m: MediaKey, next: Partial<Skip>) {
 }
 
 const isResizeMode = (v: unknown): v is ResizeMode => RESIZE_MODES.some((m) => m.mode === v);
+const isDecoderMode = (v: unknown): v is DecoderMode => DECODER_MODES.some((m) => m.mode === v);
 const isSubtitleSize = (v: unknown): v is SubtitleSize => SUBTITLE_SIZES.some((s) => s.size === v);
 const isQuality = (v: unknown): v is Quality =>
   v === "auto" || v === "highest" || (typeof v === "number" && Number.isInteger(v) && v > 0 && v <= 10_000);
@@ -122,6 +143,7 @@ function parsePrefs(raw: unknown): Prefs | null {
   return {
     rate: typeof r.rate === "number" && (RATES as readonly number[]).includes(r.rate) ? r.rate : 1,
     resizeMode: isResizeMode(r.resizeMode) ? r.resizeMode : "fit",
+    decoderMode: isDecoderMode(r.decoderMode) ? r.decoderMode : "auto",
     quality: isQuality(r.quality) ? r.quality : "auto",
     subtitleSize: isSubtitleSize(r.subtitleSize) ? r.subtitleSize : "normal",
     subtitleBox: r.subtitleBox === true,

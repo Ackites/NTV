@@ -20,18 +20,28 @@ test("播放页：切换线路时尽量停在同一集，集数不够时落到�
   await app.waitFor("甲站 · 线路A · 第01集");
 });
 
-test("播放设置：倍速与画面比例全局记住；没有时长时不能设片头片尾", async () => {
+test("播放设置：倍速、画面比例与解码模式全局记住；没有时长时不能设片头片尾", async () => {
   const app = await openApp(cmsWith("肖申克的救赎", "1994"));
   await playShawshank(app);
   await app.press("role:button[播放设置]");
   await app.waitFor("倍速");
+  await app.waitFor("解码");
   await app.waitFor("跳过片头");
+  expect(app.accessibility("role:button[自动]")?.selected).toBe(true);
   expect(app.accessibility("role:button[跳过片头设为当前位置]")?.disabled).toBe(true);
   expect(app.accessibility("role:button[跳过片尾设为当前位置]")?.disabled).toBe(true);
   await app.press("1.5×");
   await app.press("填充");
-  await app.waitUntil(() => JSON.parse(app.storage()["ntv.player.v1"] ?? "{}").rate === 1.5);
-  expect(JSON.parse(app.storage()["ntv.player.v1"]).resizeMode).toBe("fill");
+  await app.press("软解");
+  await app.waitUntil(() => JSON.parse(app.storage()["ntv.player.v1"] ?? "{}").decoderMode === "software");
+  expect(JSON.parse(app.storage()["ntv.player.v1"])).toMatchObject({
+    rate: 1.5,
+    resizeMode: "fill",
+    decoderMode: "software",
+  });
+  expect(app.accessibility("role:button[软解]")?.selected).toBe(true);
+  await app.press("自动");
+  await app.waitUntil(() => JSON.parse(app.storage()["ntv.player.v1"] ?? "{}").decoderMode === "auto");
 });
 
 test("the player in English: the play button, the settings panel and its labels", async () => {
@@ -41,10 +51,13 @@ test("the player in English: the play button, the settings panel and its labels"
   await app.waitFor("甲站 · 第01集");
   await app.press("role:button[Playback settings]");
   await app.waitFor("Speed");
+  await app.waitFor("Decoder");
   await app.waitFor("Skip the intro");
   expect(app.accessibility("role:button[Skip the intro: set to the current position]")?.disabled).toBe(true);
   await app.press("Fill");
-  await app.waitUntil(() => JSON.parse(app.storage()["ntv.player.v1"] ?? "{}").resizeMode === "fill");
+  await app.press("Software");
+  await app.waitUntil(() => JSON.parse(app.storage()["ntv.player.v1"] ?? "{}").decoderMode === "software");
+  expect(JSON.parse(app.storage()["ntv.player.v1"]).resizeMode).toBe("fill");
 });
 
 test("播放页：全屏时锁屏，控制层只剩解锁钮，解锁后恢复", async () => {
@@ -86,13 +99,15 @@ test("播放设置：清晰度与字幕样式的偏好读得回来，写得不�
     await app.press("1.5×");
     return JSON.parse(app.storage()["ntv.player.v1"]);
   };
-  expect(await read({ quality: 720, subtitleSize: "large", subtitleBox: true })).toMatchObject({
+  expect(await read({ quality: 720, decoderMode: "software", subtitleSize: "large", subtitleBox: true })).toMatchObject({
     quality: 720,
+    decoderMode: "software",
     subtitleSize: "large",
     subtitleBox: true,
   });
-  expect(await read({ quality: "best", subtitleSize: "huge", subtitleBox: "yes" })).toMatchObject({
+  expect(await read({ quality: "best", decoderMode: "hardware", subtitleSize: "huge", subtitleBox: "yes" })).toMatchObject({
     quality: "auto",
+    decoderMode: "auto",
     subtitleSize: "normal",
     subtitleBox: false,
   });

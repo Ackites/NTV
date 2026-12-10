@@ -21,6 +21,8 @@ const FOLDERS: &[&str] = &[
     "电影/阿凡达 BluRay/",
     "电影/阿凡达 BluRay/BDMV/",
     "电影/阿凡达 BluRay/BDMV/STREAM/",
+    "电影/教父 DVD/",
+    "电影/教父 DVD/VIDEO_TS/",
     "剧集/",
     "剧集/请回答1988/",
     "剧集/请回答1988/字幕/",
@@ -71,7 +73,7 @@ fn listing(path: &str) -> Option<String> {
             d("电影/"),
             d("剧集/"),
         ],
-        "电影/" => vec![d("电影/"), d("电影/阿凡达 BluRay/")],
+        "电影/" => vec![d("电影/"), d("电影/阿凡达 BluRay/"), d("电影/教父 DVD/")],
         "电影/阿凡达 BluRay/" => vec![
             d("电影/阿凡达 BluRay/"),
             d("电影/阿凡达 BluRay/BDMV/"),
@@ -85,6 +87,19 @@ fn listing(path: &str) -> Option<String> {
             d("电影/阿凡达 BluRay/BDMV/STREAM/"),
             f("电影/阿凡达 BluRay/BDMV/STREAM/00001.m2ts", 2_000_000),
             f("电影/阿凡达 BluRay/BDMV/STREAM/00800.m2ts", 30_000_000_000),
+        ],
+        "电影/教父 DVD/" => vec![
+            d("电影/教父 DVD/"),
+            d("电影/教父 DVD/VIDEO_TS/"),
+            d("电影/教父 DVD/AUDIO_TS/"),
+        ],
+        "电影/教父 DVD/VIDEO_TS/" => vec![
+            d("电影/教父 DVD/VIDEO_TS/"),
+            f("电影/教父 DVD/VIDEO_TS/VIDEO_TS.IFO", 12_288),
+            f("电影/教父 DVD/VIDEO_TS/VIDEO_TS.VOB", 50_000_000),
+            f("电影/教父 DVD/VIDEO_TS/VTS_01_0.VOB", 20_000_000),
+            f("电影/教父 DVD/VIDEO_TS/VTS_01_1.VOB", 1_073_709_056),
+            f("电影/教父 DVD/VIDEO_TS/VTS_01_2.VOB", 800_000_000),
         ],
         "剧集/" => vec![d("剧集/"), d("剧集/请回答1988/")],
         "剧集/请回答1988/" => vec![
@@ -234,6 +249,7 @@ fn search_descends_and_expands_matching_folders() {
         (1, "请回答1988", Some(SourceKind::Tv), Some("2 集"))
     );
     assert_eq!(find("阿凡达")[0].remarks.as_deref(), Some("原盘"));
+    assert_eq!(find("教父")[0].remarks.as_deref(), Some("原盘"));
     let before = *dav.propfinds.borrow();
     find("请回答");
     assert_eq!(*dav.propfinds.borrow(), before);
@@ -313,13 +329,27 @@ fn detail_headers_connections_subtitles_and_disc() {
     assert!(d.lines[0].episodes.iter().all(|e| e.connections == 4));
 
     let disc = block_on(search(&p, s.clone(), "阿凡达", 1)).unwrap().items;
-    let disc = block_on(detail(&p, s, &disc[0].id)).unwrap().unwrap();
+    let disc = block_on(detail(&p, s.clone(), &disc[0].id))
+        .unwrap()
+        .unwrap();
     let main = &disc.lines[0].episodes;
     assert_eq!((main.len(), main[0].name.as_str()), (1, "正片"));
     assert!(
         main[0].url.ends_with("/STREAM/00800.m2ts"),
         "{}",
         main[0].url
+    );
+
+    let dvd = block_on(search(&p, s.clone(), "教父", 1)).unwrap().items;
+    let dvd = block_on(detail(&p, s, &dvd[0].id)).unwrap().unwrap();
+    let parts: Vec<_> = dvd.lines[0]
+        .episodes
+        .iter()
+        .map(|e| (e.name.as_str(), e.url.rsplit('/').next().unwrap()))
+        .collect();
+    assert_eq!(
+        parts,
+        [("第1部分", "VTS_01_1.VOB"), ("第2部分", "VTS_01_2.VOB")]
     );
 }
 

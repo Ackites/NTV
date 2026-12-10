@@ -239,8 +239,8 @@ declare namespace NTV {
     /** A BCP 47 language code such as `zh-Hans` or `en` (also writable as `lang`). */
     language?: string | null;
     lang?: string | null;
-    /** Judged by the URL's extension without one, with an unrecognized format dropped. `ssa` counts as `ass`. */
-    format?: "srt" | "ass" | "ssa" | "vtt" | null;
+    /** Judged by the URL's extension without one, with an unrecognized format dropped. `ssa` counts as `ass`, `sami` as `smi`, and `dfxp` as `ttml`. */
+    format?: "srt" | "ass" | "ssa" | "vtt" | "sup" | "sub" | "idx" | "smi" | "sami" | "ttml" | "dfxp" | "lrc" | null;
   }
 
   // ---------- Web resolving: resolver ----------
@@ -525,7 +525,7 @@ declare namespace NTV {
   interface WorkSubtitle {
     /** The subtitle file's index in entries. */
     index: number;
-    format: "srt" | "ass" | "vtt";
+    format: "srt" | "ass" | "vtt" | "sup" | "sub" | "idx" | "smi" | "ttml" | "lrc";
     /** The display name ("简体中文", "英语 SDH"); absent when the file name states none. */
     name?: string;
     /** The language code (zh-Hans, zh-Hant, zh, en, ja, ko); absent when unrecognized. */
@@ -545,7 +545,7 @@ declare namespace NTV {
     /** This one is a subdirectory (a season folder): its index, with `lines` empty, the detail listing that directory and classifying with `context` as the folder name. */
     folder?: number;
     context?: string;
-    /** This directory is itself a Blu-ray (it holds BDMV): `lines` is empty and the plugin finds the feature in BDMV/STREAM. */
+    /** This directory is itself a Blu-ray or DVD disc (it holds BDMV or VIDEO_TS): `lines` is empty and the plugin finds the feature in BDMV/STREAM or VIDEO_TS. */
     disc?: boolean;
     /** The lines, one per version (higher quality first) and ordered by episode for a series; every file carries its paired subtitles (Chinese first). */
     lines: { name: string; files: { index: number; name: string; subtitles: WorkSubtitle[] }[] }[];

@@ -541,7 +541,7 @@ const subtitledDisk = (resolveSubs: boolean) =>
     name: "示例网盘",
     provides: "source",
     body: [
-      "const subs = [{ url: 'https://cdn.disk.example/1.chs.srt', name: '简体' }, { url: 'https://cdn.disk.example/1.idx' }];",
+      "const subs = [{ url: 'https://cdn.disk.example/1.chs.srt', name: '简体' }, { url: 'https://cdn.disk.example/1.idx' }, { url: 'https://cdn.disk.example/1.sub' }, { url: 'https://cdn.disk.example/1.txt' }];",
       "export const source = {",
       '  search(kw) { return { items: [{ id: "1", title: "肖申克的救赎", year: 1994, kind: "movie" }], hasMore: false }; },',
       '  detail(id) { return { id, title: "肖申克的救赎", year: 1994, lines: [{ name: "原画", episodes: [{ name: "正片", url: "fid:1", resolve: true, subtitles: subs }] }] }; },',
@@ -566,7 +566,10 @@ test("外挂字幕：选集带的整理后交给播放器，resolve 给了就以
     await app.waitUntil(() => fake.tasks.length === 1);
     const expected = resolveSubs
       ? [{ url: "https://cdn.disk.example/1.eng.ass?sign=2", name: null, language: "en", format: "ass" }]
-      : [{ url: "https://cdn.disk.example/1.chs.srt", name: "简体", language: null, format: "srt" }];
+      : [
+          { url: "https://cdn.disk.example/1.chs.srt", name: "简体", language: null, format: "srt" },
+          { url: "https://cdn.disk.example/1.idx", name: null, language: null, format: "idx" },
+        ];
     expect((fake.tasks[0].media as { subtitles?: unknown }).subtitles).toEqual(expected);
   }
 });

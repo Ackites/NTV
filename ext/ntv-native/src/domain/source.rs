@@ -26,12 +26,16 @@ pub const MAX_CONNECTIONS: u32 = 8;
 pub const MAX_BROWSE_FOLDERS: usize = 2000;
 pub const MAX_BROWSE_ITEMS: usize = 5000;
 
-/// Extensions the player can open directly: HLS/DASH playlists, Media3 single-file containers,
-/// and Blu-ray M2TS/ISO images handled by `ntv-player`'s disc reader.
-const MEDIA_EXTENSIONS: &[&str] = &[
-    ".m3u8", ".mpd", ".mp4", ".flv", ".mkv", ".webm", ".mov", ".m4v", ".ts", ".avi", ".m2ts",
-    ".mts", ".iso",
+/// Playable video container and disc image extensions (lowercase ASCII without leading dot,
+/// strictly sorted for `binary_search`). Shared with `domain::naming` so URL playability checks
+/// and filename classification stay in sync.
+pub(crate) const VIDEO_EXTENSIONS: &[&str] = &[
+    "3gp", "asf", "avi", "divx", "f4v", "flv", "iso", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg",
+    "mpg", "mts", "ogv", "rm", "rmvb", "ts", "vob", "webm", "wmv",
 ];
+
+/// Adaptive streaming playlist extensions accepted in playback URLs (strictly sorted).
+const PLAYLIST_EXTENSIONS: &[&str] = &["m3u8", "mpd"];
 
 /// Playback source item kind; absent or unrecognized counts as uncertain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Serialize)]
@@ -261,14 +265,28 @@ impl RawBrowse {
     }
 }
 
-/// Returns true when `url` uses a fetchable scheme and ends with a playable media extension.
+/// Returns true when `url` uses a fetchable scheme and its path ends with a playable video
+/// container, disc image, or adaptive playlist extension.
 pub fn is_media_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     if !is_fetchable(&lower) {
         return false;
     }
     let path = lower.split(['?', '#']).next().unwrap_or_default();
-    MEDIA_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
+    let Some(after_host) = path
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split_once('/'))
+        .map(|(_, p)| p)
+    else {
+        return false;
+    };
+    let Some((before, ext)) = after_host.rsplit_once('.') else {
+        return false;
+    };
+    if ext.contains('/') || before.is_empty() || before.ends_with('/') {
+        return false;
+    }
+    VIDEO_EXTENSIONS.binary_search(&ext).is_ok() || PLAYLIST_EXTENSIONS.binary_search(&ext).is_ok()
 }
 
 /// Schemes the player can read directly (`http`, `https`, `smb`; input already lowercased).
@@ -300,15 +318,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn extension_tables_are_strictly_sorted() {
+        for table in [VIDEO_EXTENSIONS, PLAYLIST_EXTENSIONS] {
+            assert!(
+                table.windows(2).all(|w| w[0] < w[1]),
+                "extension table not strictly sorted: {table:?}"
+            );
+            assert!(
+                table.iter().all(|ext| !ext.is_empty()
+                    && ext
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())),
+                "extension table must be lowercase ASCII without leading dots: {table:?}"
+            );
+        }
+    }
+
+    #[test]
     fn recognizes_media_urls() {
         for ok in [
             "https://v.site49.example/20261006/12413_83b015d8/index.m3u8",
             "HTTP://a.com/x.MP4?sign=1&t=2",
             "smb://nas/影视/肖申克的救赎.mkv",
             "https://a.com/v/manifest.mpd",
+            "https://a.com/1.mov",
+            "https://a.com/1.m4v",
+            "https://a.com/1.webm",
+            "https://a.com/1.flv",
+            "https://a.com/1.f4v",
             "https://a.com/1.ts",
-            "https://a.com/1.AVI?x=1",
             "https://a.com/BDMV/STREAM/00001.m2ts",
+            "https://a.com/1.mts",
+            "https://a.com/1.AVI?x=1",
+            "https://a.com/1.wmv",
+            "https://a.com/1.asf",
+            "https://a.com/1.rmvb",
+            "https://a.com/1.rm",
+            "https://a.com/1.mpg",
+            "https://a.com/1.mpeg",
+            "https://a.com/VIDEO_TS/VTS_01_1.VOB",
+            "https://a.com/1.ogv",
+            "https://a.com/1.3gp",
+            "https://a.com/1.divx#frag",
             "https://a.com/片.iso",
         ] {
             assert!(is_media_url(ok), "{ok}");
@@ -316,6 +367,9 @@ mod tests {
         for bad in [
             "smb://nas/影视/说明.txt",
             "ftp://a.com/x.mp4",
+            "https://example.mov",
+            "https://a.com/.mp4",
+            "https://a.com/dir.mp4/page",
             "https://v.site49.example/share/9d0c28b6d738ff820e4fa6cb7e659344",
             "https://hn.site07.example/play/b68YMXVe",
             "https://v.site61.example/20261103/P3YpNFhP/index.html",
@@ -429,10 +483,17 @@ mod tests {
         let ep = |v| serde_json::from_value::<Episode>(v).unwrap();
         let e = ep(json!({
             "url": "https://a.com/1.mkv",
-            "subtitles": [{ "url": "https://a.com/1.chs.ass", "lang": "zh-Hans" }, { "url": "https://a.com/1.idx" }, 3],
+            "subtitles": [
+                { "url": "https://a.com/1.chs.ass", "lang": "zh-Hans" },
+                { "url": "https://a.com/1.idx" },
+                { "url": "https://a.com/1.sub" },
+                { "url": "https://a.com/1.txt" },
+                3
+            ],
         }));
-        assert!(e.playable && e.subtitles.len() == 1);
+        assert!(e.playable && e.subtitles.len() == 2);
         assert_eq!(e.subtitles[0].language.as_deref(), Some("zh-Hans"));
+        assert_eq!(e.subtitles[1].url, "https://a.com/1.idx");
         assert!(
             ep(json!({ "url": "https://a.com/1.mkv", "subtitles": "x" }))
                 .subtitles

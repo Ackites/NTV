@@ -368,6 +368,41 @@ fn bluray_folder_is_one_work() {
 }
 
 #[test]
+fn dvd_video_ts_folder_is_one_work() {
+    for marker in ["VIDEO_TS", "video_ts"] {
+        let shelf = classify("教父.1972.DVD", &[dir(marker), dir("AUDIO_TS")]);
+        assert_eq!(shelf.works.len(), 1);
+        let w = &shelf.works[0];
+        assert_eq!(
+            (w.title.as_str(), w.year.as_deref(), w.disc, w.key.as_str()),
+            ("教父", Some("1972"), true, "disc")
+        );
+        assert!(w.lines.is_empty() && shelf.folders.is_empty());
+    }
+
+    // Loose VOB / ASF / RMVB / ISO files outside a disc folder still classify cleanly as videos.
+    let entries = [
+        file("Old.Movie.1998.asf", GB),
+        file("Classic.2001.rmvb", GB),
+        file("Concert.2005.vob", GB),
+        file("VIDEO_TS.IFO", 12_000),
+    ];
+    let shelf = classify("", &entries);
+    assert_eq!(
+        shelf
+            .works
+            .iter()
+            .map(|w| (w.title.as_str(), w.year.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            ("Classic", Some("2001")),
+            ("Concert", Some("2005")),
+            ("Old Movie", Some("1998")),
+        ]
+    );
+}
+
+#[test]
 fn classifying_thousands_of_movies_is_not_quadratic() {
     let entries: Vec<ShelfEntry> = (0..5000)
         .map(|i| {

@@ -1,15 +1,18 @@
-// The playback settings: speed, quality (when the source has several levels), aspect, skipping the intro and end credits (remembered per media), audio tracks and audio delay, subtitles and subtitle style, subtitle delay and video information.
+// The playback settings: speed, quality (when the source has several levels), aspect, decoder mode, skipping the intro and end credits (remembered per media), audio tracks and audio delay, subtitles and subtitle style, subtitle delay and video information.
 // Global preferences read and write store/player-prefs directly while per-session state (skip, tracks, delays, info) comes from props.
 // Subtitles list only the tracks the source really carries (the player no longer invents a CEA-608 track for an HLS without declared subtitles).
 import { computed, type JSX, Text, View } from "nsh";
 import { t } from "../../lib/i18n";
 import { formatDuration } from "../../lib/time";
 import {
+  DECODER_MODES,
+  decoderMode,
   playbackRate,
   quality,
   RATES,
   RESIZE_MODES,
   resizeMode,
+  setDecoderMode,
   setPlaybackRate,
   setQuality,
   setResizeMode,
@@ -83,6 +86,15 @@ export function PlayerSettings(props: {
         value={resizeMode()}
         label={(r) => r.label()}
         onSelect={(r) => setResizeMode(r.mode)}
+      />
+      {/* Global video decoding mode preference ("auto" hardware+fallback vs forced "software" CPU decode). */}
+      <ChipRow
+        title={t("player.decoder")}
+        each={DECODER_MODES}
+        keyOf={(d) => d.mode}
+        value={decoderMode()}
+        label={(d) => d.label()}
+        onSelect={(d) => setDecoderMode(d.mode)}
       />
       <SkipRow
         title={t("player.skip_intro")}

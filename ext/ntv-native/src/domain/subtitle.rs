@@ -23,11 +23,49 @@ pub enum SubtitleFormat {
     Srt,
     Ass,
     Vtt,
+    Sup,
+    Sub,
+    Idx,
+    Smi,
+    Ttml,
+    Lrc,
 }
 
 impl SubtitleFormat {
-    /// Parses a format or file extension (`srt`, `subrip`, `ass`, `ssa`, `vtt`, `webvtt`).
-    pub(super) fn parse(text: &str) -> Option<Self> {
+    /// Canonical lowercase format identifier matching the serialized JSON representation.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Srt => "srt",
+            Self::Ass => "ass",
+            Self::Vtt => "vtt",
+            Self::Sup => "sup",
+            Self::Sub => "sub",
+            Self::Idx => "idx",
+            Self::Smi => "smi",
+            Self::Ttml => "ttml",
+            Self::Lrc => "lrc",
+        }
+    }
+
+    /// Standard MIME type for this subtitle format.
+    pub const fn mime_type(self) -> &'static str {
+        match self {
+            Self::Srt => "application/x-subrip",
+            Self::Ass => "text/x-ssa",
+            Self::Vtt => "text/vtt",
+            Self::Sup => "application/pgs",
+            Self::Sub => "text/x-microdvd",
+            Self::Idx => "application/vobsub",
+            Self::Smi => "application/x-sami",
+            Self::Ttml => "application/ttml+xml",
+            Self::Lrc => "text/x-lrc",
+        }
+    }
+
+    /// Parses a format name, alias, or file extension (`srt`/`subrip`, `ass`/`ssa`,
+    /// `vtt`/`webvtt`, `sup`/`pgs`, `sub`/`microdvd`, `idx`/`vobsub`, `smi`/`sami`,
+    /// `ttml`/`dfxp`, `lrc`).
+    pub fn parse(text: &str) -> Option<Self> {
         match text
             .trim()
             .trim_start_matches('.')
@@ -37,28 +75,52 @@ impl SubtitleFormat {
             "srt" | "subrip" => Some(Self::Srt),
             "ass" | "ssa" => Some(Self::Ass),
             "vtt" | "webvtt" => Some(Self::Vtt),
+            "sup" | "pgs" | "hdmv_pgs_subtitle" => Some(Self::Sup),
+            "sub" | "microdvd" => Some(Self::Sub),
+            "idx" | "vobsub" => Some(Self::Idx),
+            "smi" | "sami" => Some(Self::Smi),
+            "ttml" | "dfxp" => Some(Self::Ttml),
+            "lrc" => Some(Self::Lrc),
             _ => None,
         }
     }
 
-    /// Parses a strict file extension (no `subrip`/`webvtt` aliases), used for filename matching.
-    pub(super) fn from_extension(ext: &str) -> Option<Self> {
-        if ext.eq_ignore_ascii_case("srt") {
-            Some(Self::Srt)
-        } else if ext.eq_ignore_ascii_case("ass") || ext.eq_ignore_ascii_case("ssa") {
-            Some(Self::Ass)
-        } else if ext.eq_ignore_ascii_case("vtt") {
-            Some(Self::Vtt)
-        } else {
-            None
+    /// Parses a strict file extension (no format aliases like `subrip`/`webvtt`), used for
+    /// directory filename matching and extension stripping.
+    pub(crate) fn from_extension(ext: &str) -> Option<Self> {
+        let bytes = ext.as_bytes();
+        let mut buf = [0u8; 8];
+        if bytes.len() > buf.len() || !bytes.is_ascii() {
+            return None;
+        }
+        for (dst, &b) in buf[..bytes.len()].iter_mut().zip(bytes) {
+            *dst = b.to_ascii_lowercase();
+        }
+        match std::str::from_utf8(&buf[..bytes.len()]).ok()? {
+            "srt" => Some(Self::Srt),
+            "ass" | "ssa" => Some(Self::Ass),
+            "vtt" => Some(Self::Vtt),
+            "sup" => Some(Self::Sup),
+            "sub" => Some(Self::Sub),
+            "idx" => Some(Self::Idx),
+            "smi" | "sami" => Some(Self::Smi),
+            "ttml" | "dfxp" => Some(Self::Ttml),
+            "lrc" => Some(Self::Lrc),
+            _ => None,
         }
     }
 
     fn of_url(url: &str) -> Option<Self> {
         let path = url.split(['?', '#']).next().unwrap_or_default();
-        let ext = path.rsplit_once('.')?.1;
-        // Reject dots in earlier path segments (e.g. `https://a.com/dir.srt/sub`).
-        (!ext.contains('/')).then(|| Self::parse(ext)).flatten()
+        let after_host = path
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split_once('/'))
+            .map(|(_, p)| p)?;
+        let (before, ext) = after_host.rsplit_once('.')?;
+        // Reject dots in earlier path segments (e.g. `https://a.com/dir.srt/sub`) and bare dotfiles.
+        (!ext.contains('/') && !before.is_empty() && !before.ends_with('/'))
+            .then(|| Self::from_extension(ext))
+            .flatten()
     }
 }
 
@@ -109,11 +171,29 @@ impl TryFrom<RawSubtitle> for Subtitle {
     }
 }
 
-/// Deduplicates subtitles by URL (first wins), capped at [`MAX_SUBTITLES`].
+/// Extracts the lowercased URL path without query/fragment and without its final `.ext`,
+/// returning `Some` only when the path ends with `.{expected}` (case-insensitive).
+fn url_stem_for_ext(url: &str, expected: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    let (stem, ext) = path.rsplit_once('.')?;
+    (!ext.contains('/') && ext.eq_ignore_ascii_case(expected)).then(|| stem.to_ascii_lowercase())
+}
+
+/// Deduplicates subtitles by URL (first wins), drops companion `.sub` binary payloads when a
+/// matching VobSub `.idx` index with the same URL stem is present, and caps at [`MAX_SUBTITLES`].
 pub(super) fn clean_subtitles(subtitles: Vec<Subtitle>) -> Vec<Subtitle> {
+    let idx_stems: HashSet<String> = subtitles
+        .iter()
+        .filter(|s| s.format == SubtitleFormat::Idx)
+        .filter_map(|s| url_stem_for_ext(&s.url, "idx"))
+        .collect();
     let mut seen = HashSet::new();
     subtitles
         .into_iter()
+        .filter(|s| {
+            !(s.format == SubtitleFormat::Sub
+                && url_stem_for_ext(&s.url, "sub").is_some_and(|stem| idx_stems.contains(&stem)))
+        })
         .filter(|s| seen.insert(s.url.clone()))
         .take(MAX_SUBTITLES)
         .collect()
@@ -146,6 +226,16 @@ mod tests {
             { "url": "https://a.com/ep1.vtt#t" },
             { "url": "https://a.com/sub?id=3", "format": "SubRip" },
             { "url": "https://a.com/ep1.ssa", "format": "未知" },
+            { "url": "https://a.com/ep1.sup" },
+            { "url": "https://a.com/ep1.sub" },
+            { "url": "https://a.com/ep2.idx" },
+            { "url": "https://a.com/ep1.smi" },
+            { "url": "https://a.com/ep1.sami" },
+            { "url": "https://a.com/ep1.ttml" },
+            { "url": "https://a.com/ep1.dfxp" },
+            { "url": "https://a.com/ep1.lrc" },
+            { "url": "https://a.com/sub?id=4", "format": "pgs" },
+            { "url": "https://a.com/sub?id=5", "format": "vobsub" },
         ]));
         let formats: Vec<_> = s.iter().map(|s| s.format).collect();
         assert_eq!(
@@ -156,6 +246,16 @@ mod tests {
                 SubtitleFormat::Vtt,
                 SubtitleFormat::Srt,
                 SubtitleFormat::Ass,
+                SubtitleFormat::Sup,
+                SubtitleFormat::Sub,
+                SubtitleFormat::Idx,
+                SubtitleFormat::Smi,
+                SubtitleFormat::Smi,
+                SubtitleFormat::Ttml,
+                SubtitleFormat::Ttml,
+                SubtitleFormat::Lrc,
+                SubtitleFormat::Sup,
+                SubtitleFormat::Idx,
             ]
         );
         assert_eq!(
@@ -174,11 +274,60 @@ mod tests {
     }
 
     #[test]
+    fn format_strings_and_mime_types_match_serialization() {
+        for fmt in [
+            SubtitleFormat::Srt,
+            SubtitleFormat::Ass,
+            SubtitleFormat::Vtt,
+            SubtitleFormat::Sup,
+            SubtitleFormat::Sub,
+            SubtitleFormat::Idx,
+            SubtitleFormat::Smi,
+            SubtitleFormat::Ttml,
+            SubtitleFormat::Lrc,
+        ] {
+            assert_eq!(serde_json::to_value(fmt).unwrap(), fmt.as_str());
+            assert!(fmt.mime_type().contains('/'));
+            assert_eq!(SubtitleFormat::parse(fmt.as_str()), Some(fmt));
+            assert_eq!(SubtitleFormat::from_extension(fmt.as_str()), Some(fmt));
+        }
+        assert_eq!(SubtitleFormat::Srt.mime_type(), "application/x-subrip");
+        assert_eq!(SubtitleFormat::Ass.mime_type(), "text/x-ssa");
+        assert_eq!(SubtitleFormat::Vtt.mime_type(), "text/vtt");
+        assert_eq!(SubtitleFormat::Sup.mime_type(), "application/pgs");
+        assert_eq!(SubtitleFormat::Idx.mime_type(), "application/vobsub");
+        assert_eq!(SubtitleFormat::Ttml.mime_type(), "application/ttml+xml");
+        assert_eq!(SubtitleFormat::from_extension("subrip"), None);
+        assert_eq!(SubtitleFormat::from_extension("webvtt"), None);
+    }
+
+    #[test]
+    fn idx_sub_pair_deduplicates_to_idx_while_standalone_sub_stays() {
+        let s = list(json!([
+            { "url": "https://a.com/movie.chs.sub?token=1" },
+            { "url": "https://a.com/movie.chs.IDX?token=2", "lang": "zh-Hans" },
+            { "url": "https://a.com/movie.eng.sub", "lang": "en" },
+            { "url": "smb://nas/movies/film.idx" },
+            { "url": "smb://nas/movies/film.sub" },
+        ]));
+        let urls: Vec<_> = s.iter().map(|sub| (sub.url.as_str(), sub.format)).collect();
+        assert_eq!(
+            urls,
+            [
+                ("https://a.com/movie.chs.IDX?token=2", SubtitleFormat::Idx),
+                ("https://a.com/movie.eng.sub", SubtitleFormat::Sub),
+                ("smb://nas/movies/film.idx", SubtitleFormat::Idx),
+            ]
+        );
+    }
+
+    #[test]
     fn only_the_bad_entry_is_dropped() {
         let s = list(json!([
             { "url": "ftp://a.com/1.srt" },
-            { "url": "https://a.com/1.sub" },
+            { "url": "https://a.com/1.txt" },
             { "url": "https://a.com/dir.srt/sub" },
+            { "url": "https://a.com/.srt" },
             { "name": "没有地址" },
             "https://a.com/2.srt",
             { "url": "https://a.com/3.srt", "name": 3 },

@@ -224,7 +224,27 @@ fn parts_extras_and_extensions() {
     assert!(parse_name("正式预告.mp4").extra);
     assert!(!parse_name("Movie.2019.mkv").extra);
     assert!(parse_name("a.mkv").video && parse_name("a.ISO").video && parse_name("a.m2ts").video);
-    assert!(!parse_name("a.srt").video && !parse_name("Mr.Robot").video);
+    for ext in [
+        "mp4", "mkv", "mov", "m4v", "webm", "flv", "f4v", "ts", "m2ts", "mts", "avi", "wmv", "asf",
+        "rmvb", "rm", "mpg", "mpeg", "vob", "ogv", "3gp", "divx", "iso",
+    ] {
+        let p = parse_name(&format!("Film.2020.{ext}"));
+        assert!(
+            p.video && p.title == "Film" && p.year.as_deref() == Some("2020"),
+            "{ext}: {p:?}"
+        );
+    }
+    for ext in [
+        "srt", "ass", "ssa", "vtt", "sup", "sub", "idx", "smi", "sami", "ttml", "dfxp", "lrc",
+        "ifo", "bup",
+    ] {
+        let p = parse_name(&format!("Film.2020.{ext}"));
+        assert!(
+            !p.video && p.title == "Film" && p.year.as_deref() == Some("2020"),
+            "{ext}: {p:?}"
+        );
+    }
+    assert!(!parse_name("Mr.Robot").video);
     assert_eq!(parse_name("Mr.Robot").title, "Mr Robot");
     assert_eq!(parse_name("阿凡达.2009.iso").version, "原盘");
 }

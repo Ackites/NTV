@@ -12,6 +12,18 @@
     "en": "Fill",
     "zh": "填充"
   },
+  "player.decoder": {
+    "en": "Decoder",
+    "zh": "解码"
+  },
+  "player.decoder.auto": {
+    "en": "Auto",
+    "zh": "自动"
+  },
+  "player.decoder.software": {
+    "en": "Software",
+    "zh": "软解"
+  },
   "player.subtitle_size.small": {
     "en": "Small",
     "zh": "小"

@@ -94,6 +94,7 @@ fn name_suffix_is_label_and_language_chinese_first() {
                     Some("zh-Hant")
                 ),
                 sub("肖申克的救赎 (1994).eng.srt", Some("英语"), Some("en")),
+                sub("肖申克的救赎 (1994).idx", None, None),
                 sub("肖申克的救赎 (1994).srt", None, None),
             ]
         )]
@@ -103,7 +104,7 @@ fn name_suffix_is_label_and_language_chinese_first() {
         .iter()
         .map(|s| serde_json::to_value(s.format).unwrap())
         .collect();
-    assert_eq!(formats, ["ass", "vtt", "srt", "srt"]);
+    assert_eq!(formats, ["ass", "vtt", "srt", "idx", "srt"]);
 }
 
 #[test]
@@ -283,10 +284,56 @@ fn multipart_movie_pairs_by_name_only() {
 }
 
 #[test]
+fn expanded_subtitle_formats_and_vobsub_idx_sub_dedup() {
+    let entries = [
+        file("Movie.2024.mkv"),
+        file("Movie.2024.chs.sup"),
+        file("Movie.2024.chs.IDX"),
+        file("Movie.2024.chs.sub"),
+        file("Movie.2024.eng.sub"),
+        file("Movie.2024.jpn.smi"),
+        file("Movie.2024.kor.sami"),
+        file("Movie.2024.ttml"),
+        file("Movie.2024.dfxp"),
+        file("Movie.2024.lrc"),
+        dir("Subs"),
+        inside(10, "Movie.2024.chs.sub"),
+    ];
+    let shelf = classify("", &entries);
+    let subs = &shelf.works[0].lines[0].files[0].subtitles;
+    let items: Vec<_> = subs
+        .iter()
+        .map(|s| {
+            (
+                entries[s.index].name.as_str(),
+                entries[s.index].folder,
+                serde_json::to_value(s.format).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        items,
+        [
+            ("Movie.2024.chs.IDX", None, serde_json::json!("idx")),
+            ("Movie.2024.chs.sub", Some(10), serde_json::json!("sub")),
+            ("Movie.2024.chs.sup", None, serde_json::json!("sup")),
+            ("Movie.2024.eng.sub", None, serde_json::json!("sub")),
+            ("Movie.2024.jpn.smi", None, serde_json::json!("smi")),
+            ("Movie.2024.kor.sami", None, serde_json::json!("smi")),
+            ("Movie.2024.dfxp", None, serde_json::json!("ttml")),
+            ("Movie.2024.lrc", None, serde_json::json!("lrc")),
+            ("Movie.2024.ttml", None, serde_json::json!("ttml")),
+        ]
+    );
+}
+
+#[test]
 fn disc_folder_gets_no_subtitles() {
-    let entries = [dir("BDMV"), dir("Subs"), file("chs.srt")];
-    let shelf = classify("阿凡达 (2009)", &entries);
-    assert!(shelf.works[0].disc && shelf.subtitle_folders.is_empty());
+    for marker in ["BDMV", "VIDEO_TS"] {
+        let entries = [dir(marker), dir("Subs"), file("chs.srt")];
+        let shelf = classify("阿凡达 (2009)", &entries);
+        assert!(shelf.works[0].disc && shelf.subtitle_folders.is_empty());
+    }
 }
 
 #[test]

@@ -23,7 +23,7 @@
 // - Directory listings are cached by hashed account key so different accounts on the same share
 //   cannot see each other's permissions or listings.
 // - Media grouping and subtitle pairing delegate to `media.classify`; Blu-ray folders (`BDMV/STREAM`)
-//   resolve to the largest `.m2ts` file.
+//   resolve to the largest `.m2ts` file and DVD folders (`VIDEO_TS`) resolve to the main title set's `.vob` files.
 
 /** Listing cache TTL (seconds): matching queries many titles at once and library scans walk level by level. */
 const LIST_TTL = 300;
@@ -34,6 +34,9 @@ const MAX_EXPAND = 5;
 const TRAILING_SLASHES = /\/*$/;
 const NORM_RE = /[\s·:：,，.!！?？'"“”-]/g;
 const M2TS_RE = /\.(m2ts|mts)$/i;
+const VOB_RE = /\.vob$/i;
+// DVD main-title VOBs: VTS_XX_1.VOB..VTS_XX_9.VOB (VIDEO_TS.VOB and VTS_XX_0.VOB are menus).
+const DVD_VOB_RE = /^(vts_\d{2})_([1-9])\.vob$/i;
 
 function normalizeUrl(url) {
   const trimmed = url.trim();
@@ -204,12 +207,35 @@ async function shelveWithSubtitles(dir, name) {
   return { entries: all, works: media.classify(name, all).works };
 }
 
-async function discMain(entries) {
+async function discFiles(entries) {
   const dir = (items, name) => items.find((e) => e.dir && e.name.toUpperCase() === name);
   const bdmv = dir(entries, "BDMV");
-  const stream = bdmv && dir(await list(bdmv.url), "STREAM");
-  if (!stream) return null;
-  return (await list(stream.url)).filter((e) => !e.dir && M2TS_RE.test(e.name)).sort((a, b) => b.size - a.size)[0] ?? null;
+  if (bdmv) {
+    const stream = dir(await list(bdmv.url), "STREAM");
+    if (!stream) return [];
+    const main = (await list(stream.url)).filter((e) => !e.dir && M2TS_RE.test(e.name)).sort((a, b) => b.size - a.size)[0];
+    return main ? [main] : [];
+  }
+  const videoTs = dir(entries, "VIDEO_TS");
+  if (!videoTs) return [];
+  const vobs = (await list(videoTs.url)).filter((e) => !e.dir && VOB_RE.test(e.name));
+  /** @type {Map<string, { total: number, parts: { part: number, entry: typeof vobs[number] }[] }>} */
+  const sets = new Map();
+  for (const entry of vobs) {
+    const m = DVD_VOB_RE.exec(entry.name);
+    if (!m) continue;
+    const key = m[1].toUpperCase();
+    const group = sets.get(key) ?? { total: 0, parts: [] };
+    group.total += entry.size;
+    group.parts.push({ part: Number(m[2]), entry });
+    sets.set(key, group);
+  }
+  if (sets.size > 0) {
+    const best = [...sets.values()].sort((a, b) => b.total - a.total)[0];
+    return best.parts.sort((a, b) => a.part - b.part).map((p) => p.entry);
+  }
+  const fallback = vobs.sort((a, b) => b.size - a.size)[0];
+  return fallback ? [fallback] : [];
 }
 
 async function detail(id) {
@@ -230,10 +256,13 @@ async function detail(id) {
     subtitles: subtitles.map((s) => ({ url: entries[s.index].url, format: s.format, name: s.name, language: s.language })),
   });
   if (work.disc) {
-    const main = await discMain(entries);
-    return main
-      ? { ...base, lines: [{ name: i18n.pick({ en: "Disc", zh: "原盘" }), episodes: [episode(main, i18n.pick({ en: "Feature", zh: "正片" }))] }] }
-      : null;
+    const files = await discFiles(entries);
+    if (files.length === 0) return null;
+    const episodes =
+      files.length === 1
+        ? [episode(files[0], i18n.pick({ en: "Feature", zh: "正片" }))]
+        : files.map((f, i) => episode(f, i18n.pick({ en: `Part ${i + 1}`, zh: `第${i + 1}部分` })));
+    return { ...base, lines: [{ name: i18n.pick({ en: "Disc", zh: "原盘" }), episodes }] };
   }
   return {
     ...base,

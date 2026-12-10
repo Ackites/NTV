@@ -48,13 +48,19 @@ pub struct MediaSubtitle {
     pub format: MediaSubtitleFormat,
 }
 
-/// The subtitle format (the same as ntv-native's `SubtitleFormat`): Java picks its parser by it.
+/// The subtitle format (the same as ntv-native's `SubtitleFormat`): the player picks its parser by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MediaSubtitleFormat {
     Srt,
     Ass,
     Vtt,
+    Sup,
+    Sub,
+    Idx,
+    Smi,
+    Ttml,
+    Lrc,
 }
 
 fn one() -> u32 {
@@ -128,5 +134,25 @@ mod tests {
         assert!(m.is_disc_image());
         let m: PlayMedia = serde_json::from_str(r#"{"url":"SMB://nas/影视/a.mkv"}"#).unwrap();
         assert!(m.is_smb() && !m.is_hls());
+    }
+
+    #[test]
+    fn subtitle_formats_round_trip() {
+        for (raw, expected) in [
+            ("srt", MediaSubtitleFormat::Srt),
+            ("ass", MediaSubtitleFormat::Ass),
+            ("vtt", MediaSubtitleFormat::Vtt),
+            ("sup", MediaSubtitleFormat::Sup),
+            ("sub", MediaSubtitleFormat::Sub),
+            ("idx", MediaSubtitleFormat::Idx),
+            ("smi", MediaSubtitleFormat::Smi),
+            ("ttml", MediaSubtitleFormat::Ttml),
+            ("lrc", MediaSubtitleFormat::Lrc),
+        ] {
+            let json = format!(r#"{{"url":"https://a.com/1.{raw}","format":"{raw}"}}"#);
+            let sub: MediaSubtitle = serde_json::from_str(&json).unwrap();
+            assert_eq!(sub.format, expected);
+            assert_eq!(serde_json::to_value(sub.format).unwrap(), raw);
+        }
     }
 }

@@ -1,7 +1,8 @@
-//! External subtitle pairing: matches directory subtitle files (.srt / .ass / .ssa / .vtt)
-//! to classified videos using indexed stem prefix lookup and episode/movie fallbacks.
+//! External subtitle pairing: matches directory subtitle files (.srt, .ass, .ssa, .vtt, .sup,
+//! .sub, .idx, .smi, .sami, .ttml, .dfxp, .lrc) to classified videos using indexed stem prefix
+//! lookup and episode/movie fallbacks.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -30,18 +31,37 @@ type Position = (usize, usize, usize);
 
 /// Pairs directory subtitles with recognized videos in `works` (Chinese tracks ordered first).
 pub(super) fn attach(works: &mut [Work], entries: &[ShelfEntry]) {
-    let candidates: Vec<(usize, &str, SubtitleFormat)> = entries
+    let raw_candidates: Vec<(usize, Option<usize>, &str, SubtitleFormat)> = entries
         .iter()
         .enumerate()
         .filter(|(_, e)| !e.dir)
         .filter_map(|(index, e)| {
             let (stem, ext) = e.name.rsplit_once('.')?;
-            Some((index, stem, SubtitleFormat::from_extension(ext)?))
+            if stem.is_empty() {
+                return None;
+            }
+            Some((index, e.folder, stem, SubtitleFormat::from_extension(ext)?))
         })
         .collect();
-    if candidates.is_empty() {
+    if raw_candidates.is_empty() {
         return;
     }
+    // VobSub subtitles consist of a matched `.idx` index + `.sub` binary payload in the same
+    // folder: keep only `.idx` so the player does not show duplicate tracks, while preserving
+    // standalone `.sub` text subtitles (MicroDVD/SubViewer).
+    let idx_stems: HashSet<(Option<usize>, String)> = raw_candidates
+        .iter()
+        .filter(|&&(_, _, _, fmt)| fmt == SubtitleFormat::Idx)
+        .map(|&(_, folder, stem, _)| (folder, stem.to_ascii_lowercase()))
+        .collect();
+    let candidates: Vec<(usize, &str, SubtitleFormat)> = raw_candidates
+        .into_iter()
+        .filter(|&(_, folder, stem, fmt)| {
+            !(fmt == SubtitleFormat::Sub
+                && idx_stems.contains(&(folder, stem.to_ascii_lowercase())))
+        })
+        .map(|(index, _, stem, fmt)| (index, stem, fmt))
+        .collect();
 
     let mut videos: Vec<(Position, Option<u32>)> = Vec::new();
     let mut by_stem: HashMap<String, Vec<Position>> = HashMap::new();

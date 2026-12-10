@@ -33,6 +33,7 @@ impl Shares for Nas {
                 entry("肖申克的救赎 (1994).mkv", false, 8 << 30),
                 entry("请回答1988", true, 0),
                 entry("阿凡达 BluRay", true, 0),
+                entry("教父 DVD", true, 0),
                 entry("纪录片", true, 0),
                 entry("说明.txt", false, 1),
             ]),
@@ -55,6 +56,17 @@ impl Shares for Nas {
             ("影视", "阿凡达 BluRay/BDMV/STREAM") => Some(vec![
                 entry("00001.m2ts", false, 2_000_000_000),
                 entry("00800.m2ts", false, 30_000_000_000),
+            ]),
+            ("影视", "教父 DVD") => {
+                Some(vec![entry("VIDEO_TS", true, 0), entry("AUDIO_TS", true, 0)])
+            }
+            ("影视", "教父 DVD/VIDEO_TS") => Some(vec![
+                entry("VIDEO_TS.IFO", false, 12_288),
+                entry("VIDEO_TS.VOB", false, 50_000_000),
+                entry("VTS_01_0.VOB", false, 20_000_000),
+                entry("VTS_01_1.VOB", false, 1_073_709_056),
+                entry("VTS_01_2.VOB", false, 800_000_000),
+                entry("VTS_02_1.VOB", false, 150_000_000),
             ]),
             _ => None,
         };
@@ -183,13 +195,27 @@ fn smb_share_search_detail_disc_and_library() {
             .ends_with("/STREAM/00800.m2ts")
     );
 
+    let dvd = block_on(source::search(&p, s.clone(), "教父", 1)).unwrap();
+    let dvd = block_on(source::detail(&p, s.clone(), &dvd.items[0].id))
+        .unwrap()
+        .unwrap();
+    let dvd_eps: Vec<_> = dvd.lines[0]
+        .episodes
+        .iter()
+        .map(|e| (e.name.as_str(), e.url.rsplit('/').next().unwrap()))
+        .collect();
+    assert_eq!(
+        dvd_eps,
+        [("第1部分", "VTS_01_1.VOB"), ("第2部分", "VTS_01_2.VOB")]
+    );
+
     let browse = |path: &str| {
         block_on(source::browse(&p, s.clone(), path))
             .unwrap()
             .unwrap()
     };
     let root = browse("");
-    assert_eq!((root.items.len(), root.folders.len()), (1, 3));
+    assert_eq!((root.items.len(), root.folders.len()), (1, 4));
     let folder = root
         .folders
         .iter()

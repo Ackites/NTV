@@ -1,8 +1,9 @@
-//! One directory level -> recognized works (movies, series, season folders, Blu-ray discs),
+//! One directory level -> recognized works (movies, series, season folders, Blu-ray/DVD discs),
 //! subdirectories to descend into, and paired sidecar subtitles (shared by WebDAV, SMB, and drives).
 //!
 //! Heuristic invariants:
-//! - A directory containing a `BDMV` folder is a single Blu-ray disc work (plugin locates largest `.m2ts`).
+//! - A directory containing a `BDMV` or `VIDEO_TS` folder is a single disc work (plugin locates
+//!   main `.m2ts` / `.vob`).
 //! - Videos group by `(episodic, season, normalized title, movie year)`; extras/trailers/samples are
 //!   dropped (samples also detected by size: `< 1/10` of largest file and `< 1 GiB`, movies only).
 //! - Files with no parsed title (`2026.2160p.mkv`, `第05集.mp4`) inherit the folder's title/year;
@@ -125,13 +126,19 @@ const SAMPLE_RATIO: u64 = 10;
 const SAMPLE_FLOOR: u64 = 300 * 1024 * 1024;
 const SAMPLE_CEILING: u64 = 1024 * 1024 * 1024;
 
+/// Returns true when `entry` is a top-level Blu-ray (`BDMV`) or DVD (`VIDEO_TS`) disc folder.
+fn is_disc_marker(entry: &ShelfEntry) -> bool {
+    if !entry.dir || entry.folder.is_some() {
+        return false;
+    }
+    let name = entry.name.trim();
+    name.eq_ignore_ascii_case("bdmv") || name.eq_ignore_ascii_case("video_ts")
+}
+
 /// Classifies one directory level given its folder name (empty for root) and listed entries.
 pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
     let context = Context::new(folder);
-    if entries
-        .iter()
-        .any(|e| e.dir && e.folder.is_none() && e.name.trim().eq_ignore_ascii_case("bdmv"))
-    {
+    if entries.iter().any(is_disc_marker) {
         let works = context
             .named()
             .map(|c| Work {
