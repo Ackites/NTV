@@ -17,6 +17,7 @@ import type { PlayLine } from "ntv-native";
 import { errorMessage } from "../../lib/error";
 import { describePlaybackError, type PlaybackError } from "../../lib/playback-error";
 import { playUrlOf, RENEW_AHEAD } from "../../lib/playability";
+import { completedDownloadFor } from "../../store/downloads";
 import { recordHistory } from "../../store/history";
 import { playbackRate, skipOf } from "../../store/player-prefs";
 import type { MediaSnapshot } from "../../store/snapshot";
@@ -94,7 +95,23 @@ export function playerSession(deps: {
   /** The URL and headers handed to the player for this episode (resolved again on a retry). */
   const playUrl = resource(
     () => (reloading() ? null : (episode() ?? null)),
-    (e, { signal }) => playUrlOf(e, deps.instance, signal),
+    async (e, { signal }) => {
+      // Completed HLS downloads are cached in SimpleCache under their download-time URLs (no customCacheKey),
+      // so prefer the stored download media directly to ensure offline playback and casting hit the local cache.
+      const done = untracked(() => {
+        const l = line();
+        return l ? completedDownloadFor(deps.media, l.name, episodeIndex(), e.key || e.url) : undefined;
+      });
+      if (done && done.media.url.toLowerCase().includes(".m3u8")) {
+        return { ...done.media, renewable: false };
+      }
+      try {
+        return await playUrlOf(e, deps.instance, signal);
+      } catch (err) {
+        if (done) return { ...done.media, renewable: false };
+        throw err;
+      }
+    },
   );
   const media = computed(() => (reloading() || playUrl.error() ? null : (playUrl() ?? null)));
   const rate = computed(() => (boosting() ? boostOf(playbackRate()) : playbackRate()));

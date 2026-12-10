@@ -1,6 +1,6 @@
 // Flow tests (phone form): playback page (lines, fullscreen, lock, keyboard, gestures, settings), downloads and casting.
 import { expect, test } from "nsh/test";
-import { cmsWith, fakeDownloads, openApp, openShawshank, playShawshank } from "./fixtures";
+import { cmsWith, fakeDownloads, openApp, openShawshank, playShawshank, RESOLVER_PLUGIN, sharedOnly, subscribed } from "./fixtures";
 
 test("播放页：切换线路时尽量停在同一集，集数不够时落到最后一集", async () => {
   const app = await openApp(
@@ -248,4 +248,129 @@ test("投屏：这一集投不了时投屏层写明原因，结束投屏后回�
   await app.waitFor("客厅的电视 · 出错");
   await app.press("role:button[结束投屏]");
   await app.waitUntil(() => app.count("role:button[结束投屏]") === 0);
+});
+
+test("投屏：离线播放非首集下载时标记 local 为 true，且多集稀疏下载不发生索引错位", async () => {
+  const fake = fakeDownloads();
+  const started: { device: string; media: { url: string; key: string }; start: number; local: boolean }[] = [];
+  const cast = {
+    ...fake.module,
+    "Cast.discover": () => {},
+    "Cast.devices": () => ({ searching: false, devices: [{ id: "uuid:tv", name: "客厅的电视" }], error: null }),
+    "Cast.start": (r: (typeof started)[number]) => {
+      started.push(r);
+    },
+    "Cast.status": () =>
+      started.length > 0
+        ? { state: "playing", device: "uuid:tv", deviceName: "客厅的电视", position: 10, duration: 2700, volume: 30, error: null }
+        : IDLE_CAST,
+    "Cast.stop": () => {},
+    "Cast.play": () => {},
+    "Cast.pause": () => {},
+    "Cast.seek": () => {},
+    "Cast.volume": () => {},
+  };
+  const base = cmsWith(
+    "肖申克的救赎",
+    "1994",
+    "线路A",
+    "第01集$https://a.example/1.m3u8#第02集$https://a.example/2.m3u8#第03集$https://a.example/3.m3u8",
+  );
+  const app = await openApp({ ...base, modules: { "ntv-player": cast } });
+  await playShawshank(app);
+  await app.press("role:button[下载]");
+  await app.press("label:下载第02集");
+  await app.press("label:下载第03集");
+  await app.waitUntil(() => fake.tasks.length === 2);
+  fake.finish();
+  await app.back();
+  await app.back();
+  await app.back();
+  await app.press("role:tab[我的]");
+  await app.press("下载");
+  await app.waitFor("已下载 2 集", { timeout: 8000 });
+  await openShawshank(app);
+  await app.press("第02集");
+  await app.waitFor("甲站 · 第02集");
+
+  // Opening the download panel during offline playback still recognizes Episode 2 as downloaded.
+  await app.press("role:button[下载]");
+  await app.waitFor("label:第02集，已下载");
+  await app.back();
+
+  // Casting Episode 2 (dense offline index 0, original index 1) sets local: true.
+  await app.press("role:button[投屏]");
+  await app.press("客厅的电视");
+  await app.waitFor("客厅的电视 · 播放中");
+  expect(started[0]).toMatchObject({
+    device: "uuid:tv",
+    media: { url: "https://a.example/2.m3u8", key: "https://a.example/2.m3u8" },
+    local: true,
+  });
+
+  // Switching to Episode 3 (dense offline index 1, colliding with Episode 2's original index 1) casts Episode 3 with local: true.
+  await app.press("第03集");
+  await app.waitUntil(() => started.length === 2);
+  expect(started[1]).toMatchObject({
+    device: "uuid:tv",
+    media: { url: "https://a.example/3.m3u8", key: "https://a.example/3.m3u8" },
+    local: true,
+  });
+});
+
+test("投屏：已下载的解析 HLS 片源从详情页播放与投屏时直接命中下载时的地址", async () => {
+  const fake = fakeDownloads();
+  const started: { device: string; media: { url: string; key: string; renewable: boolean }; local: boolean }[] = [];
+  let resolveCalls = 0;
+  const base = cmsWith("肖申克的救赎", "1994");
+  const storage = subscribed(RESOLVER_PLUGIN, base.storage);
+  const network = {
+    ...base.network,
+    "https://a.example/api.php/provide/vod/*": sharedOnly("第01集$https://v.share.example/share/1"),
+    "POST https://api.share.example/parse": () => {
+      resolveCalls += 1;
+      return { body: { m3u8: `https://cdn.example/signed-${resolveCalls}.m3u8` } };
+    },
+  };
+  const cast = {
+    ...fake.module,
+    "Cast.discover": () => {},
+    "Cast.devices": () => ({ searching: false, devices: [{ id: "uuid:tv", name: "客厅的电视" }], error: null }),
+    "Cast.start": (r: (typeof started)[number]) => {
+      started.push(r);
+    },
+    "Cast.status": () =>
+      started.length > 0
+        ? { state: "playing", device: "uuid:tv", deviceName: "客厅的电视", position: 10, duration: 2700, volume: 30, error: null }
+        : IDLE_CAST,
+    "Cast.stop": () => {},
+  };
+  const app = await openApp({ storage, network, modules: { "ntv-player": cast } });
+  await openShawshank(app);
+  await app.press("role:button[下载]");
+  await app.waitFor("label:下载第01集");
+  await app.press("label:下载第01集");
+  await app.waitUntil(() => fake.tasks.length === 1);
+  expect(fake.tasks[0].media.url).toBe("https://cdn.example/signed-1.m3u8");
+  expect(resolveCalls).toBe(1);
+  fake.finish();
+  await app.waitFor("label:第01集，已下载", { timeout: 8000 });
+  await app.back();
+
+  // Playing from the online detail page prefers the completed HLS download's cached URL without re-resolving.
+  await app.press("role:button[播放]");
+  await app.waitFor("甲站 · 第01集");
+  await app.press("role:button[投屏]");
+  await app.press("客厅的电视");
+  await app.waitFor("客厅的电视 · 播放中");
+  expect(resolveCalls).toBe(1);
+  expect(started[0]).toMatchObject({
+    device: "uuid:tv",
+    media: {
+      url: "https://cdn.example/signed-1.m3u8",
+      key: "https://v.share.example/share/1",
+      renewable: false,
+    },
+    local: true,
+  });
 });

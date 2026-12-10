@@ -35,8 +35,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -59,6 +61,8 @@ public final class Downloads {
     private static Cache cache;
     private static StandaloneDatabaseProvider database;
     private static volatile DownloadManager manager;
+    /** Released once the initial SQLite download index has been loaded into {@link #snapshotJson}. */
+    private static final CountDownLatch INITIALIZED = new CountDownLatch(1);
 
     /** Main-thread cache of known downloads (loaded from SQLite once, then kept current via listener & active ticks). */
     private static final Map<String, Download> known = new LinkedHashMap<>();
@@ -136,10 +140,19 @@ public final class Downloads {
                     }
                 });
                 manager = m;
-                loadIndex(m);
+                try {
+                    loadIndex(m);
+                } finally {
+                    INITIALIZED.countDown();
+                }
             }
             return manager;
         }
+    }
+
+    /** Schedules eager DownloadManager initialization on the main thread after the cache opens at process startup. */
+    static void warmUp(Context context) {
+        if (INITIALIZED.getCount() > 0) MAIN.post(() -> manager(context));
     }
 
     // ---------------------------------------------------------------- JNI interface (called from Rust on any thread)
@@ -229,9 +242,21 @@ public final class Downloads {
         });
     }
 
-    /** Returns every download as a pre-serialized JSON array (lock-free O(1) read). */
+    /** Returns every download as a pre-serialized JSON array (waits briefly on first cold-start call until SQLite index loads). */
     public static String list() {
-        if (manager == null) MAIN.post(() -> manager(NtvInit.context()));
+        if (INITIALIZED.getCount() > 0) {
+            Context context = NtvInit.context();
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                manager(context);
+            } else {
+                MAIN.post(() -> manager(context));
+                try {
+                    INITIALIZED.await(3, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
         return snapshotJson;
     }
 

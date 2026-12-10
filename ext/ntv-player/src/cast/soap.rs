@@ -157,11 +157,17 @@ pub(super) fn set_volume(url: &str, volume: u32) -> Result<(), String> {
 }
 
 /// DIDL-Lite metadata: one video item whose `res` carries the protocol information.
+/// Seekable single-file containers advertise byte-range seeking (`DLNA.ORG_OP=01`); adaptive manifests keep wildcard flags.
 pub(crate) fn didl(media: &str, title: &str, mime: &str) -> String {
+    let flags = if mime == "application/vnd.apple.mpegurl" || mime == "application/dash+xml" {
+        "*"
+    } else {
+        "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+    };
     format!(
         "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">\
 <item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>{}</dc:title><upnp:class>object.item.videoItem</upnp:class>\
-<res protocolInfo=\"http-get:*:{mime}:*\">{}</res></item></DIDL-Lite>",
+<res protocolInfo=\"http-get:*:{mime}:{flags}\">{}</res></item></DIDL-Lite>",
         escape(title),
         escape(media)
     )
@@ -261,6 +267,11 @@ mod tests {
         );
         assert!(meta.contains("<dc:title>片&lt;1&gt;</dc:title>"));
         assert!(meta.contains("http-get:*:application/vnd.apple.mpegurl:*"));
+        // Single-file containers advertise byte-range seeking in protocolInfo.
+        let mkv = didl("http://a/s.mkv?u=x", "Movie", "video/x-matroska");
+        assert!(mkv.contains(
+            "http-get:*:video/x-matroska:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
+        ));
         // The metadata is escaped once more as an argument
         let e = envelope(AV, "SetAVTransportURI", &[("CurrentURIMetaData", &meta)]);
         assert!(e.contains("&lt;DIDL-Lite"));

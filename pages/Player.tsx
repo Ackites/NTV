@@ -41,7 +41,7 @@ import { darkWhile } from "../lib/theme";
 import { nav } from "../nav";
 import { castPause, castPlay, castSeek, castStatus } from "../store/cast";
 import { fetchDetail } from "../store/catalog";
-import { downloadedSourceName, downloadOf } from "../store/downloads";
+import { completedDownloadFor, downloadedSourceName } from "../store/downloads";
 import { imageReferer, pluginById } from "../store/plugins";
 import { instanceById } from "../store/instances";
 import { playbackRate, quality, resizeMode, setSkip, subtitleStyle } from "../store/player-prefs";
@@ -188,7 +188,7 @@ export function Player(props: {
       const l = session.line();
       const e = session.episode();
       if (!url || !l || !e) return null;
-      const local = downloadOf(props.media, l.name, session.episodeIndex())?.state === "done";
+      const local = !!completedDownloadFor(props.media, l.name, session.episodeIndex(), url.key);
       return { media: url, title: `${props.media.title} ${e.name}`, local };
     },
     time: () => session.time(),

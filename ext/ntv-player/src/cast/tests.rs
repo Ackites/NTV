@@ -206,3 +206,201 @@ fn unreachable_tv_is_an_error() {
     assert_eq!(s.state, CastState::Error);
     assert!(s.error.is_some());
 }
+
+#[test]
+fn container_detection_covers_url_and_key_extensions() {
+    use super::container_of;
+    let cases = [
+        (
+            "https://a.example/v/index.m3u8?t=1",
+            "",
+            true,
+            ("m3u8", "application/vnd.apple.mpegurl"),
+        ),
+        (
+            "https://a.example/movie.mp4?sig=1",
+            "",
+            false,
+            ("mp4", "video/mp4"),
+        ),
+        (
+            "https://a.example/movie.m4v",
+            "",
+            false,
+            ("mp4", "video/mp4"),
+        ),
+        ("https://a.example/seg.m4s", "", false, ("mp4", "video/mp4")),
+        (
+            "https://a.example/movie.MKV?sig=1",
+            "",
+            false,
+            ("mkv", "video/x-matroska"),
+        ),
+        (
+            "https://a.example/movie.webm",
+            "",
+            false,
+            ("webm", "video/webm"),
+        ),
+        (
+            "https://a.example/disc.m2ts",
+            "",
+            false,
+            ("ts", "video/mp2t"),
+        ),
+        (
+            "https://a.example/clip.mts",
+            "",
+            false,
+            ("ts", "video/mp2t"),
+        ),
+        (
+            "https://a.example/clip.mov",
+            "",
+            false,
+            ("mov", "video/quicktime"),
+        ),
+        (
+            "https://a.example/clip.flv",
+            "",
+            false,
+            ("flv", "video/x-flv"),
+        ),
+        (
+            "https://a.example/clip.avi",
+            "",
+            false,
+            ("avi", "video/x-msvideo"),
+        ),
+        (
+            "https://a.example/clip.wmv",
+            "",
+            false,
+            ("wmv", "video/x-ms-wmv"),
+        ),
+        (
+            "https://a.example/clip.asf",
+            "",
+            false,
+            ("asf", "video/x-ms-asf"),
+        ),
+        (
+            "https://a.example/clip.mpg",
+            "",
+            false,
+            ("mpeg", "video/mpeg"),
+        ),
+        (
+            "https://a.example/clip.vob",
+            "",
+            false,
+            ("mpeg", "video/mpeg"),
+        ),
+        (
+            "https://a.example/clip.3gp",
+            "",
+            false,
+            ("3gp", "video/3gpp"),
+        ),
+        (
+            "https://a.example/enc.key",
+            "",
+            false,
+            ("key", "application/octet-stream"),
+        ),
+        // Extensionless signed URL falls back to media.key extension.
+        (
+            "https://dl.drive.example/file?sign=abc",
+            "smb://nas/Movies/Film.mkv",
+            false,
+            ("mkv", "video/x-matroska"),
+        ),
+        // Both extensionless default to mp4 for DLNA compatibility.
+        (
+            "https://dl.drive.example/file?sign=abc",
+            "fid:12345",
+            false,
+            ("mp4", "video/mp4"),
+        ),
+    ];
+    for (url, key, hls, expected) in cases {
+        assert_eq!(container_of(url, key, hls), expected, "url={url} key={key}");
+    }
+}
+
+#[test]
+fn prepare_trims_url_sets_container_mime_and_rejects_invalid() {
+    use super::{CastRequest, prepare};
+    use crate::PlayMedia;
+    let renderer = Renderer {
+        id: "uuid:tv".into(),
+        name: "TV".into(),
+        av_transport: "http://127.0.0.1:49152/av".into(),
+        rendering: None,
+    };
+
+    // Direct MKV trims whitespace and advertises video/x-matroska instead of hardcoded video/mp4.
+    let direct_mkv = prepare(
+        &renderer,
+        &CastRequest {
+            device: "uuid:tv".into(),
+            media: PlayMedia {
+                url: "  https://cdn.example/movie.mkv?sig=1  ".into(),
+                ..PlayMedia::default()
+            },
+            title: "Movie".into(),
+            start: 10.0,
+            local: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(direct_mkv.url, "https://cdn.example/movie.mkv?sig=1");
+    assert_eq!(direct_mkv.mime, "video/x-matroska");
+
+    // Empty / whitespace-only URL fails cleanly.
+    assert!(
+        prepare(
+            &renderer,
+            &CastRequest {
+                device: "uuid:tv".into(),
+                media: PlayMedia {
+                    url: "   ".into(),
+                    ..PlayMedia::default()
+                },
+                ..CastRequest::default()
+            },
+        )
+        .is_err()
+    );
+
+    // Downloaded DASH and Blu-ray ISO remain rejected.
+    assert!(
+        prepare(
+            &renderer,
+            &CastRequest {
+                device: "uuid:tv".into(),
+                media: PlayMedia {
+                    url: "https://cdn.example/manifest.mpd".into(),
+                    ..PlayMedia::default()
+                },
+                local: true,
+                ..CastRequest::default()
+            },
+        )
+        .is_err()
+    );
+    assert!(
+        prepare(
+            &renderer,
+            &CastRequest {
+                device: "uuid:tv".into(),
+                media: PlayMedia {
+                    url: "https://cdn.example/disc.iso".into(),
+                    ..PlayMedia::default()
+                },
+                ..CastRequest::default()
+            },
+        )
+        .is_err()
+    );
+}

@@ -6,11 +6,11 @@ import { stateLabel } from "../../lib/download-label";
 import { errorMessage } from "../../lib/error";
 import { canPlay } from "../../lib/playability";
 import {
+  downloadForEpisode,
   downloadGroupOf,
   downloadId,
   downloadItemOf,
   type DownloadMeta,
-  downloadOf,
   removeDownload,
   startDownload,
   watchDownloads,
@@ -25,17 +25,17 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
   const error = signal<string | null>(null);
   const busy = signal(false);
 
-  /** Indices already downloaded on this exact media and line, scoped via O(1) downloadGroupOf. */
+  /** Stable file keys already downloaded on this exact media and line, scoped via O(1) downloadGroupOf. */
   const lineDownloaded = computed(() => {
     const lineName = props.line.name;
-    const set = new Set<number>();
+    const keys = new Set<string>();
     const group = downloadGroupOf(props.media);
     if (group) {
       for (const d of group.items) {
-        if (d.meta.lineName === lineName) set.add(d.meta.episodeIndex);
+        if (d.meta.lineName === lineName) keys.add(d.media.key);
       }
     }
-    return set;
+    return keys;
   });
 
   const metaOf = (index: number, episode: Episode): DownloadMeta => ({
@@ -52,8 +52,7 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
   const download = async (index: number) => {
     const episode = props.line.episodes[index];
     if (!episode) return;
-    const raw = downloadOf(props.media, props.line.name, index);
-    const existing = raw && raw.meta.lineName === props.line.name ? raw : undefined;
+    const existing = downloadForEpisode(props.media, props.line.name, index, episode.key || episode.url);
     if (existing && existing.state !== "failed") return;
     error.set(null);
     try {
@@ -70,7 +69,8 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
     busy.set(true);
     try {
       for (let i = 0; i < props.line.episodes.length; i++) {
-        if (canPlay(props.line.episodes[i]) && !lineDownloaded().has(i)) await download(i);
+        const ep = props.line.episodes[i];
+        if (canPlay(ep) && !lineDownloaded().has(ep.key || ep.url)) await download(i);
       }
     } finally {
       busy.set(false);
@@ -79,7 +79,7 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
 
   const pending = computed(() => {
     const existing = lineDownloaded();
-    return props.line.episodes.some((e, i) => canPlay(e) && !existing.has(i));
+    return props.line.episodes.some((e) => canPlay(e) && !existing.has(e.key || e.url));
   });
 
   return (
@@ -92,10 +92,13 @@ export function DownloadPanel(props: { media: MediaSnapshot; instance: string; i
       <View class="flex-row flex-wrap gap-2 px-4">
         <Each of={props.line.episodes} key={(e, i) => `${i}-${e.name}`}>
           {(e, index) => {
-            // Subscribe per-episode via downloadItemOf so 1Hz progress ticks only re-render the actively downloading chip.
+            // Subscribe per-episode via downloadItemOf so 1Hz progress ticks only re-render the actively downloading chip;
+            // fall back to key matching when dense offlineLines indices differ from original download indices.
             const d = computed(() => {
+              const key = e().key || e().url;
               const cur = downloadItemOf(downloadId(props.media, props.line.name, index()));
-              return cur && cur.meta.lineName === props.line.name ? cur : undefined;
+              if (cur && cur.meta.lineName === props.line.name && cur.media.key === key) return cur;
+              return downloadForEpisode(props.media, props.line.name, index(), key);
             });
             const status = computed(() => {
               const cur = d();

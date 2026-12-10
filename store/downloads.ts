@@ -111,6 +111,37 @@ export const allDownloads = () => items();
 export const downloadOf = (media: MediaKey, lineName: string, episodeIndex: number): Download | undefined =>
   byId().get(downloadId(media, lineName, episodeIndex));
 
+/**
+ * Finds a download matching this episode by its original `(lineName, episodeIndex)` or its stable file identity (`media.key`)
+ * within the same media and line. Offline playback packs only completed downloads into a dense array (`offlineLines`), where
+ * `episodeIndex` no longer matches the original online index stored in the download id; verifying `key` also prevents dense-index
+ * collisions between different downloaded episodes on the same line.
+ */
+export function downloadForEpisode(
+  media: MediaKey,
+  lineName: string,
+  episodeIndex: number,
+  key?: string,
+): Download | undefined {
+  const exact = downloadOf(media, lineName, episodeIndex);
+  if (exact && exact.meta.lineName === lineName && (!key || exact.media.key === key)) return exact;
+  if (!key) return undefined;
+  const group = downloadGroupOf(media);
+  if (!group) return undefined;
+  return group.items.find((d) => d.meta.lineName === lineName && d.media.key === key);
+}
+
+/** Completed download for this episode (works identically for online lines and dense `offlineLines`). */
+export function completedDownloadFor(
+  media: MediaKey,
+  lineName: string,
+  episodeIndex: number,
+  key?: string,
+): Download | undefined {
+  const match = downloadForEpisode(media, lineName, episodeIndex, key);
+  return match?.state === "done" ? match : undefined;
+}
+
 /** Fine-grained per-id download selector: only re-notifies when this specific download changes. */
 export function downloadItemOf(id: string): Download | undefined {
   let sig = itemSignals.get(id);

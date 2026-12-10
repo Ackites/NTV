@@ -323,7 +323,12 @@ fn discover() {
 /// Decides the URL handed to the TV: HLS always goes through the proxy (to strip ads); other formats go through the proxy when they need headers, are local, are in an SMB share or need concurrent ranges or renewal
 /// ([`PlayMedia::transfers`]), otherwise the original URL is used.
 fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> {
-    let media = &request.media;
+    let media_url = request.media.url.trim();
+    if media_url.is_empty() {
+        return Err(tr!("cast.bad_address", url = request.media.url));
+    }
+    let mut media = request.media.clone();
+    media.url = media_url.to_owned();
     let hls = media.is_hls();
     let relay = !media.headers.is_empty() || request.local || media.is_smb() || media.transfers();
     if media.is_disc_image() {
@@ -334,12 +339,13 @@ fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> 
             return Err(tr!("cast.dash"));
         }
         return Ok(Media {
-            url: media.url.clone(),
+            url: media.url,
             mime: "application/dash+xml",
             title: request.title.clone(),
             start: request.start,
         });
     }
+    let (ext, mime) = container_of(&media.url, &media.key, hls);
     let url = if hls || relay {
         let ip =
             local_ip_towards(&renderer.av_transport).ok_or_else(|| tr!("cast.no_local_address"))?;
@@ -348,20 +354,49 @@ fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> 
         } else {
             rewrite::Route::Relay
         };
-        let base = open_proxy(&ip, media, relay, route)?;
-        rewrite::proxied(&base, route, &media.url)
+        let base = open_proxy(&ip, &media, relay, route)?;
+        rewrite::proxied(&base, route, ext, &media.url)
     } else {
-        media.url.clone()
+        media.url
     };
     Ok(Media {
         url,
-        mime: if hls {
-            "application/vnd.apple.mpegurl"
-        } else {
-            "video/mp4"
-        },
+        mime,
         title: request.title.clone(),
         start: request.start,
+    })
+}
+
+/// Detects `(proxy_ext, mime)` from the episode URL first, then its stable file key, matching Java `CastProxy.contentType`.
+pub(crate) fn container_of(url: &str, key: &str, hls: bool) -> (&'static str, &'static str) {
+    if hls {
+        return ("m3u8", "application/vnd.apple.mpegurl");
+    }
+    container_from_path(url)
+        .or_else(|| container_from_path(key))
+        .unwrap_or(("mp4", "video/mp4"))
+}
+
+fn container_from_path(input: &str) -> Option<(&'static str, &'static str)> {
+    let path = input.trim().split(['?', '#']).next().unwrap_or("");
+    let name = path.rsplit('/').next().unwrap_or("");
+    let (_, ext) = name.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "m3u8" => ("m3u8", "application/vnd.apple.mpegurl"),
+        "mp4" | "m4v" | "m4s" => ("mp4", "video/mp4"),
+        "mkv" => ("mkv", "video/x-matroska"),
+        "webm" => ("webm", "video/webm"),
+        "ts" | "m2ts" | "mts" => ("ts", "video/mp2t"),
+        "mov" => ("mov", "video/quicktime"),
+        "flv" | "f4v" => ("flv", "video/x-flv"),
+        "avi" => ("avi", "video/x-msvideo"),
+        "wmv" => ("wmv", "video/x-ms-wmv"),
+        "asf" => ("asf", "video/x-ms-asf"),
+        "mpg" | "mpeg" | "vob" => ("mpeg", "video/mpeg"),
+        "3gp" => ("3gp", "video/3gpp"),
+        "key" => ("key", "application/octet-stream"),
+        _ => return None,
     })
 }
 

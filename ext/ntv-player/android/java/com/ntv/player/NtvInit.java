@@ -97,6 +97,7 @@ public final class NtvInit extends ContentProvider implements Application.Activi
                 }
             }
             Downloads.cache(app);
+            Downloads.warmUp(app);
         }, "ntv-cache-init").start();
         return true;
     }
