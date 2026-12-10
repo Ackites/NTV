@@ -5,8 +5,8 @@
 // Then the subdirectory still scans itself, the upper one skips it while scanning (lib/library/walk) and records that it lies within it (`within`):
 // deleting the subdirectory hands its films to the upper one (keeping the added time and the match picked by hand) which then rescans.
 // A directory's path is in the plugin's own notation (a folder id on Quark) and does not reveal the hierarchy, so nesting is only found while scanning.
-import { persisted } from "./persist";
 import { updateLibraryEntries } from "./library-index";
+import { persisted } from "./persist";
 
 /** One library directory. */
 export interface LibraryRoot {
@@ -39,8 +39,9 @@ export const hasRoot = (instance: string, path: string) => libraryRoots().some((
 
 /** Adds a directory (not adding one that already exists). */
 export function addRoot(root: Omit<LibraryRoot, "within">) {
-  if (hasRoot(root.instance, root.path)) return;
-  state.update((s) => ({ ...s, roots: [...s.roots, { ...root, within: null }] }));
+  if (!hasRoot(root.instance, root.path)) {
+    state.update((s) => ({ ...s, roots: [...s.roots, { ...root, within: null }] }));
+  }
 }
 
 /**
@@ -57,11 +58,9 @@ export function removeRoot(root: Pick<LibraryRoot, "instance" | "path">, heir: s
   updateLibraryEntries((entries) => {
     const next: typeof entries = [];
     let changed = false;
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i];
-      if (!(mine(e) && e.root === root.path)) {
-        next.push(e);
-      } else {
+    for (const e of entries) {
+      if (!(mine(e) && e.root === root.path)) next.push(e);
+      else {
         changed = true;
         if (heir !== null) next.push({ ...e, root: heir });
       }
@@ -85,9 +84,7 @@ export function pruneRoots(alive: (instance: string) => boolean) {
   state.update((s) => ({ ...s, roots: s.roots.filter((r) => alive(r.instance)) }));
 }
 
-export function markScanned(at: number) {
-  state.update((s) => ({ ...s, scannedAt: at }));
-}
+export const markScanned = (at: number) => state.update((s) => ({ ...s, scannedAt: at }));
 
 function parseState(raw: unknown): LibraryState | null {
   const r = raw as Record<string, unknown> | null;

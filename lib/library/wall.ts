@@ -6,8 +6,8 @@
 // - one film on one source (found by two nested library directories) counts once;
 // - sorted by most recently added (the time of the earliest scanned film in a poster, newest first) and by title within the same time.
 import type { LibraryEntry, ScrapedMedia } from "../../store/library-index";
-import { normalizeName } from "../match/title";
 import { t } from "../i18n";
+import { normalizeName } from "../match/title";
 
 /** The media a film matched: undefined while unscraped (queued) and a null media when scraped without a match. */
 export type Resolution = { catalog: string; media: ScrapedMedia | null; season: number | null } | undefined;
@@ -33,38 +33,21 @@ export interface WallTile {
 const zhCollator: Intl.Collator | null =
   typeof Intl !== "undefined" && typeof Intl.Collator === "function" ? new Intl.Collator("zh") : null;
 
-function compareTitle(a: string, b: string): number {
-  if (zhCollator !== null) return zhCollator.compare(a, b);
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function compareTile(a: WallTile, b: WallTile): number {
-  const diff = b.addedAt - a.addedAt;
-  return diff !== 0 ? diff : compareTitle(a.title, b.title);
-}
+const compareTitle = (a: string, b: string) => (zhCollator ? zhCollator.compare(a, b) : a < b ? -1 : a > b ? 1 : 0);
+const compareTile = (a: WallTile, b: WallTile) => b.addedAt - a.addedAt || compareTitle(a.title, b.title);
 
 export function buildWall(entries: readonly LibraryEntry[], resolve: (entry: LibraryEntry) => Resolution): WallTile[] {
   const tiles = new Map<string, WallTile>();
-  const len = entries.length;
-  for (let i = 0; i < len; i++) {
-    const entry = entries[i];
+  for (const entry of entries) {
     const r = resolve(entry);
     const media = r?.media ?? null;
     const key = media
       ? `m|${r!.catalog}|${media.id}|${r!.season ?? ""}`
       : `t|${normalizeName(entry.title)}|${entry.year ?? ""}|${entry.kind ?? ""}`;
     const tile = tiles.get(key);
-    if (tile !== undefined) {
-      const existing = tile.entries;
-      let dup = false;
-      for (let j = 0; j < existing.length; j++) {
-        if (existing[j].instance === entry.instance && existing[j].itemId === entry.itemId) {
-          dup = true;
-          break;
-        }
-      }
-      if (dup) continue;
-      existing.push(entry);
+    if (tile) {
+      if (tile.entries.some((e) => e.instance === entry.instance && e.itemId === entry.itemId)) continue;
+      tile.entries.push(entry);
       if (entry.addedAt < tile.addedAt) tile.addedAt = entry.addedAt;
       if (r === undefined) tile.pending = true;
       if (!tile.poster && entry.poster) tile.poster = entry.poster;

@@ -1,9 +1,10 @@
 // The installed plugins: the built-in ones (shipped with the app) plus third-party ones (subscribed by URL or added by pasting a script). The app's media library, playback source and other capabilities all come from here.
 // A read-only registry: subscriptions are added, changed and removed in store/subscriptions and uninstalling (with the settings and instances) is in store/uninstall.
 // Manifests come with the texts of the language shown (a plugin's @name:en and the like), read again when it changes.
+import { computed } from "nsh";
 import { type Capability, type PluginManifest, Plugins } from "ntv-native";
-import { allSubscriptions, type Subscription, subscriptionManifest } from "./subscriptions";
 import { t, type UiLanguage, uiLanguage } from "../lib/i18n";
+import { allSubscriptions, subscriptionManifest } from "./subscriptions";
 
 /** Where a plugin comes from: built in, subscribed by URL or added by pasting a script. */
 export type PluginOrigin = "builtin" | "subscribed" | "pasted";
@@ -17,8 +18,7 @@ export interface Plugin {
 }
 
 /** The origin's name, used in the plugin list and as the subtitle of the picker page. */
-export const originLabel = (origin: PluginOrigin) =>
-  origin === "builtin" ? t("plugins.origin.builtin") : origin === "subscribed" ? t("plugins.origin.subscribed") : t("plugins.origin.pasted");
+export const originLabel = (origin: PluginOrigin) => t(`plugins.origin.${origin}`);
 
 /** The subtitle: "内置" alone for a built-in plugin and with the version for a third-party one. */
 export const originText = (plugin: Plugin) =>
@@ -37,24 +37,14 @@ function builtinsFor(language: UiLanguage): { list: Plugin[]; ids: Set<string> }
       origin: "builtin",
       url: null,
     }));
-    const ids = new Set<string>();
-    for (let i = 0; i < list.length; i++) ids.add(list[i].manifest.id);
-    entry = { list, ids };
+    entry = { list, ids: new Set(list.map((p) => p.manifest.id)) };
     builtinsIn.set(language, entry);
   }
   return entry;
 }
 
-/**
- * Lazy, owner-independent memoized registry snapshot rebuilt only when `uiLanguage()` or `allSubscriptions()` changes.
- * Reuses existing third-party Plugin objects whenever `id`, `source`, and `url` match (O(1) pointer equality on source),
- * so metadata-only subscription updates (like `checkedAt`) preserve downstream object and array identity.
- */
 interface RegistrySnapshot {
   lang: UiLanguage;
-  subs: Subscription[];
-  builtins: Plugin[];
-  builtinIds: Set<string>;
   subscribed: Plugin[];
   all: Plugin[];
   byId: Map<string, Plugin>;
@@ -63,67 +53,52 @@ interface RegistrySnapshot {
 }
 
 const EMPTY_PLUGINS: Plugin[] = [];
-let registry: RegistrySnapshot | null = null;
 
-function snapshot(): RegistrySnapshot {
+/**
+ * Memoized registry snapshot rebuilt only when `uiLanguage()` or `allSubscriptions()` changes.
+ * Reuses existing third-party Plugin objects whenever `id`, `source`, and `url` match (O(1) pointer equality on source),
+ * returning `prev` unchanged on metadata-only subscription updates (like `checkedAt`) so downstream computeds never fire.
+ */
+const snapshot = computed<RegistrySnapshot>((prev) => {
   const lang = uiLanguage();
   const subs = allSubscriptions();
-  if (registry !== null && registry.lang === lang && registry.subs === subs) return registry;
-
   const built = builtinsFor(lang);
-  const prevById = registry !== null && registry.lang === lang ? registry.byId : null;
-  const prevSub = registry !== null && registry.lang === lang ? registry.subscribed : null;
+  const sameLang = prev !== undefined && prev.lang === lang;
+  const prevById = sameLang ? prev.byId : null;
+  const prevSub = sameLang ? prev.subscribed : null;
 
-  const subscribed: Plugin[] = new Array(subs.length);
   let sameSubscribed = prevSub !== null && prevSub.length === subs.length;
-  for (let i = 0; i < subs.length; i++) {
-    const s = subs[i];
+  const subscribed = subs.map((s, i) => {
     const manifest = subscriptionManifest(s, lang);
-    const prev = prevById?.get(manifest.id);
-    let plugin: Plugin;
-    if (prev && prev.origin !== "builtin" && prev.source === s.source && prev.url === s.url) {
-      plugin = prev;
-    } else {
-      plugin = { source: s.source, manifest, origin: s.url === null ? "pasted" : "subscribed", url: s.url };
-    }
-    subscribed[i] = plugin;
+    const existing = prevById?.get(manifest.id);
+    const plugin: Plugin =
+      existing && existing.origin !== "builtin" && existing.source === s.source && existing.url === s.url
+        ? existing
+        : { source: s.source, manifest, origin: s.url === null ? "pasted" : "subscribed", url: s.url };
     if (sameSubscribed && prevSub![i] !== plugin) sameSubscribed = false;
-  }
+    return plugin;
+  });
 
-  // If only subscription metadata (e.g. checkedAt) changed, preserve every derived collection reference.
-  if (sameSubscribed && registry !== null) {
-    registry.subs = subs;
-    return registry;
-  }
+  if (sameSubscribed && prev !== undefined) return prev;
 
-  const all: Plugin[] = [...built.list, ...subscribed];
+  const all = [...built.list, ...subscribed];
   const byId = new Map<string, Plugin>();
   const referers = new Map<string, string | null>();
   const byCapability: Record<Capability, Plugin[]> = { catalog: [], source: [], resolver: [], theme: [] };
-
-  for (let i = 0; i < all.length; i++) {
-    const p = all[i];
+  for (const p of all) {
     const id = p.manifest.id;
     byId.set(id, p);
     referers.set(id, p.manifest.imageReferer ?? null);
-    const caps = p.manifest.provides;
-    for (let j = 0; j < caps.length; j++) {
-      byCapability[caps[j]].push(p);
-    }
+    for (const cap of p.manifest.provides) byCapability[cap].push(p);
   }
-
-  registry = { lang, subs, builtins: built.list, builtinIds: built.ids, subscribed, all, byId, referers, byCapability };
-  return registry;
-}
+  return { lang, subscribed, all, byId, referers, byCapability };
+});
 
 /** Whether it is a built-in plugin's id, which a subscribed plugin may not reuse. */
 export const isBuiltinId = (id: string) => builtinsFor(uiLanguage()).ids.has(id);
 
 /** The built-in plugins. */
 export const builtinPlugins = (): Plugin[] => builtinsFor(uiLanguage()).list;
-
-/** The third-party plugins, the first added first. */
-export const subscribedPlugins = (): Plugin[] => snapshot().subscribed;
 
 /** Every plugin: built-in ones first and third-party ones after. */
 export const allPlugins = (): Plugin[] => snapshot().all;
@@ -153,6 +128,4 @@ export function pluginIdentity(plugin: Plugin): number {
 }
 
 /** The image Referer of a plugin id in O(1); null once the plugin is gone. */
-export function refererFor(pluginId: string): string | null {
-  return snapshot().referers.get(pluginId) ?? null;
-}
+export const refererFor = (pluginId: string): string | null => snapshot().referers.get(pluginId) ?? null;

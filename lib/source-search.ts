@@ -4,6 +4,7 @@
 import { batch, cleanup, type Signal, signal } from "nsh";
 import type { SourceItem, SourcePage } from "ntv-native";
 import type { ActiveInstance } from "../store/instances";
+import { runPool } from "./async";
 import { latest } from "./cancel";
 import { errorMessage } from "./error";
 import { t } from "./i18n";
@@ -17,7 +18,6 @@ export type SourceResult =
 
 /** Bounded concurrent plugin searches across all sources x keywords (avoids saturating the 2-4 plugin worker threads). */
 const MAX_CONCURRENT_SEARCHES = 6;
-
 const PENDING: SourceResult = Object.freeze({ state: "pending" });
 
 export interface SourceSearch {
@@ -70,11 +70,7 @@ export function sourceSearch(): SourceSearch {
   };
 
   const run = (raw: readonly string[], sources: ActiveInstance[]) => {
-    const kws: string[] = [];
-    for (let i = 0; i < raw.length; i++) {
-      const k = raw[i].trim();
-      if (k) kws.push(k);
-    }
+    const kws = raw.map((k) => k.trim()).filter(Boolean);
     if (kws.length === 0 || sources.length === 0) return;
     const gen = ++generation;
     const abortSignal = searches.next();
@@ -84,8 +80,8 @@ export function sourceSearch(): SourceSearch {
       pendingCount.set(sources.length);
       hitCount.set(0);
       const initial: Record<string, SourceResult> = {};
-      for (let i = 0; i < sources.length; i++) {
-        const id = sources[i].instance.id;
+      for (const s of sources) {
+        const id = s.instance.id;
         initial[id] = PENDING;
         signalOf(id).set(PENDING);
       }
@@ -96,15 +92,14 @@ export function sourceSearch(): SourceSearch {
     const kwCount = kws.length;
     const perSourcePages = sources.map(() => new Array<PromiseSettledResult<SourcePage>>(kwCount));
     const perSourceRemaining = new Array<number>(sources.length).fill(kwCount);
-    const tasks: Array<{ sourceIdx: number; kwIdx: number }> = [];
-    for (let s = 0; s < sources.length; s++) {
-      for (let k = 0; k < kwCount; k++) tasks.push({ sourceIdx: s, kwIdx: k });
-    }
+    const totalTasks = sources.length * kwCount;
 
-    let nextIdx = 0;
-    const worker = async () => {
-      while (nextIdx < tasks.length && alive && gen === generation && !abortSignal.aborted) {
-        const { sourceIdx, kwIdx } = tasks[nextIdx++];
+    void runPool(
+      totalTasks,
+      MAX_CONCURRENT_SEARCHES,
+      async (taskIdx) => {
+        const sourceIdx = Math.floor(taskIdx / kwCount);
+        const kwIdx = taskIdx % kwCount;
         const source = sources[sourceIdx];
         let outcome: PromiseSettledResult<SourcePage>;
         try {
@@ -117,11 +112,9 @@ export function sourceSearch(): SourceSearch {
         if (--perSourceRemaining[sourceIdx] === 0) {
           settle(gen, source.instance.id, mergePages(perSourcePages[sourceIdx]));
         }
-      }
-    };
-
-    const workers = Math.min(MAX_CONCURRENT_SEARCHES, tasks.length);
-    for (let w = 0; w < workers; w++) void worker();
+      },
+      () => alive && gen === generation && !abortSignal.aborted,
+    );
   };
 
   const summary = () => {
@@ -147,13 +140,10 @@ function mergePages(pages: readonly PromiseSettledResult<SourcePage>[]): SourceR
   let hasError = false;
   const seen = new Set<string>();
   const items: SourceItem[] = [];
-  for (let i = 0; i < pages.length; i++) {
-    const p = pages[i];
+  for (const p of pages) {
     if (p.status === "fulfilled") {
-      okCount++;
-      const list = p.value.items;
-      for (let j = 0; j < list.length; j++) {
-        const item = list[j];
+      okCount += 1;
+      for (const item of p.value.items) {
         if (!seen.has(item.id)) {
           seen.add(item.id);
           items.push(item);
@@ -164,6 +154,5 @@ function mergePages(pages: readonly PromiseSettledResult<SourcePage>[]): SourceR
       firstError = p.reason;
     }
   }
-  if (okCount === 0) return { state: "error", message: errorMessage(firstError) };
-  return { state: "ready", items };
+  return okCount === 0 ? { state: "error", message: errorMessage(firstError) } : { state: "ready", items };
 }

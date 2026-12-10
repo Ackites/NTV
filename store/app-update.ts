@@ -4,7 +4,7 @@
 // is polled while a download runs. Every start checks once in the background (the manifest is a few KB, and `releases/latest/download`
 // is not GitHub's rate-limited API); only the build the user skipped is stored. The update found is kept in memory, so a release withdrawn
 // between two starts is simply not offered again, and the downloaded APK lives in the cache the native side owns.
-import { signal, untracked } from "nsh";
+import { computed, signal, untracked } from "nsh";
 import { Update, type UpdateState } from "ntv-player";
 import { type Abi, type AppUpdate, checkForUpdate, currentBuild, type UpdateApk } from "../lib/app-update";
 import { errorMessage } from "../lib/error";
@@ -18,27 +18,16 @@ interface Kept {
 
 /** How often the download's progress is read while one runs (ms). */
 const POLL_INTERVAL = 500;
+const IDLE_DOWNLOAD: { state: UpdateState; percent: number; error: string | null } = { state: "idle", percent: 0, error: null };
 
 const state = persisted<Kept>("ntv.update.v1", { skippedBuild: 0 }, parseKept);
-
 /** The newer release found, or null while none is known (not stored: every start checks again). */
 const found = signal<AppUpdate | null>(null);
-
-/** Whether a check is running now. */
 const checking = signal(false);
-
-/** Why the last check failed; null when it did not. */
 const checkError = signal<string | null>(null);
-
-/** The download's state, as the native side reports it (idle until one starts). */
-const download = signal<{ state: UpdateState; percent: number; error: string | null }>({
-  state: "idle",
-  percent: 0,
-  error: null,
-});
+const download = signal(IDLE_DOWNLOAD);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
-
 /** Whether the system install confirmation is up, so polling continues through the `ready` state until the user's answer. */
 let awaitingInstall = false;
 
@@ -48,17 +37,15 @@ let awaitingInstall = false;
  */
 const deviceAbi = Update.abi();
 export const canUpdateApp = () => deviceAbi !== "";
-
-export const appUpdateFound = () => found();
 export const appUpdateChecking = () => checking();
 export const appUpdateError = () => checkError();
 export const appUpdateDownload = () => download();
 
 /** The update to tell the user about: the one found, unless they skipped that build (subscribed where read). */
-export function appUpdateToOffer(): AppUpdate | null {
+export const appUpdateToOffer = computed<AppUpdate | null>(() => {
   const update = found();
   return update && update.build !== state.get().skippedBuild ? update : null;
-}
+});
 
 /** The APK of this device's ABI, or null when the release carries none for it. */
 export const apkForDevice = (update: AppUpdate): UpdateApk | null => update.apks[deviceAbi as Abi] ?? null;
@@ -86,14 +73,13 @@ export async function checkAppUpdate(quiet = false): Promise<AppUpdate | null> {
 
 /** Called once after start-up: checks quietly for a newer release where the app can install one. */
 export async function autoCheckAppUpdate() {
-  if (!canUpdateApp()) return;
-  await checkAppUpdate(true);
+  if (canUpdateApp()) await checkAppUpdate(true);
 }
 
 /** Never offers this build again (the next, higher one is offered as usual). */
-export function skipAppUpdate(build: number) {
-  state.set({ skippedBuild: build });
-}
+export const skipAppUpdate = (build: number) => state.set({ skippedBuild: build });
+
+const failDownload = (error: string) => download.set({ state: "failed", percent: 0, error });
 
 /**
  * Downloads the update's APK for this device and reports progress through `appUpdateDownload`. A release without an APK for this ABI
@@ -101,16 +87,12 @@ export function skipAppUpdate(build: number) {
  */
 export function startAppUpdateDownload(update: AppUpdate) {
   const apk = apkForDevice(update);
-  if (!apk) {
-    download.set({ state: "failed", percent: 0, error: t("update.no_apk") });
-    return;
-  }
+  if (!apk) return failDownload(t("update.no_apk"));
   download.set({ state: "downloading", percent: 0, error: null });
   try {
     Update.download(apk.url, apk.sha256, apk.size);
   } catch (e) {
-    download.set({ state: "failed", percent: 0, error: errorMessage(e) });
-    return;
+    return failDownload(errorMessage(e));
   }
   poll();
 }
@@ -123,15 +105,16 @@ export function installAppUpdate() {
     awaitingInstall = true;
     poll();
   } catch (e) {
-    download.set({ state: "failed", percent: 0, error: errorMessage(e) });
+    failDownload(errorMessage(e));
   }
 }
 
 /** Forgets a download (its file too) and its failure, so the update can be downloaded again. */
 export function resetAppUpdateDownload() {
-  stopPolling();
+  clearTimeout(timer);
+  timer = undefined;
   awaitingInstall = false;
-  download.set({ state: "idle", percent: 0, error: null });
+  download.set(IDLE_DOWNLOAD);
   try {
     Update.cancel();
   } catch (e) {
@@ -141,7 +124,8 @@ export function resetAppUpdateDownload() {
 
 /** Reads the native progress; keeps polling while a download runs, or while an install confirmation is awaiting the user's answer. */
 function poll() {
-  stopPolling();
+  clearTimeout(timer);
+  timer = undefined;
   const status = Update.status();
   const error = status.error ?? null;
   const prev = untracked(download);
@@ -149,12 +133,9 @@ function poll() {
     download.set({ state: status.state, percent: status.percent, error });
   }
   if (status.state !== "ready") awaitingInstall = false;
-  if (status.state === "downloading" || (status.state === "ready" && awaitingInstall)) timer = setTimeout(poll, POLL_INTERVAL);
-}
-
-function stopPolling() {
-  if (timer !== undefined) clearTimeout(timer);
-  timer = undefined;
+  if (status.state === "downloading" || (status.state === "ready" && awaitingInstall)) {
+    timer = setTimeout(poll, POLL_INTERVAL);
+  }
 }
 
 /** Validates the stored data; anything damaged falls back to nothing skipped. */

@@ -8,6 +8,7 @@
 import type { SourceDetail } from "ntv-native";
 import type { Binding } from "../store/bindings";
 import type { ActiveInstance } from "../store/instances";
+import { linkAbort } from "./async";
 import { errorMessage } from "./error";
 import { searchKeywords } from "./match/keywords";
 import { compareMatch, createMatcher, type Match, type Matcher, topRankItems } from "./match/score";
@@ -58,10 +59,7 @@ export async function resolvePlayback(
   const matcher = createMatcher(target);
   const keywords = searchKeywords(target);
   // On returning (found, or everything tried) the searches still running are all cancelled
-  const scope = new AbortController();
-  const abort = () => scope.abort();
-  if (signal?.aborted) scope.abort();
-  else signal?.addEventListener("abort", abort, { once: true });
+  const scope = linkAbort(signal);
   try {
     const lookups = new Array<Promise<Lookup>>(sources.length);
     let launched = 0;
@@ -92,8 +90,7 @@ export async function resolvePlayback(
     if (failed === sources.length) return { state: "error", message: errorMessage(firstError) };
     return { state: "choose" };
   } finally {
-    scope.abort();
-    signal?.removeEventListener("abort", abort);
+    scope.dispose();
   }
 }
 
@@ -117,14 +114,11 @@ async function lookup(source: ActiveInstance, matcher: Matcher, keywords: readon
       continue;
     }
     // Films an earlier keyword already saw are not fetched again
-    const fresh = [];
-    for (let j = 0; j < items.length; j++) {
-      const item = items[j];
-      if (!seen.has(item.id)) {
-        seen.add(item.id);
-        fresh.push(item);
-      }
-    }
+    const fresh = items.filter((item) => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
     const candidates = topRankItems(fresh, matcher, MAX_CANDIDATES);
     if (candidates.length === 0) continue;
     const found = await firstPlayable(source, candidates, signal);
@@ -143,10 +137,7 @@ async function firstPlayable(
   candidates: ReturnType<typeof topRankItems>,
   signal: AbortSignal,
 ): Promise<Extract<Lookup, { state: "found" }> | null> {
-  const child = new AbortController();
-  const onAbort = () => child.abort();
-  if (signal.aborted) child.abort();
-  else signal.addEventListener("abort", onAbort, { once: true });
+  const child = linkAbort(signal);
   try {
     const details = candidates.map(({ item }) => cachedSourceDetail(source, item.id, child.signal).catch(() => null));
     for (let i = 0; i < details.length; i++) {
@@ -155,7 +146,6 @@ async function firstPlayable(
     }
     return null;
   } finally {
-    child.abort();
-    signal.removeEventListener("abort", onAbort);
+    child.dispose();
   }
 }

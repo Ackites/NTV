@@ -5,8 +5,8 @@
 // - entries: one per film (playback source instance + film id) carrying the title, year and kind the source gives, plus the match picked by hand;
 // - scrapes: the scrape results (lib/library/scrape) under "media library plugin + normalized title + year + kind", recording a miss (null) too,
 //   so a rescan does not request again; the "选择播放源" page filling in posters for films without one uses it as well.
+import { batch, computed, type Signal, signal, untracked } from "nsh";
 import { LibraryFiles, type MediaKind } from "ntv-native";
-import { batch, type Signal, signal, untracked } from "nsh";
 import type { LibraryRoot } from "./library";
 
 const VERSION = 1;
@@ -72,18 +72,21 @@ const entriesState = signal<LibraryEntry[]>([]);
 const scrapesVersion = signal(0);
 const loaded = signal(false);
 
-/** Mutable backing store for scrapes (eliminates O(S^2) object cloning across thousands of scrapes). */
+/** Mutable null-prototype backing store for scrapes (O(1) lookups without prototype collisions or O(S^2) cloning). */
 let scrapesRecord: Record<string, ScrapeResult> = Object.create(null) as Record<string, ScrapeResult>;
-const scrapesMap = new Map<string, ScrapeResult>();
 
 /** Fine-grained per-key scrape signals created lazily by `scrapeOf(key)`. */
 const scrapeSignals = new Map<string, Signal<ScrapeResult | undefined>>();
 
 /** Cached O(1) entry counts per `${instance}|${root}`, rebuilt only when `entriesState` changes. */
-let rootCountsCache: { entries: LibraryEntry[]; counts: Map<string, number> } | null = null;
-
-/** Cached `{ entries, scrapes }` view object for `libraryIndex()` callers. */
-let viewCache: { entries: LibraryEntry[]; version: number; index: LibraryIndex } | null = null;
+const rootCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const e of entriesState()) {
+    const key = `${e.instance}|${e.root}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+});
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saveWindowStart = 0;
@@ -93,28 +96,11 @@ let lastScrapeNotifyAt = 0;
 let entriesDirty = false;
 let scrapesDirty = false;
 
-function rebuildRootCounts(entries: LibraryEntry[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    const key = `${e.instance}|${e.root}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  rootCountsCache = { entries, counts };
-  return counts;
-}
-
 function flushSave() {
-  if (saveTimer !== undefined) {
-    clearTimeout(saveTimer);
-    saveTimer = undefined;
-  }
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
   saveWindowStart = 0;
-  const payload = JSON.stringify({
-    version: VERSION,
-    entries: untracked(entriesState),
-    scrapes: scrapesRecord,
-  });
+  const payload = JSON.stringify({ version: VERSION, entries: untracked(entriesState), scrapes: scrapesRecord });
   Promise.resolve()
     .then(() => LibraryFiles.save(payload))
     .catch((e) => console.warn("saving the library index failed", e));
@@ -123,10 +109,15 @@ function flushSave() {
 function scheduleSave() {
   const now = Date.now();
   if (saveWindowStart === 0) saveWindowStart = now;
-  if (saveTimer !== undefined) clearTimeout(saveTimer);
+  clearTimeout(saveTimer);
   const remaining = MAX_SAVE_DELAY - (now - saveWindowStart);
-  const delay = remaining <= 0 ? 0 : Math.min(SAVE_DELAY, remaining);
-  saveTimer = setTimeout(flushSave, delay);
+  saveTimer = setTimeout(flushSave, remaining <= 0 ? 0 : Math.min(SAVE_DELAY, remaining));
+}
+
+function bumpScrapes() {
+  scrapeNotifyPending = false;
+  lastScrapeNotifyAt = Date.now();
+  scrapesVersion.update((v) => v + 1);
 }
 
 /**
@@ -135,13 +126,9 @@ function scheduleSave() {
  */
 function notifyScrapesChanged(immediate = false) {
   if (immediate) {
-    if (scrapeNotifyTimer !== undefined) {
-      clearTimeout(scrapeNotifyTimer);
-      scrapeNotifyTimer = undefined;
-    }
-    scrapeNotifyPending = false;
-    lastScrapeNotifyAt = Date.now();
-    scrapesVersion.update((v) => v + 1);
+    clearTimeout(scrapeNotifyTimer);
+    scrapeNotifyTimer = undefined;
+    bumpScrapes();
     return;
   }
   if (scrapeNotifyPending) return;
@@ -149,33 +136,19 @@ function notifyScrapesChanged(immediate = false) {
   const elapsed = Date.now() - lastScrapeNotifyAt;
   if (elapsed >= SCRAPE_BURST_MS) {
     Promise.resolve().then(() => {
-      if (!scrapeNotifyPending) return;
-      scrapeNotifyPending = false;
-      lastScrapeNotifyAt = Date.now();
-      scrapesVersion.update((v) => v + 1);
+      if (scrapeNotifyPending) bumpScrapes();
     });
   } else {
     scrapeNotifyTimer = setTimeout(() => {
       scrapeNotifyTimer = undefined;
-      if (!scrapeNotifyPending) return;
-      scrapeNotifyPending = false;
-      lastScrapeNotifyAt = Date.now();
-      scrapesVersion.update((v) => v + 1);
+      if (scrapeNotifyPending) bumpScrapes();
     }, SCRAPE_BURST_MS - elapsed);
   }
 }
 
 function replaceScrapes(next: Record<string, ScrapeResult>, notifyImmediate: boolean) {
-  scrapesMap.clear();
-  for (const k in next) {
-    if (Object.prototype.hasOwnProperty.call(next, k)) scrapesMap.set(k, next[k]);
-  }
-  scrapesRecord = next;
-  if (scrapeSignals.size > 0) {
-    for (const [k, sig] of scrapeSignals) {
-      sig.set(scrapesMap.get(k));
-    }
-  }
+  scrapesRecord = Object.assign(Object.create(null) as Record<string, ScrapeResult>, next);
+  for (const [k, sig] of scrapeSignals) sig.set(scrapesRecord[k]);
   notifyScrapesChanged(notifyImmediate);
 }
 
@@ -191,31 +164,13 @@ function load() {
       const parsed = typeof text === "string" && text ? parseIndex(JSON.parse(text)) : null;
       if (!parsed) return;
       batch(() => {
-        if (!entriesDirty) {
-          entriesState.set(parsed.entries);
-        }
-        if (scrapesDirty && scrapesMap.size > 0) {
-          const mergedScrapes: Record<string, ScrapeResult> = { ...parsed.scrapes, ...scrapesRecord };
-          replaceScrapes(mergedScrapes, true);
-        } else {
-          replaceScrapes(parsed.scrapes, true);
-        }
+        if (!entriesDirty) entriesState.set(parsed.entries);
+        const merged = scrapesDirty && Object.keys(scrapesRecord).length > 0 ? { ...parsed.scrapes, ...scrapesRecord } : parsed.scrapes;
+        replaceScrapes(merged, true);
       });
     })
     .catch((e) => console.warn("reading the library index failed", e))
     .finally(() => loaded.set(true));
-}
-
-/** Coarse library index view (subscribed to both `entries` and `scrapes`). */
-export function libraryIndex(): LibraryIndex {
-  const entries = entriesState();
-  const version = scrapesVersion();
-  if (viewCache !== null && viewCache.entries === entries && viewCache.version === version) {
-    return viewCache.index;
-  }
-  const index: LibraryIndex = { entries, scrapes: scrapesRecord };
-  viewCache = { entries, version, index };
-  return index;
 }
 
 /** Scanned library entries only (does NOT re-trigger when scrape results change). */
@@ -223,23 +178,21 @@ export const libraryEntries = (): LibraryEntry[] => entriesState();
 
 /** O(1) entry count for one library directory (does NOT re-trigger when scrape results change). */
 export function rootEntryCount(root: Pick<LibraryRoot, "instance" | "path"> | string, path?: string): number {
-  const entries = entriesState();
-  const counts = rootCountsCache !== null && rootCountsCache.entries === entries ? rootCountsCache.counts : rebuildRootCounts(entries);
   const key = typeof root === "string" ? (path !== undefined ? `${root}|${path}` : root) : `${root.instance}|${root.path}`;
-  return counts.get(key) ?? 0;
+  return rootCounts().get(key) ?? 0;
 }
 
 /** Untracked O(1) lookup of a scrape result by key (for loops that already track `scrapesVersion` or run untracked). */
-export const peekScrape = (key: string): ScrapeResult | undefined => scrapesMap.get(key);
+export const peekScrape = (key: string): ScrapeResult | undefined => scrapesRecord[key];
 
-/** Subscribes to coarse scrape revision changes (used by `lib/library/scrape.ts` `scraped()`). */
+/** Subscribes to coarse scrape revision changes. */
 export const trackScrapes = (): number => scrapesVersion();
 
 /** Fine-grained reactive O(1) lookup of a single scrape key (only wakes when this exact key changes). */
 export function scrapeOf(key: string): ScrapeResult | undefined {
   let sig = scrapeSignals.get(key);
   if (!sig) {
-    sig = signal<ScrapeResult | undefined>(scrapesMap.get(key));
+    sig = signal<ScrapeResult | undefined>(scrapesRecord[key]);
     scrapeSignals.set(key, sig);
   }
   return sig();
@@ -253,7 +206,6 @@ export const libraryIndexLoaded = () => loaded();
  */
 export function recordScrape(key: string, result: ScrapeResult) {
   scrapesDirty = true;
-  scrapesMap.set(key, result);
   scrapesRecord[key] = result;
   scrapeSignals.get(key)?.set(result);
   notifyScrapesChanged(false);
@@ -273,8 +225,7 @@ export function updateLibraryEntries(fn: (entries: LibraryEntry[]) => LibraryEnt
 /** Changes the index, with several changes merged into one write. */
 export function updateLibraryIndex(fn: (current: LibraryIndex) => LibraryIndex) {
   const prevEntries = untracked(entriesState);
-  const current: LibraryIndex = { entries: prevEntries, scrapes: scrapesRecord };
-  const next = fn(current);
+  const next = fn({ entries: prevEntries, scrapes: scrapesRecord });
   batch(() => {
     if (next.entries !== prevEntries) {
       entriesDirty = true;
@@ -312,8 +263,8 @@ function parseIndex(raw: unknown): LibraryIndex | null {
   const r = raw as Record<string, unknown> | null;
   if (!r || typeof r !== "object" || r.version !== VERSION || !Array.isArray(r.entries)) return null;
   const entries: LibraryEntry[] = [];
-  for (let i = 0; i < r.entries.length; i++) {
-    const e = r.entries[i] as Record<string, unknown> | null;
+  for (const item of r.entries) {
+    const e = item as Record<string, unknown> | null;
     if (!e || !str(e.instance) || !str(e.itemId) || !str(e.title) || typeof e.root !== "string") continue;
     const manual = e.manual as Record<string, unknown> | null;
     const manualMedia = manual ? parseMedia(manual.media) : null;
@@ -331,12 +282,13 @@ function parseIndex(raw: unknown): LibraryIndex | null {
       manual: manual && manualMedia && str(manual.catalog) ? { catalog: manual.catalog as string, media: manualMedia, season: num(manual.season) } : null,
     });
   }
-  const scrapes: Record<string, ScrapeResult> = {};
+  const scrapes: Record<string, ScrapeResult> = Object.create(null) as Record<string, ScrapeResult>;
   if (r.scrapes && typeof r.scrapes === "object") {
     for (const [key, value] of Object.entries(r.scrapes as Record<string, unknown>)) {
       const s = value as Record<string, unknown> | null;
-      if (!s || !str(s.catalog)) continue;
-      scrapes[key] = { catalog: s.catalog as string, media: parseMedia(s.media), season: num(s.season), at: num(s.at) ?? 0 };
+      if (s && str(s.catalog)) {
+        scrapes[key] = { catalog: s.catalog as string, media: parseMedia(s.media), season: num(s.season), at: num(s.at) ?? 0 };
+      }
     }
   }
   return { entries, scrapes };

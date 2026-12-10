@@ -4,7 +4,7 @@
 // with no page watching but downloads still running (in the background too) it polls every 5 seconds, for the renewal:
 // when a cloud drive's signed direct link expires the native side marks the item renew, this resolves the stored episode once more and hands the new URL back (Downloads.renew),
 // and the download carries on from where it stopped (the transfer engine waiting up to 30 seconds for a renewal). A URL stating an expiry is renewed 1 minute before it rather than waiting for the expiry.
-import { batch, type Signal, signal, untracked } from "nsh";
+import { batch, computed, type Signal, signal, untracked } from "nsh";
 import type { Episode, PlayLine } from "ntv-native";
 import { type DownloadItem, Downloads, type DownloadState, type PlayMedia } from "ntv-player";
 import { playUrlOf, renewDue } from "../lib/playability";
@@ -47,6 +47,7 @@ export interface DownloadGroup {
 
 const POLL_ACTIVE = 1000;
 const POLL_IDLE = 5000;
+const RENEW_RETRY = 30_000;
 
 const items = signal<Download[]>([]);
 /** Fine-grained per-download signals created lazily by `downloadItemOf(id)` so only changing items notify UI chips. */
@@ -63,29 +64,17 @@ const renewing = new Set<string>();
  * while an early renewal (close to expiry) always waits, keeping a URL whose life is under a minute from being renewed constantly.
  */
 const lastRenew = new Map<string, { at: number; ok: boolean }>();
-const RENEW_RETRY = 30_000;
 
-/** Memoized O(1) download index and grouped view rebuilt only when `items()` reference changes. */
-let byIdCache: { list: Download[]; map: Map<string, Download> } | null = null;
-let groupsCache: { list: Download[]; groups: DownloadGroup[]; byMedia: Map<string, DownloadGroup> } | null = null;
+const isActive = (d: Pick<Download, "state">) => d.state === "downloading" || d.state === "queued";
 
-function indexById(): Map<string, Download> {
-  const list = items();
-  if (byIdCache !== null && byIdCache.list === list) return byIdCache.map;
-  const map = new Map<string, Download>();
-  for (let i = 0; i < list.length; i++) map.set(list[i].id, list[i]);
-  byIdCache = { list, map };
-  return map;
-}
+/** Memoized O(1) download index and grouped view rebuilt only when `items()` changes. */
+const byId = computed(() => new Map(items().map((d) => [d.id, d])));
 
-function groupsSnapshot(): { list: Download[]; groups: DownloadGroup[]; byMedia: Map<string, DownloadGroup> } {
-  const list = items();
-  if (groupsCache !== null && groupsCache.list === list) return groupsCache;
-  const sorted = list.slice().sort((a, b) => b.addedAt - a.addedAt);
+const groupsSnapshot = computed(() => {
+  const sorted = items().slice().sort((a, b) => b.addedAt - a.addedAt);
   const groups: DownloadGroup[] = [];
   const byMedia = new Map<string, DownloadGroup>();
-  for (let i = 0; i < sorted.length; i++) {
-    const d = sorted[i];
+  for (const d of sorted) {
     const key = mediaKeyOf(d.meta.media);
     let group = byMedia.get(key);
     if (!group) {
@@ -96,18 +85,15 @@ function groupsSnapshot(): { list: Download[]; groups: DownloadGroup[]; byMedia:
       group.items.push(d);
     }
   }
-  for (let i = 0; i < groups.length; i++) {
-    const g = groups[i].items;
+  for (const { items: g } of groups) {
     if (g.length > 1) {
       g.sort((a, b) => (a.meta.lineName < b.meta.lineName ? -1 : a.meta.lineName > b.meta.lineName ? 1 : a.meta.episodeIndex - b.meta.episodeIndex));
     }
   }
-  groupsCache = { list, groups, byMedia };
-  return groupsCache;
-}
+  return { groups, byMedia };
+});
 
 function syncItemSignals(nextById: Map<string, Download>) {
-  if (itemSignals.size === 0) return;
   for (const [id, sig] of itemSignals) {
     const next = nextById.get(id);
     if (untracked(sig) !== next) sig.set(next);
@@ -123,28 +109,23 @@ export const allDownloads = () => items();
 
 /** One episode's download in O(1); undefined without one. */
 export const downloadOf = (media: MediaKey, lineName: string, episodeIndex: number): Download | undefined =>
-  indexById().get(downloadId(media, lineName, episodeIndex));
+  byId().get(downloadId(media, lineName, episodeIndex));
 
 /** Fine-grained per-id download selector: only re-notifies when this specific download changes. */
 export function downloadItemOf(id: string): Download | undefined {
   let sig = itemSignals.get(id);
   if (!sig) {
-    const current = untracked(() => indexById().get(id));
-    sig = signal<Download | undefined>(current);
+    sig = signal<Download | undefined>(untracked(byId).get(id));
     itemSignals.set(id, sig);
   }
   return sig();
 }
 
 /** Grouped by media with the most recently added first and ordered inside a group by line name and episode index (O(D) memoized). */
-export function downloadGroups(): DownloadGroup[] {
-  return groupsSnapshot().groups;
-}
+export const downloadGroups = (): DownloadGroup[] => groupsSnapshot().groups;
 
 /** O(1) lookup of one media's download group; undefined when none exists. */
-export function downloadGroupOf(media: MediaKey): DownloadGroup | undefined {
-  return groupsSnapshot().byMedia.get(mediaKeyOf(media));
-}
+export const downloadGroupOf = (media: MediaKey): DownloadGroup | undefined => groupsSnapshot().byMedia.get(mediaKeyOf(media));
 
 /**
  * One media's finished episodes by line, for offline playback. The URL, headers and file identity are the ones from the download (the cache of a single file goes by its identity,
@@ -155,9 +136,7 @@ export function offlineLines(media: MediaKey): PlayLine[] {
   if (!group) return [];
   const lines: PlayLine[] = [];
   const byName = new Map<string, PlayLine>();
-  const groupItems = group.items;
-  for (let i = 0; i < groupItems.length; i++) {
-    const d = groupItems[i];
+  for (const d of group.items) {
     if (d.state !== "done") continue;
     let line = byName.get(d.meta.lineName);
     if (!line) {
@@ -212,27 +191,26 @@ export function resumeDownload(id: string) {
 }
 
 /** On app start-up: the download list is read once and, with something still running (left over from last time and carrying on), polling starts (which the renewal needs). */
-export function startDownloadPolling() {
-  poll();
+export const startDownloadPolling = () => poll();
+
+function commitRemoval(ids: readonly string[], next: Download[]) {
+  batch(() => {
+    items.set(next);
+    for (const id of ids) itemSignals.get(id)?.set(undefined);
+  });
 }
 
 export function removeDownload(id: string) {
   Downloads.remove(id);
   metaCache.delete(id);
-  const next = untracked(items).filter((d) => d.id !== id);
-  batch(() => {
-    items.set(next);
-    itemSignals.get(id)?.set(undefined);
-  });
+  commitRemoval([id], untracked(items).filter((d) => d.id !== id));
 }
 
 /** Deletes all of one media's downloads. */
 export function removeDownloads(media: MediaKey) {
-  const prev = untracked(items);
   const next: Download[] = [];
   const removedIds: string[] = [];
-  for (let i = 0; i < prev.length; i++) {
-    const d = prev[i];
+  for (const d of untracked(items)) {
     if (sameMedia(d.meta.media, media)) {
       Downloads.remove(d.id);
       metaCache.delete(d.id);
@@ -241,34 +219,21 @@ export function removeDownloads(media: MediaKey) {
       next.push(d);
     }
   }
-  if (removedIds.length === 0) return;
-  batch(() => {
-    items.set(next);
-    for (let i = 0; i < removedIds.length; i++) {
-      itemSignals.get(removedIds[i])?.set(undefined);
-    }
-  });
+  if (removedIds.length > 0) commitRemoval(removedIds, next);
 }
 
-let progressCache: { list: Download[]; value: number | null } | null = null;
-
 /** The average progress (0 to 1) of the running downloads (downloading, waiting); null without any (memoized single pass). */
-export function activeProgress(): number | null {
-  const list = items();
-  if (progressCache !== null && progressCache.list === list) return progressCache.value;
+export const activeProgress = computed<number | null>(() => {
   let count = 0;
   let sum = 0;
-  for (let i = 0; i < list.length; i++) {
-    const d = list[i];
-    if (d.state === "downloading" || d.state === "queued") {
+  for (const d of items()) {
+    if (isActive(d)) {
       count += 1;
       sum += d.percent;
     }
   }
-  const value = count === 0 ? null : sum / count / 100;
-  progressCache = { list, value };
-  return value;
-}
+  return count === 0 ? null : sum / count / 100;
+});
 
 /**
  * Starts polling when a page mounts, returning the stop function (one timer however many pages watch). The timer is not stopped when no page watches any more:
@@ -286,14 +251,7 @@ export function watchDownloads(): () => void {
 function poll() {
   clearTimeout(timer);
   void refresh().then(() => {
-    const list = untracked(items);
-    let active = false;
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].state === "downloading" || list[i].state === "queued") {
-        active = true;
-        break;
-      }
-    }
+    const active = untracked(items).some(isActive);
     if (watchers > 0) timer = setTimeout(poll, active ? POLL_ACTIVE : POLL_IDLE);
     else if (active) timer = setTimeout(poll, POLL_IDLE);
   });
@@ -302,13 +260,8 @@ function poll() {
 function sameHeaders(a: Record<string, string> | undefined, b: Record<string, string> | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  const aKeys = Object.keys(a);
-  if (aKeys.length !== Object.keys(b).length) return false;
-  for (let i = 0; i < aKeys.length; i++) {
-    const k = aKeys[i];
-    if (a[k] !== b[k]) return false;
-  }
-  return true;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
 /** Compares immutable/dynamic fields of two Download snapshots to preserve object identity when unchanged. */
@@ -336,14 +289,12 @@ function sameDownload(prev: Download, next: DownloadItem, meta: DownloadMeta): b
 export function refresh(): Promise<void> {
   return Promise.resolve(Downloads.list()).then((list) => {
     const prevList = untracked(items);
-    const prevById = byIdCache !== null && byIdCache.list === prevList ? byIdCache.map : new Map(prevList.map((d) => [d.id, d]));
-
+    const prevById = untracked(byId);
     const parsed: Download[] = [];
     const nextById = new Map<string, Download>();
     let changed = list.length !== prevList.length;
 
-    for (let i = 0; i < list.length; i++) {
-      const raw = list[i];
+    for (const raw of list) {
       const meta = parseMetaCached(raw.id, raw.meta);
       if (!meta || typeof raw.media?.url !== "string" || !raw.media.url) {
         if (raw.state !== "removing") removeUnreadable(raw.id);
@@ -351,29 +302,25 @@ export function refresh(): Promise<void> {
         continue;
       }
       const prev = prevById.get(raw.id);
-      let entry: Download;
-      if (prev && sameDownload(prev, raw, meta)) {
-        entry = prev;
-      } else {
-        entry = {
-          id: raw.id,
-          media: raw.media,
-          renew: raw.renew,
-          state: raw.state,
-          percent: raw.percent,
-          bytes: raw.bytes,
-          addedAt: raw.addedAt,
-          meta,
-        };
-        changed = true;
-      }
-      if (!changed && prevList[parsed.length] !== entry) changed = true;
+      const entry: Download =
+        prev && sameDownload(prev, raw, meta)
+          ? prev
+          : {
+              id: raw.id,
+              media: raw.media,
+              renew: raw.renew,
+              state: raw.state,
+              percent: raw.percent,
+              bytes: raw.bytes,
+              addedAt: raw.addedAt,
+              meta,
+            };
+      if (entry !== prev || (!changed && prevList[parsed.length] !== entry)) changed = true;
       parsed.push(entry);
       nextById.set(entry.id, entry);
     }
 
     if (parsed.length !== prevList.length) changed = true;
-
     // Prune stale metadata cache entries for deleted downloads.
     if (metaCache.size > nextById.size) {
       for (const id of metaCache.keys()) {
@@ -382,7 +329,6 @@ export function refresh(): Promise<void> {
     }
 
     if (changed) {
-      byIdCache = { list: parsed, map: nextById };
       batch(() => {
         items.set(parsed);
         syncItemSignals(nextById);
@@ -390,11 +336,9 @@ export function refresh(): Promise<void> {
     }
 
     const now = Date.now();
-    for (let i = 0; i < parsed.length; i++) {
-      const d = parsed[i];
-      const active = d.state === "downloading" || d.state === "queued";
+    for (const d of parsed) {
       if (d.renew) void renew(d, true);
-      else if (active && renewDue(d.media, now)) void renew(d, false);
+      else if (isActive(d) && renewDue(d.media, now)) void renew(d, false);
     }
   });
 }
@@ -417,14 +361,8 @@ function removeUnreadable(id: string) {
 export const sourceNameOf = (meta: DownloadMeta) => instanceById(meta.instance)?.name ?? meta.sourceName;
 
 /** The source name recorded when this media was downloaded on the source `instance` (used by offline playback after the source is deleted); undefined without a download. */
-export function downloadedSourceName(media: MediaKey, instance: string): string | undefined {
-  const group = downloadGroupOf(media);
-  if (!group) return undefined;
-  for (let i = 0; i < group.items.length; i++) {
-    if (group.items[i].meta.instance === instance) return group.items[i].meta.sourceName;
-  }
-  return undefined;
-}
+export const downloadedSourceName = (media: MediaKey, instance: string): string | undefined =>
+  downloadGroupOf(media)?.items.find((d) => d.meta.instance === instance)?.meta.sourceName;
 
 function parseMetaCached(id: string, raw: string): DownloadMeta | null {
   const cached = metaCache.get(id);

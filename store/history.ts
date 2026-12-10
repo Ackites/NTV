@@ -1,13 +1,13 @@
 // The playback history: one entry per media (media library plugin + entry) recording the playback source film used, the line, the episode and the position seen, most recent first and persisted on the device.
 // A different source keeps the same entry: resuming finds the line by name and the episode by name or index on the new source.
 // A multi-season show gets one entry recording the season last watched (the snapshot carrying the season number), which the detail page opens, and the other seasons have no resume position.
-import { computed } from "nsh";
+import { computed, untracked } from "nsh";
 import type { PlayLine } from "ntv-native";
+import { t } from "../lib/i18n";
 import { firstPlayableLine, lineCanPlay } from "../lib/playability";
 import { formatDuration } from "../lib/time";
 import { persisted } from "./persist";
 import { isSnapshot, type MediaKey, type MediaSnapshot, sameShow, showKeyOf } from "./snapshot";
-import { t } from "../lib/i18n";
 
 export interface HistoryEntry {
   media: MediaSnapshot;
@@ -26,52 +26,36 @@ export interface HistoryEntry {
 
 /** The most entries kept. */
 const MAX_ENTRIES = 200;
-
 /** Less than this many seconds left counts as watched. */
 const FINISH_MARGIN = 15;
 
 const state = persisted<HistoryEntry[]>("ntv.history.v3", [], parseEntries);
 
 /** Memoized O(1) lookup index keyed by `showKeyOf(entry.media)`. */
-let historyIndex: { list: HistoryEntry[]; byShow: Map<string, HistoryEntry> } | null = null;
-
-function indexByShow(): Map<string, HistoryEntry> {
-  const list = state.get();
-  if (historyIndex !== null && historyIndex.list === list) return historyIndex.byShow;
+const indexByShow = computed(() => {
   const byShow = new Map<string, HistoryEntry>();
-  for (let i = 0; i < list.length; i++) {
-    const e = list[i];
+  for (const e of state.get()) {
     const key = showKeyOf(e.media);
     if (!byShow.has(key)) byShow.set(key, e);
   }
-  historyIndex = { list, byShow };
   return byShow;
-}
+});
 
-/** Fine-grained derived booleans/counts (equality-deduplicated so periodic playback ticks do not re-trigger Home/Mine). */
-const hasHistoryMemo = computed(() => state.get().length > 0);
-const historyCountMemo = computed(() => state.get().length);
-
-/** Whether any playback history exists (does not re-notify on progress updates once non-empty). */
-export const hasHistory = (): boolean => hasHistoryMemo();
-
-/** Number of history entries (does not re-notify when updating an existing show's progress). */
-export const historyCount = (): number => historyCountMemo();
-
+/** Whether any playback history exists (equality-deduplicated so periodic playback ticks do not re-notify). */
+export const hasHistory = computed(() => state.get().length > 0);
+/** Number of history entries (equality-deduplicated so progress updates do not re-notify). */
+export const historyCount = computed(() => state.get().length);
 /** The whole history, most recent first. */
 export const allHistory = () => state.get();
 
 /** One media's history in O(1) (this season of a multi-season show); null without one. */
 export function historyOf(m: MediaKey): HistoryEntry | null {
   const entry = indexByShow().get(showKeyOf(m));
-  if (!entry) return null;
-  return (entry.media.season ?? null) === (m.season ?? null) ? entry : null;
+  return entry && (entry.media.season ?? null) === (m.season ?? null) ? entry : null;
 }
 
 /** The season of a show last watched in O(1); null when never watched or without seasons. */
-export function lastSeasonOf(m: MediaKey): number | null {
-  return indexByShow().get(showKeyOf(m))?.media.season ?? null;
-}
+export const lastSeasonOf = (m: MediaKey): number | null => indexByShow().get(showKeyOf(m))?.media.season ?? null;
 
 /** Records (or updates) a media's progress and moves it to the front (replacing the show's earlier entry for a multi-season show). */
 export function recordHistory(entry: Omit<HistoryEntry, "updatedAt">) {
@@ -92,21 +76,11 @@ export function recordHistory(entry: Omit<HistoryEntry, "updatedAt">) {
 }
 
 export function removeHistory(m: MediaKey) {
-  state.update((list) => {
-    let found = false;
-    for (let i = 0; i < list.length; i++) {
-      if (sameShow(list[i].media, m)) {
-        found = true;
-        break;
-      }
-    }
-    return found ? list.filter((e) => !sameShow(e.media, m)) : list;
-  });
+  if (!untracked(indexByShow).has(showKeyOf(m))) return;
+  state.update((list) => list.filter((e) => !sameShow(e.media, m)));
 }
 
-export function clearHistory() {
-  state.set([]);
-}
+export const clearHistory = () => state.set([]);
 
 /** Whether this episode is finished. */
 const isFinished = (e: HistoryEntry) => e.duration > 0 && e.position >= e.duration - FINISH_MARGIN;
@@ -140,7 +114,7 @@ export function resumeTarget(lines: readonly PlayLine[], entry: HistoryEntry): R
   let episode = episodes.findIndex((e) => e.name === entry.episodeName);
   if (episode < 0) episode = Math.min(Math.max(entry.episodeIndex, 0), episodes.length - 1);
   if (!isFinished(entry)) return { line, episode, position: entry.position };
-  return episode + 1 < episodes.length ? { line, episode: episode + 1, position: 0 } : { line, episode, position: 0 };
+  return { line, episode: episode + 1 < episodes.length ? episode + 1 : episode, position: 0 };
 }
 
 function isEntry(value: unknown): value is HistoryEntry {
@@ -161,6 +135,5 @@ function isEntry(value: unknown): value is HistoryEntry {
 
 /** Validates the stored data: not an array is dropped entirely and individually damaged entries are skipped. */
 function parseEntries(raw: unknown): HistoryEntry[] | null {
-  if (!Array.isArray(raw)) return null;
-  return raw.filter(isEntry).slice(0, MAX_ENTRIES);
+  return Array.isArray(raw) ? raw.filter(isEntry).slice(0, MAX_ENTRIES) : null;
 }

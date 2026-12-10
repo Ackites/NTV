@@ -16,10 +16,8 @@ import { t, uiLanguage } from "./i18n";
 
 /** The index format's version, which has to match (a newer app cannot read it and an older one lacks the capability grouping). */
 export const INDEX_FORMAT = 2;
-
 /** The recognized capabilities (the same as a plugin manifest's @provides). */
 const CAPABILITIES: readonly Capability[] = ["catalog", "source", "resolver", "theme"];
-
 /** At most this many entries are read. */
 const MAX_ENTRIES = 200;
 
@@ -39,7 +37,6 @@ export interface PluginIndex {
 }
 
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
-
 /** `key` in `language` (`"name:en"`), else the plain one. */
 const localized = (o: Record<string, unknown>, key: string, language: string) => text(o[`${key}:${language}`]) ?? text(o[key]);
 
@@ -58,12 +55,8 @@ export function parseIndex(source: string, baseUrl: string, language: string = u
   }
   if (typeof raw !== "object" || raw === null || !("ntvPluginIndex" in raw)) return null;
   const r = raw as Record<string, unknown>;
-  if (typeof r.ntvPluginIndex !== "number" || r.ntvPluginIndex > INDEX_FORMAT) {
-    throw new Error(t("plugins.index.too_new"));
-  }
-  if (r.ntvPluginIndex < INDEX_FORMAT) {
-    throw new Error(t("plugins.index.too_old"));
-  }
+  if (typeof r.ntvPluginIndex !== "number" || r.ntvPluginIndex > INDEX_FORMAT) throw new Error(t("plugins.index.too_new"));
+  if (r.ntvPluginIndex < INDEX_FORMAT) throw new Error(t("plugins.index.too_old"));
   const name = text(r.name);
   if (!name) throw new Error(t("plugins.index.no_name"));
   if (!Array.isArray(r.plugins)) throw new Error(t("plugins.index.no_plugins"));
@@ -84,8 +77,7 @@ export function parseIndex(source: string, baseUrl: string, language: string = u
 /** The capability list: recognized ones only, deduplicated and in written order, empty when it is not an array. */
 function capabilities(value: unknown): Capability[] {
   if (!Array.isArray(value)) return [];
-  const known = value.filter((v): v is Capability => typeof v === "string" && (CAPABILITIES as string[]).includes(v));
-  return [...new Set(known)];
+  return [...new Set(value.filter((v): v is Capability => typeof v === "string" && (CAPABILITIES as string[]).includes(v)))];
 }
 
 /** A URL relative to the repository file becomes absolute, null when it is not http(s). */

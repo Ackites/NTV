@@ -17,29 +17,24 @@ export const castDevices = () => devices();
 export const castStatus = () => status();
 
 /** Starts searching for devices (about 4 seconds) and refreshes the list while it runs. */
-export function searchDevices() {
+export const searchDevices = () => {
   void Promise.resolve(Cast.discover()).then(pollDevices);
-}
+};
 
-function sameDevices(a: CastDevices, b: CastDevices): boolean {
-  if (a.searching !== b.searching || a.error !== b.error || a.devices.length !== b.devices.length) return false;
-  for (let i = 0; i < a.devices.length; i++) {
-    if (a.devices[i].id !== b.devices[i].id || a.devices[i].name !== b.devices[i].name) return false;
-  }
-  return true;
-}
+const sameDevices = (a: CastDevices, b: CastDevices) =>
+  a.searching === b.searching &&
+  a.error === b.error &&
+  a.devices.length === b.devices.length &&
+  a.devices.every((d, i) => d.id === b.devices[i].id && d.name === b.devices[i].name);
 
-function sameStatus(a: CastStatus, b: CastStatus): boolean {
-  return (
-    a.state === b.state &&
-    a.device === b.device &&
-    a.deviceName === b.deviceName &&
-    a.position === b.position &&
-    a.duration === b.duration &&
-    a.volume === b.volume &&
-    a.error === b.error
-  );
-}
+const sameStatus = (a: CastStatus, b: CastStatus) =>
+  a.state === b.state &&
+  a.device === b.device &&
+  a.deviceName === b.deviceName &&
+  a.position === b.position &&
+  a.duration === b.duration &&
+  a.volume === b.volume &&
+  a.error === b.error;
 
 function pollDevices() {
   clearTimeout(deviceTimer);
@@ -66,22 +61,17 @@ export async function startCast(request: CastRequest) {
   pollStatus();
 }
 
-export function castPlay() {
-  void Cast.play();
-}
-
-export function castPause() {
-  void Cast.pause();
-}
+export const castPlay = () => void Cast.play();
+export const castPause = () => void Cast.pause();
 
 export function castSeek(seconds: number) {
   void Cast.seek(seconds);
-  status.set({ ...status(), position: seconds });
+  status.set({ ...untracked(status), position: seconds });
 }
 
 export function castVolume(volume: number) {
   void Cast.volume(volume);
-  status.set({ ...status(), volume });
+  status.set({ ...untracked(status), volume });
 }
 
 export function stopCast() {

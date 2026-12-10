@@ -9,13 +9,14 @@
 import type { Media, MediaKind } from "ntv-native";
 import { untracked } from "nsh";
 import { fetchSearch, primaryCatalog } from "../../store/catalog";
-import { peekScrape, recordScrape, type ScrapedMedia, type ScrapeResult, trackScrapes } from "../../store/library-index";
+import { peekScrape, recordScrape, type ScrapedMedia, type ScrapeResult } from "../../store/library-index";
 import type { Plugin } from "../../store/plugins";
+import { createLimiter } from "../async";
+import { t } from "../i18n";
 import { searchKeywords } from "../match/keywords";
 import { compareMatch, createReverseMatcher, type Match } from "../match/score";
 import { titleTarget } from "../match/target";
 import { normalizeName, parseTitle } from "../match/title";
-import { t } from "../i18n";
 
 /** One film to scrape. */
 export interface ScrapeQuery {
@@ -34,17 +35,8 @@ const ALIAS_SEARCHES = 2;
 export const scrapeKey = (catalog: string, q: ScrapeQuery) =>
   `${catalog}|${normalizeName(q.title)}|${q.year ?? ""}|${q.kind ?? ""}`;
 
-/** The existing scrape result (from the current home source); undefined when never scraped. */
-export function scraped(q: ScrapeQuery): ScrapeResult | undefined {
-  trackScrapes();
-  return peekScrape(scrapeKey(primaryCatalog().manifest.id, q));
-}
-
 const running = new Map<string, Promise<ScrapeResult>>();
-/** O(1) head-indexed FIFO queue (avoids O(Q^2) Array.shift on thousands of pending library scrapes). */
-const waiting: Array<() => void> = [];
-let waitHead = 0;
-let active = 0;
+const runLimited = createLimiter(CONCURRENCY);
 
 /** Scrapes one film, using an existing result and otherwise queueing a search in the library. A failure (network, plugin error) is not recorded and is retried next time.
  * One queued while the home source changes is no longer searched (it ends as a failure and is not recorded): the library rescrapes against the new source (scrapePending),
@@ -60,7 +52,7 @@ export function scrapeFor(plugin: Plugin, q: ScrapeQuery, key: string): Promise<
   if (known !== undefined) return Promise.resolve(known);
   const pending = running.get(key);
   if (pending !== undefined) return pending;
-  const job = queued(async () => {
+  const job = runLimited(async () => {
     if (untracked(primaryCatalog).manifest.id !== plugin.manifest.id) throw new Error(t("library.home_source_changed"));
     const found = await lookup(plugin, q);
     const result: ScrapeResult = { catalog: plugin.manifest.id, media: found?.media ?? null, season: found?.season ?? null, at: Date.now() };
@@ -71,33 +63,6 @@ export function scrapeFor(plugin: Plugin, q: ScrapeQuery, key: string): Promise<
   return job;
 }
 
-/** Queue execution, at most CONCURRENCY at a time, with O(1) amortized dequeue. */
-function queued<T>(task: () => Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const start = () => {
-      active += 1;
-      task()
-        .then(resolve, reject)
-        .finally(() => {
-          active -= 1;
-          if (waitHead < waiting.length) {
-            const next = waiting[waitHead++];
-            if (waitHead >= waiting.length) {
-              waiting.length = 0;
-              waitHead = 0;
-            } else if (waitHead >= 256) {
-              waiting.splice(0, waitHead);
-              waitHead = 0;
-            }
-            next();
-          }
-        });
-    };
-    if (active < CONCURRENCY) start();
-    else waiting.push(start);
-  });
-}
-
 /**
  * Which keywords to search: first the title's several forms (lib/match/keywords) and then the alternative titles (the English name recognized on a cloud drive and the folder name,
  * since a Chinese title scribbled on a folder finds nothing where the English release name often does).
@@ -105,18 +70,17 @@ function queued<T>(task: () => Promise<T>): Promise<T> {
 function lookupKeywords(q: ScrapeQuery, season: number | null): string[] {
   const keywords = searchKeywords({ ...titleTarget(q.title), season: season && season > 0 ? season : null });
   if (q.aliases.length === 0) return keywords;
-  const seen = new Set<string>();
-  for (let i = 0; i < keywords.length; i++) seen.add(keywords[i].toLowerCase());
+  const seen = new Set(keywords.map((k) => k.toLowerCase()));
   const out = keywords.slice();
   let added = 0;
-  for (let i = 0; i < q.aliases.length && added < ALIAS_SEARCHES; i++) {
-    const a = q.aliases[i].trim();
-    if (!a) continue;
+  for (const raw of q.aliases) {
+    if (added >= ALIAS_SEARCHES) break;
+    const a = raw.trim();
     const lower = a.toLowerCase();
-    if (seen.has(lower)) continue;
+    if (!a || seen.has(lower)) continue;
     seen.add(lower);
     out.push(a);
-    added++;
+    added += 1;
   }
   return out;
 }
@@ -127,12 +91,9 @@ async function lookup(plugin: Plugin, q: ScrapeQuery): Promise<{ media: ScrapedM
   // Parse the film's title and aliases once and reuse across all search candidates.
   const scoreCandidate = createReverseMatcher({ title: q.title, aliases: q.aliases, year: q.year, kind: q.kind, season });
   let best: { media: Media; match: Match } | null = null;
-  const keywords = lookupKeywords(q, season);
-  for (let k = 0; k < keywords.length; k++) {
-    const page = await fetchSearch(plugin, keywords[k], 1);
-    const items = page.items;
-    for (let i = 0; i < items.length; i++) {
-      const media = items[i];
+  for (const keyword of lookupKeywords(q, season)) {
+    const page = await fetchSearch(plugin, keyword, 1);
+    for (const media of page.items) {
       const match = scoreCandidate(media);
       if (match && (!best || compareMatch(match, best.match) > 0)) best = { media, match };
     }

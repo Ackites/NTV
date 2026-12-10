@@ -7,28 +7,29 @@ import { type PluginRef, Plugins } from "ntv-native";
 
 let nextTicket = 1;
 
-/** The reference carrying the cancellation token: the call is cancelled when `signal` aborts. Without a `signal` it is returned as it is (not cancellable). */
-export function cancellable(ref: PluginRef, signal?: AbortSignal | null): PluginRef {
-  if (!signal) return ref;
+function bindSignal(ref: PluginRef, signal: AbortSignal): { bound: PluginRef; detach?: () => void } {
   const ticket = nextTicket;
   nextTicket = nextTicket >= 0x7fffffff ? 1 : nextTicket + 1;
-  if (signal.aborted) Plugins.cancel(ticket);
-  else signal.addEventListener("abort", () => Plugins.cancel(ticket), { once: true });
-  return { ...ref, cancel: ticket };
+  const bound = { ...ref, cancel: ticket };
+  if (signal.aborted) {
+    Plugins.cancel(ticket);
+    return { bound };
+  }
+  const onAbort = () => Plugins.cancel(ticket);
+  signal.addEventListener("abort", onAbort, { once: true });
+  return { bound, detach: () => signal.removeEventListener("abort", onAbort) };
+}
+
+/** The reference carrying the cancellation token: the call is cancelled when `signal` aborts. Without a `signal` it is returned as it is (not cancellable). */
+export function cancellable(ref: PluginRef, signal?: AbortSignal | null): PluginRef {
+  return signal ? bindSignal(ref, signal).bound : ref;
 }
 
 /** Runs an async plugin call with automatic abort-listener detachment on completion (prevents listener accumulation on long-lived signals). */
 export function withCancel<T>(ref: PluginRef, signal: AbortSignal | null | undefined, run: (bound: PluginRef) => Promise<T>): Promise<T> {
   if (!signal) return run(ref);
-  const ticket = nextTicket;
-  nextTicket = nextTicket >= 0x7fffffff ? 1 : nextTicket + 1;
-  if (signal.aborted) {
-    Plugins.cancel(ticket);
-    return run({ ...ref, cancel: ticket });
-  }
-  const onAbort = () => Plugins.cancel(ticket);
-  signal.addEventListener("abort", onAbort, { once: true });
-  return run({ ...ref, cancel: ticket }).finally(() => signal.removeEventListener("abort", onAbort));
+  const { bound, detach } = bindSignal(ref, signal);
+  return detach ? run(bound).finally(detach) : run(bound);
 }
 
 /**

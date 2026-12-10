@@ -10,13 +10,13 @@
 // - when to scan: after adding a directory, on start-up with a full pass once more than a day has passed since the last complete one, and from the library page's refresh button.
 import { Sources } from "ntv-native";
 import { signal, untracked } from "nsh";
-import { errorMessage } from "../error";
 import { primaryCatalog } from "../../store/catalog";
 import { activate, allInstances, instanceById } from "../../store/instances";
-import { type LibraryEntry, libraryEntries, peekScrape, updateLibraryEntries } from "../../store/library-index";
-import { merged, walk } from "./walk";
 import { lastScanAt, libraryRoots, type LibraryRoot, markScanned, markWithin, pruneRoots, removeRoot, sameRoot } from "../../store/library";
+import { type LibraryEntry, libraryEntries, peekScrape, updateLibraryEntries } from "../../store/library-index";
+import { errorMessage } from "../error";
 import { scrapeFor, scrapeKey } from "./scrape";
+import { merged, walk } from "./walk";
 
 /** The interval of the automatic scan: one day. */
 const AUTO_INTERVAL = 24 * 60 * 60 * 1000;
@@ -34,16 +34,19 @@ export const scanningRoot = (r: LibraryRoot) => scanningRoots().includes(rootKey
 export const scanFailure = (r: LibraryRoot) => failures()[rootKey(r)] ?? null;
 
 /** The query used for scraping: a film's title, year and kind. */
-export const queryOf = (e: Pick<LibraryEntry, "title" | "aliases" | "year" | "kind">) => ({ title: e.title, aliases: e.aliases, year: e.year, kind: e.kind });
+export const queryOf = (e: Pick<LibraryEntry, "title" | "aliases" | "year" | "kind">) => ({
+  title: e.title,
+  aliases: e.aliases,
+  year: e.year,
+  kind: e.kind,
+});
 
 /** Every film in the library without a match picked by hand and not scraped yet is scraped (queued, at most 2 at a time, deduplicated per scrape key). Changing the home source rescrapes against the new one. */
 export function scrapePending() {
   const plugin = untracked(primaryCatalog);
   const catalogId = plugin.manifest.id;
-  const entries = untracked(libraryEntries);
   const queuedKeys = new Set<string>();
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
+  for (const e of untracked(libraryEntries)) {
     if (e.manual) continue;
     const key = scrapeKey(catalogId, e);
     if (queuedKeys.has(key) || peekScrape(key) !== undefined) continue;
@@ -55,19 +58,11 @@ export function scrapePending() {
 /** Scans every directory, without scanning one already being scanned again. */
 export async function scanLibrary() {
   // A deleted source: its directories and films go together (O(1) Set membership check)
-  const alive = new Set<string>();
-  for (const inst of untracked(allInstances)) alive.add(inst.id);
+  const alive = new Set(untracked(allInstances).map((i) => i.id));
   pruneRoots((id) => alive.has(id));
-  updateLibraryEntries((entries) => {
-    let stale = false;
-    for (let i = 0; i < entries.length; i++) {
-      if (!alive.has(entries[i].instance)) {
-        stale = true;
-        break;
-      }
-    }
-    return stale ? entries.filter((e) => alive.has(e.instance)) : entries;
-  });
+  updateLibraryEntries((entries) =>
+    entries.some((e) => !alive.has(e.instance)) ? entries.filter((e) => alive.has(e.instance)) : entries,
+  );
   await Promise.all(untracked(libraryRoots).map((r) => scanRootInternal(r, false)));
   scrapePending();
   markScanned(Date.now());
@@ -81,9 +76,7 @@ export function autoScan() {
 }
 
 /** Scans one directory, doing nothing while the source is disabled or unavailable. */
-export async function scanRoot(root: Pick<LibraryRoot, "instance" | "path">) {
-  await scanRootInternal(root, true);
-}
+export const scanRoot = (root: Pick<LibraryRoot, "instance" | "path">) => scanRootInternal(root, true);
 
 async function scanRootInternal(root: Pick<LibraryRoot, "instance" | "path">, triggerScrape: boolean) {
   const key = rootKey(root);
@@ -94,10 +87,11 @@ async function scanRootInternal(root: Pick<LibraryRoot, "instance" | "path">, tr
   scanningRoots.update((list) => [...list, key]);
   try {
     // Another library directory of the same source: skipped here since it scans itself
-    const others = new Set<string>();
-    for (const r of untracked(libraryRoots)) {
-      if (r.instance === root.instance && r.path !== root.path) others.add(r.path);
-    }
+    const others = new Set(
+      untracked(libraryRoots)
+        .filter((r) => r.instance === root.instance && r.path !== root.path)
+        .map((r) => r.path),
+    );
     const { items, complete, skipped } = await walk((path) => Sources.browse(source.ref, path), root.path, others);
     // The user deleted the directory while it was scanned: nothing is written back
     if (!untracked(libraryRoots).some((r) => sameRoot(r, root))) return;

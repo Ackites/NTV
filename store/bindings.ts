@@ -26,20 +26,16 @@ export const sameBinding = (a: Binding, b: Binding) => a.instance === b.instance
 /** Remembers (or replaces) a binding, writing nothing when it matches the existing one. */
 export function setBinding(m: MediaKey, binding: Binding) {
   const key = mediaKeyOf(m);
-  const current = state.get()[key];
-  if (current && sameBinding(current, binding)) return;
-  state.update((all) => ({ ...all, [key]: binding }));
+  state.update((all) => (all[key] && sameBinding(all[key], binding) ? all : { ...all, [key]: binding }));
 }
 
 /** Forgets a binding, so the next tap on "播放" matches by title again. */
 export function removeBinding(m: MediaKey) {
   const key = mediaKeyOf(m);
-  if (!(key in state.get())) return;
   state.update((all) => {
     if (!(key in all)) return all;
-    const next = { ...all };
-    delete next[key];
-    return next;
+    const { [key]: _removed, ...rest } = all;
+    return rest;
   });
 }
 

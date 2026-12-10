@@ -9,11 +9,9 @@ import { AsyncTtlCache } from "./cache";
 import { withCancel } from "./cancel";
 import { uiLanguage } from "./i18n";
 
-const SEARCH_TTL_MS = 60_000;
-const DETAIL_TTL_MS = 60_000;
-
-const searchCache = new AsyncTtlCache<SourcePage>(128, SEARCH_TTL_MS);
-const detailCache = new AsyncTtlCache<SourceDetail | null>(64, DETAIL_TTL_MS);
+const TTL_MS = 60_000;
+const searchCache = new AsyncTtlCache<SourcePage>(128, TTL_MS);
+const detailCache = new AsyncTtlCache<SourceDetail | null>(64, TTL_MS);
 
 /** Cached key prefix per ActiveInstance object identity (ActiveInstance is rebuilt whenever instance/plugin/settings/lang changes). */
 const instancePrefixCache = new WeakMap<ActiveInstance, string>();
@@ -30,32 +28,28 @@ function prefixOf(source: ActiveInstance): string {
 }
 
 /** Searches a playback source with TTL caching and in-flight request coalescing. */
-export function cachedSourceSearch(
+export const cachedSourceSearch = (
   source: ActiveInstance,
   keyword: string,
   page: number,
   signal?: AbortSignal,
   bypass?: boolean,
-): Promise<SourcePage> {
-  const key = `s|${prefixOf(source)}|${page}|${keyword}`;
-  return searchCache.getOrLoad(
-    key,
+): Promise<SourcePage> =>
+  searchCache.getOrLoad(
+    `s|${prefixOf(source)}|${page}|${keyword}`,
     (inner) => withCancel(source.ref, inner, (ref) => Sources.search(ref, keyword, page)),
     { signal, bypass },
   );
-}
 
 /** Fetches a playback source film's detail with TTL caching and in-flight coalescing (null/errors are not cached). */
-export function cachedSourceDetail(
+export const cachedSourceDetail = (
   source: ActiveInstance,
   itemId: string,
   signal?: AbortSignal,
   bypass?: boolean,
-): Promise<SourceDetail | null> {
-  const key = `d|${prefixOf(source)}|${itemId}`;
-  return detailCache.getOrLoad(
-    key,
+): Promise<SourceDetail | null> =>
+  detailCache.getOrLoad(
+    `d|${prefixOf(source)}|${itemId}`,
     (inner) => withCancel(source.ref, inner, (ref) => Sources.detail(ref, itemId)),
-    { signal, bypass, ttlMs: DETAIL_TTL_MS, shouldCache: (detail) => detail !== null },
+    { signal, bypass, shouldCache: (detail) => detail !== null },
   );
-}

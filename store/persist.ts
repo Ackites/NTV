@@ -44,8 +44,7 @@ function scheduleHydration(item: PendingHydration) {
       ),
     ).then((results) => {
       batch(() => {
-        for (let i = 0; i < results.length; i++) {
-          const { entry, raw } = results[i];
+        for (const { entry, raw } of results) {
           if (raw !== null) entry.apply(raw);
           entry.finish();
         }
@@ -107,8 +106,7 @@ export function persisted<T>(key: string, initial: T, parse: (raw: unknown) => T
     update: (fn) => {
       const current = untracked(value);
       const next = fn(current);
-      if (Object.is(current, next)) return;
-      set(next);
+      if (!Object.is(current, next)) set(next);
     },
     loaded: () => loaded(),
   };

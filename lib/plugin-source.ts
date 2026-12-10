@@ -2,11 +2,10 @@
 import { type Capability, type PluginManifest, Plugins } from "ntv-native";
 import { errorMessage } from "./error";
 import { t, uiLanguage } from "./i18n";
-import { readAtMost, TooLargeBody } from "./read-limit";
+import { fetchLimited, TooLargeBody } from "./read-limit";
 
 /** The size limit of a plugin file (bytes): the built-in ones are only tens of KB and anything beyond is mostly not a plugin. */
 export const MAX_SIZE = 512 * 1024;
-
 /** The download timeout (ms). */
 const TIMEOUT = 20_000;
 
@@ -19,18 +18,7 @@ export interface Downloaded {
 }
 
 /** A capability's name as the user sees it. */
-export function capabilityLabel(capability: Capability): string {
-  switch (capability) {
-    case "catalog":
-      return t("plugins.capability.catalog");
-    case "source":
-      return t("plugins.capability.source");
-    case "resolver":
-      return t("plugins.capability.resolver");
-    case "theme":
-      return t("plugins.capability.theme");
-  }
-}
+export const capabilityLabel = (capability: Capability): string => t(`plugins.capability.${capability}`);
 
 /**
  * Tidies the URL the user filled in: surrounding whitespace trimmed and http(s) only accepted,
@@ -56,16 +44,12 @@ class TooLarge extends Error {
  * before the body is read, and the download stops as soon as more than that arrives.
  */
 export async function downloadText(url: string): Promise<string> {
-  let body: Blob;
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT) });
-    if (!response.ok) throw new Error(t("common.http_status", { status: response.status }));
-    body = await readAtMost(response, MAX_SIZE);
+    return await (await fetchLimited(url, MAX_SIZE, TIMEOUT)).text();
   } catch (e) {
     if (e instanceof TooLargeBody) throw new TooLarge();
     throw new Error(t("downloads.failed_reason", { reason: errorMessage(e) }));
   }
-  return body.text();
 }
 
 /** Whether what was pasted is a plugin script (with an `==NTVPlugin==` declaration block) rather than a URL. */

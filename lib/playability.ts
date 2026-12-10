@@ -12,48 +12,19 @@ import { cancellable } from "./cancel";
 import { t } from "./i18n";
 
 const MAX_HOST_CACHE = 512;
+const SIMPLE_ORIGIN = /^https?:\/\/[a-z0-9.-]+(?=[/?#]|$)/;
 
 /** The match results remembered per host: @match only looks at the host and a show of a thousand episodes usually shares one, so Rust is not asked for every episode. Changing the resolver plugins (or their order or enablement) drops it. */
 let memoVersion = -1;
 const memoByHost = new Map<string, Plugin | null>();
 
-/** Fast zero-alloc `scheme://hostname` extractor for standard http(s) URLs, falling back to WHATWG `new URL` for exotic inputs (userinfo, IPv6, uppercase/non-ASCII). */
+/** Fast `scheme://hostname` extractor for standard http(s) URLs, falling back to WHATWG `new URL` for userinfo, ports, IPv6, or uppercase/non-ASCII. */
 function extractSchemeHost(url: string): string | null {
-  let schemeEnd = -1;
-  let hostStart = 0;
-  if (url.startsWith("https://")) {
-    schemeEnd = 5;
-    hostStart = 8;
-  } else if (url.startsWith("http://")) {
-    schemeEnd = 4;
-    hostStart = 7;
-  }
-  if (schemeEnd > 0) {
-    let i = hostStart;
-    const len = url.length;
-    let exotic = false;
-    while (i < len) {
-      const c = url.charCodeAt(i);
-      if (c === 47 || c === 63 || c === 35) break; // / ? #
-      if (
-        (c >= 97 && c <= 122) || // a-z
-        (c >= 48 && c <= 57) || // 0-9
-        c === 46 || // .
-        c === 45 // -
-      ) {
-        i++;
-      } else {
-        exotic = true;
-        break;
-      }
-    }
-    if (!exotic && i > hostStart) {
-      return url.slice(0, i);
-    }
-  }
+  const match = SIMPLE_ORIGIN.exec(url);
+  if (match) return match[0];
   try {
-    const parsed = new URL(url);
-    return `${parsed.protocol}//${parsed.hostname}`;
+    const { protocol, hostname } = new URL(url);
+    return `${protocol}//${hostname}`;
   } catch {
     return null;
   }
@@ -72,13 +43,7 @@ export function resolverFor(url: string): Plugin | null {
   }
   let hit = memoByHost.get(host);
   if (hit === undefined) {
-    hit = null;
-    for (let i = 0; i < resolvers.length; i++) {
-      if (Plugins.hostAllowed(resolvers[i].manifest.matches, url)) {
-        hit = resolvers[i];
-        break;
-      }
-    }
+    hit = resolvers.find((r) => Plugins.hostAllowed(r.manifest.matches, url)) ?? null;
     if (memoByHost.size >= MAX_HOST_CACHE) memoByHost.clear();
     memoByHost.set(host, hit);
   }
@@ -102,16 +67,13 @@ export const RENEW_AHEAD = 60_000;
 export const renewDue = (media: PlayMedia, now = Date.now()): boolean =>
   media.renewable && media.expiresAt != null && media.expiresAt - RENEW_AHEAD <= now;
 
-/** The episode handed to the player, downloads and casting. */
-export type PlayUrl = PlayMedia;
-
 /**
  * An episode's playback URL: a directly playable one is used as it is, a `resolve` one goes to the playback source instance `instance` that provides it (source.resolve, with the instance's settings)
  * and the rest to a web resolver. The resolved headers win (overriding the episode's by name) and the resolved connection count is used when given.
  * The file identity is the episode's key (its URL when absent): a resolved signed direct link differs every time while the identity stays. A resolved URL is renewable (resolved once more after expiry).
  * External subtitles: resolved ones are used when given (a signed URL usually changes with the video) and the episode's own otherwise.
  */
-export async function playUrlOf(episode: Episode, instance: string, signal?: AbortSignal): Promise<PlayUrl> {
+export async function playUrlOf(episode: Episode, instance: string, signal?: AbortSignal): Promise<PlayMedia> {
   const key = episode.key || episode.url;
   if (episode.playable) {
     return {

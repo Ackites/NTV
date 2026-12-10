@@ -34,44 +34,19 @@ const normCache = new GenerationalCache<string, string>(CACHE_SIZE);
 
 /** Zero width and soft hyphen characters, which turn up in resource sites' titles now and then. */
 const INVISIBLE = /[\u200b-\u200f\u2060\ufeff\u00ad]/g;
-
 /** Whitespace, punctuation and symbols. */
 const PUNCTUATION = /[\p{P}\p{S}\s]/gu;
-
-/** Hoisted trailing whitespace/punctuation trimmer used inside stripTags. */
 const TRAILING_PUNCT_WS = /[\s\p{P}]+$/u;
-
-/** Hoisted integer check for parseNumber. */
 const DIGITS_ONLY = /^\d+$/;
-
-/** Hoisted Han script test for hasHan. */
 const HAN_RE = /\p{Script=Han}/u;
-
-/** Hoisted Chinese digit lookup table for parseNumber. */
-const CHINESE_DIGITS: Record<string, number> = {
-  零: 0,
-  〇: 0,
-  一: 1,
-  二: 2,
-  两: 2,
-  三: 3,
-  四: 4,
-  五: 5,
-  六: 6,
-  七: 7,
-  八: 8,
-  九: 9,
-};
+const CHINESE_DIGITS: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 
 /** "第N季" and "第N部" with Chinese or Arabic numerals. */
 const NTH_SEASON = /第\s*([0-9]{1,3}|[零〇一二两三四五六七八九十百]{1,4})\s*[季部]/;
-
 /** The English season numbers: season 2, series 2 and s02 (with no letter or digit before or after the s). */
 const EN_SEASON = /(?:\bseason|\bseries)\s*(\d{1,2})\b|(?<![a-z0-9])s(\d{1,2})(?![a-z0-9])/;
-
 /** The forms naming no season. */
 const FINAL_SEASON = /完结季|最终季|final\s*season/;
-
 /** Matched brackets with their content (《》 are title marks wrapping the whole title and do not count). */
 const BRACKETED = /\([^()]*\)|\[[^[\]]*\]|【[^【】]*】|〔[^〔〕]*〕/g;
 
@@ -88,49 +63,37 @@ const VERSION_TAG = new RegExp(
     "|(?<![a-z0-9])(?:hd|bd|4k|1080p|720p|tc|ts))$",
 );
 
-/** A trailing year: 1900 to 2039. */
+/** A trailing year (1900 to 2039) or one/two-digit sequel index ("庆余年2"). */
 const TRAILING_YEAR = /(?:19\d\d|20[0-3]\d)$/;
-
-/** A trailing one or two digit index (not starting with 0) with no digit before it: "庆余年2". */
 const TRAILING_NUMBER = /(?<!\d)([1-9]\d?)$/;
-
-/** Matches any character outside NFKC-invariant Basic Latin (<= 0x7E) and CJK Unified Ideographs (0x4E00..0x9FFF). */
+/** Fast guards: skip NFKC on ASCII+CJK strings, skip tag regexes when brackets or version endings are absent. */
 const NEEDS_NFKC = /[^\x00-\x7e\u4e00-\u9fff]/;
-
-/** Matches any uppercase ASCII letter. */
 const HAS_UPPER = /[A-Z]/;
-
-/** Matches any bracket that stripTags removes. */
 const HAS_BRACKET = /[([\u3010\u3014]/;
-
-/** Matches trailing characters that could end a VERSION_TAG (version/language/quality suffix). */
 const MAYBE_VERSION_END = /[版语话配字幕清光dpkcs]$/;
 
-/**
- * Levelling the writing: NFKC decomposition, zero-width stripping, and lowercasing.
- * Fast path uses compiled C regexes (faster than JS char loops in QuickJS) to skip NFKC on ASCII+CJK strings.
- */
+/** Levelling the writing: NFKC decomposition, zero-width stripping, and lowercasing. */
 function canonical(title: string): string {
   if (!NEEDS_NFKC.test(title)) return HAS_UPPER.test(title) ? title.toLowerCase() : title;
   return title.normalize("NFKC").replace(INVISIBLE, "").toLowerCase();
 }
 
 const strip = (s: string) => s.replace(PUNCTUATION, "");
+const endsWithDigit = (s: string) => {
+  const c = s.charCodeAt(s.length - 1);
+  return c >= 48 && c <= 57;
+};
 
 /** Chinese numerals (1 to 999) or Arabic digits turned into a number, null when unrecognized. */
 export function parseNumber(text: string): number | null {
   if (DIGITS_ONLY.test(text)) return Number(text);
   let total = 0;
   let current = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
+  for (const ch of text) {
     const d = CHINESE_DIGITS[ch];
     if (d !== undefined) current = d;
-    else if (ch === "十") {
-      total += (current || 1) * 10;
-      current = 0;
-    } else if (ch === "百") {
-      total += (current || 1) * 100;
+    else if (ch === "十" || ch === "百") {
+      total += (current || 1) * (ch === "十" ? 10 : 100);
       current = 0;
     } else return null;
   }
@@ -154,10 +117,8 @@ export function chineseNumber(n: number): string {
 function takeSeason(s: string): { rest: string; season: number | null } {
   if (s.includes("第")) {
     const nth = NTH_SEASON.exec(s);
-    if (nth) {
-      const n = parseNumber(nth[1]);
-      if (n !== null) return { rest: s.replace(nth[0], " "), season: n };
-    }
+    const n = nth ? parseNumber(nth[1]) : null;
+    if (nth && n !== null) return { rest: s.replace(nth[0], " "), season: n };
   }
   if (s.includes("s")) {
     const en = EN_SEASON.exec(s);
@@ -195,26 +156,20 @@ export function parseTitle(title: string): ParsedTitle {
   const detagged = stripTags(rest);
   let loose = detagged === rest ? exact : strip(detagged);
   let year: string | null = null;
-  if (loose.length > 4) {
-    const last = loose.charCodeAt(loose.length - 1);
-    if (last >= 48 && last <= 57) {
-      const y = TRAILING_YEAR.exec(loose);
-      if (y && loose.length > y[0].length) {
-        year = y[0];
-        loose = loose.slice(0, -y[0].length);
-      }
+  if (loose.length > 4 && endsWithDigit(loose)) {
+    const y = TRAILING_YEAR.exec(loose);
+    if (y && loose.length > y[0].length) {
+      year = y[0];
+      loose = loose.slice(0, -y[0].length);
     }
   }
   // A trailing one or two digits count as the season number (a sequel index), looked for after the tags are gone ("凡人修仙传2(国语)")
-  if (season === null && loose.length > 1) {
-    const last = loose.charCodeAt(loose.length - 1);
-    if (last >= 48 && last <= 57) {
-      const n = TRAILING_NUMBER.exec(loose);
-      if (n && loose.length > n[0].length) {
-        season = Number(n[1]);
-        loose = loose.slice(0, -n[0].length);
-        if (exact.endsWith(n[0]) && exact.length > n[0].length) exact = exact.slice(0, -n[0].length);
-      }
+  if (season === null && loose.length > 1 && endsWithDigit(loose)) {
+    const n = TRAILING_NUMBER.exec(loose);
+    if (n && loose.length > n[0].length) {
+      season = Number(n[1]);
+      loose = loose.slice(0, -n[0].length);
+      if (exact.endsWith(n[0]) && exact.length > n[0].length) exact = exact.slice(0, -n[0].length);
     }
   }
   const parsed: ParsedTitle = { full, exact, loose: loose || exact, season, year };
@@ -223,14 +178,26 @@ export function parseTitle(title: string): ParsedTitle {
 }
 
 /** Whether two season numbers may be the same season: absent counts as season 1 and one naming no season clashes with none. */
-export function sameSeason(a: number | null, b: number | null): boolean {
-  if (a === UNKNOWN_SEASON || b === UNKNOWN_SEASON) return true;
-  return (a ?? 1) === (b ?? 1);
-}
+export const sameSeason = (a: number | null, b: number | null): boolean =>
+  a === UNKNOWN_SEASON || b === UNKNOWN_SEASON || (a ?? 1) === (b ?? 1);
 
 /** Whether the title holds Chinese characters (a keyword searched on a resource site is only useful with some). */
-export function hasHan(text: string): boolean {
-  return HAN_RE.test(text);
+export const hasHan = (text: string): boolean => HAN_RE.test(text);
+
+/** Returns true when `s` contains at least `min` Unicode code points without allocating an array. */
+export function hasMinCodePoints(s: string, min: number): boolean {
+  const len = s.length;
+  if (len < min) return false;
+  let count = 0;
+  for (let i = 0; i < len; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i++;
+    }
+    if (++count >= min) return true;
+  }
+  return false;
 }
 
 /** Levelling a person's name: whitespace and separators such as the middle dot removed, full width turned half width and lowercased ("乔尔·托雷" and "乔尔・托雷" being the same). */

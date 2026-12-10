@@ -2,10 +2,11 @@
 import type { SourceItem } from "ntv-native";
 import type { LibraryEntry } from "../../store/library-index";
 import type { LibraryRoot } from "../../store/library";
+import { runPool } from "../async";
 
 /** How many levels down and how many directories to list (cloud drives throttle per request and a scan cannot run on forever). */
 export const MAX_DEPTH = 8;
-export const MAX_FOLDERS = 2000;
+const MAX_FOLDERS = 2000;
 
 /** Bounded per-level BFS browse concurrency (matches the host's per-site limit of 6 while avoiding cloud-drive stampedes). */
 const WALK_CONCURRENCY = 6;
@@ -29,32 +30,18 @@ export async function walk(
   let complete = true;
 
   for (let depth = 0; depth <= MAX_DEPTH && queue.length > 0; depth++) {
-    const levelSize = queue.length;
-    const outcomes = new Array<{ ok: true; page: BrowseResult } | { ok: false; error: unknown }>(levelSize);
-    let nextIdx = 0;
-
+    const outcomes = new Array<{ ok: true; page: BrowseResult } | { ok: false; error: unknown }>(queue.length);
     // Dispatch in deterministic BFS queue order with bounded concurrency; merge results in exact queue order below.
-    const worker = async () => {
-      while (nextIdx < levelSize) {
-        const idx = nextIdx++;
-        const current = queue[idx];
-        try {
-          outcomes[idx] = { ok: true, page: await browse(current) };
-        } catch (error) {
-          outcomes[idx] = { ok: false, error };
-        }
+    await runPool(queue.length, WALK_CONCURRENCY, async (idx) => {
+      try {
+        outcomes[idx] = { ok: true, page: await browse(queue[idx]) };
+      } catch (error) {
+        outcomes[idx] = { ok: false, error };
       }
-    };
-
-    const concurrency = Math.min(WALK_CONCURRENCY, levelSize);
-    if (concurrency === 1) {
-      await worker();
-    } else {
-      await Promise.all(Array.from({ length: concurrency }, worker));
-    }
+    });
 
     const next: string[] = [];
-    for (let i = 0; i < levelSize; i++) {
+    for (let i = 0; i < outcomes.length; i++) {
       const outcome = outcomes[i];
       if (!outcome.ok) {
         if (queue[i] === path) throw outcome.error;
@@ -63,30 +50,22 @@ export async function walk(
       }
       const page = outcome.page;
       if (!page) continue;
-      const pageItems = page.items;
-      if (pageItems) {
-        for (let j = 0; j < pageItems.length; j++) {
-          const item = pageItems[j];
-          if (!items.has(item.id)) items.set(item.id, item);
-        }
+      for (const item of page.items ?? []) {
+        if (!items.has(item.id)) items.set(item.id, item);
       }
-      const pageFolders = page.folders;
-      if (pageFolders) {
-        for (let j = 0; j < pageFolders.length; j++) {
-          const folderPath = pageFolders[j].path;
-          if (seen.has(folderPath)) continue;
-          if (skip.has(folderPath)) {
-            seen.add(folderPath);
-            skipped.push(folderPath);
-            continue;
-          }
-          if (seen.size >= MAX_FOLDERS) {
-            complete = false;
-            break;
-          }
+      for (const { path: folderPath } of page.folders ?? []) {
+        if (seen.has(folderPath)) continue;
+        if (skip.has(folderPath)) {
           seen.add(folderPath);
-          next.push(folderPath);
+          skipped.push(folderPath);
+          continue;
         }
+        if (seen.size >= MAX_FOLDERS) {
+          complete = false;
+          break;
+        }
+        seen.add(folderPath);
+        next.push(folderPath);
       }
     }
     queue = next;
@@ -103,19 +82,16 @@ export function merged(
   complete: boolean,
   now: number,
 ): LibraryEntry[] {
-  const inst = root.instance;
-  const rootPath = root.path;
+  const { instance: inst, path: rootPath } = root;
   const out: LibraryEntry[] = [];
   const old = new Map<string, LibraryEntry>();
 
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
+  for (const e of entries) {
     if (e.instance === inst && e.root === rootPath) old.set(e.itemId, e);
     else out.push(e);
   }
 
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
+  for (const item of items) {
     const before = old.get(item.id);
     if (before !== undefined && !complete) old.delete(item.id);
     out.push({
@@ -133,7 +109,7 @@ export function merged(
     });
   }
 
-  if (!complete && old.size > 0) {
+  if (!complete) {
     for (const kept of old.values()) out.push(kept);
   }
   return out;

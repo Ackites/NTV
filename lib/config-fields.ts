@@ -9,18 +9,11 @@ export const isTextual = (field: ConfigField) => field.kind === "text" || field.
 /** Whether the user has to fill it in, since the plugin (or instance) cannot be used without it. Switches and options always have a default. */
 export const isRequired = (field: ConfigField) => isTextual(field) && !field.optional;
 
-/** The value when unfilled: off for a switch, the first option for an option and empty for text. */
-export function defaultValue(field: ConfigField): string {
-  if (field.kind === "bool") return "false";
-  if (field.kind === "select") return field.options[0]?.value ?? "";
-  return "";
-}
-
 /** The current value: text with the surrounding whitespace trimmed, a switch only accepting "true" and an option outside the list falling back to the first. */
 export function valueOf(field: ConfigField, values: Record<string, string>): string {
   const raw = values[field.name]?.trim() ?? "";
   if (field.kind === "bool") return raw === "true" ? "true" : "false";
-  if (field.kind === "select") return field.options.some((o) => o.value === raw) ? raw : defaultValue(field);
+  if (field.kind === "select") return field.options.some((o) => o.value === raw) ? raw : (field.options[0]?.value ?? "");
   return raw;
 }
 

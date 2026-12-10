@@ -9,17 +9,14 @@
 import { appInfo } from "nsh";
 import { errorMessage } from "./error";
 import { t, type UiLanguage } from "./i18n";
-import { readAtMost, TooLargeBody } from "./read-limit";
+import { fetchLimited, TooLargeBody } from "./read-limit";
 
 /** Where the manifest and the APKs live (a fork publishing its own builds changes this). */
 const RELEASE = "https://github.com/Ackites/NTV/releases/latest/download/";
-
 /** The manifest's name among the release's assets. */
 const MANIFEST = "update.json";
-
 /** The size limit of the manifest (bytes): it is a few KB of version, notes and three APK entries. */
 const MAX_MANIFEST = 64 * 1024;
-
 /** The timeout of the check (ms). */
 const TIMEOUT = 20_000;
 
@@ -128,9 +125,7 @@ export const updateNotes = (update: AppUpdate, language: UiLanguage) => update.n
 export async function checkForUpdate(): Promise<AppUpdate | null> {
   let body: Blob;
   try {
-    const response = await fetch(new URL(MANIFEST, RELEASE).href, { signal: AbortSignal.timeout(TIMEOUT) });
-    if (!response.ok) throw new Error(t("common.http_status", { status: response.status }));
-    body = await readAtMost(response, MAX_MANIFEST);
+    body = await fetchLimited(new URL(MANIFEST, RELEASE).href, MAX_MANIFEST, TIMEOUT);
   } catch (e) {
     if (e instanceof TooLargeBody) throw new Error(t("update.manifest_invalid"));
     throw new Error(t("update.check_failed", { reason: errorMessage(e) }));

@@ -26,9 +26,6 @@ function hasRequiredSettings(plugin: Plugin): boolean {
   return flag;
 }
 
-/** Exposes the root settings object reference for version-stamped downstream caches. */
-export const allSettings = () => state.get();
-
 /** Whether the read at start-up has finished. */
 export const settingsLoaded = () => state.loaded();
 
@@ -53,14 +50,13 @@ export function setSetting(plugin: Plugin, name: string, value: string) {
 export function removeSettings(pluginId: string) {
   state.update((all) => {
     if (!(pluginId in all)) return all;
-    const next = { ...all };
-    delete next[pluginId];
-    return next;
+    const { [pluginId]: _removed, ...rest } = all;
+    return rest;
   });
 }
 
 /** The required plugin settings not filled in yet (O(1) fast path for plugins without required settings). */
-export function missingSettings(plugin: Plugin): ConfigField[] {
+function missingSettings(plugin: Plugin): ConfigField[] {
   if (!hasRequiredSettings(plugin)) return EMPTY_FIELDS;
   const values = settingsOf(plugin);
   const cached = missingCache.get(plugin);

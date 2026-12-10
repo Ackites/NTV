@@ -1,8 +1,9 @@
 // Third-party plugins: subscribed by URL or added by pasting a script (one plugin being one file). The source is stored (usable offline) and persisted on the device.
 // They are identified by plugin id (install guarantees uniqueness). A subscribed plugin is checked for an update at most once a day after start-up: a new version reaching no new hosts replaces the old one directly
 // and one reaching new hosts only has its version recorded, waiting for the user to confirm on the plugin page. A pasted plugin has no URL and is not checked, and pasting a new version of the same id is the update.
+import { computed, untracked } from "nsh";
 import { type PluginManifest, Plugins } from "ntv-native";
-import { untracked } from "nsh";
+import { runPool } from "../lib/async";
 import { type UiLanguage, uiLanguage } from "../lib/i18n";
 import { type Downloaded, downloadPlugin, type UpdateKind, updateKind } from "../lib/plugin-source";
 import { persisted } from "./persist";
@@ -21,47 +22,20 @@ export interface Subscription {
 
 /** The minimum interval between automatic update checks. */
 const CHECK_INTERVAL = 24 * 60 * 60 * 1000;
-
 /** Bounded concurrency for startup update checks. */
 const UPDATE_CONCURRENCY = 4;
 
-/** Maximum cached raw-source manifests per language for ad-hoc manifestOf(source) lookups. */
-const MAX_RAW_MANIFEST_CACHE = 64;
-
 const state = persisted<Subscription[]>("ntv.plugins.v1", [], parseSubscriptions);
 
-/** Per-language manifest cache keyed directly by source string (no giant key concatenation) and bounded to avoid leaking removed sources. */
-const rawManifests: Record<UiLanguage, Map<string, PluginManifest>> = { en: new Map(), zh: new Map() };
-
-/** Subscription object -> parsed manifest per language (O(1) identity lookup without hashing 50-512 KB source strings). */
+/** Subscription object -> parsed manifest per language (O(1) identity lookup, GC'd automatically when removed/replaced). */
 const subManifests = new WeakMap<Subscription, Partial<Record<UiLanguage, PluginManifest>>>();
-
-/** Reads the manifest of a source in `language` (bounded cache, zero key concatenation). */
-function manifestIn(source: string, language: UiLanguage): PluginManifest {
-  const cache = rawManifests[language];
-  let manifest = cache.get(source);
-  if (!manifest) {
-    manifest = Plugins.manifest(source, language);
-    if (cache.size >= MAX_RAW_MANIFEST_CACHE) {
-      const oldest = cache.keys().next().value;
-      if (oldest !== undefined) cache.delete(oldest);
-    }
-    cache.set(source, manifest);
-  }
-  return manifest;
-}
-
-/** Reads the manifest of a source in the language shown (everything stored has been validated; reading it follows the language). */
-export function manifestOf(source: string): PluginManifest {
-  return manifestIn(source, uiLanguage());
-}
 
 /** Reads the manifest of a Subscription in the language shown using O(1) object-identity memoization. */
 export function subscriptionManifest(sub: Subscription, language: UiLanguage = uiLanguage()): PluginManifest {
   let perLang = subManifests.get(sub);
   let manifest = perLang?.[language];
   if (!manifest) {
-    manifest = manifestIn(sub.source, language);
+    manifest = Plugins.manifest(sub.source, language);
     if (!perLang) {
       perLang = {};
       subManifests.set(sub, perLang);
@@ -71,45 +45,34 @@ export function subscriptionManifest(sub: Subscription, language: UiLanguage = u
   return manifest;
 }
 
-/** Removes evicted source strings from the per-language manifest caches. */
-function evictSource(source: string) {
-  rawManifests.en.delete(source);
-  rawManifests.zh.delete(source);
+/** A changed copy of `s` that carries its parsed manifests over while the source stays the same (no re-parse on metadata-only updates). */
+function patched(s: Subscription, patch: Partial<Subscription>): Subscription {
+  const next = { ...s, ...patch };
+  const manifests = subManifests.get(s);
+  if (manifests && next.source === s.source) subManifests.set(next, manifests);
+  return next;
 }
 
-/** Lazy version-stamped O(1) lookup index over subscriptions. */
-let subIndex: {
-  list: Subscription[];
-  byId: Map<string, Subscription>;
-  byUrl: Map<string, Subscription>;
-} | null = null;
+/** A plugin id (language-independent, O(1) cached per Subscription). */
+const subscriptionId = (s: Subscription) => subscriptionManifest(s, "en").id;
 
-function indexOfSubscriptions(): { list: Subscription[]; byId: Map<string, Subscription>; byUrl: Map<string, Subscription> } {
-  const list = state.get();
-  if (subIndex !== null && subIndex.list === list) return subIndex;
+/** Memoized O(1) lookup index over subscriptions. */
+const indexOfSubscriptions = computed(() => {
   const byId = new Map<string, Subscription>();
   const byUrl = new Map<string, Subscription>();
-  for (let i = 0; i < list.length; i++) {
-    const s = list[i];
+  for (const s of state.get()) {
     // Manifest id is language-independent; reading in "en" avoids tying index build to language switches.
-    byId.set(subscriptionManifest(s, "en").id, s);
+    byId.set(subscriptionId(s), s);
     if (s.url !== null) byUrl.set(s.url, s);
   }
-  subIndex = { list, byId, byUrl };
-  return subIndex;
-}
+  return { byId, byUrl };
+});
 
 /** Whether the read at start-up has finished. */
 export const subscriptionsLoaded = () => state.loaded();
-
 /** Every subscription, the first subscribed first. */
 export const allSubscriptions = () => state.get();
-
-/** A plugin id (language-independent, O(1) cached per Subscription). */
-export const subscriptionId = (s: Subscription) => subscriptionManifest(s, "en").id;
-
 export const subscriptionByUrl = (url: string) => indexOfSubscriptions().byUrl.get(url);
-
 export const subscriptionById = (id: string) => indexOfSubscriptions().byId.get(id);
 
 export function addSubscription(d: Downloaded) {
@@ -122,31 +85,17 @@ export function addSubscription(d: Downloaded) {
 
 /** Replaces plugin `id`'s source with the new version. */
 export function replaceSource(id: string, source: string) {
-  const oldSources: string[] = [];
   state.update((list) =>
-    list.map((s) => {
-      if (subscriptionId(s) !== id) return s;
-      if (s.source !== source) oldSources.push(s.source);
-      return { ...s, source, checkedAt: Date.now(), pendingVersion: null };
-    }),
+    list.map((s) => (subscriptionId(s) === id ? patched(s, { source, checkedAt: Date.now(), pendingVersion: null }) : s)),
   );
-  for (const old of oldSources) evictSource(old);
 }
 
 function markChecked(id: string, pendingVersion: number | null) {
-  state.update((list) => list.map((s) => (subscriptionId(s) === id ? { ...s, checkedAt: Date.now(), pendingVersion } : s)));
+  state.update((list) => list.map((s) => (subscriptionId(s) === id ? patched(s, { checkedAt: Date.now(), pendingVersion }) : s)));
 }
 
 export function removeSubscription(id: string) {
-  const oldSources: string[] = [];
-  state.update((list) =>
-    list.filter((s) => {
-      if (subscriptionId(s) !== id) return true;
-      oldSources.push(s.source);
-      return false;
-    }),
-  );
-  for (const old of oldSources) evictSource(old);
+  state.update((list) => list.filter((s) => subscriptionId(s) !== id));
 }
 
 /** Checks one subscription for an update (only a subscribed one can be checked): one updatable directly is replaced at once and one needing confirmation only has its version recorded, with the result left to the caller to report. */
@@ -170,45 +119,35 @@ export async function autoCheckUpdates() {
   );
   if (due.length === 0) return;
 
-  type CheckOutcome = { id: string; url: string; prevSource: string; kind: UpdateKind; downloaded: Downloaded; at: number };
+  type CheckOutcome = { url: string; prevSource: string; kind: UpdateKind; downloaded: Downloaded; at: number };
   const outcomes = new Map<string, CheckOutcome>();
-  let nextIdx = 0;
 
-  const worker = async () => {
-    while (nextIdx < due.length) {
-      const sub = due[nextIdx++];
-      try {
-        const downloaded = await downloadPlugin(sub.url);
-        const id = subscriptionId(sub);
-        const kind = updateKind(subscriptionManifest(sub), downloaded.manifest);
-        outcomes.set(id, { id, url: sub.url, prevSource: sub.source, kind, downloaded, at: Date.now() });
-      } catch (e) {
-        console.warn(`checking the plugin update failed: ${sub.url}`, e);
-      }
+  await runPool(due.length, UPDATE_CONCURRENCY, async (idx) => {
+    const sub = due[idx];
+    try {
+      const downloaded = await downloadPlugin(sub.url);
+      const id = subscriptionId(sub);
+      const kind = updateKind(subscriptionManifest(sub), downloaded.manifest);
+      outcomes.set(id, { url: sub.url, prevSource: sub.source, kind, downloaded, at: Date.now() });
+    } catch (e) {
+      console.warn(`checking the plugin update failed: ${sub.url}`, e);
     }
-  };
-
-  const workers = Math.min(UPDATE_CONCURRENCY, due.length);
-  await Promise.all(Array.from({ length: workers }, worker));
+  });
   if (outcomes.size === 0) return;
 
-  const evicted: string[] = [];
   state.update((list) => {
     let changed = false;
     const next = list.map((s) => {
-      const id = subscriptionId(s);
-      const outcome = outcomes.get(id);
+      const outcome = outcomes.get(subscriptionId(s));
       if (!outcome || s.url !== outcome.url || s.source !== outcome.prevSource) return s;
       changed = true;
       if (outcome.kind === "auto") {
-        if (s.source !== outcome.downloaded.source) evicted.push(s.source);
-        return { ...s, source: outcome.downloaded.source, checkedAt: outcome.at, pendingVersion: null };
+        return patched(s, { source: outcome.downloaded.source, checkedAt: outcome.at, pendingVersion: null });
       }
-      return { ...s, checkedAt: outcome.at, pendingVersion: outcome.kind === "confirm" ? outcome.downloaded.manifest.version : null };
+      return patched(s, { checkedAt: outcome.at, pendingVersion: outcome.kind === "confirm" ? outcome.downloaded.manifest.version : null });
     });
     return changed ? next : list;
   });
-  for (const old of evicted) evictSource(old);
 }
 
 function isSubscription(value: unknown): value is Subscription {

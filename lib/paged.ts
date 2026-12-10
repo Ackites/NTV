@@ -59,15 +59,12 @@ export function pagedList<T, K>(
       batch(() => {
         const base = replace ? [] : untracked(items);
         if (replace) seen = new Set<string>();
-        const incoming = result.items;
-        const fresh: T[] = [];
-        for (let i = 0; i < incoming.length; i++) {
-          const item = incoming[i];
+        const fresh = result.items.filter((item) => {
           const itemKey = id(item);
-          if (seen.has(itemKey)) continue;
+          if (seen.has(itemKey)) return false;
           seen.add(itemKey);
-          fresh.push(item);
-        }
+          return true;
+        });
         items.set(base.length === 0 ? fresh : fresh.length === 0 ? base : [...base, ...fresh]);
         page.set(target);
         hasMore.set(result.hasMore);
@@ -98,30 +95,24 @@ export function pagedList<T, K>(
     });
   });
 
-  const loadMore = () => {
-    if (currentKey === null || untracked(loading) || untracked(error) || !untracked(hasMore)) return;
-    void run(currentKey, untracked(page) + 1, false);
-  };
-
-  const refresh = () => {
-    if (currentKey === null) return;
-    generation++;
-    void run(currentKey, 1, true);
-  };
-
-  const retry = () => {
-    if (currentKey === null || untracked(loading)) return;
-    if (untracked(items).length === 0) void run(currentKey, 1, true);
-    else void run(currentKey, untracked(page) + 1, false);
-  };
-
   return {
     items: () => items(),
     loading: () => loading(),
     error: () => error(),
     hasMore: () => hasMore(),
-    loadMore,
-    refresh,
-    retry,
+    loadMore: () => {
+      if (currentKey === null || untracked(loading) || untracked(error) || !untracked(hasMore)) return;
+      void run(currentKey, untracked(page) + 1, false);
+    },
+    refresh: () => {
+      if (currentKey === null) return;
+      generation++;
+      void run(currentKey, 1, true);
+    },
+    retry: () => {
+      if (currentKey === null || untracked(loading)) return;
+      const empty = untracked(items).length === 0;
+      void run(currentKey, empty ? 1 : untracked(page) + 1, empty);
+    },
   };
 }

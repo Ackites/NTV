@@ -1,6 +1,7 @@
 // Lightweight bounded caches optimized for QuickJS:
 // - GenerationalCache: O(1) bounded pseudo-LRU with zero writes on hot-generation hits (avoids Map delete+set churn).
 // - AsyncTtlCache: bounded TTL + in-flight request coalescing cache (errors are never cached; callers can bypass on refresh).
+import { abortError, joinFlight } from "./async";
 
 /**
  * Two-generation bounded cache: hot lookups hit `curr` with a single `Map.get` (zero mutation),
@@ -30,16 +31,6 @@ export class GenerationalCache<K, V> {
     }
     this.curr.set(key, value);
   }
-
-  clear(): void {
-    this.curr.clear();
-    this.prev.clear();
-  }
-}
-
-interface TtlEntry<V> {
-  value: V;
-  expiresAt: number;
 }
 
 /**
@@ -48,7 +39,7 @@ interface TtlEntry<V> {
  * AbortSignal cancel the shared request while other callers still await it.
  */
 export class AsyncTtlCache<V> {
-  private readonly values = new Map<string, TtlEntry<V>>();
+  private readonly values = new Map<string, { value: V; expiresAt: number }>();
   private readonly inflight = new Map<string, { promise: Promise<V>; waiters: number; controller: AbortController }>();
 
   constructor(
@@ -91,14 +82,17 @@ export class AsyncTtlCache<V> {
     if (!flight) {
       const controller = new AbortController();
       const record = { promise: null as unknown as Promise<V>, waiters: 0, controller };
+      const clear = () => {
+        if (this.inflight.get(key) === record) this.inflight.delete(key);
+      };
       record.promise = load(controller.signal).then(
         (value) => {
-          if (this.inflight.get(key) === record) this.inflight.delete(key);
+          clear();
           if (ttlMs > 0 && (!shouldCache || shouldCache(value))) this.store(key, value, ttlMs);
           return value;
         },
         (err) => {
-          if (this.inflight.get(key) === record) this.inflight.delete(key);
+          clear();
           throw err;
         },
       );
@@ -106,42 +100,9 @@ export class AsyncTtlCache<V> {
       flight = record;
     }
 
-    flight.waiters += 1;
-    if (!signal) {
-      return flight.promise.finally(() => {
-        flight!.waiters -= 1;
-      });
-    }
-
-    return new Promise<V>((resolve, reject) => {
-      let settled = false;
-      const onAbort = () => {
-        if (settled) return;
-        settled = true;
-        flight!.waiters -= 1;
-        if (flight!.waiters <= 0) {
-          if (this.inflight.get(key) === flight) this.inflight.delete(key);
-          flight!.controller.abort();
-        }
-        reject(abortError());
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      flight!.promise.then(
-        (value) => {
-          if (settled) return;
-          settled = true;
-          signal.removeEventListener("abort", onAbort);
-          flight!.waiters -= 1;
-          resolve(value);
-        },
-        (err) => {
-          if (settled) return;
-          settled = true;
-          signal.removeEventListener("abort", onAbort);
-          flight!.waiters -= 1;
-          reject(err);
-        },
-      );
+    return joinFlight(flight, signal, () => {
+      if (this.inflight.get(key) === flight) this.inflight.delete(key);
+      flight.controller.abort();
     });
   }
 
@@ -152,21 +113,4 @@ export class AsyncTtlCache<V> {
     }
     this.values.set(key, { value, expiresAt: Date.now() + ttlMs });
   }
-
-  /** Drops cached entries whose key starts with `prefix`. */
-  invalidatePrefix(prefix: string): void {
-    for (const key of this.values.keys()) {
-      if (key.startsWith(prefix)) this.values.delete(key);
-    }
-  }
-
-  clear(): void {
-    this.values.clear();
-  }
-}
-
-function abortError(): Error {
-  const err = new Error("Aborted");
-  err.name = "AbortError";
-  return err;
 }

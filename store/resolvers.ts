@@ -1,9 +1,10 @@
 // The enablement and order of the web resolver plugins: with several able to resolve one URL the earliest is used and disabled ones take no part.
 // Only what the user adjusted is recorded: a plugin missing from the order (a freshly installed one) comes after in install order and is enabled by default.
+import { computed } from "nsh";
 import { type Move, moved } from "../lib/order";
 import { persisted } from "./persist";
 import { type Plugin, pluginsProviding } from "./plugins";
-import { allSettings, isConfigured } from "./settings";
+import { isConfigured } from "./settings";
 
 interface Prefs {
   /** The plugin ids by priority. */
@@ -20,33 +21,24 @@ const state = persisted<Prefs>("ntv.resolvers.v1", { order: [], disabled: [] }, 
   return { order: strings(r.order), disabled: strings(r.disabled) };
 });
 
-let resolverCache: {
-  prefs: Prefs;
-  plugins: Plugin[];
-  settings: Record<string, Record<string, string>>;
+interface ResolverSnapshot {
   disabledSet: Set<string>;
   ordered: Plugin[];
   active: Plugin[];
   version: number;
-} | null = null;
+}
 
 let versionCounter = 0;
 
-function snapshot() {
+const snapshot = computed<ResolverSnapshot>((prev) => {
   const prefs = state.get();
   const plugins = pluginsProviding("resolver");
-  const settings = allSettings();
-  if (resolverCache !== null && resolverCache.prefs === prefs && resolverCache.plugins === plugins && resolverCache.settings === settings) {
-    return resolverCache;
-  }
-
   const disabledSet = new Set(prefs.disabled);
   let ordered: Plugin[];
   if (prefs.order.length === 0 || plugins.length <= 1) {
     ordered = plugins;
   } else {
-    const rankMap = new Map<string, number>();
-    for (let i = 0; i < prefs.order.length; i++) rankMap.set(prefs.order[i], i);
+    const rankMap = new Map(prefs.order.map((id, i) => [id, i]));
     const fallback = prefs.order.length;
     ordered = plugins
       .map((plugin, index) => ({ plugin, index, rank: rankMap.get(plugin.manifest.id) ?? fallback }))
@@ -54,38 +46,23 @@ function snapshot() {
       .map((x) => x.plugin);
   }
 
-  const active: Plugin[] = [];
-  for (let i = 0; i < ordered.length; i++) {
-    const p = ordered[i];
-    if (!disabledSet.has(p.manifest.id) && isConfigured(p)) active.push(p);
-  }
-
+  const active = ordered.filter((p) => !disabledSet.has(p.manifest.id) && isConfigured(p));
   // Only bump version when the effective active resolver list or versions changed.
-  let version = resolverCache?.version ?? 0;
-  const prevActive = resolverCache?.active;
-  let sameActive = prevActive !== undefined && prevActive.length === active.length;
-  if (sameActive) {
-    for (let i = 0; i < active.length; i++) {
-      if (
-        prevActive![i].manifest.id !== active[i].manifest.id ||
-        prevActive![i].manifest.version !== active[i].manifest.version ||
-        prevActive![i].source !== active[i].source
-      ) {
-        sameActive = false;
-        break;
-      }
-    }
-  }
-  if (!sameActive) version = ++versionCounter;
-
-  resolverCache = { prefs, plugins, settings, disabledSet, ordered, active, version };
-  return resolverCache;
-}
+  const sameActive =
+    prev !== undefined &&
+    prev.active.length === active.length &&
+    active.every(
+      (p, i) =>
+        prev.active[i].manifest.id === p.manifest.id &&
+        prev.active[i].manifest.version === p.manifest.version &&
+        prev.active[i].source === p.source,
+    );
+  const version = sameActive ? prev.version : ++versionCounter;
+  return { disabledSet, ordered, active, version };
+});
 
 /** The plugins providing web resolving, in the user's priority (unranked ones after, in install order). */
-export function orderedResolvers(): Plugin[] {
-  return snapshot().ordered;
-}
+export const orderedResolvers = (): Plugin[] => snapshot().ordered;
 
 export const isResolverEnabled = (plugin: Plugin) => !snapshot().disabledSet.has(plugin.manifest.id);
 
