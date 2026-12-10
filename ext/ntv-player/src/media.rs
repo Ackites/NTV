@@ -17,22 +17,19 @@ pub struct PlayMedia {
     /// The headers (Referer, User-Agent, Cookie and so on), sent with every request.
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
-    /// The file's stable identity: a signed direct link differs every time while the identity stays (the plugin's `key`, or the episode URL when not written).
-    /// The download cache of a single file is keyed by it and renewal recognizes the same file by it.
+    /// The file's stable identity: a signed direct link differs every time while the identity stays.
     #[serde(default)]
     pub key: String,
     /// How many connections fetch ranges at once (single files only).
     #[serde(default = "one")]
     pub connections: u32,
-    /// The URL was resolved (by the playback source itself or by a web resolver) and can be resolved again after expiry: on expiry the app is first asked to renew (`expired` event, a download's `renew`) instead of reporting an error at once.
+    /// Whether the URL can be resolved again after expiry.
     #[serde(default)]
     pub renewable: bool,
-    /// When the URL expires (a millisecond timestamp): TSX resolves a new one before that (on the playback page, while polling downloads); null when unknown.
+    /// When the URL expires (a millisecond timestamp); null when unknown.
     #[serde(default)]
     pub expires_at: Option<f64>,
-    /// External subtitles (normalized by the plugin, see ntv-native's `Subtitle`): listed together with the ones inside the source and fetched with this episode's headers.
-    /// A subtitle that cannot be fetched or parsed simply does not exist and playback goes on (Media3 ignores loading errors of subtitle tracks). Downloads do not cache subtitle files
-    /// (offline playback still fetches them online and does without them when that fails) and casting carries none.
+    /// External subtitles fetched with this episode's headers.
     #[serde(default)]
     pub subtitles: Vec<MediaSubtitle>,
 }
@@ -71,18 +68,13 @@ impl PlayMedia {
     }
 
     /// A Blu-ray image (the URL or the file identity ending in .iso): the player parses the UDF inside itself and the TV cannot, so it cannot be cast.
-    /// A cloud drive URL without an extension cannot be told apart (the player probes it when playback starts).
     pub fn is_disc_image(&self) -> bool {
         ends_with_iso(&self.url) || ends_with_iso(&self.key)
     }
 
     /// A file in an SMB share (`smb://`): the player reads it itself and the TV cannot, so casting always relays it through the proxy.
     pub fn is_smb(&self) -> bool {
-        self.url
-            .trim()
-            .as_bytes()
-            .get(..6)
-            .is_some_and(|s| s.eq_ignore_ascii_case(b"smb://"))
+        ntv_smb::SmbAddress::is_smb(&self.url)
     }
 
     /// A DASH manifest (decided by the URL, the same as Java's `Media.isDash`).
@@ -90,44 +82,22 @@ impl PlayMedia {
         contains_ascii_ignore_case(&self.url, b".mpd")
     }
 
-    /// It uses the concurrent range transfer: a single file (not an HLS or DASH playlist) needing several connections or renewal (the same as Java's `Media.transfers`).
+    /// It uses the concurrent range transfer: a single file needing several connections or renewal (the same as Java's `Media.transfers`).
     pub fn transfers(&self) -> bool {
         !self.is_hls() && !self.is_dash() && (self.connections > 1 || self.renewable)
     }
 }
 
-/// Zero-allocation ASCII case-insensitive substring check (`needle` must be lowercase ASCII; fast-paths non-alphabetic first byte like `.`).
-#[inline]
 fn contains_ascii_ignore_case(haystack: &str, needle: &[u8]) -> bool {
-    let h = haystack.as_bytes();
-    let nlen = needle.len();
-    if h.len() < nlen {
-        return false;
-    }
-    let first = needle[0];
-    let mut pos = 0usize;
-    let limit = h.len() - nlen;
-    while pos <= limit {
-        let Some(rel) = h[pos..=limit].iter().position(|&b| b == first) else {
-            return false;
-        };
-        let at = pos + rel;
-        if h[at + 1..at + nlen].eq_ignore_ascii_case(&needle[1..]) {
-            return true;
-        }
-        pos = at + 1;
-    }
-    false
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
 }
 
-#[inline]
 fn ends_with_iso(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    let end = bytes
-        .iter()
-        .position(|&b| b == b'?' || b == b'#')
-        .unwrap_or(bytes.len());
-    end >= 4 && bytes[end - 4..end].eq_ignore_ascii_case(b".iso")
+    let path = s.split(['?', '#']).next().unwrap_or(s);
+    path.len() >= 4 && path.as_bytes()[path.len() - 4..].eq_ignore_ascii_case(b".iso")
 }
 
 #[cfg(test)]

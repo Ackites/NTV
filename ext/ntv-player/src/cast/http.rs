@@ -2,26 +2,24 @@
 //! Reading a response understands `Content-Length` and `chunked`, falling back to reading until the connection closes.
 //! Whatever answers is a device on the LAN (any of them can answer the search), so a response is bounded in size and in time.
 
-use crate::i18n::tr;
 use std::{
     fmt::Write as FmtWrite,
     io::{self, BufRead, BufReader, Read, Write},
-    net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs},
+    net::{TcpStream, ToSocketAddrs},
     time::{Duration, Instant},
 };
 
+use url::Url;
+
+use crate::i18n::tr;
+
 /// The timeout of connecting and of each read and write: the TV is on the LAN and normally answers in tens of milliseconds.
 const TIMEOUT: Duration = Duration::from_secs(5);
-
-/// The time the whole response may take. The per-read timeout alone lets a device that keeps trickling bytes hold a request
-/// (and the device search waiting for it) forever.
+/// The time the whole response may take.
 const RESPONSE_TIME: Duration = Duration::from_secs(10);
-
 /// The limit of a response body (description documents and SOAP answers are both small).
 const MAX_BODY: usize = 1024 * 1024;
-
-/// The limit of everything read for one response (status line, headers, chunk framing and body), so a device sending a
-/// line that never ends cannot fill the memory.
+/// The limit of everything read for one response (status line, headers, chunk framing and body).
 const MAX_RESPONSE: u64 = MAX_BODY as u64 + 64 * 1024;
 
 #[derive(Debug)]
@@ -30,17 +28,19 @@ pub(crate) struct Response {
     pub(crate) body: String,
 }
 
-/// Splits `http://host:port/path`.
+/// Splits `http://host[:port]/path[?query]`.
 pub(super) fn split_url(url: &str) -> Option<(String, u16, String)> {
-    let rest = url.strip_prefix("http://")?;
-    let (authority, path) = rest
-        .split_once('/')
-        .map_or((rest, "/".to_owned()), |(a, p)| (a, format!("/{p}")));
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) => (h.to_owned(), p.parse().ok()?),
-        None => (authority.to_owned(), 80),
+    let parsed = Url::parse(url).ok()?;
+    if parsed.scheme() != "http" {
+        return None;
+    }
+    let host = parsed.host_str().filter(|h| !h.is_empty())?.to_owned();
+    let port = parsed.port().unwrap_or(80);
+    let path = match parsed.query() {
+        Some(q) => format!("{}?{q}", parsed.path()),
+        None => parsed.path().to_owned(),
     };
-    (!host.is_empty()).then_some((host, port, path))
+    Some((host, port, path))
 }
 
 pub(super) fn get(url: &str) -> Result<Response, String> {
@@ -67,21 +67,17 @@ fn request(
     body: &str,
 ) -> Result<Response, String> {
     let (host, port, path) = split_url(url).ok_or_else(|| tr!("cast.bad_address", url = url))?;
-    // Fast path for LAN IP literals (nearly all DLNA devices) avoiding OS DNS resolution
-    let addr: SocketAddr = match host.parse::<IpAddr>() {
-        Ok(ip) => SocketAddr::new(ip, port),
-        Err(_) => (host.as_str(), port)
-            .to_socket_addrs()
-            .map_err(|e| e.to_string())?
-            .next()
-            .ok_or_else(|| tr!("cast.host_not_found", host = host))?,
-    };
+    let addr = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|e| e.to_string())?
+        .next()
+        .ok_or_else(|| tr!("cast.host_not_found", host = host))?;
     let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| e.to_string())?;
     let _ = stream.set_nodelay(true);
     stream
         .set_write_timeout(Some(TIMEOUT))
         .map_err(|e| e.to_string())?;
-    // Coalesce headers and body into a single buffer to send in one write syscall (avoiding Nagle + delayed-ACK stalls)
+    // Coalesce headers and body into one write to avoid Nagle + delayed-ACK stalls.
     let mut packet = String::with_capacity(192 + path.len() + host.len() + body.len());
     let _ = write!(
         packet,
@@ -151,7 +147,6 @@ pub(crate) fn read_response(reader: impl BufRead) -> Result<Response, String> {
             }
         }
     }
-    // The headers used up the limit without ending
     if reader.limit() == 0 {
         return Err(tr!("cast.header_too_long"));
     }
@@ -162,7 +157,6 @@ pub(crate) fn read_response(reader: impl BufRead) -> Result<Response, String> {
             reader.read_line(&mut line).map_err(|e| e.to_string())?;
             let size = usize::from_str_radix(line.trim().split(';').next().unwrap_or("0"), 16)
                 .unwrap_or(0);
-            // Compared without adding: the size is the device's word, and one near usize::MAX would wrap past the limit
             if size == 0 || size > MAX_BODY - body.len() {
                 break;
             }
@@ -223,7 +217,6 @@ mod tests {
 
     #[test]
     fn chunk_size_near_usize_max_does_not_wrap_past_the_limit() {
-        // After a first chunk, adding the device's size to the length so far wrapped around and passed the limit check
         let r = read_response(
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\nffffffffffffffff\r\nxyz\r\n0\r\n\r\n"
                 .as_bytes(),
@@ -251,7 +244,6 @@ mod tests {
         let address = server.local_addr().unwrap();
         thread::spawn(move || {
             let (mut client, _) = server.accept().unwrap();
-            // A byte every 20 ms: every read gets data in time, so only the deadline ends the response
             let _ = client.write_all(b"HTTP/1.1 200 OK\r\n");
             while client.write_all(b"a").is_ok() {
                 thread::sleep(Duration::from_millis(20));

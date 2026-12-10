@@ -13,12 +13,9 @@
 //! parallel).
 
 use std::{
-    borrow::Cow,
     cell::Cell,
     collections::HashMap,
     fmt::{Display, Write},
-    hash::{BuildHasherDefault, Hasher},
-    ops::Range,
     pin::Pin,
     sync::atomic::{AtomicBool, Ordering},
     task::{Context, Poll},
@@ -116,100 +113,32 @@ pub fn language() -> Language {
     }
 }
 
-/// Fast non-cryptographic hasher for compile-time trusted locale keys.
-#[derive(Default)]
-struct FastHasher(u64);
-
-impl Hasher for FastHasher {
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        // FNV-1a 64-bit over short ASCII locale keys (8-32 bytes).
-        let mut h = if self.0 == 0 {
-            0xcbf2_9ce4_8422_2325
-        } else {
-            self.0
-        };
-        for &b in bytes {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-        self.0 = h;
-    }
-
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
-
-/// One pre-parsed segment of a localized template string.
-#[derive(Debug)]
-enum Segment {
-    /// Literal slice inside `Template::raw`.
-    Literal(Range<usize>),
-    /// Placeholder `%{name}`: `name` range inside `Template::raw` (the full `%{name}` token is `start-2..end+1`).
-    Arg(Range<usize>),
-}
-
-/// One localized text with optional pre-parsed `%{name}` placeholder segments.
-#[derive(Debug)]
-struct Template {
-    raw: Box<str>,
-    /// `None` when `raw` has no `%{...}` placeholders (the fast path).
-    segments: Option<Box<[Segment]>>,
-}
-
-impl Template {
-    fn new(raw: String) -> Self {
-        let segments = parse_segments(&raw);
-        Self {
-            raw: raw.into_boxed_str(),
-            segments,
-        }
-    }
-}
-
-/// Pre-splits `%{name}` placeholders once at parse time so `Texts::text` never scans for `%{` at runtime.
-fn parse_segments(raw: &str) -> Option<Box<[Segment]>> {
-    let first = raw.find("%{")?;
-    let mut parts = Vec::with_capacity(4);
-    let mut pos = 0;
-    let mut search = first;
-    while let Some(rel_end) = raw[search..].find('}') {
-        if search > pos {
-            parts.push(Segment::Literal(pos..search));
-        }
-        parts.push(Segment::Arg((search + 2)..(search + rel_end)));
-        pos = search + rel_end + 1;
-        match raw[pos..].find("%{") {
-            Some(next) => search = pos + next,
-            None => break,
-        }
-    }
-    if parts.is_empty() {
-        return None;
-    }
-    if pos < raw.len() {
-        parts.push(Segment::Literal(pos..raw.len()));
-    }
-    Some(parts.into_boxed_slice())
-}
-
 /// Texts by key, each in English and Chinese.
 #[derive(Debug, Default)]
-pub struct Texts(FastMap<Box<str>, [Template; 2]>);
+pub struct Texts(HashMap<String, [String; 2]>);
 
 impl Texts {
     /// The texts of `files`, each the content of a `locales/<area>.json`. Panics on a file not in that form, which the crate's tests
     /// find at once since the files are built in.
     pub fn parse(files: &[&str]) -> Self {
-        let estimated_keys: usize = files.iter().map(|f| f.len() / 64).sum();
-        let mut texts: FastMap<Box<str>, [Template; 2]> =
-            FastMap::with_capacity_and_hasher(estimated_keys, BuildHasherDefault::default());
+        let mut texts = HashMap::new();
         for file in files {
-            parse_locale_file(file, &mut texts);
+            let entries: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(file).expect("a locales/ file is a JSON object");
+            for (key, value) in entries {
+                if key == "_version" {
+                    continue;
+                }
+                let en = value
+                    .get("en")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_else(|| panic!("{key} has no en text"));
+                let zh = value
+                    .get("zh")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_else(|| panic!("{key} has no zh text"));
+                texts.insert(key, [en.to_owned(), zh.to_owned()]);
+            }
         }
         Self(texts)
     }
@@ -218,16 +147,15 @@ impl Texts {
     pub fn entries(&self, language: Language) -> impl Iterator<Item = (&str, &str)> {
         self.0
             .iter()
-            .map(move |(key, texts)| (key.as_ref(), texts[language as usize].raw.as_ref()))
+            .map(move |(key, texts)| (key.as_str(), texts[language as usize].as_str()))
     }
 
     /// Zero-allocation lookup of `key` in `language` (unfilled); returns `key` itself when missing.
     #[inline]
     pub fn get<'a>(&'a self, language: Language, key: &'a str) -> &'a str {
-        match self.0.get(key) {
-            Some(texts) => texts[language as usize].raw.as_ref(),
-            None => key,
-        }
+        self.0
+            .get(key)
+            .map_or(key, |texts| texts[language as usize].as_str())
     }
 
     /// The text of `key` in `language` with each `%{name}` replaced by the value of `name` in `args` (a name without a value stays as
@@ -236,223 +164,30 @@ impl Texts {
         let Some(texts) = self.0.get(key) else {
             return key.to_owned();
         };
-        let template = &texts[language as usize];
-        let raw = template.raw.as_ref();
-        let Some(segments) = template.segments.as_deref() else {
-            return raw.to_owned();
-        };
-        if args.is_empty() {
+        let raw = texts[language as usize].as_str();
+        if args.is_empty() || !raw.contains("%{") {
             return raw.to_owned();
         }
         let mut out = String::with_capacity(raw.len() + args.len() * 16);
-        for seg in segments {
-            match seg {
-                Segment::Literal(r) => out.push_str(&raw[r.clone()]),
-                Segment::Arg(r) => {
-                    let name = &raw[r.clone()];
-                    match args.iter().find(|(n, _)| *n == name) {
-                        Some((_, value)) => {
-                            let _ = write!(out, "{value}");
-                        }
-                        None => out.push_str(&raw[r.start - 2..=r.end]),
-                    }
+        let mut rest = raw;
+        while let Some(start) = rest.find("%{") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 2..];
+            let Some(end) = after.find('}') else {
+                out.push_str(&rest[start..]);
+                return out;
+            };
+            let name = &after[..end];
+            match args.iter().find(|(n, _)| *n == name) {
+                Some((_, value)) => {
+                    let _ = write!(out, "{value}");
                 }
+                None => out.push_str(&rest[start..start + 2 + end + 1]),
             }
+            rest = &after[end + 1..];
         }
+        out.push_str(rest);
         out
-    }
-}
-
-/// Streaming zero-DOM parser for `locales/<area>.json` (`{"_version": 2, "key": {"en": "...", "zh": "..."}}`).
-/// Avoids building an intermediate `serde_json::Value` tree and borrows unescaped strings directly.
-fn parse_locale_file(src: &str, out: &mut FastMap<Box<str>, [Template; 2]>) {
-    let mut p = JsonScanner::new(src);
-    p.expect_byte(b'{');
-    p.skip_ws();
-    if p.peek() == Some(b'}') {
-        return;
-    }
-    loop {
-        let key = p.read_string();
-        p.expect_byte(b':');
-        if key == "_version" {
-            p.skip_value();
-        } else {
-            p.expect_byte(b'{');
-            let mut en: Option<String> = None;
-            let mut zh: Option<String> = None;
-            p.skip_ws();
-            if p.peek() != Some(b'}') {
-                loop {
-                    let lang = p.read_string();
-                    p.expect_byte(b':');
-                    match lang.as_ref() {
-                        "en" => en = Some(p.read_string().into_owned()),
-                        "zh" => zh = Some(p.read_string().into_owned()),
-                        _ => p.skip_value(),
-                    }
-                    p.skip_ws();
-                    match p.peek() {
-                        Some(b',') => {
-                            p.pos += 1;
-                        }
-                        Some(b'}') => break,
-                        _ => panic!("a locales/ file is a JSON object"),
-                    }
-                }
-            }
-            p.expect_byte(b'}');
-            let en = en.unwrap_or_else(|| panic!("{key} has no en text"));
-            let zh = zh.unwrap_or_else(|| panic!("{key} has no zh text"));
-            out.insert(
-                key.into_owned().into_boxed_str(),
-                [Template::new(en), Template::new(zh)],
-            );
-        }
-        p.skip_ws();
-        match p.peek() {
-            Some(b',') => {
-                p.pos += 1;
-            }
-            Some(b'}') => break,
-            _ => panic!("a locales/ file is a JSON object"),
-        }
-    }
-}
-
-/// Minimal byte-level JSON scanner tailored to flat locale objects, delegating escaped strings to `serde_json`.
-struct JsonScanner<'a> {
-    src: &'a str,
-    bytes: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> JsonScanner<'a> {
-    #[inline]
-    fn new(src: &'a str) -> Self {
-        Self {
-            src,
-            bytes: src.as_bytes(),
-            pos: 0,
-        }
-    }
-
-    #[inline]
-    fn skip_ws(&mut self) {
-        while let Some(&b) = self.bytes.get(self.pos) {
-            if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
-    }
-
-    #[inline]
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.pos).copied()
-    }
-
-    #[inline]
-    fn expect_byte(&mut self, expected: u8) {
-        self.skip_ws();
-        if self.peek() != Some(expected) {
-            panic!("a locales/ file is a JSON object");
-        }
-        self.pos += 1;
-    }
-
-    /// Reads a JSON string literal: zero-copy when unescaped, falling back to `serde_json` on `\`.
-    fn read_string(&mut self) -> Cow<'a, str> {
-        self.skip_ws();
-        if self.peek() != Some(b'"') {
-            panic!("a locales/ file is a JSON object");
-        }
-        let start = self.pos;
-        self.pos += 1;
-        let mut escaped = false;
-        while let Some(&b) = self.bytes.get(self.pos) {
-            match b {
-                b'"' => {
-                    let end = self.pos;
-                    self.pos += 1;
-                    return if escaped {
-                        let s: String = serde_json::from_str(&self.src[start..=end])
-                            .expect("a locales/ file is a JSON object");
-                        Cow::Owned(s)
-                    } else {
-                        Cow::Borrowed(&self.src[start + 1..end])
-                    };
-                }
-                b'\\' => {
-                    escaped = true;
-                    self.pos += 2;
-                }
-                _ => self.pos += 1,
-            }
-        }
-        panic!("a locales/ file is a JSON object");
-    }
-
-    /// Skips an arbitrary JSON value (used for `_version` or unused fields).
-    fn skip_value(&mut self) {
-        self.skip_ws();
-        match self.peek() {
-            Some(b'"') => {
-                let _ = self.read_string();
-            }
-            Some(b'{') => {
-                self.pos += 1;
-                self.skip_ws();
-                if self.peek() == Some(b'}') {
-                    self.pos += 1;
-                    return;
-                }
-                loop {
-                    let _ = self.read_string();
-                    self.expect_byte(b':');
-                    self.skip_value();
-                    self.skip_ws();
-                    match self.peek() {
-                        Some(b',') => self.pos += 1,
-                        Some(b'}') => {
-                            self.pos += 1;
-                            return;
-                        }
-                        _ => panic!("a locales/ file is a JSON object"),
-                    }
-                }
-            }
-            Some(b'[') => {
-                self.pos += 1;
-                self.skip_ws();
-                if self.peek() == Some(b']') {
-                    self.pos += 1;
-                    return;
-                }
-                loop {
-                    self.skip_value();
-                    self.skip_ws();
-                    match self.peek() {
-                        Some(b',') => self.pos += 1,
-                        Some(b']') => {
-                            self.pos += 1;
-                            return;
-                        }
-                        _ => panic!("a locales/ file is a JSON object"),
-                    }
-                }
-            }
-            Some(_) => {
-                while let Some(&b) = self.bytes.get(self.pos) {
-                    if matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r') {
-                        break;
-                    }
-                    self.pos += 1;
-                }
-            }
-            None => panic!("a locales/ file is a JSON object"),
-        }
     }
 }
 
@@ -615,95 +350,6 @@ mod tests {
         assert_eq!(
             chinese.as_mut().poll(&mut cx),
             Poll::Ready((String::from("你好"), String::from("你好")))
-        );
-    }
-
-    #[test]
-    #[ignore = "timing measurements, run by hand"]
-    fn bench_i18n() {
-        use std::hint::black_box;
-        use std::time::Instant;
-
-        // Build a realistic 250-key locale JSON matching NTV's locales/*.json shape.
-        let mut json = String::from(r#"{"_version":2"#);
-        for i in 0..250 {
-            if i % 3 == 0 {
-                let _ = write!(
-                    json,
-                    r#","area.key_{i}":{{"en":"Episode %{{n}} of %{{title}}","zh":"%{{title}} 第%{{n}}集"}}"#
-                );
-            } else {
-                let _ = write!(
-                    json,
-                    r#","area.key_{i}":{{"en":"Standard label text {i}","zh":"标准文本标签 {i}"}}"#
-                );
-            }
-        }
-        json.push('}');
-
-        // 1. Texts::parse
-        let parse_rounds = 200u32;
-        let _ = black_box(Texts::parse(&[&json]));
-        let start = Instant::now();
-        for _ in 0..parse_rounds {
-            black_box(Texts::parse(&[&json]));
-        }
-        println!(
-            "{:<36} {:>8.3} ms",
-            "i18n Texts::parse (250 keys)",
-            (start.elapsed() / parse_rounds).as_secs_f64() * 1000.0
-        );
-
-        let texts = Texts::parse(&[&json]);
-        let rounds = 100_000u32;
-
-        // 2. 0-arg tr! lookup
-        let start = Instant::now();
-        for _ in 0..rounds {
-            black_box(tr!(texts, "area.key_1"));
-        }
-        println!(
-            "{:<36} {:>8.3} ms",
-            "i18n 100k x 0-arg tr! lookup",
-            start.elapsed().as_secs_f64() * 1000.0
-        );
-
-        // 2b. Zero-alloc Texts::get lookup
-        let start = Instant::now();
-        for _ in 0..rounds {
-            black_box(texts.get(language(), "area.key_1"));
-        }
-        println!(
-            "{:<36} {:>8.3} ms",
-            "i18n 100k x Texts::get (zero-alloc)",
-            start.elapsed().as_secs_f64() * 1000.0
-        );
-
-        // 3. 2-arg tr! lookup
-        let start = Instant::now();
-        for i in 0..rounds {
-            black_box(tr!(texts, "area.key_0", title = "长剧", n = i));
-        }
-        println!(
-            "{:<36} {:>8.3} ms",
-            "i18n 100k x 2-arg tr! lookup",
-            start.elapsed().as_secs_f64() * 1000.0
-        );
-
-        // 4. in_language future creation + poll (with realistic non-ZST state)
-        let mut cx = Context::from_waker(Waker::noop());
-        let start = Instant::now();
-        for i in 0..rounds {
-            let state = [i as u64, 1, 2, 3];
-            let mut fut = pin!(in_language(Language::En, async move {
-                black_box(state[0] + state[1])
-            }));
-            let _ = black_box(fut.as_mut().poll(&mut cx));
-        }
-        println!(
-            "{:<36} {:>8.3} ms",
-            "i18n 100k x in_language poll",
-            start.elapsed().as_secs_f64() * 1000.0
         );
     }
 }

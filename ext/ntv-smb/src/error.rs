@@ -84,11 +84,7 @@ impl From<smb2::Error> for SmbError {
             K::NotADirectory => Self::WrongKind(Kind::File),
             K::TimedOut => Self::Network(tr!("smb.timeout")),
             // smb2's own text is English (connection refused, host not found, dropped and so on): the user sees a summary while the details go to the log
-            K::ConnectionLost | K::SessionExpired => {
-                log::info!("ntv.smb: the connection failed or broke: {e}");
-                Self::Network(tr!("smb.lost"))
-            }
-            _ if e.is_retryable() => {
+            k if matches!(k, K::ConnectionLost | K::SessionExpired) || e.is_retryable() => {
                 log::info!("ntv.smb: the connection failed or broke: {e}");
                 Self::Network(tr!("smb.lost"))
             }

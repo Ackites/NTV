@@ -11,14 +11,13 @@
 
 use std::{
     collections::BTreeMap,
-    future::Future,
     pin::Pin,
-    sync::{Arc, Condvar, Mutex, Weak},
+    sync::{Arc, Condvar, Mutex, MutexGuard, Weak},
     task::{Poll, Waker},
     thread,
 };
 
-use futures::{executor::block_on, future::try_join_all};
+use futures::{Stream, executor::block_on, future::try_join_all, stream::FuturesUnordered};
 use smb2::FileReader;
 
 use crate::{Credentials, Kind, SmbAddress, SmbError, client::open_file_reader_async};
@@ -84,16 +83,16 @@ impl PrefetchShared {
             cv: Condvar::new(),
         }
     }
+
+    fn lock(&self) -> MutexGuard<'_, PrefetchState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 impl Drop for SmbFile {
     fn drop(&mut self) {
         let waker = {
-            let mut st = self
-                .prefetch
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut st = self.prefetch.lock();
             st.closed = true;
             st.chunks.clear();
             st.driver_waker.take()
@@ -120,10 +119,9 @@ impl SmbFile {
             return Err(SmbError::WrongKind(Kind::Share));
         }
         let (reader, max_read_size) = open_file_reader_async(address, credentials).await?;
-        let chunk_size = max_read_size.clamp(4096, 1024 * 1024);
         Ok(Self {
             reader: Arc::new(reader),
-            chunk_size,
+            chunk_size: max_read_size.clamp(4096, 1024 * 1024),
             prefetch: Arc::new(PrefetchShared::new()),
         })
     }
@@ -161,7 +159,6 @@ impl SmbFile {
                     ))?;
                     filled += n;
                     if n < miss_len {
-                        // Short read (EOF or server truncation): stop here.
                         break;
                     }
                 }
@@ -172,7 +169,7 @@ impl SmbFile {
                 }
             }
         }
-        self.finish_read(position, filled);
+        self.prefetch.lock().last_end = position + filled as u64;
         Ok(filled)
     }
 
@@ -182,8 +179,7 @@ impl SmbFile {
         if len == 0 || position >= file_size {
             return Ok(Vec::new());
         }
-        let want = len.min(file_size - position) as usize;
-        let mut buf = vec![0u8; want];
+        let mut buf = vec![0u8; len.min(file_size - position) as usize];
         let n = self.read_at(&mut buf, position)?;
         buf.truncate(n);
         Ok(buf)
@@ -195,19 +191,14 @@ impl SmbFile {
         let mut spawn_driver = false;
         let mut notify_waiters = false;
         {
-            let mut st = self
-                .prefetch
-                .state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let contiguous = st.last_end == position;
-            let in_window = has_covering_chunk(&st.chunks, position);
-
-            if contiguous || (st.seq_streak > 0 && in_window) {
+            let mut st = self.prefetch.lock();
+            if st.last_end == position
+                || (st.seq_streak > 0 && has_covering_chunk(&st.chunks, position))
+            {
                 st.seq_streak = st.seq_streak.saturating_add(1);
             } else {
-                // Random seek or concurrent unrelated offset: reset sequential tracking, bump epoch
-                // so stale in-flight prefetches are dropped immediately, and wake both readers and driver.
+                // Random seek or concurrent unrelated offset: reset sequential tracking and bump
+                // epoch so stale in-flight prefetches are dropped immediately.
                 st.seq_streak = 0;
                 if !st.chunks.is_empty() || st.dispatched_up_to != 0 || st.target_end != 0 {
                     st.epoch = st.epoch.wrapping_add(1);
@@ -232,40 +223,25 @@ impl SmbFile {
                     .saturating_add(unit.saturating_mul(window_chunks as u64))
                     .min(file_size);
 
-                if st.dispatched_up_to < after_current {
-                    st.dispatched_up_to = after_current;
-                }
-                if horizon > st.target_end {
-                    st.target_end = horizon;
-                }
+                st.dispatched_up_to = st.dispatched_up_to.max(after_current);
+                st.target_end = st.target_end.max(horizon);
 
-                // Evict only Ready chunks strictly behind the cursor (never evict InFlight slots).
+                // Evict Ready chunks strictly behind the cursor (never evict InFlight slots).
                 let keep_from = position.saturating_sub(unit);
-                let stale: Vec<u64> = st
-                    .chunks
-                    .iter()
-                    .filter_map(|(&off, state)| match state {
-                        ChunkState::Ready(b) if off + b.len() as u64 <= keep_from => Some(off),
-                        _ => None,
-                    })
-                    .collect();
-                for off in stale {
-                    st.chunks.remove(&off);
-                }
-                if st.chunks.len() > MAX_CACHED_CHUNKS {
-                    let excess = st.chunks.len() - MAX_CACHED_CHUNKS;
-                    let behind: Vec<u64> = st
-                        .chunks
-                        .iter()
-                        .filter_map(|(&off, state)| match state {
-                            ChunkState::Ready(b) if off + b.len() as u64 <= position => Some(off),
-                            _ => None,
-                        })
-                        .take(excess)
-                        .collect();
-                    for off in behind {
-                        st.chunks.remove(&off);
-                    }
+                st.chunks.retain(|&off, state| {
+                    !matches!(state, ChunkState::Ready(b) if off + b.len() as u64 <= keep_from)
+                });
+                let mut excess = st.chunks.len().saturating_sub(MAX_CACHED_CHUNKS);
+                if excess > 0 {
+                    st.chunks.retain(|&off, state| {
+                        if excess > 0
+                            && matches!(state, ChunkState::Ready(b) if off + b.len() as u64 <= position)
+                        {
+                            excess -= 1;
+                            return false;
+                        }
+                        true
+                    });
                 }
 
                 if !st.driver_started && st.dispatched_up_to < st.target_end {
@@ -290,65 +266,47 @@ impl SmbFile {
                 })
                 .is_err()
             {
-                let mut st = self
-                    .prefetch
-                    .state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                st.driver_started = false;
+                self.prefetch.lock().driver_started = false;
             }
         } else if let Some(w) = waker {
             w.wake();
         }
     }
 
-    fn finish_read(&self, position: u64, filled: usize) {
-        let mut st = self
-            .prefetch
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        st.last_end = position + filled as u64;
-    }
-
     /// Looks up `pos` in the read-ahead cache, waiting on `Condvar` if a covering chunk is already
     /// in flight on the wire.
     fn take_from_cache(&self, pos: u64, rem: usize) -> CacheHit {
-        let mut st = self
-            .prefetch
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut st = self.prefetch.lock();
         loop {
             if let Some((&start, state)) = st.chunks.range(..=pos).next_back() {
                 match state {
                     ChunkState::Ready(data) => {
                         let end = start + data.len() as u64;
                         if pos < end {
-                            let off = (pos - start) as usize;
-                            let avail = (end - pos) as usize;
-                            let copy_len = avail.min(rem);
-                            return CacheHit::ReadySlice(data.clone(), off, copy_len);
+                            let copy_len = ((end - pos) as usize).min(rem);
+                            return CacheHit::ReadySlice(
+                                data.clone(),
+                                (pos - start) as usize,
+                                copy_len,
+                            );
                         }
                     }
-                    ChunkState::InFlight(len) => {
-                        let end = start + *len as u64;
-                        if pos < end {
-                            if st.closed {
-                                return CacheHit::Miss(rem);
-                            }
-                            st = self.prefetch.cv.wait(st).unwrap_or_else(|e| e.into_inner());
-                            continue;
+                    ChunkState::InFlight(len) if pos < start + *len as u64 => {
+                        if st.closed {
+                            return CacheHit::Miss(rem);
                         }
+                        st = self.prefetch.cv.wait(st).unwrap_or_else(|e| e.into_inner());
+                        continue;
                     }
+                    ChunkState::InFlight(_) => {}
                 }
             }
             // Clamp the uncached miss length so we stop cleanly at the next cached/in-flight chunk.
-            let next_hit = st.chunks.range((pos + 1)..).next().map(|(&k, _)| k);
-            let miss_len = match next_hit {
-                Some(next_off) => ((next_off - pos) as usize).min(rem),
-                None => rem,
-            };
+            let miss_len = st
+                .chunks
+                .range((pos + 1)..)
+                .next()
+                .map_or(rem, |(&next_off, _)| ((next_off - pos) as usize).min(rem));
             return CacheHit::Miss(miss_len);
         }
     }
@@ -396,8 +354,7 @@ async fn read_into_pipelined(
             futs.push(reader.read_at(offset + pos as u64, len as u64));
             pos += len;
         }
-        let parts = try_join_all(futs).await?;
-        for part in parts {
+        for part in try_join_all(futs).await? {
             let expected = (total - written).min(chunk);
             let n = part.len().min(expected);
             buf[written..written + n].copy_from_slice(&part[..n]);
@@ -410,27 +367,29 @@ async fn read_into_pipelined(
     Ok(written)
 }
 
-/// Pipelined read returning an owned `Vec<u8>` (used by background read-ahead).
-async fn read_vec_pipelined(
+async fn prefetch_chunk(
     reader: Arc<FileReader>,
     chunk_size: u32,
+    epoch: u64,
     offset: u64,
     len: usize,
-) -> Result<Vec<u8>, SmbError> {
-    let chunk = chunk_size as usize;
-    if len <= chunk {
-        return reader
+) -> (u64, u64, Result<Vec<u8>, SmbError>) {
+    let res = if len <= chunk_size as usize {
+        reader
             .read_at(offset, len as u64)
             .await
-            .map_err(SmbError::from);
-    }
-    let mut out = vec![0u8; len];
-    let n = read_into_pipelined(&reader, chunk_size, &mut out, offset).await?;
-    out.truncate(n);
-    Ok(out)
+            .map_err(SmbError::from)
+    } else {
+        let mut out = vec![0u8; len];
+        read_into_pipelined(&reader, chunk_size, &mut out, offset)
+            .await
+            .map(|n| {
+                out.truncate(n);
+                out
+            })
+    };
+    (epoch, offset, res)
 }
-
-type PrefetchFut = Pin<Box<dyn Future<Output = (u64, u64, Result<Vec<u8>, SmbError>)>>>;
 
 /// Single-thread async driver that keeps up to `MAX_IN_FLIGHT_PREFETCH` chunks pipelined ahead of
 /// sequential reads, sleeping with 0% CPU when caught up and exiting immediately on `SmbFile::drop`.
@@ -440,109 +399,89 @@ async fn drive_prefetch(
     file_size: u64,
     shared: Arc<PrefetchShared>,
 ) {
-    let mut in_flight: Vec<(u64, PrefetchFut)> = Vec::with_capacity(MAX_IN_FLIGHT_PREFETCH);
+    let mut in_flight = FuturesUnordered::new();
+    let mut active_epoch = 0u64;
 
     futures::future::poll_fn(|cx| {
         loop {
             // 0. Drop stale-epoch in-flight reads immediately on seek, or exit cleanly on close.
-            let (cur_epoch, closed_now) = {
-                let st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-                (st.epoch, st.closed)
-            };
-            if closed_now {
-                in_flight.clear();
-                return Poll::Ready(());
-            }
-            in_flight.retain(|(ep, _)| *ep == cur_epoch);
-
-            // 1. Poll all in-flight prefetch futures and commit completed chunks for the active epoch.
-            let mut progressed = false;
-            let mut idx = 0;
-            while idx < in_flight.len() {
-                match in_flight[idx].1.as_mut().poll(cx) {
-                    Poll::Ready((fut_epoch, off, res)) => {
-                        drop(in_flight.swap_remove(idx));
-                        progressed = true;
-                        let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-                        if !st.closed
-                            && st.epoch == fut_epoch
-                            && matches!(st.chunks.get(&off), Some(ChunkState::InFlight(_)))
-                        {
-                            match res {
-                                Ok(bytes) if !bytes.is_empty() => {
-                                    st.chunks.insert(off, ChunkState::Ready(Arc::from(bytes)));
-                                }
-                                _ => {
-                                    // Drop failed/empty slot so foreground read surfaces real error.
-                                    st.chunks.remove(&off);
-                                }
-                            }
-                        }
-                        drop(st);
-                        shared.cv.notify_all();
-                    }
-                    Poll::Pending => {
-                        idx += 1;
-                    }
+            {
+                let st = shared.lock();
+                if st.closed {
+                    in_flight.clear();
+                    return Poll::Ready(());
+                }
+                if st.epoch != active_epoch {
+                    in_flight.clear();
+                    active_epoch = st.epoch;
                 }
             }
 
-            // 2. Dispatch full `chunk_unit` prefetch blocks (preventing splintering on small 8-64 KiB reads).
-            let mut dispatched = false;
-            let closed = {
-                let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-                if st.closed {
-                    true
-                } else {
-                    let mut dropped_reader = false;
-                    while in_flight.len() < MAX_IN_FLIGHT_PREFETCH
-                        && st.chunks.len() < MAX_CACHED_CHUNKS
-                        && st.dispatched_up_to < file_size
-                        && (st.target_end.saturating_sub(st.dispatched_up_to) >= st.chunk_unit
-                            || st.target_end >= file_size)
-                    {
-                        let Some(reader) = weak_reader.upgrade() else {
-                            st.chunks.clear();
-                            dropped_reader = true;
-                            break;
-                        };
-                        let off = st.dispatched_up_to;
-                        let len = st.chunk_unit.min(file_size - off) as usize;
-                        if len == 0 {
-                            break;
+            // 1. Poll in-flight prefetch futures and commit completed chunks for the active epoch.
+            let mut progressed = false;
+            while let Poll::Ready(Some((fut_epoch, off, res))) =
+                Pin::new(&mut in_flight).poll_next(cx)
+            {
+                let res: Result<Vec<u8>, SmbError> = res;
+                progressed = true;
+                let mut st = shared.lock();
+                if !st.closed
+                    && st.epoch == fut_epoch
+                    && matches!(st.chunks.get(&off), Some(ChunkState::InFlight(_)))
+                {
+                    match res {
+                        Ok(bytes) if !bytes.is_empty() => {
+                            st.chunks.insert(off, ChunkState::Ready(Arc::from(bytes)));
                         }
-                        let epoch = st.epoch;
-                        st.dispatched_up_to = off + len as u64;
-                        st.chunks.insert(off, ChunkState::InFlight(len));
-                        in_flight.push((
-                            epoch,
-                            Box::pin(async move {
-                                let res = read_vec_pipelined(reader, chunk_size, off, len).await;
-                                (epoch, off, res)
-                            }),
-                        ));
-                        dispatched = true;
+                        _ => {
+                            st.chunks.remove(&off);
+                        }
                     }
-                    if dropped_reader {
+                }
+                drop(st);
+                shared.cv.notify_all();
+            }
+
+            // 2. Dispatch full `chunk_unit` prefetch blocks (preventing splintering on small reads).
+            let mut dispatched = false;
+            {
+                let mut st = shared.lock();
+                if st.closed {
+                    in_flight.clear();
+                    return Poll::Ready(());
+                }
+                if st.epoch != active_epoch {
+                    in_flight.clear();
+                    active_epoch = st.epoch;
+                }
+                while in_flight.len() < MAX_IN_FLIGHT_PREFETCH
+                    && st.chunks.len() < MAX_CACHED_CHUNKS
+                    && st.dispatched_up_to < file_size
+                    && (st.target_end.saturating_sub(st.dispatched_up_to) >= st.chunk_unit
+                        || st.target_end >= file_size)
+                {
+                    let Some(reader) = weak_reader.upgrade() else {
+                        st.chunks.clear();
                         drop(st);
                         shared.cv.notify_all();
                         in_flight.clear();
                         return Poll::Ready(());
+                    };
+                    let off = st.dispatched_up_to;
+                    let len = st.chunk_unit.min(file_size - off) as usize;
+                    if len == 0 {
+                        break;
                     }
-                    if !dispatched && !progressed {
-                        // Park until foreground advances `target_end`, bumps epoch, or drops `SmbFile`.
-                        st.driver_waker = Some(cx.waker().clone());
-                    }
-                    false
+                    st.dispatched_up_to = off + len as u64;
+                    st.chunks.insert(off, ChunkState::InFlight(len));
+                    in_flight.push(prefetch_chunk(reader, chunk_size, active_epoch, off, len));
+                    dispatched = true;
                 }
-            };
-
-            if closed {
-                in_flight.clear();
-                return Poll::Ready(());
-            }
-            if !dispatched && !progressed {
-                return Poll::Pending;
+                if !dispatched && !progressed {
+                    // Park until foreground advances `target_end`, bumps epoch, or drops `SmbFile`.
+                    st.driver_waker = Some(cx.waker().clone());
+                    return Poll::Pending;
+                }
             }
         }
     })

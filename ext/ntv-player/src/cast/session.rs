@@ -56,7 +56,7 @@ pub(crate) enum Command {
     Volume(u32),
     /// Ends casting: the TV stops and the session exits.
     Stop,
-    /// The same TV casting the next episode: the session exits without touching the TV (the new session carries on with it).
+    /// The same TV casting the next episode: the session exits without touching the TV.
     Leave,
 }
 
@@ -71,6 +71,12 @@ pub(crate) struct Media {
     pub(crate) start: f64,
 }
 
+fn update(status: &Mutex<Status>, f: impl FnOnce(&mut Status)) {
+    if let Ok(mut s) = status.lock() {
+        f(&mut s);
+    }
+}
+
 /// Runs one session until `Stop` / `Leave` arrives, the channel closes or the TV drops off.
 pub(crate) fn run(
     renderer: Renderer,
@@ -78,36 +84,27 @@ pub(crate) fn run(
     commands: Receiver<Command>,
     status: Arc<Mutex<Status>>,
 ) {
-    let set = |f: &dyn Fn(&mut Status)| {
-        if let Ok(mut s) = status.lock() {
-            f(&mut s);
-        }
-    };
-    let fail = |message: String| {
-        set(&|s| {
-            s.state = CastState::Error;
-            s.error = Some(message.clone());
-        })
-    };
     let av = renderer.av_transport.as_str();
-    // Some TVs refuse a new URL while playing something else: stop first (a failure does not matter)
+    // Some TVs refuse a new URL while playing something else: stop first (a failure does not matter).
     let _ = soap::stop(av);
     if let Err(e) =
         soap::set_uri(av, &media.url, &media.title, media.mime).and_then(|()| soap::play(av))
     {
-        fail(e);
+        update(&status, |s| {
+            s.state = CastState::Error;
+            s.error = Some(e);
+        });
         return;
     }
-    set(&|s| s.state = CastState::Loading);
-    let volume_of = || {
-        renderer
-            .rendering
-            .as_deref()
-            .and_then(|rc| soap::volume(rc).ok())
-            .map_or(-1, |v| v as i32)
-    };
-    let volume = volume_of();
-    set(&|s| s.volume = volume);
+    let volume = renderer
+        .rendering
+        .as_deref()
+        .and_then(|rc| soap::volume(rc).ok())
+        .map_or(-1, |v| v as i32);
+    update(&status, |s| {
+        s.state = CastState::Loading;
+        s.volume = volume;
+    });
 
     let started = Instant::now();
     let mut seeked = media.start < MIN_START;
@@ -116,16 +113,26 @@ pub(crate) fn run(
         match commands.recv_timeout(POLL) {
             Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => {
                 let _ = soap::stop(av);
-                set(&|s| s.state = CastState::Stopped);
+                update(&status, |s| s.state = CastState::Stopped);
                 return;
             }
             Ok(Command::Leave) => return,
-            Ok(command) => {
-                if let Err(e) = apply(&renderer, command) {
+            Ok(cmd) => {
+                let res = match cmd {
+                    Command::Play => soap::play(av),
+                    Command::Pause => soap::pause(av),
+                    Command::Seek(seconds) => soap::seek(av, seconds),
+                    Command::Volume(v) => match &renderer.rendering {
+                        Some(rc) => soap::set_volume(rc, v),
+                        None => Err(tr!("cast.no_volume")),
+                    },
+                    Command::Stop | Command::Leave => unreachable!(),
+                };
+                if let Err(e) = res {
                     log::warn!("ntv.cast: {e}");
                 }
-                if let Command::Volume(v) = command {
-                    set(&|s| s.volume = v as i32);
+                if let Command::Volume(v) = cmd {
+                    update(&status, |s| s.volume = v as i32);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -133,15 +140,14 @@ pub(crate) fn run(
         match soap::transport(av).and_then(|t| Ok((t, soap::position(av)?))) {
             Ok((transport, (position, duration))) => {
                 failures = 0;
-                // Only once playing can the start position be seeked to (many TVs refuse a Seek while loading)
+                // Only once playing can the start position be seeked to (many TVs refuse a Seek while loading).
                 if !seeked && transport == Transport::Playing {
                     seeked = true;
                     let _ = soap::seek(av, media.start);
-                }
-                if !seeked && started.elapsed() > START_TIMEOUT {
+                } else if !seeked && started.elapsed() > START_TIMEOUT {
                     seeked = true;
                 }
-                set(&|s| {
+                update(&status, |s| {
                     s.state = match transport {
                         Transport::Playing => CastState::Playing,
                         Transport::Paused => CastState::Paused,
@@ -158,26 +164,14 @@ pub(crate) fn run(
             Err(e) => {
                 failures += 1;
                 if failures >= MAX_FAILURES {
-                    fail(tr!("cast.no_response", reason = e));
+                    let msg = tr!("cast.no_response", reason = e);
+                    update(&status, |s| {
+                        s.state = CastState::Error;
+                        s.error = Some(msg);
+                    });
                     return;
                 }
             }
         }
-    }
-}
-
-fn apply(renderer: &Renderer, command: Command) -> Result<(), String> {
-    let av = renderer.av_transport.as_str();
-    match command {
-        Command::Play => soap::play(av),
-        Command::Pause => soap::pause(av),
-        Command::Seek(seconds) => soap::seek(av, seconds),
-        Command::Volume(v) => match &renderer.rendering {
-            Some(rc) => soap::set_volume(rc, v),
-            None => Err(tr!("cast.no_volume")),
-        },
-        Command::Stop => soap::stop(av),
-        // Handled inside run, so this is never reached
-        Command::Leave => Ok(()),
     }
 }

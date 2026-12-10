@@ -1,6 +1,5 @@
-//! Reproducible release benchmarks for `ntv-smb` using an in-process loopback SMB2 server
-//! with configurable per-request RTT latency:
-//! `cargo test --release bench_smb -- --ignored --nocapture --test-threads=1`
+//! Integration tests for `ntv-smb` using an in-process loopback SMB2 server with configurable
+//! per-request RTT latency.
 
 use std::{
     collections::HashMap,
@@ -11,7 +10,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use smb2::{
@@ -33,10 +32,7 @@ use smb2::{
     },
 };
 
-use crate::{Credentials, MAX_ENTRIES, SmbAddress, SmbFile, list};
-
-/// Per-request simulated RTT on the loopback mock SMB2 server.
-const SIM_RTT: Duration = Duration::from_millis(8);
+use crate::{Credentials, MAX_ENTRIES, SmbAddress, SmbFile, list, list_async};
 
 /// Minimal NTLM Type 2 CHALLENGE_MESSAGE (56 bytes header, empty target name/info).
 fn ntlm_challenge() -> Vec<u8> {
@@ -488,94 +484,7 @@ fn handle_single(
 }
 
 #[test]
-#[ignore = "timing measurements, run by hand"]
-fn bench_smb() {
-    let query_dir_count = Arc::new(AtomicUsize::new(0));
-    let read_count = Arc::new(AtomicUsize::new(0));
-    let mut dirs = HashMap::new();
-    dirs.insert("huge".to_owned(), 30_000);
-    for i in 0..16 {
-        dirs.insert(format!("dir_{i}"), 40);
-    }
-    let server = MockServer::start(MockConfig {
-        rtt: SIM_RTT,
-        max_read_size: 65_536, // 64 KiB negotiated MaxReadSize (common SMB2/NAS cap)
-        file_size: 8 * 1024 * 1024, // 8 MiB file
-        dir_entries_by_path: dirs,
-        batch_size: 500, // 60 batches for 30k entries; early stop at 10k needs only 20!
-        query_dir_count: query_dir_count.clone(),
-        read_count: read_count.clone(),
-    });
-    let creds = Credentials::guest();
-    let base = format!("smb://127.0.0.1:{}/media", server.port);
-
-    // Warm up session + share connection once.
-    let warmup_addr = SmbAddress::parse(&format!("{base}/dir_0")).unwrap();
-    let warmup = list(&warmup_addr, &creds).unwrap();
-    assert_eq!(warmup.len(), 40);
-
-    // 1. 16 concurrent directory listings over 1 shared session.
-    let start = Instant::now();
-    let handles: Vec<_> = (0..16)
-        .map(|i| {
-            let addr = SmbAddress::parse(&format!("{base}/dir_{i}")).unwrap();
-            let creds = creds.clone();
-            thread::spawn(move || list(&addr, &creds).unwrap().len())
-        })
-        .collect();
-    for h in handles {
-        assert_eq!(h.join().unwrap(), 40);
-    }
-    println!(
-        "{:<44} {:>8.2} ms",
-        "smb 16 concurrent list() (8ms RTT)",
-        start.elapsed().as_secs_f64() * 1000.0
-    );
-
-    // 2. Huge 30,000-entry directory capped at MAX_ENTRIES (10,000).
-    query_dir_count.store(0, Ordering::Relaxed);
-    let huge_addr = SmbAddress::parse(&format!("{base}/huge")).unwrap();
-    let start = Instant::now();
-    let entries = list(&huge_addr, &creds).unwrap();
-    let elapsed = start.elapsed();
-    let qd = query_dir_count.load(Ordering::Relaxed);
-    assert_eq!(entries.len(), MAX_ENTRIES);
-    println!(
-        "{:<44} {:>8.2} ms ({qd} QUERY_DIRECTORY RTTs)",
-        "smb huge dir 30k->10k list() (8ms RTT)",
-        elapsed.as_secs_f64() * 1000.0
-    );
-
-    // 3. 4 MiB sequential SmbFile::read_at in 512 KiB chunks (max_read=64 KiB).
-    read_count.store(0, Ordering::Relaxed);
-    let file_addr = SmbAddress::parse(&format!("{base}/movie.mkv")).unwrap();
-    let file = SmbFile::open(&file_addr, &creds).unwrap();
-    let mut buf = vec![0u8; 512 * 1024];
-    let mut pos = 0u64;
-    let total = 4 * 1024 * 1024u64;
-    let start = Instant::now();
-    while pos < total {
-        let n = file.read_at(&mut buf, pos).unwrap();
-        assert_eq!(n, buf.len());
-        // Verify deterministic data integrity.
-        assert_eq!(buf[0], (pos & 0xFF) as u8);
-        assert_eq!(buf[n - 1], ((pos + n as u64 - 1) & 0xFF) as u8);
-        pos += n as u64;
-    }
-    let elapsed = start.elapsed();
-    let mb_s = (total as f64 / (1024.0 * 1024.0)) / elapsed.as_secs_f64();
-    println!(
-        "{:<44} {:>8.2} ms ({mb_s:.2} MiB/s, {} READs)",
-        "smb 4 MiB seq read_at 512KiB (64K max, 8ms)",
-        elapsed.as_secs_f64() * 1000.0,
-        read_count.load(Ordering::Relaxed)
-    );
-}
-
-#[test]
 fn mock_server_list_async_early_stop_and_pipelined_reads() {
-    use crate::list_async;
-
     let query_dir_count = Arc::new(AtomicUsize::new(0));
     let read_count = Arc::new(AtomicUsize::new(0));
     let mut dirs = HashMap::new();

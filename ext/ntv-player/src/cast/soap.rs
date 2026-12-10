@@ -1,6 +1,5 @@
 //! UPnP SOAP control: AVTransport (setting the URL, play, pause, stop, seek, progress and state) and RenderingControl (volume).
 
-use std::borrow::Cow;
 use std::fmt::Write as FmtWrite;
 
 use roxmltree::Document;
@@ -24,8 +23,7 @@ pub(super) enum Transport {
 
 /// One control call: the service, the action name and the arguments.
 pub(crate) fn envelope(service: &str, action: &str, args: &[(&str, &str)]) -> String {
-    let args_len: usize = args.iter().map(|(k, v)| k.len() * 2 + v.len() + 8).sum();
-    let mut out = String::with_capacity(240 + service.len() + action.len() * 2 + args_len);
+    let mut out = String::with_capacity(240 + service.len() + action.len() * 2);
     let _ = write!(
         out,
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
@@ -47,20 +45,19 @@ fn call(url: &str, service: &str, action: &str, args: &[(&str, &str)]) -> Result
         &envelope(service, action, args),
     )?;
     if response.status == 200 {
-        Ok(response.body)
-    } else {
-        let detail = field_owned(&response.body, "errorDescription").unwrap_or_default();
-        Err(if detail.is_empty() {
-            tr!("cast.refused", action = action, status = response.status)
-        } else {
-            tr!(
-                "cast.refused_detail",
-                action = action,
-                status = response.status,
-                detail = detail
-            )
-        })
+        return Ok(response.body);
     }
+    let detail = field(&response.body, "errorDescription").unwrap_or_default();
+    Err(if detail.is_empty() {
+        tr!("cast.refused", action = action, status = response.status)
+    } else {
+        tr!(
+            "cast.refused_detail",
+            action = action,
+            status = response.status,
+            detail = detail
+        )
+    })
 }
 
 /// Sets the URL to play (with DIDL-Lite metadata: some TVs refuse to play without it).
@@ -108,32 +105,27 @@ pub(super) fn seek(url: &str, seconds: f64) -> Result<(), String> {
 /// (current position, duration) in seconds; 0 when the TV does not know.
 pub(crate) fn position(url: &str) -> Result<(f64, f64), String> {
     let body = call(url, AV, "GetPositionInfo", &[("InstanceID", "0")])?;
-    Ok(with_two_fields(
-        &body,
-        "RelTime",
-        "TrackDuration",
-        |rel, dur| {
-            (
-                rel.and_then(parse_clock).unwrap_or(0.0),
-                dur.and_then(parse_clock).unwrap_or(0.0),
-            )
-        },
+    Ok((
+        field(&body, "RelTime")
+            .as_deref()
+            .and_then(parse_clock)
+            .unwrap_or(0.0),
+        field(&body, "TrackDuration")
+            .as_deref()
+            .and_then(parse_clock)
+            .unwrap_or(0.0),
     ))
 }
 
 pub(super) fn transport(url: &str) -> Result<Transport, String> {
     let body = call(url, AV, "GetTransportInfo", &[("InstanceID", "0")])?;
-    Ok(with_field(
-        &body,
-        "CurrentTransportState",
-        |state| match state {
-            Some("PLAYING") => Transport::Playing,
-            Some("PAUSED_PLAYBACK") | Some("PAUSED_RECORDING") => Transport::Paused,
-            Some("TRANSITIONING") => Transport::Loading,
-            Some("NO_MEDIA_PRESENT") => Transport::NoMedia,
-            _ => Transport::Stopped,
-        },
-    ))
+    Ok(match field(&body, "CurrentTransportState").as_deref() {
+        Some("PLAYING") => Transport::Playing,
+        Some("PAUSED_PLAYBACK") | Some("PAUSED_RECORDING") => Transport::Paused,
+        Some("TRANSITIONING") => Transport::Loading,
+        Some("NO_MEDIA_PRESENT") => Transport::NoMedia,
+        _ => Transport::Stopped,
+    })
 }
 
 /// The volume, 0 to 100.
@@ -144,9 +136,9 @@ pub(super) fn volume(url: &str) -> Result<u32, String> {
         "GetVolume",
         &[("InstanceID", "0"), ("Channel", "Master")],
     )?;
-    Ok(with_field(&body, "CurrentVolume", |v| {
-        v.and_then(|s| s.trim().parse().ok()).unwrap_or(0)
-    }))
+    Ok(field(&body, "CurrentVolume")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0))
 }
 
 pub(super) fn set_volume(url: &str, volume: u32) -> Result<(), String> {
@@ -175,65 +167,24 @@ pub(crate) fn didl(media: &str, title: &str, mime: &str) -> String {
     )
 }
 
-/// Borrows the text of one element in a SOAP answer without heap allocation. Falls back to `<tag>...</` or `:tag>...</` for non-conforming TV XML.
-fn with_field<R>(xml: &str, tag: &str, f: impl FnOnce(Option<&str>) -> R) -> R {
+/// Extracts the trimmed text of `tag` from a SOAP response, falling back to `<tag>...</` or
+/// `:tag>...</` when a TV sends non-conforming XML with undeclared namespace prefixes.
+fn field(xml: &str, tag: &str) -> Option<String> {
     if let Ok(doc) = Document::parse(xml) {
-        let value = doc
+        return doc
             .descendants()
             .find(|n| n.tag_name().name() == tag)
-            .map(|n| n.text().unwrap_or_default().trim());
-        return f(value);
+            .map(|n| n.text().unwrap_or_default().trim().to_owned());
     }
-    f(sloppy_field(xml, tag))
-}
-
-/// Convenience helper returning an owned `String` for error descriptions and tests.
-fn field_owned(xml: &str, tag: &str) -> Option<String> {
-    with_field(xml, tag, |v| v.map(str::to_owned))
-}
-
-/// Extracts two fields in a single XML parse without heap allocation.
-fn with_two_fields<R>(
-    xml: &str,
-    tag_a: &str,
-    tag_b: &str,
-    f: impl FnOnce(Option<&str>, Option<&str>) -> R,
-) -> R {
-    if let Ok(doc) = Document::parse(xml) {
-        let (mut a, mut b) = (None, None);
-        for node in doc.descendants() {
-            let name = node.tag_name().name();
-            if a.is_none() && name == tag_a {
-                a = Some(node.text().unwrap_or_default().trim());
-                if b.is_some() {
-                    break;
-                }
-            } else if b.is_none() && name == tag_b {
-                b = Some(node.text().unwrap_or_default().trim());
-                if a.is_some() {
-                    break;
-                }
-            }
-        }
-        return f(a, b);
-    }
-    f(sloppy_field(xml, tag_a), sloppy_field(xml, tag_b))
-}
-
-fn sloppy_field<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
     let bytes = xml.as_bytes();
-    let tag_bytes = tag.as_bytes();
-    let mut pos = 0usize;
+    let mut pos = 0;
     while let Some(rel) = xml[pos..].find(tag) {
         let at = pos + rel;
-        let after = at + tag_bytes.len();
-        if at > 0
-            && (bytes[at - 1] == b'<' || bytes[at - 1] == b':')
-            && bytes.get(after) == Some(&b'>')
-        {
+        let after = at + tag.len();
+        if at > 0 && matches!(bytes[at - 1], b'<' | b':') && bytes.get(after) == Some(&b'>') {
             let start = after + 1;
             let end = xml[start..].find("</")?;
-            return Some(xml[start..start + end].trim());
+            return Some(xml[start..start + end].trim().to_owned());
         }
         pos = after;
     }
@@ -247,7 +198,6 @@ pub(super) fn clock(seconds: f64) -> String {
 }
 
 /// Turns `H:MM:SS` (with optional fractional seconds) into seconds; `NOT_IMPLEMENTED` and the like give `None`.
-/// `f64` parsing also takes `NaN`, `inf` and negative numbers, so each part must be finite and not negative.
 pub(super) fn parse_clock(text: &str) -> Option<f64> {
     let mut total = 0.0;
     let mut parts = 0;
@@ -262,27 +212,11 @@ pub(super) fn parse_clock(text: &str) -> Option<f64> {
     (parts >= 2 && total.is_finite()).then_some(total)
 }
 
-/// Single-pass XML escaper: returns `Cow::Borrowed` with zero allocations when no special character is present.
-fn escape(s: &str) -> Cow<'_, str> {
-    let bytes = s.as_bytes();
-    let Some(first) = bytes
-        .iter()
-        .position(|&b| matches!(b, b'&' | b'<' | b'>' | b'"'))
-    else {
-        return Cow::Borrowed(s);
-    };
-    let mut out = String::with_capacity(s.len() + 16);
-    out.push_str(&s[..first]);
-    for c in s[first..].chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(c),
-        }
-    }
-    Cow::Owned(out)
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 #[cfg(test)]
@@ -338,16 +272,16 @@ mod tests {
             <u:GetPositionInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
             <Track>1</Track><TrackDuration>0:46:06</TrackDuration><RelTime>0:01:30</RelTime>
             </u:GetPositionInfoResponse></s:Body></s:Envelope>"#;
-        assert_eq!(field_owned(body, "RelTime").as_deref(), Some("0:01:30"));
-        assert_eq!(field_owned(body, "Nope"), None);
+        assert_eq!(field(body, "RelTime").as_deref(), Some("0:01:30"));
+        assert_eq!(field(body, "Nope"), None);
         // A non-conforming answer with an undeclared prefix
         let sloppy = "<s:Envelope><s:Body><u:GetTransportInfoResponse><CurrentTransportState>PLAYING</CurrentTransportState></u:GetTransportInfoResponse></s:Body></s:Envelope>";
         assert_eq!(
-            field_owned(sloppy, "CurrentTransportState").as_deref(),
+            field(sloppy, "CurrentTransportState").as_deref(),
             Some("PLAYING")
         );
         assert_eq!(
-            field_owned(
+            field(
                 "<a:Volume><n:CurrentVolume>12</n:CurrentVolume>",
                 "CurrentVolume"
             )

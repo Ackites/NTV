@@ -167,15 +167,14 @@ impl Cast {
     /// Casts one episode: ends the casting in progress (changing episodes does that too) and connects to the TV on a new thread. The result shows in `status`.
     /// When this episode cannot be cast (the device is gone, an ISO and so on) the previous one stops too, so the TV does not carry on with it.
     pub fn start(request: CastRequest) -> Result<(), String> {
-        // Changing episodes keeps one proxy service for the new and the previous episode (only the proxy session changes). The proxy is only closed when casting really ends: when the previous episode's session thread
-        // exits it is not closed if a new episode has taken over. Opening, taking over and closing the proxy all happen under `ACTIVE`'s lock, so the proxy a new episode just opened is never closed.
+        // Changing episodes keeps one proxy service for the new and the previous episode (only the proxy session changes).
+        // Opening, taking over and closing the proxy all happen under `ACTIVE`'s lock.
         let mut active = ACTIVE.lock().map_err(|_| tr!("cast.state_unavailable"))?;
         let old = active.take();
         let prepared = renderer_of(&request.device)
             .and_then(|renderer| Ok((prepare(&renderer, &request)?, renderer)));
         if let Some(old) = old {
-            // The same TV casting the next episode: the previous session only exits without stopping the TV (the new session stops it before setting the URL;
-            // when both sessions sent a Stop the previous one might arrive late and stop the episode that just started)
+            // The same TV casting the next episode: the previous session exits without stopping the TV.
             let handover = matches!(&prepared, Ok((_, r)) if r.id == old.renderer.id);
             let _ = old.commands.send(if handover {
                 Command::Leave
@@ -200,7 +199,7 @@ impl Cast {
                     .as_ref()
                     .is_some_and(|a| !Arc::ptr_eq(&a.status, &mine));
                 if !replaced {
-                    platform::close_proxy();
+                    close_proxy();
                 }
             }
         });
@@ -280,10 +279,16 @@ fn send(command: Command) {
     }
 }
 
+fn push_unique(list: &mut Vec<Renderer>, renderer: Renderer) {
+    if !list.iter().any(|x| x.id == renderer.id) {
+        list.push(renderer);
+    }
+}
+
 /// The search thread: fetches each device description immediately as SSDP responses arrive and publishes renderers live
 /// so fast LAN TVs appear in ~50–150 ms instead of waiting the full 4-second discovery window.
 fn discover() {
-    platform::multicast(true);
+    multicast(true);
     let mut handles = Vec::new();
     let result = ssdp::search_streaming(SEARCH_TIME, |location| {
         handles.push(thread::spawn(move || {
@@ -291,15 +296,13 @@ fn discover() {
             let renderer = (response.status == 200)
                 .then(|| device::parse(&location, &response.body))
                 .flatten()?;
-            if let Ok(mut d) = DISCOVERY.lock()
-                && !d.renderers.iter().any(|x| x.id == renderer.id)
-            {
-                d.renderers.push(renderer.clone());
+            if let Ok(mut d) = DISCOVERY.lock() {
+                push_unique(&mut d.renderers, renderer.clone());
             }
             Some(renderer)
         }));
     });
-    platform::multicast(false);
+    multicast(false);
     if let Err(e) = result {
         if let Ok(mut d) = DISCOVERY.lock() {
             d.searching = false;
@@ -307,26 +310,18 @@ fn discover() {
         }
         return;
     }
-    let found: Vec<Renderer> = handles
-        .into_iter()
-        .filter_map(|h| h.join().ok().flatten())
-        .collect();
+    let mut renderers = Vec::new();
+    for r in handles.into_iter().filter_map(|h| h.join().ok().flatten()) {
+        push_unique(&mut renderers, r);
+    }
     if let Ok(mut d) = DISCOVERY.lock() {
         d.searching = false;
-        let mut renderers: Vec<Renderer> = Vec::with_capacity(found.len());
-        for r in found {
-            if !renderers.iter().any(|x| x.id == r.id) {
-                renderers.push(r);
-            }
-        }
         d.renderers = renderers;
     }
 }
 
-/// Decides the URL handed to the TV: HLS always goes through the proxy (to strip ads); other formats go through the proxy when they need headers, are local, are in an SMB share (the TV does not understand smb://) or need concurrent ranges or renewal
-/// ([`PlayMedia::transfers`]: the TV pulls with a single connection and cannot renew an expired signed direct link), otherwise the original URL is used.
-/// Through the proxy this episode's URL is the first one the session allows and the rest are added as the proxy rewrites playlists ([`rewrite::Rewritten::targets`]).
-/// DASH can only be pulled by the TV directly: the proxy only rewrites HLS playlists, so after relaying a DASH manifest the TV could not fetch its segments, and a DASH needing the proxy is reported unsupported.
+/// Decides the URL handed to the TV: HLS always goes through the proxy (to strip ads); other formats go through the proxy when they need headers, are local, are in an SMB share or need concurrent ranges or renewal
+/// ([`PlayMedia::transfers`]), otherwise the original URL is used.
 fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> {
     let media = &request.media;
     let hls = media.is_hls();
@@ -353,7 +348,7 @@ fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> 
         } else {
             rewrite::Route::Relay
         };
-        let base = platform::open_proxy(&ip, media, relay, route)?;
+        let base = open_proxy(&ip, media, relay, route)?;
         rewrite::proxied(&base, route, &media.url)
     } else {
         media.url.clone()
@@ -379,62 +374,49 @@ fn local_ip_towards(control_url: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "android")]
-mod platform {
-    use super::rewrite::Route;
-    use crate::i18n::tr;
-    use crate::{
-        PlayMedia,
-        jvm::{Arg, call_static},
-    };
+const PROXY: &str = "com.ntv.player.CastProxy";
 
-    const PROXY: &str = "com.ntv.player.CastProxy";
-
-    /// Receiving multicast answers needs the Wi-Fi multicast lock (some devices drop multicast packets without it).
-    pub(super) fn multicast(on: bool) {
-        if let Err(e) = call_static(PROXY, "multicast", "(Z)V", &[Arg::Bool(on)]) {
-            log::warn!("ntv.cast: the multicast lock: {e}");
-        }
+/// Receiving multicast answers needs the Wi-Fi multicast lock on Android.
+fn multicast(on: bool) {
+    #[cfg(target_os = "android")]
+    if let Err(e) =
+        crate::jvm::call_static(PROXY, "multicast", "(Z)V", &[crate::jvm::Arg::Bool(on)])
+    {
+        log::warn!("ntv.cast: the multicast lock: {e}");
     }
+    #[cfg(not(target_os = "android"))]
+    let _ = on;
+}
 
-    /// Opens (or reuses) the proxy and registers this episode (its URL being the first handed to the TV, which the session's allow list starts from, plus the headers and transfer settings)
-    /// and whether segments are relayed; it returns the session prefix `http://ip:port/session`.
-    pub(super) fn open_proxy(
-        ip: &str,
-        media: &PlayMedia,
-        relay: bool,
-        route: Route,
-    ) -> Result<String, String> {
+/// Opens (or reuses) the Android casting proxy and returns the session prefix `http://ip:port/session`.
+#[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+fn open_proxy(
+    ip: &str,
+    media: &PlayMedia,
+    relay: bool,
+    route: rewrite::Route,
+) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
         let json = serde_json::json!({
             "ip": ip, "media": media, "relay": relay, "route": route.path(),
         })
         .to_string();
-        call_static(
+        crate::jvm::call_static(
             PROXY,
             "open",
             "(Ljava/lang/String;)Ljava/lang/String;",
-            &[Arg::Str(&json)],
+            &[crate::jvm::Arg::Str(&json)],
         )?
         .ok_or_else(|| tr!("cast.proxy_not_started"))
     }
-
-    pub(super) fn close_proxy() {
-        let _ = call_static(PROXY, "close", "()V", &[]);
-    }
+    #[cfg(not(target_os = "android"))]
+    Err(tr!("cast.android_only"))
 }
 
-#[cfg(not(target_os = "android"))]
-mod platform {
-    use super::rewrite::Route;
-    use crate::PlayMedia;
-    use crate::i18n::tr;
-
-    pub(super) fn multicast(_: bool) {}
-
-    pub(super) fn open_proxy(_: &str, _: &PlayMedia, _: bool, _: Route) -> Result<String, String> {
-        Err(tr!("cast.android_only"))
-    }
-
-    pub(super) fn close_proxy() {}
+fn close_proxy() {
+    #[cfg(target_os = "android")]
+    let _ = crate::jvm::call_static(PROXY, "close", "()V", &[]);
 }
 
 #[cfg(test)]

@@ -1,7 +1,9 @@
 //! The device description document (a UPnP Device Description): taking out the name, the UDN and the control URLs of AVTransport (playback control) and RenderingControl (volume).
 
-use crate::i18n::tr;
 use roxmltree::{Document, Node};
+use url::Url;
+
+use crate::i18n::tr;
 
 /// A TV that can be cast to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,20 +25,27 @@ const RENDERING: &str = "urn:schemas-upnp-org:service:RenderingControl:";
 pub(super) fn parse(location: &str, xml: &str) -> Option<Renderer> {
     let doc = Document::parse(xml.trim_start_matches('\u{feff}')).ok()?;
     let root = doc.root_element();
-    let base = child_text(root, "URLBase").unwrap_or_else(|| origin(location).to_owned());
+    // Ensure a URLBase without a trailing slash still resolves relative controlURL paths beneath it.
+    let base = child_text(root, "URLBase")
+        .and_then(|mut b| {
+            if !b.ends_with('/') {
+                b.push('/');
+            }
+            Url::parse(&b).ok()
+        })
+        .or_else(|| Url::parse(location).ok())?;
     let device = child(root, "device")?;
     let mut av_transport = None;
     let mut rendering = None;
     for service in device.descendants().filter(|n| n.has_tag_name("service")) {
         let kind = child_text(service, "serviceType").unwrap_or_default();
-        let Some(url) = child_text(service, "controlURL") else {
+        let Some(url) = child_text(service, "controlURL").and_then(|u| base.join(&u).ok()) else {
             continue;
         };
-        let url = absolute(&base, location, &url);
         if kind.starts_with(AV_TRANSPORT) && av_transport.is_none() {
-            av_transport = Some(url);
+            av_transport = Some(url.into());
         } else if kind.starts_with(RENDERING) && rendering.is_none() {
-            rendering = Some(url);
+            rendering = Some(url.into());
         }
     }
     Some(Renderer {
@@ -54,29 +63,6 @@ fn child<'a, 'i>(node: Node<'a, 'i>, tag: &str) -> Option<Node<'a, 'i>> {
 fn child_text(node: Node<'_, '_>, tag: &str) -> Option<String> {
     let text = child(node, tag)?.text()?.trim();
     (!text.is_empty()).then(|| text.to_owned())
-}
-
-/// `http://host:port`.
-fn origin(url: &str) -> &str {
-    let after = url.find("://").map_or(0, |i| i + 3);
-    url[after..].find('/').map_or(url, |i| &url[..after + i])
-}
-
-/// A control URL may be absolute, a path starting with `/`, or a path relative to the URLBase or to the description document.
-fn absolute(base: &str, location: &str, url: &str) -> String {
-    if url.starts_with("http://") {
-        url.to_owned()
-    } else if url.starts_with('/') {
-        format!("{}{url}", origin(base))
-    } else if base.ends_with('/') {
-        format!("{base}{url}")
-    } else if base != origin(location) {
-        format!("{base}/{url}")
-    } else {
-        // Relative to the directory of the description document
-        let dir = location.rfind('/').map_or(location, |i| &location[..=i]);
-        format!("{dir}{url}")
-    }
 }
 
 #[cfg(test)]

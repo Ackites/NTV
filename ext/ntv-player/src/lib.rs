@@ -43,9 +43,6 @@ mod android;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod ads;
 
-#[cfg(test)]
-mod bench;
-
 /// The native components on Android: the host NSH builds for the app registers them on every view.
 #[native_components(android)]
 fn components(components: &nsh::Components) {
