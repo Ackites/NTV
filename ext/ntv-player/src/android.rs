@@ -361,6 +361,36 @@ extern "system" fn Java_com_ntv_player_CastProxy_nativeRewrite<'local>(
         .unwrap_or(std::ptr::null_mut())
 }
 
+/// `CastProxy.nativePrepareSubtitle`: decompresses, normalizes to UTF-8, and converts any supported text
+/// external subtitle format (SRT/ASS/SSA/VTT/LRC/SMI/TTML) into clean UTF-8 `.srt` bytes; returns null on failure or bitmap input.
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_CastProxy_nativePrepareSubtitle<'local>(
+    mut env: JNIEnv<'local>,
+    _: JClass<'local>,
+    format: JString<'local>,
+    url: JString<'local>,
+    content_type: JString<'local>,
+    input: JByteArray<'local>,
+) -> jbyteArray {
+    let format_name = jvm::read_string(&mut env, &format).unwrap_or_default();
+    let url = jvm::read_string(&mut env, &url).unwrap_or_default();
+    let content_type = jvm::read_string(&mut env, &content_type);
+    let Ok(raw) = env.convert_byte_array(&input) else {
+        return std::ptr::null_mut();
+    };
+    let requested = crate::cast::subtitle::parse_format_name(&format_name);
+    match crate::cast::subtitle::to_srt(requested, &url, content_type.as_deref(), &raw) {
+        Ok(srt) => env
+            .byte_array_from_slice(&srt)
+            .map(JByteArray::into_raw)
+            .unwrap_or(std::ptr::null_mut()),
+        Err(err) => {
+            log::warn!("ntv.cast: subtitle conversion failed for {url}: {err}");
+            std::ptr::null_mut()
+        }
+    }
+}
+
 /// Exception thrown on SMB failures (read by Java's `Smb.reasonOf` along the cause chain).
 const SMB_EXCEPTION: &str = "com/ntv/player/Smb$SmbException";
 

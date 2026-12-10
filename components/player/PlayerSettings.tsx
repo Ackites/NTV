@@ -1,4 +1,5 @@
 // The playback settings: speed, quality (when the source has several levels), aspect, decoder mode, skipping the intro and end credits (remembered per media), audio tracks and audio delay, subtitles and subtitle style, subtitle delay and video information.
+// In cast mode (`casting: true`), local-only decoder/render controls are hidden and only TV-supported speed, skip intro/outro, and external subtitles are shown.
 // Global preferences read and write store/player-prefs directly while per-session state (skip, tracks, delays, info) comes from props.
 // Subtitles list only the tracks the source really carries (the player no longer invents a CEA-608 track for an HLS without declared subtitles).
 import { computed, type JSX, Text, View } from "nsh";
@@ -30,6 +31,13 @@ import { preferenceFor, tierLabel, tierOf } from "./quality";
 import { infoFacts } from "./stream-info";
 
 export function PlayerSettings(props: {
+  /** Cast mode: hides local-only controls and routes speed/subtitles to the DLNA renderer. */
+  casting?: boolean;
+  /** Current playback speed multiplier while casting. */
+  castSpeed?: number;
+  /** TV-supported playback speed multipliers while casting (speed row is shown only when > 1 option). */
+  supportedSpeeds?: readonly number[];
+  onCastSpeed?: (rate: number) => void;
   skip: Skip;
   /** The current position and this episode's duration (seconds), for "设为当前". */
   time: number;
@@ -49,13 +57,15 @@ export function PlayerSettings(props: {
   audioDelay: number;
   onAudioDelay: (seconds: number) => void;
 }) {
+  const isCasting = computed(() => props.casting === true);
   const isLive = computed(() => props.live === true || (props.live !== false && props.duration <= 0 && props.time > 0));
   const tier = computed(() => tierOf(quality(), props.heights));
   const playing = computed(() => props.info?.video?.height ?? 0);
   const facts = computed(() => infoFacts(props.info));
+  const castSpeeds = computed(() => props.supportedSpeeds ?? []);
   return (
     <>
-      <If when={!isLive()}>
+      <If when={!isLive() && !isCasting()}>
         <ChipRow
           title={t("player.speed")}
           each={RATES}
@@ -64,7 +74,16 @@ export function PlayerSettings(props: {
           onSelect={setPlaybackRate}
         />
       </If>
-      <If when={props.heights.length > 1}>
+      <If when={!isLive() && isCasting() && castSpeeds().length > 1}>
+        <ChipRow
+          title={t("player.speed")}
+          each={castSpeeds()}
+          value={props.castSpeed ?? 1}
+          label={(r) => `${r}×`}
+          onSelect={(r) => props.onCastSpeed?.(r)}
+        />
+      </If>
+      <If when={!isCasting() && props.heights.length > 1}>
         <ChipRow
           title={t("player.quality")}
           each={props.heights}
@@ -84,23 +103,25 @@ export function PlayerSettings(props: {
           }
         />
       </If>
-      <ChipRow
-        title={t("player.aspect")}
-        each={RESIZE_MODES}
-        keyOf={(r) => r.mode}
-        value={resizeMode()}
-        label={(r) => r.label()}
-        onSelect={(r) => setResizeMode(r.mode)}
-      />
-      {/* Global video decoding mode preference ("auto" hardware+fallback vs forced "software" CPU decode). */}
-      <ChipRow
-        title={t("player.decoder")}
-        each={DECODER_MODES}
-        keyOf={(d) => d.mode}
-        value={decoderMode()}
-        label={(d) => d.label()}
-        onSelect={(d) => setDecoderMode(d.mode)}
-      />
+      <If when={!isCasting()}>
+        <ChipRow
+          title={t("player.aspect")}
+          each={RESIZE_MODES}
+          keyOf={(r) => r.mode}
+          value={resizeMode()}
+          label={(r) => r.label()}
+          onSelect={(r) => setResizeMode(r.mode)}
+        />
+        {/* Global video decoding mode preference ("auto" hardware+fallback vs forced "software" CPU decode). */}
+        <ChipRow
+          title={t("player.decoder")}
+          each={DECODER_MODES}
+          keyOf={(d) => d.mode}
+          value={decoderMode()}
+          label={(d) => d.label()}
+          onSelect={(d) => setDecoderMode(d.mode)}
+        />
+      </If>
       <If when={!isLive()}>
         <SkipRow
           title={t("player.skip_intro")}
@@ -117,14 +138,16 @@ export function PlayerSettings(props: {
           onClear={() => props.onSkip({ outro: 0 })}
         />
       </If>
-      <If when={props.audio.length > 1}>
+      <If when={!isCasting() && props.audio.length > 1}>
         <Row title={t("player.audio_track")}>
           <Each of={props.audio} key={(track) => track.id}>
             {(track) => <Chip label={track().label} selected={track().selected} onPress={() => props.onTrack("audio", track().id)} />}
           </Each>
         </Row>
       </If>
-      <DelayRow title={t("player.audio_delay")} value={props.audioDelay} onChange={props.onAudioDelay} />
+      <If when={!isCasting()}>
+        <DelayRow title={t("player.audio_delay")} value={props.audioDelay} onChange={props.onAudioDelay} />
+      </If>
       <If when={props.text.length > 0}>
         <Row title={t("player.subtitles")}>
           <Chip label={t("player.off")} selected={props.textOff} onPress={() => props.onTrack("text", "")} />
@@ -132,21 +155,23 @@ export function PlayerSettings(props: {
             {(track) => <Chip label={track().label} selected={track().selected} onPress={() => props.onTrack("text", track().id)} />}
           </Each>
         </Row>
-        <ChipRow
-          title={t("player.subtitle_size")}
-          each={SUBTITLE_SIZES}
-          keyOf={(s) => s.size}
-          value={subtitleSize()}
-          label={(s) => s.label()}
-          onSelect={(s) => setSubtitleSize(s.size)}
-        />
-        <Row title={t("player.subtitle_background")}>
-          <Chip label={t("player.subtitle_outline")} selected={!subtitleBox()} onPress={() => setSubtitleBox(false)} />
-          <Chip label={t("player.subtitle_box")} selected={subtitleBox()} onPress={() => setSubtitleBox(true)} />
-        </Row>
-        <DelayRow title={t("player.subtitle_delay")} value={props.subtitleDelay} onChange={props.onSubtitleDelay} />
+        <If when={!isCasting()}>
+          <ChipRow
+            title={t("player.subtitle_size")}
+            each={SUBTITLE_SIZES}
+            keyOf={(s) => s.size}
+            value={subtitleSize()}
+            label={(s) => s.label()}
+            onSelect={(s) => setSubtitleSize(s.size)}
+          />
+          <Row title={t("player.subtitle_background")}>
+            <Chip label={t("player.subtitle_outline")} selected={!subtitleBox()} onPress={() => setSubtitleBox(false)} />
+            <Chip label={t("player.subtitle_box")} selected={subtitleBox()} onPress={() => setSubtitleBox(true)} />
+          </Row>
+          <DelayRow title={t("player.subtitle_delay")} value={props.subtitleDelay} onChange={props.onSubtitleDelay} />
+        </If>
       </If>
-      <If when={facts().length > 0}>
+      <If when={!isCasting() && facts().length > 0}>
         <PanelSection title={t("player.info")}>
           <View class="px-4">
             <Each of={facts()} key={(f) => f.label}>

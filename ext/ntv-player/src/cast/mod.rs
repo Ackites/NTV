@@ -1,11 +1,12 @@
 //! Casting (DLNA / UPnP): the `Cast` module exported to TSX.
 //!
-//! - **Discovery** ([`ssdp`] + [`device`]): SSDP searches the LAN for media renderers, fetches their description documents and keeps those with an AVTransport;
-//! - **Control** ([`soap`]): set the URL (with DIDL-Lite metadata), play, pause, seek, volume and stop, polling the progress and state every second ([`session`]);
+//! - **Discovery** ([`ssdp`] + [`device`]): SSDP searches the LAN for media renderers, fetches their description documents (and best-effort AVTransport SCPD `TransportPlaySpeed` capabilities) and keeps those with an AVTransport;
+//! - **Control** ([`soap`]): set the URL (with DIDL-Lite metadata and optional proxied UTF-8 `.srt` subtitle metadata), play (with capability-gated speed), pause, seek, volume, external subtitle switching, and stop, polling progress, state, and speed every second ([`session`]);
+//! - **Subtitles** ([`subtitle`]): decompresses gzip, normalizes legacy CJK encodings to UTF-8, and transcodes SRT/ASS/SSA/VTT/LRC/SMI/TTML into clean UTF-8 `.srt` served by `CastProxy` (`/{sid}/sub/{index}.srt`) with `CaptionInfo.sec` headers;
 //! - **High performance**: what HLS hands the TV is the URL of the casting proxy on the phone (Java `CastProxy`). The proxy only rewrites the playlist (stripping ads and turning URLs into absolute ones,
 //!   [`rewrite`]) and by default the TV fetches segments straight from the CDN so the phone uses almost no traffic; only when headers are needed or the episode is downloaded locally do segments go through the proxy.
-//!   A single file goes through the proxy when it needs headers, is local, or needs concurrent ranges or renewal (a cloud drive), and the proxy pulls it with the same transfer engine as local playback;
-//!   other MP4s and the like are handed to the TV by their original URL.
+//!   A single file goes through the proxy when it needs headers, is local, is in an SMB share, needs concurrent ranges or renewal (a cloud drive), or carries external text subtitles;
+//!   other direct MP4s and the like are handed to the TV by their original URL.
 //!
 //! Every network call happens on a background thread; the module functions only send commands and read snapshots while TSX polls `status` every second.
 
@@ -16,6 +17,8 @@ pub(crate) mod rewrite;
 mod session;
 pub(crate) mod soap;
 mod ssdp;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) mod subtitle;
 
 use std::{
     net::UdpSocket,
@@ -63,13 +66,19 @@ pub struct CastDevices {
 pub struct CastRequest {
     /// The device id (one from `devices`).
     pub device: String,
-    /// This episode: the media URL (already resolved, either by the playback source itself or by a web resolver), the headers and the transfer settings.
+    /// This episode: the media URL (already resolved, either by the playback source itself or by a web resolver), the headers, external subtitles, and the transfer settings.
     pub media: PlayMedia,
     pub title: String,
     /// Where playback starts (seconds).
     pub start: f64,
     /// This episode is downloaded locally: segments are read from the download cache through the proxy.
     pub local: bool,
+    /// Optional external subtitle index into `media.subtitles` (`-1` or omitted turns external subtitles off).
+    #[serde(default)]
+    pub subtitle: Option<i32>,
+    /// Optional initial playback speed multiplier (`1.0` by default; ignored if unsupported by the TV).
+    #[serde(default)]
+    pub speed: Option<f64>,
 }
 
 /// How far casting has got.
@@ -102,6 +111,12 @@ pub struct CastStatus {
     pub duration: f64,
     /// 0 to 100; -1 when unsupported.
     pub volume: f64,
+    /// Current playback speed multiplier (`1.0` by default).
+    pub speed: f64,
+    /// Positive playback speed multipliers supported by the TV (always includes `1.0`).
+    pub supported_speeds: Vec<f64>,
+    /// Active external subtitle index into `media.subtitles`, or `-1` when off.
+    pub subtitle: i32,
     pub error: Option<String>,
 }
 
@@ -184,7 +199,11 @@ impl Cast {
         }
         let (media, renderer) = prepared?;
         let (sender, receiver) = mpsc::channel();
-        let status = Arc::new(Mutex::new(Status::default()));
+        let status = Arc::new(Mutex::new(Status::initial(
+            media.speed,
+            renderer.supported_speeds(),
+            media.subtitle,
+        )));
         *active = Some(Active {
             renderer: renderer.clone(),
             commands: sender,
@@ -213,6 +232,9 @@ impl Cast {
             return CastStatus {
                 state: CastState::Idle,
                 volume: -1.0,
+                speed: 1.0,
+                supported_speeds: vec![1.0],
+                subtitle: -1,
                 ..CastStatus::default()
             };
         };
@@ -224,6 +246,9 @@ impl Cast {
             position: s.position,
             duration: s.duration,
             volume: f64::from(s.volume),
+            speed: s.speed,
+            supported_speeds: s.supported_speeds,
+            subtitle: s.subtitle,
             error: s.error,
         }
     }
@@ -250,6 +275,18 @@ impl Cast {
         if volume.is_finite() {
             send(Command::Volume(volume.clamp(0.0, 100.0).round() as u32));
         }
+    }
+
+    /// Sets playback speed multiplier on the TV (when supported by the renderer).
+    pub fn set_speed(rate: f64) {
+        if rate.is_finite() && rate > 0.0 {
+            send(Command::Speed(rate));
+        }
+    }
+
+    /// Switches the active external subtitle index (`-1` turns external subtitles off).
+    pub fn set_subtitle(index: i32) {
+        send(Command::SetSubtitle(if index < 0 { -1 } else { index }));
     }
 
     /// Ends casting (the TV stops playing).
@@ -285,17 +322,21 @@ fn push_unique(list: &mut Vec<Renderer>, renderer: Renderer) {
     }
 }
 
-/// The search thread: fetches each device description immediately as SSDP responses arrive and publishes renderers live
-/// so fast LAN TVs appear in ~50–150 ms instead of waiting the full 4-second discovery window.
+/// The search thread: fetches each device description immediately as SSDP responses arrive, queries its
+/// AVTransport SCPD for supported playback speeds (best-effort), and publishes renderers live so fast LAN TVs
+/// appear in ~50–150 ms instead of waiting the full 4-second discovery window.
 fn discover() {
     multicast(true);
     let mut handles = Vec::new();
     let result = ssdp::search_streaming(SEARCH_TIME, |location| {
         handles.push(thread::spawn(move || {
             let response = http::get(&location).ok()?;
-            let renderer = (response.status == 200)
+            let mut renderer = (response.status == 200)
                 .then(|| device::parse(&location, &response.body))
                 .flatten()?;
+            if let Some(scpd) = renderer.av_scpd.as_deref() {
+                renderer.speed_modes = device::fetch_speed_modes(scpd);
+            }
             if let Ok(mut d) = DISCOVERY.lock() {
                 push_unique(&mut d.renderers, renderer.clone());
             }
@@ -320,9 +361,21 @@ fn discover() {
     }
 }
 
-/// Decides the URL handed to the TV: HLS always goes through the proxy (to strip ads); other formats go through the proxy when they need headers, are local, are in an SMB share or need concurrent ranges or renewal
-/// ([`PlayMedia::transfers`]), otherwise the original URL is used.
+/// Decides the URL and external subtitle URLs handed to the TV.
+///
+/// Opens `CastProxy` whenever the stream is HLS, needs relaying (headers, local download, SMB, or range transfer),
+/// or carries castable external text subtitles (so TVs receive proxied UTF-8 `.srt` tracks + `CaptionInfo.sec`).
 fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> {
+    prepare_with(renderer, request, |ip, media, relay, route, active_sub| {
+        open_proxy(ip, media, relay, route, active_sub)
+    })
+}
+
+fn prepare_with(
+    renderer: &Renderer,
+    request: &CastRequest,
+    open_fn: impl FnOnce(&str, &PlayMedia, bool, rewrite::Route, i32) -> Result<String, String>,
+) -> Result<Media, String> {
     let media_url = request.media.url.trim();
     if media_url.is_empty() {
         return Err(tr!("cast.bad_address", url = request.media.url));
@@ -331,6 +384,16 @@ fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> 
     media.url = media_url.to_owned();
     let hls = media.is_hls();
     let relay = !media.headers.is_empty() || request.local || media.is_smb() || media.transfers();
+    let has_text_subtitles = media
+        .subtitles
+        .iter()
+        .any(subtitle::is_castable_text_subtitle);
+    let active_subtitle = resolve_initial_subtitle(&media, request.subtitle);
+    let initial_speed = request
+        .speed
+        .filter(|r| r.is_finite() && *r > 0.0 && renderer.supports_speed(*r))
+        .unwrap_or(1.0);
+
     if media.is_disc_image() {
         return Err(tr!("cast.iso"));
     }
@@ -338,15 +401,26 @@ fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> 
         if relay {
             return Err(tr!("cast.dash"));
         }
+        let subtitles = if has_text_subtitles {
+            let ip = local_ip_towards(&renderer.av_transport)
+                .ok_or_else(|| tr!("cast.no_local_address"))?;
+            let base = open_fn(&ip, &media, false, rewrite::Route::Relay, active_subtitle)?;
+            build_subtitle_urls(&base, &media)
+        } else {
+            Vec::new()
+        };
         return Ok(Media {
             url: media.url,
             mime: "application/dash+xml",
             title: request.title.clone(),
             start: request.start,
+            subtitles,
+            subtitle: active_subtitle,
+            speed: initial_speed,
         });
     }
     let (ext, mime) = container_of(&media.url, &media.key, hls);
-    let url = if hls || relay {
+    let (url, subtitles) = if hls || relay || has_text_subtitles {
         let ip =
             local_ip_towards(&renderer.av_transport).ok_or_else(|| tr!("cast.no_local_address"))?;
         let route = if hls {
@@ -354,27 +428,139 @@ fn prepare(renderer: &Renderer, request: &CastRequest) -> Result<Media, String> 
         } else {
             rewrite::Route::Relay
         };
-        let base = open_proxy(&ip, &media, relay, route)?;
-        rewrite::proxied(&base, route, ext, &media.url)
+        let base = open_fn(&ip, &media, relay, route, active_subtitle)?;
+        let subs = if has_text_subtitles {
+            build_subtitle_urls(&base, &media)
+        } else {
+            Vec::new()
+        };
+        (rewrite::proxied(&base, route, ext, &media.url), subs)
     } else {
-        media.url
+        (media.url, Vec::new())
     };
     Ok(Media {
         url,
         mime,
         title: request.title.clone(),
         start: request.start,
+        subtitles,
+        subtitle: active_subtitle,
+        speed: initial_speed,
     })
 }
 
-/// Detects `(proxy_ext, mime)` from the episode URL first, then its stable file key, matching Java `CastProxy.contentType`.
+fn resolve_initial_subtitle(media: &PlayMedia, requested: Option<i32>) -> i32 {
+    let Some(idx) = requested else {
+        return -1;
+    };
+    if idx < 0 {
+        return -1;
+    }
+    match media.subtitles.get(idx as usize) {
+        Some(sub) if subtitle::is_castable_text_subtitle(sub) => idx,
+        _ => -1,
+    }
+}
+
+fn build_subtitle_urls(base: &str, media: &PlayMedia) -> Vec<Option<String>> {
+    media
+        .subtitles
+        .iter()
+        .enumerate()
+        .map(|(i, sub)| {
+            subtitle::is_castable_text_subtitle(sub).then(|| format!("{base}/sub/{i}.srt"))
+        })
+        .collect()
+}
+
+/// Detects `(proxy_ext, mime)` from the episode URL path, query-param filename (`response-content-disposition` /
+/// `filename=`), then its stable file key, matching Java `CastProxy.contentType`.
 pub(crate) fn container_of(url: &str, key: &str, hls: bool) -> (&'static str, &'static str) {
     if hls {
         return ("m3u8", "application/vnd.apple.mpegurl");
     }
     container_from_path(url)
+        .or_else(|| container_from_query(url))
         .or_else(|| container_from_path(key))
         .unwrap_or(("mp4", "video/mp4"))
+}
+
+fn container_from_query(url: &str) -> Option<(&'static str, &'static str)> {
+    let after_q = url.split_once('?')?.1;
+    let query = after_q.split('#').next().unwrap_or(after_q);
+    for (k, v) in form_urlencoded::parse(query.as_bytes()) {
+        let key = k.to_ascii_lowercase();
+        if key == "response-content-disposition" || key == "content-disposition" {
+            if let Some(name) = filename_from_disposition(&v)
+                && let Some(found) = container_from_path(&name)
+            {
+                return Some(found);
+            }
+        } else if (key == "filename" || key == "file" || key == "name")
+            && let Some(found) = container_from_path(&v)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Extracts a filename from a `Content-Disposition` value (`filename*=` RFC 5987 or `filename=`).
+fn filename_from_disposition(value: &str) -> Option<String> {
+    let mut fallback: Option<String> = None;
+    for part in value.split(';') {
+        let trimmed = part.trim();
+        let Some((lhs, rhs)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let param = lhs.trim().to_ascii_lowercase();
+        let rhs = rhs.trim();
+        if param == "filename*" {
+            let unquoted = rhs.trim_matches('"');
+            let encoded = unquoted.split_once("''").map_or(unquoted, |(_, tail)| tail);
+            let decoded = percent_decode(encoded);
+            if !decoded.is_empty() {
+                return Some(decoded);
+            }
+        } else if param == "filename" && fallback.is_none() {
+            let unquoted = rhs.trim_matches('"').trim_matches('\'').trim();
+            if !unquoted.is_empty() {
+                fallback = Some(percent_decode(unquoted));
+            }
+        }
+    }
+    fallback
+}
+
+fn percent_decode(input: &str) -> String {
+    if !input.contains('%') {
+        return input.to_owned();
+    }
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn container_from_path(input: &str) -> Option<(&'static str, &'static str)> {
@@ -430,11 +616,16 @@ fn open_proxy(
     media: &PlayMedia,
     relay: bool,
     route: rewrite::Route,
+    active_subtitle: i32,
 ) -> Result<String, String> {
     #[cfg(target_os = "android")]
     {
         let json = serde_json::json!({
-            "ip": ip, "media": media, "relay": relay, "route": route.path(),
+            "ip": ip,
+            "media": media,
+            "relay": relay,
+            "route": route.path(),
+            "activeSubtitle": active_subtitle,
         })
         .to_string();
         crate::jvm::call_static(
@@ -447,6 +638,21 @@ fn open_proxy(
     }
     #[cfg(not(target_os = "android"))]
     Err(tr!("cast.android_only"))
+}
+
+/// Updates the active external subtitle index on the running `CastProxy` (driving `CaptionInfo.sec`).
+pub(super) fn set_proxy_subtitle(index: i32) {
+    #[cfg(target_os = "android")]
+    if let Err(e) = crate::jvm::call_static(
+        PROXY,
+        "setActiveSubtitle",
+        "(I)V",
+        &[crate::jvm::Arg::Int(index)],
+    ) {
+        log::warn!("ntv.cast: updating proxy subtitle failed: {e}");
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = index;
 }
 
 fn close_proxy() {

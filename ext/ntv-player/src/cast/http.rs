@@ -44,7 +44,12 @@ pub(super) fn split_url(url: &str) -> Option<(String, u16, String)> {
 }
 
 pub(super) fn get(url: &str) -> Result<Response, String> {
-    request("GET", url, &[], "")
+    request("GET", url, &[], "", TIMEOUT, RESPONSE_TIME)
+}
+
+/// Fetches a small UPnP document (such as an AVTransport SCPD) with a tighter per-request timeout.
+pub(super) fn get_with_timeout(url: &str, timeout: Duration) -> Result<Response, String> {
+    request("GET", url, &[], "", timeout, timeout)
 }
 
 /// POSTs a SOAP request.
@@ -57,6 +62,8 @@ pub(crate) fn soap(url: &str, action: &str, body: &str) -> Result<Response, Stri
             ("SOAPACTION", action),
         ],
         body,
+        TIMEOUT,
+        RESPONSE_TIME,
     )
 }
 
@@ -65,6 +72,8 @@ fn request(
     url: &str,
     headers: &[(&str, &str)],
     body: &str,
+    io_timeout: Duration,
+    response_timeout: Duration,
 ) -> Result<Response, String> {
     let (host, port, path) = split_url(url).ok_or_else(|| tr!("cast.bad_address", url = url))?;
     let addr = (host.as_str(), port)
@@ -72,10 +81,10 @@ fn request(
         .map_err(|e| e.to_string())?
         .next()
         .ok_or_else(|| tr!("cast.host_not_found", host = host))?;
-    let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT).map_err(|e| e.to_string())?;
+    let mut stream = TcpStream::connect_timeout(&addr, io_timeout).map_err(|e| e.to_string())?;
     let _ = stream.set_nodelay(true);
     stream
-        .set_write_timeout(Some(TIMEOUT))
+        .set_write_timeout(Some(io_timeout))
         .map_err(|e| e.to_string())?;
     // Coalesce headers and body into one write to avoid Nagle + delayed-ACK stalls.
     let mut packet = String::with_capacity(192 + path.len() + host.len() + body.len());
@@ -94,7 +103,8 @@ fn request(
         .map_err(|e| e.to_string())?;
     read_response(BufReader::new(Deadline {
         stream,
-        until: Instant::now() + RESPONSE_TIME,
+        until: Instant::now() + response_timeout,
+        io_timeout,
     }))
 }
 
@@ -102,6 +112,7 @@ fn request(
 struct Deadline {
     stream: TcpStream,
     until: Instant,
+    io_timeout: Duration,
 }
 
 impl Read for Deadline {
@@ -110,7 +121,8 @@ impl Read for Deadline {
         if left.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        self.stream.set_read_timeout(Some(left.min(TIMEOUT)))?;
+        self.stream
+            .set_read_timeout(Some(left.min(self.io_timeout)))?;
         self.stream.read(buf)
     }
 }
@@ -252,7 +264,14 @@ mod tests {
         let started = Instant::now();
         let stream = TcpStream::connect(address).unwrap();
         let until = Instant::now() + Duration::from_millis(300);
-        assert!(read_response(BufReader::new(Deadline { stream, until })).is_err());
+        assert!(
+            read_response(BufReader::new(Deadline {
+                stream,
+                until,
+                io_timeout: TIMEOUT
+            }))
+            .is_err()
+        );
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 }

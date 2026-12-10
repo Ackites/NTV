@@ -286,7 +286,11 @@ final class PlaybackSession {
 
     private float speed(int code) {
         if (code != PlaybackState.STATE_PLAYING) return 0f;
-        return cast != null ? 1f : stateSource.speed();
+        if (cast != null) {
+            double s = cast.optDouble("speed", 1.0);
+            return (Double.isFinite(s) && s > 0) ? (float) s : 1f;
+        }
+        return stateSource.speed();
     }
 
     private void skip(int delta) {

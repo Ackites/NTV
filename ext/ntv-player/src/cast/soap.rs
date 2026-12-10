@@ -1,14 +1,18 @@
-//! UPnP SOAP control: AVTransport (setting the URL, play, pause, stop, seek, progress and state) and RenderingControl (volume).
+//! UPnP SOAP control: AVTransport (setting the URL with optional external subtitle metadata,
+//! play with speed, pause, stop, seek, progress and transport state) and RenderingControl (volume).
 
 use std::fmt::Write as FmtWrite;
 
 use roxmltree::Document;
 
-use super::http;
+use super::{device, http};
 use crate::i18n::tr;
 
 const AV: &str = "urn:schemas-upnp-org:service:AVTransport:1";
 const RC: &str = "urn:schemas-upnp-org:service:RenderingControl:1";
+
+/// UPnP AVTransport error code: "Play speed not supported".
+pub(super) const UPNP_ERR_PLAY_SPEED_NOT_SUPPORTED: u32 = 717;
 
 /// The TV's current playback state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +23,26 @@ pub(super) enum Transport {
     /// Loading (TRANSITIONING).
     Loading,
     NoMedia,
+}
+
+/// Snapshot returned by `GetTransportInfo`: current state plus optional reported playback speed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct TransportInfo {
+    pub(super) state: Transport,
+    pub(super) speed: Option<f64>,
+}
+
+/// Structured SOAP failure carrying the localized message and optional UPnP numeric `errorCode`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SoapError {
+    pub(super) message: String,
+    pub(super) upnp_code: Option<u32>,
+}
+
+impl SoapError {
+    pub(super) fn is_unsupported_speed(&self) -> bool {
+        self.upnp_code == Some(UPNP_ERR_PLAY_SPEED_NOT_SUPPORTED)
+    }
 }
 
 /// One control call: the service, the action name and the arguments.
@@ -37,18 +61,28 @@ pub(crate) fn envelope(service: &str, action: &str, args: &[(&str, &str)]) -> St
     out
 }
 
-/// Calls and takes the answer; on a non-200 the UPnP error description is handed out.
-fn call(url: &str, service: &str, action: &str, args: &[(&str, &str)]) -> Result<String, String> {
+/// Calls and takes the answer; on a non-200 the UPnP error code and description are extracted.
+fn call_raw(
+    url: &str,
+    service: &str,
+    action: &str,
+    args: &[(&str, &str)],
+) -> Result<String, SoapError> {
     let response = http::soap(
         url,
         &format!("\"{service}#{action}\""),
         &envelope(service, action, args),
-    )?;
+    )
+    .map_err(|message| SoapError {
+        message,
+        upnp_code: None,
+    })?;
     if response.status == 200 {
         return Ok(response.body);
     }
+    let upnp_code = field(&response.body, "errorCode").and_then(|s| s.parse::<u32>().ok());
     let detail = field(&response.body, "errorDescription").unwrap_or_default();
-    Err(if detail.is_empty() {
+    let message = if detail.is_empty() {
         tr!("cast.refused", action = action, status = response.status)
     } else {
         tr!(
@@ -57,12 +91,23 @@ fn call(url: &str, service: &str, action: &str, args: &[(&str, &str)]) -> Result
             status = response.status,
             detail = detail
         )
-    })
+    };
+    Err(SoapError { message, upnp_code })
 }
 
-/// Sets the URL to play (with DIDL-Lite metadata: some TVs refuse to play without it).
-pub(super) fn set_uri(url: &str, media: &str, title: &str, mime: &str) -> Result<(), String> {
-    let meta = didl(media, title, mime);
+fn call(url: &str, service: &str, action: &str, args: &[(&str, &str)]) -> Result<String, String> {
+    call_raw(url, service, action, args).map_err(|e| e.message)
+}
+
+/// Sets the URL to play (with DIDL-Lite metadata and optional proxied UTF-8 `.srt` subtitle references).
+pub(super) fn set_uri(
+    url: &str,
+    media: &str,
+    title: &str,
+    mime: &str,
+    subtitle_url: Option<&str>,
+) -> Result<(), String> {
+    let meta = didl(media, title, mime, subtitle_url);
     call(
         url,
         AV,
@@ -76,8 +121,10 @@ pub(super) fn set_uri(url: &str, media: &str, title: &str, mime: &str) -> Result
     .map(drop)
 }
 
-pub(super) fn play(url: &str) -> Result<(), String> {
-    call(url, AV, "Play", &[("InstanceID", "0"), ("Speed", "1")]).map(drop)
+/// Starts or resumes playback at `speed` (e.g. `"1"`, `"1.5"`, `"1/2"`).
+pub(super) fn play(url: &str, speed: &str) -> Result<(), SoapError> {
+    let speed = if speed.trim().is_empty() { "1" } else { speed };
+    call_raw(url, AV, "Play", &[("InstanceID", "0"), ("Speed", speed)]).map(drop)
 }
 
 pub(super) fn pause(url: &str) -> Result<(), String> {
@@ -117,15 +164,19 @@ pub(crate) fn position(url: &str) -> Result<(f64, f64), String> {
     ))
 }
 
-pub(super) fn transport(url: &str) -> Result<Transport, String> {
+pub(super) fn transport(url: &str) -> Result<TransportInfo, String> {
     let body = call(url, AV, "GetTransportInfo", &[("InstanceID", "0")])?;
-    Ok(match field(&body, "CurrentTransportState").as_deref() {
+    let state = match field(&body, "CurrentTransportState").as_deref() {
         Some("PLAYING") => Transport::Playing,
         Some("PAUSED_PLAYBACK") | Some("PAUSED_RECORDING") => Transport::Paused,
         Some("TRANSITIONING") => Transport::Loading,
         Some("NO_MEDIA_PRESENT") => Transport::NoMedia,
         _ => Transport::Stopped,
-    })
+    };
+    let speed = field(&body, "CurrentSpeed")
+        .as_deref()
+        .and_then(device::parse_speed_value);
+    Ok(TransportInfo { state, speed })
 }
 
 /// The volume, 0 to 100.
@@ -157,17 +208,36 @@ pub(super) fn set_volume(url: &str, volume: u32) -> Result<(), String> {
 }
 
 /// DIDL-Lite metadata: one video item whose `res` carries the protocol information.
+///
 /// Seekable single-file containers advertise byte-range seeking (`DLNA.ORG_OP=01`); adaptive manifests keep wildcard flags.
-pub(crate) fn didl(media: &str, title: &str, mime: &str) -> String {
+/// When `subtitle_url` is `Some`, emits standard DLNA external UTF-8 SRT subtitle metadata (`xmlns:sec`,
+/// `<sec:CaptionInfoEx sec:type="srt">`, `<sec:CaptionInfo sec:type="srt">`, and a secondary `text/srt` `<res>`).
+pub(crate) fn didl(media: &str, title: &str, mime: &str, subtitle_url: Option<&str>) -> String {
     let flags = if mime == "application/vnd.apple.mpegurl" || mime == "application/dash+xml" {
         "*"
     } else {
         "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
     };
+    let sec_ns = if subtitle_url.is_some() {
+        " xmlns:sec=\"http://www.sec.co.kr/\""
+    } else {
+        ""
+    };
+    let sub_xml = match subtitle_url {
+        Some(sub) => {
+            let escaped = escape(sub);
+            format!(
+                "<res protocolInfo=\"http-get:*:text/srt:*\">{escaped}</res>\
+<sec:CaptionInfoEx sec:type=\"srt\">{escaped}</sec:CaptionInfoEx>\
+<sec:CaptionInfo sec:type=\"srt\">{escaped}</sec:CaptionInfo>"
+            )
+        }
+        None => String::new(),
+    };
     format!(
-        "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">\
+        "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"{sec_ns}>\
 <item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>{}</dc:title><upnp:class>object.item.videoItem</upnp:class>\
-<res protocolInfo=\"http-get:*:{mime}:{flags}\">{}</res></item></DIDL-Lite>",
+<res protocolInfo=\"http-get:*:{mime}:{flags}\">{}</res>{sub_xml}</item></DIDL-Lite>",
         escape(title),
         escape(media)
     )
@@ -264,14 +334,35 @@ mod tests {
             "http://a/i.m3u8?t=1&u=2",
             "片<1>",
             "application/vnd.apple.mpegurl",
+            None,
         );
         assert!(meta.contains("<dc:title>片&lt;1&gt;</dc:title>"));
         assert!(meta.contains("http-get:*:application/vnd.apple.mpegurl:*"));
+        assert!(!meta.contains("CaptionInfo"));
         // Single-file containers advertise byte-range seeking in protocolInfo.
-        let mkv = didl("http://a/s.mkv?u=x", "Movie", "video/x-matroska");
+        let mkv = didl("http://a/s.mkv?u=x", "Movie", "video/x-matroska", None);
         assert!(mkv.contains(
             "http-get:*:video/x-matroska:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
         ));
+        // Subtitle metadata emits XML-escaped sec:CaptionInfoEx, sec:CaptionInfo, and text/srt res.
+        let with_sub = didl(
+            "http://phone:9000/sid/s.mkv?u=x",
+            "Movie",
+            "video/x-matroska",
+            Some("http://phone:9000/sid/sub/0.srt?a=1&b=2"),
+        );
+        assert!(with_sub.contains("xmlns:sec=\"http://www.sec.co.kr/\""));
+        assert!(with_sub.contains(
+            "<res protocolInfo=\"http-get:*:text/srt:*\">http://phone:9000/sid/sub/0.srt?a=1&amp;b=2</res>"
+        ));
+        assert!(with_sub.contains(
+            "<sec:CaptionInfoEx sec:type=\"srt\">http://phone:9000/sid/sub/0.srt?a=1&amp;b=2</sec:CaptionInfoEx>"
+        ));
+        assert!(with_sub.contains(
+            "<sec:CaptionInfo sec:type=\"srt\">http://phone:9000/sid/sub/0.srt?a=1&amp;b=2</sec:CaptionInfo>"
+        ));
+        // Validate the generated DIDL-Lite is well-formed XML.
+        assert!(Document::parse(&with_sub).is_ok());
         // The metadata is escaped once more as an argument
         let e = envelope(AV, "SetAVTransportURI", &[("CurrentURIMetaData", &meta)]);
         assert!(e.contains("&lt;DIDL-Lite"));
@@ -286,11 +377,12 @@ mod tests {
         assert_eq!(field(body, "RelTime").as_deref(), Some("0:01:30"));
         assert_eq!(field(body, "Nope"), None);
         // A non-conforming answer with an undeclared prefix
-        let sloppy = "<s:Envelope><s:Body><u:GetTransportInfoResponse><CurrentTransportState>PLAYING</CurrentTransportState></u:GetTransportInfoResponse></s:Body></s:Envelope>";
+        let sloppy = "<s:Envelope><s:Body><u:GetTransportInfoResponse><CurrentTransportState>PLAYING</CurrentTransportState><CurrentSpeed>1.5</CurrentSpeed></u:GetTransportInfoResponse></s:Body></s:Envelope>";
         assert_eq!(
             field(sloppy, "CurrentTransportState").as_deref(),
             Some("PLAYING")
         );
+        assert_eq!(field(sloppy, "CurrentSpeed").as_deref(), Some("1.5"));
         assert_eq!(
             field(
                 "<a:Volume><n:CurrentVolume>12</n:CurrentVolume>",

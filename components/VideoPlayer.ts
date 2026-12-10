@@ -49,6 +49,7 @@ export interface CastInfo {
   position: number;
   duration: number;
   deviceName: string;
+  speed?: number;
 }
 
 /** The actions of the notification, the lock screen and the headphone buttons: play, pause, seek (to second position), skip (by delta seconds either way) and next (the next episode). */

@@ -17,7 +17,31 @@ function writeMedia3Stubs(root) {
   const stubs = {
     "android/content/Context.java": `package android.content;
 public class Context {
+    public static final String WIFI_SERVICE = "wifi";
     public Context getApplicationContext() { return this; }
+    public Object getSystemService(String name) { return null; }
+}
+`,
+    "android/net/wifi/WifiManager.java": `package android.net.wifi;
+public class WifiManager {
+    public MulticastLock createMulticastLock(String tag) { return new MulticastLock(); }
+    public static class MulticastLock {
+        private boolean held;
+        public void setReferenceCounted(boolean refCounted) {}
+        public void acquire() { held = true; }
+        public void release() { held = false; }
+        public boolean isHeld() { return held; }
+    }
+}
+`,
+    "org/json/JSONObject.java": `package org.json;
+public class JSONObject {
+    public JSONObject() {}
+    public JSONObject(String json) {}
+    public JSONObject getJSONObject(String name) { return new JSONObject(); }
+    public String getString(String name) { return ""; }
+    public boolean optBoolean(String name) { return false; }
+    public int optInt(String name, int fallback) { return fallback; }
 }
 `,
     "android/util/Log.java": `package android.util;
@@ -66,6 +90,10 @@ public final class Uri {
     public String getHost() { return parsed != null ? parsed.getHost() : null; }
     public int getPort() { return parsed != null ? parsed.getPort() : -1; }
     public String getEncodedPath() { return parsed != null ? parsed.getRawPath() : null; }
+    public String getPath() {
+        String p = getEncodedPath();
+        return p != null ? decodePercent(p) : null;
+    }
     public String getEncodedQuery() { return parsed != null ? parsed.getRawQuery() : null; }
     public List<String> getPathSegments() {
         String path = getEncodedPath();
@@ -150,6 +178,7 @@ public final class DataSpec {
         public Builder setUri(Uri uri) { this.uri = uri; return this; }
         public Builder setPosition(long position) { this.position = position; return this; }
         public Builder setLength(long length) { this.length = length; return this; }
+        public Builder setKey(String key) { return this; }
         public DataSpec build() { return new DataSpec(uri, position, length); }
     }
 }
@@ -210,12 +239,16 @@ public interface ContentMetadata {
 `,
     "com/ntv/player/Media.java": `package com.ntv.player;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.json.JSONObject;
 final class Media {
     final String url;
     final Map<String, String> headers;
+    final String key;
+    final List<Subtitle> subtitles;
     final String streamHint;
     final boolean live;
     final Map<String, String> responseHeaders;
@@ -223,17 +256,39 @@ final class Media {
         this(url, headers, key, connections, renewable, expiresAt, Collections.emptyList(), "auto", false, Collections.emptyMap());
     }
     Media(String url, Map<String, String> headers, String key, int connections, boolean renewable, long expiresAt,
-            List<?> subtitles, String streamHint, boolean live, Map<String, String> responseHeaders) {
+            List<Subtitle> subtitles, String streamHint, boolean live, Map<String, String> responseHeaders) {
         this.url = url;
         this.headers = headers == null ? Collections.emptyMap() : headers;
+        this.key = key == null || key.isEmpty() ? url : key;
+        this.subtitles = subtitles == null ? Collections.emptyList() : subtitles;
         this.streamHint = streamHint == null ? "auto" : streamHint;
         this.live = live;
         this.responseHeaders = responseHeaders == null ? Collections.emptyMap() : responseHeaders;
+    }
+    static Media of(JSONObject o) { return null; }
+    boolean isHls() {
+        return "hls".equals(streamHint) || (url != null && url.toLowerCase(Locale.ROOT).contains(".m3u8"));
     }
     boolean isDash() {
         return "dash".equals(streamHint) || (url != null && url.toLowerCase(Locale.ROOT).contains(".mpd"));
     }
     boolean isLive() { return live; }
+    static final class Subtitle {
+        final String url;
+        final String name;
+        final String language;
+        final String format;
+        final Map<String, String> headers;
+        final boolean isolateHeaders;
+        Subtitle(String url, String name, String language, String format, Map<String, String> headers, boolean isolateHeaders) {
+            this.url = url;
+            this.name = name;
+            this.language = language;
+            this.format = format;
+            this.headers = headers == null || headers.isEmpty() ? Collections.emptyMap() : new HashMap<>(headers);
+            this.isolateHeaders = isolateHeaders || !this.headers.isEmpty();
+        }
+    }
 }
 `,
     "com/ntv/player/Http.java": `package com.ntv.player;
@@ -242,8 +297,12 @@ import androidx.media3.common.C;
 import androidx.media3.datasource.DataSource;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Map;
 final class Http {
     static DataSource.Factory cachedReadOnly(Context context, Media media) {
+        throw new UnsupportedOperationException("Android backend not available on desktop JVM");
+    }
+    static DataSource.Factory http(Map<String, String> headers) {
         throw new UnsupportedOperationException("Android backend not available on desktop JVM");
     }
     static <T extends Throwable> T findCause(Throwable error, Class<T> type) {
@@ -270,17 +329,25 @@ final class Http {
     }
 }
 `,
+    "com/ntv/player/NtvInit.java": `package com.ntv.player;
+import android.content.Context;
+final class NtvInit {
+    static Context context() { return new Context(); }
+}
+`,
+    "com/ntv/player/Smb.java": `package com.ntv.player;
+import androidx.media3.datasource.DataSource;
+import java.util.Map;
+final class Smb {
+    static DataSource.Factory or(Map<String, String> headers, DataSource.Factory other) { return other; }
+}
+`,
     "com/ntv/player/Downloads.java": `package com.ntv.player;
 import android.content.Context;
 import androidx.media3.datasource.cache.ContentMetadata;
 final class Downloads {
     interface CacheStub { ContentMetadata getContentMetadata(String key); }
     static CacheStub cache(Context context) { return key -> null; }
-}
-`,
-    "com/ntv/player/CastProxy.java": `package com.ntv.player;
-final class CastProxy {
-    static byte[] rewritePlaylist(String url, byte[] bytes, String base, boolean relay) { return null; }
 }
 `,
     "com/ntv/player/StreamBridge.java": `package com.ntv.player;
@@ -317,11 +384,13 @@ main(() => {
       path.join(android, "test", "com", "ntv", "player", "disc", "DiscTest.java"),
       path.join(android, "test", "com", "ntv", "player", "disc", "DiscDataSourceTest.java"),
       path.join(android, "test", "com", "ntv", "player", "TextsTest.java"),
-      // Casting / local media proxy Range parsing, ad marker helper, and loopback HTTP/1.1 proxy
+      // Casting / local media proxy Range parsing, ad marker helper, and loopback HTTP/1.1 proxies
       path.join(android, "java", "com", "ntv", "player", "ByteRange.java"),
       path.join(android, "java", "com", "ntv", "player", "AdFilter.java"),
+      path.join(android, "java", "com", "ntv", "player", "CastProxy.java"),
       path.join(android, "java", "com", "ntv", "player", "LocalMediaProxy.java"),
       path.join(android, "test", "com", "ntv", "player", "ByteRangeTest.java"),
+      path.join(android, "test", "com", "ntv", "player", "CastProxyTest.java"),
       path.join(android, "test", "com", "ntv", "player", "LocalMediaProxyTest.java"),
     ];
     javac({ sources, out: classesDir, work });
@@ -332,8 +401,9 @@ main(() => {
     const dsStatus = run("com.ntv.player.disc.DiscDataSourceTest");
     const textsStatus = run("com.ntv.player.TextsTest");
     const rangeStatus = run("com.ntv.player.ByteRangeTest");
+    const castStatus = run("com.ntv.player.CastProxyTest");
     const proxyStatus = run("com.ntv.player.LocalMediaProxyTest");
-    process.exitCode = discStatus || dsStatus || textsStatus || rangeStatus || proxyStatus;
+    process.exitCode = discStatus || dsStatus || textsStatus || rangeStatus || castStatus || proxyStatus;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

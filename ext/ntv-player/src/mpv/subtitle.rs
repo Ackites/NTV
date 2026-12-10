@@ -193,8 +193,9 @@ fn format_from_text(decoded_text: &str) -> Option<MediaSubtitleFormat> {
     if sample.is_empty() {
         return None;
     }
-    if sample.len() >= 6
-        && sample[..6].eq_ignore_ascii_case("WEBVTT")
+    if sample
+        .get(..6)
+        .is_some_and(|head| head.eq_ignore_ascii_case("WEBVTT"))
         && sample[6..]
             .chars()
             .next()
@@ -219,7 +220,10 @@ fn format_from_text(decoded_text: &str) -> Option<MediaSubtitleFormat> {
     if contains_ignore_case(sample, "<sami") {
         return Some(MediaSubtitleFormat::Smi);
     }
-    if sample.len() >= 19 && sample[..19].eq_ignore_ascii_case("# vobsub index file") {
+    if sample
+        .get(..19)
+        .is_some_and(|head| head.eq_ignore_ascii_case("# vobsub index file"))
+    {
         return Some(MediaSubtitleFormat::Idx);
     }
     if sample.contains("-->") {
@@ -262,7 +266,11 @@ fn has_lrc_timestamp(sample: &str) -> bool {
 fn format_from_url(url: &str) -> Option<MediaSubtitleFormat> {
     let path = url.split(['?', '#']).next().unwrap_or("");
     let file = path.rsplit('/').next().unwrap_or("");
-    let stripped = if file.len() > 3 && file[file.len() - 3..].eq_ignore_ascii_case(".gz") {
+    let stripped = if file.len() > 3
+        && file
+            .get(file.len() - 3..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(".gz"))
+    {
         &file[..file.len() - 3]
     } else {
         file
@@ -310,7 +318,11 @@ fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
 pub(crate) fn vobsub_companion_url(idx_url: &str) -> Option<String> {
     let split = idx_url.find(['?', '#']).unwrap_or(idx_url.len());
     let (path, suffix) = idx_url.split_at(split);
-    if path.len() < 4 || !path[path.len() - 4..].eq_ignore_ascii_case(".idx") {
+    if path.len() < 4
+        || !path
+            .get(path.len() - 4..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(".idx"))
+    {
         return None;
     }
     let ext = if path[path.len() - 3..]
@@ -784,5 +796,33 @@ mod tests {
         .unwrap();
         assert_eq!(prepared.format, MediaSubtitleFormat::Srt);
         assert_eq!(String::from_utf8(prepared.bytes).unwrap(), zh_srt);
+    }
+
+    #[test]
+    fn handles_multibyte_cjk_boundaries_in_sniffing_and_urls() {
+        // Byte 6 lands inside '文' ("1.中文..."), byte 19 lands inside CJK in LRC, and non-ASCII URLs cross -3/-4 byte offsets.
+        assert_eq!(
+            sniff_format(
+                MediaSubtitleFormat::Auto,
+                "https://nas.local/电影.s",
+                None,
+                "1.中文\n00:00:01,000 --> 00:00:02,000\n你好\n"
+            ),
+            MediaSubtitleFormat::Srt
+        );
+        assert_eq!(
+            sniff_format(
+                MediaSubtitleFormat::Auto,
+                "https://nas.local/电影",
+                None,
+                "[00:00.5]这是一首很好听的中文歌\n"
+            ),
+            MediaSubtitleFormat::Lrc
+        );
+        assert_eq!(vobsub_companion_url("https://nas.local/电影"), None);
+        assert_eq!(
+            vobsub_companion_url("https://nas.local/电影.idx").as_deref(),
+            Some("https://nas.local/电影.sub")
+        );
     }
 }

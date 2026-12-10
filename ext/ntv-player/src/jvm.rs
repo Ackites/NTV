@@ -21,6 +21,7 @@ static CLASSES: Mutex<Option<HashMap<&'static str, GlobalRef>>> = Mutex::new(Non
 pub(crate) enum Arg<'a> {
     Str(&'a str),
     Bool(bool),
+    Int(i32),
 }
 
 /// Calls the static method `method` of `class_name` (dotted full name). Returns `Some(String)` for `String` return
@@ -38,7 +39,7 @@ pub(crate) fn call_static(
             .iter()
             .map(|arg| match arg {
                 Arg::Str(s) => env.new_string(s).map(Some),
-                Arg::Bool(_) => Ok(None),
+                Arg::Bool(_) | Arg::Int(_) => Ok(None),
             })
             .collect::<JniResult<_>>()?;
         let jargs: Vec<JValue<'_, '_>> = args
@@ -47,6 +48,7 @@ pub(crate) fn call_static(
             .map(|(arg, jstr)| match arg {
                 Arg::Str(_) => JValue::Object(jstr.as_ref().expect("allocated above")),
                 Arg::Bool(b) => JValue::Bool(u8::from(*b)),
+                Arg::Int(v) => JValue::Int(*v),
             })
             .collect();
 

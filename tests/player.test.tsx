@@ -1,6 +1,8 @@
 // Flow tests (phone form): playback page (lines, fullscreen, lock, keyboard, gestures, settings), downloads and casting.
+import { mount, signal, View } from "nsh";
 import { expect, test } from "nsh/test";
-import { cmsWith, fakeDownloads, openApp, openShawshank, playShawshank, RESOLVER_PLUGIN, sharedOnly, subscribed } from "./fixtures";
+import { castControl, castSubtitleLabel, defaultCastSubtitleIndex, isCastableSubtitle, mergeExternalSubtitles } from "../components/player/cast-control";
+import { cmsWith, DOUBAN_NETWORK, fakeDownloads, makePlugin, openApp, openShawshank, playShawshank, RESOLVER_PLUGIN, sharedOnly, subscribed } from "./fixtures";
 
 test("播放页：切换线路时尽量停在同一集，集数不够时落到最后一集", async () => {
   const app = await openApp(
@@ -207,7 +209,18 @@ test("下载：详情页点下载先查找播放源，找到后弹出下载面�
   await app.waitFor("label:更换播放源，当前：甲站 · 线路A");
 });
 
-const IDLE_CAST = { state: "idle", device: "", deviceName: "", position: 0, duration: 0, volume: -1, error: null };
+const IDLE_CAST = {
+  state: "idle",
+  device: "",
+  deviceName: "",
+  position: 0,
+  duration: 0,
+  volume: -1,
+  speed: 1,
+  supportedSpeeds: [1],
+  subtitle: -1,
+  error: null,
+};
 
 test("投屏：搜到电视后投放当前这一集，电视的进度记进历史，结束后回到手机", async () => {
   const started: { device: string; media: { url: string; key: string }; start: number; local: boolean }[] = [];
@@ -220,7 +233,18 @@ test("投屏：搜到电视后投放当前这一集，电视的进度记进历�
     },
     "Cast.status": () =>
       started.length > stopped
-        ? { state: "playing", device: "uuid:tv", deviceName: "客厅的电视", position: 600, duration: 2700, volume: 30, error: null }
+        ? {
+            state: "playing",
+            device: "uuid:tv",
+            deviceName: "客厅的电视",
+            position: 600,
+            duration: 2700,
+            volume: 30,
+            speed: 1,
+            supportedSpeeds: [1],
+            subtitle: -1,
+            error: null,
+          }
         : IDLE_CAST,
     "Cast.stop": () => {
       stopped += 1;
@@ -229,6 +253,8 @@ test("投屏：搜到电视后投放当前这一集，电视的进度记进历�
     "Cast.pause": () => {},
     "Cast.seek": () => {},
     "Cast.volume": () => {},
+    "Cast.setSpeed": () => {},
+    "Cast.setSubtitle": () => {},
   };
   const app = await openApp({ ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": cast } });
   await playShawshank(app);
@@ -254,6 +280,8 @@ test("投屏：这一集投不了时投屏层写明原因，结束投屏后回�
     },
     "Cast.status": () => IDLE_CAST,
     "Cast.stop": () => {},
+    "Cast.setSpeed": () => {},
+    "Cast.setSubtitle": () => {},
   };
   const app = await openApp({ ...cmsWith("肖申克的救赎", "1994"), modules: { "ntv-player": cast } });
   await playShawshank(app);
@@ -277,13 +305,26 @@ test("投屏：离线播放非首集下载时标记 local 为 true，且多集�
     },
     "Cast.status": () =>
       started.length > 0
-        ? { state: "playing", device: "uuid:tv", deviceName: "客厅的电视", position: 10, duration: 2700, volume: 30, error: null }
+        ? {
+            state: "playing",
+            device: "uuid:tv",
+            deviceName: "客厅的电视",
+            position: 10,
+            duration: 2700,
+            volume: 30,
+            speed: 1,
+            supportedSpeeds: [1],
+            subtitle: -1,
+            error: null,
+          }
         : IDLE_CAST,
     "Cast.stop": () => {},
     "Cast.play": () => {},
     "Cast.pause": () => {},
     "Cast.seek": () => {},
     "Cast.volume": () => {},
+    "Cast.setSpeed": () => {},
+    "Cast.setSubtitle": () => {},
   };
   const base = cmsWith(
     "肖申克的救赎",
@@ -356,9 +397,22 @@ test("投屏：已下载的解析 HLS 片源从详情页播放与投屏时直接
     },
     "Cast.status": () =>
       started.length > 0
-        ? { state: "playing", device: "uuid:tv", deviceName: "客厅的电视", position: 10, duration: 2700, volume: 30, error: null }
+        ? {
+            state: "playing",
+            device: "uuid:tv",
+            deviceName: "客厅的电视",
+            position: 10,
+            duration: 2700,
+            volume: 30,
+            speed: 1,
+            supportedSpeeds: [1],
+            subtitle: -1,
+            error: null,
+          }
         : IDLE_CAST,
     "Cast.stop": () => {},
+    "Cast.setSpeed": () => {},
+    "Cast.setSubtitle": () => {},
   };
   const app = await openApp({ storage, network, modules: { "ntv-player": cast } });
   await openShawshank(app);
@@ -388,4 +442,306 @@ test("投屏：已下载的解析 HLS 片源从详情页播放与投屏时直接
     },
     local: true,
   });
+});
+
+test("投屏：网盘外挂字幕自动带上，投屏设置可切换字幕与电视支持倍速，隐藏本地设置项，全屏可切选集", async () => {
+  const quarkLike = makePlugin({
+    id: "quark-mock",
+    name: "夸克测试",
+    provides: "source",
+    hosts: "*",
+    body: [
+      "export const source = {",
+      '  search(keyword) { return { items: [{ id: "q1", title: keyword, year: "1994" }], hasMore: false }; },',
+      "  detail(id) {",
+      "    return {",
+      '      id, title: "肖申克的救赎", lines: [{',
+      '        name: "原画",',
+      '        episodes: [',
+      '          { name: "第01集", url: "fid:ep1", key: "fid:ep1", resolve: true },',
+      '          { name: "第02集", url: "fid:ep2", key: "fid:ep2", resolve: true },',
+      "        ],",
+      "      }],",
+      "    };",
+      "  },",
+      "  resolve(url) {",
+      "    return {",
+      '      url: "https://dl.quark.example/file?auth=1&response-content-disposition=attachment%3Bfilename%3D%22" + url.slice(4) + ".mkv%22",',
+      '      headers: { Cookie: "quark=ok", Referer: "https://pan.quark.cn/" },',
+      "      connections: 4,",
+      "      subtitles: [",
+      '        { url: "https://dl.quark.example/sub_zh?auth=1", name: "简体中文", language: "zh-Hans", format: "ass" },',
+      '        { url: "https://dl.quark.example/sub_en?auth=1", name: "English", language: "en", format: "srt" },',
+      '        { url: "https://dl.quark.example/sub_pgs.sup", name: "PGS位图", language: "en", format: "sup" },',
+      "      ],",
+      "    };",
+      "  },",
+      "};",
+    ],
+  });
+
+  const started: Array<{
+    device: string;
+    media: { url: string; headers: Record<string, string>; subtitles: Array<{ url: string; name?: string | null; format: string }> };
+    start: number;
+    subtitle?: number | null;
+    speed?: number | null;
+  }> = [];
+  const subtitleCalls: number[] = [];
+  const speedCalls: number[] = [];
+  const seekCalls: number[] = [];
+  const volumeCalls: number[] = [];
+  let pausedCalls = 0;
+
+  let curStatus = {
+    state: "playing",
+    device: "uuid:tv",
+    deviceName: "客厅的电视",
+    position: 120,
+    duration: 2700,
+    volume: 40,
+    speed: 1,
+    supportedSpeeds: [0.5, 1, 1.5, 2],
+    subtitle: 0,
+    error: null as string | null,
+  };
+
+  const cast = {
+    "Cast.discover": () => {},
+    "Cast.devices": () => ({ searching: false, devices: [{ id: "uuid:tv", name: "客厅的电视" }], error: null }),
+    "Cast.start": (r: (typeof started)[number]) => {
+      started.push(r);
+      curStatus = { ...curStatus, state: "playing", subtitle: r.subtitle ?? -1, speed: r.speed ?? 1 };
+    },
+    "Cast.status": () => (started.length > 0 ? { ...curStatus } : IDLE_CAST),
+    "Cast.stop": () => {
+      curStatus = { ...curStatus, state: "idle" };
+    },
+    "Cast.play": () => {
+      curStatus = { ...curStatus, state: "playing" };
+    },
+    "Cast.pause": () => {
+      pausedCalls += 1;
+      curStatus = { ...curStatus, state: "paused" };
+    },
+    "Cast.seek": (sec: number) => {
+      seekCalls.push(sec);
+      curStatus = { ...curStatus, position: sec };
+    },
+    "Cast.volume": (v: number) => {
+      volumeCalls.push(v);
+      curStatus = { ...curStatus, volume: v };
+    },
+    "Cast.setSpeed": (rate: number) => {
+      speedCalls.push(rate);
+      curStatus = { ...curStatus, speed: rate };
+    },
+    "Cast.setSubtitle": (idx: number) => {
+      subtitleCalls.push(idx);
+      curStatus = { ...curStatus, subtitle: idx };
+    },
+  };
+
+  const storage = subscribed(quarkLike, {
+    "ntv.instances.v1": JSON.stringify([{ id: "q", plugin: "quark-mock", name: "夸克网盘", config: {} }]),
+  });
+  const app = await openApp({ storage, network: DOUBAN_NETWORK, modules: { "ntv-player": cast } });
+  await playShawshank(app, "夸克网盘 · 第01集");
+  await app.press("role:button[投屏]");
+  await app.press("客厅的电视");
+  await app.waitFor("客厅的电视 · 播放中");
+
+  // Initial cast request carries Quark headers + external subtitles and selects first text subtitle (0).
+  expect(started[0].subtitle).toBe(0);
+  expect(started[0].speed).toBe(1);
+  expect(started[0].media.headers).toMatchObject({ Cookie: "quark=ok", Referer: "https://pan.quark.cn/" });
+  expect(started[0].media.subtitles.map((s) => s.name)).toEqual(["简体中文", "English", "PGS位图"]);
+
+  // Open cast-mode playback settings from CastOverlay top bar.
+  await app.press("role:button[播放设置]");
+  await app.waitFor("字幕");
+  await app.waitFor("倍速");
+  await app.waitFor("跳过片头");
+  await app.waitFor("简体中文");
+  await app.waitFor("English");
+  // Bitmap PGS subtitle and local-only controls must NOT appear in cast mode.
+  expect(app.count("PGS位图")).toBe(0);
+  expect(app.count("画面")).toBe(0);
+  expect(app.count("解码")).toBe(0);
+  expect(app.count("字幕大小")).toBe(0);
+  expect(app.count("字幕底色")).toBe(0);
+  expect(app.count("字幕延迟")).toBe(0);
+  expect(app.count("音频延迟")).toBe(0);
+  expect(app.accessibility("role:button[简体中文]")?.selected).toBe(true);
+
+  // Switch external subtitle to English (index 1), then Off (-1), and switch TV speed to 1.5x.
+  await app.press("English");
+  await app.waitUntil(() => subtitleCalls[0] === 1);
+  expect(app.accessibility("role:button[English]")?.selected).toBe(true);
+  await app.press("关闭");
+  await app.waitUntil(() => subtitleCalls[1] === -1);
+  await app.press("1.5×");
+  await app.waitUntil(() => speedCalls[0] === 1.5);
+  await app.back();
+  await app.waitFor("客厅的电视 · 播放中 · 1.5×");
+
+  // Hardware keyboard shortcuts work safely while casting (seek, volume, pause) and fullscreen exposes Episodes.
+  await app.keyboard.press("right");
+  await app.waitUntil(() => seekCalls.length === 1 && seekCalls[0] === 130);
+  await app.keyboard.press("up");
+  await app.waitUntil(() => volumeCalls.length === 1 && volumeCalls[0] === 45);
+  await app.keyboard.press("space");
+  await app.waitUntil(() => pausedCalls === 1);
+
+  await app.press("role:button[全屏]");
+  await app.waitFor("role:button[选集]");
+  await app.press("role:button[选集]");
+  await app.waitFor("第02集");
+  await app.press("第02集");
+  await app.waitUntil(() => started.length === 2);
+  // Preserves user's explicit subtitle-off choice (-1) and cast speed (1.5x) across episodes.
+  expect(started[1].subtitle).toBe(-1);
+  expect(started[1].speed).toBe(1.5);
+});
+
+test("投屏：仅支持 1× 的电视隐藏倍速；跳过片头片尾在投屏中生效", async () => {
+  const started: Array<{ media: { url: string }; start: number }> = [];
+  let pos = 100;
+  const cast = {
+    "Cast.discover": () => {},
+    "Cast.devices": () => ({ searching: false, devices: [{ id: "uuid:tv", name: "客厅的电视" }], error: null }),
+    "Cast.start": (r: (typeof started)[number]) => {
+      started.push(r);
+      pos = r.start;
+    },
+    "Cast.status": () =>
+      started.length > 0
+        ? {
+            state: "playing",
+            device: "uuid:tv",
+            deviceName: "客厅的电视",
+            position: pos,
+            duration: 2700,
+            volume: 30,
+            speed: 1,
+            supportedSpeeds: [1],
+            subtitle: -1,
+            error: null,
+          }
+        : IDLE_CAST,
+    "Cast.stop": () => {},
+    "Cast.play": () => {},
+    "Cast.pause": () => {},
+    "Cast.seek": () => {},
+    "Cast.volume": () => {},
+    "Cast.setSpeed": () => {},
+    "Cast.setSubtitle": () => {},
+  };
+  const base = cmsWith("肖申克的救赎", "1994");
+  const storage = {
+    ...base.storage,
+    "ntv.player.v1": JSON.stringify({
+      skips: { "douban|movie/1292052": { intro: 90, outro: 60 } },
+    }),
+  };
+  const app = await openApp({ storage, network: base.network, modules: { "ntv-player": cast } });
+  await playShawshank(app);
+  await app.press("role:button[投屏]");
+  await app.press("客厅的电视");
+  await app.waitFor("客厅的电视 · 播放中");
+
+  // Intro skip applied on initial cast start (0 -> 90s).
+  expect(started[0]).toMatchObject({ media: { url: "https://a.example/1.m3u8" }, start: 90 });
+
+  // Capability-gated speed: TV only supports [1] -> Speed section hidden in cast settings.
+  await app.press("role:button[播放设置]");
+  await app.waitFor("跳过片头");
+  expect(app.count("倍速")).toBe(0);
+  await app.back();
+
+  // Reaching outro threshold (remaining 40s <= 60s outro) automatically casts Episode 2 with intro skip (90s).
+  pos = 2660;
+  await app.waitUntil(() => started.length === 2, { timeout: 5000 });
+  expect(started[1]).toMatchObject({ media: { url: "https://a.example/2.m3u8" }, start: 90 });
+});
+
+test("投屏：合并 Stremio 运行时字幕、跳过位图字幕、沿用本地选中外挂字幕与显式关闭偏好", () => {
+  const base = [
+    { url: "https://nas.local/movie.sup", name: "PGS", language: "eng", format: "sup" as const, headers: null, isolateHeaders: null },
+    { url: "https://nas.local/movie.ass", name: "简中特效", language: "zh-Hans", format: "ass" as const, headers: null, isolateHeaders: null },
+  ];
+  const stremioRuntime = [
+    { url: "https://nas.local/movie.ass", name: null, language: "zho", format: "auto" as const, headers: null, isolateHeaders: true },
+    { url: "https://opensubtitles.example/en.srt", name: null, language: "eng", format: "auto" as const, headers: null, isolateHeaders: true },
+  ];
+  const merged = mergeExternalSubtitles(base, stremioRuntime);
+  expect(merged.map((s) => s.url)).toEqual([
+    "https://nas.local/movie.sup",
+    "https://nas.local/movie.ass",
+    "https://opensubtitles.example/en.srt",
+  ]);
+  expect(merged[2].isolateHeaders).toBe(true);
+  expect(isCastableSubtitle(merged[0])).toBe(false);
+  expect(isCastableSubtitle(merged[1])).toBe(true);
+  expect(isCastableSubtitle(merged[2])).toBe(true);
+
+  // Default picks first castable text subtitle (index 1, skipping bitmap index 0).
+  expect(defaultCastSubtitleIndex(merged, [], false)).toBe(1);
+  // Respects currently selected local external subtitle (`ext:2`).
+  expect(
+    defaultCastSubtitleIndex(merged, [{ id: "ext:2", label: "English", selected: true }], false),
+  ).toBe(2);
+  // Respects explicit user subtitle-off preference.
+  expect(
+    defaultCastSubtitleIndex(merged, [{ id: "ext:2", label: "English", selected: true }], true),
+  ).toBe(-1);
+  // Label helper reuses local track label, falls back to subtitle name / language.
+  expect(castSubtitleLabel(merged[2], 2, 2, [{ id: "ext:2", label: "英语 (OpenSubtitles)", selected: false }])).toBe(
+    "英语 (OpenSubtitles)",
+  );
+  expect(castSubtitleLabel(merged[1], 1, 1, [])).toBe("简中特效");
+});
+
+test("投屏：投屏开始后晚到的运行时字幕不会在当前投屏快照中产生越界项", () => {
+  const runtimeSubs = signal<
+    Array<{ url: string; name: string | null; language: string | null; format: "auto" | "srt"; headers: null; isolateHeaders: boolean }>
+  >([]);
+  const baseSubs = [
+    { url: "https://nas.local/zh.srt", name: "中文", language: "zh", format: "srt" as const, headers: null, isolateHeaders: null },
+  ];
+  let ctrl!: ReturnType<typeof castControl>;
+  const unmount = mount(() => {
+    ctrl = castControl({
+      current: () => ({
+        media: {
+          url: "https://nas.local/movie.mkv",
+          headers: {},
+          key: "k-1",
+          connections: 1,
+          renewable: false,
+          subtitles: mergeExternalSubtitles(baseSubs, runtimeSubs()),
+        },
+        title: "电影",
+        local: false,
+      }),
+      time: () => 0,
+      onProgress: () => {},
+      onEnded: () => {},
+      onEnd: () => {},
+    });
+    return <View />;
+  });
+
+  ctrl.begin("uuid:tv");
+  expect(ctrl.subtitles().map((s) => s.url)).toEqual(["https://nas.local/zh.srt"]);
+
+  // Late-arriving Stremio runtime subtitle on the same media.key does NOT mutate the active cast snapshot.
+  runtimeSubs.set([
+    { url: "https://opensubtitles.example/late.srt", name: null, language: "eng", format: "auto", headers: null, isolateHeaders: true },
+  ]);
+  expect(ctrl.subtitles().map((s) => s.url)).toEqual(["https://nas.local/zh.srt"]);
+
+  ctrl.end();
+  expect(ctrl.subtitles()).toEqual([]);
+  unmount();
 });

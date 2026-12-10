@@ -8,7 +8,7 @@ import { NavPage } from "nsh/base";
 import { type MediaDetail, type PlayLine, Stremio, type StremioStream } from "ntv-native";
 import type { PlayMedia } from "ntv-player";
 import { Torrent } from "ntv-torrent";
-import { type StreamInfo, VideoPlayer } from "../components/VideoPlayer";
+import { type StreamInfo, type Track, VideoPlayer } from "../components/VideoPlayer";
 import { CastOverlay } from "../components/player/CastOverlay";
 import { CastPanel } from "../components/player/CastPanel";
 import { DownloadPanel } from "../components/player/DownloadPanel";
@@ -18,7 +18,13 @@ import { AmbientBackdrop, NowPlaying } from "../components/player/NowPlaying";
 import { PlayerControls } from "../components/player/PlayerControls";
 import { PlayerGestures } from "../components/player/PlayerGestures";
 import { PlayerSettings } from "../components/player/PlayerSettings";
-import { castControl } from "../components/player/cast-control";
+import {
+  castControl,
+  castSubtitleLabel,
+  defaultCastSubtitleIndex,
+  isCastableSubtitle,
+  mergeExternalSubtitles,
+} from "../components/player/cast-control";
 import { gestureState } from "../components/player/gesture-state";
 import { applyMediaAction, type MediaTarget } from "../components/player/media-actions";
 import { bindPlayerKeys } from "../components/player/player-keys";
@@ -51,7 +57,7 @@ import {
 import { createStremioSubtitleLoader } from "../lib/stremio-subtitles";
 import { darkWhile } from "../lib/theme";
 import { nav, type StremioPlayerContext } from "../nav";
-import { castPause, castPlay, castSeek, castStatus } from "../store/cast";
+import { castPause, castPlay, castSeek, castStatus, castVolume } from "../store/cast";
 import { fetchDetail } from "../store/catalog";
 import { completedDownloadFor, downloadedSourceName } from "../store/downloads";
 import { instanceById } from "../store/instances";
@@ -722,21 +728,56 @@ export function Player(props: {
     poke();
   };
 
+  /** Tracks whether the user explicitly turned subtitles off locally (respected when starting a cast). */
+  const userSubtitleOff = signal(false);
+
+  /** Full external subtitle list for starting a cast: combines media.subtitles with runtime Stremio subtitles. */
+  const castSubtitles = computed(() => mergeExternalSubtitles(videoMedia()?.subtitles ?? [], subtitleLoader.subtitles()));
+
   const casting = castControl({
     current: () => {
       const url = videoMedia();
       const l = session.line();
       const e = session.episode();
       if (!url || !l || !e) return null;
+      const subs = castSubtitles();
+      const media = subs === url.subtitles ? url : { ...url, subtitles: subs };
       const local = !stremioCtx() && !!completedDownloadFor(props.media, l.name, session.episodeIndex(), url.key);
-      return { media: url, title: `${props.media.title} ${e.name}`, local };
+      return { media, title: `${props.media.title} ${e.name}`, local, live: isLive() };
     },
     time: () => session.time(),
+    skip: () => session.skip(),
+    hasNext: () => effectiveHasNext(),
+    initialSubtitle: (subs) =>
+      defaultCastSubtitleIndex(subs, untracked(session.tracks).text, untracked(userSubtitleOff)),
     onProgress: session.castProgress,
     onEnded: () => {
       if (untracked(effectiveHasNext)) handleNext();
     },
     onEnd: session.resumeAt,
+  });
+
+  /** Castable external text subtitle tracks presented in PlayerSettings while casting (pinned to the active cast session snapshot). */
+  const castSubtitleTracks = computed<Track[]>(() => {
+    const subs = casting.subtitles();
+    const active = castStatus().subtitle;
+    const localTracks = session.tracks().text;
+    const out: Track[] = [];
+    for (let i = 0; i < subs.length; i++) {
+      if (!isCastableSubtitle(subs[i])) continue;
+      out.push({
+        id: String(i),
+        label: castSubtitleLabel(subs[i], i, out.length + 1, localTracks),
+        selected: active === i,
+      });
+    }
+    return out;
+  });
+
+  effect(() => {
+    videoMedia()?.key;
+    userSubtitleOff.set(false);
+    if (!untracked(casting.castingTo)) casting.setSubtitleOff(false);
   });
 
   /**
@@ -772,8 +813,11 @@ export function Player(props: {
   const castInfo = computed(() => {
     if (!casting.castingTo()) return null;
     const s = castStatus();
-    return { state: s.state, position: s.position, duration: s.duration, deviceName: s.deviceName };
+    return { state: s.state, position: s.position, duration: s.duration, deviceName: s.deviceName, speed: s.speed };
   });
+
+  const hasCastSettings = computed(() => !isLive() || castSubtitleTracks().length > 0);
+  const showLocalControls = computed(() => controls() && casting.castingTo() === null);
 
   const mediaSession = computed(() => ({
     title: props.media.title,
@@ -804,12 +848,33 @@ export function Player(props: {
     };
   };
 
-  // The hardware keyboard does nothing with a panel open, while casting or on an error (the panel keeps its own keys)
+  // Hardware keyboard shortcuts: disabled with a panel open or on an error; safely route to TV controls while casting.
   bindPlayerKeys({
-    enabled: () => panel() === null && casting.castingTo() === null && !activeError(),
-    togglePaused: session.togglePaused,
-    skip: session.skipBy,
-    volume: (delta) => gestures.nudge("volume", delta),
+    enabled: () => panel() === null && !activeError(),
+    togglePaused: () => {
+      if (untracked(casting.castingTo)) {
+        if (untracked(castStatus).state === "playing") castPause();
+        else castPlay();
+      } else {
+        session.togglePaused();
+      }
+    },
+    skip: (delta) => {
+      if (untracked(casting.castingTo)) {
+        const s = untracked(castStatus);
+        if (s.duration > 0) castSeek(Math.min(Math.max(s.position + delta, 0), s.duration));
+      } else {
+        session.skipBy(delta);
+      }
+    },
+    volume: (delta) => {
+      if (untracked(casting.castingTo)) {
+        const v = untracked(castStatus).volume;
+        if (v >= 0) castVolume(Math.min(100, Math.max(0, Math.round(v + (delta > 0 ? 5 : -5)))));
+      } else {
+        gestures.nudge("volume", delta);
+      }
+    },
     toggleFullscreen,
   });
 
@@ -1015,20 +1080,20 @@ export function Player(props: {
                 )}
               </If>
               <If when={gestures.hud()}>{(hud) => <GestureHud hud={hud()} />}</If>
-              {/* Keep PlayerControls mounted to avoid native view teardown/recreation on toggles, while gating time/buffering so hidden controls cost zero ticks. */}
+              {/* Keep PlayerControls mounted to avoid native view teardown/recreation on toggles, while gating time/buffering and accessibility when hidden or casting. */}
               <View
                 class="absolute inset-0"
-                classList={{ hidden: !controls() }}
-                style={controls() ? BOX_NONE : POINTER_NONE}
-                accessibilityElementsHidden={!controls()}
+                classList={{ hidden: !showLocalControls() }}
+                style={showLocalControls() ? BOX_NONE : POINTER_NONE}
+                accessibilityElementsHidden={!showLocalControls()}
               >
                 <PlayerControls
                   title={props.media.title}
                   subtitle={subtitle()}
                   paused={session.paused()}
-                  buffering={controls() ? session.stalled() : false}
+                  buffering={showLocalControls() ? session.stalled() : false}
                   error={!!activeError()}
-                  time={controls() ? session.position() : 0}
+                  time={showLocalControls() ? session.position() : 0}
                   duration={session.duration()}
                   live={isLive()}
                   hasNext={effectiveHasNext()}
@@ -1070,7 +1135,16 @@ export function Player(props: {
                 />
               </View>
               <If when={casting.castingTo()}>
-                <CastOverlay title={props.media.title} fullscreen={fullscreen()} onBack={back} onStop={casting.end} />
+                <CastOverlay
+                  title={props.media.title}
+                  fullscreen={fullscreen()}
+                  back={fullscreen() || !TABLET ? "button" : "slot"}
+                  onBack={back}
+                  onStop={casting.end}
+                  onSettings={hasCastSettings() ? () => openPanel("settings") : undefined}
+                  onEpisodes={fullscreen() ? () => openPanel("episodes") : undefined}
+                  onToggleFullscreen={toggleFullscreen}
+                />
               </If>
               {/* A tablet outside full screen: a back button always shown, pinned to the video's top left (the controls leave room for it); on a phone it is only in the controls */}
               <If when={TABLET && !fullscreen()}>
@@ -1094,15 +1168,29 @@ export function Player(props: {
 
       <Panel open={panel() === "settings"} side={panelSide()} title={t("player.settings")} onClose={closePanel}>
         <PlayerSettings
+          casting={casting.castingTo() !== null}
+          castSpeed={castStatus().speed}
+          supportedSpeeds={castStatus().supportedSpeeds}
+          onCastSpeed={casting.setSpeed}
           skip={session.skip()}
-          time={session.time()}
-          duration={session.duration()}
+          time={casting.castingTo() ? castStatus().position : session.time()}
+          duration={casting.castingTo() ? castStatus().duration : session.duration()}
           live={isLive()}
           onSkip={(next) => setSkip(props.media, next)}
           audio={session.tracks().audio}
-          text={session.tracks().text}
-          textOff={session.tracks().textOff}
-          onTrack={(type, id) => player?.command("selectTrack", { type, id })}
+          text={casting.castingTo() ? castSubtitleTracks() : session.tracks().text}
+          textOff={casting.castingTo() ? castStatus().subtitle < 0 : session.tracks().textOff}
+          onTrack={(type, id) => {
+            if (untracked(casting.castingTo)) {
+              if (type === "text") casting.setSubtitle(id ? Number(id) : -1);
+            } else {
+              if (type === "text") {
+                userSubtitleOff.set(id === "");
+                casting.setSubtitleOff(id === "");
+              }
+              player?.command("selectTrack", { type, id });
+            }
+          }}
           heights={session.tracks().video}
           info={streamInfo()}
           subtitleDelay={subtitleDelay()}

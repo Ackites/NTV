@@ -1,7 +1,7 @@
 // Runtime Stremio subtitle fan-out: queries all enabled `subtitles` addons matching `(type, videoId)`
 // with optional `videoHash`, `videoSize`, and `filename`, merges any inline stream subtitles,
 // deduplicates strictly by URL, and returns `MediaSubtitle[]` with isolated headers and auto format.
-import { untracked } from "nsh";
+import { signal, untracked } from "nsh";
 import { Stremio, type StremioSubtitle } from "ntv-native";
 import type { MediaSubtitle } from "ntv-player";
 import type { StremioPlayerContext } from "../nav";
@@ -132,6 +132,7 @@ export function createStremioSubtitleLoader(
 ) {
   const injectedUrls = new Set<string>();
   const queued: MediaSubtitle[] = [];
+  const collected = signal<MediaSubtitle[]>([]);
   let activeCtx: StremioPlayerContext | null = null;
   let activeInline: readonly StremioSubtitle[] | undefined;
   let controller: AbortController | null = null;
@@ -145,6 +146,7 @@ export function createStremioSubtitleLoader(
       fresh.push(sub);
     }
     if (fresh.length === 0) return;
+    collected.update((prev) => [...prev, ...fresh]);
     const target = getPlayer();
     if (target) {
       target.command("addSubtitles", fresh);
@@ -177,6 +179,9 @@ export function createStremioSubtitleLoader(
   };
 
   return {
+    /** Reactive list of runtime Stremio subtitles collected for the current episode (for casting & UI). */
+    subtitles: () => collected(),
+
     /** Flushes any subtitles queued prior to native player ref attachment. */
     flush(target?: SubtitleCommandTarget) {
       const player = target ?? getPlayer();
@@ -190,6 +195,7 @@ export function createStremioSubtitleLoader(
       generation += 1;
       injectedUrls.clear();
       queued.length = 0;
+      collected.set([]);
       activeCtx = ctx;
       activeInline = inlineSubtitles;
 
@@ -223,6 +229,7 @@ export function createStremioSubtitleLoader(
       activeInline = undefined;
       injectedUrls.clear();
       queued.length = 0;
+      collected.set([]);
     },
   };
 }
