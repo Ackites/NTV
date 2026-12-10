@@ -75,5 +75,421 @@
   "stremio.manifest_empty": {
     "en": "manifest declares no resources or catalogs",
     "zh": "清单未声明任何资源或目录"
+  },
+  "stremio.addons": {
+    "en": "Stremio Addons",
+    "zh": "Stremio 插件"
+  },
+  "stremio.install": {
+    "en": "Install",
+    "zh": "安装"
+  },
+  "stremio.installing": {
+    "en": "Installing",
+    "zh": "正在安装"
+  },
+  "stremio.reinstall": {
+    "en": "Reinstall",
+    "zh": "重新安装"
+  },
+  "stremio.installTitle": {
+    "en": "Install Stremio Addon",
+    "zh": "安装 Stremio 插件"
+  },
+  "stremio.addonDetail": {
+    "en": "Addon Details",
+    "zh": "插件详情"
+  },
+  "stremio.urlPlaceholder": {
+    "en": "stremio://... or https://.../manifest.json",
+    "zh": "stremio://... 或 https://.../manifest.json"
+  },
+  "stremio.presets": {
+    "en": "Presets",
+    "zh": "预设"
+  },
+  "stremio.configure": {
+    "en": "Configure",
+    "zh": "配置"
+  },
+  "stremio.configureWeb": {
+    "en": "Configure in App",
+    "zh": "应用内配置"
+  },
+  "stremio.configuration": {
+    "en": "Configuration",
+    "zh": "配置"
+  },
+  "stremio.openInBrowser": {
+    "en": "Browser",
+    "zh": "浏览器打开"
+  },
+  "stremio.update": {
+    "en": "Update",
+    "zh": "更新"
+  },
+  "stremio.updating": {
+    "en": "Updating",
+    "zh": "正在更新"
+  },
+  "stremio.updated": {
+    "en": "Updated",
+    "zh": "已更新"
+  },
+  "stremio.refresh": {
+    "en": "Refresh",
+    "zh": "刷新"
+  },
+  "stremio.remove": {
+    "en": "Delete",
+    "zh": "删除"
+  },
+  "stremio.removeConfirm": {
+    "en": "Delete “%{name}”?",
+    "zh": "删除「%{name}」？"
+  },
+  "stremio.removed": {
+    "en": "Removed",
+    "zh": "已删除"
+  },
+  "stremio.installed": {
+    "en": "Installed",
+    "zh": "已安装"
+  },
+  "stremio.needsSetup": {
+    "en": "Needs setup",
+    "zh": "需要配置"
+  },
+  "stremio.configured": {
+    "en": "Configured",
+    "zh": "已配置"
+  },
+  "stremio.p2pBadge": {
+    "en": "P2P",
+    "zh": "P2P"
+  },
+  "stremio.adultBadge": {
+    "en": "18+",
+    "zh": "18+"
+  },
+  "stremio.liveBadge": {
+    "en": "LIVE",
+    "zh": "直播"
+  },
+  "stremio.resources": {
+    "en": "Resources",
+    "zh": "资源"
+  },
+  "stremio.types": {
+    "en": "Types",
+    "zh": "类型"
+  },
+  "stremio.info": {
+    "en": "Info",
+    "zh": "信息"
+  },
+  "stremio.resource.catalog": {
+    "en": "Catalog",
+    "zh": "目录"
+  },
+  "stremio.resource.meta": {
+    "en": "Meta",
+    "zh": "元数据"
+  },
+  "stremio.resource.stream": {
+    "en": "Stream",
+    "zh": "流媒体"
+  },
+  "stremio.resource.subtitles": {
+    "en": "Subtitles",
+    "zh": "字幕"
+  },
+  "stremio.resource.addonCatalog": {
+    "en": "Directory",
+    "zh": "目录库"
+  },
+  "stremio.catalogs": {
+    "en": "Catalogs",
+    "zh": "目录"
+  },
+  "stremio.catalogsPinned": {
+    "en": "Home Catalogs",
+    "zh": "首页目录"
+  },
+  "stremio.discover": {
+    "en": "Discover",
+    "zh": "发现"
+  },
+  "stremio.allGenres": {
+    "en": "All",
+    "zh": "全部"
+  },
+  "stremio.allTypes": {
+    "en": "All",
+    "zh": "全部"
+  },
+  "stremio.genre": {
+    "en": "Genre",
+    "zh": "类型"
+  },
+  "stremio.type": {
+    "en": "Type",
+    "zh": "分类"
+  },
+  "stremio.catalog": {
+    "en": "Catalog",
+    "zh": "目录"
+  },
+  "stremio.loadMore": {
+    "en": "Load more",
+    "zh": "加载更多"
+  },
+  "stremio.addonDirectory": {
+    "en": "Addon Directory",
+    "zh": "插件目录"
+  },
+  "stremio.streams": {
+    "en": "Streams",
+    "zh": "流媒体"
+  },
+  "stremio.switchStream": {
+    "en": "Switch stream",
+    "zh": "切换源"
+  },
+  "stremio.loading": {
+    "en": "Loading",
+    "zh": "加载中"
+  },
+  "stremio.loadingStreams": {
+    "en": "Loading streams",
+    "zh": "正在获取流媒体"
+  },
+  "stremio.noStreams": {
+    "en": "No streams",
+    "zh": "暂无可用流"
+  },
+  "stremio.noAddons": {
+    "en": "No Stremio addons",
+    "zh": "暂无 Stremio 插件"
+  },
+  "stremio.noCatalogs": {
+    "en": "No catalogs",
+    "zh": "暂无目录"
+  },
+  "stremio.noItems": {
+    "en": "No items",
+    "zh": "暂无内容"
+  },
+  "stremio.noDirectories": {
+    "en": "No addon directories",
+    "zh": "暂无插件目录"
+  },
+  "stremio.notFound": {
+    "en": "Addon not found",
+    "zh": "插件不存在"
+  },
+  "stremio.stream.direct": {
+    "en": "Direct",
+    "zh": "直连"
+  },
+  "stremio.stream.p2p": {
+    "en": "P2P",
+    "zh": "P2P"
+  },
+  "stremio.stream.external": {
+    "en": "External",
+    "zh": "外部"
+  },
+  "stremio.stream.youtube": {
+    "en": "YouTube",
+    "zh": "YouTube"
+  },
+  "stremio.stream.live": {
+    "en": "Live",
+    "zh": "直播"
+  },
+  "stremio.stream.nzb": {
+    "en": "NZB",
+    "zh": "NZB"
+  },
+  "stremio.stream.archive": {
+    "en": "Archive",
+    "zh": "压缩包"
+  },
+  "stremio.stream.unsupported": {
+    "en": "Unsupported",
+    "zh": "不支持"
+  },
+  "stremio.externalOpening": {
+    "en": "Opening external link",
+    "zh": "正在打开外部链接"
+  },
+  "stremio.externalFailed": {
+    "en": "Failed to open external link",
+    "zh": "无法打开外部链接"
+  },
+  "stremio.openExternal": {
+    "en": "Open",
+    "zh": "打开"
+  },
+  "stremio.subtitles": {
+    "en": "Subtitles",
+    "zh": "字幕"
+  },
+  "stremio.subtitlesLoading": {
+    "en": "Loading subtitles",
+    "zh": "正在加载字幕"
+  },
+  "stremio.noSubtitles": {
+    "en": "No subtitles",
+    "zh": "暂无字幕"
+  },
+  "stremio.searchSection": {
+    "en": "Stremio",
+    "zh": "Stremio"
+  },
+  "stremio.addonCount.one": {
+    "en": "%{count} addon",
+    "zh": "%{count} 个插件"
+  },
+  "stremio.addonCount.other": {
+    "en": "%{count} addons",
+    "zh": "%{count} 个插件"
+  },
+  "stremio.streamCount.one": {
+    "en": "%{count} stream",
+    "zh": "%{count} 个源"
+  },
+  "stremio.streamCount.other": {
+    "en": "%{count} streams",
+    "zh": "%{count} 个源"
+  },
+  "stremio.catalogCount.one": {
+    "en": "%{count} catalog",
+    "zh": "%{count} 个目录"
+  },
+  "stremio.catalogCount.other": {
+    "en": "%{count} catalogs",
+    "zh": "%{count} 个目录"
+  },
+  "stremio.subtitleCount.one": {
+    "en": "%{count} subtitle",
+    "zh": "%{count} 条字幕"
+  },
+  "stremio.subtitleCount.other": {
+    "en": "%{count} subtitles",
+    "zh": "%{count} 条字幕"
+  },
+  "stremio.host": {
+    "en": "Host",
+    "zh": "主机"
+  },
+  "stremio.version": {
+    "en": "Version",
+    "zh": "版本"
+  },
+  "stremio.versionValue": {
+    "en": "v%{version}",
+    "zh": "v%{version}"
+  },
+  "stremio.url": {
+    "en": "Manifest URL",
+    "zh": "清单地址"
+  },
+  "stremio.enabled": {
+    "en": "Enabled",
+    "zh": "已启用"
+  },
+  "stremio.disabled": {
+    "en": "Disabled",
+    "zh": "已停用"
+  },
+  "stremio.moveUp": {
+    "en": "Move up",
+    "zh": "上移"
+  },
+  "stremio.moveDown": {
+    "en": "Move down",
+    "zh": "下移"
+  },
+  "stremio.pin": {
+    "en": "Pin to Home",
+    "zh": "固定到首页"
+  },
+  "stremio.unpin": {
+    "en": "Unpin",
+    "zh": "取消固定"
+  },
+  "stremio.preview": {
+    "en": "Preview",
+    "zh": "预览"
+  },
+  "stremio.fetchManifest": {
+    "en": "Load",
+    "zh": "加载"
+  },
+  "stremio.selectPlaceholder": {
+    "en": "Select",
+    "zh": "请选择"
+  },
+  "stremio.required": {
+    "en": "Required",
+    "zh": "必填"
+  },
+  "stremio.invalidUrl": {
+    "en": "Invalid Stremio addon URL",
+    "zh": "无效的 Stremio 插件地址"
+  },
+  "stremio.installFailed": {
+    "en": "Install failed: %{reason}",
+    "zh": "安装失败：%{reason}"
+  },
+  "stremio.updateFailed": {
+    "en": "Update failed: %{reason}",
+    "zh": "更新失败：%{reason}"
+  },
+  "stremio.loadFailed": {
+    "en": "Load failed: %{reason}",
+    "zh": "加载失败：%{reason}"
+  },
+  "stremio.streamError": {
+    "en": "Stream failed: %{reason}",
+    "zh": "流加载失败：%{reason}"
+  },
+  "stremio.configRequired": {
+    "en": "Configuration required",
+    "zh": "需要先完成配置"
+  },
+  "stremio.fieldRequired": {
+    "en": "%{field} is required",
+    "zh": "请填写%{field}"
+  },
+  "stremio.invalidNumber": {
+    "en": "%{field} must be a number",
+    "zh": "%{field} 必须为数字"
+  },
+  "stremio.save": {
+    "en": "Save",
+    "zh": "保存"
+  },
+  "stremio.saved": {
+    "en": "Saved",
+    "zh": "已保存"
+  },
+  "stremio.cancel": {
+    "en": "Cancel",
+    "zh": "取消"
+  },
+  "stremio.retry": {
+    "en": "Retry",
+    "zh": "重试"
+  },
+  "stremio.more": {
+    "en": "More",
+    "zh": "更多"
+  },
+  "stremio.bingeAutoNext": {
+    "en": "Auto-selected stream",
+    "zh": "已自动匹配下一集源"
   }
 }

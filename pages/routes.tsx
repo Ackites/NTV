@@ -74,6 +74,15 @@ export function renderRoute(route: Route): JSX.Element {
       return <PluginAdd />;
     case "plugin-index":
       return <PluginIndexPage url={route.url} />;
+    // Wired in Wave 3
+    case "stremio-addons":
+    case "stremio-install":
+    case "stremio-addon":
+    case "stremio-configure":
+    case "stremio-addon-catalog":
+    case "torrent-settings":
+    case "stremio-discover":
+      return null;
     case "media-list":
       return <MediaList catalog={route.catalog} listId={route.listId} title={route.title} />;
     case "media":

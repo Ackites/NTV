@@ -14,6 +14,22 @@ import type { Binding } from "./store/bindings";
 import type { MediaRef, MediaSnapshot } from "./store/snapshot";
 import { TABLET } from "./ui/layout";
 
+/** Stremio, P2P BitTorrent, or Live playback metadata carried on a `player` route alongside `NTV.Source` playback. */
+export interface StremioPlayerContext {
+  type: string;
+  videoId: string;
+  showId: string;
+  season?: number | null;
+  episode?: number | null;
+  addonInstanceId?: string | null;
+  bingeGroup?: string | null;
+  live?: boolean;
+  filename?: string | null;
+  videoSize?: number | null;
+  torrentHandleId?: string | null;
+  streamTitle?: string | null;
+}
+
 export type Route =
   | { name: "main" }
   /** A tablet's "我的": the left column of grouped lists with the picked page in the right one (paneStack). On a phone "我的" is a tab and this route is not used. */
@@ -44,6 +60,15 @@ export type Route =
   | { name: "plugin-add" }
   /** A plugin repository: the plugins of its index, to install from. */
   | { name: "plugin-index"; url: string }
+  /** Stremio addons management, install/update preview, addon details, in-app web configuration, directory browsing, and P2P torrent settings. */
+  | { name: "stremio-addons" }
+  | { name: "stremio-install"; url?: string; instanceId?: string }
+  | { name: "stremio-addon"; instanceId: string }
+  | { name: "stremio-configure"; url: string; instanceId?: string; title?: string }
+  | { name: "stremio-addon-catalog"; instanceId?: string; type?: string; catalogId?: string; title?: string }
+  | { name: "torrent-settings" }
+  /** Stremio catalog discovery with type, catalog, and genre filtering plus infinite pagination. */
+  | { name: "stremio-discover"; instanceId?: string; type?: string; catalogId?: string; genre?: string; title?: string }
   /** A ranking page: the media library plugin id, the ranking id and its name. */
   | { name: "media-list"; catalog: string; listId: string; title: string }
   /** A media detail (the media library). `prefer`: the playback source film picked when opened from the library, recorded as this media's source. */
@@ -58,7 +83,7 @@ export type Route =
   | { name: "library-match"; title: string; entries: { instance: string; itemId: string }[] }
   /** Choosing a playback source: looking for a media (media library plugin + entry id) across the sources by its match target (title, alternative titles, year and so on) and remembering the choice. */
   | { name: "match"; catalog: string; id: string; season: number | null; target: MatchTarget }
-  /** Playback: the media snapshot (for the history), the matched playback source instance and film, every line, the starting line and episode index and the starting position (seconds, for resuming). */
+  /** Playback: the media snapshot (for the history), the matched playback source instance and film, every line, the starting line and episode index and the starting position (seconds, for resuming), plus optional Stremio/P2P/Live context. */
   | {
       name: "player";
       media: MediaSnapshot;
@@ -68,6 +93,7 @@ export type Route =
       line: number;
       episode: number;
       start: number;
+      stremio?: StremioPlayerContext;
     };
 
 /** The routes the column may hold: the pages of "我的". */
@@ -82,6 +108,8 @@ const SIDEBAR_ROUTE_NAMES = [
   "resolvers",
   "themes",
   "plugins",
+  "stremio-addons",
+  "torrent-settings",
   "language",
   "about",
 ] as const;
@@ -94,6 +122,10 @@ const PANE_ROUTE_NAMES = [
   "plugin",
   "plugin-add",
   "plugin-index",
+  "stremio-install",
+  "stremio-addon",
+  "stremio-configure",
+  "stremio-addon-catalog",
   "app-update",
   "licenses",
   "license",

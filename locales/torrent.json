@@ -67,5 +67,157 @@
   "torrent.server_bind_failed": {
     "en": "Failed to start local torrent HTTP server: %{reason}",
     "zh": "无法启动本地种子 HTTP 服务：%{reason}"
+  },
+  "torrent.title": {
+    "en": "Torrent & P2P",
+    "zh": "种子与 P2P"
+  },
+  "torrent.mode": {
+    "en": "Mode",
+    "zh": "引擎模式"
+  },
+  "torrent.modeEmbedded": {
+    "en": "Embedded",
+    "zh": "内置"
+  },
+  "torrent.modeExternal": {
+    "en": "External",
+    "zh": "外部服务器"
+  },
+  "torrent.externalUrl": {
+    "en": "Server URL",
+    "zh": "服务器地址"
+  },
+  "torrent.externalUrlPlaceholder": {
+    "en": "http://127.0.0.1:11470",
+    "zh": "http://127.0.0.1:11470"
+  },
+  "torrent.test": {
+    "en": "Test",
+    "zh": "测试"
+  },
+  "torrent.testing": {
+    "en": "Testing",
+    "zh": "测试中"
+  },
+  "torrent.serverOk": {
+    "en": "OK",
+    "zh": "连接正常"
+  },
+  "torrent.serverOkVersion": {
+    "en": "OK · v%{version}",
+    "zh": "正常 · v%{version}"
+  },
+  "torrent.serverFailed": {
+    "en": "Failed: %{reason}",
+    "zh": "失败：%{reason}"
+  },
+  "torrent.cache": {
+    "en": "Cache",
+    "zh": "缓存"
+  },
+  "torrent.cacheLimit": {
+    "en": "Cache Limit",
+    "zh": "缓存上限"
+  },
+  "torrent.cacheUsage": {
+    "en": "Cache Usage",
+    "zh": "缓存占用"
+  },
+  "torrent.cacheUsageValue": {
+    "en": "%{used} / %{limit}",
+    "zh": "%{used} / %{limit}"
+  },
+  "torrent.cacheEntries.one": {
+    "en": "%{count} item",
+    "zh": "%{count} 项"
+  },
+  "torrent.cacheEntries.other": {
+    "en": "%{count} items",
+    "zh": "%{count} 项"
+  },
+  "torrent.clearCache": {
+    "en": "Clear Cache",
+    "zh": "清理缓存"
+  },
+  "torrent.clearingCache": {
+    "en": "Clearing",
+    "zh": "清理中"
+  },
+  "torrent.cacheCleared": {
+    "en": "Cache cleared",
+    "zh": "已清理缓存"
+  },
+  "torrent.network": {
+    "en": "Network",
+    "zh": "网络"
+  },
+  "torrent.uploadLimit": {
+    "en": "Upload Limit",
+    "zh": "上传限速"
+  },
+  "torrent.uploadOff": {
+    "en": "Off",
+    "zh": "关闭"
+  },
+  "torrent.uploadUnlimited": {
+    "en": "Unlimited",
+    "zh": "不限速"
+  },
+  "torrent.dht": {
+    "en": "DHT",
+    "zh": "DHT"
+  },
+  "torrent.utp": {
+    "en": "uTP",
+    "zh": "uTP"
+  },
+  "torrent.resolving": {
+    "en": "Resolving",
+    "zh": "解析中"
+  },
+  "torrent.buffering": {
+    "en": "Buffering",
+    "zh": "缓冲中"
+  },
+  "torrent.streaming": {
+    "en": "Streaming",
+    "zh": "播放中"
+  },
+  "torrent.paused": {
+    "en": "Paused",
+    "zh": "已暂停"
+  },
+  "torrent.error": {
+    "en": "Error",
+    "zh": "错误"
+  },
+  "torrent.peers": {
+    "en": "Peers",
+    "zh": "节点"
+  },
+  "torrent.peersValue": {
+    "en": "%{count} peers",
+    "zh": "%{count} 节点"
+  },
+  "torrent.peersRatio": {
+    "en": "%{live}/%{total}",
+    "zh": "%{live}/%{total}"
+  },
+  "torrent.speed": {
+    "en": "Speed",
+    "zh": "速度"
+  },
+  "torrent.speedValue": {
+    "en": "%{speed}/s",
+    "zh": "%{speed}/s"
+  },
+  "torrent.startingStream": {
+    "en": "Starting P2P stream",
+    "zh": "正在启动 P2P 流"
+  },
+  "torrent.streamFailed": {
+    "en": "P2P stream failed: %{reason}",
+    "zh": "P2P 流启动失败：%{reason}"
   }
 }
