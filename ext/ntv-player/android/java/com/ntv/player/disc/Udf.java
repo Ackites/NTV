@@ -7,10 +7,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 /**
  * A read-only UDF file system (ECMA-167 / OSTA UDF) just enough to find a file inside a Blu-ray ISO and compute its byte extents in the image:
@@ -72,70 +70,7 @@ public final class Udf {
     private static final int MAP_METADATA = 2;
 
     private Udf(Bytes bytes) {
-        this.bytes = new SectorCache(bytes);
-    }
-
-    /**
-     * Bounded LRU aligned-window cache (256 KiB windows, up to 2 MiB RAM) for UDF metadata parsing.
-     * Collapses dozens to hundreds of serial 2 KiB descriptor/ICB reads across HTTP/SMB into 1–3 bulk range reads.
-     */
-    private static final class SectorCache implements Bytes {
-        private static final int WINDOW = 256 * 1024;
-        private static final int MAX_WINDOWS = 8;
-
-        private final Bytes inner;
-        private final Map<Long, byte[]> pages = new LinkedHashMap<Long, byte[]>(16, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<Long, byte[]> eldest) {
-                return size() > MAX_WINDOWS;
-            }
-        };
-
-        SectorCache(Bytes inner) {
-            this.inner = inner;
-        }
-
-        @Override
-        public int read(long position, byte[] buffer, int offset, int length) throws IOException {
-            if (position < 0 || length <= 0) return 0;
-            int total = 0;
-            long pos = position;
-            while (total < length) {
-                long index = pos / WINDOW;
-                byte[] page = pages.get(index);
-                if (page == null) {
-                    page = fetch(index * WINDOW);
-                    pages.put(index, page);
-                }
-                int inPage = (int) (pos - index * WINDOW);
-                if (inPage >= page.length) break;
-                int copy = Math.min(length - total, page.length - inPage);
-                System.arraycopy(page, inPage, buffer, offset + total, copy);
-                pos += copy;
-                total += copy;
-                if (page.length < WINDOW) break;
-            }
-            return total;
-        }
-
-        private byte[] fetch(long start) throws IOException {
-            long len = inner.length();
-            int want = WINDOW;
-            if (len >= 0) {
-                if (start >= len) return new byte[0];
-                want = (int) Math.min(WINDOW, len - start);
-            }
-            byte[] buf = new byte[want];
-            // Bytes.read already fills up to `want` or EOF in one call, so never issue a second past-EOF request.
-            int n = inner.read(start, buf, 0, want);
-            if (n <= 0) return new byte[0];
-            return n == want ? buf : Arrays.copyOf(buf, n);
-        }
-
-        @Override
-        public long length() {
-            return inner.length();
-        }
+        this.bytes = SectorCache.wrap(bytes);
     }
 
     /** Reads the image's UDF file system; a non-UDF one (a disc with only ISO 9660, say) is an error. */
@@ -253,14 +188,19 @@ public final class Udf {
         if (!root.directory) throw new DiscException(Texts.get("disc.udf_bad_root"));
     }
 
-    /** The anchor volume descriptor pointer: sector 256, or the last sector when that is wrong (some burning tools only write it at the end). */
+    /** The anchor volume descriptor pointer: sector 256, or the last sector / N-256 when that is wrong (some burning tools only write it at the end). */
     private byte[] anchor() throws IOException {
         byte[] d = bytes.readFully(256L * SECTOR, SECTOR);
         if (u16(d, 0) == TAG_AVDP) return d;
         long length = bytes.length();
-        if (length > 0) {
-            d = bytes.readFully((length / SECTOR - 1) * SECTOR, SECTOR);
+        if (length >= SECTOR) {
+            long sectors = length / SECTOR;
+            d = bytes.readFully((sectors - 1) * SECTOR, SECTOR);
             if (u16(d, 0) == TAG_AVDP) return d;
+            if (sectors > 257) {
+                d = bytes.readFully((sectors - 257) * SECTOR, SECTOR);
+                if (u16(d, 0) == TAG_AVDP) return d;
+            }
         }
         throw new DiscException(Texts.get("disc.udf_no_anchor"));
     }
@@ -371,7 +311,12 @@ public final class Udf {
         return result;
     }
 
-    /** Reads a file's data (for directories); larger than `limit` is an error. */
+    /** Reads a file or directory's full content (capped at {@code limit} bytes); supports both embedded and multi-extent entries. */
+    byte[] readFile(Entry entry, int limit) throws IOException {
+        return content(entry, limit);
+    }
+
+    /** Reads a file's data (for directories or small metadata files); larger than {@code limit} is an error. */
     private byte[] content(Entry entry, int limit) throws IOException {
         if (entry.embedded != null) return entry.embedded;
         if (entry.size > limit) throw new DiscException(Texts.get("disc.udf_dir_size", "name", entry.name));

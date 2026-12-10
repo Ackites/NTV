@@ -6,22 +6,29 @@ import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.TransferListener;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /**
- * One more layer around an episode's data source: M2TS loses its 4 byte source packet headers and a Blu-ray ISO yields only the feature's stretch, presented to the player as standard 188 byte TS ({@link DiscLayout}).
- * An ordinary file is passed straight to the inner data source with no extra cost.
+ * Transparent disc reader layer around an episode's {@link DataSource}:
+ * <ul>
+ *   <li>Ordinary files pass straight through to the inner data source with zero extra overhead.</li>
+ *   <li>Standalone Blu-ray M2TS and Blu-ray ISO ({@link DiscLayout.Kind#M2TS}, {@link DiscLayout.Kind#ISO})
+ *       concatenate the selected feature/playlist clip extents and strip 4-byte {@code TP_extra_header}
+ *       prefixes into standard seekable 188-byte MPEG-TS.</li>
+ *   <li>Unencrypted DVD ISO ({@link DiscLayout.Kind#DVD}) concatenates the main {@code VIDEO_TS} title set's
+ *       {@code VTS_XX_[1-9].VOB} extents verbatim as a single seekable MPEG-PS byte stream.</li>
+ * </ul>
  *
- * <p>Positions: the player sees TS positions ({@link M2ts#sourceOffset} turns them into M2TS positions and the extents into positions in the file).
- * The inner data source (the download cache first, range transfers) always sees ranges of the original file, so the cache, downloads and renewal all work on the original file.
- *
- * <p>The format is detected once (all the data sources of one episode share the {@link Probe}): it is not detected when the URL or file identity ends in a common ordinary extension (mp4, mkv and so on);
- * for m2ts / mts / iso or an extension that cannot be recognized (a cloud drive's fid:) the first 40 KB are read on the first open to decide.
+ * <p>All upstream reads stay in original image byte coordinates so caching, parallel range transfers,
+ * and URL renewal continue to operate on the underlying file. Format detection runs once per episode
+ * through the shared {@link Probe}, which also exposes read-only disc metadata (such as Blu-ray MPLS
+ * track languages keyed by MPEG-TS PID) once probed.
  */
 public final class DiscDataSource implements DataSource {
-    /** The detection result shared by one episode. */
+    /** Shared per-episode detection result and read-only disc metadata holder. */
     public static final class Probe {
         private volatile DiscLayout layout;
 
@@ -29,10 +36,27 @@ public final class DiscDataSource implements DataSource {
             if (!needed) layout = DiscLayout.PLAIN;
         }
 
-        /** Known to be a disc format (which makes the extractor pick the Blu-ray TS parsing); false before detection. */
+        /** Whether this source resolved to a disc format (M2TS, Blu-ray ISO, or DVD ISO); false before detection. */
         public boolean isDisc() {
             DiscLayout l = layout;
             return l != null && !l.isPlain();
+        }
+
+        /** Resolved {@link DiscLayout}, or {@code null} before the first {@link DiscDataSource#open} completes. */
+        public DiscLayout layout() {
+            return layout;
+        }
+
+        /** Read-only map of MPEG-TS PID -&gt; lowercase 3-letter ISO 639-2 language code; empty before detection or without MPLS. */
+        public Map<Integer, String> trackLanguages() {
+            DiscLayout l = layout;
+            return l != null ? l.trackLanguages : Collections.emptyMap();
+        }
+
+        /** Read-only list of Blu-ray MPLS STN stream entries; empty before detection or without MPLS. */
+        public List<DiscLayout.TrackMeta> tracks() {
+            DiscLayout l = layout;
+            return l != null ? l.tracks : Collections.emptyList();
         }
     }
 
@@ -40,7 +64,7 @@ public final class DiscDataSource implements DataSource {
         private final DataSource.Factory upstream;
         private final Probe probe;
 
-        /** `url` and `key`: this episode's URL and file identity, whose extensions decide whether to detect. */
+        /** {@code url} and {@code key}: episode URL and file identity whose extensions decide whether probing is needed. */
         public Factory(DataSource.Factory upstream, String url, String key) {
             this.upstream = upstream;
             this.probe = new Probe(needsProbe(url) && needsProbe(key));
@@ -56,7 +80,7 @@ public final class DiscDataSource implements DataSource {
         }
     }
 
-    /** A clear ordinary extension needs no detection while m2ts, iso and unrecognized ones do. */
+    /** Recognizable non-disc container extensions skip probing; {@code .iso}, {@code .m2ts}, {@code .mts}, and extensionless URLs probe. */
     static boolean needsProbe(String address) {
         if (address == null) return true;
         String path = address.toLowerCase(Locale.ROOT).split("[?#]", 2)[0];
@@ -64,7 +88,9 @@ public final class DiscDataSource implements DataSource {
         int dot = path.lastIndexOf('.');
         if (dot <= slash) return true;
         switch (path.substring(dot + 1)) {
-            case "mp4": case "m4v": case "mkv": case "webm": case "mov": case "flv": case "avi":
+            case "mp4": case "m4v": case "mkv": case "webm": case "mov": case "flv": case "f4v":
+            case "avi": case "divx": case "wmv": case "asf": case "rm": case "rmvb":
+            case "mpg": case "mpeg": case "3gp": case "ogv": case "vob":
             case "ts": case "m3u8": case "mpd": case "mp3": case "aac": case "flac":
                 return false;
             default:
@@ -77,16 +103,16 @@ public final class DiscDataSource implements DataSource {
     private final Probe probe;
     private DiscLayout layout;
     private DataSpec spec;
-    /** The logical stream position being read (M2TS bytes); the inner data source starts there and runs to the end of this extent. */
+    /** Raw logical stream offset (M2TS bytes for Blu-ray, raw VOB bytes for DVD) at the current upstream read cursor. */
     private long source;
-    /** The TS bytes still to be handed to the player; C.LENGTH_UNSET while unknown. */
+    /** Virtual stream bytes remaining to hand to the caller; {@link C#LENGTH_UNSET} while unknown. */
     private long remaining;
-    /** How much of this extent is left to read; -1 up to the end of the file. */
+    /** Bytes remaining in the currently open extent; {@code -1} when streaming an unsized whole file to EOF. */
     private long extentLeft;
     private boolean upstreamOpen;
-    /** Buffered 64 KiB M2TS -> 188-byte TS stripper, lazily created only for M2TS/ISO streams. */
+    /** Buffered 64 KiB M2TS -&gt; 188-byte TS stripper, lazily created only for M2TS/Blu-ray ISO streams. */
     private M2ts.Stripper stripper;
-    /** Reused 40 KiB probed head for plain extensionless files opened at offset 0 (eliminates a duplicate HTTP/SMB open). */
+    /** Reused probed head for plain extensionless files opened at offset 0 (eliminates a duplicate HTTP/SMB open). */
     private byte[] plainHead;
     private int plainHeadPos;
     private int plainHeadLen;
@@ -97,6 +123,11 @@ public final class DiscDataSource implements DataSource {
         this.probe = probe;
     }
 
+    /** Returns the resolved {@link DiscLayout}, or {@code null} if this episode has not been probed yet. */
+    public DiscLayout layout() {
+        return layout != null ? layout : probe.layout();
+    }
+
     @Override
     public void addTransferListener(TransferListener listener) {
         upstream.addTransferListener(listener);
@@ -104,6 +135,7 @@ public final class DiscDataSource implements DataSource {
 
     @Override
     public long open(DataSpec dataSpec) throws IOException {
+        closeUpstream();
         plainHead = null;
         plainHeadPos = 0;
         plainHeadLen = 0;
@@ -112,17 +144,33 @@ public final class DiscDataSource implements DataSource {
                 && (dataSpec.length == C.LENGTH_UNSET || dataSpec.length >= DiscLayout.PROBE_BYTES);
         long opened = resolveLayout(dataSpec, reuseUpstream);
         if (layout.isPlain()) return opened;
+
         spec = dataSpec;
-        long total = layout.tsLength();
-        if (total >= 0 && dataSpec.position > total) throw new IOException("the position is past the end: " + dataSpec.position);
+        if (dataSpec.position < 0) throw new IOException("negative position: " + dataSpec.position);
+        long total = layout.streamLength();
+        if (total >= 0 && dataSpec.position > total) {
+            throw new IOException("the position is past the end: " + dataSpec.position);
+        }
         long available = total < 0 ? C.LENGTH_UNSET : total - dataSpec.position;
-        remaining = dataSpec.length != C.LENGTH_UNSET ? (available == C.LENGTH_UNSET ? dataSpec.length : Math.min(dataSpec.length, available))
+        remaining = dataSpec.length != C.LENGTH_UNSET
+                ? (available == C.LENGTH_UNSET ? dataSpec.length : Math.min(dataSpec.length, available))
                 : available;
-        // Reading starts at the corresponding position of the source packet holding this TS byte (Stripper skips the 4-byte header)
-        source = M2ts.sourceOffset(dataSpec.position);
-        if (stripper == null) stripper = new M2ts.Stripper();
-        stripper.reset(source);
-        openAt(source);
+
+        if (layout.isM2ts()) {
+            // Reading starts at the corresponding byte inside the 192-byte source packet (Stripper skips 4-byte headers).
+            source = M2ts.sourceOffset(dataSpec.position);
+            if (stripper == null) stripper = new M2ts.Stripper();
+            stripper.reset(source);
+        } else {
+            // DVD VOB concatenation streams raw MPEG-PS bytes 1:1 with the logical extent offsets.
+            source = dataSpec.position;
+        }
+
+        if (remaining == 0) {
+            extentLeft = 0;
+        } else {
+            openAt(source);
+        }
         return remaining;
     }
 
@@ -146,13 +194,15 @@ public final class DiscDataSource implements DataSource {
         if (length == 0) return 0;
         if (remaining == 0) return C.RESULT_END_OF_INPUT;
         int want = remaining == C.LENGTH_UNSET ? length : (int) Math.min(length, remaining);
-        int n = stripper.read(this::readUpstream, buffer, offset, want);
+        int n = layout.isM2ts()
+                ? stripper.read(this::readUpstream, buffer, offset, want)
+                : readUpstream(buffer, offset, want);
         if (n < 0) return C.RESULT_END_OF_INPUT;
         if (remaining != C.LENGTH_UNSET) remaining -= n;
         return n;
     }
 
-    /** Reads from the inner data source, moving on to the next extent when one ends, and advances the logical stream position by what was read. */
+    /** Reads raw bytes from the active extent, seamlessly opening subsequent extents at boundaries. */
     private int readUpstream(byte[] buffer, int offset, int length) throws IOException {
         if (extentLeft == 0) {
             closeUpstream();
@@ -166,7 +216,7 @@ public final class DiscDataSource implements DataSource {
         return n;
     }
 
-    /** Opens the inner data source at the logical stream's `position` and reads to the end of that extent; false when past the end. */
+    /** Opens the inner data source at raw logical stream {@code position} for the contiguous extent starting there. */
     private boolean openAt(long position) throws IOException {
         long[] at = layout.locate(position);
         if (at == null) {
@@ -266,8 +316,9 @@ public final class DiscDataSource implements DataSource {
     }
 
     /**
-     * Read by range (one request each), for detection and UDF parsing. The first one (the head) has no length limit and brings the file length along;
-     * afterwards only the exact bytes are asked for (nothing extra is pulled over the network).
+     * Position-based reader over range opens for format detection and UDF/ISO-9660/MPLS metadata parsing.
+     * The first open (when total length is unknown) leaves length unset to discover file size; subsequent opens
+     * request only the exact range needed.
      */
     private static final class RangeBytes implements Bytes {
         private final DataSource source;
