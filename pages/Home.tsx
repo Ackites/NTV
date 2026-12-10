@@ -7,15 +7,20 @@ import { BackdropTile } from "../components/MediaTiles";
 import { MediaRow, ScrollRow, wideWidth } from "../components/MediaRow";
 import { SectionBlock } from "../components/sections/SectionBlock";
 import { SectionsSkeleton } from "../components/sections/SectionsSkeleton";
+import { StremioCatalogRow } from "../components/stremio/StremioCatalogRow";
 import { errorMessage } from "../lib/error";
 import { nav, openMedia } from "../nav";
 import { mergeRelated } from "../lib/recommend";
+import { discoverableStremioCatalogs } from "../lib/stremio-catalog";
 import { fetchHome, fetchRelated, primaryCatalog } from "../store/catalog";
 import { allFavorites } from "../store/favorites";
 import { allHistory, hasHistory, progressCaption, progressOf } from "../store/history";
 import { type Plugin, refererFor } from "../store/plugins";
+import { isConfigured } from "../store/settings";
 import { mediaKeyOf } from "../store/snapshot";
-import { Button, Empty, TabBarSpacer } from "../ui";
+import { addonByInstanceId } from "../store/stremio";
+import { enabledPinnedStremioCatalogs } from "../store/stremio-catalogs";
+import { Button, Empty, GUTTER_X, TabBarSpacer } from "../ui";
 import { t } from "../lib/i18n";
 
 /**
@@ -24,9 +29,23 @@ import { t } from "../lib/i18n";
  */
 export function Home(props: { onReady?: () => void; topInset?: number }) {
   const plugin = primaryCatalog();
-  const sections = resource(() => plugin, (p, { signal }) => fetchHome(p, signal));
+  const primaryUsable = computed(() => isConfigured(plugin));
+  // Ignore orphaned or disabled pinned entries so launch readiness and primary fallback only count active Stremio rows.
+  const pinnedStremio = computed(() =>
+    enabledPinnedStremioCatalogs().filter((c) => addonByInstanceId(c.instanceId)?.enabled === true),
+  );
+  const hasPinnedStremio = computed(() => pinnedStremio().length > 0);
+  // Suppress an unconfigured primary catalog (e.g., TMDB without a token) only when active Stremio rows populate Home.
+  const showPrimary = computed(() => primaryUsable() || !hasPinnedStremio());
+  const sections = resource(
+    () => (showPrimary() ? plugin : null),
+    (p, { signal }) => fetchHome(p, signal),
+  );
+  const hasDiscoverableStremio = computed(() => discoverableStremioCatalogs().length > 0);
+  const markReady = () => props.onReady?.();
+
   effect(() => {
-    if (sections() || sections.error()) untracked(() => props.onReady?.());
+    if (sections() || sections.error()) untracked(markReady);
   });
   /** With a playback history the first row is "继续观看" and the hero sections fall back to rows of small landscape cards. */
   const hero = computed(() => (hasHistory() ? undefined : (sections() ?? []).find((s) => s.layout === "hero")));
@@ -39,26 +58,49 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
   return (
     <Scroll class="flex-1" scrollbar={false}>
       <View class="gap-7" style={containerStyle()}>
+        <If when={hasDiscoverableStremio()}>
+          <View class={`flex-row items-center justify-end ${GUTTER_X}`}>
+            <Button
+              label={t("stremio.discover")}
+              icon="globe"
+              size="sm"
+              variant="secondary"
+              onPress={() => nav.push({ name: "stremio-discover" })}
+            />
+          </View>
+        </If>
         <If when={hasHistory()}>
           <ContinueRow />
         </If>
-        <GuessRow plugin={plugin} />
-        <If when={!sections.error()} else={
-          <Empty icon="alert" title={t("common.load_failed")} description={errorMessage(sections.error())}>
-            <View class="flex-row gap-2">
-              <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => sections.refetch()} />
-              <Button label={t("mine.plugins")} variant="ghost" onPress={() => nav.push({ name: "plugins" })} />
-            </View>
-          </Empty>
-        }>
-          {/* The first load shows the page's own shape as placeholders (the hero row only where it would be drawn), not a spinner in an empty screen */}
-          <If when={sections()} else={<SectionsSkeleton hero={!hasHistory()} />}>
-            <If when={hero()}>{(section) => <SectionBlock plugin={plugin} section={section()} wide />}</If>
-            <Each of={rest()} key={(s) => s.id}>
-              {(section) => <SectionBlock plugin={plugin} section={section()} />}
-            </Each>
+        <If when={showPrimary()}>
+          <If when={primaryUsable()}>
+            <GuessRow plugin={plugin} />
+          </If>
+          <If
+            when={!sections.error()}
+            else={
+              <If when={!hasPinnedStremio()}>
+                <Empty icon="alert" title={t("common.load_failed")} description={errorMessage(sections.error())}>
+                  <View class="flex-row gap-2">
+                    <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => sections.refetch()} />
+                    <Button label={t("mine.plugins")} variant="ghost" onPress={() => nav.push({ name: "plugins" })} />
+                  </View>
+                </Empty>
+              </If>
+            }
+          >
+            {/* The first load shows the page's own shape as placeholders (the hero row only where it would be drawn), not a spinner in an empty screen */}
+            <If when={sections()} else={<If when={!hasPinnedStremio()}><SectionsSkeleton hero={!hasHistory()} /></If>}>
+              <If when={hero()}>{(section) => <SectionBlock plugin={plugin} section={section()} wide />}</If>
+              <Each of={rest()} key={(s) => s.id}>
+                {(section) => <SectionBlock plugin={plugin} section={section()} />}
+              </Each>
+            </If>
           </If>
         </If>
+        <Each of={pinnedStremio()} key={(c) => c.key}>
+          {(catalog) => <StremioCatalogRow catalog={catalog()} onSettled={markReady} />}
+        </Each>
         <TabBarSpacer />
       </View>
     </Scroll>

@@ -1,13 +1,55 @@
-// Home source picker: built-in and subscribed catalog plugins with setup guard.
+// Home source picker: built-in and subscribed catalog plugins with setup guard,
+// plus Stremio catalog Home pinning, priority reordering, and quick navigation to Discover and Addons.
+import { computed, View, type ViewStyle } from "nsh";
 import { ChoiceMark } from "../components/ChoiceMark";
-import { t } from "../lib/i18n";
+import { t, tn } from "../lib/i18n";
+import { type Move, moved, moveLabel, movesAt } from "../lib/order";
+import { discoverableStremioCatalogs, formatStremioType } from "../lib/stremio-catalog";
 import { nav } from "../nav";
 import { isPrimary, setPrimaryCatalog } from "../store/catalog";
 import { originText, pluginsProviding } from "../store/plugins";
 import { isConfigured } from "../store/settings";
-import { DividedList, IconTile, ListItem, ListSection, Page, PageBody } from "../ui";
+import { stremioAddons } from "../store/stremio";
+import {
+  type AvailableStremioCatalog,
+  availableStremioCatalogs,
+  pinnedStremioCatalogs,
+  reorderPinnedStremioCatalogs,
+  togglePinnedStremioCatalog,
+} from "../store/stremio-catalogs";
+import { DividedList, HoldMenu, IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator, Toggle } from "../ui";
+
+const FLIP_UP: ViewStyle = { transform: [{ rotate: "180deg" }] };
 
 export function Catalogs() {
+  /** Available browsable Stremio catalogs with pinned entries first in persisted priority order. */
+  const orderedStremio = computed<AvailableStremioCatalog[]>(() => {
+    const orderByKey = new Map(pinnedStremioCatalogs().map((entry, idx) => [entry.key, idx]));
+    const available = availableStremioCatalogs();
+    const pinned: AvailableStremioCatalog[] = [];
+    const unpinned: AvailableStremioCatalog[] = [];
+    for (const item of available) {
+      if (orderByKey.has(item.key)) pinned.push(item);
+      else unpinned.push(item);
+    }
+    pinned.sort((a, b) => (orderByKey.get(a.key) ?? 0) - (orderByKey.get(b.key) ?? 0));
+    return [...pinned, ...unpinned];
+  });
+
+  const pinnedKeys = computed(() => orderedStremio().filter((c) => c.pinned).map((c) => c.key));
+  const hasDiscoverable = computed(() => discoverableStremioCatalogs().length > 0);
+  const addonSubtitle = computed(() => {
+    const count = stremioAddons().length;
+    return count > 0 ? tn("stremio.addonCount", count) : undefined;
+  });
+
+  const movePinned = (key: string, dir: Move) => {
+    const keys = pinnedKeys();
+    const index = keys.indexOf(key);
+    if (index < 0) return;
+    reorderPinnedStremioCatalogs(moved(keys, index, dir));
+  };
+
   return (
     <Page title={t("mine.catalogs")} onBack={() => nav.pop()}>
       <PageBody>
@@ -26,6 +68,92 @@ export function Catalogs() {
               />
             )}
           </DividedList>
+        </ListSection>
+        <If when={orderedStremio().length > 0}>
+          <ListSection title={t("stremio.catalogsPinned")}>
+            <DividedList each={orderedStremio()} key={(c) => c.key} inset>
+              {(catalog) => {
+                const pinnedIdx = () => pinnedKeys().indexOf(catalog().key);
+                const pinnedCount = () => pinnedKeys().length;
+                const canMove = () => catalog().pinned && pinnedCount() > 1;
+                const canUp = () => pinnedIdx() > 0;
+                const canDown = () => pinnedIdx() >= 0 && pinnedIdx() < pinnedCount() - 1;
+                return (
+                  <HoldMenu
+                    actions={
+                      canMove()
+                        ? movesAt(pinnedIdx(), pinnedCount()).map((m) => ({ id: m, label: moveLabel(m) }))
+                        : []
+                    }
+                    onSelect={(m) => movePinned(catalog().key, m as Move)}
+                  >
+                    <ListItem
+                      title={catalog().title}
+                      subtitle={`${catalog().addonName} · ${formatStremioType(catalog().type)}`}
+                      leading={<IconTile icon="globe" color={catalog().enabled ? "purple" : "gray"} />}
+                      trailing={
+                        <View class="flex-row items-center gap-1">
+                          <If when={canMove()}>
+                            <View style={FLIP_UP}>
+                              <IconButton
+                                icon="chevron-down"
+                                size="sm"
+                                variant="ghost"
+                                tone={canUp() ? "foreground" : "muted"}
+                                disabled={!canUp()}
+                                label={t("common.label_value", { label: t("stremio.moveUp"), value: catalog().title })}
+                                onPress={() => movePinned(catalog().key, "up")}
+                              />
+                            </View>
+                            <IconButton
+                              icon="chevron-down"
+                              size="sm"
+                              variant="ghost"
+                              tone={canDown() ? "foreground" : "muted"}
+                              disabled={!canDown()}
+                              label={t("common.label_value", { label: t("stremio.moveDown"), value: catalog().title })}
+                              onPress={() => movePinned(catalog().key, "down")}
+                            />
+                          </If>
+                          <Toggle
+                            checked={catalog().enabled}
+                            onChange={(checked) => togglePinnedStremioCatalog(catalog().key, checked)}
+                            label={t("common.enable_label", { name: catalog().title })}
+                          />
+                        </View>
+                      }
+                      onPress={() =>
+                        nav.push({
+                          name: "stremio-discover",
+                          instanceId: catalog().instanceId,
+                          type: catalog().type,
+                          catalogId: catalog().catalogId,
+                          title: catalog().title,
+                        })
+                      }
+                      chevron={false}
+                    />
+                  </HoldMenu>
+                );
+              }}
+            </DividedList>
+          </ListSection>
+        </If>
+        <ListSection title={t("stremio.catalogs")}>
+          <If when={hasDiscoverable()}>
+            <ListItem
+              title={t("stremio.discover")}
+              leading={<IconTile icon="grid" color="teal" />}
+              onPress={() => nav.push({ name: "stremio-discover" })}
+            />
+            <Separator inset />
+          </If>
+          <ListItem
+            title={t("stremio.addons")}
+            subtitle={addonSubtitle()}
+            leading={<IconTile icon="sparkles" color="indigo" />}
+            onPress={() => nav.push({ name: "stremio-addons" })}
+          />
         </ListSection>
       </PageBody>
     </Page>
