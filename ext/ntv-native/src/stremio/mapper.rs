@@ -30,6 +30,16 @@ use crate::{
 /// Upper bound on normalized subtitles returned per Stremio subtitle response.
 pub const MAX_STREMIO_SUBTITLES: usize = 200;
 
+/// Base URL used to expand TMDB-style relative `profile_path` values (e.g. `/abc123.jpg`).
+const TMDB_PROFILE_BASE_URL: &str = "https://image.tmdb.org/t/p/w185";
+
+/// Maximum filename length accepted for relative TMDB `profile_path` segments.
+const MAX_TMDB_PROFILE_PATH_LEN: usize = 256;
+
+/// Upper bounds on normalized cast and crew entries per Stremio meta detail response.
+const MAX_STREMIO_CAST: usize = 50;
+const MAX_STREMIO_CREW: usize = 20;
+
 /// Stremio protocol response-level cache directives (in seconds).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CacheHints {
@@ -765,6 +775,10 @@ struct RawMeta {
     director: Option<Value>,
     #[serde(default)]
     cast: Option<Value>,
+    #[serde(default, rename = "credits_cast", alias = "creditsCast")]
+    credits_cast: Option<Value>,
+    #[serde(default, rename = "credits_crew", alias = "creditsCrew")]
+    credits_crew: Option<Value>,
     #[serde(default)]
     website: Option<String>,
     #[serde(default)]
@@ -829,6 +843,44 @@ struct RawTrailer {
     source: Option<String>,
     #[serde(rename = "type", default)]
     trailer_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawCreditCast {
+    #[serde(default)]
+    name: Option<Value>,
+    #[serde(default)]
+    character: Option<Value>,
+    #[serde(default)]
+    role: Option<Value>,
+    #[serde(default, alias = "profilePath")]
+    profile_path: Option<Value>,
+    #[serde(default)]
+    photo: Option<Value>,
+    #[serde(default)]
+    image: Option<Value>,
+    #[serde(default)]
+    avatar: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct RawCreditCrew {
+    #[serde(default)]
+    name: Option<Value>,
+    #[serde(default)]
+    job: Option<Value>,
+    #[serde(default)]
+    role: Option<Value>,
+    #[serde(default)]
+    department: Option<Value>,
+    #[serde(default, alias = "profilePath")]
+    profile_path: Option<Value>,
+    #[serde(default)]
+    photo: Option<Value>,
+    #[serde(default)]
+    image: Option<Value>,
+    #[serde(default)]
+    avatar: Option<Value>,
 }
 
 fn map_meta_preview(raw: RawMeta) -> Option<StremioMetaPreview> {
@@ -936,22 +988,8 @@ fn map_meta_detail(raw: RawMeta, cache_max_age: Option<u64>) -> Option<StremioMe
         });
     }
 
-    let directors: Vec<Person> = director_names
-        .into_iter()
-        .map(|n| Person {
-            name: n,
-            role: None,
-            avatar: None,
-        })
-        .collect();
-    let cast: Vec<Person> = cast_names
-        .into_iter()
-        .map(|n| Person {
-            name: n,
-            role: None,
-            avatar: None,
-        })
-        .collect();
+    let directors = build_crew_people(raw.credits_crew, director_names);
+    let cast = build_cast_people(raw.credits_cast, cast_names);
 
     let videos: Vec<StremioVideo> = raw
         .videos
@@ -1112,6 +1150,175 @@ fn group_videos_into_seasons(videos: &[StremioVideo]) -> Vec<Season> {
             poster: None,
         })
         .collect()
+}
+
+/// Builds the normalized cast list, preferring richer `credits_cast` entries (character + photo)
+/// and falling back to plain `cast` / `links` names without duplicates.
+fn build_cast_people(raw_credits: Option<Value>, fallback_names: Vec<String>) -> Vec<Person> {
+    let mut out = Vec::new();
+    if let Some(Value::Array(entries)) = raw_credits {
+        for entry in entries {
+            let Ok(raw) = serde_json::from_value::<RawCreditCast>(entry) else {
+                continue;
+            };
+            let Some(name) = raw.name.and_then(value_to_trimmed_string) else {
+                continue;
+            };
+            let role = raw
+                .character
+                .and_then(value_to_trimmed_string)
+                .or_else(|| raw.role.and_then(value_to_trimmed_string));
+            let avatar = resolve_credit_photo(&[
+                raw.profile_path.as_ref(),
+                raw.photo.as_ref(),
+                raw.image.as_ref(),
+                raw.avatar.as_ref(),
+            ]);
+            push_or_enrich_person(&mut out, Person { name, role, avatar }, MAX_STREMIO_CAST);
+        }
+    }
+    for name in fallback_names {
+        push_or_enrich_person(
+            &mut out,
+            Person {
+                name,
+                role: None,
+                avatar: None,
+            },
+            MAX_STREMIO_CAST,
+        );
+    }
+    out
+}
+
+/// Builds the normalized directors/crew list, preferring richer `credits_crew` entries (job /
+/// department + photo) with directors ordered first, deduplicating against plain `director` /
+/// `links` names while falling back cleanly when `credits_crew` is absent.
+fn build_crew_people(raw_credits: Option<Value>, fallback_directors: Vec<String>) -> Vec<Person> {
+    let mut explicit_directors = Vec::new();
+    let mut matched_directors = Vec::new();
+    let mut other_crew = Vec::new();
+
+    if let Some(Value::Array(entries)) = raw_credits {
+        for entry in entries {
+            let Ok(raw) = serde_json::from_value::<RawCreditCrew>(entry) else {
+                continue;
+            };
+            let Some(name) = raw.name.and_then(value_to_trimmed_string) else {
+                continue;
+            };
+            let job = raw.job.and_then(value_to_trimmed_string);
+            let department = raw.department.and_then(value_to_trimmed_string);
+            let is_director = is_director_role(job.as_deref(), department.as_deref());
+            let role = job
+                .or_else(|| raw.role.and_then(value_to_trimmed_string))
+                .or(department);
+            let avatar = resolve_credit_photo(&[
+                raw.profile_path.as_ref(),
+                raw.photo.as_ref(),
+                raw.image.as_ref(),
+                raw.avatar.as_ref(),
+            ]);
+            let matches_fallback = fallback_directors
+                .iter()
+                .any(|d| d.eq_ignore_ascii_case(&name));
+            let person = Person { name, role, avatar };
+            if is_director {
+                explicit_directors.push(person);
+            } else if matches_fallback {
+                matched_directors.push(person);
+            } else {
+                other_crew.push(person);
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for person in explicit_directors {
+        push_or_enrich_person(&mut out, person, MAX_STREMIO_CREW);
+    }
+    for person in matched_directors {
+        push_or_enrich_person(&mut out, person, MAX_STREMIO_CREW);
+    }
+    for name in fallback_directors {
+        push_or_enrich_person(
+            &mut out,
+            Person {
+                name,
+                role: None,
+                avatar: None,
+            },
+            MAX_STREMIO_CREW,
+        );
+    }
+    for person in other_crew {
+        push_or_enrich_person(&mut out, person, MAX_STREMIO_CREW);
+    }
+    out
+}
+
+fn is_director_role(job: Option<&str>, department: Option<&str>) -> bool {
+    if let Some(j) = job {
+        matches!(
+            j.to_ascii_lowercase().as_str(),
+            "director" | "co-director" | "series director" | "creator"
+        )
+    } else {
+        department.is_some_and(|d| d.eq_ignore_ascii_case("directing"))
+    }
+}
+
+fn push_or_enrich_person(list: &mut Vec<Person>, person: Person, cap: usize) {
+    if let Some(existing) = list
+        .iter_mut()
+        .find(|p| p.name.eq_ignore_ascii_case(&person.name))
+    {
+        if existing.role.is_none() && person.role.is_some() {
+            existing.role = person.role;
+        }
+        if existing.avatar.is_none() && person.avatar.is_some() {
+            existing.avatar = person.avatar;
+        }
+        return;
+    }
+    if list.len() < cap {
+        list.push(person);
+    }
+}
+
+fn resolve_credit_photo(candidates: &[Option<&Value>]) -> Option<String> {
+    candidates
+        .iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .find_map(sanitize_person_photo)
+}
+
+/// Sanitizes a Stremio person photo reference:
+/// - Expands TMDB-style single-segment relative paths (`/abc123.jpg`) to
+///   `https://image.tmdb.org/t/p/w185<path>` after verifying clean ASCII filename characters.
+/// - Preserves safe `http://` / `https://` URLs via [`sanitize_http_url`].
+/// - Rejects protocol-relative URLs (`//...`), path traversal (`..`), nested paths, query/fragment
+///   suffixes, whitespace, and non-HTTP(S) schemes (`javascript:`, `file:`, `data:`).
+fn sanitize_person_photo(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(filename) = trimmed.strip_prefix('/') {
+        let valid_filename = !filename.is_empty()
+            && filename.len() <= MAX_TMDB_PROFILE_PATH_LEN
+            && !filename.starts_with('.')
+            && !filename.contains("..")
+            && filename
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+        if !valid_filename {
+            return None;
+        }
+        return sanitize_http_url(&format!("{TMDB_PROFILE_BASE_URL}/{filename}"));
+    }
+    sanitize_http_url(trimmed)
 }
 
 fn extract_prefixed_id(id: &str, out: &mut BTreeMap<String, String>) {
@@ -2080,5 +2287,210 @@ mod tests {
         .unwrap();
         assert!(open.handles("stream", "movie", "custom:999"));
         assert!(!open.handles("stream", "series", "custom:999"));
+    }
+
+    #[test]
+    fn maps_cinemeta_people_without_photos_seamlessly() {
+        let payload = json!({
+            "meta": {
+                "id": "tt0133093",
+                "type": "movie",
+                "name": "The Matrix",
+                "director": ["Lana Wachowski", "Lilly Wachowski"],
+                "cast": ["Keanu Reeves", "Laurence Fishburne"],
+                "links": [
+                    { "name": "Lana Wachowski", "category": "Directors" },
+                    { "name": "Keanu Reeves", "category": "Cast" },
+                    { "name": "Carrie-Anne Moss", "category": "Cast" }
+                ]
+            }
+        });
+
+        let meta = parse_meta_detail(&serde_json::to_vec(&payload).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            meta.detail.directors,
+            [
+                Person {
+                    name: "Lana Wachowski".into(),
+                    role: None,
+                    avatar: None,
+                },
+                Person {
+                    name: "Lilly Wachowski".into(),
+                    role: None,
+                    avatar: None,
+                },
+            ]
+        );
+        assert_eq!(
+            meta.detail.cast,
+            [
+                Person {
+                    name: "Keanu Reeves".into(),
+                    role: None,
+                    avatar: None,
+                },
+                Person {
+                    name: "Laurence Fishburne".into(),
+                    role: None,
+                    avatar: None,
+                },
+                Person {
+                    name: "Carrie-Anne Moss".into(),
+                    role: None,
+                    avatar: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn maps_tmdb_addon_credits_cast_and_crew_with_photos_and_deduplicates() {
+        let payload = json!({
+            "meta": {
+                "id": "tmdb:603",
+                "type": "movie",
+                "name": "The Matrix",
+                "director": ["Lana Wachowski", "Lilly Wachowski"],
+                "cast": ["keanu reeves", "Laurence Fishburne"],
+                "links": [
+                    { "name": "Lana Wachowski", "category": "Directors" },
+                    { "name": "Keanu Reeves", "category": "Cast" },
+                    { "name": "Hugo Weaving", "category": "Cast" }
+                ],
+                "credits_crew": [
+                    {
+                        "name": "Joel Silver",
+                        "department": "Production",
+                        "image": "https://cdn.example/joel.jpg"
+                    },
+                    {
+                        "name": "Lana Wachowski",
+                        "job": "Writer",
+                        "profile_path": "/lana_123.jpg"
+                    },
+                    {
+                        "name": "Lana Wachowski",
+                        "job": "Director",
+                        "profile_path": null
+                    }
+                ],
+                "credits_cast": [
+                    {
+                        "name": "Keanu Reeves",
+                        "character": "Neo",
+                        "profile_path": "/keanu_profile-1.jpg"
+                    },
+                    {
+                        "name": "Carrie-Anne Moss",
+                        "character": "Trinity",
+                        "photo": "https://cdn.example/people/trinity.png?w=185"
+                    }
+                ]
+            }
+        });
+
+        let meta = parse_meta_detail(&serde_json::to_vec(&payload).unwrap())
+            .unwrap()
+            .unwrap();
+
+        // Directors ordered first (explicit Director role preserved + photo enriched from duplicate
+        // Writer entry), followed by fallback plain director, then non-director credits_crew.
+        assert_eq!(
+            meta.detail.directors,
+            [
+                Person {
+                    name: "Lana Wachowski".into(),
+                    role: Some("Director".into()),
+                    avatar: Some("https://image.tmdb.org/t/p/w185/lana_123.jpg".into()),
+                },
+                Person {
+                    name: "Lilly Wachowski".into(),
+                    role: None,
+                    avatar: None,
+                },
+                Person {
+                    name: "Joel Silver".into(),
+                    role: Some("Production".into()),
+                    avatar: Some("https://cdn.example/joel.jpg".into()),
+                },
+            ]
+        );
+
+        // Rich credits_cast entries preferred, deduplicated case-insensitively against cast & links,
+        // with remaining fallback names appended cleanly.
+        assert_eq!(
+            meta.detail.cast,
+            [
+                Person {
+                    name: "Keanu Reeves".into(),
+                    role: Some("Neo".into()),
+                    avatar: Some("https://image.tmdb.org/t/p/w185/keanu_profile-1.jpg".into()),
+                },
+                Person {
+                    name: "Carrie-Anne Moss".into(),
+                    role: Some("Trinity".into()),
+                    avatar: Some("https://cdn.example/people/trinity.png?w=185".into()),
+                },
+                Person {
+                    name: "Laurence Fishburne".into(),
+                    role: None,
+                    avatar: None,
+                },
+                Person {
+                    name: "Hugo Weaving".into(),
+                    role: None,
+                    avatar: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_and_unsafe_credit_photo_urls_and_handles_null_credits() {
+        let payload = json!({
+            "meta": {
+                "id": "tt0133093",
+                "type": "movie",
+                "name": "The Matrix",
+                "creditsCast": [
+                    { "name": "JS Scheme", "character": "A", "profile_path": "javascript:alert(1)" },
+                    { "name": "File Scheme", "character": "B", "photo": "file:///etc/passwd" },
+                    { "name": "Data URI", "character": "C", "image": "data:image/png;base64,AAAA" },
+                    { "name": "Proto Relative", "character": "D", "profile_path": "//evil.example/a.jpg" },
+                    { "name": "Traversal", "character": "E", "profile_path": "/../secret.jpg" },
+                    { "name": "Nested Path", "character": "F", "profile_path": "/a/b.jpg" },
+                    { "name": "Query Injection", "character": "G", "profile_path": "/ok.jpg?token=1" },
+                    { "name": "Userinfo URL", "character": "H", "photo": "https://user:pass@cdn.example/x.jpg" },
+                    { "name": "Bare Relative", "character": "I", "profile_path": "no_leading_slash.jpg" },
+                    {
+                        "name": "Fallback Valid",
+                        "character": "J",
+                        "profilePath": "javascript:bad()",
+                        "photo": "https://image.tmdb.org/t/p/w185/fallback.jpg"
+                    }
+                ],
+                "creditsCrew": null
+            }
+        });
+
+        let meta = parse_meta_detail(&serde_json::to_vec(&payload).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(meta.detail.cast.len(), 10);
+        for person in &meta.detail.cast[..9] {
+            assert_eq!(
+                person.avatar, None,
+                "unsafe photo must be rejected for {}",
+                person.name
+            );
+        }
+        assert_eq!(
+            meta.detail.cast[9].avatar.as_deref(),
+            Some("https://image.tmdb.org/t/p/w185/fallback.jpg")
+        );
+        assert!(meta.detail.directors.is_empty());
     }
 }

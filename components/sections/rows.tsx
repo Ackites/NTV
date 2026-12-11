@@ -1,8 +1,8 @@
 // The horizontal rows of the other layouts: category tiles, people and images.
-import { Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 import type { MediaDetail, Person, Tile } from "ntv-native";
 import { t } from "../../lib/i18n";
-import { Artwork, createLightboxPrefix, ICON_NAMES, type IconName, LightboxImage, TABLET } from "../../ui";
+import { Artwork, createLightboxPrefix, GUTTER_X, ICON_NAMES, type IconName, LightboxImage, SectionHeader, TABLET } from "../../ui";
 import { ScrollRow } from "../MediaRow";
 import { CategoryTile, type TileLook } from "../MediaTiles";
 
@@ -49,20 +49,56 @@ export const creditsOf = (detail: MediaDetail): Person[] => [
   ...detail.cast,
 ];
 
-/** A row of people: round avatars with name and role below. */
+/** Reports whether at least one person in a section carries a non-empty avatar URL. */
+export const hasPeopleAvatars = (people: readonly Person[]): boolean =>
+  people.some((p) => Boolean(p.avatar?.trim()));
+
+/**
+ * A people section: renders the horizontal avatar-card row when at least one person has an avatar,
+ * or a compact wrapped row of theme-tokenized name/role pills when all people are photo-less.
+ */
 export function PeopleRow(props: { title: string; people: readonly Person[]; referer: string | null }) {
+  const hasAvatars = computed(() => hasPeopleAvatars(props.people));
   return (
-    <ScrollRow title={props.title} gap="gap-4">
-      <Each of={props.people} key={(p, i) => `${p.name}-${i}`}>
-        {(person) => (
-          <View class={`${AVATAR} items-center gap-1.5`}>
-            <Artwork src={person().avatar} referer={props.referer} ratio={1} class={`${AVATAR} rounded-full`} />
-            <Text class="text-[13px] text-foreground text-center line-clamp-1">{person().name}</Text>
-            <Text class="text-[11px] text-muted-foreground text-center line-clamp-1">{person().role ?? " "}</Text>
+    <If
+      when={hasAvatars()}
+      else={
+        <View testID="people-chips" class="gap-3">
+          <SectionHeader title={props.title} />
+          <View class={`flex-row flex-wrap gap-2 ${GUTTER_X}`}>
+            <Each of={props.people} key={(p, i) => `${p.name}-${i}`}>
+              {(person, i) => (
+                <View
+                  testID={`people-chip-${i()}`}
+                  class="max-w-full flex-row items-center gap-1 rounded-full bg-secondary px-3 py-1.5"
+                >
+                  <Text class="shrink text-[13px] font-medium text-foreground line-clamp-1">{person().name}</Text>
+                  <If when={person().role?.trim()}>
+                    {(role) => (
+                      <Text class="shrink text-[12px] text-muted-foreground line-clamp-1">{`· ${role()}`}</Text>
+                    )}
+                  </If>
+                </View>
+              )}
+            </Each>
           </View>
-        )}
-      </Each>
-    </ScrollRow>
+        </View>
+      }
+    >
+      <View testID="people-avatars">
+        <ScrollRow title={props.title} gap="gap-4">
+          <Each of={props.people} key={(p, i) => `${p.name}-${i}`}>
+            {(person, i) => (
+              <View testID={`people-avatar-${i()}`} class={`${AVATAR} items-center gap-1.5`}>
+                <Artwork src={person().avatar} referer={props.referer} ratio={1} class={`${AVATAR} rounded-full`} />
+                <Text class="text-[13px] text-foreground text-center line-clamp-1">{person().name}</Text>
+                <Text class="text-[11px] text-muted-foreground text-center line-clamp-1">{person().role ?? " "}</Text>
+              </View>
+            )}
+          </Each>
+        </ScrollRow>
+      </View>
+    </If>
   );
 }
 
