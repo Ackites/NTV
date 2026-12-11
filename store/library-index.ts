@@ -75,6 +75,16 @@ const loaded = signal(false);
 /** Mutable null-prototype backing store for scrapes (O(1) lookups without prototype collisions or O(S^2) cloning). */
 let scrapesRecord: Record<string, ScrapeResult> = Object.create(null) as Record<string, ScrapeResult>;
 
+/**
+ * Restored manual matches waiting for their library entries to be scanned on this device.
+ * Keyed by `manualMatchKey(instance, itemId)`; attached automatically as soon as matching entries appear.
+ */
+let pendingManuals: Record<string, ManualMatch> = Object.create(null) as Record<string, ManualMatch>;
+let pendingManualCount = 0;
+
+/** Stable key identifying one library film's manual match override across devices. */
+export const manualMatchKey = (instance: string, itemId: string): string => `${instance}|${itemId}`;
+
 /** Fine-grained per-key scrape signals created lazily by `scrapeOf(key)`. */
 const scrapeSignals = new Map<string, Signal<ScrapeResult | undefined>>();
 
@@ -95,12 +105,22 @@ let scrapeNotifyPending = false;
 let lastScrapeNotifyAt = 0;
 let entriesDirty = false;
 let scrapesDirty = false;
+let pendingManualsDirty = false;
+let manualUpdatedAt = 0;
+let manualUpdatedAtDirty = false;
 
 function flushSave() {
   clearTimeout(saveTimer);
   saveTimer = undefined;
   saveWindowStart = 0;
-  const payload = JSON.stringify({ version: VERSION, entries: untracked(entriesState), scrapes: scrapesRecord });
+  const serialized: Record<string, unknown> = {
+    version: VERSION,
+    entries: untracked(entriesState),
+    scrapes: scrapesRecord,
+  };
+  if (pendingManualCount > 0) serialized.pendingManual = pendingManuals;
+  if (manualUpdatedAt > 0) serialized.manualMatchesUpdatedAt = manualUpdatedAt;
+  const payload = JSON.stringify(serialized);
   Promise.resolve()
     .then(() => LibraryFiles.save(payload))
     .catch((e) => console.warn("saving the library index failed", e));
@@ -157,6 +177,29 @@ function replaceScrapes(next: Record<string, ScrapeResult>, notifyImmediate: boo
  * the scrape results of both sides are kept (the changed one winning) and a changed film entry is the one used.
  * LibraryFiles' functions are synchronous while the stand-ins of the headless tests return Promises, and both are accepted.
  */
+function attachPendingManuals(entries: LibraryEntry[]): LibraryEntry[] {
+  if (pendingManualCount === 0) return entries;
+  let changed = false;
+  const next = entries.map((entry) => {
+    if (entry.manual !== null) {
+      const key = manualMatchKey(entry.instance, entry.itemId);
+      if (key in pendingManuals) {
+        delete pendingManuals[key];
+        pendingManualCount -= 1;
+      }
+      return entry;
+    }
+    const key = manualMatchKey(entry.instance, entry.itemId);
+    const pending = pendingManuals[key];
+    if (!pending) return entry;
+    delete pendingManuals[key];
+    pendingManualCount -= 1;
+    changed = true;
+    return { ...entry, manual: cloneManualMatch(pending) };
+  });
+  return changed ? next : entries;
+}
+
 function load() {
   Promise.resolve()
     .then(() => LibraryFiles.load())
@@ -164,7 +207,14 @@ function load() {
       const parsed = typeof text === "string" && text ? parseIndex(JSON.parse(text)) : null;
       if (!parsed) return;
       batch(() => {
-        if (!entriesDirty) entriesState.set(parsed.entries);
+        if (!pendingManualsDirty && parsed.pendingManual) {
+          pendingManuals = Object.assign(Object.create(null) as Record<string, ManualMatch>, parsed.pendingManual);
+          pendingManualCount = Object.keys(pendingManuals).length;
+        }
+        if (!manualUpdatedAtDirty && parsed.manualMatchesUpdatedAt !== undefined) {
+          manualUpdatedAt = parsed.manualMatchesUpdatedAt;
+        }
+        if (!entriesDirty) entriesState.set(attachPendingManuals(parsed.entries));
         const merged = scrapesDirty && Object.keys(scrapesRecord).length > 0 ? { ...parsed.scrapes, ...scrapesRecord } : parsed.scrapes;
         replaceScrapes(merged, true);
       });
@@ -215,11 +265,113 @@ export function recordScrape(key: string, result: ScrapeResult) {
 /** Updates only the scanned entries list without touching scrapes. */
 export function updateLibraryEntries(fn: (entries: LibraryEntry[]) => LibraryEntry[]) {
   const prev = untracked(entriesState);
-  const next = fn(prev);
+  const computedNext = fn(prev);
+  const manualChanged = manualMatchesDiffer(prev, computedNext);
+  const next = attachPendingManuals(computedNext);
   if (next === prev) return;
+  if (manualChanged) {
+    manualUpdatedAt = Date.now();
+    manualUpdatedAtDirty = true;
+  }
   entriesDirty = true;
   entriesState.set(next);
   scheduleSave();
+}
+
+/** Last local or restored mutation timestamp (ms) of manual library matches (`0` when untouched). */
+export const manualMatchesUpdatedAt = (): number => manualUpdatedAt;
+
+/**
+ * Exports all manual match overrides (both attached to scanned entries and pending overrides
+ * awaiting a scan on this device) without including raw scanned entries or scrape caches.
+ */
+export function exportManualMatches(): Record<string, ManualMatch> {
+  const out: Record<string, ManualMatch> = {};
+  for (const [key, match] of Object.entries(pendingManuals)) {
+    out[key] = cloneManualMatch(match);
+  }
+  for (const entry of untracked(entriesState)) {
+    if (entry.manual) {
+      out[manualMatchKey(entry.instance, entry.itemId)] = cloneManualMatch(entry.manual);
+    }
+  }
+  return out;
+}
+
+/**
+ * Restores manual match overrides onto existing scanned entries without modifying raw entries list
+ * membership or scrape caches. Overrides for entries not yet scanned on this device are kept in a
+ * pending map and attached automatically on the next library scan.
+ *
+ * When `restoredAt` is provided, sets the local `manualMatchesUpdatedAt` timestamp to `restoredAt`
+ * rather than bumping to `Date.now()`.
+ */
+export function restoreManualMatches(
+  entries: Record<string, ManualMatch>,
+  mode: "replace" | "merge" = "merge",
+  restoredAt?: number,
+): number {
+  const valid = parseManualMatches(entries);
+  if (!valid) return 0;
+
+  const validKeys = new Set(Object.keys(valid));
+  const matchedKeys = new Set<string>();
+  const currentEntries = untracked(entriesState);
+  let entriesChanged = false;
+
+  const nextEntries = currentEntries.map((entry) => {
+    const key = manualMatchKey(entry.instance, entry.itemId);
+    if (validKeys.has(key)) {
+      matchedKeys.add(key);
+      const nextManual = cloneManualMatch(valid[key]);
+      if (sameManualMatch(entry.manual, nextManual)) return entry;
+      entriesChanged = true;
+      return { ...entry, manual: nextManual };
+    }
+    if (mode === "replace" && entry.manual !== null) {
+      entriesChanged = true;
+      return { ...entry, manual: null };
+    }
+    return entry;
+  });
+
+  const nextPending: Record<string, ManualMatch> =
+    mode === "replace"
+      ? (Object.create(null) as Record<string, ManualMatch>)
+      : Object.assign(Object.create(null) as Record<string, ManualMatch>, pendingManuals);
+
+  for (const key of matchedKeys) {
+    delete nextPending[key];
+  }
+  for (const [key, match] of Object.entries(valid)) {
+    if (!matchedKeys.has(key)) {
+      nextPending[key] = cloneManualMatch(match);
+    }
+  }
+
+  const nextPendingCount = Object.keys(nextPending).length;
+  const pendingChanged = !sameManualMap(pendingManuals, nextPending);
+  const nextUpdatedAt =
+    restoredAt !== undefined && Number.isFinite(restoredAt) && restoredAt >= 0 ? restoredAt : undefined;
+  const timestampChanged = nextUpdatedAt !== undefined && nextUpdatedAt !== manualUpdatedAt;
+
+  if (nextUpdatedAt !== undefined) {
+    manualUpdatedAt = nextUpdatedAt;
+    manualUpdatedAtDirty = true;
+  }
+
+  if (entriesChanged || pendingChanged || timestampChanged) {
+    pendingManualsDirty = true;
+    pendingManuals = nextPending;
+    pendingManualCount = nextPendingCount;
+    if (entriesChanged) {
+      entriesDirty = true;
+      entriesState.set(nextEntries);
+    }
+    scheduleSave();
+  }
+
+  return validKeys.size;
 }
 
 /** Changes the index, with several changes merged into one write. */
@@ -228,8 +380,14 @@ export function updateLibraryIndex(fn: (current: LibraryIndex) => LibraryIndex) 
   const next = fn({ entries: prevEntries, scrapes: scrapesRecord });
   batch(() => {
     if (next.entries !== prevEntries) {
+      const manualChanged = manualMatchesDiffer(prevEntries, next.entries);
+      const hydrated = attachPendingManuals(next.entries);
+      if (manualChanged) {
+        manualUpdatedAt = Date.now();
+        manualUpdatedAtDirty = true;
+      }
       entriesDirty = true;
-      entriesState.set(next.entries);
+      entriesState.set(hydrated);
     }
     if (next.scrapes !== scrapesRecord) {
       scrapesDirty = true;
@@ -259,15 +417,84 @@ function parseMedia(raw: unknown): ScrapedMedia | null {
   };
 }
 
-function parseIndex(raw: unknown): LibraryIndex | null {
+function parseManualMatch(raw: unknown): ManualMatch | null {
+  const m = raw as Record<string, unknown> | null;
+  if (!m || typeof m !== "object" || Array.isArray(m)) return null;
+  const catalog = str(m.catalog);
+  const media = parseMedia(m.media);
+  if (!catalog || !media) return null;
+  const season = m.season === null || m.season === undefined ? null : num(m.season);
+  return { catalog, media, season };
+}
+
+/** Validates a manual-match dictionary (`${instance}|${itemId}` -> `ManualMatch`), skipping individually damaged values. */
+export function parseManualMatches(raw: unknown): Record<string, ManualMatch> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Record<string, ManualMatch> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!key) continue;
+    const match = parseManualMatch(value);
+    if (match) out[key] = match;
+  }
+  return out;
+}
+
+function cloneManualMatch(m: ManualMatch): ManualMatch {
+  return {
+    catalog: m.catalog,
+    media: { ...m.media },
+    season: m.season,
+  };
+}
+
+function sameManualMatch(a: ManualMatch | null, b: ManualMatch | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.catalog === b.catalog &&
+    a.season === b.season &&
+    a.media.id === b.media.id &&
+    a.media.kind === b.media.kind &&
+    a.media.title === b.media.title &&
+    a.media.originalTitle === b.media.originalTitle &&
+    a.media.year === b.media.year &&
+    a.media.rating === b.media.rating &&
+    a.media.poster === b.media.poster &&
+    a.media.backdrop === b.media.backdrop
+  );
+}
+
+function sameManualMap(a: Record<string, ManualMatch>, b: Record<string, ManualMatch>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) => k in b && sameManualMatch(a[k], b[k]));
+}
+
+function manualMatchesDiffer(prev: readonly LibraryEntry[], next: readonly LibraryEntry[]): boolean {
+  const prevManuals = new Map<string, ManualMatch>();
+  for (const entry of prev) {
+    if (entry.manual) prevManuals.set(manualMatchKey(entry.instance, entry.itemId), entry.manual);
+  }
+  let nextCount = 0;
+  for (const entry of next) {
+    if (!entry.manual) continue;
+    nextCount += 1;
+    const old = prevManuals.get(manualMatchKey(entry.instance, entry.itemId));
+    if (!old || !sameManualMatch(old, entry.manual)) return true;
+  }
+  return nextCount !== prevManuals.size;
+}
+
+function parseIndex(
+  raw: unknown,
+): (LibraryIndex & { pendingManual?: Record<string, ManualMatch>; manualMatchesUpdatedAt?: number }) | null {
   const r = raw as Record<string, unknown> | null;
   if (!r || typeof r !== "object" || r.version !== VERSION || !Array.isArray(r.entries)) return null;
   const entries: LibraryEntry[] = [];
   for (const item of r.entries) {
     const e = item as Record<string, unknown> | null;
     if (!e || !str(e.instance) || !str(e.itemId) || !str(e.title) || typeof e.root !== "string") continue;
-    const manual = e.manual as Record<string, unknown> | null;
-    const manualMedia = manual ? parseMedia(manual.media) : null;
     entries.push({
       instance: e.instance as string,
       itemId: e.itemId as string,
@@ -279,7 +506,7 @@ function parseIndex(raw: unknown): LibraryIndex | null {
       poster: str(e.poster),
       root: e.root,
       addedAt: num(e.addedAt) ?? 0,
-      manual: manual && manualMedia && str(manual.catalog) ? { catalog: manual.catalog as string, media: manualMedia, season: num(manual.season) } : null,
+      manual: parseManualMatch(e.manual),
     });
   }
   const scrapes: Record<string, ScrapeResult> = Object.create(null) as Record<string, ScrapeResult>;
@@ -291,7 +518,10 @@ function parseIndex(raw: unknown): LibraryIndex | null {
       }
     }
   }
-  return { entries, scrapes };
+  const pendingManual = parseManualMatches(r.pendingManual) ?? undefined;
+  const savedUpdatedAt = num(r.manualMatchesUpdatedAt);
+  const manualMatchesUpdatedAt = savedUpdatedAt !== null && savedUpdatedAt >= 0 ? savedUpdatedAt : undefined;
+  return { entries, scrapes, pendingManual, manualMatchesUpdatedAt };
 }
 
 load();

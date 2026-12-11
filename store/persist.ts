@@ -20,6 +20,83 @@ interface PendingHydration {
   finish: () => void;
 }
 
+interface RegisteredPersisted {
+  key: string;
+  /** Returns an untracked JSON-cloned snapshot of the current in-memory value. */
+  snapshot: () => unknown;
+  /** Validates raw data using the store's own parser without mutating live state. */
+  validate: (raw: unknown) => { ok: true; value: unknown } | { ok: false };
+  /** Commits an already-validated value to the live signal without stamping a new local wall-clock mutation time. */
+  commitRestored: (decoded: unknown) => void;
+}
+
+export interface RestorePersistedResult {
+  /** Keys that were registered, passed validation, and updated live signals. */
+  restored: string[];
+  /** Keys present in the input map that were unregistered or rejected by validation. */
+  skipped: string[];
+}
+
+/** Device-local storage key persisting per-store mutation timestamps (never exported in backup `stores`). */
+export const PERSIST_META_KEY = "ntv.persist-meta.v1";
+
+/** Lightweight registry of all persisted() stores keyed by storage key for reactive backup/restore. */
+const registry = new Map<string, RegisteredPersisted>();
+
+/** Per-key last mutation timestamp (ms), updated only on real user writes or explicit restore timestamps. */
+const keyUpdatedAt = new Map<string, number>();
+const dirtyMetaKeys = new Set<string>();
+let metaHydrationStarted = false;
+let metaWritePending = false;
+let lastSavedMetaJson: string | null = null;
+
+function ensureMetaHydration() {
+  if (metaHydrationStarted) return;
+  metaHydrationStarted = true;
+  Promise.resolve()
+    .then(() => Storage.getItem(PERSIST_META_KEY))
+    .then((raw) => {
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as unknown;
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return;
+      lastSavedMetaJson = raw;
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (dirtyMetaKeys.has(k)) continue;
+        if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
+          keyUpdatedAt.set(k, v);
+        }
+      }
+    })
+    .catch((e) => console.warn(`reading ${PERSIST_META_KEY} failed`, e));
+}
+
+function flushMetaWrite() {
+  if (!metaWritePending) return;
+  metaWritePending = false;
+  const record: Record<string, number> = {};
+  for (const [k, v] of keyUpdatedAt) {
+    if (v > 0) record[k] = v;
+  }
+  const json = JSON.stringify(record);
+  if (json === lastSavedMetaJson) return;
+  lastSavedMetaJson = json;
+  Storage.setItem(PERSIST_META_KEY, json).catch((e) => {
+    lastSavedMetaJson = null;
+    console.warn(`saving ${PERSIST_META_KEY} failed`, e);
+  });
+}
+
+function recordKeyUpdatedAt(key: string, ts: number) {
+  const validTs = Number.isFinite(ts) && ts > 0 ? ts : 0;
+  dirtyMetaKeys.add(key);
+  if (validTs > 0) keyUpdatedAt.set(key, validTs);
+  else keyUpdatedAt.delete(key);
+  if (!metaWritePending) {
+    metaWritePending = true;
+    Promise.resolve().then(flushMetaWrite);
+  }
+}
+
 /** Collects persisted() registrations made in the same synchronous turn so startup hydration commits in one batch(). */
 let hydrationQueue: PendingHydration[] = [];
 let hydrationScheduled = false;
@@ -58,6 +135,7 @@ function scheduleHydration(item: PendingHydration) {
  * A change made before the read finishes wins and is not overwritten by the old value read.
  */
 export function persisted<T>(key: string, initial: T, parse: (raw: unknown) => T | null): Persisted<T> {
+  ensureMetaHydration();
   const value = signal<T>(initial);
   const loaded = signal(false);
   let dirty = false;
@@ -90,15 +168,32 @@ export function persisted<T>(key: string, initial: T, parse: (raw: unknown) => T
     });
   };
 
-  const set = (next: T) => {
+  const commitValue = (next: T, recordMutation: boolean) => {
     if (Object.is(untracked(value), next) && dirty) return;
     dirty = true;
     value.set(next);
+    if (recordMutation) recordKeyUpdatedAt(key, Date.now());
     if (!writePending) {
       writePending = true;
       Promise.resolve().then(flushWrite);
     }
   };
+
+  const set = (next: T) => commitValue(next, true);
+
+  registry.set(key, {
+    key,
+    snapshot: () => cloneJson(untracked(value)),
+    validate: (raw) => {
+      try {
+        const decoded = parse(raw);
+        return decoded !== null ? { ok: true, value: decoded } : { ok: false };
+      } catch {
+        return { ok: false };
+      }
+    },
+    commitRestored: (decoded) => commitValue(decoded as T, false),
+  });
 
   return {
     get: () => value(),
@@ -110,6 +205,112 @@ export function persisted<T>(key: string, initial: T, parse: (raw: unknown) => T
     },
     loaded: () => loaded(),
   };
+}
+
+/** Returns whether a persisted store with `key` is registered in memory. */
+export const hasPersistedKey = (key: string): boolean => registry.has(key);
+
+/** Returns all currently registered persisted store keys. */
+export const registeredPersistedKeys = (): string[] => Array.from(registry.keys());
+
+/**
+ * Snapshots the current in-memory values of the requested registered keys without subscribing.
+ * Values are JSON-cloned so callers cannot mutate live store state.
+ */
+export function snapshotPersistedKeys(keys: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of keys) {
+    const entry = registry.get(key);
+    if (entry) out[key] = entry.snapshot();
+  }
+  return out;
+}
+
+/**
+ * Snapshots per-key local mutation timestamps (ms) for the requested registered keys.
+ * Untouched stores report `0` so merging with an older remote payload never lets an untouched local device win LWW.
+ */
+export function snapshotPersistedUpdatedAt(keys: readonly string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const key of keys) {
+    if (registry.has(key)) out[key] = keyUpdatedAt.get(key) ?? 0;
+  }
+  return out;
+}
+
+/** Sets or clears a key's recorded mutation timestamp (0 marks it untouched). */
+export function setPersistedUpdatedAt(key: string, ts: number): void {
+  recordKeyUpdatedAt(key, ts);
+}
+
+/** Clears all recorded per-key mutation timestamps (used by tests or full device reset). */
+export function clearPersistedUpdatedAt(): void {
+  for (const key of registry.keys()) dirtyMetaKeys.add(key);
+  keyUpdatedAt.clear();
+  if (!metaWritePending) {
+    metaWritePending = true;
+    Promise.resolve().then(flushMetaWrite);
+  }
+}
+
+/** Validates a candidate value against a registered store's parser without mutating live state. */
+export function parsePersistedValue(key: string, raw: unknown): { ok: true; value: unknown } | { ok: false } {
+  const entry = registry.get(key);
+  if (!entry) return { ok: false };
+  return entry.validate(raw);
+}
+
+/**
+ * Validates every entry via its registered store's `parse` function and commits all accepted updates
+ * to live signals inside a single `batch()`, collapsing N reactive cascades into one.
+ *
+ * When `timestamps` is provided, each restored key's local mutation timestamp is set to `timestamps[key]`
+ * (instead of `Date.now()`) so restored data never clobbers fresher remote edits during later merges.
+ */
+export function restorePersistedMap(
+  entries: Record<string, unknown>,
+  timestamps?: Readonly<Record<string, number>>,
+): RestorePersistedResult {
+  const ready: { entry: RegisteredPersisted; value: unknown; updatedAt?: number }[] = [];
+  const skipped: string[] = [];
+
+  for (const [key, raw] of Object.entries(entries)) {
+    const entry = registry.get(key);
+    if (!entry || raw === undefined) {
+      skipped.push(key);
+      continue;
+    }
+    const parsed = entry.validate(raw);
+    if (!parsed.ok) {
+      skipped.push(key);
+      continue;
+    }
+    const ts = timestamps && Object.prototype.hasOwnProperty.call(timestamps, key) ? timestamps[key] : undefined;
+    ready.push({
+      entry,
+      value: parsed.value,
+      updatedAt: typeof ts === "number" && Number.isFinite(ts) && ts >= 0 ? ts : undefined,
+    });
+  }
+
+  if (ready.length > 0) {
+    batch(() => {
+      for (const { entry, value, updatedAt } of ready) {
+        entry.commitRestored(value);
+        if (updatedAt !== undefined) recordKeyUpdatedAt(entry.key, updatedAt);
+      }
+    });
+  }
+
+  return {
+    restored: ready.map((item) => item.entry.key),
+    skipped,
+  };
+}
+
+/** Deep-clones a JSON-serializable store value so snapshots stay isolated from live references. */
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
 }
 
 /** Parses and validates the JSON, treating damaged data as invalid. */
