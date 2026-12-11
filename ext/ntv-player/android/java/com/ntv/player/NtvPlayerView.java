@@ -321,6 +321,30 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
         scheduleLevels();
     }
 
+    /** Captures the active video frame via {@code libmpv} into persistent custom cover storage and emits {@code coverCaptured}. */
+    public void captureCover(String key) {
+        if (released) return;
+        String cleanKey = CoverExtractor.sanitizeKey(key);
+        if (cleanKey == null) {
+            emit("coverCaptured", Http.put(Http.put(Http.put(new JSONObject(), "key", key == null ? "" : key),
+                    "ok", false), "error", "Invalid cover key"));
+            return;
+        }
+        if (mpvHandle == 0 || media == null) {
+            emit("coverCaptured", Http.put(Http.put(Http.put(new JSONObject(), "key", cleanKey),
+                    "ok", false), "error", "No active video frame"));
+            return;
+        }
+        try {
+            File tmp = CoverExtractor.tempCaptureFile(getContext(), cleanKey);
+            nativeMpvCaptureCover(mpvHandle, cleanKey, tmp.getAbsolutePath());
+        } catch (IOException e) {
+            String msg = e.getMessage() != null ? e.getMessage() : "Unable to allocate cover capture file";
+            emit("coverCaptured", Http.put(Http.put(Http.put(new JSONObject(), "key", cleanKey),
+                    "ok", false), "error", msg));
+        }
+    }
+
     /** Releases the engine, sessions, proxies, and wake locks; never used afterwards. */
     public void release() {
         if (released) return;
@@ -725,5 +749,6 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
     private static native void nativeMpvSetAudioNightMode(long mpvHandle, boolean enabled);
     private static native void nativeMpvSeek(long mpvHandle, double seconds);
     private static native void nativeMpvSelectTrack(long mpvHandle, String type, String id);
+    private static native void nativeMpvCaptureCover(long mpvHandle, String key, String tmpPath);
     private static native void nativeMpvDestroy(long mpvHandle);
 }

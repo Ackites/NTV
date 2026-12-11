@@ -184,6 +184,15 @@ impl NativeComponent for Player {
                 let payload = unwrap_subtitle_list_arg(args);
                 call_with_string(env, view, "addSubtitles", &payload.to_string());
             }
+            "captureCover" => {
+                let payload = args.get(0).unwrap_or(args);
+                let key = payload
+                    .get("key")
+                    .and_then(JsonValue::as_str)
+                    .or_else(|| payload.as_str())
+                    .unwrap_or("");
+                call_with_string(env, view, "captureCover", key);
+            }
             "brightness" | "volume" => {
                 let level = args
                     .as_f64()
@@ -827,6 +836,24 @@ extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvSelectTrack<'local
         )
     {
         engine.select_track(&kind, &id);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvCaptureCover<'local>(
+    mut env: JNIEnv<'local>,
+    _: JClass<'local>,
+    mpv_handle: jlong,
+    key: JString<'local>,
+    tmp_path: JString<'local>,
+) {
+    if let Some(engine) = unsafe { engine_ref(mpv_handle) }
+        && let (Some(key), Some(tmp_path)) = (
+            jvm::read_string(&mut env, &key),
+            jvm::read_string(&mut env, &tmp_path),
+        )
+    {
+        engine.capture_cover(&key, &tmp_path);
     }
 }
 

@@ -16,10 +16,13 @@ import { android } from "./aar.mjs";
 function writeMedia3Stubs(root) {
   const stubs = {
     "android/content/Context.java": `package android.content;
+import java.io.File;
 public class Context {
     public static final String WIFI_SERVICE = "wifi";
     public Context getApplicationContext() { return this; }
     public Object getSystemService(String name) { return null; }
+    public File getCacheDir() { return new File(System.getProperty("java.io.tmpdir")); }
+    public File getFilesDir() { return new File(System.getProperty("java.io.tmpdir")); }
 }
 `,
     "android/net/wifi/WifiManager.java": `package android.net.wifi;
@@ -35,13 +38,147 @@ public class WifiManager {
 }
 `,
     "org/json/JSONObject.java": `package org.json;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 public class JSONObject {
+    private final Map<String, Object> map = new LinkedHashMap<>();
     public JSONObject() {}
-    public JSONObject(String json) {}
+    public JSONObject(String json) throws JSONException {
+        if (json == null || !json.trim().startsWith("{")) throw new JSONException("not an object");
+    }
+    public JSONObject put(String name, Object value) throws JSONException {
+        map.put(name, value);
+        return this;
+    }
+    public Iterator<String> keys() { return map.keySet().iterator(); }
     public JSONObject getJSONObject(String name) { return new JSONObject(); }
-    public String getString(String name) { return ""; }
-    public boolean optBoolean(String name) { return false; }
-    public int optInt(String name, int fallback) { return fallback; }
+    public String getString(String name) {
+        Object v = map.get(name);
+        return v == null ? "" : String.valueOf(v);
+    }
+    public String optString(String name, String fallback) {
+        Object v = map.get(name);
+        return v == null ? fallback : String.valueOf(v);
+    }
+    public boolean optBoolean(String name) { return Boolean.TRUE.equals(map.get(name)); }
+    public int optInt(String name, int fallback) {
+        Object v = map.get(name);
+        return v instanceof Number ? ((Number) v).intValue() : fallback;
+    }
+    @Override public String toString() { return map.toString(); }
+}
+`,
+    "org/json/JSONException.java": `package org.json;
+public class JSONException extends Exception {
+    public JSONException(String message) { super(message); }
+}
+`,
+    "android/os/Build.java": `package android.os;
+public final class Build {
+    public static final class VERSION {
+        public static final int SDK_INT = 34;
+    }
+    public static final class VERSION_CODES {
+        public static final int O_MR1 = 27;
+    }
+}
+`,
+    "android/util/Base64.java": `package android.util;
+public final class Base64 {
+    public static final int DEFAULT = 0;
+    public static byte[] decode(String str, int flags) {
+        return java.util.Base64.getMimeDecoder().decode(str);
+    }
+}
+`,
+    "android/graphics/Color.java": `package android.graphics;
+public final class Color {
+    public static final int BLACK = 0xFF000000;
+}
+`,
+    "android/graphics/Matrix.java": `package android.graphics;
+public class Matrix {
+    public void setScale(float sx, float sy) {}
+    public void postScale(float sx, float sy) {}
+    public void setRotate(float degrees) {}
+}
+`,
+    "android/graphics/Bitmap.java": `package android.graphics;
+import java.io.OutputStream;
+public final class Bitmap {
+    public enum Config { ARGB_8888 }
+    public enum CompressFormat { JPEG }
+    private final int width;
+    private final int height;
+    public Bitmap(int w, int h) { this.width = w; this.height = h; }
+    public int getWidth() { return width; }
+    public int getHeight() { return height; }
+    public boolean hasAlpha() { return false; }
+    public void recycle() {}
+    public boolean compress(CompressFormat format, int quality, OutputStream out) { return true; }
+    public static Bitmap createBitmap(int w, int h, Config config) { return new Bitmap(w, h); }
+    public static Bitmap createBitmap(Bitmap src, int x, int y, int w, int h, Matrix m, boolean filter) { return src; }
+    public static Bitmap createScaledBitmap(Bitmap src, int dstW, int dstH, boolean filter) { return new Bitmap(dstW, dstH); }
+}
+`,
+    "android/graphics/Canvas.java": `package android.graphics;
+public class Canvas {
+    public Canvas(Bitmap bitmap) {}
+    public void drawColor(int color) {}
+    public void drawBitmap(Bitmap bitmap, float left, float top, Object paint) {}
+}
+`,
+    "android/graphics/BitmapFactory.java": `package android.graphics;
+public final class BitmapFactory {
+    public static final class Options {
+        public boolean inJustDecodeBounds;
+        public int inSampleSize = 1;
+        public int outWidth;
+        public int outHeight;
+    }
+    public static Bitmap decodeByteArray(byte[] data, int offset, int length, Options opts) { return null; }
+    public static Bitmap decodeFile(String pathName, Options opts) { return null; }
+}
+`,
+    "android/media/MediaDataSource.java": `package android.media;
+import java.io.Closeable;
+import java.io.IOException;
+public abstract class MediaDataSource implements Closeable {
+    public abstract int readAt(long position, byte[] buffer, int offset, int size) throws IOException;
+    public abstract long getSize() throws IOException;
+}
+`,
+    "android/media/MediaMetadataRetriever.java": `package android.media;
+import android.graphics.Bitmap;
+public class MediaMetadataRetriever {
+    public static final int METADATA_KEY_DURATION = 9;
+    public static final int OPTION_CLOSEST_SYNC = 2;
+    public void setDataSource(MediaDataSource dataSource) {}
+    public String extractMetadata(int keyCode) { return null; }
+    public byte[] getEmbeddedPicture() { return null; }
+    public Bitmap getFrameAtTime(long timeUs, int option) { return null; }
+    public Bitmap getScaledFrameAtTime(long timeUs, int option, int dstWidth, int dstHeight) { return null; }
+    public void release() {}
+}
+`,
+    "androidx/exifinterface/media/ExifInterface.java": `package androidx.exifinterface.media;
+import java.io.IOException;
+import java.io.InputStream;
+public class ExifInterface {
+    public static final String TAG_ORIENTATION = "Orientation";
+    public static final int ORIENTATION_NORMAL = 1;
+    public static final int ORIENTATION_FLIP_HORIZONTAL = 2;
+    public static final int ORIENTATION_ROTATE_180 = 3;
+    public static final int ORIENTATION_FLIP_VERTICAL = 4;
+    public static final int ORIENTATION_TRANSPOSE = 5;
+    public static final int ORIENTATION_ROTATE_90 = 6;
+    public static final int ORIENTATION_TRANSVERSE = 7;
+    public static final int ORIENTATION_ROTATE_270 = 8;
+    public ExifInterface(InputStream in) throws IOException {}
+    public ExifInterface(String filename) throws IOException {}
+    public int getAttributeInt(String tag, int defaultValue) { return defaultValue; }
 }
 `,
     "android/util/Log.java": `package android.util;
@@ -297,13 +434,21 @@ import androidx.media3.common.C;
 import androidx.media3.datasource.DataSource;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.Map;
+import org.json.JSONException;
+import org.json.JSONObject;
 final class Http {
     static DataSource.Factory cachedReadOnly(Context context, Media media) {
         throw new UnsupportedOperationException("Android backend not available on desktop JVM");
     }
     static DataSource.Factory http(Map<String, String> headers) {
         throw new UnsupportedOperationException("Android backend not available on desktop JVM");
+    }
+    static Map<String, String> headers(JSONObject object) { return Collections.emptyMap(); }
+    static JSONObject put(JSONObject object, String key, Object value) {
+        try { object.put(key, value); } catch (JSONException ignored) {}
+        return object;
     }
     static <T extends Throwable> T findCause(Throwable error, Class<T> type) {
         for (Throwable t = error; t != null; t = t.getCause()) {
@@ -384,14 +529,16 @@ main(() => {
       path.join(android, "test", "com", "ntv", "player", "disc", "DiscTest.java"),
       path.join(android, "test", "com", "ntv", "player", "disc", "DiscDataSourceTest.java"),
       path.join(android, "test", "com", "ntv", "player", "TextsTest.java"),
-      // Casting / local media proxy Range parsing, ad marker helper, and loopback HTTP/1.1 proxies
+      // Casting / local media proxy Range parsing, ad marker helper, loopback HTTP/1.1 proxies, and CoverExtractor
       path.join(android, "java", "com", "ntv", "player", "ByteRange.java"),
       path.join(android, "java", "com", "ntv", "player", "AdFilter.java"),
       path.join(android, "java", "com", "ntv", "player", "CastProxy.java"),
       path.join(android, "java", "com", "ntv", "player", "LocalMediaProxy.java"),
+      path.join(android, "java", "com", "ntv", "player", "CoverExtractor.java"),
       path.join(android, "test", "com", "ntv", "player", "ByteRangeTest.java"),
       path.join(android, "test", "com", "ntv", "player", "CastProxyTest.java"),
       path.join(android, "test", "com", "ntv", "player", "LocalMediaProxyTest.java"),
+      path.join(android, "test", "com", "ntv", "player", "CoverExtractorTest.java"),
     ];
     javac({ sources, out: classesDir, work });
     const fixtures = path.join(android, "..", "tests", "fixtures", "disc");
@@ -403,7 +550,8 @@ main(() => {
     const rangeStatus = run("com.ntv.player.ByteRangeTest");
     const castStatus = run("com.ntv.player.CastProxyTest");
     const proxyStatus = run("com.ntv.player.LocalMediaProxyTest");
-    process.exitCode = discStatus || dsStatus || textsStatus || rangeStatus || castStatus || proxyStatus;
+    const coverStatus = run("com.ntv.player.CoverExtractorTest");
+    process.exitCode = discStatus || dsStatus || textsStatus || rangeStatus || castStatus || proxyStatus || coverStatus;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

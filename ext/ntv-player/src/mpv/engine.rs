@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     ptr,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
@@ -203,6 +203,26 @@ impl EngineState {
     }
 }
 
+struct MpvCallGate {
+    closed: bool,
+    active: usize,
+}
+
+struct MpvCallGuard {
+    shared: Arc<Shared>,
+}
+
+impl Drop for MpvCallGuard {
+    fn drop(&mut self) {
+        let (lock, cvar) = &self.shared.mpv_calls;
+        let mut gate = lock.lock().unwrap_or_else(|e| e.into_inner());
+        gate.active = gate.active.saturating_sub(1);
+        if gate.closed && gate.active == 0 {
+            cvar.notify_all();
+        }
+    }
+}
+
 struct Shared {
     api: &'static MpvApi,
     handle: SendHandle,
@@ -212,7 +232,37 @@ struct Shared {
     sub_cache_dir: PathBuf,
     shutting_down: AtomicBool,
     episode_gen: AtomicU64,
+    mpv_calls: (Mutex<MpvCallGate>, Condvar),
     state: Mutex<EngineState>,
+}
+
+impl Shared {
+    fn try_enter_mpv_call(self: &Arc<Self>) -> Option<MpvCallGuard> {
+        let (lock, _) = &self.mpv_calls;
+        let mut gate = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if gate.closed || self.shutting_down.load(Ordering::Acquire) {
+            return None;
+        }
+        gate.active += 1;
+        Some(MpvCallGuard {
+            shared: Arc::clone(self),
+        })
+    }
+
+    fn close_mpv_calls(&self) {
+        let (lock, _) = &self.mpv_calls;
+        let mut gate = lock.lock().unwrap_or_else(|e| e.into_inner());
+        gate.closed = true;
+    }
+
+    fn wait_mpv_calls_drained(&self) {
+        let (lock, cvar) = &self.mpv_calls;
+        let mut gate = lock.lock().unwrap_or_else(|e| e.into_inner());
+        gate.closed = true;
+        while gate.active > 0 {
+            gate = cvar.wait(gate).unwrap_or_else(|e| e.into_inner());
+        }
+    }
 }
 
 /// Active `libmpv` player instance owned by one `NtvPlayerView`.
@@ -282,6 +332,13 @@ impl MpvEngine {
             sub_cache_dir,
             shutting_down: AtomicBool::new(false),
             episode_gen: AtomicU64::new(1),
+            mpv_calls: (
+                Mutex::new(MpvCallGate {
+                    closed: false,
+                    active: 0,
+                }),
+                Condvar::new(),
+            ),
             state: Mutex::new(EngineState::new(display_hdr)),
         });
 
@@ -841,16 +898,77 @@ impl MpvEngine {
         }
     }
 
+    /// Captures the active video frame via `screenshot-to-file <tmp_path> video` on a background
+    /// thread without blocking the UI or disrupting playback, then downscales and persists it to
+    /// `<filesDir>/ntv-covers/<key>.jpg` through `CoverExtractor.finalizeCapturedCover` and emits
+    /// a `coverCaptured` event (`{ key, ok, error? }`).
+    pub(crate) fn capture_cover(&self, key: &str, tmp_path: &str) {
+        let clean_key = match crate::covers::sanitize_key(key) {
+            Ok(k) => k.to_owned(),
+            Err(err) => {
+                emit_cover_captured(&self.shared, key, false, Some(&err));
+                return;
+            }
+        };
+        if tmp_path.is_empty() {
+            emit_cover_captured(
+                &self.shared,
+                &clean_key,
+                false,
+                Some("Missing temporary capture path"),
+            );
+            return;
+        }
+        if self.shared.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        let has_surface = self
+            .surface
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some();
+        let can_capture = {
+            let st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.has_media && st.load_reported
+        };
+        if !has_surface || !can_capture {
+            emit_cover_captured(
+                &self.shared,
+                &clean_key,
+                false,
+                Some("No active video frame"),
+            );
+            return;
+        }
+
+        let shared = Arc::clone(&self.shared);
+        let tmp = tmp_path.to_owned();
+        if let Err(err) = thread::Builder::new()
+            .name("ntv-cover-capture".to_owned())
+            .spawn(move || run_capture_cover(shared, clean_key, tmp))
+        {
+            log::warn!("ntv.player: failed to spawn cover capture thread: {err}");
+            let _ = fs::remove_file(tmp_path);
+            emit_cover_captured(
+                &self.shared,
+                key,
+                false,
+                Some("Failed to start cover capture"),
+            );
+        }
+    }
+
     /// Gracefully shuts down the event thread, destroys `mpv_handle`, and frees all resources.
     ///
     /// Shutdown order prevents any use-after-free or deadlock:
     /// 1. Detach surface synchronously (`vo=null`, `wid=0`, release Surface GlobalRef).
-    /// 2. Set `shutting_down`, cancel any blocked `ntv://` reads, send `quit` + `mpv_wakeup`.
-    /// 3. Join the event loop thread so no concurrent calls touch `mpv_handle`.
+    /// 2. Set `shutting_down`, close background command gate, cancel any blocked `ntv://` reads, send `quit` + `mpv_wakeup`.
+    /// 3. Join the event loop thread and drain any in-flight background `mpv_command` calls so no concurrent calls touch `mpv_handle`.
     /// 4. Call `mpv_terminate_destroy`, reclaim `stream_user_data`, and clean cached subtitles.
     pub(crate) fn destroy(mut self) {
         self.detach_surface();
         self.shared.shutting_down.store(true, Ordering::Release);
+        self.shared.close_mpv_calls();
         self.shared.stream_ctx.cancel_all();
         let ctx = self.shared.handle.0;
         let _ = self.shared.api.command_async_args(ctx, &["quit"]);
@@ -858,6 +976,7 @@ impl MpvEngine {
         if let Some(handle) = self.event_thread.take() {
             let _ = handle.join();
         }
+        self.shared.wait_mpv_calls_drained();
         unsafe {
             (self.shared.api.terminate_destroy)(ctx);
             StreamContext::reclaim_user_data(self.stream_user_data);
@@ -907,6 +1026,8 @@ fn configure_initial_options(api: &MpvApi, ctx: *mut mpv_handle, font_dir: &str)
         ("hr-seek", "yes"),
         ("framedrop", "vo"),
         ("tls-verify", "no"),
+        ("screenshot-format", "jpg"),
+        ("screenshot-jpeg-quality", "90"),
         ("pause", "no"),
     ];
     for &(name, val) in options {
@@ -2314,6 +2435,93 @@ fn notify_view_state(shared: &Arc<Shared>) {
         }
         Ok::<_, nsh::jni::errors::Error>(())
     });
+}
+
+fn run_capture_cover(shared: Arc<Shared>, key: String, tmp_path: String) {
+    let rc = {
+        let Some(_guard) = shared.try_enter_mpv_call() else {
+            let _ = fs::remove_file(&tmp_path);
+            return;
+        };
+        shared
+            .api
+            .command_sync_args(shared.handle.0, &["screenshot-to-file", &tmp_path, "video"])
+    };
+
+    if rc != MPV_ERROR_SUCCESS {
+        let _ = fs::remove_file(&tmp_path);
+        let msg = shared.api.error_text(rc);
+        log::warn!("ntv.player: screenshot-to-file failed for {key}: {msg}");
+        emit_cover_captured(&shared, &key, false, Some(&msg));
+        return;
+    }
+
+    match finalize_captured_cover(&shared, &tmp_path, &key) {
+        Ok(()) => emit_cover_captured(&shared, &key, true, None),
+        Err(err) => {
+            let _ = fs::remove_file(&tmp_path);
+            log::warn!("ntv.player: finalizing captured cover failed for {key}: {err}");
+            emit_cover_captured(&shared, &key, false, Some(&err));
+        }
+    }
+}
+
+fn emit_cover_captured(shared: &Arc<Shared>, key: &str, ok: bool, error: Option<&str>) {
+    let payload = match error {
+        Some(msg) if !ok => json!({ "key": key, "ok": false, "error": msg }),
+        _ => json!({ "key": key, "ok": ok }),
+    };
+    emit_to_view(shared, "coverCaptured", &payload.to_string());
+}
+
+fn finalize_captured_cover(shared: &Arc<Shared>, tmp_path: &str, key: &str) -> Result<(), String> {
+    let mut env = shared
+        .vm
+        .attach_current_thread_as_daemon()
+        .map_err(|e| format!("attach_current_thread: {e}"))?;
+    let raw_json = env
+        .with_local_frame(8, |env| -> nsh::jni::errors::Result<Option<String>> {
+            let cls_ref = crate::jvm::class(env, "com.ntv.player.CoverExtractor")?;
+            let cls: &nsh::jni::objects::JClass<'_> = cls_ref.as_obj().into();
+            let jtmp = env.new_string(tmp_path)?;
+            let jkey = env.new_string(key)?;
+            let res = env.call_static_method(
+                cls,
+                "finalizeCapturedCover",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&jtmp), JValue::Object(&jkey)],
+            );
+            match res {
+                Ok(v) => {
+                    let obj = v.l()?;
+                    if obj.is_null() {
+                        Ok(None)
+                    } else {
+                        Ok(crate::jvm::read_string(env, &obj.into()))
+                    }
+                }
+                Err(err) => {
+                    if env.exception_check().unwrap_or(false) {
+                        let _ = env.exception_clear();
+                    }
+                    Err(err)
+                }
+            }
+        })
+        .map_err(|e| format!("CoverExtractor.finalizeCapturedCover JNI error: {e}"))?
+        .ok_or_else(|| "CoverExtractor.finalizeCapturedCover returned null".to_owned())?;
+
+    let value: serde_json::Value = serde_json::from_str(&raw_json)
+        .map_err(|e| format!("Invalid finalizeCapturedCover JSON: {e}"))?;
+    if value.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+        Ok(())
+    } else {
+        Err(value
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("Failed to save captured cover")
+            .to_owned())
+    }
 }
 
 fn take_proxy_error(shared: &Arc<Shared>, session_id: &str) -> Option<String> {

@@ -9,6 +9,7 @@ use nsh_core::prelude::*;
 
 mod backup_export;
 mod cast;
+mod covers;
 mod downloads;
 mod i18n;
 mod media;
@@ -23,15 +24,20 @@ mod update;
 
 pub use backup_export::{BackupExport, BackupExportResult};
 pub use cast::{Cast, CastDevice, CastDevices, CastRequest, CastState, CastStatus};
+pub use covers::{
+    CoverExtractResult, CoverFetchResult, CoverHas, CoverLayer, CoverRequest, CoverSaveResult,
+    Covers,
+};
 pub use downloads::{DownloadItem, DownloadState, DownloadTask, Downloads};
 pub use media::PlayMedia;
 pub use texts::Texts;
 pub use update::{Update, UpdateState, UpdateStatus};
 
-/// What is exported to TSX: `import { BackupExport, Cast, Downloads, Texts, Update } from "ntv-player"`.
+/// What is exported to TSX: `import { BackupExport, Cast, Covers, Downloads, Texts, Update } from "ntv-player"`.
 #[native_module("ntv-player")]
 fn native(registry: &mut Registry) {
     registry.module::<BackupExport>();
+    registry.module::<Covers>();
     registry.module::<Downloads>();
     registry.module::<Cast>();
     registry.module::<Texts>();
