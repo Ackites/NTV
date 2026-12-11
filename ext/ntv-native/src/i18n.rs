@@ -7,6 +7,7 @@ use ntv_i18n::Texts;
 
 pub(crate) static TEXTS: LazyLock<Texts> = LazyLock::new(|| {
     Texts::parse(&[
+        include_str!("../../../locales/backup.json"),
         include_str!("../../../locales/host.json"),
         include_str!("../../../locales/library.json"),
         include_str!("../../../locales/login.json"),

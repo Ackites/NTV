@@ -1,0 +1,127 @@
+{
+  "_version": 2,
+  "backup.empty_passphrase": {
+    "en": "Passphrase cannot be empty",
+    "zh": "口令不能为空"
+  },
+  "backup.payload_too_large": {
+    "en": "Backup exceeds the %{max} MB size limit",
+    "zh": "备份大小超过 %{max} MB 上限"
+  },
+  "backup.invalid_envelope": {
+    "en": "Invalid encrypted backup envelope",
+    "zh": "无效的加密备份格式"
+  },
+  "backup.not_encrypted": {
+    "en": "Backup envelope is not encrypted",
+    "zh": "该备份文件未加密"
+  },
+  "backup.unsupported_version": {
+    "en": "Unsupported backup format version: %{version}",
+    "zh": "不支持的备份格式版本：%{version}"
+  },
+  "backup.unsupported_kdf": {
+    "en": "Unsupported backup key derivation algorithm: %{kdf}",
+    "zh": "不支持的密钥派生算法：%{kdf}"
+  },
+  "backup.invalid_iterations": {
+    "en": "Invalid backup key derivation iteration count",
+    "zh": "无效的密钥派生迭代次数"
+  },
+  "backup.decrypt_failed": {
+    "en": "Incorrect passphrase or corrupted backup",
+    "zh": "口令错误或备份文件已损坏"
+  },
+  "backup.invalid_plaintext": {
+    "en": "Decrypted backup is not valid UTF-8 text",
+    "zh": "解密后的备份不是有效的 UTF-8 文本"
+  },
+  "backup.crypto_random": {
+    "en": "Failed to generate cryptographic random bytes",
+    "zh": "生成加密随机数失败"
+  },
+  "backup.encrypt_failed": {
+    "en": "Failed to encrypt backup payload",
+    "zh": "备份加密失败"
+  },
+  "backup.cancelled": {
+    "en": "Backup operation cancelled",
+    "zh": "备份操作已取消"
+  },
+  "backup.webdav_url_empty": {
+    "en": "WebDAV server URL is empty",
+    "zh": "WebDAV 服务器地址为空"
+  },
+  "backup.webdav_url_invalid": {
+    "en": "Invalid WebDAV server URL",
+    "zh": "无效的 WebDAV 服务器地址"
+  },
+  "backup.webdav_url_scheme": {
+    "en": "WebDAV URL must use http:// or https://",
+    "zh": "WebDAV 地址必须使用 http:// 或 https://"
+  },
+  "backup.webdav_url_userinfo": {
+    "en": "WebDAV URL must not contain embedded credentials",
+    "zh": "WebDAV 地址不能包含内嵌账号或密码"
+  },
+  "backup.webdav_invalid_credentials": {
+    "en": "WebDAV credentials contain invalid characters",
+    "zh": "WebDAV 账号或密码包含无效字符"
+  },
+  "backup.webdav_invalid_path": {
+    "en": "Invalid remote WebDAV file path",
+    "zh": "无效的 WebDAV 远程文件路径"
+  },
+  "backup.webdav_invalid_etag": {
+    "en": "Invalid ETag value",
+    "zh": "无效的 ETag 值"
+  },
+  "backup.webdav_timeout": {
+    "en": "WebDAV request timed out",
+    "zh": "WebDAV 请求超时"
+  },
+  "backup.webdav_network": {
+    "en": "WebDAV network error: %{reason}",
+    "zh": "WebDAV 网络错误：%{reason}"
+  },
+  "backup.webdav_auth_failed": {
+    "en": "WebDAV authentication failed (HTTP 401)",
+    "zh": "WebDAV 认证失败（HTTP 401）"
+  },
+  "backup.webdav_forbidden": {
+    "en": "WebDAV access forbidden (HTTP 403)",
+    "zh": "WebDAV 无访问权限（HTTP 403）"
+  },
+  "backup.webdav_not_found": {
+    "en": "WebDAV path not found (HTTP 404)",
+    "zh": "WebDAV 路径不存在（HTTP 404）"
+  },
+  "backup.webdav_http_status": {
+    "en": "WebDAV server returned HTTP %{status}",
+    "zh": "WebDAV 服务器返回 HTTP %{status}"
+  },
+  "backup.webdav_bad_redirect": {
+    "en": "WebDAV server returned an invalid redirect",
+    "zh": "WebDAV 服务器返回了无效的重定向地址"
+  },
+  "backup.webdav_too_many_redirects": {
+    "en": "Too many WebDAV redirects",
+    "zh": "WebDAV 重定向次数过多"
+  },
+  "backup.webdav_invalid_utf8": {
+    "en": "Remote backup file is not valid UTF-8 text",
+    "zh": "远程备份文件不是有效的 UTF-8 文本"
+  },
+  "backup.export_invalid_filename": {
+    "en": "Invalid export filename",
+    "zh": "无效的导出文件名"
+  },
+  "backup.export_no_dir": {
+    "en": "Unable to resolve local downloads directory",
+    "zh": "无法定位本地下载目录"
+  },
+  "backup.export_io": {
+    "en": "Failed to write backup file: %{reason}",
+    "zh": "写入备份文件失败：%{reason}"
+  }
+}

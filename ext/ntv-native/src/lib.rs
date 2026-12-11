@@ -7,6 +7,7 @@
 //! ([`infrastructure::worker`]) with cooperative cancellation via `PluginRef.cancel`.
 
 mod application;
+mod backup;
 // Built into the `ntv-plugin` binary with `--features cli` and compiled in unit tests as well.
 #[cfg(any(test, feature = "cli"))]
 pub mod cli;
@@ -18,6 +19,10 @@ mod stremio;
 #[cfg(test)]
 pub(crate) mod test_support;
 
+pub use backup::{
+    Backup, ExportFileResult, WebdavConfig, WebdavFileRequest, WebdavPullResult, WebdavPushRequest,
+    WebdavPushResult, WebdavTestResult,
+};
 pub use library_files::LibraryFiles;
 pub use stremio::{
     Stremio, StremioAddonCatalogRequest, StremioAddonDescriptor, StremioBehaviorHints,
@@ -61,6 +66,7 @@ fn native(registry: &mut Registry) {
     registry.module::<Themes>();
     registry.module::<LibraryFiles>();
     registry.module::<Stremio>();
+    registry.module::<Backup>();
 }
 
 /// Executes a plugin call on a worker thread in `plugin.language` with cancellation tracking.
