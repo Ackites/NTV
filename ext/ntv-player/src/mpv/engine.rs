@@ -5,7 +5,7 @@
 //! over JNI, which posts them onto the Android main thread so NSH's UI-thread contract is strictly honored.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     ffi::{CStr, CString, c_void},
     fs,
     path::{Path, PathBuf},
@@ -38,12 +38,14 @@ use crate::{
             mpv_event_property, mpv_handle, mpv_node, mpv_node_list, mpv_node_u, node_to_json,
         },
         state::{
-            self, DecoderMode, ExternalSub, QualityPref, ResizeMode, SubtitleStyle, clamp_delay,
-            clamp_rate, subtitle_margin_y,
+            self, DecoderMode, ExternalSub, QualityPref, ResizeMode, SubtitleStyle, TrackPrefs,
+            clamp_delay, clamp_rate, subtitle_margin_y,
         },
         stream::StreamContext,
         subtitle,
-        tracks::{self, InfoEmitter, MpvTrack},
+        tracks::{
+            self, AutoTrackState, Chapter, InfoEmitter, MpvSidProp, MpvTrack, SubSlot, TrackAction,
+        },
     },
 };
 
@@ -73,6 +75,9 @@ const OBS_ESTIMATED_VF_FPS: u64 = 17;
 const OBS_DECODER_DROPPED: u64 = 18;
 const OBS_VO_DROPPED: u64 = 19;
 const OBS_SPEED: u64 = 20;
+const OBS_SID: u64 = 21;
+const OBS_SECONDARY_SID: u64 = 22;
+const OBS_CHAPTER_LIST: u64 = 23;
 
 // Async set_property reply_userdata tags (dispatched on MPV_EVENT_SET_PROPERTY_REPLY).
 const REPLY_SET_HWDEC: u64 = 101;
@@ -93,6 +98,8 @@ struct EngineState {
     resize_mode: ResizeMode,
     quality: QualityPref,
     subtitle_style: SubtitleStyle,
+    track_prefs: TrackPrefs,
+    audio_night_mode: bool,
     subtitle_delay: f64,
     audio_delay: f64,
     subtitle_inset_px: f64,
@@ -112,6 +119,14 @@ struct EngineState {
     disc_track_languages: Option<BTreeMap<i64, String>>,
     tracks: Vec<MpvTrack>,
     external_subs: Vec<ExternalSub>,
+    active_sid: Option<i64>,
+    active_secondary_sid: Option<i64>,
+    auto_track: AutoTrackState,
+    primary_sub_req_gen: u64,
+    secondary_sub_req_gen: u64,
+    chapters: Vec<Chapter>,
+    last_tracks_json: Option<String>,
+    last_chapters_json: Option<String>,
     info: InfoEmitter,
     decoder_dropped: i64,
     vo_dropped: i64,
@@ -135,6 +150,8 @@ impl EngineState {
             resize_mode: ResizeMode::Fit,
             quality: QualityPref::Auto,
             subtitle_style: SubtitleStyle::default(),
+            track_prefs: TrackPrefs::default(),
+            audio_night_mode: false,
             subtitle_delay: 0.0,
             audio_delay: 0.0,
             subtitle_inset_px: 0.0,
@@ -153,6 +170,14 @@ impl EngineState {
             disc_track_languages: None,
             tracks: Vec::new(),
             external_subs: Vec::new(),
+            active_sid: None,
+            active_secondary_sid: None,
+            auto_track: AutoTrackState::default(),
+            primary_sub_req_gen: 0,
+            secondary_sub_req_gen: 0,
+            chapters: Vec::new(),
+            last_tracks_json: None,
+            last_chapters_json: None,
             info,
             decoder_dropped: 0,
             vo_dropped: 0,
@@ -366,9 +391,11 @@ impl MpvEngine {
         let (
             initial_info,
             initial_tracks,
+            initial_chapters,
             paused,
             rate,
             decoder_mode,
+            audio_night_mode,
             sub_delay,
             audio_delay,
             reset_vo,
@@ -390,6 +417,12 @@ impl MpvEngine {
             st.disc_track_languages = None;
             st.tracks.clear();
             st.external_subs = ext_subs;
+            st.active_sid = None;
+            st.active_secondary_sid = None;
+            st.auto_track.reset_for_episode();
+            st.primary_sub_req_gen = st.primary_sub_req_gen.wrapping_add(1);
+            st.secondary_sub_req_gen = st.secondary_sub_req_gen.wrapping_add(1);
+            st.chapters.clear();
             st.info.reset_for_episode();
             st.decoder_dropped = 0;
             st.vo_dropped = 0;
@@ -399,13 +432,18 @@ impl MpvEngine {
             st.last_selected_vid = None;
             st.video_reload_pending = 0;
             let info = st.info.emit_initial();
-            let tr = tracks::build_tracks_event(&st.tracks, &st.external_subs);
+            let tr = tracks::build_tracks_event(&st.tracks, &st.external_subs).to_string();
+            let ch = tracks::build_chapters_event(&st.chapters).to_string();
+            st.last_tracks_json = Some(tr.clone());
+            st.last_chapters_json = Some(ch.clone());
             (
                 info,
                 tr,
+                ch,
                 st.effective_paused(),
                 if live { 1.0 } else { st.rate },
                 st.decoder_mode,
+                st.audio_night_mode,
                 st.subtitle_delay,
                 st.audio_delay,
                 reset_vo,
@@ -431,23 +469,32 @@ impl MpvEngine {
             .set_prop_str_async(ctx, "hwdec", decoder_mode.mpv_hwdec());
         self.shared
             .api
+            .set_prop_str_async(ctx, "af", state::audio_night_mode_af(audio_night_mode));
+        self.shared
+            .api
             .set_prop_f64_async(ctx, "sub-delay", sub_delay);
         self.shared
             .api
             .set_prop_f64_async(ctx, "audio-delay", audio_delay);
-        // Reset vid to auto before loading so each new episode starts cleanly before quality pref applies.
+        // Reset track selections before loading so each episode starts cleanly before preferences apply.
         self.shared.api.set_prop_str_async(ctx, "vid", "auto");
+        self.shared.api.set_prop_str_async(ctx, "aid", "auto");
+        self.shared.api.set_prop_str_async(ctx, "sid", "auto");
+        self.shared
+            .api
+            .set_prop_str_async(ctx, "secondary-sid", "no");
         self.shared
             .api
             .command_async_args(ctx, &["loadfile", playback_url, "replace"]);
 
         emit_to_view(&self.shared, "info", &initial_info);
-        emit_to_view(&self.shared, "tracks", &initial_tracks.to_string());
+        emit_to_view(&self.shared, "tracks", &initial_tracks);
+        emit_to_view(&self.shared, "chapters", &initial_chapters);
         notify_view_state(&self.shared);
     }
 
     /// Appends external subtitles dynamically without reloading playback (deduplicated by URL),
-    /// emitting an updated `tracks` event when at least one new track is added.
+    /// emitting an updated `tracks` event and re-evaluating unmet subtitle language preferences.
     pub(crate) fn append_external_subtitles(&self, subtitles_json: &str) {
         if self.shared.shutting_down.load(Ordering::Acquire) {
             return;
@@ -456,7 +503,7 @@ impl MpvEngine {
         if incoming.is_empty() {
             return;
         }
-        let tracks_json = {
+        let (tracks_json, auto_actions) = {
             let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
             if !st.has_media {
                 return;
@@ -464,9 +511,35 @@ impl MpvEngine {
             if state::append_external_subtitles(&mut st.external_subs, &incoming) == 0 {
                 return;
             }
-            tracks::build_tracks_event(&st.tracks, &st.external_subs)
+            let actions = if st.load_reported {
+                let prefs = st.track_prefs;
+                let active_sid = st.active_sid;
+                let active_sec = st.active_secondary_sid;
+                let EngineState {
+                    tracks,
+                    external_subs,
+                    auto_track,
+                    ..
+                } = &mut *st;
+                tracks::plan_auto_track_prefs(
+                    tracks,
+                    external_subs,
+                    prefs,
+                    auto_track,
+                    active_sid,
+                    active_sec,
+                )
+            } else {
+                Vec::new()
+            };
+            let tr = tracks::build_tracks_event(&st.tracks, &st.external_subs).to_string();
+            st.last_tracks_json = Some(tr.clone());
+            (tr, actions)
         };
-        emit_to_view(&self.shared, "tracks", &tracks_json.to_string());
+        emit_to_view(&self.shared, "tracks", &tracks_json);
+        if !auto_actions.is_empty() {
+            execute_track_actions(&self.shared, auto_actions);
+        }
     }
 
     /// Stops playback and clears the current playlist entry.
@@ -477,7 +550,7 @@ impl MpvEngine {
         self.shared.episode_gen.fetch_add(1, Ordering::AcqRel);
         self.shared.stream_ctx.cancel_all();
         clear_sub_cache(&self.shared.sub_cache_dir);
-        let prev_has_media = {
+        let (prev_has_media, empty_chapters) = {
             let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
             let had_media = st.has_media;
             st.has_media = false;
@@ -489,13 +562,23 @@ impl MpvEngine {
             st.disc_track_languages = None;
             st.tracks.clear();
             st.external_subs.clear();
+            st.active_sid = None;
+            st.active_secondary_sid = None;
+            st.auto_track.reset_for_episode();
+            st.primary_sub_req_gen = st.primary_sub_req_gen.wrapping_add(1);
+            st.secondary_sub_req_gen = st.secondary_sub_req_gen.wrapping_add(1);
+            st.chapters.clear();
+            st.last_tracks_json = None;
+            st.last_chapters_json = None;
             st.info.reset_for_episode();
             st.last_selected_vid = None;
             st.video_reload_pending = 0;
-            had_media
+            let ch = tracks::build_chapters_event(&st.chapters).to_string();
+            (had_media, ch)
         };
         if prev_has_media {
             self.reset_video_output_if_attached();
+            emit_to_view(&self.shared, "chapters", &empty_chapters);
         }
         self.shared
             .api
@@ -695,6 +778,27 @@ impl MpvEngine {
         apply_subtitle_style(self.shared.api, self.shared.handle.0, style);
     }
 
+    pub(crate) fn set_track_prefs(&self, json_str: &str) {
+        let prefs = TrackPrefs::parse_json(json_str);
+        let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.track_prefs = prefs;
+    }
+
+    pub(crate) fn set_audio_night_mode(&self, enabled: bool) {
+        {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.audio_night_mode == enabled {
+                return;
+            }
+            st.audio_night_mode = enabled;
+        }
+        self.shared.api.set_prop_str_async(
+            self.shared.handle.0,
+            "af",
+            state::audio_night_mode_af(enabled),
+        );
+    }
+
     pub(crate) fn seek(&self, seconds: f64) {
         if !seconds.is_finite() {
             return;
@@ -713,59 +817,28 @@ impl MpvEngine {
     }
 
     pub(crate) fn select_track(&self, kind: &str, id: &str) {
-        let ctx = self.shared.handle.0;
-        if kind == "audio" {
-            if let Some(num) = id.strip_prefix("a:")
-                && num.parse::<i64>().is_ok()
-            {
-                self.shared.api.set_prop_str_async(ctx, "aid", num);
+        let plan = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            let plan = tracks::plan_track_selection(
+                kind,
+                id,
+                &st.tracks,
+                &st.external_subs,
+                st.active_sid,
+                st.active_secondary_sid,
+            );
+            st.auto_track.record_manual(&plan);
+            if plan.invalidate_primary_fetch {
+                st.primary_sub_req_gen = st.primary_sub_req_gen.wrapping_add(1);
             }
-            return;
-        }
-        if kind != "text" {
-            return;
-        }
-        if id.is_empty() {
-            self.shared.api.set_prop_str_async(ctx, "sid", "no");
-            return;
-        }
-        if let Some(num) = id.strip_prefix("s:") {
-            if num.parse::<i64>().is_ok() {
-                self.shared.api.set_prop_str_async(ctx, "sid", num);
+            if plan.invalidate_secondary_fetch {
+                st.secondary_sub_req_gen = st.secondary_sub_req_gen.wrapping_add(1);
             }
-            return;
-        }
-        if let Some(idx_str) = id.strip_prefix("ext:")
-            && let Ok(index) = idx_str.parse::<usize>()
-        {
-            self.select_external_subtitle(index);
-        }
-    }
-
-    fn select_external_subtitle(&self, index: usize) {
-        let (existing_sid, sub_to_fetch, stream_id, generation) = {
-            let st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(ext) = st.external_subs.get(index) else {
-                return;
-            };
-            (
-                ext.mpv_sid,
-                ext.clone(),
-                st.active_stream_id,
-                self.shared.episode_gen.load(Ordering::Acquire),
-            )
+            plan
         };
-        if let Some(sid) = existing_sid {
-            let sid_str = sid.to_string();
-            self.shared
-                .api
-                .set_prop_str_async(self.shared.handle.0, "sid", &sid_str);
-            return;
+        if !plan.actions.is_empty() {
+            execute_track_actions(&self.shared, plan.actions);
         }
-        let shared = Arc::clone(&self.shared);
-        let _ = thread::Builder::new()
-            .name("ntv-sub-fetch".to_owned())
-            .spawn(move || load_external_subtitle(shared, generation, stream_id, sub_to_fetch));
     }
 
     /// Gracefully shuts down the event thread, destroys `mpv_handle`, and frees all resources.
@@ -890,6 +963,9 @@ fn register_observers(api: &MpvApi, ctx: *mut mpv_handle) {
     );
     api.observe(ctx, OBS_VO_DROPPED, "frame-drop-count", MPV_FORMAT_INT64);
     api.observe(ctx, OBS_SPEED, "speed", MPV_FORMAT_DOUBLE);
+    api.observe(ctx, OBS_SID, "sid", MPV_FORMAT_STRING);
+    api.observe(ctx, OBS_SECONDARY_SID, "secondary-sid", MPV_FORMAT_STRING);
+    api.observe(ctx, OBS_CHAPTER_LIST, "chapter-list", MPV_FORMAT_NODE);
 }
 
 fn apply_video_quality(api: &MpvApi, ctx: *mut mpv_handle, chosen: Option<i64>) {
@@ -972,7 +1048,125 @@ fn set_string_list_prop(api: &MpvApi, ctx: *mut mpv_handle, name: &str, items: &
     }
 }
 
-fn load_external_subtitle(shared: Arc<Shared>, generation: u64, stream_id: i64, sub: ExternalSub) {
+fn execute_track_actions(shared: &Arc<Shared>, actions: Vec<TrackAction>) {
+    let ctx = shared.handle.0;
+    for action in actions {
+        match action {
+            TrackAction::SetProp(name, value) => {
+                shared.api.set_prop_str_async(ctx, name, &value);
+            }
+            TrackAction::LoadExternalSub { index, slot } => {
+                spawn_external_subtitle(shared, index, slot);
+            }
+        }
+    }
+}
+
+fn spawn_external_subtitle(shared: &Arc<Shared>, index: usize, slot: SubSlot) {
+    let (existing, sub_to_fetch, stream_id, generation, req_gen) = {
+        let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(ext) = st.external_subs.get(index).cloned() else {
+            return;
+        };
+        if let Some(sid) = ext.mpv_sid {
+            let loaded_codec = st
+                .tracks
+                .iter()
+                .find(|t| t.kind == "sub" && t.id == sid)
+                .and_then(|t| t.codec.as_deref());
+            if slot == SubSlot::Secondary
+                && (!tracks::is_secondary_supported_external(&ext, loaded_codec)
+                    || st.active_sid == Some(sid))
+            {
+                return;
+            }
+            let clear_sec_first = slot == SubSlot::Primary && st.active_secondary_sid == Some(sid);
+            (
+                Some((sid, clear_sec_first)),
+                ext,
+                st.active_stream_id,
+                shared.episode_gen.load(Ordering::Acquire),
+                0,
+            )
+        } else {
+            let req_gen = match slot {
+                SubSlot::Primary => {
+                    st.primary_sub_req_gen = st.primary_sub_req_gen.wrapping_add(1);
+                    st.primary_sub_req_gen
+                }
+                SubSlot::Secondary => {
+                    st.secondary_sub_req_gen = st.secondary_sub_req_gen.wrapping_add(1);
+                    st.secondary_sub_req_gen
+                }
+            };
+            (
+                None,
+                ext,
+                st.active_stream_id,
+                shared.episode_gen.load(Ordering::Acquire),
+                req_gen,
+            )
+        }
+    };
+    if let Some((sid, clear_sec_first)) = existing {
+        let ctx = shared.handle.0;
+        let sid_str = sid.to_string();
+        match slot {
+            SubSlot::Primary => {
+                if clear_sec_first {
+                    shared.api.set_prop_str_async(ctx, "secondary-sid", "no");
+                }
+                shared.api.set_prop_str_async(ctx, "sid", &sid_str);
+            }
+            SubSlot::Secondary => {
+                shared
+                    .api
+                    .set_prop_str_async(ctx, "secondary-sid", &sid_str);
+            }
+        }
+        return;
+    }
+    let worker_shared = Arc::clone(shared);
+    let _ = thread::Builder::new()
+        .name("ntv-sub-fetch".to_owned())
+        .spawn(move || {
+            load_external_subtitle(
+                worker_shared,
+                generation,
+                req_gen,
+                stream_id,
+                sub_to_fetch,
+                slot,
+            )
+        });
+}
+
+fn is_sub_fetch_current(
+    shared: &Arc<Shared>,
+    generation: u64,
+    req_gen: u64,
+    slot: SubSlot,
+) -> bool {
+    if shared.shutting_down.load(Ordering::Acquire)
+        || shared.episode_gen.load(Ordering::Acquire) != generation
+    {
+        return false;
+    }
+    let st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+    match slot {
+        SubSlot::Primary => st.primary_sub_req_gen == req_gen,
+        SubSlot::Secondary => st.secondary_sub_req_gen == req_gen,
+    }
+}
+
+fn load_external_subtitle(
+    shared: Arc<Shared>,
+    generation: u64,
+    req_gen: u64,
+    stream_id: i64,
+    sub: ExternalSub,
+    slot: SubSlot,
+) {
     let is_text = subtitle::is_text_format(sub.format);
     let max_bytes = if is_text {
         MAX_TEXT_SUB_BYTES
@@ -1000,9 +1194,7 @@ fn load_external_subtitle(shared: Arc<Shared>, generation: u64, stream_id: i64, 
             return;
         }
     };
-    if shared.shutting_down.load(Ordering::Acquire)
-        || shared.episode_gen.load(Ordering::Acquire) != generation
-    {
+    if !is_sub_fetch_current(&shared, generation, req_gen, slot) {
         return;
     }
 
@@ -1021,6 +1213,15 @@ fn load_external_subtitle(shared: Arc<Shared>, generation: u64, stream_id: i64, 
             return;
         }
     };
+
+    // Guard against extensionless URLs that sniffed as bitmap PGS/VobSub when requested for secondary slot.
+    if slot == SubSlot::Secondary && !subtitle::is_text_format(prepared.format) {
+        log::warn!(
+            "ntv.player: skipping bitmap external subtitle {} for secondary-sid",
+            sub.url
+        );
+        return;
+    }
 
     let ext = subtitle::file_extension(prepared.format);
     let stem = format!("g{generation}-{}", sub.index);
@@ -1048,37 +1249,137 @@ fn load_external_subtitle(shared: Arc<Shared>, generation: u64, stream_id: i64, 
         let _ = fs::write(&companion_path, &sub_bytes);
     }
 
-    if shared.shutting_down.load(Ordering::Acquire)
-        || shared.episode_gen.load(Ordering::Acquire) != generation
-    {
+    if !is_sub_fetch_current(&shared, generation, req_gen, slot) {
         return;
     }
 
+    let ctx = shared.handle.0;
     let path_str = path.to_string_lossy().into_owned();
     let title = sub.name.as_deref().unwrap_or("");
     let lang = sub.language.as_deref().unwrap_or("");
-    let rc = shared.api.command_sync_args(
-        shared.handle.0,
-        &["sub-add", &path_str, "select", title, lang],
-    );
-    if rc != MPV_ERROR_SUCCESS {
-        log::warn!(
-            "ntv.player: sub-add failed for {}: {}",
-            path_str,
-            shared.api.error_text(rc)
-        );
-        return;
-    }
 
-    if let Some(sid) = shared.api.get_prop_i64(shared.handle.0, "sid") {
+    // Reuse an existing mpv sid if another worker loaded the same sidecar concurrently.
+    let existing_sid = {
+        let st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        if shared.episode_gen.load(Ordering::Acquire) != generation {
+            return;
+        }
+        st.external_subs.get(sub.index).and_then(|e| e.mpv_sid)
+    };
+
+    let assigned_sid = match (slot, existing_sid) {
+        (SubSlot::Primary, Some(sid)) => {
+            let clear_sec = {
+                let st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.active_secondary_sid == Some(sid)
+            };
+            if clear_sec {
+                shared.api.set_prop_str(ctx, "secondary-sid", "no");
+            }
+            shared.api.set_prop_str(ctx, "sid", &sid.to_string());
+            Some(sid)
+        }
+        (SubSlot::Secondary, Some(sid)) => {
+            let collides = {
+                let st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                st.active_sid == Some(sid)
+            };
+            if collides {
+                return;
+            }
+            shared
+                .api
+                .set_prop_str(ctx, "secondary-sid", &sid.to_string());
+            Some(sid)
+        }
+        (SubSlot::Primary, None) => {
+            let prev_sub_ids = current_sub_ids(&shared);
+            let rc = shared
+                .api
+                .command_sync_args(ctx, &["sub-add", &path_str, "select", title, lang]);
+            if rc != MPV_ERROR_SUCCESS {
+                log::warn!(
+                    "ntv.player: sub-add (select) failed for {}: {}",
+                    path_str,
+                    shared.api.error_text(rc)
+                );
+                return;
+            }
+            shared.api.get_prop_i64(ctx, "sid").or_else(|| {
+                let list = shared
+                    .api
+                    .get_prop_node_json(ctx, "track-list")
+                    .map(|raw| tracks::parse_track_list(&raw))
+                    .unwrap_or_default();
+                tracks::resolve_added_external_sub_id(&list, &path_str, &prev_sub_ids)
+            })
+        }
+        (SubSlot::Secondary, None) => {
+            let prev_sub_ids = current_sub_ids(&shared);
+            // Use `cached` so loading the secondary external subtitle never hijacks primary `sid`.
+            let rc = shared
+                .api
+                .command_sync_args(ctx, &["sub-add", &path_str, "cached", title, lang]);
+            if rc != MPV_ERROR_SUCCESS {
+                log::warn!(
+                    "ntv.player: sub-add (cached) failed for {}: {}",
+                    path_str,
+                    shared.api.error_text(rc)
+                );
+                return;
+            }
+            let added = shared
+                .api
+                .get_prop_node_json(ctx, "track-list")
+                .map(|raw| tracks::parse_track_list(&raw))
+                .and_then(|list| {
+                    tracks::resolve_added_external_sub_id(&list, &path_str, &prev_sub_ids)
+                });
+            let Some(new_sid) = added else {
+                log::warn!(
+                    "ntv.player: unable to resolve mpv track id for cached secondary subtitle {}",
+                    path_str
+                );
+                return;
+            };
+            // Always record the assigned mpv_sid for this episode so future selections reuse it.
+            let should_activate = {
+                let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                if shared.episode_gen.load(Ordering::Acquire) != generation {
+                    return;
+                }
+                if let Some(entry) = st.external_subs.get_mut(sub.index) {
+                    entry.mpv_sid = Some(new_sid);
+                }
+                st.secondary_sub_req_gen == req_gen && st.active_sid != Some(new_sid)
+            };
+            if !should_activate {
+                return;
+            }
+            shared
+                .api
+                .set_prop_str(ctx, "secondary-sid", &new_sid.to_string());
+            Some(new_sid)
+        }
+    };
+
+    if let Some(sid) = assigned_sid {
         let mut parsed = shared
             .api
-            .get_prop_node_json(shared.handle.0, "track-list")
+            .get_prop_node_json(ctx, "track-list")
             .map(|raw_tracks| tracks::parse_track_list(&raw_tracks));
+        let sid_hint = shared
+            .api
+            .get_prop_str(ctx, "sid")
+            .and_then(|s| tracks::parse_mpv_sid(&s).id());
+        let sec_hint = shared
+            .api
+            .get_prop_str(ctx, "secondary-sid")
+            .and_then(|s| tracks::parse_mpv_sid(&s).id());
         if parsed.as_ref().is_some_and(|list| !list.is_empty()) {
             ensure_disc_track_languages(&shared);
         }
-        let tracks_json = {
+        let (tracks_json, auto_actions) = {
             let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
             if shared.episode_gen.load(Ordering::Acquire) != generation {
                 return;
@@ -1090,12 +1391,58 @@ fn load_external_subtitle(shared: Arc<Shared>, generation: u64, stream_id: i64, 
                 if let Some(langs) = st.disc_track_languages.as_ref() {
                     tracks::enrich_track_languages(&mut list, langs);
                 }
+                tracks::normalize_sub_main_selection(&mut list, sid_hint, sec_hint);
+                let (p, s) = tracks::active_sub_ids(&list);
+                st.active_sid = p;
+                st.active_secondary_sid = s;
                 st.tracks = list;
             }
-            tracks::build_tracks_event(&st.tracks, &st.external_subs)
+            let actions = if slot == SubSlot::Primary && st.load_reported {
+                let prefs = st.track_prefs;
+                let active_sid = st.active_sid;
+                let active_sec = st.active_secondary_sid;
+                let EngineState {
+                    tracks,
+                    external_subs,
+                    auto_track,
+                    ..
+                } = &mut *st;
+                tracks::plan_auto_track_prefs(
+                    tracks,
+                    external_subs,
+                    prefs,
+                    auto_track,
+                    active_sid,
+                    active_sec,
+                )
+            } else {
+                Vec::new()
+            };
+            let tr = tracks::build_tracks_event(&st.tracks, &st.external_subs).to_string();
+            st.last_tracks_json = Some(tr.clone());
+            (tr, actions)
         };
-        emit_to_view(&shared, "tracks", &tracks_json.to_string());
+        emit_to_view(&shared, "tracks", &tracks_json);
+        if !auto_actions.is_empty() {
+            execute_track_actions(&shared, auto_actions);
+        }
     }
+}
+
+fn current_sub_ids(shared: &Arc<Shared>) -> HashSet<i64> {
+    if let Some(raw) = shared.api.get_prop_node_json(shared.handle.0, "track-list") {
+        return tracks::parse_track_list(&raw)
+            .into_iter()
+            .filter(|t| t.kind == "sub")
+            .map(|t| t.id)
+            .collect();
+    }
+    let st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+    st.tracks
+        .iter()
+        .filter(|t| t.kind == "sub")
+        .map(|t| t.id)
+        .collect()
 }
 
 fn clear_sub_cache(dir: &Path) {
@@ -1184,13 +1531,23 @@ fn handle_file_loaded(shared: &Arc<Shared>) {
     let mut parsed_tracks = api
         .get_prop_node_json(ctx, "track-list")
         .map(|node| tracks::parse_track_list(&node));
+    let sid_hint = api
+        .get_prop_str(ctx, "sid")
+        .and_then(|s| tracks::parse_mpv_sid(&s).id());
+    let sec_sid_hint = api
+        .get_prop_str(ctx, "secondary-sid")
+        .and_then(|s| tracks::parse_mpv_sid(&s).id());
+    let parsed_chapters = api
+        .get_prop_node_json(ctx, "chapter-list")
+        .map(|node| tracks::parse_chapters(&node))
+        .unwrap_or_default();
     if parsed_tracks.as_ref().is_some_and(|list| !list.is_empty()) {
         ensure_disc_track_languages(shared);
     }
     let hwdec_current = api.get_prop_str(ctx, "hwdec-current").unwrap_or_default();
     let video_codec = api.get_prop_str(ctx, "video-codec");
 
-    let (should_emit_load, tracks_json, info_json, chosen_vid) = {
+    let (should_emit_load, tracks_json, chapters_json, info_json, chosen_vid, auto_actions) = {
         let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
         st.duration_sec = duration;
         st.buffering = false;
@@ -1206,6 +1563,10 @@ fn handle_file_loaded(shared: &Arc<Shared>) {
             if let Some(langs) = st.disc_track_languages.as_ref() {
                 tracks::enrich_track_languages(&mut list, langs);
             }
+            tracks::normalize_sub_main_selection(&mut list, sid_hint, sec_sid_hint);
+            let (p_sid, s_sid) = tracks::active_sub_ids(&list);
+            st.active_sid = p_sid;
+            st.active_secondary_sid = s_sid;
             if let Some(vid) = list
                 .iter()
                 .find(|t| t.kind == "video" && t.selected)
@@ -1221,16 +1582,50 @@ fn handle_file_loaded(shared: &Arc<Shared>) {
         } else {
             None
         };
+        let auto_actions = {
+            let prefs = st.track_prefs;
+            let active_sid = st.active_sid;
+            let active_sec = st.active_secondary_sid;
+            let EngineState {
+                tracks,
+                external_subs,
+                auto_track,
+                ..
+            } = &mut *st;
+            tracks::plan_auto_track_prefs(
+                tracks,
+                external_subs,
+                prefs,
+                auto_track,
+                active_sid,
+                active_sec,
+            )
+        };
+        let tr = tracks::build_tracks_event(&st.tracks, &st.external_subs).to_string();
+        st.last_tracks_json = Some(tr.clone());
+        st.chapters = parsed_chapters;
+        let ch_str = tracks::build_chapters_event(&st.chapters).to_string();
+        let ch_emit = if st.last_chapters_json.as_deref() != Some(ch_str.as_str()) {
+            st.last_chapters_json = Some(ch_str.clone());
+            Some(ch_str)
+        } else {
+            None
+        };
         (
             emit_load,
-            tracks::build_tracks_event(&st.tracks, &st.external_subs),
+            tr,
+            ch_emit,
             st.info.emit_immediate(),
             chosen,
+            auto_actions,
         )
     };
 
     if chosen_vid.is_some() {
         apply_video_quality(api, ctx, chosen_vid);
+    }
+    if !auto_actions.is_empty() {
+        execute_track_actions(shared, auto_actions);
     }
 
     emit_to_view(shared, "buffer", r#"{"isBuffering":false}"#);
@@ -1241,7 +1636,10 @@ fn handle_file_loaded(shared: &Arc<Shared>) {
         });
         emit_to_view(shared, "load", &payload.to_string());
     }
-    emit_to_view(shared, "tracks", &tracks_json.to_string());
+    emit_to_view(shared, "tracks", &tracks_json);
+    if let Some(ch) = chapters_json {
+        emit_to_view(shared, "chapters", &ch);
+    }
     if let Some(info) = info_json {
         emit_to_view(shared, "info", &info);
     }
@@ -1484,11 +1882,19 @@ fn handle_property_change(shared: &Arc<Shared>, obs_id: u64, data: *mut c_void) 
             if !parsed.is_empty() {
                 ensure_disc_track_languages(shared);
             }
-            let (tracks_json, chosen_vid) = {
+            let (tracks_json, chosen_vid, auto_actions) = {
                 let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(langs) = st.disc_track_languages.as_ref() {
                     tracks::enrich_track_languages(&mut parsed, langs);
                 }
+                tracks::normalize_sub_main_selection(
+                    &mut parsed,
+                    st.active_sid,
+                    st.active_secondary_sid,
+                );
+                let (p_sid, s_sid) = tracks::active_sub_ids(&parsed);
+                st.active_sid = p_sid;
+                st.active_secondary_sid = s_sid;
                 if let Some(vid) = parsed
                     .iter()
                     .find(|t| t.kind == "video" && t.selected)
@@ -1505,15 +1911,126 @@ fn handle_property_change(shared: &Arc<Shared>, obs_id: u64, data: *mut c_void) 
                 } else {
                     None
                 };
-                (
-                    tracks::build_tracks_event(&st.tracks, &st.external_subs),
-                    chosen,
-                )
+                let actions = if st.load_reported {
+                    let prefs = st.track_prefs;
+                    let active_sid = st.active_sid;
+                    let active_sec = st.active_secondary_sid;
+                    let EngineState {
+                        tracks,
+                        external_subs,
+                        auto_track,
+                        ..
+                    } = &mut *st;
+                    tracks::plan_auto_track_prefs(
+                        tracks,
+                        external_subs,
+                        prefs,
+                        auto_track,
+                        active_sid,
+                        active_sec,
+                    )
+                } else {
+                    Vec::new()
+                };
+                let tr = tracks::build_tracks_event(&st.tracks, &st.external_subs).to_string();
+                let tr_emit = if st.last_tracks_json.as_deref() != Some(tr.as_str()) {
+                    st.last_tracks_json = Some(tr.clone());
+                    Some(tr)
+                } else {
+                    None
+                };
+                (tr_emit, chosen, actions)
             };
             if chosen_vid.is_some() {
                 apply_video_quality(shared.api, shared.handle.0, chosen_vid);
             }
-            emit_to_view(shared, "tracks", &tracks_json.to_string());
+            if !auto_actions.is_empty() {
+                execute_track_actions(shared, auto_actions);
+            }
+            if let Some(tr) = tracks_json {
+                emit_to_view(shared, "tracks", &tr);
+            }
+        }
+        OBS_SID | OBS_SECONDARY_SID => {
+            let parsed = if prop.format == MPV_FORMAT_STRING && !prop.data.is_null() {
+                tracks::parse_mpv_sid(&read_prop_string(prop.data))
+            } else {
+                return;
+            };
+            let next_sid = match parsed {
+                MpvSidProp::Auto => return,
+                MpvSidProp::Off => None,
+                MpvSidProp::Id(id) => Some(id),
+            };
+            let tracks_json = {
+                let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                if !st.has_media {
+                    return;
+                }
+                let changed = if obs_id == OBS_SID {
+                    if st.active_sid == next_sid {
+                        false
+                    } else {
+                        st.active_sid = next_sid;
+                        true
+                    }
+                } else if st.active_secondary_sid == next_sid {
+                    false
+                } else {
+                    st.active_secondary_sid = next_sid;
+                    true
+                };
+                if !changed {
+                    return;
+                }
+                if let Some(id) = next_sid
+                    && !st.tracks.iter().any(|t| t.kind == "sub" && t.id == id)
+                {
+                    // Wait for the accompanying `track-list` event before emitting an unseen track ID.
+                    return;
+                }
+                let p_sid = st.active_sid;
+                let s_sid = st.active_secondary_sid;
+                tracks::sync_sub_selection(&mut st.tracks, p_sid, s_sid);
+                let tr = tracks::build_tracks_event(&st.tracks, &st.external_subs).to_string();
+                if st.last_tracks_json.as_deref() != Some(tr.as_str()) {
+                    st.last_tracks_json = Some(tr.clone());
+                    Some(tr)
+                } else {
+                    None
+                }
+            };
+            if let Some(tr) = tracks_json {
+                emit_to_view(shared, "tracks", &tr);
+            }
+        }
+        OBS_CHAPTER_LIST => {
+            let parsed = if prop.format == MPV_FORMAT_NODE && !prop.data.is_null() {
+                let node = unsafe { &*(prop.data as *const mpv_node) };
+                let val = unsafe { node_to_json(node) };
+                tracks::parse_chapters(&val)
+            } else if prop.format == MPV_FORMAT_NONE {
+                Vec::new()
+            } else {
+                return;
+            };
+            let chapters_json = {
+                let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                if !st.has_media {
+                    return;
+                }
+                st.chapters = parsed;
+                let ch = tracks::build_chapters_event(&st.chapters).to_string();
+                if st.last_chapters_json.as_deref() != Some(ch.as_str()) {
+                    st.last_chapters_json = Some(ch.clone());
+                    Some(ch)
+                } else {
+                    None
+                }
+            };
+            if let Some(ch) = chapters_json {
+                emit_to_view(shared, "chapters", &ch);
+            }
         }
         OBS_VIDEO_PARAMS if prop.format == MPV_FORMAT_NODE && !prop.data.is_null() => {
             let val = unsafe { node_to_json(&*(prop.data as *const mpv_node)) };

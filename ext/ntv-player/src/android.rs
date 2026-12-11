@@ -100,10 +100,11 @@ impl NativeComponent for Player {
         }
         let view = self.view.as_obj();
         match name {
-            "media" | "subtitleStyle" | "session" | "cast" => {
+            "media" | "subtitleStyle" | "trackPrefs" | "session" | "cast" => {
                 let method = match name {
                     "media" => "setMedia",
                     "subtitleStyle" => "setSubtitleStyle",
+                    "trackPrefs" => "setTrackPrefs",
                     "session" => "setSession",
                     _ => "setCast",
                 };
@@ -146,15 +147,14 @@ impl NativeComponent for Player {
                 let mode = value.and_then(JsonValue::as_str).unwrap_or("auto");
                 call_with_string(env, view, "setDecoderMode", mode);
             }
-            "paused" => {
-                let paused = value.and_then(JsonValue::as_bool).unwrap_or(false);
-                call_void(
-                    env,
-                    view,
-                    "setPaused",
-                    "(Z)V",
-                    &[JValue::Bool(u8::from(paused))],
-                );
+            "paused" | "audioNightMode" => {
+                let method = if name == "paused" {
+                    "setPaused"
+                } else {
+                    "setAudioNightMode"
+                };
+                let flag = value.and_then(JsonValue::as_bool).unwrap_or(false);
+                call_void(env, view, method, "(Z)V", &[JValue::Bool(u8::from(flag))]);
             }
             _ => {}
         }
@@ -771,6 +771,32 @@ extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvSetSubtitleStyle<'
         && let Some(json) = jvm::read_string(&mut env, &json)
     {
         engine.set_subtitle_style(&json);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvSetTrackPrefs<'local>(
+    mut env: JNIEnv<'local>,
+    _: JClass<'local>,
+    mpv_handle: jlong,
+    json: JString<'local>,
+) {
+    if let Some(engine) = unsafe { engine_ref(mpv_handle) }
+        && let Some(json) = jvm::read_string(&mut env, &json)
+    {
+        engine.set_track_prefs(&json);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvSetAudioNightMode<'local>(
+    _: JNIEnv<'local>,
+    _: JClass<'local>,
+    mpv_handle: jlong,
+    enabled: jboolean,
+) {
+    if let Some(engine) = unsafe { engine_ref(mpv_handle) } {
+        engine.set_audio_night_mode(enabled != 0);
     }
 }
 

@@ -2,7 +2,7 @@
 // The props match set_prop in ext/ntv-player/src/android.rs and the events match emit in NtvPlayerView.java.
 // media is this episode (URL, headers, transfer settings): the same key with only a new URL or headers is a renewal, where the player does not reload but carries on;
 // an expired range transfer link sends expired and the playback page resolves a new URL and hands back media with the same key.
-// Commands: ref.command("seek", seconds), ref.command("selectTrack", { type, id }) (an empty subtitle id turns them off),
+// Commands: ref.command("seek", seconds), ref.command("selectTrack", { type, id }) (type is "audio" | "text" | "secondary-text" | "video"; an empty subtitle id turns that slot off),
 // ref.command("addSubtitles", subtitles) (dynamically appends external subtitles without reloading playback),
 // and ref.command("brightness", 0 to 1, a negative value following the system again) plus ref.command("volume", 0 to 1).
 // Background playback: a session hooks up the system media session and foreground service (the media notification, lock screen control and playback in the background with the screen off);
@@ -10,7 +10,7 @@
 // Subtitles are drawn natively (bitmap subtitles, the source's styling) and TSX only gives the height to keep clear (subtitleInset).
 import { nativeComponent } from "nsh";
 import type { CastState, PlayMedia } from "ntv-player";
-import type { DecoderMode, Quality, ResizeMode } from "../store/player-prefs";
+import type { DecoderMode, Quality, ResizeMode, TrackPrefs } from "../store/player-prefs";
 
 export interface VideoPlayerProps {
   /** This episode; null stops it. */
@@ -31,6 +31,10 @@ export interface VideoPlayerProps {
   quality?: Quality;
   /** The font size multiplier and background of text subtitles (bitmap subtitles and ASS are unaffected). */
   subtitleStyle?: { scale: number; box: boolean };
+  /** Language auto-selection preferences for audio, primary subtitle, and secondary subtitle tracks. */
+  trackPrefs?: TrackPrefs;
+  /** Enables dynamic range compression (`dynaudnorm`) for night-mode audio leveling; false by default. */
+  audioNightMode?: boolean;
   /** The now-playing information (shown in the media notification and on the lock screen); null means none, so the notification goes away and there is no background playback. */
   session?: PlaybackInfo | null;
   /** The casting TV's state, shown in the notification and on the lock screen and controlling the TV; null for local playback. */
@@ -60,11 +64,37 @@ export type MediaAction =
   | { action: "skip"; delta: number }
   | { action: "next" };
 
+/** Target track slot for `ref.command("selectTrack", { type, id })`. */
+export type TrackSelectKind = "audio" | "text" | "secondary-text" | "video";
+
+/** Arguments passed to `ref.command("selectTrack", args)`. */
+export interface SelectTrackArgs {
+  type: TrackSelectKind;
+  id: string;
+}
+
 /** One audio track or subtitle: the id is only valid within this episode. */
 export interface Track {
   id: string;
   label: string;
   selected: boolean;
+  /** Whether this subtitle track supports secondary dual-subtitle rendering (`secondary-sid`, text-only in mpv). */
+  secondarySupported?: boolean;
+  /** Whether this subtitle track is currently active in the secondary slot (`secondary-sid`). */
+  secondarySelected?: boolean;
+}
+
+/** Classification for container chapters recognized as opening/intro or ending/outro segments. */
+export type ChapterKind = "intro" | "outro";
+
+/** One chapter marker parsed from container metadata (`chapter-list`), sorted ascending by `time`. */
+export interface Chapter {
+  /** Chapter title when provided by the container. */
+  title?: string;
+  /** Start timestamp in seconds (>= 0). */
+  time: number;
+  /** Optional intro/outro classification when the title matches standard OP/ED markers. */
+  kind?: ChapterKind;
 }
 
 /** The video information (the "info" in the playback settings): an unknown number is 0 and an unknown text an empty string. */
@@ -104,8 +134,10 @@ export interface VideoPlayerEvents {
   /** `reason`: a reason the player can show the user directly (an SMB login failure, say), sometimes preferred for display. */
   error: { message: string; code?: string; status?: number; reason?: string };
   end: Record<string, never>;
-  /** A track change (after loading or switching): the audio and subtitle lists, with textOff for no subtitle selected, and video holding the selectable heights (highest first, empty with a single level). */
-  tracks: { audio: Track[]; text: Track[]; textOff: boolean; video: number[] };
+  /** A track change (after loading or switching): the audio and subtitle lists, with textOff/secondaryTextOff for each subtitle slot, and video holding the selectable heights (highest first, empty with a single level). */
+  tracks: { audio: Track[]; text: Track[]; textOff: boolean; secondaryTextOff: boolean; video: number[] };
+  /** Video chapter markers parsed from container metadata (`chapter-list`), cleared to empty on new episode load or stop. */
+  chapters: { chapters: Chapter[] };
   /** The formats playing, the decoders, the dropped frames and the screen's HDR capabilities, reported on change (an empty one comes first after a new episode). */
   info: StreamInfo;
   /** The current brightness and volume (0 to 1), reported on creation and after every adjustment. */
@@ -129,6 +161,8 @@ export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>(
     "audioDelay",
     "quality",
     "subtitleStyle",
+    "trackPrefs",
+    "audioNightMode",
     "session",
     "cast",
   ],
@@ -140,6 +174,7 @@ export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>(
     "error",
     "end",
     "tracks",
+    "chapters",
     "info",
     "levels",
     "media",

@@ -251,6 +251,14 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
         if (mpvHandle != 0) nativeMpvSetSubtitleStyle(mpvHandle, json == null ? "" : json);
     }
 
+    public void setTrackPrefs(String json) {
+        if (mpvHandle != 0) nativeMpvSetTrackPrefs(mpvHandle, json == null ? "" : json);
+    }
+
+    public void setAudioNightMode(boolean enabled) {
+        if (mpvHandle != 0) nativeMpvSetAudioNightMode(mpvHandle, enabled);
+    }
+
     public void setSession(String json) {
         if (released) return;
         session.setInfo(json);
@@ -713,6 +721,8 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
     private static native void nativeMpvSetAudioDelay(long mpvHandle, double seconds);
     private static native void nativeMpvSetQuality(long mpvHandle, String quality);
     private static native void nativeMpvSetSubtitleStyle(long mpvHandle, String json);
+    private static native void nativeMpvSetTrackPrefs(long mpvHandle, String json);
+    private static native void nativeMpvSetAudioNightMode(long mpvHandle, boolean enabled);
     private static native void nativeMpvSeek(long mpvHandle, double seconds);
     private static native void nativeMpvSelectTrack(long mpvHandle, String type, String id);
     private static native void nativeMpvDestroy(long mpvHandle);

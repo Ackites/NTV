@@ -1,11 +1,13 @@
-//! Parses `libmpv` `track-list`, `video-params`, and `audio-params` into NTV's `tracks` and `info` events.
+//! Parses `libmpv` `track-list`, `chapter-list`, `video-params`, and `audio-params` into NTV's
+//! `tracks`, `chapters`, and `info` events, and computes dual-subtitle / language-preference plans.
 //!
 //! Pure data transformation over `serde_json::Value` (populated from `MPV_FORMAT_NODE` on Android) so every
-//! codec name, channel label, HDR range, language display name, quality tier selection, and track menu mapping
-//! is unit-tested on the host.
+//! codec name, channel label, HDR range, language display name, dual-subtitle rule, preference matcher,
+//! chapter classification, quality tier selection, and track menu mapping is unit-tested on the host.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -14,7 +16,10 @@ use serde_json::{Value, json};
 
 use crate::{
     i18n::tr,
-    mpv::state::{ExternalSub, QualityPref},
+    mpv::state::{
+        AudioLangPref, ExternalSub, QualityPref, SecondarySubtitleLangPref, SubtitleLangPref,
+        TrackPrefs,
+    },
 };
 
 /// One selectable track parsed from `mpv`'s `track-list` node.
@@ -26,7 +31,12 @@ pub(crate) struct MpvTrack {
     pub(crate) lang: Option<String>,
     pub(crate) codec: Option<String>,
     pub(crate) selected: bool,
+    /// `mpv` `main-selection` index when selected (`Some(0)` = primary `sid`, `Some(1)` = secondary `secondary-sid`).
+    pub(crate) main_selection: Option<i64>,
+    pub(crate) is_default: bool,
+    pub(crate) is_forced: bool,
     pub(crate) external: bool,
+    pub(crate) external_filename: Option<String>,
     /// Demuxer-assigned stream ID (for MPEG-TS / Blu-ray M2TS, the elementary stream PID).
     pub(crate) demux_id: Option<i64>,
     pub(crate) demux_h: i64,
@@ -55,10 +65,14 @@ pub(crate) fn parse_track_list(node: &Value) -> Vec<MpvTrack> {
                     .get("selected")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                main_selection: obj.get("main-selection").and_then(Value::as_i64),
+                is_default: obj.get("default").and_then(Value::as_bool).unwrap_or(false),
+                is_forced: obj.get("forced").and_then(Value::as_bool).unwrap_or(false),
                 external: obj
                     .get("external")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                external_filename: non_empty_str(obj.get("external-filename")),
                 demux_id: obj.get("demux-id").and_then(Value::as_i64),
                 demux_h: obj.get("demux-h").and_then(Value::as_i64).unwrap_or(0),
                 demux_bitrate: obj
@@ -72,6 +86,203 @@ pub(crate) fn parse_track_list(node: &Value) -> Vec<MpvTrack> {
             })
         })
         .collect()
+}
+
+/// Parsed string value of `libmpv`'s `sid` / `secondary-sid` choice property.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MpvSidProp {
+    Id(i64),
+    Off,
+    Auto,
+}
+
+impl MpvSidProp {
+    /// Extracts a concrete track ID (`Some(id)`), or `None` when off or auto.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) fn id(self) -> Option<i64> {
+        match self {
+            Self::Id(id) => Some(id),
+            Self::Off | Self::Auto => None,
+        }
+    }
+}
+
+/// Parses `libmpv`'s string representation of `sid` / `secondary-sid`:
+/// - `"no"` / `"false"` / `"0"` -> [`MpvSidProp::Off`]
+/// - positive integer -> [`MpvSidProp::Id`]
+/// - `"auto"` / other -> [`MpvSidProp::Auto`]
+pub(crate) fn parse_mpv_sid(raw: &str) -> MpvSidProp {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("no") || trimmed.eq_ignore_ascii_case("false") || trimmed == "0"
+    {
+        return MpvSidProp::Off;
+    }
+    if let Ok(id) = trimmed.parse::<i64>()
+        && id > 0
+    {
+        return MpvSidProp::Id(id);
+    }
+    MpvSidProp::Auto
+}
+
+/// Whether an embedded subtitle track's codec supports mpv's plain-text `secondary-sid` rendering.
+///
+/// Bitmap subtitle formats (`hdmv_pgs_subtitle`, `dvd_subtitle`, `dvb_subtitle`, `xsub`) cannot render
+/// reliably in mpv's secondary slot and are excluded from secondary selection.
+pub(crate) fn is_secondary_supported_codec(codec: Option<&str>) -> bool {
+    let Some(raw) = codec else {
+        return true;
+    };
+    !matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "hdmv_pgs_subtitle"
+            | "dvd_subtitle"
+            | "dvb_subtitle"
+            | "xsub"
+            | "pgssub"
+            | "dvdsub"
+            | "dvbsub"
+    )
+}
+
+/// Whether an external subtitle entry is eligible for `secondary-sid`, checking both pre-fetch metadata
+/// (explicit format / URL extension) and the probed mpv codec once loaded.
+pub(crate) fn is_secondary_supported_external(
+    ext: &ExternalSub,
+    loaded_codec: Option<&str>,
+) -> bool {
+    ext.supports_secondary_by_metadata() && is_secondary_supported_codec(loaded_codec)
+}
+
+/// Normalizes subtitle `main_selection` (`0` = primary, `1` = secondary) when a `track-list` snapshot omits
+/// `main-selection` fields, using observed `sid` / `secondary-sid` values as disambiguation hints.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn normalize_sub_main_selection(
+    tracks: &mut [MpvTrack],
+    hint_primary: Option<i64>,
+    hint_secondary: Option<i64>,
+) {
+    let has_explicit = tracks
+        .iter()
+        .any(|t| t.kind == "sub" && t.selected && t.main_selection.is_some());
+    if has_explicit {
+        // If mpv emitted `main-selection: 1` for secondary and omitted `main-selection` on the primary track,
+        // normalize the remaining selected subtitle track to `Some(0)`.
+        let has_zero = tracks
+            .iter()
+            .any(|t| t.kind == "sub" && t.selected && t.main_selection == Some(0));
+        if !has_zero {
+            for t in tracks.iter_mut() {
+                if t.kind == "sub" && t.selected && t.main_selection.is_none() {
+                    t.main_selection = Some(0);
+                    break;
+                }
+            }
+        }
+        return;
+    }
+
+    let selected_ids: Vec<i64> = tracks
+        .iter()
+        .filter(|t| t.kind == "sub" && t.selected)
+        .map(|t| t.id)
+        .collect();
+    if selected_ids.is_empty() {
+        return;
+    }
+    let (primary, secondary) = if selected_ids.len() == 1 {
+        let only = selected_ids[0];
+        if hint_primary.is_none() && hint_secondary == Some(only) {
+            (None, Some(only))
+        } else {
+            (Some(only), None)
+        }
+    } else {
+        let primary = hint_primary
+            .filter(|id| selected_ids.contains(id))
+            .unwrap_or(selected_ids[0]);
+        let secondary = hint_secondary
+            .filter(|id| *id != primary && selected_ids.contains(id))
+            .or_else(|| selected_ids.iter().copied().find(|&id| id != primary));
+        (Some(primary), secondary)
+    };
+    sync_sub_selection(tracks, primary, secondary);
+}
+
+/// Applies explicit `(primary_sid, secondary_sid)` selection state onto `tracks`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn sync_sub_selection(
+    tracks: &mut [MpvTrack],
+    primary_sid: Option<i64>,
+    secondary_sid: Option<i64>,
+) {
+    let secondary_sid = secondary_sid.filter(|&id| Some(id) != primary_sid);
+    for t in tracks.iter_mut() {
+        if t.kind != "sub" {
+            continue;
+        }
+        if Some(t.id) == primary_sid {
+            t.selected = true;
+            t.main_selection = Some(0);
+        } else if Some(t.id) == secondary_sid {
+            t.selected = true;
+            t.main_selection = Some(1);
+        } else {
+            t.selected = false;
+            t.main_selection = None;
+        }
+    }
+}
+
+/// Extracts `(primary_sid, secondary_sid)` from parsed `track-list` using `main-selection` (`0` vs `1`).
+pub(crate) fn active_sub_ids(tracks: &[MpvTrack]) -> (Option<i64>, Option<i64>) {
+    let primary = tracks
+        .iter()
+        .find(|t| t.kind == "sub" && t.selected && t.main_selection == Some(0))
+        .or_else(|| {
+            tracks
+                .iter()
+                .find(|t| t.kind == "sub" && t.selected && t.main_selection.is_none())
+        })
+        .map(|t| t.id);
+    let secondary = tracks
+        .iter()
+        .find(|t| t.kind == "sub" && t.selected && t.main_selection == Some(1))
+        .map(|t| t.id)
+        .filter(|&id| Some(id) != primary);
+    (primary, secondary)
+}
+
+/// Resolves the mpv subtitle track `id` assigned by `sub-add <cached_path> cached ...` from `track-list`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn resolve_added_external_sub_id(
+    tracks: &[MpvTrack],
+    cached_path: &str,
+    previous_sub_ids: &HashSet<i64>,
+) -> Option<i64> {
+    if let Some(t) = tracks.iter().find(|t| {
+        t.kind == "sub" && t.external && t.external_filename.as_deref() == Some(cached_path)
+    }) {
+        return Some(t.id);
+    }
+    let target_name = Path::new(cached_path).file_name();
+    if let Some(name) = target_name
+        && let Some(t) = tracks.iter().find(|t| {
+            t.kind == "sub"
+                && t.external
+                && t.external_filename
+                    .as_deref()
+                    .and_then(|p| Path::new(p).file_name())
+                    == Some(name)
+        })
+    {
+        return Some(t.id);
+    }
+    tracks
+        .iter()
+        .filter(|t| t.kind == "sub" && t.external && !previous_sub_ids.contains(&t.id))
+        .map(|t| t.id)
+        .max()
 }
 
 /// Parses a JSON object mapping MPEG-TS PID strings (e.g. `{"4352":"eng","4608":"zho"}`) from
@@ -131,16 +342,14 @@ fn is_missing_lang(lang: Option<&str>) -> bool {
     }
 }
 
-/// Builds the `tracks` event payload `{ audio, text, textOff, video }` matching `components/VideoPlayer.ts`.
+/// Builds the `tracks` event payload `{ audio, text, textOff, secondaryTextOff, video }` matching `components/VideoPlayer.ts`.
 pub(crate) fn build_tracks_event(tracks: &[MpvTrack], external_subs: &[ExternalSub]) -> Value {
     let mut audio = Vec::new();
     let mut text = Vec::new();
     let mut text_selected = false;
+    let mut secondary_text_selected = false;
 
-    let selected_sub_sid = tracks
-        .iter()
-        .find(|t| t.kind == "sub" && t.selected)
-        .map(|t| t.id);
+    let (primary_sub_sid, secondary_sub_sid) = active_sub_ids(tracks);
 
     for t in tracks {
         if t.kind == "audio" {
@@ -172,8 +381,14 @@ pub(crate) fn build_tracks_event(tracks: &[MpvTrack], external_subs: &[ExternalS
                 continue;
             }
             let ordinal = text.len() + 1;
-            if t.selected {
+            let selected = Some(t.id) == primary_sub_sid;
+            let secondary_selected = Some(t.id) == secondary_sub_sid;
+            let secondary_supported = is_secondary_supported_codec(t.codec.as_deref());
+            if selected {
                 text_selected = true;
+            }
+            if secondary_selected {
+                secondary_text_selected = true;
             }
             let label = track_label(
                 t.title.as_deref(),
@@ -185,16 +400,29 @@ pub(crate) fn build_tracks_event(tracks: &[MpvTrack], external_subs: &[ExternalS
             text.push(json!({
                 "id": format!("s:{}", t.id),
                 "label": label,
-                "selected": t.selected,
+                "selected": selected,
+                "secondarySupported": secondary_supported,
+                "secondarySelected": secondary_selected,
             }));
         }
     }
 
     for ext in external_subs {
         let ordinal = text.len() + 1;
-        let selected = ext.mpv_sid.is_some() && ext.mpv_sid == selected_sub_sid;
+        let selected = ext.mpv_sid.is_some() && ext.mpv_sid == primary_sub_sid;
+        let secondary_selected = ext.mpv_sid.is_some() && ext.mpv_sid == secondary_sub_sid;
+        let loaded_codec = ext.mpv_sid.and_then(|sid| {
+            tracks
+                .iter()
+                .find(|t| t.kind == "sub" && t.id == sid)
+                .and_then(|t| t.codec.as_deref())
+        });
+        let secondary_supported = is_secondary_supported_external(ext, loaded_codec);
         if selected {
             text_selected = true;
+        }
+        if secondary_selected {
+            secondary_text_selected = true;
         }
         let label = track_label(
             ext.name.as_deref(),
@@ -207,6 +435,8 @@ pub(crate) fn build_tracks_event(tracks: &[MpvTrack], external_subs: &[ExternalS
             "id": format!("ext:{}", ext.index),
             "label": label,
             "selected": selected,
+            "secondarySupported": secondary_supported,
+            "secondarySelected": secondary_selected,
         }));
     }
 
@@ -216,8 +446,1083 @@ pub(crate) fn build_tracks_event(tracks: &[MpvTrack], external_subs: &[ExternalS
         "audio": audio,
         "text": text,
         "textOff": !text_selected,
+        "secondaryTextOff": !secondary_text_selected,
         "video": video,
     })
+}
+
+// ---------------------------------------------------------------- Dual-Subtitle Selection & Language Preferences
+
+/// Target subtitle slot for dual-subtitle playback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SubSlot {
+    Primary,
+    Secondary,
+}
+
+/// Identifies a candidate subtitle track across embedded mpv tracks and lazy external sidecars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SubTrackRef {
+    Embedded(i64),
+    External(usize),
+}
+
+/// Concrete `libmpv` action planned for a manual or automatic track selection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TrackAction {
+    SetProp(&'static str, String),
+    LoadExternalSub { index: usize, slot: SubSlot },
+}
+
+/// Planned actions and manual-override flags produced by [`plan_track_selection`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct TrackSelectionPlan {
+    pub(crate) actions: Vec<TrackAction>,
+    pub(crate) mark_manual_audio: bool,
+    pub(crate) mark_manual_sub: bool,
+    pub(crate) mark_manual_secondary_sub: bool,
+    /// When true, any in-flight secondary external subtitle fetch should be invalidated.
+    pub(crate) invalidate_secondary_fetch: bool,
+    /// When true, any in-flight primary external subtitle fetch should be invalidated.
+    pub(crate) invalidate_primary_fetch: bool,
+}
+
+/// Plans `libmpv` property changes / external subtitle loads for `selectTrack(kind, id)` while enforcing
+/// dual-subtitle collision, primary-Off cascade, and bitmap-codec restrictions.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn plan_track_selection(
+    kind: &str,
+    id: &str,
+    tracks: &[MpvTrack],
+    external_subs: &[ExternalSub],
+    active_sid: Option<i64>,
+    active_secondary_sid: Option<i64>,
+) -> TrackSelectionPlan {
+    let mut plan = TrackSelectionPlan::default();
+    match kind {
+        "audio" => {
+            if let Some(num) = id.strip_prefix("a:")
+                && num.parse::<i64>().is_ok()
+            {
+                plan.actions
+                    .push(TrackAction::SetProp("aid", num.to_owned()));
+                plan.mark_manual_audio = true;
+            }
+        }
+        "video" => {
+            if id.is_empty() || id.eq_ignore_ascii_case("auto") {
+                plan.actions
+                    .push(TrackAction::SetProp("vid", "auto".to_owned()));
+            } else if let Some(num) = id.strip_prefix("v:")
+                && num.parse::<i64>().is_ok()
+            {
+                plan.actions
+                    .push(TrackAction::SetProp("vid", num.to_owned()));
+            }
+        }
+        "text" => {
+            if id.is_empty() {
+                plan.actions
+                    .push(TrackAction::SetProp("secondary-sid", "no".to_owned()));
+                plan.actions
+                    .push(TrackAction::SetProp("sid", "no".to_owned()));
+                plan.mark_manual_sub = true;
+                plan.mark_manual_secondary_sub = true;
+                plan.invalidate_primary_fetch = true;
+                plan.invalidate_secondary_fetch = true;
+            } else if let Some(num) = id.strip_prefix("s:")
+                && let Ok(sid) = num.parse::<i64>()
+            {
+                if active_secondary_sid == Some(sid) {
+                    plan.actions
+                        .push(TrackAction::SetProp("secondary-sid", "no".to_owned()));
+                    plan.invalidate_secondary_fetch = true;
+                }
+                plan.actions
+                    .push(TrackAction::SetProp("sid", sid.to_string()));
+                plan.mark_manual_sub = true;
+                plan.invalidate_primary_fetch = true;
+            } else if let Some(idx_str) = id.strip_prefix("ext:")
+                && let Ok(index) = idx_str.parse::<usize>()
+                && let Some(ext) = external_subs.get(index)
+            {
+                if let Some(sid) = ext.mpv_sid {
+                    if active_secondary_sid == Some(sid) {
+                        plan.actions
+                            .push(TrackAction::SetProp("secondary-sid", "no".to_owned()));
+                        plan.invalidate_secondary_fetch = true;
+                    }
+                    plan.actions
+                        .push(TrackAction::SetProp("sid", sid.to_string()));
+                    plan.invalidate_primary_fetch = true;
+                } else {
+                    plan.actions.push(TrackAction::LoadExternalSub {
+                        index,
+                        slot: SubSlot::Primary,
+                    });
+                }
+                plan.mark_manual_sub = true;
+            }
+        }
+        "secondary-text" => {
+            if id.is_empty() {
+                plan.actions
+                    .push(TrackAction::SetProp("secondary-sid", "no".to_owned()));
+                plan.mark_manual_secondary_sub = true;
+                plan.invalidate_secondary_fetch = true;
+            } else if let Some(num) = id.strip_prefix("s:")
+                && let Ok(sid) = num.parse::<i64>()
+            {
+                if active_sid == Some(sid) {
+                    // Selecting the active primary track as secondary clears secondary cleanly without touching primary.
+                    if active_secondary_sid.is_some() {
+                        plan.actions
+                            .push(TrackAction::SetProp("secondary-sid", "no".to_owned()));
+                    }
+                    plan.mark_manual_secondary_sub = true;
+                    plan.invalidate_secondary_fetch = true;
+                    return plan;
+                }
+                let codec = tracks
+                    .iter()
+                    .find(|t| t.kind == "sub" && t.id == sid)
+                    .and_then(|t| t.codec.as_deref());
+                if !is_secondary_supported_codec(codec) {
+                    return plan;
+                }
+                plan.actions
+                    .push(TrackAction::SetProp("secondary-sid", sid.to_string()));
+                plan.mark_manual_secondary_sub = true;
+                plan.invalidate_secondary_fetch = true;
+            } else if let Some(idx_str) = id.strip_prefix("ext:")
+                && let Ok(index) = idx_str.parse::<usize>()
+                && let Some(ext) = external_subs.get(index)
+            {
+                let loaded_codec = ext.mpv_sid.and_then(|sid| {
+                    tracks
+                        .iter()
+                        .find(|t| t.kind == "sub" && t.id == sid)
+                        .and_then(|t| t.codec.as_deref())
+                });
+                if !is_secondary_supported_external(ext, loaded_codec) {
+                    return plan;
+                }
+                if let Some(sid) = ext.mpv_sid {
+                    if active_sid == Some(sid) {
+                        if active_secondary_sid.is_some() {
+                            plan.actions
+                                .push(TrackAction::SetProp("secondary-sid", "no".to_owned()));
+                        }
+                        plan.mark_manual_secondary_sub = true;
+                        plan.invalidate_secondary_fetch = true;
+                        return plan;
+                    }
+                    plan.actions
+                        .push(TrackAction::SetProp("secondary-sid", sid.to_string()));
+                    plan.invalidate_secondary_fetch = true;
+                } else {
+                    plan.actions.push(TrackAction::LoadExternalSub {
+                        index,
+                        slot: SubSlot::Secondary,
+                    });
+                }
+                plan.mark_manual_secondary_sub = true;
+            }
+        }
+        _ => {}
+    }
+    plan
+}
+
+/// Per-episode track preference auto-selection state, reset on every `load_media`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AutoTrackState {
+    pub(crate) auto_audio_applied: bool,
+    pub(crate) auto_sub_applied: bool,
+    pub(crate) auto_secondary_sub_applied: bool,
+    pub(crate) manual_audio_selected: bool,
+    pub(crate) manual_sub_selected: bool,
+    pub(crate) manual_secondary_sub_selected: bool,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl AutoTrackState {
+    pub(crate) fn reset_for_episode(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(crate) fn record_manual(&mut self, plan: &TrackSelectionPlan) {
+        if plan.mark_manual_audio {
+            self.manual_audio_selected = true;
+        }
+        if plan.mark_manual_sub {
+            self.manual_sub_selected = true;
+        }
+        if plan.mark_manual_secondary_sub {
+            self.manual_secondary_sub_selected = true;
+        }
+    }
+}
+
+/// Evaluates audio, primary subtitle, and secondary subtitle preferences once per episode load
+/// (and on late external subtitle arrivals), never overriding any manually selected slot.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn plan_auto_track_prefs(
+    tracks: &[MpvTrack],
+    external_subs: &[ExternalSub],
+    prefs: TrackPrefs,
+    auto_state: &mut AutoTrackState,
+    active_sid: Option<i64>,
+    active_secondary_sid: Option<i64>,
+) -> Vec<TrackAction> {
+    let mut actions = Vec::new();
+    let mut effective_secondary_sid = active_secondary_sid;
+
+    // 1. Audio language preference (applied once when audio tracks become available).
+    if !auto_state.manual_audio_selected
+        && !auto_state.auto_audio_applied
+        && tracks.iter().any(|t| t.kind == "audio")
+    {
+        auto_state.auto_audio_applied = true;
+        if let Some(chosen_aid) = choose_audio_track_id(tracks, prefs.audio_lang) {
+            let already = tracks
+                .iter()
+                .any(|t| t.kind == "audio" && t.id == chosen_aid && t.selected);
+            if !already {
+                actions.push(TrackAction::SetProp("aid", chosen_aid.to_string()));
+            }
+        }
+    }
+
+    // 2. Primary subtitle language preference.
+    let mut effective_primary = active_sid.map(|sid| sub_ref_for_sid(sid, external_subs));
+    let mut primary_loading_async = false;
+
+    if !auto_state.manual_sub_selected && !auto_state.auto_sub_applied {
+        match prefs.subtitle_lang {
+            SubtitleLangPref::Auto => {
+                auto_state.auto_sub_applied = true;
+            }
+            SubtitleLangPref::Off => {
+                auto_state.auto_sub_applied = true;
+                auto_state.auto_secondary_sub_applied = true;
+                // Unconditionally exit mpv's `"auto"` mode (even when `active_sid` is initially `None`,
+                // e.g. on HLS/delayed-demuxer streams) so late subtitle tracks are never auto-enabled.
+                actions.push(TrackAction::SetProp("secondary-sid", "no".to_owned()));
+                actions.push(TrackAction::SetProp("sid", "no".to_owned()));
+                effective_secondary_sid = None;
+                effective_primary = None;
+            }
+            pref => {
+                if let Some(chosen) = choose_primary_subtitle(tracks, external_subs, pref) {
+                    auto_state.auto_sub_applied = true;
+                    effective_primary = Some(chosen);
+                    match chosen {
+                        SubTrackRef::Embedded(sid) => {
+                            if active_sid != Some(sid) {
+                                if effective_secondary_sid == Some(sid) {
+                                    actions.push(TrackAction::SetProp(
+                                        "secondary-sid",
+                                        "no".to_owned(),
+                                    ));
+                                    effective_secondary_sid = None;
+                                }
+                                actions.push(TrackAction::SetProp("sid", sid.to_string()));
+                            }
+                        }
+                        SubTrackRef::External(index) => {
+                            if let Some(sid) = external_subs.get(index).and_then(|e| e.mpv_sid) {
+                                if active_sid != Some(sid) {
+                                    if effective_secondary_sid == Some(sid) {
+                                        actions.push(TrackAction::SetProp(
+                                            "secondary-sid",
+                                            "no".to_owned(),
+                                        ));
+                                        effective_secondary_sid = None;
+                                    }
+                                    actions.push(TrackAction::SetProp("sid", sid.to_string()));
+                                }
+                            } else {
+                                actions.push(TrackAction::LoadExternalSub {
+                                    index,
+                                    slot: SubSlot::Primary,
+                                });
+                                // Defer secondary auto-selection until the async primary sub takes `sid`,
+                                // so secondary cannot collide with the old `active_sid`.
+                                primary_loading_async = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Secondary subtitle language preference (requires an active primary subtitle and text-capable track).
+    if !auto_state.manual_secondary_sub_selected
+        && !auto_state.auto_secondary_sub_applied
+        && !primary_loading_async
+    {
+        match prefs.secondary_subtitle_lang {
+            SecondarySubtitleLangPref::Off => {
+                auto_state.auto_secondary_sub_applied = true;
+            }
+            pref => {
+                if let Some(primary_ref) = effective_primary
+                    && let Some(chosen) =
+                        choose_secondary_subtitle(tracks, external_subs, pref, Some(primary_ref))
+                {
+                    auto_state.auto_secondary_sub_applied = true;
+                    match chosen {
+                        SubTrackRef::Embedded(sid) => {
+                            if effective_secondary_sid != Some(sid) {
+                                actions
+                                    .push(TrackAction::SetProp("secondary-sid", sid.to_string()));
+                            }
+                        }
+                        SubTrackRef::External(index) => {
+                            if let Some(sid) = external_subs.get(index).and_then(|e| e.mpv_sid) {
+                                if effective_secondary_sid != Some(sid) {
+                                    actions.push(TrackAction::SetProp(
+                                        "secondary-sid",
+                                        sid.to_string(),
+                                    ));
+                                }
+                            } else {
+                                actions.push(TrackAction::LoadExternalSub {
+                                    index,
+                                    slot: SubSlot::Secondary,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    actions
+}
+
+fn sub_ref_for_sid(sid: i64, external_subs: &[ExternalSub]) -> SubTrackRef {
+    external_subs
+        .iter()
+        .find(|e| e.mpv_sid == Some(sid))
+        .map_or(SubTrackRef::Embedded(sid), |e| {
+            SubTrackRef::External(e.index)
+        })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TargetLang {
+    ZhHans,
+    ZhHant,
+    Zh,
+    En,
+    Ja,
+    Ko,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParsedLangTag {
+    ZhHans,
+    ZhHant,
+    ZhGeneric,
+    En,
+    Ja,
+    Ko,
+    Other,
+    Unknown,
+}
+
+fn classify_lang_tag(lang: Option<&str>) -> ParsedLangTag {
+    let Some(raw) = lang.map(str::trim).filter(|s| !s.is_empty()) else {
+        return ParsedLangTag::Unknown;
+    };
+    let tag = raw.to_ascii_lowercase().replace('_', "-");
+    if tag == "und" || tag == "unknown" {
+        return ParsedLangTag::Unknown;
+    }
+    if tag == "zh-hans"
+        || tag.starts_with("zh-hans-")
+        || tag == "zh-cn"
+        || tag == "zh-sg"
+        || tag == "chs"
+        || tag == "sc"
+        || tag == "zhs"
+        || tag == "zh-chs"
+    {
+        return ParsedLangTag::ZhHans;
+    }
+    if tag == "zh-hant"
+        || tag.starts_with("zh-hant-")
+        || tag == "zh-tw"
+        || tag == "zh-hk"
+        || tag == "zh-mo"
+        || tag == "cht"
+        || tag == "tc"
+        || tag == "zht"
+        || tag == "zh-cht"
+    {
+        return ParsedLangTag::ZhHant;
+    }
+    match tag.split('-').next().unwrap_or(tag.as_str()) {
+        "zh" | "chi" | "zho" | "cmn" | "yue" => ParsedLangTag::ZhGeneric,
+        "en" | "eng" => ParsedLangTag::En,
+        "ja" | "jpn" => ParsedLangTag::Ja,
+        "ko" | "kor" => ParsedLangTag::Ko,
+        _ => ParsedLangTag::Other,
+    }
+}
+
+fn title_has_hans_hint(title: &str, lower: &str) -> bool {
+    const CJK: &[&str] = &[
+        "简体",
+        "简中",
+        "简英",
+        "简日",
+        "简韩",
+        "简双",
+        "中简",
+        "国语",
+        "普通话",
+        "大陆",
+    ];
+    const WORDS: &[&str] = &[
+        "chs",
+        "sc",
+        "zhs",
+        "zh-hans",
+        "zh-cn",
+        "simplified",
+        "simp",
+        "gb",
+        "gbk",
+        "gb2312",
+    ];
+    CJK.iter().any(|k| title.contains(k)) || WORDS.iter().any(|w| contains_ascii_word(lower, w))
+}
+
+fn title_has_hant_hint(title: &str, lower: &str) -> bool {
+    const CJK: &[&str] = &[
+        "繁体", "繁體", "繁中", "繁英", "繁日", "繁韩", "繁双", "中繁", "正体", "正體", "粤语",
+        "粵語", "香港", "台湾", "台灣", "國語",
+    ];
+    const WORDS: &[&str] = &[
+        "cht",
+        "tc",
+        "zht",
+        "zh-hant",
+        "zh-tw",
+        "zh-hk",
+        "traditional",
+        "trad",
+        "big5",
+    ];
+    CJK.iter().any(|k| title.contains(k)) || WORDS.iter().any(|w| contains_ascii_word(lower, w))
+}
+
+fn title_has_zh_hint(title: &str, lower: &str) -> bool {
+    const CJK: &[&str] = &[
+        "中文", "中字", "中英", "双语", "雙語", "华语", "華語", "汉语", "漢語", "中配", "国配",
+        "國配", "台配", "港配",
+    ];
+    const WORDS: &[&str] = &["chinese", "mandarin", "cantonese", "chi", "zho", "zh"];
+    title_has_hans_hint(title, lower)
+        || title_has_hant_hint(title, lower)
+        || CJK.iter().any(|k| title.contains(k))
+        || WORDS.iter().any(|w| contains_ascii_word(lower, w))
+}
+
+fn title_has_en_hint(title: &str, lower: &str) -> bool {
+    title.contains("英语")
+        || title.contains("英語")
+        || title.contains("英文")
+        || contains_ascii_word(lower, "english")
+        || contains_ascii_word(lower, "eng")
+}
+
+fn title_has_ja_hint(title: &str, lower: &str) -> bool {
+    title.contains("日本語")
+        || title.contains("日语")
+        || title.contains("日語")
+        || title.contains("日文")
+        || title.contains("日配")
+        || contains_ascii_word(lower, "japanese")
+        || contains_ascii_word(lower, "jpn")
+        || contains_ascii_word(lower, "jap")
+}
+
+fn title_has_ko_hint(title: &str, lower: &str) -> bool {
+    title.contains("한국어")
+        || title.contains("韩语")
+        || title.contains("韓語")
+        || title.contains("韩文")
+        || title.contains("韓文")
+        || title.contains("韩配")
+        || contains_ascii_word(lower, "korean")
+        || contains_ascii_word(lower, "kor")
+}
+
+fn is_commentary_or_ad_title(title: Option<&str>) -> bool {
+    let Some(t) = title else {
+        return false;
+    };
+    let lower = t.to_ascii_lowercase();
+    t.contains("评论")
+        || t.contains("評論")
+        || t.contains("解说")
+        || t.contains("解說")
+        || t.contains("盲人")
+        || t.contains("視覚障害")
+        || contains_ascii_word(&lower, "commentary")
+        || contains_ascii_word(&lower, "descriptive")
+        || lower.contains("audio description")
+        || contains_ascii_word(&lower, "ad")
+}
+
+fn is_dub_title(title: Option<&str>) -> bool {
+    let Some(t) = title else {
+        return false;
+    };
+    let lower = t.to_ascii_lowercase();
+    t.contains("配音")
+        || t.contains("国配")
+        || t.contains("國配")
+        || t.contains("台配")
+        || t.contains("港配")
+        || t.contains("中配")
+        || t.contains("译制")
+        || t.contains("譯製")
+        || t.contains("吹替")
+        || contains_ascii_word(&lower, "dub")
+        || contains_ascii_word(&lower, "dubbed")
+}
+
+fn is_original_title(title: Option<&str>) -> bool {
+    let Some(t) = title else {
+        return false;
+    };
+    let lower = t.to_ascii_lowercase();
+    t.contains("原声")
+        || t.contains("原聲")
+        || t.contains("原音")
+        || t.contains("原版")
+        || contains_ascii_word(&lower, "original")
+        || contains_ascii_word(&lower, "orig")
+}
+
+fn is_forced_or_signs_sub(is_forced: bool, title: Option<&str>) -> bool {
+    if is_forced {
+        return true;
+    }
+    let Some(t) = title else {
+        return false;
+    };
+    let lower = t.to_ascii_lowercase();
+    t.contains("特效")
+        || t.contains("歌词")
+        || t.contains("歌詞")
+        || contains_ascii_word(&lower, "forced")
+        || contains_ascii_word(&lower, "signs")
+        || contains_ascii_word(&lower, "songs")
+}
+
+/// Scores how well a track's `(lang, title)` matches `target` (`0` = no match, higher = better).
+fn score_lang_match(lang: Option<&str>, title: Option<&str>, target: TargetLang) -> i32 {
+    let tag = classify_lang_tag(lang);
+    let t = title.unwrap_or("");
+    let lower = t.to_ascii_lowercase();
+    let hans = title_has_hans_hint(t, &lower);
+    let hant = title_has_hant_hint(t, &lower);
+
+    match target {
+        TargetLang::ZhHans => match tag {
+            ParsedLangTag::ZhHans => 100,
+            ParsedLangTag::ZhHant => {
+                if hans {
+                    85
+                } else {
+                    0
+                }
+            }
+            ParsedLangTag::ZhGeneric => {
+                if hans && !hant {
+                    100
+                } else if hans && hant {
+                    90
+                } else if hant {
+                    0
+                } else {
+                    60
+                }
+            }
+            ParsedLangTag::Unknown => {
+                if hans && !hant {
+                    85
+                } else if hans && hant {
+                    75
+                } else if !hant && title_has_zh_hint(t, &lower) {
+                    50
+                } else {
+                    0
+                }
+            }
+            _ => {
+                if hans {
+                    70
+                } else {
+                    0
+                }
+            }
+        },
+        TargetLang::ZhHant => match tag {
+            ParsedLangTag::ZhHant => 100,
+            ParsedLangTag::ZhHans => {
+                if hant {
+                    85
+                } else {
+                    0
+                }
+            }
+            ParsedLangTag::ZhGeneric => {
+                if hant && !hans {
+                    100
+                } else if hans && hant {
+                    90
+                } else if hans {
+                    0
+                } else {
+                    60
+                }
+            }
+            ParsedLangTag::Unknown => {
+                if hant && !hans {
+                    85
+                } else if hans && hant {
+                    75
+                } else if !hans && title_has_zh_hint(t, &lower) {
+                    50
+                } else {
+                    0
+                }
+            }
+            _ => {
+                if hant {
+                    70
+                } else {
+                    0
+                }
+            }
+        },
+        TargetLang::Zh => match tag {
+            ParsedLangTag::ZhHans | ParsedLangTag::ZhHant | ParsedLangTag::ZhGeneric => 100,
+            ParsedLangTag::Unknown => {
+                if title_has_zh_hint(t, &lower) {
+                    80
+                } else {
+                    0
+                }
+            }
+            _ => {
+                if title_has_zh_hint(t, &lower) {
+                    70
+                } else {
+                    0
+                }
+            }
+        },
+        TargetLang::En => match tag {
+            ParsedLangTag::En => 100,
+            ParsedLangTag::Unknown => {
+                if title_has_en_hint(t, &lower) {
+                    80
+                } else {
+                    0
+                }
+            }
+            _ => {
+                if title_has_en_hint(t, &lower) {
+                    60
+                } else {
+                    0
+                }
+            }
+        },
+        TargetLang::Ja => match tag {
+            ParsedLangTag::Ja => 100,
+            ParsedLangTag::Unknown => {
+                if title_has_ja_hint(t, &lower) {
+                    80
+                } else {
+                    0
+                }
+            }
+            _ => {
+                if title_has_ja_hint(t, &lower) {
+                    60
+                } else {
+                    0
+                }
+            }
+        },
+        TargetLang::Ko => match tag {
+            ParsedLangTag::Ko => 100,
+            ParsedLangTag::Unknown => {
+                if title_has_ko_hint(t, &lower) {
+                    80
+                } else {
+                    0
+                }
+            }
+            _ => {
+                if title_has_ko_hint(t, &lower) {
+                    60
+                } else {
+                    0
+                }
+            }
+        },
+    }
+}
+
+/// Chooses the preferred audio track `aid` for `pref`, or `None` for `Auto` / no match.
+pub(crate) fn choose_audio_track_id(tracks: &[MpvTrack], pref: AudioLangPref) -> Option<i64> {
+    let audios: Vec<&MpvTrack> = tracks.iter().filter(|t| t.kind == "audio").collect();
+    if audios.is_empty() {
+        return None;
+    }
+    match pref {
+        AudioLangPref::Auto => None,
+        AudioLangPref::Original => {
+            // Rank original audio highest: explicit "Original"/"原声" > non-dub default/first track >
+            // other non-dub non-commentary tracks > dubs > commentary/AD.
+            audios
+                .iter()
+                .enumerate()
+                .max_by_key(|(idx, t)| {
+                    let mut score = 0i32;
+                    if is_original_title(t.title.as_deref()) {
+                        score += 50;
+                    }
+                    if t.is_default {
+                        score += 25;
+                    }
+                    if *idx == 0 {
+                        score += 10;
+                    }
+                    if is_dub_title(t.title.as_deref()) {
+                        score -= 45;
+                    }
+                    if is_commentary_or_ad_title(t.title.as_deref()) {
+                        score -= 60;
+                    }
+                    // Break exact ties by earliest container order.
+                    (score, std::cmp::Reverse(*idx))
+                })
+                .map(|(_, t)| t.id)
+        }
+        AudioLangPref::Zh | AudioLangPref::En | AudioLangPref::Ja | AudioLangPref::Ko => {
+            let target = match pref {
+                AudioLangPref::Zh => TargetLang::Zh,
+                AudioLangPref::En => TargetLang::En,
+                AudioLangPref::Ja => TargetLang::Ja,
+                AudioLangPref::Ko => TargetLang::Ko,
+                _ => unreachable!(),
+            };
+            audios
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, t)| {
+                    let base = score_lang_match(t.lang.as_deref(), t.title.as_deref(), target);
+                    if base == 0 {
+                        return None;
+                    }
+                    let mut score = base;
+                    if t.is_default {
+                        score += 5;
+                    }
+                    if is_commentary_or_ad_title(t.title.as_deref()) {
+                        score = (score - 30).max(1);
+                    }
+                    Some((score, std::cmp::Reverse(idx), t.id))
+                })
+                .max_by_key(|&(score, rev_idx, _)| (score, rev_idx))
+                .map(|(_, _, id)| id)
+        }
+    }
+}
+
+/// Chooses the preferred primary subtitle across embedded mpv tracks and external sidecars.
+pub(crate) fn choose_primary_subtitle(
+    tracks: &[MpvTrack],
+    external_subs: &[ExternalSub],
+    pref: SubtitleLangPref,
+) -> Option<SubTrackRef> {
+    let target = match pref {
+        SubtitleLangPref::Auto | SubtitleLangPref::Off => return None,
+        SubtitleLangPref::ZhHans => TargetLang::ZhHans,
+        SubtitleLangPref::ZhHant => TargetLang::ZhHant,
+        SubtitleLangPref::Zh => TargetLang::Zh,
+        SubtitleLangPref::En => TargetLang::En,
+        SubtitleLangPref::Ja => TargetLang::Ja,
+        SubtitleLangPref::Ko => TargetLang::Ko,
+    };
+    choose_subtitle_for_target(tracks, external_subs, target, false, None)
+}
+
+/// Chooses the preferred secondary subtitle (`secondary-sid`), restricted to text-capable tracks and
+/// excluding `exclude_primary`.
+pub(crate) fn choose_secondary_subtitle(
+    tracks: &[MpvTrack],
+    external_subs: &[ExternalSub],
+    pref: SecondarySubtitleLangPref,
+    exclude_primary: Option<SubTrackRef>,
+) -> Option<SubTrackRef> {
+    let target = match pref {
+        SecondarySubtitleLangPref::Off => return None,
+        SecondarySubtitleLangPref::En => TargetLang::En,
+        SecondarySubtitleLangPref::ZhHans => TargetLang::ZhHans,
+        SecondarySubtitleLangPref::ZhHant => TargetLang::ZhHant,
+        SecondarySubtitleLangPref::Zh => TargetLang::Zh,
+        SecondarySubtitleLangPref::Ja => TargetLang::Ja,
+        SecondarySubtitleLangPref::Ko => TargetLang::Ko,
+    };
+    choose_subtitle_for_target(tracks, external_subs, target, true, exclude_primary)
+}
+
+fn choose_subtitle_for_target(
+    tracks: &[MpvTrack],
+    external_subs: &[ExternalSub],
+    target: TargetLang,
+    require_secondary_supported: bool,
+    exclude: Option<SubTrackRef>,
+) -> Option<SubTrackRef> {
+    let mut best: Option<(i32, usize, SubTrackRef)> = None;
+    let mut order = 0usize;
+
+    for t in tracks {
+        if t.kind != "sub" || t.external || external_subs.iter().any(|e| e.mpv_sid == Some(t.id)) {
+            continue;
+        }
+        let candidate = SubTrackRef::Embedded(t.id);
+        let ordinal = order;
+        order += 1;
+        if exclude == Some(candidate) {
+            continue;
+        }
+        if require_secondary_supported && !is_secondary_supported_codec(t.codec.as_deref()) {
+            continue;
+        }
+        let base = score_lang_match(t.lang.as_deref(), t.title.as_deref(), target);
+        if base == 0 {
+            continue;
+        }
+        let mut score = base + 4; // Slight preference for embedded container subtitles on ties.
+        if t.is_default {
+            score += 3;
+        }
+        if is_forced_or_signs_sub(t.is_forced, t.title.as_deref()) {
+            score = (score - 20).max(1);
+        }
+        update_best(&mut best, score, ordinal, candidate);
+    }
+
+    for ext in external_subs {
+        let candidate = SubTrackRef::External(ext.index);
+        let ordinal = order;
+        order += 1;
+        if exclude == Some(candidate) {
+            continue;
+        }
+        let loaded_codec = ext.mpv_sid.and_then(|sid| {
+            tracks
+                .iter()
+                .find(|t| t.kind == "sub" && t.id == sid)
+                .and_then(|t| t.codec.as_deref())
+        });
+        if require_secondary_supported && !is_secondary_supported_external(ext, loaded_codec) {
+            continue;
+        }
+        let base = score_lang_match(ext.language.as_deref(), ext.name.as_deref(), target);
+        if base == 0 {
+            continue;
+        }
+        let mut score = base;
+        if is_forced_or_signs_sub(false, ext.name.as_deref()) {
+            score = (score - 20).max(1);
+        }
+        update_best(&mut best, score, ordinal, candidate);
+    }
+
+    best.map(|(_, _, r)| r)
+}
+
+fn update_best(
+    best: &mut Option<(i32, usize, SubTrackRef)>,
+    score: i32,
+    ordinal: usize,
+    candidate: SubTrackRef,
+) {
+    let better = match best {
+        None => true,
+        Some((best_score, best_ord, _)) => {
+            score > *best_score || (score == *best_score && ordinal < *best_ord)
+        }
+    };
+    if better {
+        *best = Some((score, ordinal, candidate));
+    }
+}
+
+// ---------------------------------------------------------------- Video Chapters (`chapter-list`)
+
+/// Minimum separation (seconds) between distinct chapter markers after deduplication.
+const CHAPTER_DEDUP_EPSILON_SEC: f64 = 0.5;
+
+/// Optional classification for chapters matching standard opening/ending markers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChapterKind {
+    Intro,
+    Outro,
+}
+
+impl ChapterKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Intro => "intro",
+            Self::Outro => "outro",
+        }
+    }
+}
+
+/// One normalized video chapter marker parsed from `mpv`'s `chapter-list` node.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Chapter {
+    pub(crate) title: Option<String>,
+    pub(crate) time: f64,
+    pub(crate) kind: Option<ChapterKind>,
+}
+
+/// Parses `mpv`'s `chapter-list` JSON array into sorted, `< 0.5s`-deduplicated, intro/outro-classified chapters.
+pub(crate) fn parse_chapters(node: &Value) -> Vec<Chapter> {
+    let Some(items) = node.as_array() else {
+        return Vec::new();
+    };
+    let mut parsed: Vec<Chapter> = items
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let raw_time = obj.get("time")?.as_f64()?;
+            if !raw_time.is_finite() || raw_time < 0.0 {
+                return None;
+            }
+            let time = if raw_time == 0.0 { 0.0 } else { raw_time };
+            let title = non_empty_str(obj.get("title"));
+            let kind = title.as_deref().and_then(classify_chapter_kind);
+            Some(Chapter { title, time, kind })
+        })
+        .collect();
+
+    parsed.sort_by(|a, b| a.time.total_cmp(&b.time));
+
+    let mut deduped: Vec<Chapter> = Vec::with_capacity(parsed.len());
+    for ch in parsed {
+        if let Some(last) = deduped.last_mut()
+            && (ch.time - last.time) < CHAPTER_DEDUP_EPSILON_SEC
+        {
+            // Keep the earlier timestamp, but adopt a non-empty title if the kept stub was untitled.
+            if last.title.is_none() && ch.title.is_some() {
+                last.title = ch.title;
+                last.kind = ch.kind;
+            }
+            continue;
+        }
+        deduped.push(ch);
+    }
+    deduped
+}
+
+/// Classifies a chapter title as `Intro` or `Outro` via case-insensitive boundary matching.
+pub(crate) fn classify_chapter_kind(title: &str) -> Option<ChapterKind> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    // Check intro before outro so titles like "Opening Credits" classify as Intro.
+    if trimmed.contains("片头")
+        || trimmed.contains("片頭")
+        || contains_ascii_word(&lower, "opening")
+        || contains_ascii_word(&lower, "intro")
+        || contains_ascii_tag_with_opt_digits(&lower, "op")
+    {
+        return Some(ChapterKind::Intro);
+    }
+    if trimmed.contains("片尾")
+        || contains_ascii_word(&lower, "ending")
+        || contains_ascii_word(&lower, "outro")
+        || contains_ascii_word(&lower, "credits")
+        || contains_ascii_tag_with_opt_digits(&lower, "ed")
+    {
+        return Some(ChapterKind::Outro);
+    }
+    None
+}
+
+/// Builds the `chapters` event payload `{ chapters: Chapter[] }` matching `components/VideoPlayer.ts`.
+pub(crate) fn build_chapters_event(chapters: &[Chapter]) -> Value {
+    let items: Vec<Value> = chapters
+        .iter()
+        .map(|ch| {
+            let mut obj = serde_json::Map::with_capacity(3);
+            if let Some(title) = ch.title.as_ref() {
+                obj.insert("title".to_owned(), Value::String(title.clone()));
+            }
+            obj.insert("time".to_owned(), json!(ch.time));
+            if let Some(kind) = ch.kind {
+                obj.insert("kind".to_owned(), Value::String(kind.as_str().to_owned()));
+            }
+            Value::Object(obj)
+        })
+        .collect();
+    json!({ "chapters": items })
+}
+
+/// Matches an ASCII lowercase word `needle` inside `haystack_lower` at ASCII alphanumeric boundaries.
+fn contains_ascii_word(haystack_lower: &str, needle: &str) -> bool {
+    let bytes = haystack_lower.as_bytes();
+    for (idx, _) in haystack_lower.match_indices(needle) {
+        let prev_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let end = idx + needle.len();
+        let next_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if prev_ok && next_ok {
+            return true;
+        }
+    }
+    false
+}
+
+/// Matches an ASCII tag (`"op"` / `"ed"`) at a leading ASCII alphanumeric boundary with optional trailing digits
+/// (`"OP"`, `"OP1"`, `"[ED2]"`, `"片头OP"`), rejecting words like `"Open"`, `"Stop"`, `"Edited"`, `"ED2K"`.
+fn contains_ascii_tag_with_opt_digits(haystack_lower: &str, needle: &str) -> bool {
+    let bytes = haystack_lower.as_bytes();
+    for (idx, _) in haystack_lower.match_indices(needle) {
+        let prev_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        if !prev_ok {
+            continue;
+        }
+        let mut end = idx + needle.len();
+        while end < bytes.len() && bytes[end].is_ascii_digit() {
+            end += 1;
+        }
+        let next_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if next_ok {
+            return true;
+        }
+    }
+    false
 }
 
 /// Deduplicated video heights sorted highest-first; empty when fewer than 2 distinct heights exist.
@@ -1244,6 +2549,480 @@ mod tests {
             emitter
                 .update_video_bitrate(f64::INFINITY, t0 + INFO_THROTTLE_INTERVAL * 2)
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn dual_subtitle_main_selection_and_bitmap_support_flags() {
+        let raw = json!([
+            { "id": 1, "type": "sub", "title": "简体中文", "lang": "zh-Hans", "codec": "subrip", "selected": true, "main-selection": 0 },
+            { "id": 2, "type": "sub", "title": "English", "lang": "eng", "codec": "ass", "selected": true, "main-selection": 1 },
+            { "id": 3, "type": "sub", "title": "Blu-ray PGS", "lang": "eng", "codec": "hdmv_pgs_subtitle", "selected": false },
+            { "id": 4, "type": "sub", "title": "DVD", "lang": "jpn", "codec": "dvd_subtitle", "selected": false },
+            { "id": 5, "type": "sub", "title": "DVB", "lang": "fra", "codec": "dvb_subtitle", "selected": false },
+            { "id": 6, "type": "sub", "title": "XSUB", "lang": "spa", "codec": "xsub", "selected": false },
+            { "id": 7, "type": "sub", "title": "Ext Loaded", "lang": "eng", "codec": "subrip", "external": true, "selected": false }
+        ]);
+        let parsed = parse_track_list(&raw);
+        let ext = vec![
+            ExternalSub {
+                index: 0,
+                url: "https://subs.example/en.srt".to_owned(),
+                name: Some("External EN".to_owned()),
+                language: Some("en".to_owned()),
+                format: MediaSubtitleFormat::Srt,
+                headers: BTreeMap::new(),
+                isolate_headers: false,
+                mpv_sid: Some(7),
+            },
+            ExternalSub {
+                index: 1,
+                url: "https://subs.example/movie.sup".to_owned(),
+                name: Some("External PGS".to_owned()),
+                language: Some("zh".to_owned()),
+                format: MediaSubtitleFormat::Auto,
+                headers: BTreeMap::new(),
+                isolate_headers: false,
+                mpv_sid: None,
+            },
+            ExternalSub {
+                index: 2,
+                url: "https://subs.example/movie.idx".to_owned(),
+                name: Some("External VobSub".to_owned()),
+                language: Some("en".to_owned()),
+                format: MediaSubtitleFormat::Idx,
+                headers: BTreeMap::new(),
+                isolate_headers: false,
+                mpv_sid: None,
+            },
+        ];
+
+        let event = build_tracks_event(&parsed, &ext);
+        assert_eq!(event["textOff"], false);
+        assert_eq!(event["secondaryTextOff"], false);
+        assert_eq!(event["text"][0]["id"], "s:1");
+        assert_eq!(event["text"][0]["selected"], true);
+        assert_eq!(event["text"][0]["secondarySelected"], false);
+        assert_eq!(event["text"][0]["secondarySupported"], true);
+
+        assert_eq!(event["text"][1]["id"], "s:2");
+        assert_eq!(event["text"][1]["selected"], false);
+        assert_eq!(event["text"][1]["secondarySelected"], true);
+        assert_eq!(event["text"][1]["secondarySupported"], true);
+
+        // All four bitmap codecs report secondarySupported: false.
+        assert_eq!(event["text"][2]["secondarySupported"], false);
+        assert_eq!(event["text"][3]["secondarySupported"], false);
+        assert_eq!(event["text"][4]["secondarySupported"], false);
+        assert_eq!(event["text"][5]["secondarySupported"], false);
+
+        // External text vs bitmap (.sup / .idx).
+        assert_eq!(event["text"][6]["id"], "ext:0");
+        assert_eq!(event["text"][6]["secondarySupported"], true);
+        assert_eq!(event["text"][7]["id"], "ext:1");
+        assert_eq!(event["text"][7]["secondarySupported"], false);
+        assert_eq!(event["text"][8]["id"], "ext:2");
+        assert_eq!(event["text"][8]["secondarySupported"], false);
+
+        // Test fallback normalization when mpv omits `main-selection` on two selected tracks.
+        let mut no_main_sel = parse_track_list(&json!([
+            { "id": 1, "type": "sub", "codec": "subrip", "selected": true },
+            { "id": 2, "type": "sub", "codec": "subrip", "selected": true }
+        ]));
+        normalize_sub_main_selection(&mut no_main_sel, Some(2), Some(1));
+        assert_eq!(active_sub_ids(&no_main_sel), (Some(2), Some(1)));
+
+        // Parse mpv sid strings cleanly into 3-state Id / Off / Auto.
+        assert_eq!(parse_mpv_sid("3"), MpvSidProp::Id(3));
+        assert_eq!(parse_mpv_sid(" 42 "), MpvSidProp::Id(42));
+        assert_eq!(parse_mpv_sid("no"), MpvSidProp::Off);
+        assert_eq!(parse_mpv_sid("NO"), MpvSidProp::Off);
+        assert_eq!(parse_mpv_sid("false"), MpvSidProp::Off);
+        assert_eq!(parse_mpv_sid("0"), MpvSidProp::Off);
+        assert_eq!(parse_mpv_sid("auto"), MpvSidProp::Auto);
+        assert_eq!(parse_mpv_sid("AUTO"), MpvSidProp::Auto);
+        assert_eq!(parse_mpv_sid(""), MpvSidProp::Auto);
+        assert_eq!(parse_mpv_sid("-1"), MpvSidProp::Auto);
+        assert_eq!(MpvSidProp::Id(3).id(), Some(3));
+        assert_eq!(MpvSidProp::Off.id(), None);
+        assert_eq!(MpvSidProp::Auto.id(), None);
+    }
+
+    #[test]
+    fn dual_subtitle_collision_off_and_external_slot_rules() {
+        let tracks = parse_track_list(&json!([
+            { "id": 1, "type": "sub", "codec": "subrip", "selected": true, "main-selection": 0 },
+            { "id": 2, "type": "sub", "codec": "ass", "selected": true, "main-selection": 1 },
+            { "id": 3, "type": "sub", "codec": "hdmv_pgs_subtitle", "selected": false }
+        ]));
+        let ext = vec![
+            ExternalSub {
+                index: 0,
+                url: "https://subs.example/zh.srt".to_owned(),
+                name: Some("ZH".to_owned()),
+                language: Some("zh-Hans".to_owned()),
+                format: MediaSubtitleFormat::Srt,
+                headers: BTreeMap::new(),
+                isolate_headers: false,
+                mpv_sid: None,
+            },
+            ExternalSub {
+                index: 1,
+                url: "https://subs.example/pgs.sup".to_owned(),
+                name: Some("PGS".to_owned()),
+                language: Some("en".to_owned()),
+                format: MediaSubtitleFormat::Auto,
+                headers: BTreeMap::new(),
+                isolate_headers: false,
+                mpv_sid: None,
+            },
+        ];
+
+        // Picking current secondary (s:2) as primary clears secondary-sid=no FIRST, then sets sid=2.
+        let promote = plan_track_selection("text", "s:2", &tracks, &ext, Some(1), Some(2));
+        assert_eq!(
+            promote.actions,
+            vec![
+                TrackAction::SetProp("secondary-sid", "no".to_owned()),
+                TrackAction::SetProp("sid", "2".to_owned()),
+            ]
+        );
+        assert!(promote.mark_manual_sub);
+
+        // Picking current primary (s:1) as secondary clears secondary cleanly without touching primary.
+        let collide =
+            plan_track_selection("secondary-text", "s:1", &tracks, &ext, Some(1), Some(2));
+        assert_eq!(
+            collide.actions,
+            vec![TrackAction::SetProp("secondary-sid", "no".to_owned())]
+        );
+        // When secondary is already off, picking current primary as secondary is a clean no-op.
+        let collide_off =
+            plan_track_selection("secondary-text", "s:1", &tracks, &ext, Some(1), None);
+        assert!(collide_off.actions.is_empty());
+
+        // Turning primary text Off clears BOTH secondary-sid and sid.
+        let off = plan_track_selection("text", "", &tracks, &ext, Some(1), Some(2));
+        assert_eq!(
+            off.actions,
+            vec![
+                TrackAction::SetProp("secondary-sid", "no".to_owned()),
+                TrackAction::SetProp("sid", "no".to_owned()),
+            ]
+        );
+        assert!(off.mark_manual_sub && off.mark_manual_secondary_sub);
+
+        // Bitmap embedded (s:3) and external (.sup) tracks are rejected for secondary slot.
+        assert!(
+            plan_track_selection("secondary-text", "s:3", &tracks, &ext, Some(1), None)
+                .actions
+                .is_empty()
+        );
+        assert!(
+            plan_track_selection("secondary-text", "ext:1", &tracks, &ext, Some(1), None)
+                .actions
+                .is_empty()
+        );
+
+        // Lazy external text subtitle in secondary slot loads via SubSlot::Secondary (never hijacks sid).
+        let ext_sec = plan_track_selection("secondary-text", "ext:0", &tracks, &ext, Some(1), None);
+        assert_eq!(
+            ext_sec.actions,
+            vec![TrackAction::LoadExternalSub {
+                index: 0,
+                slot: SubSlot::Secondary,
+            }]
+        );
+        assert!(ext_sec.mark_manual_secondary_sub);
+
+        // Resolving newly added external sub ID from `sub-add <path> cached`.
+        let prev_ids: HashSet<i64> = [1, 2, 3].into_iter().collect();
+        let after_add = parse_track_list(&json!([
+            { "id": 1, "type": "sub", "selected": true, "main-selection": 0 },
+            { "id": 4, "type": "sub", "external": true, "external-filename": "/cache/ntv-subs/g2-0.srt", "selected": false }
+        ]));
+        assert_eq!(
+            resolve_added_external_sub_id(&after_add, "/cache/ntv-subs/g2-0.srt", &prev_ids),
+            Some(4)
+        );
+    }
+
+    #[test]
+    fn language_matcher_distinguishes_zh_hans_zh_hant_original_and_forced() {
+        let tracks = parse_track_list(&json!([
+            { "id": 1, "type": "audio", "title": "国语配音", "lang": "zho", "default": true, "selected": true },
+            { "id": 2, "type": "audio", "title": "English Original 5.1", "lang": "eng", "default": false, "selected": false },
+            { "id": 3, "type": "audio", "title": "Director Commentary", "lang": "eng", "default": false, "selected": false },
+            { "id": 4, "type": "audio", "title": "日本語", "lang": "jpn", "default": false, "selected": false },
+            { "id": 1, "type": "sub", "title": "Forced Signs", "lang": "zh-Hans", "codec": "ass", "forced": true, "selected": false },
+            { "id": 2, "type": "sub", "title": "简体中文", "lang": "chi", "codec": "subrip", "selected": false },
+            { "id": 3, "type": "sub", "title": "繁體中文", "lang": "chi", "codec": "subrip", "selected": false },
+            { "id": 4, "type": "sub", "title": "English PGS", "lang": "eng", "codec": "hdmv_pgs_subtitle", "selected": false },
+            { "id": 5, "type": "sub", "title": "English SRT", "lang": "eng", "codec": "subrip", "selected": false }
+        ]));
+
+        // Original audio picks non-dub "English Original 5.1" over default dub "国语配音" and commentary.
+        assert_eq!(
+            choose_audio_track_id(&tracks, AudioLangPref::Original),
+            Some(2)
+        );
+        assert_eq!(choose_audio_track_id(&tracks, AudioLangPref::En), Some(2));
+        assert_eq!(choose_audio_track_id(&tracks, AudioLangPref::Zh), Some(1));
+        assert_eq!(choose_audio_track_id(&tracks, AudioLangPref::Ja), Some(4));
+        assert_eq!(choose_audio_track_id(&tracks, AudioLangPref::Auto), None);
+
+        // Simplified prefers full non-forced `简体中文` (s:2) over forced signs (s:1) and skips `繁體中文` (s:3).
+        assert_eq!(
+            choose_primary_subtitle(&tracks, &[], SubtitleLangPref::ZhHans),
+            Some(SubTrackRef::Embedded(2))
+        );
+        assert_eq!(
+            choose_primary_subtitle(&tracks, &[], SubtitleLangPref::ZhHant),
+            Some(SubTrackRef::Embedded(3))
+        );
+        // Secondary English skips bitmap PGS (s:4) and chooses text SRT (s:5).
+        assert_eq!(
+            choose_secondary_subtitle(
+                &tracks,
+                &[],
+                SecondarySubtitleLangPref::En,
+                Some(SubTrackRef::Embedded(2))
+            ),
+            Some(SubTrackRef::Embedded(5))
+        );
+
+        // ZhHans must NOT match an explicitly ZhHant-only track; generic `zh` matches both.
+        let hant_only = parse_track_list(&json!([
+            { "id": 1, "type": "sub", "title": "繁體中文", "lang": "zh-Hant", "codec": "subrip" }
+        ]));
+        assert_eq!(
+            choose_primary_subtitle(&hant_only, &[], SubtitleLangPref::ZhHans),
+            None
+        );
+        assert_eq!(
+            choose_primary_subtitle(&hant_only, &[], SubtitleLangPref::Zh),
+            Some(SubTrackRef::Embedded(1))
+        );
+    }
+
+    #[test]
+    fn auto_track_prefs_applies_once_respects_manual_override_and_handles_late_external_subs() {
+        let tracks = parse_track_list(&json!([
+            { "id": 1, "type": "audio", "lang": "eng", "selected": true },
+            { "id": 2, "type": "audio", "lang": "jpn", "selected": false },
+            { "id": 1, "type": "sub", "title": "English", "lang": "eng", "codec": "subrip", "selected": true, "main-selection": 0 }
+        ]));
+        let prefs = TrackPrefs {
+            audio_lang: AudioLangPref::Ja,
+            subtitle_lang: SubtitleLangPref::ZhHans,
+            secondary_subtitle_lang: SecondarySubtitleLangPref::En,
+        };
+        let mut auto_state = AutoTrackState::default();
+
+        // Initial load: audio switches to Japanese; no zh-Hans sub yet so auto_sub_applied stays false;
+        // English is already primary so secondary cannot pick s:1 either.
+        let initial = plan_auto_track_prefs(&tracks, &[], prefs, &mut auto_state, Some(1), None);
+        assert_eq!(initial, vec![TrackAction::SetProp("aid", "2".to_owned())]);
+        assert!(auto_state.auto_audio_applied);
+        assert!(!auto_state.auto_sub_applied);
+        assert!(!auto_state.auto_secondary_sub_applied);
+
+        // Late external subtitle arrives (Stremio append_external_subtitles): zh-Hans triggers async primary load
+        // while holding off secondary until primary takes over sid.
+        let mut ext = vec![ExternalSub {
+            index: 0,
+            url: "https://stremio.example/zh.srt".to_owned(),
+            name: Some("简体中文".to_owned()),
+            language: Some("zh-Hans".to_owned()),
+            format: MediaSubtitleFormat::Srt,
+            headers: BTreeMap::new(),
+            isolate_headers: true,
+            mpv_sid: None,
+        }];
+        let on_append = plan_auto_track_prefs(&tracks, &ext, prefs, &mut auto_state, Some(1), None);
+        assert_eq!(
+            on_append,
+            vec![TrackAction::LoadExternalSub {
+                index: 0,
+                slot: SubSlot::Primary,
+            }]
+        );
+        assert!(auto_state.auto_sub_applied);
+        assert!(!auto_state.auto_secondary_sub_applied);
+
+        // Once ext:0 finishes loading into sid=2, secondary auto-select pairs it with embedded English (s:1).
+        ext[0].mpv_sid = Some(2);
+        let after_primary_load =
+            plan_auto_track_prefs(&tracks, &ext, prefs, &mut auto_state, Some(2), None);
+        assert_eq!(
+            after_primary_load,
+            vec![TrackAction::SetProp("secondary-sid", "1".to_owned())]
+        );
+        assert!(auto_state.auto_secondary_sub_applied);
+
+        // Manual override guard: once user manually picks a subtitle, auto-prefs never overrides even on late subs.
+        let mut manual_state = AutoTrackState::default();
+        let manual = plan_track_selection("text", "s:1", &tracks, &[], Some(1), None);
+        manual_state.record_manual(&manual);
+        let after_manual =
+            plan_auto_track_prefs(&tracks, &ext, prefs, &mut manual_state, Some(1), None);
+        assert_eq!(
+            after_manual,
+            vec![TrackAction::SetProp("aid", "2".to_owned())]
+        );
+
+        // `subtitleLang: Off` turns both primary and secondary off and locks both slots.
+        let mut off_state = AutoTrackState::default();
+        let off_prefs = TrackPrefs {
+            audio_lang: AudioLangPref::Auto,
+            subtitle_lang: SubtitleLangPref::Off,
+            secondary_subtitle_lang: SecondarySubtitleLangPref::En,
+        };
+        let off_actions =
+            plan_auto_track_prefs(&tracks, &ext, off_prefs, &mut off_state, Some(1), Some(2));
+        assert_eq!(
+            off_actions,
+            vec![
+                TrackAction::SetProp("secondary-sid", "no".to_owned()),
+                TrackAction::SetProp("sid", "no".to_owned()),
+            ]
+        );
+        assert!(off_state.auto_sub_applied && off_state.auto_secondary_sub_applied);
+
+        // `subtitleLang: Off` still emits explicit `sid=no` + `secondary-sid=no` even when `active_sid`
+        // is initially `None` (e.g. HLS streams where subtitles arrive after load) so mpv leaves `"auto"`.
+        let mut hls_off_state = AutoTrackState::default();
+        let hls_tracks = parse_track_list(&json!([
+            { "id": 1, "type": "audio", "lang": "eng", "selected": true }
+        ]));
+        let hls_off_actions =
+            plan_auto_track_prefs(&hls_tracks, &[], off_prefs, &mut hls_off_state, None, None);
+        assert_eq!(
+            hls_off_actions,
+            vec![
+                TrackAction::SetProp("secondary-sid", "no".to_owned()),
+                TrackAction::SetProp("sid", "no".to_owned()),
+            ]
+        );
+        assert!(hls_off_state.auto_sub_applied && hls_off_state.auto_secondary_sub_applied);
+        // Subsequent late subtitle arrival does not re-emit or override.
+        assert!(
+            plan_auto_track_prefs(&tracks, &ext, off_prefs, &mut hls_off_state, None, None)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn chapters_sort_deduplicate_and_classify_intro_outro_with_word_boundaries() {
+        let raw = json!([
+            { "title": "End Credits", "time": 1350.0 },
+            { "title": "Part A", "time": 90.0 },
+            { "title": "", "time": 0.0 },
+            { "title": "OP1 - Theme", "time": 0.25 },
+            { "title": "Duplicate near Part A", "time": 90.4 },
+            { "title": "Stop & Open", "time": 600.0 },
+            { "title": "Red Episode Edited", "time": 900.0 },
+            { "title": "片尾曲", "time": 1350.45 },
+            { "title": "Invalid negative", "time": -1.0 }
+        ]);
+        let chapters = parse_chapters(&raw);
+        assert_eq!(chapters.len(), 5);
+        // 0.0 untitled stub adopts "OP1 - Theme" from duplicate 0.25 (< 0.5s) and classifies as intro.
+        assert_eq!(chapters[0].time, 0.0);
+        assert_eq!(chapters[0].title.as_deref(), Some("OP1 - Theme"));
+        assert_eq!(chapters[0].kind, Some(ChapterKind::Intro));
+
+        assert_eq!(chapters[1].time, 90.0);
+        assert_eq!(chapters[1].title.as_deref(), Some("Part A"));
+        assert_eq!(chapters[1].kind, None);
+
+        // False-positive boundary checks: "Stop & Open" and "Red Episode Edited" must NOT classify.
+        assert_eq!(chapters[2].title.as_deref(), Some("Stop & Open"));
+        assert_eq!(chapters[2].kind, None);
+        assert_eq!(chapters[3].title.as_deref(), Some("Red Episode Edited"));
+        assert_eq!(chapters[3].kind, None);
+
+        // "End Credits" kept at 1350.0, duplicate "片尾曲" at 1350.45 (< 0.5s) dropped.
+        assert_eq!(chapters[4].time, 1350.0);
+        assert_eq!(chapters[4].title.as_deref(), Some("End Credits"));
+        assert_eq!(chapters[4].kind, Some(ChapterKind::Outro));
+
+        // Exhaustive intro/outro boundary cases.
+        for intro in [
+            "OP",
+            "op",
+            "OP2",
+            "[OP]",
+            "Opening",
+            "Opening Credits",
+            "Intro",
+            "片头",
+            "片頭曲",
+        ] {
+            assert_eq!(
+                classify_chapter_kind(intro),
+                Some(ChapterKind::Intro),
+                "expected intro for {intro}"
+            );
+        }
+        for outro in [
+            "ED",
+            "ed",
+            "ED1",
+            "[ED]",
+            "Ending",
+            "Outro",
+            "Credits",
+            "Closing Credits",
+            "片尾",
+        ] {
+            assert_eq!(
+                classify_chapter_kind(outro),
+                Some(ChapterKind::Outro),
+                "expected outro for {outro}"
+            );
+        }
+        for normal in [
+            "Open",
+            "Top",
+            "Stop",
+            "Hope",
+            "Operation",
+            "Red",
+            "Edited",
+            "Episode",
+            "ED2K",
+            "Introspection",
+            "Discredited",
+        ] {
+            assert_eq!(
+                classify_chapter_kind(normal),
+                None,
+                "unexpected classification for {normal}"
+            );
+        }
+
+        // Serialized event omits absent title / kind.
+        let ev = build_chapters_event(&[
+            Chapter {
+                title: None,
+                time: 0.0,
+                kind: None,
+            },
+            Chapter {
+                title: Some("Opening".to_owned()),
+                time: 12.5,
+                kind: Some(ChapterKind::Intro),
+            },
+        ]);
+        assert_eq!(
+            ev,
+            json!({
+                "chapters": [
+                    { "time": 0.0 },
+                    { "title": "Opening", "time": 12.5, "kind": "intro" }
+                ]
+            })
         );
     }
 }

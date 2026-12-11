@@ -1,4 +1,4 @@
-// The playback preferences: speed, aspect, decoder mode, quality and subtitle style (global) plus each media's intro and end credits skipping (recorded per media and shared by its episodes).
+// The playback preferences: speed, aspect, decoder mode, quality, subtitle style, track language preferences and audio night mode (global) plus each media's intro and end credits skipping (recorded per media and shared by its episodes).
 import { computed } from "nsh";
 import { t } from "../lib/i18n";
 import { persisted } from "./persist";
@@ -42,6 +42,25 @@ export const SUBTITLE_SIZES: { size: SubtitleSize; label: () => string; scale: n
   { size: "xlarge", label: () => t("player.subtitle_size.xlarge"), scale: 1.5 },
 ];
 
+/** Preferred default audio track language (applied once per episode load unless overridden manually). */
+export const AUDIO_LANG_PREFS = ["auto", "zh", "en", "ja", "ko", "original"] as const;
+export type AudioLangPref = (typeof AUDIO_LANG_PREFS)[number];
+
+/** Preferred default primary subtitle language (applied once per episode load unless overridden manually). */
+export const SUBTITLE_LANG_PREFS = ["auto", "off", "zh-Hans", "zh-Hant", "zh", "en", "ja", "ko"] as const;
+export type SubtitleLangPref = (typeof SUBTITLE_LANG_PREFS)[number];
+
+/** Preferred default secondary subtitle language for dual-subtitle playback. */
+export const SECONDARY_SUBTITLE_LANG_PREFS = ["off", "en", "zh-Hans", "zh-Hant", "zh", "ja", "ko"] as const;
+export type SecondarySubtitleLangPref = (typeof SECONDARY_SUBTITLE_LANG_PREFS)[number];
+
+/** Combined track language auto-selection preferences passed to the native player. */
+export interface TrackPrefs {
+  audioLang: AudioLangPref;
+  subtitleLang: SubtitleLangPref;
+  secondarySubtitleLang: SecondarySubtitleLangPref;
+}
+
 /** One media's skipping settings (seconds): the intro jumps from the start to intro and the end credits move on with outro seconds left; 0 for no skip. */
 export interface Skip {
   intro: number;
@@ -59,6 +78,14 @@ interface Prefs {
   subtitleSize: SubtitleSize;
   /** Subtitles use a translucent black background (a black outline otherwise). */
   subtitleBox: boolean;
+  /** Default audio track language preference. */
+  audioLang: AudioLangPref;
+  /** Default primary subtitle language preference. */
+  subtitleLang: SubtitleLangPref;
+  /** Default secondary subtitle language preference. */
+  secondarySubtitleLang: SecondarySubtitleLangPref;
+  /** Enables dynamic range compression (`dynaudnorm`) for late-night listening. */
+  audioNightMode: boolean;
   /** A media key (showKeyOf, shared by the seasons of a multi-season show since the intro and credits rarely change) → the skipping settings. */
   skips: Record<string, Skip>;
 }
@@ -72,6 +99,10 @@ const DEFAULTS: Prefs = {
   quality: "auto",
   subtitleSize: "normal",
   subtitleBox: false,
+  audioLang: "auto",
+  subtitleLang: "auto",
+  secondarySubtitleLang: "off",
+  audioNightMode: false,
   skips: {},
 };
 const state = persisted<Prefs>("ntv.player.v1", DEFAULTS, parsePrefs);
@@ -85,6 +116,10 @@ export const decoderMode = () => state.get().decoderMode;
 export const quality = () => state.get().quality;
 export const subtitleSize = () => state.get().subtitleSize;
 export const subtitleBox = () => state.get().subtitleBox;
+export const audioLang = () => state.get().audioLang;
+export const subtitleLang = () => state.get().subtitleLang;
+export const secondarySubtitleLang = () => state.get().secondarySubtitleLang;
+export const audioNightMode = () => state.get().audioNightMode;
 
 export const setPlaybackRate = (rate: number) => setPref("rate", rate);
 export const setResizeMode = (mode: ResizeMode) => setPref("resizeMode", mode);
@@ -92,12 +127,24 @@ export const setDecoderMode = (mode: DecoderMode) => setPref("decoderMode", mode
 export const setQuality = (next: Quality) => setPref("quality", next);
 export const setSubtitleSize = (size: SubtitleSize) => setPref("subtitleSize", size);
 export const setSubtitleBox = (box: boolean) => setPref("subtitleBox", box);
+export const setAudioLang = (lang: AudioLangPref) => setPref("audioLang", lang);
+export const setSubtitleLang = (lang: SubtitleLangPref) => setPref("subtitleLang", lang);
+export const setSecondarySubtitleLang = (lang: SecondarySubtitleLangPref) => setPref("secondarySubtitleLang", lang);
+export const setAudioNightMode = (on: boolean) => setPref("audioNightMode", on);
 
 /** The subtitle style handed to the player: the font multiplier and whether the background is translucent (memoized object reference). */
 export const subtitleStyle = computed<{ scale: number; box: boolean }>((prev) => {
   const { subtitleSize: size, subtitleBox: box } = state.get();
   const scale = SUBTITLE_SIZES.find((s) => s.size === size)?.scale ?? 1;
   return prev && prev.scale === scale && prev.box === box ? prev : { scale, box };
+});
+
+/** Track language auto-selection preferences handed to the native player (memoized object reference). */
+export const trackPrefs = computed<TrackPrefs>((prev) => {
+  const { audioLang: a, subtitleLang: s, secondarySubtitleLang: s2 } = state.get();
+  return prev && prev.audioLang === a && prev.subtitleLang === s && prev.secondarySubtitleLang === s2
+    ? prev
+    : { audioLang: a, subtitleLang: s, secondarySubtitleLang: s2 };
 });
 
 /** This media's skipping settings; shared frozen `{ intro: 0, outro: 0 }` when never set. */
@@ -127,6 +174,10 @@ const isDecoderMode = (v: unknown): v is DecoderMode => DECODER_MODES.some((m) =
 const isSubtitleSize = (v: unknown): v is SubtitleSize => SUBTITLE_SIZES.some((s) => s.size === v);
 const isQuality = (v: unknown): v is Quality =>
   v === "auto" || v === "highest" || (typeof v === "number" && Number.isInteger(v) && v > 0 && v <= 10_000);
+const isAudioLang = (v: unknown): v is AudioLangPref => (AUDIO_LANG_PREFS as readonly unknown[]).includes(v);
+const isSubtitleLang = (v: unknown): v is SubtitleLangPref => (SUBTITLE_LANG_PREFS as readonly unknown[]).includes(v);
+const isSecondarySubtitleLang = (v: unknown): v is SecondarySubtitleLangPref =>
+  (SECONDARY_SUBTITLE_LANG_PREFS as readonly unknown[]).includes(v);
 const seconds = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
 
 function parsePrefs(raw: unknown): Prefs | null {
@@ -147,6 +198,10 @@ function parsePrefs(raw: unknown): Prefs | null {
     quality: isQuality(r.quality) ? r.quality : "auto",
     subtitleSize: isSubtitleSize(r.subtitleSize) ? r.subtitleSize : "normal",
     subtitleBox: r.subtitleBox === true,
+    audioLang: isAudioLang(r.audioLang) ? r.audioLang : "auto",
+    subtitleLang: isSubtitleLang(r.subtitleLang) ? r.subtitleLang : "auto",
+    secondarySubtitleLang: isSecondarySubtitleLang(r.secondarySubtitleLang) ? r.secondarySubtitleLang : "off",
+    audioNightMode: r.audioNightMode === true,
     skips,
   };
 }

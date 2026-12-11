@@ -1,7 +1,8 @@
 //! Pure playback configuration and property calculation helpers for the `libmpv` backend.
 //!
 //! Keeps option mapping (`decoderMode`, `resizeMode`, `subtitleStyle`, `subtitleInset`, `quality`,
-//! `rate`, audio/subtitle delays) deterministic and testable on the host without an Android runtime.
+//! `trackPrefs`, `audioNightMode`, `rate`, audio/subtitle delays) deterministic and testable on the
+//! host without an Android runtime.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -101,6 +102,130 @@ impl QualityPref {
     }
 }
 
+/// FFmpeg `dynaudnorm` audio filter string applied to `libmpv`'s `af` property in night mode.
+///
+/// Uses a 150ms frame (`f=150`), 15-frame Gaussian smoothing window (`g=15`), -0.9 dBFS peak ceiling
+/// (`p=0.90`, avoiding clipping on Android `audiotrack`/`opensles`), and max +20 dB gain (`m=10`).
+pub(crate) const NIGHT_MODE_AUDIO_FILTER: &str = "lavfi=[dynaudnorm=f=150:g=15:p=0.90:m=10]";
+
+/// Returns the `libmpv` `af` property value for the given audio night mode state.
+pub(crate) fn audio_night_mode_af(enabled: bool) -> &'static str {
+    if enabled { NIGHT_MODE_AUDIO_FILTER } else { "" }
+}
+
+/// Preferred default audio track language matching `store/player-prefs.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum AudioLangPref {
+    #[default]
+    Auto,
+    Zh,
+    En,
+    Ja,
+    Ko,
+    Original,
+}
+
+impl AudioLangPref {
+    pub(crate) fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "zh" => Self::Zh,
+            "en" => Self::En,
+            "ja" => Self::Ja,
+            "ko" => Self::Ko,
+            "original" => Self::Original,
+            _ => Self::Auto,
+        }
+    }
+}
+
+/// Preferred default primary subtitle language matching `store/player-prefs.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum SubtitleLangPref {
+    #[default]
+    Auto,
+    Off,
+    ZhHans,
+    ZhHant,
+    Zh,
+    En,
+    Ja,
+    Ko,
+}
+
+impl SubtitleLangPref {
+    pub(crate) fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+            "off" => Self::Off,
+            "zh-hans" => Self::ZhHans,
+            "zh-hant" => Self::ZhHant,
+            "zh" => Self::Zh,
+            "en" => Self::En,
+            "ja" => Self::Ja,
+            "ko" => Self::Ko,
+            _ => Self::Auto,
+        }
+    }
+}
+
+/// Preferred default secondary subtitle language matching `store/player-prefs.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum SecondarySubtitleLangPref {
+    #[default]
+    Off,
+    En,
+    ZhHans,
+    ZhHant,
+    Zh,
+    Ja,
+    Ko,
+}
+
+impl SecondarySubtitleLangPref {
+    pub(crate) fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+            "en" => Self::En,
+            "zh-hans" => Self::ZhHans,
+            "zh-hant" => Self::ZhHant,
+            "zh" => Self::Zh,
+            "ja" => Self::Ja,
+            "ko" => Self::Ko,
+            _ => Self::Off,
+        }
+    }
+}
+
+/// Track language auto-selection preferences matching `VideoPlayerProps["trackPrefs"]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct TrackPrefs {
+    pub(crate) audio_lang: AudioLangPref,
+    pub(crate) subtitle_lang: SubtitleLangPref,
+    pub(crate) secondary_subtitle_lang: SecondarySubtitleLangPref,
+}
+
+impl TrackPrefs {
+    pub(crate) fn parse_json(json: &str) -> Self {
+        #[derive(Deserialize, Default)]
+        #[serde(rename_all = "camelCase")]
+        struct Raw {
+            #[serde(default)]
+            audio_lang: String,
+            #[serde(default)]
+            subtitle_lang: String,
+            #[serde(default)]
+            secondary_subtitle_lang: String,
+        }
+        serde_json::from_str::<Raw>(json)
+            .map(|r| Self {
+                audio_lang: AudioLangPref::parse(&r.audio_lang),
+                subtitle_lang: SubtitleLangPref::parse(&r.subtitle_lang),
+                secondary_subtitle_lang: SecondarySubtitleLangPref::parse(
+                    &r.secondary_subtitle_lang,
+                ),
+            })
+            .unwrap_or_default()
+    }
+}
+
 /// Text subtitle appearance matching `VideoPlayerProps["subtitleStyle"]`.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub(crate) struct SubtitleStyle {
@@ -197,6 +322,46 @@ impl ExternalSub {
         append_external_subtitles(&mut out, subtitles);
         out
     }
+
+    /// Whether this external subtitle is text-capable (eligible for mpv's `secondary-sid`).
+    ///
+    /// Bitmap sidecars (`.sup`, `.idx`, `.sub`) are rejected both by explicit `format` and by
+    /// URL path extension when `format == Auto`.
+    pub(crate) fn supports_secondary_by_metadata(&self) -> bool {
+        if matches!(
+            self.format,
+            MediaSubtitleFormat::Sup | MediaSubtitleFormat::Idx | MediaSubtitleFormat::Sub
+        ) {
+            return false;
+        }
+        if self.format == MediaSubtitleFormat::Auto && has_bitmap_subtitle_extension(&self.url) {
+            return false;
+        }
+        true
+    }
+}
+
+fn has_bitmap_subtitle_extension(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    let file = path.rsplit('/').next().unwrap_or("");
+    let stripped = if file.len() > 3
+        && file
+            .get(file.len() - 3..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(".gz"))
+    {
+        &file[..file.len() - 3]
+    } else {
+        file
+    };
+    let Some((stem, ext)) = stripped.rsplit_once('.') else {
+        return false;
+    };
+    if stem.is_empty() {
+        return false;
+    }
+    ext.eq_ignore_ascii_case("sup")
+        || ext.eq_ignore_ascii_case("idx")
+        || ext.eq_ignore_ascii_case("sub")
 }
 
 /// Appends new external subtitles to `existing`, deduplicating by trimmed URL (existing entries win).
@@ -418,5 +583,95 @@ mod tests {
             parsed.http_fields,
             vec!["Authorization: Bearer tok", "X-Custom: a, b"]
         );
+    }
+
+    #[test]
+    fn audio_night_mode_af_returns_expected_filter_string() {
+        assert_eq!(audio_night_mode_af(false), "");
+        assert_eq!(
+            audio_night_mode_af(true),
+            "lavfi=[dynaudnorm=f=150:g=15:p=0.90:m=10]"
+        );
+    }
+
+    #[test]
+    fn track_prefs_parsing_handles_valid_and_invalid_values() {
+        let parsed = TrackPrefs::parse_json(
+            r#"{"audioLang":"original","subtitleLang":"zh-Hans","secondarySubtitleLang":"en"}"#,
+        );
+        assert_eq!(parsed.audio_lang, AudioLangPref::Original);
+        assert_eq!(parsed.subtitle_lang, SubtitleLangPref::ZhHans);
+        assert_eq!(
+            parsed.secondary_subtitle_lang,
+            SecondarySubtitleLangPref::En
+        );
+
+        let hant = TrackPrefs::parse_json(
+            r#"{"audioLang":"JA","subtitleLang":"zh_HANT","secondarySubtitleLang":"zh-Hans"}"#,
+        );
+        assert_eq!(hant.audio_lang, AudioLangPref::Ja);
+        assert_eq!(hant.subtitle_lang, SubtitleLangPref::ZhHant);
+        assert_eq!(
+            hant.secondary_subtitle_lang,
+            SecondarySubtitleLangPref::ZhHans
+        );
+
+        let fallback = TrackPrefs::parse_json(
+            r#"{"audioLang":"klingon","subtitleLang":"bogus","secondarySubtitleLang":"auto"}"#,
+        );
+        assert_eq!(fallback, TrackPrefs::default());
+        assert_eq!(TrackPrefs::parse_json(""), TrackPrefs::default());
+        assert_eq!(TrackPrefs::parse_json("not-json"), TrackPrefs::default());
+    }
+
+    #[test]
+    fn external_sub_secondary_support_rejects_bitmap_formats_and_extensions() {
+        let subs = ExternalSub::from_media(&[
+            MediaSubtitle {
+                url: "https://a.example/movie.srt".to_owned(),
+                name: None,
+                language: Some("en".to_owned()),
+                format: MediaSubtitleFormat::Srt,
+                headers: None,
+                isolate_headers: None,
+            },
+            MediaSubtitle {
+                url: "https://a.example/movie.sup".to_owned(),
+                name: None,
+                language: Some("en".to_owned()),
+                format: MediaSubtitleFormat::Sup,
+                headers: None,
+                isolate_headers: None,
+            },
+            MediaSubtitle {
+                url: "https://a.example/movie.idx?token=1".to_owned(),
+                name: None,
+                language: Some("en".to_owned()),
+                format: MediaSubtitleFormat::Auto,
+                headers: None,
+                isolate_headers: None,
+            },
+            MediaSubtitle {
+                url: "https://a.example/movie.SUB.gz#part".to_owned(),
+                name: None,
+                language: Some("en".to_owned()),
+                format: MediaSubtitleFormat::Auto,
+                headers: None,
+                isolate_headers: None,
+            },
+            MediaSubtitle {
+                url: "https://a.example/download/123".to_owned(),
+                name: None,
+                language: Some("zh".to_owned()),
+                format: MediaSubtitleFormat::Auto,
+                headers: None,
+                isolate_headers: None,
+            },
+        ]);
+        assert!(subs[0].supports_secondary_by_metadata());
+        assert!(!subs[1].supports_secondary_by_metadata());
+        assert!(!subs[2].supports_secondary_by_metadata());
+        assert!(!subs[3].supports_secondary_by_metadata());
+        assert!(subs[4].supports_secondary_by_metadata());
     }
 }
