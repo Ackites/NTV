@@ -1,8 +1,28 @@
 // Shared fake data, plugin builders and navigation helpers for flow and perf tests.
 import { open, type OpenOptions } from "nsh/test";
+import type { PageMeta } from "ntv-native";
+import type { CoverExtractResult, CoverFetchResult, CoverHas, CoverRequest, CoverSaveResult } from "ntv-player";
 
 export const APP = "../App.tsx";
-export const openApp = (options: OpenOptions = {}) => open(APP, { locale: "zh-CN", ...options });
+export const openApp = (options: OpenOptions = {}) => {
+  const covers = fakeCovers();
+  const pageMeta = fakePageMeta();
+  return open(APP, {
+    locale: "zh-CN",
+    ...options,
+    modules: {
+      ...options.modules,
+      "ntv-player": {
+        ...covers.module,
+        ...(options.modules?.["ntv-player"] ?? {}),
+      },
+      "ntv-native": {
+        ...pageMeta.module,
+        ...(options.modules?.["ntv-native"] ?? {}),
+      },
+    },
+  });
+};
 export type TestApp = Awaited<ReturnType<typeof openApp>>;
 
 /** A media snapshot (matching store/snapshot.ts). */
@@ -318,6 +338,146 @@ export function fakeDownloads() {
       "Downloads.resume": () => {},
       "Downloads.remove": (id: string) => {
         tasks.splice(tasks.findIndex((t) => t.id === id), 1);
+      },
+    },
+  };
+}
+
+/** Valid minimal 1x1 JPEG image encoded as standard RFC 4648 base64 for cover engine tests. */
+export const TINY_JPEG_BASE64 =
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+
+export interface FakeCoversOptions {
+  /** Pre-populated persistent Layer 4 custom covers (`key -> base64`). */
+  initialCustom?: Record<string, string>;
+  /** Pre-populated Layer 1–3 auto-cached covers (`key -> base64`). */
+  initialCache?: Record<string, string>;
+  /** Custom handler overriding `Covers.fetchImage`. */
+  onFetchImage?: (req: CoverRequest) => CoverFetchResult | Promise<CoverFetchResult>;
+  /** Custom handler overriding `Covers.extractVideo`. */
+  onExtractVideo?: (req: CoverRequest) => CoverExtractResult | Promise<CoverExtractResult>;
+}
+
+/**
+ * In-memory stand-in for `ntv-player`'s `Covers` module supporting two-tier storage (`custom` over `cache`),
+ * `get`, `has`, `saveCustom`, `removeCustom`, `fetchImage`, `extractVideo`, and `clearCache`.
+ */
+export function fakeCovers(options: FakeCoversOptions = {}) {
+  const custom = new Map<string, string>(Object.entries(options.initialCustom ?? {}));
+  const cache = new Map<string, string>(Object.entries(options.initialCache ?? {}));
+  const fetched: CoverRequest[] = [];
+  const extracted: CoverRequest[] = [];
+  const saved: Array<{ key: string; imageBase64: string }> = [];
+  const removed: string[] = [];
+  let clearedCount = 0;
+
+  return {
+    custom,
+    cache,
+    fetched,
+    extracted,
+    saved,
+    removed,
+    get clearedCount() {
+      return clearedCount;
+    },
+    module: {
+      "Covers.get": (key: string): string | null => custom.get(key) ?? cache.get(key) ?? null,
+      "Covers.has": (key: string): CoverHas => ({
+        exists: custom.has(key) || cache.has(key),
+        custom: custom.has(key),
+      }),
+      "Covers.saveCustom": (key: string, imageBase64: string): CoverSaveResult => {
+        const clean = imageBase64.trim();
+        if (!clean) return { ok: false, bytes: 0 };
+        saved.push({ key, imageBase64: clean });
+        custom.set(key, clean);
+        return { ok: true, bytes: Buffer.from(clean, "base64").byteLength };
+      },
+      "Covers.removeCustom": (key: string): void => {
+        removed.push(key);
+        custom.delete(key);
+      },
+      "Covers.fetchImage": async (req: CoverRequest): Promise<CoverFetchResult> => {
+        fetched.push(req);
+        if (options.onFetchImage) {
+          const res = await options.onFetchImage(req);
+          if (res.ok && !cache.has(req.key)) cache.set(req.key, TINY_JPEG_BASE64);
+          return res;
+        }
+        cache.set(req.key, TINY_JPEG_BASE64);
+        return { ok: true, bytes: Buffer.from(TINY_JPEG_BASE64, "base64").byteLength };
+      },
+      "Covers.extractVideo": async (req: CoverRequest): Promise<CoverExtractResult> => {
+        extracted.push(req);
+        if (options.onExtractVideo) {
+          const res = await options.onExtractVideo(req);
+          if (res.ok && !cache.has(req.key)) cache.set(req.key, TINY_JPEG_BASE64);
+          return res;
+        }
+        cache.set(req.key, TINY_JPEG_BASE64);
+        return { ok: true, layer: "frame", durationMs: 120_000 };
+      },
+      "Covers.clearCache": (): void => {
+        cache.clear();
+        clearedCount += 1;
+      },
+    },
+  };
+}
+
+export interface FakePageMetaOptions {
+  /** URL -> partial `PageMeta` or `Error` responses (exact URL match). */
+  pages?: Record<string, Partial<PageMeta> | Error>;
+  /** Custom async handler overriding `Resolvers.fetchPageMeta`. */
+  handler?: (url: string, cancel?: string | null) => PageMeta | Promise<PageMeta>;
+}
+
+const FAKE_DIRECT_EXT_RE = /\.(m3u8|mpd|mp4|m4v|mkv|webm|mov|avi|ts|m2ts)(\?.*)?$/i;
+
+/**
+ * In-memory stand-in for `ntv-native`'s `Resolvers.fetchPageMeta` and `Resolvers.cancel`.
+ * Avoids live network requests in headless tests while recording calls and cancellation tokens.
+ */
+export function fakePageMeta(options: FakePageMetaOptions = {}) {
+  const calls: Array<{ url: string; cancel: string | null | undefined }> = [];
+  const cancelled: string[] = [];
+
+  return {
+    calls,
+    cancelled,
+    module: {
+      "Resolvers.fetchPageMeta": async (url: string, cancel?: string | null): Promise<PageMeta> => {
+        calls.push({ url, cancel });
+        if (options.handler) return await options.handler(url, cancel);
+        const mapped = options.pages?.[url];
+        if (mapped instanceof Error) throw mapped;
+        if (mapped) {
+          return {
+            url,
+            finalUrl: mapped.finalUrl ?? url,
+            isHtml: mapped.isHtml ?? true,
+            contentType: mapped.contentType ?? (mapped.isHtml === false ? "video/mp4" : "text/html"),
+            title: mapped.title ?? null,
+            image: mapped.image ?? null,
+          };
+        }
+        const isDirect = FAKE_DIRECT_EXT_RE.test(url);
+        return {
+          url,
+          finalUrl: url,
+          isHtml: !isDirect,
+          contentType: isDirect
+            ? /\.m3u8(\?.*)?$/i.test(url)
+              ? "application/vnd.apple.mpegurl"
+              : "video/mp4"
+            : "text/html",
+          title: null,
+          image: null,
+        };
+      },
+      "Resolvers.cancel": (token: string): void => {
+        cancelled.push(token);
       },
     },
   };

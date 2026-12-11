@@ -6,6 +6,8 @@
 // An image needing no Referer gets its URL back as it is for Image to load and cache itself.
 // A download stops at MAX_BYTES (lib/read-limit): an image URL comes from a site's data, and an endless one must not fill the memory.
 import { abortError, createLimiter, joinFlight, sleepAbortable } from "./async";
+import { cachedCoverBlobUrl, coverRevision, resolveCoverBlobUrl } from "./covers";
+import { NTV_COVER_SCHEME, parseNtvCoverUri } from "./non-catalog";
 import { readAtMost, TooLargeBody } from "./read-limit";
 
 /** At most this many are cached (a poster about 80 KB and a still about 200 KB). */
@@ -45,8 +47,18 @@ function touch(key: string, entry: CacheEntry) {
   cache.set(key, entry);
 }
 
-/** Returns a URL Image can use immediately without awaiting, or null if a Referer-protected image has not finished downloading yet. */
+/**
+ * Returns a URL Image can use immediately without awaiting, or null if a Referer-protected image or
+ * `ntv-cover://` entry has not finished resolving yet.
+ *
+ * For `ntv-cover://<key>` URIs, delegates to `lib/covers.ts`'s shared LRU cache and subscribes
+ * reactively to `coverRevision(key)` so `<Artwork>` re-renders immediately when a cover updates.
+ */
 export function cachedImageSource(url: string, referer?: string | null): string | null {
+  if (url.startsWith(NTV_COVER_SCHEME)) {
+    const coverKey = parseNtvCoverUri(url);
+    return coverKey ? cachedCoverBlobUrl(coverKey) : null;
+  }
   if (!referer) return url;
   const key = `${referer}\n${url}`;
   const hit = cache.get(key);
@@ -57,9 +69,21 @@ export function cachedImageSource(url: string, referer?: string | null): string 
 
 /**
  * Returns a URL Image can use directly (`url` itself with an empty `referer`), rejecting on a failed download (which is not cached).
+ * Intercepts `ntv-cover://<key>` via `lib/covers.ts` without storing or revoking its shared LRU blob URL here.
  * When `signal` aborts before completion, the caller rejects immediately and cancels the underlying queued/in-flight download if no other caller awaits it.
  */
 export function imageSource(url: string, referer?: string | null, signal?: AbortSignal): Promise<string> {
+  if (url.startsWith(NTV_COVER_SCHEME)) {
+    if (signal?.aborted) return Promise.reject(abortError());
+    const coverKey = parseNtvCoverUri(url);
+    if (!coverKey) return Promise.reject(new Error(`Invalid cover URI: ${url}`));
+    coverRevision(coverKey);
+    return resolveCoverBlobUrl(coverKey, signal).then((blobUrl) => {
+      if (signal?.aborted) throw abortError();
+      if (!blobUrl) throw new Error(`Cover not found: ${coverKey}`);
+      return blobUrl;
+    });
+  }
   if (!referer) return Promise.resolve(url);
   if (signal?.aborted) return Promise.reject(abortError());
   const key = `${referer}\n${url}`;

@@ -547,6 +547,8 @@ declare namespace NTV {
     context?: string;
     /** This directory is itself a Blu-ray or DVD disc (it holds BDMV or VIDEO_TS): `lines` is empty and the plugin finds the feature in BDMV/STREAM or VIDEO_TS. */
     disc?: boolean;
+    /** Paired sidecar cover image file's index in `entries`, when a matching image exists in the same directory. */
+    cover?: number;
     /** The lines, one per version (higher quality first) and ordered by episode for a series; every file carries its paired subtitles (Chinese first). */
     lines: { name: string; files: { index: number; name: string; subtitles: WorkSubtitle[] }[] }[];
   }
