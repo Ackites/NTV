@@ -5,6 +5,7 @@
 import { computed, effect, resource, Scroll, untracked, View } from "nsh";
 import { BackdropTile } from "../components/MediaTiles";
 import { MediaRow, ScrollRow, wideWidth } from "../components/MediaRow";
+import { PinnedCatalogBlock } from "../components/PinnedCatalogBlock";
 import { SectionBlock } from "../components/sections/SectionBlock";
 import { SectionsSkeleton } from "../components/sections/SectionsSkeleton";
 import { StremioCatalogRow } from "../components/stremio/StremioCatalogRow";
@@ -12,7 +13,7 @@ import { errorMessage } from "../lib/error";
 import { nav, openMedia } from "../nav";
 import { mergeRelated } from "../lib/recommend";
 import { discoverableStremioCatalogs } from "../lib/stremio-catalog";
-import { fetchHome, fetchRelated, primaryCatalog } from "../store/catalog";
+import { fetchHome, fetchRelated, pinnedCatalogs, primaryCatalog, secondaryCatalogs } from "../store/catalog";
 import { allFavorites } from "../store/favorites";
 import { allHistory, hasHistory, progressCaption, progressOf } from "../store/history";
 import { type Plugin, refererFor } from "../store/plugins";
@@ -20,7 +21,7 @@ import { isConfigured } from "../store/settings";
 import { mediaKeyOf } from "../store/snapshot";
 import { addonByInstanceId } from "../store/stremio";
 import { enabledPinnedStremioCatalogs } from "../store/stremio-catalogs";
-import { Button, Empty, GUTTER_X, TabBarSpacer } from "../ui";
+import { Button, Chip, Empty, GUTTER_X, TabBarSpacer } from "../ui";
 import { t } from "../lib/i18n";
 
 /**
@@ -30,17 +31,19 @@ import { t } from "../lib/i18n";
 export function Home(props: { onReady?: () => void; topInset?: number }) {
   const plugin = primaryCatalog();
   const primaryUsable = computed(() => isConfigured(plugin));
-  // Ignore orphaned or disabled pinned entries so launch readiness and primary fallback only count active Stremio rows.
+  // Ignore orphaned or disabled pinned entries so launch readiness and primary fallback only count active pinned rows.
+  const pinnedNtv = computed(() => pinnedCatalogs());
   const pinnedStremio = computed(() =>
     enabledPinnedStremioCatalogs().filter((c) => addonByInstanceId(c.instanceId)?.enabled === true),
   );
-  const hasPinnedStremio = computed(() => pinnedStremio().length > 0);
-  // Suppress an unconfigured primary catalog (e.g., TMDB without a token) only when active Stremio rows populate Home.
-  const showPrimary = computed(() => primaryUsable() || !hasPinnedStremio());
+  const hasPinned = computed(() => pinnedNtv().length > 0 || pinnedStremio().length > 0);
+  // Suppress an unconfigured primary catalog (e.g., TMDB without a token) only when active pinned rows populate Home.
+  const showPrimary = computed(() => primaryUsable() || !hasPinned());
   const sections = resource(
     () => (showPrimary() ? plugin : null),
     (p, { signal }) => fetchHome(p, signal),
   );
+  const hasSecondaryCatalogs = computed(() => secondaryCatalogs().length > 0);
   const hasDiscoverableStremio = computed(() => discoverableStremioCatalogs().length > 0);
   const markReady = () => props.onReady?.();
 
@@ -58,16 +61,43 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
   return (
     <Scroll class="flex-1" scrollbar={false}>
       <View class="gap-7" style={containerStyle()}>
-        <If when={hasDiscoverableStremio()}>
-          <View class={`flex-row items-center justify-end ${GUTTER_X}`}>
-            <Button
-              label={t("stremio.discover")}
-              icon="globe"
-              size="sm"
-              variant="secondary"
-              onPress={() => nav.push({ name: "stremio-discover" })}
-            />
-          </View>
+        <If when={hasSecondaryCatalogs() || hasDiscoverableStremio()}>
+          <If
+            when={hasSecondaryCatalogs()}
+            else={
+              <View class={`flex-row items-center justify-end ${GUTTER_X}`}>
+                <Button
+                  label={t("stremio.discover")}
+                  icon="globe"
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => nav.push({ name: "stremio-discover" })}
+                />
+              </View>
+            }
+          >
+            <Scroll horizontal scrollbar={false} contentClass={`flex-row items-center gap-2 ${GUTTER_X}`}>
+              <Each of={secondaryCatalogs()} key={(p) => p.manifest.id}>
+                {(cat) => (
+                  <Chip
+                    label={cat().manifest.name}
+                    onPress={() =>
+                      nav.push({ name: "catalog-browse", catalog: cat().manifest.id, title: cat().manifest.name })
+                    }
+                  />
+                )}
+              </Each>
+              <If when={hasDiscoverableStremio()}>
+                <Button
+                  label={t("stremio.discover")}
+                  icon="globe"
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => nav.push({ name: "stremio-discover" })}
+                />
+              </If>
+            </Scroll>
+          </If>
         </If>
         <If when={hasHistory()}>
           <ContinueRow />
@@ -79,7 +109,7 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
           <If
             when={!sections.error()}
             else={
-              <If when={!hasPinnedStremio()}>
+              <If when={!hasPinned()}>
                 <Empty icon="alert" title={t("common.load_failed")} description={errorMessage(sections.error())}>
                   <View class="flex-row gap-2">
                     <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={() => sections.refetch()} />
@@ -90,7 +120,7 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
             }
           >
             {/* The first load shows the page's own shape as placeholders (the hero row only where it would be drawn), not a spinner in an empty screen */}
-            <If when={sections()} else={<If when={!hasPinnedStremio()}><SectionsSkeleton hero={!hasHistory()} /></If>}>
+            <If when={sections()} else={<If when={!hasPinned()}><SectionsSkeleton hero={!hasHistory()} /></If>}>
               <If when={hero()}>{(section) => <SectionBlock plugin={plugin} section={section()} wide />}</If>
               <Each of={rest()} key={(s) => s.id}>
                 {(section) => <SectionBlock plugin={plugin} section={section()} />}
@@ -98,6 +128,9 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
             </If>
           </If>
         </If>
+        <Each of={pinnedNtv()} key={(p) => p.manifest.id}>
+          {(cat) => <PinnedCatalogBlock catalog={cat()} onSettled={markReady} />}
+        </Each>
         <Each of={pinnedStremio()} key={(c) => c.key}>
           {(catalog) => <StremioCatalogRow catalog={catalog()} onSettled={markReady} />}
         </Each>

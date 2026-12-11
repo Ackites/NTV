@@ -8,12 +8,10 @@
 // a glass shader sampling the picture behind counts an ancestor's opacity and a transparent page makes the glass buttons inside flash black).
 import { cleanup, createMotion, effect, signal, untracked, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
-import { MediaGrid } from "../../components/MediaGrid";
-import { createSearchFeed } from "../../components/search-feed";
+import { createUnifiedSearch, SearchResults } from "../../components/SearchResults";
 import { nav, openSettings, rootStack } from "../../nav";
 import { primaryCatalog } from "../../store/catalog";
 import { activeProgress, watchDownloads } from "../../store/downloads";
-import { imageReferer } from "../../store/plugins";
 import { Button, ENTER, EXIT, GUTTER_X, IconButton, ProgressRing, SearchField } from "../../ui";
 import { Home } from "../Home";
 import { t } from "../../lib/i18n";
@@ -24,7 +22,7 @@ const BAR = 64;
 
 export function TabletHome(props: { onReady: () => void }) {
   const plugin = primaryCatalog();
-  const search = createSearchFeed(plugin);
+  const search = createUnifiedSearch(plugin);
   const searching = signal(false);
   /** The home page is covered and no longer shown (once the fade out ends) and shown again before the fade back starts. */
   const homeHidden = signal(false);
@@ -86,13 +84,7 @@ export function TabletHome(props: { onReady: () => void }) {
       <If when={searching()}>
         <View class="absolute inset-0" style={{ paddingTop: BAR }}>
           <If when={search.keyword()}>
-            <MediaGrid
-              catalog={plugin.manifest.id}
-              referer={imageReferer(plugin)}
-              feed={search.feed}
-              emptyTitle={t("search.empty")}
-              tabBar
-            />
+            <SearchResults search={search} tabBar />
           </If>
         </View>
       </If>

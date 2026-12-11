@@ -157,3 +157,39 @@ test("剧照灯箱：点剧照全屏预览、切换上下张，返回键先关�
   await app.waitFor("3 / 3", { state: "gone" });
   await app.waitFor("一场谋杀案使银行家安迪蒙冤入狱。");
 });
+
+test("多媒体库首页：渲染首页频道区块与频道芯片，点频道影片进详情、点浏览跳转频道页", async () => {
+  const app = await openApp({
+    storage: subscribed(sectionsPlugin(), {
+      "ntv.catalog.v1": JSON.stringify({ primary: "douban", pinned: ["demo"] }),
+    }),
+    network: { ...DOUBAN_NETWORK, [PLUGIN_URL]: { body: sectionsPlugin() } },
+  });
+
+  // Primary Douban catalog stays on top, secondary catalog chip appears in the top bar,
+  // and pinned NTV JS catalog block renders its sections below primary.
+  await app.waitFor("豆瓣电影 Top250");
+  await app.waitFor("role:button[示例来源]");
+  await app.waitFor("示例热门");
+  await app.waitFor("label:示例的片hot");
+  await app.waitFor("role:button[浏览]");
+
+  // Tapping an item in the pinned catalog opens MediaDetail carrying `catalog: "demo"`.
+  await app.press("label:示例的片hot");
+  await app.waitFor("示例简介");
+  await app.waitFor("幕后的一段话");
+  await app.back();
+  await app.waitFor("label:示例的片hot");
+
+  // Tapping a category tile inside the pinned catalog opens MediaList for `catalog: "demo"`.
+  await app.press("label:示例分类");
+  await app.waitFor("label:示例的片cat");
+  await app.back();
+  await app.waitFor("role:button[示例来源]");
+
+  // Tapping the channel chip pushes the `catalog-browse` route (popping returns cleanly to Home).
+  await app.press("role:button[示例来源]");
+  await app.waitFor("豆瓣电影 Top250", { state: "gone" });
+  await app.back();
+  await app.waitFor("豆瓣电影 Top250");
+});

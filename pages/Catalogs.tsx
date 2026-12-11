@@ -1,4 +1,5 @@
 // Home source picker: built-in and subscribed catalog plugins with setup guard,
+// pinned secondary NTV JS catalog management with priority reordering and channel browsing,
 // plus Stremio catalog Home pinning, priority reordering, and quick navigation to Discover and Addons.
 import { computed, View, type ViewStyle } from "nsh";
 import { ChoiceMark } from "../components/ChoiceMark";
@@ -7,8 +8,17 @@ import { type Move, moved, moveLabel, movesAt } from "../lib/order";
 import { discoverableStremioCatalogs } from "../lib/stremio-catalog";
 import { formatStremioCatalogTitle } from "../lib/stremio-labels";
 import { nav } from "../nav";
-import { isPrimary, setPrimaryCatalog } from "../store/catalog";
-import { originText, pluginsProviding } from "../store/plugins";
+import {
+  isPinnedCatalog,
+  isPrimary,
+  pinnedCatalogIds,
+  pinnedCatalogs,
+  reorderPinnedCatalogs,
+  secondaryCatalogs,
+  setPrimaryCatalog,
+  togglePinnedCatalog,
+} from "../store/catalog";
+import { originText, type Plugin, pluginsProviding } from "../store/plugins";
 import { isConfigured } from "../store/settings";
 import { stremioAddons } from "../store/stremio";
 import {
@@ -18,11 +28,34 @@ import {
   reorderPinnedStremioCatalogs,
   togglePinnedStremioCatalog,
 } from "../store/stremio-catalogs";
-import { DividedList, HoldMenu, IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator, Toggle } from "../ui";
+import { Button, DividedList, HoldMenu, IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator, Toggle } from "../ui";
 
 const FLIP_UP: ViewStyle = { transform: [{ rotate: "180deg" }] };
 
 export function Catalogs() {
+  /** Configured secondary NTV JS catalogs with pinned entries first in persisted priority order. */
+  const orderedSecondary = computed<Plugin[]>(() => {
+    const orderById = new Map(pinnedCatalogIds().map((id, idx) => [id, idx]));
+    const available = secondaryCatalogs();
+    const pinned: Plugin[] = [];
+    const unpinned: Plugin[] = [];
+    for (const plugin of available) {
+      if (orderById.has(plugin.manifest.id)) pinned.push(plugin);
+      else unpinned.push(plugin);
+    }
+    pinned.sort((a, b) => (orderById.get(a.manifest.id) ?? 0) - (orderById.get(b.manifest.id) ?? 0));
+    return [...pinned, ...unpinned];
+  });
+
+  const activePinnedCatalogIds = computed(() => pinnedCatalogs().map((p) => p.manifest.id));
+
+  const movePinnedCatalog = (id: string, dir: Move) => {
+    const ids = activePinnedCatalogIds();
+    const index = ids.indexOf(id);
+    if (index < 0) return;
+    reorderPinnedCatalogs(moved(ids, index, dir));
+  };
+
   /** Available browsable Stremio catalogs with pinned entries first in persisted priority order. */
   const orderedStremio = computed<AvailableStremioCatalog[]>(() => {
     const orderByKey = new Map(pinnedStremioCatalogs().map((entry, idx) => [entry.key, idx]));
@@ -70,6 +103,84 @@ export function Catalogs() {
             )}
           </DividedList>
         </ListSection>
+        <If when={orderedSecondary().length > 0}>
+          <ListSection title={t("media.catalogs_pinned")}>
+            <DividedList each={orderedSecondary()} key={(p) => p.manifest.id} inset>
+              {(plugin) => {
+                const pinned = () => isPinnedCatalog(plugin().manifest.id);
+                const pinnedIdx = () => activePinnedCatalogIds().indexOf(plugin().manifest.id);
+                const pinnedCount = () => activePinnedCatalogIds().length;
+                const canMove = () => pinned() && pinnedCount() > 1;
+                const canUp = () => pinnedIdx() > 0;
+                const canDown = () => pinnedIdx() >= 0 && pinnedIdx() < pinnedCount() - 1;
+                const openBrowse = () =>
+                  nav.push({
+                    name: "catalog-browse",
+                    catalog: plugin().manifest.id,
+                    title: plugin().manifest.name,
+                  });
+                return (
+                  <HoldMenu
+                    actions={
+                      canMove()
+                        ? movesAt(pinnedIdx(), pinnedCount()).map((m) => ({ id: m, label: moveLabel(m) }))
+                        : []
+                    }
+                    onSelect={(m) => movePinnedCatalog(plugin().manifest.id, m as Move)}
+                  >
+                    <ListItem
+                      title={plugin().manifest.name}
+                      subtitle={originText(plugin())}
+                      leading={<IconTile icon="film" color={pinned() ? "teal" : "gray"} />}
+                      trailing={
+                        <View class="flex-row items-center gap-1">
+                          <If when={canMove()}>
+                            <View style={FLIP_UP}>
+                              <IconButton
+                                icon="chevron-down"
+                                size="sm"
+                                variant="ghost"
+                                tone={canUp() ? "foreground" : "muted"}
+                                disabled={!canUp()}
+                                label={t("common.label_value", { label: t("common.move.up"), value: plugin().manifest.name })}
+                                onPress={() => movePinnedCatalog(plugin().manifest.id, "up")}
+                              />
+                            </View>
+                            <IconButton
+                              icon="chevron-down"
+                              size="sm"
+                              variant="ghost"
+                              tone={canDown() ? "foreground" : "muted"}
+                              disabled={!canDown()}
+                              label={t("common.label_value", { label: t("common.move.down"), value: plugin().manifest.name })}
+                              onPress={() => movePinnedCatalog(plugin().manifest.id, "down")}
+                            />
+                          </If>
+                          <Button
+                            label={t("media.browse_catalog")}
+                            size="sm"
+                            variant="ghost"
+                            accessibilityLabel={t("common.label_value", {
+                              label: t("media.browse_catalog"),
+                              value: plugin().manifest.name,
+                            })}
+                            onPress={openBrowse}
+                          />
+                          <Toggle
+                            checked={pinned()}
+                            onChange={(checked) => togglePinnedCatalog(plugin().manifest.id, checked)}
+                            label={t("common.enable_label", { name: plugin().manifest.name })}
+                          />
+                        </View>
+                      }
+                      chevron={false}
+                    />
+                  </HoldMenu>
+                );
+              }}
+            </DividedList>
+          </ListSection>
+        </If>
         <If when={orderedStremio().length > 0}>
           <ListSection title={t("stremio.catalogsPinned")}>
             <DividedList each={orderedStremio()} key={(c) => c.key} inset>
