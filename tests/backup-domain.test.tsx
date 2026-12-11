@@ -20,8 +20,21 @@ import {
   stripBackupSecrets,
   SYNCABLE_STORE_KEYS,
 } from "../lib/backup-envelope";
-import { mergeBackupPayloads } from "../lib/backup-merge";
+import { mergeBackupPayloads, mergeCatalogConfig } from "../lib/backup-merge";
+import { buildDirectTorrentRoute, clearDirectTorrentRegistry } from "../lib/direct-torrent";
+import { DIRECT_CATALOG, directMagnetId, directPageId, directTorrentId, directUrlId, parseDirectItemId, sourceCatalogKey } from "../lib/non-catalog";
 import { bindingOf, removeBinding, setBinding } from "../store/bindings";
+import {
+  forgetCatalog,
+  isPinnedCatalog,
+  pinnedCatalogIds,
+  pinnedCatalogs,
+  primaryCatalog,
+  reorderPinnedCatalogs,
+  secondaryCatalogs,
+  setPrimaryCatalog,
+  togglePinnedCatalog,
+} from "../store/catalog";
 import {
   addFavoriteBack,
   allFavorites,
@@ -40,7 +53,7 @@ import { allHistory, clearHistory, type HistoryEntry, recordHistory } from "../s
 import { allIndexes, removeIndex, saveIndex } from "../store/indexes";
 import { addInstance, allInstances, removeInstance } from "../store/instances";
 import { languageChoice, setLanguageChoice } from "../store/language";
-import { addRoot, lastScanAt, libraryRoots, markScanned, removeRoot } from "../store/library";
+import { addRoot, lastScanAt, libraryRoots, markScanned, removeRoot, setLibraryRootScrape } from "../store/library";
 import {
   exportManualMatches,
   libraryEntries,
@@ -75,6 +88,7 @@ import {
 } from "../store/stremio";
 import { clearPinnedStremioCatalogs, pinnedStremioCatalogs, syncPinnedCatalogsForAddon } from "../store/stremio-catalogs";
 import { addSubscription, allSubscriptions, removeSubscription } from "../store/subscriptions";
+import { uninstall } from "../store/uninstall";
 import {
   AUTO_SYNC_INTERVAL_MS,
   canAutoSync,
@@ -208,7 +222,7 @@ function resetAllSyncableState() {
       subtitleBox: false,
       skips: {},
     },
-    "ntv.catalog.v1": { primary: null },
+    "ntv.catalog.v1": { primary: null, pinned: [] },
     "ntv.resolvers.v1": { order: [], disabled: [] },
     "ntv.theme.v1": { plugin: null },
     "ntv.library.v1": { roots: [], scannedAt: null },
@@ -1467,6 +1481,325 @@ test("lib/backup-envelope: parseBackupPayload classifies plain vs encrypted enve
     // Verify imdb-cache was untouched during parse
     expect(getCachedImdbId("douban:1", 10)).toBeUndefined();
     expect(torrentSettings().cacheMaxMb).toBe(1024);
+  } finally {
+    resetAllSyncableState();
+  }
+});
+
+// ---------------------------------------------------------------- 8. Batch 2: Multi-catalog pinning, uninstall cleanup, direct-torrent alignment, and non-catalog / scrape / pinned backup merge
+
+function makeCatalogPlugin(id: string, name = `Catalog ${id}`, extraMeta: string[] = []): string {
+  return [
+    "// ==NTVPlugin==",
+    `// @id ${id}`,
+    `// @name ${name}`,
+    "// @version 1",
+    "// @api 2",
+    "// @provides catalog",
+    ...extraMeta,
+    "// ==/NTVPlugin==",
+    "export const catalog = { home() { return []; }, list() { return { items: [], hasMore: false }; }, search() { return { items: [], hasMore: false }; }, detail() { return null; } };",
+  ].join("\n");
+}
+
+test("store/catalog + store/uninstall: legacy parsing, multi-catalog pinning, reorder, non-duplication of primary, and uninstall cleanup", () => {
+  resetAllSyncableState();
+  try {
+    const catAlphaSrc = makeCatalogPlugin("cat.alpha", "Alpha Catalog");
+    const catBetaSrc = makeCatalogPlugin("cat.beta", "Beta Catalog");
+    const catNeedsSetupSrc = makeCatalogPlugin("cat.setup", "Needs Setup", ["// @setting API_KEY secret API Key"]);
+
+    addSubscription({ url: "https://ext.example/alpha.js", source: catAlphaSrc, manifest: Plugins.manifest(catAlphaSrc, "en") });
+    addSubscription({ url: "https://ext.example/beta.js", source: catBetaSrc, manifest: Plugins.manifest(catBetaSrc, "en") });
+    addSubscription({ url: "https://ext.example/setup.js", source: catNeedsSetupSrc, manifest: Plugins.manifest(catNeedsSetupSrc, "en") });
+
+    // Legacy bare-string format and legacy `{ primary }` format both hydrate cleanly with `pinned: []`.
+    restorePersistedMap({ "ntv.catalog.v1": "cat.alpha" });
+    expect(primaryCatalog().manifest.id).toBe("cat.alpha");
+    expect(pinnedCatalogIds()).toEqual([]);
+
+    restorePersistedMap({ "ntv.catalog.v1": { primary: "cat.beta" } });
+    expect(primaryCatalog().manifest.id).toBe("cat.beta");
+    expect(pinnedCatalogIds()).toEqual([]);
+
+    // Pinning, toggling, reordering, and filtering out primary & unconfigured plugins.
+    expect(togglePinnedCatalog("cat.alpha")).toBe(true);
+    expect(togglePinnedCatalog("cat.setup", true)).toBe(true);
+    expect(togglePinnedCatalog("douban", true)).toBe(true);
+    expect(isPinnedCatalog("cat.alpha")).toBe(true);
+    expect(pinnedCatalogIds()).toEqual(["cat.alpha", "cat.setup", "douban"]);
+
+    // `pinnedCatalogs()` excludes unconfigured `cat.setup` and active primary `cat.beta`.
+    expect(pinnedCatalogs().map((p) => p.manifest.id)).toEqual(["cat.alpha", "douban"]);
+    // `secondaryCatalogs()` includes configured non-primary catalogs only (excludes primary `cat.beta` & unconfigured `cat.setup`).
+    const secondaryIds = secondaryCatalogs().map((p) => p.manifest.id);
+    expect(secondaryIds).toContain("cat.alpha");
+    expect(secondaryIds).toContain("douban");
+    expect(secondaryIds).not.toContain("cat.beta");
+    expect(secondaryIds).not.toContain("cat.setup");
+
+    // Reordering respects provided order, ignores unknown IDs, and keeps unlisted pinned entries appended.
+    reorderPinnedCatalogs(["douban", "nonexistent", "cat.alpha"]);
+    expect(pinnedCatalogIds()).toEqual(["douban", "cat.alpha", "cat.setup"]);
+    expect(pinnedCatalogs().map((p) => p.manifest.id)).toEqual(["douban", "cat.alpha"]);
+
+    // Switching primary preserves `pinned` and automatically prevents primary from appearing in `pinnedCatalogs()`.
+    const alphaPlugin = pluginById("cat.alpha")!;
+    setPrimaryCatalog(alphaPlugin);
+    expect(primaryCatalog().manifest.id).toBe("cat.alpha");
+    expect(pinnedCatalogIds()).toEqual(["douban", "cat.alpha", "cat.setup"]);
+    expect(pinnedCatalogs().map((p) => p.manifest.id)).toEqual(["douban"]);
+
+    // Uninstalling `cat.alpha` invokes `forgetCatalog`, resetting primary to default AND removing `cat.alpha` from `pinned`.
+    uninstall(alphaPlugin);
+    expect(primaryCatalog().manifest.id).not.toBe("cat.alpha");
+    expect(isPinnedCatalog("cat.alpha")).toBe(false);
+    expect(pinnedCatalogIds()).toEqual(["douban", "cat.setup"]);
+
+    // Direct `forgetCatalog` removes pinned-only plugin too.
+    forgetCatalog("cat.setup");
+    expect(pinnedCatalogIds()).toEqual(["douban"]);
+    expect(togglePinnedCatalog("douban", false)).toBe(false);
+    expect(pinnedCatalogIds()).toEqual([]);
+  } finally {
+    resetAllSyncableState();
+  }
+});
+
+test("lib/direct-torrent: buildDirectTorrentRoute emits catalog='direct' with self-contained torrent:<hash> ID while preserving instance='torrent'", () => {
+  clearDirectTorrentRegistry();
+  try {
+    const hash = "08ada5a7a6183aae1e09d831df6748d566095a10";
+    const route = buildDirectTorrentRoute({
+      infoHash: hash.toUpperCase(),
+      name: "Direct Pack",
+      sources: [],
+      files: [{ idx: 0, name: "Movie.mkv", path: "Movie.mkv", size: 1_000_000, isVideo: true }],
+      defaultFileIdx: 0,
+      isPrivate: false,
+    });
+    expect(route.media.catalog).toBe(DIRECT_CATALOG);
+    expect(route.media.id).toBe(directTorrentId(hash));
+    expect(parseDirectItemId(route.media.id)).toEqual({ kind: "torrent", value: hash });
+    expect(route.instance).toBe("torrent");
+    expect(route.itemId).toBe(hash);
+  } finally {
+    clearDirectTorrentRegistry();
+  }
+});
+
+test("lib/backup-envelope + lib/backup-merge: non-catalog history/favorites, LibraryRoot.scrape=false, and ntv.catalog.v1 pinned[] merge commutatively and idempotently", () => {
+  resetAllSyncableState();
+  try {
+    expect(SYNCABLE_STORE_KEYS.length).toBe(16);
+    const t = 1_850_000_000_000;
+    const srcSnap = (id: string, title: string): MediaSnapshot => ({
+      catalog: sourceCatalogKey("nas-1"),
+      id,
+      title,
+      poster: `ntv-cover://entry_${id}`,
+      backdrop: null,
+      year: "2026",
+      rating: null,
+    });
+    const directSnap = (id: string, title: string): MediaSnapshot => ({
+      catalog: DIRECT_CATALOG,
+      id,
+      title,
+      poster: null,
+      backdrop: null,
+      year: null,
+      rating: null,
+    });
+
+    // 1. Round-trip local store -> createBackupPayload -> parseBackupPayload -> applyBackupPayload preserves scrape:false, pinned[], and non-catalog items.
+    addRoot({ instance: "nas-1", path: "/home-videos", name: "Home Videos" });
+    setLibraryRootScrape("nas-1", "/home-videos", false);
+    addRoot({ instance: "nas-1", path: "/movies", name: "Movies" });
+    togglePinnedCatalog("cat.one", true);
+    togglePinnedCatalog("cat.two", true);
+    recordHistory({
+      media: srcSnap("clip-1", "Family Trip"),
+      instance: "nas-1",
+      itemId: "clip-1",
+      lineName: "Direct",
+      episodeIndex: 0,
+      episodeName: "Full",
+      position: 95,
+      duration: 300,
+    });
+    toggleFavorite(directSnap(directUrlId("https://cdn.example/live.m3u8"), "Live Stream"));
+    toggleFavorite(srcSnap("clip-1", "Family Trip"));
+
+    const exported = createBackupPayload({ includeCredentials: false, now: t });
+    const parsed = parseBackupPayload(serializeBackupPayload(exported));
+    expect(parsed.kind).toBe("plain");
+    if (parsed.kind === "plain") {
+      const lib = parsed.payload.stores["ntv.library.v1"] as { roots: { path: string; scrape?: boolean }[]; scannedAt: null };
+      expect(lib.scannedAt).toBeNull();
+      expect(lib.roots.find((r) => r.path === "/home-videos")?.scrape).toBe(false);
+      expect(lib.roots.find((r) => r.path === "/movies")?.scrape).toBe(true);
+      expect(parsed.payload.stores["ntv.catalog.v1"]).toEqual({ primary: null, pinned: ["cat.one", "cat.two"] });
+    }
+
+    // 2. Commutative + idempotent cross-device merge across source:<id>, direct (url/page/magnet/torrent), LibraryRoot.scrape, and ntv.catalog.v1 pinned[].
+    const urlItem = directSnap(directUrlId("https://cdn.example/a.mp4"), "Direct Video");
+    const pageItem = directSnap(directPageId("https://watch.example/v/1"), "Web Video");
+    const magnetItem = directSnap(directMagnetId("magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10"), "Magnet Video");
+    const torrentItem = directSnap(directTorrentId("18ada5a7a6183aae1e09d831df6748d566095a11"), "Torrent Pack");
+
+    const deviceA: BackupPayload = {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      encrypted: false,
+      exportedAt: t - 5_000,
+      includeCredentials: false,
+      stores: {
+        "ntv.history.v3": [
+          {
+            media: srcSnap("clip-1", "Family Trip"),
+            instance: "nas-1",
+            itemId: "clip-1",
+            lineName: "Direct",
+            episodeIndex: 0,
+            episodeName: "Full",
+            position: 100,
+            duration: 600,
+            updatedAt: t - 4_000,
+          },
+          {
+            media: urlItem,
+            instance: "direct",
+            itemId: urlItem.id,
+            lineName: "Direct",
+            episodeIndex: 0,
+            episodeName: "Direct Video",
+            position: 40,
+            duration: 120,
+            updatedAt: t - 1_000,
+          },
+        ],
+        "ntv.favorites.v3": [
+          { media: srcSnap("clip-1", "Family Trip"), addedAt: t - 3_000 },
+          { media: pageItem, addedAt: t - 2_000 },
+          { media: magnetItem, addedAt: t - 6_000 },
+        ],
+        "ntv.library.v1": {
+          roots: [
+            { instance: "nas-1", path: "/home-videos", name: "Home Videos", within: null, scrape: true },
+            { instance: "nas-1", path: "/a-only", name: "A Only", within: null, scrape: false },
+          ],
+          scannedAt: null,
+        },
+        "ntv.catalog.v1": { primary: "douban", pinned: ["cat.a", "cat.shared"] },
+      },
+      manualMatches: {},
+      favoriteTombstones: {},
+    };
+
+    const deviceB: BackupPayload = {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      encrypted: false,
+      exportedAt: t,
+      includeCredentials: false,
+      stores: {
+        "ntv.history.v3": [
+          {
+            media: srcSnap("clip-1", "Family Trip"),
+            instance: "nas-1",
+            itemId: "clip-1",
+            lineName: "Direct",
+            episodeIndex: 0,
+            episodeName: "Full",
+            position: 250,
+            duration: 600,
+            updatedAt: t - 500,
+          },
+          {
+            media: torrentItem,
+            instance: "torrent",
+            itemId: "18ada5a7a6183aae1e09d831df6748d566095a11",
+            lineName: "Torrent & P2P",
+            episodeIndex: 0,
+            episodeName: "Ep01",
+            position: 60,
+            duration: 1800,
+            updatedAt: t - 200,
+          },
+        ],
+        "ntv.favorites.v3": [{ media: torrentItem, addedAt: t - 1_000 }],
+        "ntv.library.v1": {
+          roots: [
+            { instance: "nas-1", path: "/home-videos", name: "Home Videos", within: null, scrape: false },
+            { instance: "nas-1", path: "/b-only", name: "B Only", within: null },
+          ],
+          scannedAt: null,
+        },
+        "ntv.catalog.v1": { primary: "tmdb", pinned: ["cat.b", "cat.shared"] },
+      },
+      manualMatches: {},
+      favoriteTombstones: {
+        // Tombstone for a `direct` magnet favorite suppresses resurrection across devices!
+        [`${DIRECT_CATALOG}|${magnetItem.id}`]: t - 1_000,
+      },
+    };
+
+    const mergedAB = mergeBackupPayloads(deviceA, deviceB, t);
+    const mergedBA = mergeBackupPayloads(deviceB, deviceA, t);
+    expect(JSON.stringify(mergedAB)).toBe(JSON.stringify(mergedBA));
+    expect(JSON.stringify(mergeBackupPayloads(mergedAB, mergedAB, t))).toBe(JSON.stringify(mergedAB));
+    expect(JSON.stringify(mergeBackupPayloads(mergedAB, deviceB, t))).toBe(JSON.stringify(mergedAB));
+
+    // History keeps newest progress for `source:nas-1|clip-1` (250s) plus both `direct` URL & torrent items.
+    const hist = mergedAB.stores["ntv.history.v3"] as HistoryEntry[];
+    expect(hist.map((h) => `${h.media.catalog}|${h.media.id}`)).toEqual([
+      `direct|${torrentItem.id}`,
+      "source:nas-1|clip-1",
+      `direct|${urlItem.id}`,
+    ]);
+    expect(hist.find((h) => h.media.id === "clip-1")?.position).toBe(250);
+
+    // Favorites merge `source:nas-1`, `direct|page:...`, `direct|torrent:...`, while tombstone suppresses `direct|magnet:...`.
+    const favs = mergedAB.stores["ntv.favorites.v3"] as { media: MediaSnapshot }[];
+    expect(favs.map((f) => `${f.media.catalog}|${f.media.id}`)).toEqual([
+      `direct|${torrentItem.id}`,
+      `direct|${pageItem.id}`,
+      "source:nas-1|clip-1",
+    ]);
+
+    // Library roots preserve `scrape: false` from newer B on `/home-videos`, `scrape: false` on `/a-only`, and default `scrape: true` on `/b-only`.
+    const mergedLib = mergedAB.stores["ntv.library.v1"] as { roots: { path: string; scrape: boolean }[]; scannedAt: null };
+    expect(mergedLib.roots).toEqual([
+      { instance: "nas-1", path: "/home-videos", name: "Home Videos", within: null, scrape: false },
+      { instance: "nas-1", path: "/b-only", name: "B Only", within: null, scrape: true },
+      { instance: "nas-1", path: "/a-only", name: "A Only", within: null, scrape: false },
+    ]);
+
+    // `ntv.catalog.v1` takes newer `primary: "tmdb"` and unions `pinned[]` preserving newer B's order first.
+    expect(mergedAB.stores["ntv.catalog.v1"]).toEqual({
+      primary: "tmdb",
+      pinned: ["cat.b", "cat.shared", "cat.a"],
+    });
+
+    // Equal-timestamp tie-breaking for `mergeCatalogConfig` (including legacy string & legacy `{ primary }` inputs) is strictly commutative & idempotent.
+    const eqAB = mergeCatalogConfig({ primary: "douban", pinned: ["x", "y"] }, t, { primary: "tmdb", pinned: ["z", "y"] }, t);
+    const eqBA = mergeCatalogConfig({ primary: "tmdb", pinned: ["z", "y"] }, t, { primary: "douban", pinned: ["x", "y"] }, t);
+    expect(eqAB).toEqual(eqBA);
+    expect(mergeCatalogConfig(eqAB, t, eqAB, t)).toEqual(eqAB);
+    expect(mergeCatalogConfig("douban", t - 10, { primary: "tmdb", pinned: ["p1"] }, t)).toEqual({
+      primary: "tmdb",
+      pinned: ["p1"],
+    });
+
+    // Applying the merged payload restores all Batch 2 fields live into stores.
+    applyBackupPayload(mergedAB, "replace", { now: t });
+    expect(pinnedCatalogIds()).toEqual(["cat.b", "cat.shared", "cat.a"]);
+    expect(libraryRoots().find((r) => r.path === "/home-videos")?.scrape).toBe(false);
+    expect(libraryRoots().find((r) => r.path === "/a-only")?.scrape).toBe(false);
+    expect(libraryRoots().find((r) => r.path === "/b-only")?.scrape).toBe(true);
+    expect(isFavorite(pageItem)).toBe(true);
+    expect(isFavorite(magnetItem)).toBe(false);
   } finally {
     resetAllSyncableState();
   }

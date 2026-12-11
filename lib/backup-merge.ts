@@ -3,6 +3,7 @@
 // guaranteeing `merge(A, B) === merge(B, A)` and `merge(M, M) === M`.
 import { Plugins } from "ntv-native";
 import type { Binding } from "../store/bindings";
+import type { CatalogConfig } from "../store/catalog";
 import { type Favorite, type FavoriteTombstones, pruneFavoriteTombstones } from "../store/favorites";
 import type { HistoryEntry } from "../store/history";
 import type { SavedIndex } from "../store/indexes";
@@ -21,7 +22,6 @@ const MAX_FAVORITE_ENTRIES = 500;
 const MAX_SKIP_ENTRIES = 300;
 
 const SCALAR_LWW_KEYS: readonly SyncableStoreKey[] = [
-  "ntv.catalog.v1",
   "ntv.resolvers.v1",
   "ntv.theme.v1",
   "ntv.language.v1",
@@ -143,12 +143,20 @@ export function mergeBackupPayloads(
     stores["ntv.stremio-home.v1"] = mergePinnedCatalogs(pinnedA ?? [], tsA, pinnedB ?? [], tsB, addonInstanceRemap);
   }
 
-  // 11. Library roots (union by instance|path, always resetting scannedAt to null)
+  // 11. Library roots (union by instance|path preserving scrape toggle, always resetting scannedAt to null)
   const libA = asPlainObject(local.stores["ntv.library.v1"]);
   const libB = asPlainObject(remote.stores["ntv.library.v1"]);
   if (libA !== undefined || libB !== undefined) {
     const { tsA, tsB } = recordTs("ntv.library.v1", libA !== undefined, libB !== undefined);
     stores["ntv.library.v1"] = mergeLibrary(libA, tsA, libB, tsB);
+  }
+
+  // 11b. NTV JS catalog configuration (primary by newest timestamp, pinned[] union preserving newer order)
+  const catA = local.stores["ntv.catalog.v1"];
+  const catB = remote.stores["ntv.catalog.v1"];
+  if (catA !== undefined || catB !== undefined) {
+    const { tsA, tsB } = recordTs("ntv.catalog.v1", catA !== undefined, catB !== undefined);
+    stores["ntv.catalog.v1"] = mergeCatalogConfig(catA, tsA, catB, tsB);
   }
 
   // 12. Scalar preference stores (LWW by per-key updatedAt with canonical tie-break)
@@ -551,14 +559,24 @@ function mergePinnedCatalogs(
   return ordered;
 }
 
+function normalizeLibraryRoot(r: LibraryRoot): LibraryRoot {
+  return {
+    instance: r.instance,
+    path: r.path,
+    name: r.name,
+    within: typeof r.within === "string" ? r.within : null,
+    scrape: r.scrape !== false,
+  };
+}
+
 function mergeLibrary(
   a: Record<string, unknown> | undefined,
   tsA: number,
   b: Record<string, unknown> | undefined,
   tsB: number,
 ): { roots: LibraryRoot[]; scannedAt: null } {
-  const rootsA = asArray<LibraryRoot>(a?.roots) ?? [];
-  const rootsB = asArray<LibraryRoot>(b?.roots) ?? [];
+  const rootsA = (asArray<LibraryRoot>(a?.roots) ?? []).map(normalizeLibraryRoot);
+  const rootsB = (asArray<LibraryRoot>(b?.roots) ?? []).map(normalizeLibraryRoot);
   const rootKey = (r: LibraryRoot) => `${r.instance}|${r.path}`;
 
   const mapA = new Map(rootsA.map((r) => [rootKey(r), r]));
@@ -587,6 +605,47 @@ function mergeLibrary(
   }
 
   return { roots, scannedAt: null };
+}
+
+function normalizeCatalogConfig(raw: unknown): CatalogConfig {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return { primary: trimmed.length > 0 ? trimmed : null, pinned: [] };
+  }
+  const obj = asPlainObject(raw);
+  const primary = typeof obj?.primary === "string" && obj.primary.trim().length > 0 ? obj.primary.trim() : null;
+  const pinned: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(obj?.pinned)) {
+    for (const item of obj.pinned) {
+      if (typeof item !== "string") continue;
+      const id = item.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      pinned.push(id);
+    }
+  }
+  return { primary, pinned };
+}
+
+/** Deterministically merges `ntv.catalog.v1`: `primary` by newest timestamp and `pinned[]` union preserving newer order. */
+export function mergeCatalogConfig(rawA: unknown, tsA: number, rawB: unknown, tsB: number): CatalogConfig {
+  if (rawA === undefined) return normalizeCatalogConfig(rawB);
+  if (rawB === undefined) return normalizeCatalogConfig(rawA);
+  const a = normalizeCatalogConfig(rawA);
+  const b = normalizeCatalogConfig(rawB);
+  const primary = pickNewer(a.primary, tsA, b.primary, tsB);
+  const primaryIsA = choosePrimary(a.pinned, tsA, b.pinned, tsB);
+  const first = primaryIsA ? a.pinned : b.pinned;
+  const second = primaryIsA ? b.pinned : a.pinned;
+  const pinned: string[] = [];
+  const seen = new Set<string>();
+  for (const id of [...first, ...second]) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    pinned.push(id);
+  }
+  return { primary, pinned };
 }
 
 function mergeRecordByKey<T>(

@@ -295,5 +295,29 @@
   "torrent.fileTooLarge": {
     "en": "Torrent file exceeds size limit",
     "zh": "种子文件超出大小限制"
+  },
+  "torrent.openLink": {
+    "en": "Open Link",
+    "zh": "打开链接"
+  },
+  "torrent.linkPlaceholder": {
+    "en": "magnet:, https://... or .m3u8",
+    "zh": "magnet:、网页或视频直链"
+  },
+  "torrent.linkDirect": {
+    "en": "Direct",
+    "zh": "直链"
+  },
+  "torrent.linkWeb": {
+    "en": "Web",
+    "zh": "网页"
+  },
+  "torrent.addFavorite": {
+    "en": "Favorite",
+    "zh": "收藏"
+  },
+  "torrent.favorited": {
+    "en": "Favorited",
+    "zh": "已收藏"
   }
 }

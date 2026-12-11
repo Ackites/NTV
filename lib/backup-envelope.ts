@@ -17,6 +17,7 @@ import "../store/indexes";
 import type { Instance } from "../store/instances";
 import "../store/language";
 import "../store/library";
+import type { LibraryRoot } from "../store/library";
 import {
   exportManualMatches,
   type ManualMatch,
@@ -566,9 +567,21 @@ function normalizeStremioScheme(url: string): string {
   return url.replace(/^stremio:\/\//i, "https://");
 }
 
-function normalizeLibraryStore(raw: unknown): { roots: unknown[]; scannedAt: null } {
+function normalizeLibraryStore(raw: unknown): { roots: LibraryRoot[]; scannedAt: null } {
   const obj = asPlainObject(raw);
-  const roots = Array.isArray(obj?.roots) ? cloneJson(obj.roots) : [];
+  const rawRoots = Array.isArray(obj?.roots) ? obj.roots : [];
+  const roots: LibraryRoot[] = [];
+  for (const item of rawRoots) {
+    const r = asPlainObject(item);
+    if (!r || typeof r.instance !== "string" || typeof r.path !== "string" || typeof r.name !== "string") continue;
+    roots.push({
+      instance: r.instance,
+      path: r.path,
+      name: r.name,
+      within: typeof r.within === "string" ? r.within : null,
+      scrape: r.scrape !== false,
+    });
+  }
   return { roots, scannedAt: null };
 }
 

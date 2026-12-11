@@ -311,5 +311,13 @@
   "player.next_chapter": {
     "en": "Next chapter",
     "zh": "下一章节"
+  },
+  "player.set_cover": {
+    "en": "Set Frame as Cover",
+    "zh": "当前帧设为封面"
+  },
+  "player.cover_saved": {
+    "en": "Cover saved",
+    "zh": "已设为封面"
   }
 }

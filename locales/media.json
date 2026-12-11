@@ -75,5 +75,13 @@
   "media.disc": {
     "en": "Disc",
     "zh": "原盘"
+  },
+  "media.catalogs_pinned": {
+    "en": "Pinned Catalogs",
+    "zh": "首页频道"
+  },
+  "media.browse_catalog": {
+    "en": "Browse",
+    "zh": "浏览"
   }
 }

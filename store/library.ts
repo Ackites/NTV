@@ -18,6 +18,8 @@ export interface LibraryRoot {
   name: string;
   /** The library directory containing it (a path on the same source), found while that one was scanned; null without one. */
   within: string | null;
+  /** Whether scanned entries under this root scrape TMDB/Douban metadata (`true` by default). */
+  scrape?: boolean;
 }
 
 interface LibraryState {
@@ -37,11 +39,28 @@ export const sameRoot = (a: Pick<LibraryRoot, "instance" | "path">, b: Pick<Libr
 
 export const hasRoot = (instance: string, path: string) => libraryRoots().some((r) => sameRoot(r, { instance, path }));
 
+/** Whether metadata scraping is enabled for a library root (`true` when unset). */
+export const isLibraryRootScrapeEnabled = (root: Pick<LibraryRoot, "scrape">): boolean => root.scrape !== false;
+
 /** Adds a directory (not adding one that already exists). */
 export function addRoot(root: Omit<LibraryRoot, "within">) {
   if (!hasRoot(root.instance, root.path)) {
-    state.update((s) => ({ ...s, roots: [...s.roots, { ...root, within: null }] }));
+    state.update((s) => ({ ...s, roots: [...s.roots, { ...root, within: null, scrape: root.scrape !== false }] }));
   }
+}
+
+/** Enables or disables TMDB/Douban metadata scraping for one library directory. */
+export function setLibraryRootScrape(instance: string, path: string, scrape: boolean) {
+  state.update((s) => {
+    let changed = false;
+    const roots = s.roots.map((r) => {
+      if (r.instance !== instance || r.path !== path) return r;
+      if ((r.scrape !== false) === scrape) return r;
+      changed = true;
+      return { ...r, scrape };
+    });
+    return changed ? { ...s, roots } : s;
+  });
 }
 
 /**
@@ -93,7 +112,13 @@ function parseState(raw: unknown): LibraryState | null {
   for (const value of r.roots) {
     const v = value as Record<string, unknown> | null;
     if (v && typeof v.instance === "string" && typeof v.path === "string" && typeof v.name === "string") {
-      roots.push({ instance: v.instance, path: v.path, name: v.name, within: typeof v.within === "string" ? v.within : null });
+      roots.push({
+        instance: v.instance,
+        path: v.path,
+        name: v.name,
+        within: typeof v.within === "string" ? v.within : null,
+        scrape: v.scrape !== false,
+      });
     }
   }
   return { roots, scannedAt: typeof r.scannedAt === "number" ? r.scannedAt : null };

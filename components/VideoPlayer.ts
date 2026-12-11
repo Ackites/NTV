@@ -4,6 +4,7 @@
 // an expired range transfer link sends expired and the playback page resolves a new URL and hands back media with the same key.
 // Commands: ref.command("seek", seconds), ref.command("selectTrack", { type, id }) (type is "audio" | "text" | "secondary-text" | "video"; an empty subtitle id turns that slot off),
 // ref.command("addSubtitles", subtitles) (dynamically appends external subtitles without reloading playback),
+// ref.command("captureCover", { key }) (captures the current video frame into persistent cover storage under `key` and emits `onCoverCaptured`),
 // and ref.command("brightness", 0 to 1, a negative value following the system again) plus ref.command("volume", 0 to 1).
 // Background playback: a session hooks up the system media session and foreground service (the media notification, lock screen control and playback in the background with the screen off);
 // actions on the notification and the headphone buttons, and the system stopping it (another app making a sound, headphones unplugged) all come back as media events for the playback page to carry out.
@@ -71,6 +72,18 @@ export type TrackSelectKind = "audio" | "text" | "secondary-text" | "video";
 export interface SelectTrackArgs {
   type: TrackSelectKind;
   id: string;
+}
+
+/** Arguments passed to `ref.command("captureCover", args)` to persist the current video frame as a cover. */
+export interface CaptureCoverArgs {
+  key: string;
+}
+
+/** Result emitted by `onCoverCaptured` after a `captureCover` command finishes. */
+export interface CoverCapturedEvent {
+  key: string;
+  ok: boolean;
+  error?: string;
 }
 
 /** One audio track or subtitle: the id is only valid within this episode. */
@@ -147,6 +160,8 @@ export interface VideoPlayerEvents {
   expired: Record<string, never>;
   /** OpenSubtitles 64-bit media hash emitted asynchronously once a seekable single-file stream opens. */
   videoHash: VideoHash;
+  /** Result of a `captureCover` command saving the active video frame to persistent cover storage. */
+  coverCaptured: CoverCapturedEvent;
 }
 
 export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>("ntv.player", {
@@ -180,5 +195,6 @@ export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>(
     "media",
     "expired",
     "videoHash",
+    "coverCaptured",
   ],
 });

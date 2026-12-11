@@ -1,8 +1,35 @@
 // The library's pure logic: aggregating the poster wall, scanning directories level by level and merging the films scanned into the index.
-import type { SourceItem } from "ntv-native";
+import { Catalog, Sources, type Episode, type SourceDetail, type SourceItem } from "ntv-native";
 import { setLocale } from "nsh/i18n";
 import { expect, test } from "nsh/test";
-import type { LibraryEntry, ScrapedMedia } from "../../store/library-index";
+import { nav, type Route } from "../../nav";
+import { clearHistory, recordHistory } from "../../store/history";
+import { addInstance, allInstances, removeInstance } from "../../store/instances";
+import { addRoot, isLibraryRootScrapeEnabled, libraryRoots, removeRoot, setLibraryRootScrape } from "../../store/library";
+import { type LibraryEntry, type ScrapedMedia, updateLibraryEntries } from "../../store/library-index";
+import {
+  coverKeyForDirect,
+  coverKeyForEntry,
+  DIRECT_CATALOG,
+  directMagnetId,
+  directPageId,
+  directTorrentId,
+  directUrlId,
+  isDirectCatalog,
+  isNonCatalog,
+  isNtvCoverUri,
+  isSourceCatalog,
+  isValidCoverKey,
+  NTV_COVER_SCHEME,
+  ntvCoverUri,
+  parseDirectItemId,
+  parseNtvCoverUri,
+  SOURCE_CATALOG_PREFIX,
+  sourceCatalogKey,
+  sourceInstanceFromCatalog,
+} from "../non-catalog";
+import { openUnscrapedEntry, openUnscrapedTile, singlePlayableTarget } from "./open-unscraped";
+import { scrapePending } from "./scan";
 import { buildWall, type Resolution } from "./wall";
 import { MAX_DEPTH, merged, walk } from "./walk";
 
@@ -55,11 +82,11 @@ test("海报墙：同一部影视的几个来源聚成一张，没刮到的按�
     ],
     (e) => found[`${e.instance}|${e.itemId}`],
   );
-  expect(tiles.map((t) => [t.title, t.entries.length, t.pending])).toEqual([
-    ["还没刮的", 1, true],
-    ["家庭录像 2020", 2, false],
-    ["肖申克的救赎", 2, false],
-    ["庆余年 第 2 季", 1, false],
+  expect(tiles.map((t) => [t.title, t.entries.length, t.pending, t.scraped, t.kind])).toEqual([
+    ["还没刮的", 1, true, false, "other"],
+    ["家庭录像 2020", 2, false, false, "other"],
+    ["肖申克的救赎", 2, false, true, "movie"],
+    ["庆余年 第 2 季", 1, false, true, "tv"],
   ]);
   const movie = tiles[2];
   expect(movie.addedAt).toBe(5);
@@ -137,4 +164,293 @@ test("并进索引：保留第一次扫到的时间与手动选的匹配；列�
   expect(full.find((e) => e.itemId === "keep" && e.instance === "a")?.manual).toEqual(manual);
   const partial = merged(before, { instance: "a", path: "r" }, scanned, false, 100);
   expect(partial.map((e) => e.itemId)).toContain("gone");
+});
+
+test("buildWall: scrape=false roots emit kind='other', scraped=false, pending=false while preserving sidecar posters and manual matches", () => {
+  setLocale("zh-CN");
+  const manualMatch = { catalog: "douban", media: media("movie/7", "手动匹配片"), season: null };
+  const cachedCoincidence = { catalog: "douban", media: media("movie/99", "误刮片"), season: null };
+  let resolveCalls = 0;
+
+  const tiles = buildWall(
+    [
+      entry("nas", "clip-1", "20260410", { root: "/home-videos", addedAt: 30, poster: "smb://nas/home-videos/20260410.jpg" }),
+      entry("nas", "clip-2", "20260411", { root: "/home-videos", addedAt: 20, manual: manualMatch }),
+      entry("nas", "mov-1", "肖申克的救赎", { root: "/movies", addedAt: 10 }),
+    ],
+    (e) => {
+      resolveCalls += 1;
+      if (e.manual) return e.manual;
+      if (e.itemId === "clip-1") return cachedCoincidence;
+      if (e.itemId === "mov-1") return { catalog: "douban", media: media("movie/1", "肖申克的救赎"), season: null };
+      return undefined;
+    },
+    {
+      roots: [
+        { instance: "nas", path: "/home-videos", scrape: false },
+        { instance: "nas", path: "/movies", scrape: true },
+      ],
+    },
+  );
+
+  // `clip-1` under a `scrape: false` root must skip `resolve` completely (not adopt cached coincidence!).
+  expect(resolveCalls).toBe(2);
+  expect(tiles.map((t) => [t.title, t.kind, t.scraped, t.pending, t.poster, t.posterCatalog])).toEqual([
+    ["20260410", "other", false, false, "smb://nas/home-videos/20260410.jpg", null],
+    ["手动匹配片", "movie", true, false, "https://img/movie/7.jpg", "douban"],
+    ["肖申克的救赎", "movie", true, false, "https://img/movie/1.jpg", "douban"],
+  ]);
+});
+
+test("lib/non-catalog: catalog classification, direct ID codec, deterministic safe cover keys, and ntv-cover:// validation", () => {
+  expect(SOURCE_CATALOG_PREFIX).toBe("source:");
+  expect(DIRECT_CATALOG).toBe("direct");
+  expect(NTV_COVER_SCHEME).toBe("ntv-cover://");
+
+  const srcCat = sourceCatalogKey("nas-01");
+  expect(srcCat).toBe("source:nas-01");
+  expect(isSourceCatalog(srcCat)).toBe(true);
+  expect(isSourceCatalog("source:")).toBe(false);
+  expect(isSourceCatalog("douban")).toBe(false);
+  expect(sourceInstanceFromCatalog(srcCat)).toBe("nas-01");
+  expect(sourceInstanceFromCatalog("source:")).toBeNull();
+  expect(sourceInstanceFromCatalog("direct")).toBeNull();
+
+  expect(isDirectCatalog("direct")).toBe(true);
+  expect(isDirectCatalog("torrent")).toBe(false);
+  expect(isNonCatalog(srcCat)).toBe(true);
+  expect(isNonCatalog("direct")).toBe(true);
+  expect(isNonCatalog("douban")).toBe(false);
+  expect(isNonCatalog("stremio:abc")).toBe(false);
+
+  const hashUpper = "08ADA5A7A6183AAE1E09D831DF6748D566095A10";
+  expect(directUrlId("  https://cdn.example/video.m3u8  ")).toBe("url:https://cdn.example/video.m3u8");
+  expect(directPageId("https://site.example/watch/123")).toBe("page:https://site.example/watch/123");
+  expect(directMagnetId(`magnet:?xt=urn:btih:${hashUpper}`)).toBe(`magnet:magnet:?xt=urn:btih:${hashUpper}`);
+  expect(directTorrentId(hashUpper)).toBe(`torrent:${hashUpper.toLowerCase()}`);
+
+  expect(parseDirectItemId(directUrlId("https://cdn.example/v.mp4"))).toEqual({ kind: "url", value: "https://cdn.example/v.mp4" });
+  expect(parseDirectItemId(directPageId("https://site.example/p"))).toEqual({ kind: "page", value: "https://site.example/p" });
+  expect(parseDirectItemId(directMagnetId("magnet:?xt=urn:btih:abc"))).toEqual({ kind: "magnet", value: "magnet:?xt=urn:btih:abc" });
+  expect(parseDirectItemId(`torrent:${hashUpper}`)).toEqual({ kind: "torrent", value: hashUpper.toLowerCase() });
+  for (const invalid of ["", "url:", "page:   ", "magnet:", "torrent:", "unknown:123"]) {
+    expect(parseDirectItemId(invalid)).toBeNull();
+  }
+
+  // Cover keys: deterministic, distinct across namespaces, and strictly match `[a-zA-Z0-9_-]{1,128}`.
+  const k1 = coverKeyForEntry("nas/1", "../../中文 路径/2026.mp4?token=abc");
+  const k1Again = coverKeyForEntry("nas/1", "../../中文 路径/2026.mp4?token=abc");
+  const k2 = coverKeyForEntry("nas/1", "other.mp4");
+  const kd = coverKeyForDirect(directUrlId("https://cdn.example/v.mp4"));
+  expect(k1).toBe(k1Again);
+  expect(k1).not.toBe(k2);
+  expect(k1).not.toBe(kd);
+  expect(/^[a-zA-Z0-9_-]{1,128}$/.test(k1)).toBe(true);
+  expect(/^[a-zA-Z0-9_-]{1,128}$/.test(kd)).toBe(true);
+  expect(isValidCoverKey(k1)).toBe(true);
+  expect(isValidCoverKey("../bad")).toBe(false);
+  expect(isValidCoverKey("")).toBe(false);
+  expect(isValidCoverKey("a".repeat(129))).toBe(false);
+
+  const uri = ntvCoverUri(k1);
+  expect(uri).toBe(`ntv-cover://${k1}`);
+  expect(parseNtvCoverUri(uri)).toBe(k1);
+  expect(isNtvCoverUri(uri)).toBe(true);
+  expect(parseNtvCoverUri("ntv-cover://../escape")).toBeNull();
+  expect(parseNtvCoverUri("ntv-cover://")).toBeNull();
+  expect(parseNtvCoverUri("https://example.com/a.jpg")).toBeNull();
+  expect(() => ntvCoverUri("bad/key")).toThrow();
+});
+
+test("lib/library/open-unscraped: direct-plays single-line single-episode with resume, opens MediaDetail for multi-episode/multi-line/errors, and respects abort", async () => {
+  clearHistory();
+  const origDetail = Sources.detail;
+  const origPush = nav.push;
+  const pushed: Route[] = [];
+
+  const inst = addInstance("webdav", "Home NAS", { url: "https://nas.example/dav/" });
+  const sourcesMut = Sources as unknown as Record<string, unknown>;
+  const navMut = nav as unknown as Record<string, unknown>;
+  navMut.push = (route: Route) => {
+    pushed.push(route);
+  };
+
+  const ep = (name: string, url: string, playable = true): Episode => ({
+    name,
+    url,
+    playable,
+    resolve: false,
+    headers: {},
+    connections: 1,
+    subtitles: [],
+  });
+  const detailOf = (id: string, title: string, lines: SourceDetail["lines"], poster?: string | null): SourceDetail => ({
+    item: { id, title, aliases: [], ids: {}, people: [], poster: poster ?? null } as unknown as SourceItem,
+    lines,
+  });
+
+  try {
+    // Pure singlePlayableTarget edge cases.
+    expect(singlePlayableTarget(null)).toBeNull();
+    expect(singlePlayableTarget(detailOf("1", "Empty", []))).toBeNull();
+    expect(
+      singlePlayableTarget(
+        detailOf("1", "Unplayable + 1 playable", [
+          { name: "Empty", playable: false, episodes: [ep("Bad", "https://not-playable.example/page", false)] },
+          { name: "Direct", playable: true, episodes: [ep("Clip", "https://nas.example/clip.mp4", true)] },
+        ]),
+      ),
+    ).toEqual({ line: 1, episode: 0 });
+    expect(
+      singlePlayableTarget(
+        detailOf("1", "Two eps", [{ name: "Direct", playable: true, episodes: [ep("E1", "https://a/1.mp4"), ep("E2", "https://a/2.mp4")] }]),
+      ),
+    ).toBeNull();
+
+    // 1. Single line + single episode -> direct launch into Player under `source:<instance>` with resume position!
+    const singleEntry = entry(inst.id, "clip-1", "Trip 2026", { poster: "ntv-cover://clip_1", year: "2026" });
+    recordHistory({
+      media: {
+        catalog: sourceCatalogKey(inst.id),
+        id: "clip-1",
+        title: "Trip 2026",
+        poster: "ntv-cover://clip_1",
+        backdrop: null,
+        year: "2026",
+        rating: null,
+      },
+      instance: inst.id,
+      itemId: "clip-1",
+      lineName: "Direct",
+      episodeIndex: 0,
+      episodeName: "Trip 2026",
+      position: 145,
+      duration: 600,
+    });
+    sourcesMut.detail = async () =>
+      detailOf("clip-1", "Trip 2026", [{ name: "Direct", playable: true, episodes: [ep("Trip 2026", "https://nas.example/trip.mp4")] }]);
+
+    const resSingle = await openUnscrapedEntry(singleEntry);
+    expect(resSingle).toEqual({ action: "player" });
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]).toMatchObject({
+      name: "player",
+      instance: inst.id,
+      itemId: "clip-1",
+      line: 0,
+      episode: 0,
+      start: 145,
+      media: {
+        catalog: `source:${inst.id}`,
+        id: "clip-1",
+        title: "Trip 2026",
+        poster: "ntv-cover://clip_1",
+      },
+    });
+
+    // 2. Multi-episode folder -> pushes non-catalog `media` route with `source:<instance>` and tile poster!
+    pushed.length = 0;
+    const multiEntry = entry(inst.id, "course-1", "Rust Course", { poster: "https://nas.example/course.jpg" });
+    const multiTile = buildWall([multiEntry], () => undefined)[0];
+    sourcesMut.detail = async () =>
+      detailOf("course-1", "Rust Course", [
+        { name: "Direct", playable: true, episodes: [ep("Lesson 1", "https://nas.example/1.mp4"), ep("Lesson 2", "https://nas.example/2.mp4")] },
+      ]);
+    const resMulti = await openUnscrapedTile(multiTile);
+    expect(resMulti).toEqual({ action: "media" });
+    expect(pushed).toEqual([
+      {
+        name: "media",
+        catalog: `source:${inst.id}`,
+        id: "course-1",
+        title: "Rust Course",
+        poster: "https://nas.example/course.jpg",
+        backdrop: null,
+        season: null,
+      },
+    ]);
+
+    // 3. Multiple playable lines -> pushes `media` route!
+    pushed.length = 0;
+    sourcesMut.detail = async () =>
+      detailOf("multi-line", "Concert", [
+        { name: "4K", playable: true, episodes: [ep("Full", "https://nas.example/4k.mp4")] },
+        { name: "1080p", playable: true, episodes: [ep("Full", "https://nas.example/1080p.mp4")] },
+      ]);
+    const resLines = await openUnscrapedEntry(entry(inst.id, "multi-line", "Concert"));
+    expect(resLines).toEqual({ action: "media" });
+    expect(pushed[0]?.name).toBe("media");
+
+    // 4. Detail error falls back gracefully to `media` route.
+    pushed.length = 0;
+    sourcesMut.detail = async () => {
+      throw new Error("network down");
+    };
+    const resErr = await openUnscrapedEntry(entry(inst.id, "broken", "Offline Clip"));
+    expect(resErr.action).toBe("media");
+    expect(pushed[0]).toMatchObject({ name: "media", catalog: `source:${inst.id}`, id: "broken", title: "Offline Clip" });
+
+    // 5. AbortSignal cancels navigation cleanly.
+    pushed.length = 0;
+    const ac = new AbortController();
+    sourcesMut.detail = async () => {
+      ac.abort();
+      return detailOf("clip-1", "Trip 2026", [{ name: "Direct", playable: true, episodes: [ep("Trip", "https://nas.example/trip.mp4")] }]);
+    };
+    const resAbort = await openUnscrapedEntry(singleEntry, { signal: ac.signal });
+    expect(resAbort).toEqual({ action: "aborted" });
+    expect(pushed).toHaveLength(0);
+  } finally {
+    sourcesMut.detail = origDetail;
+    navMut.push = origPush;
+    removeInstance(inst.id);
+    clearHistory();
+  }
+});
+
+test("store/library + lib/library/scan: setLibraryRootScrape toggles scrape flag and scrapePending skips scrape=false roots", async () => {
+  const origSearch = Catalog.search;
+  const searchedKeywords: string[] = [];
+  const catalogMut = Catalog as unknown as Record<string, unknown>;
+  catalogMut.search = async (_ref: unknown, keyword: string) => {
+    searchedKeywords.push(keyword);
+    return { items: [], hasMore: false };
+  };
+
+  const prevRoots = libraryRoots().slice();
+  for (const r of prevRoots) removeRoot(r);
+
+  try {
+    addRoot({ instance: "nas-scrape", path: "/movies", name: "Movies" });
+    addRoot({ instance: "nas-scrape", path: "/clips", name: "Clips", scrape: false });
+
+    const moviesRoot = libraryRoots().find((r) => r.path === "/movies");
+    const clipsRoot = libraryRoots().find((r) => r.path === "/clips");
+    expect(moviesRoot?.scrape).toBe(true);
+    expect(isLibraryRootScrapeEnabled(moviesRoot!)).toBe(true);
+    expect(clipsRoot?.scrape).toBe(false);
+    expect(isLibraryRootScrapeEnabled(clipsRoot!)).toBe(false);
+
+    updateLibraryEntries(() => [
+      entry("nas-scrape", "m1", "ScrapeMeUniqueTitle2026", { root: "/movies" }),
+      entry("nas-scrape", "c1", "DoNotScrapeHomeClip2026", { root: "/clips" }),
+    ]);
+
+    scrapePending();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(searchedKeywords).toContain("ScrapeMeUniqueTitle2026");
+    expect(searchedKeywords).not.toContain("DoNotScrapeHomeClip2026");
+
+    // Enabling scrape on `/clips` allows subsequent `scrapePending()` to pick it up.
+    setLibraryRootScrape("nas-scrape", "/clips", true);
+    expect(libraryRoots().find((r) => r.path === "/clips")?.scrape).toBe(true);
+    scrapePending();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(searchedKeywords).toContain("DoNotScrapeHomeClip2026");
+  } finally {
+    catalogMut.search = origSearch;
+    for (const r of libraryRoots()) removeRoot(r);
+    updateLibraryEntries(() => []);
+    for (const r of prevRoots) addRoot(r);
+  }
 });

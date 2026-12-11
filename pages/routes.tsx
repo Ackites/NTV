@@ -116,6 +116,8 @@ export function renderRoute(route: Route): JSX.Element {
           title={route.title}
         />
       );
+    case "catalog-browse":
+      return null; // Wired in Wave 3
     case "media-list":
       return <MediaList catalog={route.catalog} listId={route.listId} title={route.title} />;
     case "media":

@@ -41,13 +41,18 @@ export const queryOf = (e: Pick<LibraryEntry, "title" | "aliases" | "year" | "ki
   kind: e.kind,
 });
 
-/** Every film in the library without a match picked by hand and not scraped yet is scraped (queued, at most 2 at a time, deduplicated per scrape key). Changing the home source rescrapes against the new one. */
+/** Every film in the library without a match picked by hand and not scraped yet is scraped (queued, at most 2 at a time, deduplicated per scrape key). Skips entries whose owning root disables scraping (`scrape === false`). Changing the home source rescrapes against the new one. */
 export function scrapePending() {
   const plugin = untracked(primaryCatalog);
   const catalogId = plugin.manifest.id;
+  const unscrapedRoots = new Set<string>();
+  for (const r of untracked(libraryRoots)) {
+    if (r.scrape === false) unscrapedRoots.add(rootKey(r));
+  }
   const queuedKeys = new Set<string>();
   for (const e of untracked(libraryEntries)) {
     if (e.manual) continue;
+    if (unscrapedRoots.has(rootKey({ instance: e.instance, path: e.root }))) continue;
     const key = scrapeKey(catalogId, e);
     if (queuedKeys.has(key) || peekScrape(key) !== undefined) continue;
     queuedKeys.add(key);

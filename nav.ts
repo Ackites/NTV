@@ -73,6 +73,8 @@ export type Route =
   | { name: "backup-sync" }
   /** Stremio catalog discovery with type, catalog, and genre filtering plus infinite pagination. */
   | { name: "stremio-discover"; instanceId?: string; type?: string; catalogId?: string; genre?: string; title?: string }
+  /** Browsing a secondary NTV JS catalog plugin's home sections and rankings. */
+  | { name: "catalog-browse"; catalog: string; title?: string }
   /** A ranking page: the media library plugin id, the ranking id and its name. */
   | { name: "media-list"; catalog: string; listId: string; title: string }
   /** A media detail (the media library). `prefer`: the playback source film picked when opened from the library, recorded as this media's source. */

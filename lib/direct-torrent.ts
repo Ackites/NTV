@@ -14,6 +14,7 @@ import {
 } from "../store/torrent";
 import { formatBytes } from "./download-label";
 import { t } from "./i18n";
+import { DIRECT_CATALOG, directTorrentId } from "./non-catalog";
 
 /** Internal URL scheme resolved by `lib/playability.ts` for direct magnet / `.torrent` episodes. */
 export const DIRECT_TORRENT_SCHEME = "ntv-torrent://" as const;
@@ -338,8 +339,8 @@ export function buildDirectTorrentRoute(
   return {
     name: "player",
     media: {
-      catalog: "torrent",
-      id: entry.infoHash,
+      catalog: DIRECT_CATALOG,
+      id: directTorrentId(entry.infoHash),
       title: entry.name,
       poster: null,
       backdrop: null,

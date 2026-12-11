@@ -111,5 +111,33 @@
   "library.save_failed": {
     "en": "Saving the library failed: %{reason}",
     "zh": "保存片库失败：%{reason}"
+  },
+  "library.others": {
+    "en": "Other",
+    "zh": "其他"
+  },
+  "library.scrape": {
+    "en": "Scrape metadata",
+    "zh": "影视刮削"
+  },
+  "library.open_details": {
+    "en": "Details",
+    "zh": "详情"
+  },
+  "library.custom_cover": {
+    "en": "Custom Cover",
+    "zh": "自定义封面"
+  },
+  "library.reset_cover": {
+    "en": "Reset Cover",
+    "zh": "恢复默认封面"
+  },
+  "library.cover_updated": {
+    "en": "Cover updated",
+    "zh": "封面已更新"
+  },
+  "library.cover_failed": {
+    "en": "Cover failed: %{reason}",
+    "zh": "封面设置失败：%{reason}"
   }
 }
