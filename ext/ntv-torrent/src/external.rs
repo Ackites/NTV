@@ -23,6 +23,7 @@ use crate::{
     },
     i18n::tr,
     magnet::{self, TorrentFileEntry},
+    metainfo::{self, ResolvedStreamTarget},
 };
 
 /// Timeout for `/settings` probes and `/stats.json` polls.
@@ -85,11 +86,22 @@ impl ExternalManager {
         probe_settings(&client, &normalized).await
     }
 
-    /// Starts an external stream, optionally invoking `/{infoHash}/create` for tracker sources
-    /// or automatic video file selection.
+    /// Starts an external stream, extracting `infoHash` and `announce` trackers from `.torrent`
+    /// bytes, LRU-cached metadata, or `magnet:` URIs and invoking `/{infoHash}/create` as needed.
     pub async fn start_stream(
         &mut self,
         req: &StartStreamRequest,
+        config: &TorrentConfig,
+    ) -> Result<StreamHandle, String> {
+        let target = metainfo::resolve_stream_target(req)?;
+        self.start_stream_resolved(req, target, config).await
+    }
+
+    /// Starts an external stream using a pre-validated [`ResolvedStreamTarget`].
+    pub(crate) async fn start_stream_resolved(
+        &mut self,
+        req: &StartStreamRequest,
+        target: ResolvedStreamTarget,
         config: &TorrentConfig,
     ) -> Result<StreamHandle, String> {
         let raw_base = req
@@ -110,8 +122,9 @@ impl ExternalManager {
             .as_str()
             .trim_end_matches('/')
             .to_owned();
-        let info_hash = magnet::normalize_info_hash(&req.info_hash)?;
-        let trackers = magnet::extract_source_trackers(&req.sources);
+        let info_hash = target.info_hash;
+        let merged_sources = target.sources;
+        let trackers = magnet::extract_source_trackers(&merged_sources);
 
         let client = self.ensure_client()?;
 
@@ -125,10 +138,51 @@ impl ExternalManager {
             .unwrap_or_else(|| format!("{info_hash}.bin"));
         let mut file_size = 0u64;
 
-        // Invoke `/create` whenever tracker sources are present OR fileIdx must be discovered.
-        if !trackers.is_empty() || !req.sources.is_empty() || file_idx.is_none() {
-            match create_torrent_on_server(&client, &base_url, &info_hash, &trackers, &req.sources)
-                .await
+        // Pre-resolve file bounds and metadata from inline or cached `.torrent` bytes when present.
+        if let Some(parsed) = &target.parsed_torrent {
+            let entries = &parsed.file_entries;
+            let chosen_idx = match file_idx {
+                Some(explicit) => {
+                    let idx = explicit as usize;
+                    if idx >= entries.len() {
+                        return Err(tr!("torrent.file_index_out_of_range", index = explicit));
+                    }
+                    Some(idx)
+                }
+                None => {
+                    if req
+                        .filename
+                        .as_deref()
+                        .is_some_and(|h| !h.trim().is_empty())
+                    {
+                        magnet::select_video_file(entries, req.filename.as_deref())
+                    } else if let Some(so) = target.select_only.as_deref() {
+                        magnet::pick_default_video_file(entries, Some(so))
+                            .or_else(|| magnet::select_video_file(entries, None))
+                    } else {
+                        magnet::select_video_file(entries, None)
+                    }
+                }
+            };
+            if let Some(idx) = chosen_idx {
+                file_idx = Some(u32::try_from(idx).unwrap_or(0));
+                if let Some(entry) = entries.get(idx) {
+                    file_name = entry.file_name();
+                    file_size = entry.size;
+                }
+            }
+        }
+
+        // Invoke `/create` whenever tracker/peer sources are present OR fileIdx must be discovered.
+        if !trackers.is_empty() || !merged_sources.is_empty() || file_idx.is_none() {
+            match create_torrent_on_server(
+                &client,
+                &base_url,
+                &info_hash,
+                &trackers,
+                &merged_sources,
+            )
+            .await
             {
                 Ok(created) if !created.files.is_empty() => {
                     let entries: Vec<TorrentFileEntry> = created
@@ -154,8 +208,22 @@ impl ExternalManager {
                             }
                             idx
                         }
-                        None => magnet::select_video_file(&entries, req.filename.as_deref())
-                            .unwrap_or(0),
+                        None => {
+                            if req
+                                .filename
+                                .as_deref()
+                                .is_some_and(|h| !h.trim().is_empty())
+                            {
+                                magnet::select_video_file(&entries, req.filename.as_deref())
+                                    .unwrap_or(0)
+                            } else if let Some(so) = target.select_only.as_deref() {
+                                magnet::pick_default_video_file(&entries, Some(so))
+                                    .or_else(|| magnet::select_video_file(&entries, None))
+                                    .unwrap_or(0)
+                            } else {
+                                magnet::select_video_file(&entries, None).unwrap_or(0)
+                            }
+                        }
                     };
 
                     file_idx = Some(u32::try_from(chosen_idx).unwrap_or(0));
@@ -701,6 +769,7 @@ mod tests {
             sources: vec!["tracker:udp://tracker.opentrackr.org:1337/announce".into()],
             filename: None,
             external_server_url: Some(base_url.clone()),
+            torrent_bytes_base64: None,
         };
         let handle = manager
             .start_stream(&req, &TorrentConfig::default())
@@ -824,6 +893,7 @@ mod tests {
             sources: vec!["tracker:udp://tracker.opentrackr.org:1337/announce".into()],
             filename: Some("ep04.mkv".into()),
             external_server_url: Some(base.clone()),
+            torrent_bytes_base64: None,
         };
         let handle = manager
             .start_stream(&req, &TorrentConfig::default())
@@ -832,5 +902,145 @@ mod tests {
         assert_eq!(handle.url, format!("{base}/{HASH}/3"));
         assert_eq!(handle.file_idx, 3);
         assert_eq!(handle.file_name, "ep04.mkv");
+    }
+
+    #[tokio::test]
+    async fn external_server_extracts_info_hash_and_announce_from_torrent_and_magnet() {
+        use std::sync::{Arc, Mutex};
+
+        let captured = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+        let captured_srv = Arc::clone(&captured);
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _task = tokio::spawn(async move {
+            for _ in 0..4 {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let cap = Arc::clone(&captured_srv);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 8192];
+                    let Ok(n) = socket.read(&mut buf).await else {
+                        return;
+                    };
+                    let raw = String::from_utf8_lossy(&buf[..n]);
+                    let path = raw
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("")
+                        .to_owned();
+                    if let Some((_, body_str)) = raw.split_once("\r\n\r\n")
+                        && let Ok(val) = serde_json::from_str::<Value>(body_str)
+                    {
+                        cap.lock().unwrap().push((path.clone(), val));
+                    }
+                    let body = if path.contains("cfe1119f124881ca70f7306f32e292194c88c195") {
+                        r#"{"files":[{"name":"Ep01.mkv","length":500000000},{"name":"Ep02.mkv","length":900000000}]}"#
+                    } else {
+                        r#"{}"#
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = socket.write_all(resp.as_bytes()).await;
+                    let _ = socket.flush().await;
+                });
+            }
+        });
+
+        let base = format!("http://127.0.0.1:{}", addr.port());
+        let mut manager = ExternalManager::new();
+
+        // 1. `.torrent` bytes passed inline -> extracts infoHash, announce trackers, and largest video.
+        let torrent_bytes = crate::metainfo::test_helpers::build_multi_file_torrent(
+            "ExternalPack",
+            &[
+                crate::metainfo::test_helpers::SyntheticFile {
+                    path: &["readme.txt"],
+                    length: 512,
+                    attr: None,
+                },
+                crate::metainfo::test_helpers::SyntheticFile {
+                    path: &["Main.Feature.mkv"],
+                    length: 3_000_000_000,
+                    attr: None,
+                },
+            ],
+            Some("udp://tracker.one.example:1337/announce"),
+            &[&["https://tracker.two.example/announce"]],
+            false,
+        );
+        let parsed = crate::metainfo::parse_torrent_bytes(&torrent_bytes).unwrap();
+        let b64 = crate::metainfo::test_helpers::encode_base64(&torrent_bytes);
+
+        let h1 = manager
+            .start_stream(
+                &StartStreamRequest {
+                    mode: TorrentMode::External,
+                    info_hash: String::new(),
+                    file_idx: None,
+                    sources: vec![],
+                    filename: None,
+                    external_server_url: Some(base.clone()),
+                    torrent_bytes_base64: Some(b64),
+                },
+                &TorrentConfig::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(h1.url, format!("{base}/{}/1", parsed.info_hash));
+        assert_eq!(h1.file_idx, 1);
+        assert_eq!(h1.file_name, "Main.Feature.mkv");
+        assert_eq!(h1.file_size, 3_000_000_000);
+
+        // 2. Base32 magnet URI with trackers and BEP 53 `so=0` -> normalized 40-hex + announces + idx 0.
+        let magnet = "magnet:?xt=urn:btih:Z7QRDHYSJCA4U4HXGBXTFYUSDFGIRQMV\
+                      &tr=udp%3A%2F%2Fmagnet.tracker.example%3A6969%2Fannounce\
+                      &so=0";
+        let h2 = manager
+            .start_stream(
+                &StartStreamRequest {
+                    mode: TorrentMode::External,
+                    info_hash: magnet.into(),
+                    file_idx: None,
+                    sources: vec![],
+                    filename: None,
+                    external_server_url: Some(base.clone()),
+                    torrent_bytes_base64: None,
+                },
+                &TorrentConfig::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            h2.url,
+            format!("{base}/cfe1119f124881ca70f7306f32e292194c88c195/0")
+        );
+        assert_eq!(h2.file_idx, 0);
+        assert_eq!(h2.file_name, "Ep01.mkv");
+
+        // Verify `/create` received exact `infoHash` and `announce` trackers for both calls.
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs[0].0, format!("/{}/create", parsed.info_hash));
+        assert_eq!(reqs[0].1["torrent"]["infoHash"], parsed.info_hash);
+        assert_eq!(
+            reqs[0].1["torrent"]["announce"],
+            json!([
+                "https://tracker.two.example/announce",
+                "udp://tracker.one.example:1337/announce",
+            ])
+        );
+        assert_eq!(
+            reqs[1].0,
+            "/cfe1119f124881ca70f7306f32e292194c88c195/create"
+        );
+        assert_eq!(
+            reqs[1].1["torrent"]["announce"],
+            json!(["udp://magnet.tracker.example:6969/announce"])
+        );
     }
 }

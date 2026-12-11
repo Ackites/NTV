@@ -170,7 +170,7 @@ impl TorrentConfig {
 pub struct StartStreamRequest {
     /// Streaming backend (`"embedded"` or `"external"`).
     pub mode: TorrentMode,
-    /// 40-character hexadecimal BTv1 infoHash.
+    /// 40-character hexadecimal BTv1 infoHash (or `magnet:` URI; optional when `torrent_bytes_base64` is provided).
     pub info_hash: String,
     /// Optional 0-based file index inside the torrent; omitted auto-selects the main video file.
     pub file_idx: Option<u32>,
@@ -181,6 +181,43 @@ pub struct StartStreamRequest {
     pub filename: Option<String>,
     /// Optional override for the external Stremio Streaming Server base URL.
     pub external_server_url: Option<String>,
+    /// Optional base64-encoded `.torrent` file bytes for instant offline metadata loading.
+    pub torrent_bytes_base64: Option<String>,
+}
+
+/// File entry inside an inspected torrent or magnet link.
+#[derive(Debug, Clone, Default, PartialEq, Eq, JsObject, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentFileItem {
+    /// 0-based file index inside the torrent (matches `StartStreamRequest.file_idx`).
+    pub idx: u32,
+    /// Relative path inside the torrent using `/` separators.
+    pub path: String,
+    /// File basename.
+    pub name: String,
+    /// File size in bytes.
+    pub size: u64,
+    /// Whether the file has a recognized playable video or disc extension.
+    pub is_video: bool,
+}
+
+/// Metadata snapshot returned by `Torrent.inspectMagnet`, `Torrent.inspectTorrentBytes`,
+/// and `Torrent.inspectTorrentPath`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, JsObject, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentInspection {
+    /// Normalized 40-character lowercase hexadecimal BTv1 infoHash.
+    pub info_hash: String,
+    /// Torrent display name.
+    pub name: String,
+    /// Extracted Stremio-style sources (`tracker:...`, `dht:...`).
+    pub sources: Vec<String>,
+    /// Non-padding files inside the torrent with their real 0-based indices.
+    pub files: Vec<TorrentFileItem>,
+    /// Recommended default 0-based file index (respecting BEP 53 `so`, else largest video file).
+    pub default_file_idx: Option<u32>,
+    /// Whether BEP 27 `private = 1` is set on the torrent.
+    pub is_private: bool,
 }
 
 /// Active stream handle returned by `Torrent.startStream`.

@@ -10,6 +10,7 @@ pub mod engine;
 pub mod external;
 mod i18n;
 pub mod magnet;
+pub mod metainfo;
 pub mod server;
 
 use std::{
@@ -26,8 +27,8 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
 
 pub use config::{
     CacheUsage, DEFAULT_CACHE_MAX_BYTES, DEFAULT_MAX_UPLOAD_KBPS, DEFAULT_PEER_LIMIT,
-    ExternalServerStatus, StartStreamRequest, StreamHandle, TorrentConfig, TorrentMode,
-    TorrentState, TorrentStats, ensure_rustls_crypto_provider,
+    ExternalServerStatus, StartStreamRequest, StreamHandle, TorrentConfig, TorrentFileItem,
+    TorrentInspection, TorrentMode, TorrentState, TorrentStats, ensure_rustls_crypto_provider,
 };
 
 use crate::{engine::EmbeddedEngine, external::ExternalManager, i18n::tr};
@@ -255,8 +256,8 @@ impl Torrent {
         req: StartStreamRequest,
         token: Option<String>,
     ) -> Result<StreamHandle, String> {
-        // Validate cheap inputs before touching or lazily starting the runtime.
-        magnet::normalize_info_hash(&req.info_hash)?;
+        // Validate cheap inputs (and decode any inline `.torrent` bytes) before lazily booting runtime.
+        let target = metainfo::resolve_stream_target(&req)?;
         let config = current_config();
 
         run_on_tokio(token, async move {
@@ -266,16 +267,71 @@ impl Torrent {
                     let embedded = Arc::clone(&rt.embedded);
                     let mut guard = embedded.lock().await;
                     let engine = guard.get_or_insert_with(|| EmbeddedEngine::new(config.clone()));
-                    engine.start_stream(&req).await
+                    engine.start_stream_resolved(&req, target).await
                 }
                 TorrentMode::External => {
                     let external = Arc::clone(&rt.external);
                     let mut guard = external.lock().await;
-                    guard.start_stream(&req, &config).await
+                    guard.start_stream_resolved(&req, target, &config).await
                 }
             }
         })
         .await
+    }
+
+    /// Inspects a `magnet:` URI (supporting 40-char hex and 32-char Base32 infoHashes, `dn`, `tr`,
+    /// `x.pe`, and BEP 53 `so`), caching resolved `.torrent` bytes in the 8-entry LRU cache so a
+    /// subsequent `startStream` call avoids re-downloading metadata.
+    pub async fn inspect_magnet(
+        uri: String,
+        token: Option<String>,
+    ) -> Result<TorrentInspection, String> {
+        // Fast-fail malformed magnet URIs without lazily starting Tokio/librqbit.
+        let parsed = magnet::parse_magnet(&uri)?;
+
+        // Instant offline hit if this infoHash is already in our 8-entry LRU metadata cache.
+        if let Some(cached) = metainfo::cache_get(&parsed.info_hash) {
+            let reg = register_cancel(token);
+            if reg.signal.is_cancelled() {
+                return Err(tr!("torrent.cancelled"));
+            }
+            return metainfo::inspect_cached_for_magnet(&cached.torrent_bytes, &parsed);
+        }
+
+        let config = current_config();
+        run_on_tokio(token, async move {
+            let rt = TorrentRuntime::get()?;
+            let embedded = Arc::clone(&rt.embedded);
+            let mut guard = embedded.lock().await;
+            let engine = guard.get_or_insert_with(|| EmbeddedEngine::new(config.clone()));
+            let (inspection, cached) = engine.inspect_magnet(&parsed).await?;
+            metainfo::cache_put(
+                inspection.info_hash.clone(),
+                cached.torrent_bytes,
+                cached.seen_peers,
+            );
+            Ok(inspection)
+        })
+        .await
+    }
+
+    /// Instantly inspects a base64-encoded `.torrent` file offline without initializing Tokio or DHT,
+    /// populating the 8-entry LRU metadata cache for zero-double-fetch playback.
+    pub async fn inspect_torrent_bytes(base64: String) -> Result<TorrentInspection, String> {
+        let raw = metainfo::decode_base64_bounded(&base64, metainfo::MAX_TORRENT_FILE_BYTES)?;
+        let parsed = metainfo::parse_torrent_bytes(&raw)?;
+        metainfo::cache_put(parsed.info_hash, raw, Vec::new());
+        Ok(parsed.inspection)
+    }
+
+    /// Reads a local `.torrent` file (bounded to `<= 16 MiB`) and inspects it offline without
+    /// initializing Tokio or DHT, populating the 8-entry LRU metadata cache.
+    pub async fn inspect_torrent_path(path: String) -> Result<TorrentInspection, String> {
+        let local_path = metainfo::resolve_local_path(&path)?;
+        let raw = metainfo::read_torrent_file_bounded(&local_path)?;
+        let parsed = metainfo::parse_torrent_bytes(&raw)?;
+        metainfo::cache_put(parsed.info_hash, raw, Vec::new());
+        Ok(parsed.inspection)
     }
 
     /// Returns a live transfer snapshot for `handle_id`, or `null` if the handle is not active.
@@ -390,6 +446,7 @@ impl Torrent {
 
     /// Deletes all cached torrent files on disk (stopping any active embedded handles first).
     pub async fn clear_cache() -> Result<(), String> {
+        metainfo::cache_clear();
         let config = current_config();
         if let Some(rt) = TorrentRuntime::get_if_initialized() {
             let embedded = Arc::clone(&rt.embedded);
@@ -458,6 +515,9 @@ mod tests {
             vec![
                 "configure",
                 "startStream",
+                "inspectMagnet",
+                "inspectTorrentBytes",
+                "inspectTorrentPath",
                 "stats",
                 "pause",
                 "resume",
@@ -558,6 +618,7 @@ mod tests {
                 sources: vec![],
                 filename: Some("ep1.mp4".into()),
                 external_server_url: Some(base.clone()),
+                torrent_bytes_base64: None,
             },
             None,
         )
@@ -584,5 +645,72 @@ mod tests {
         Torrent::clear_cache().await.unwrap();
         server_task.abort();
         let _ = std::fs::remove_dir_all(&cache_dir);
+    }
+
+    #[tokio::test]
+    async fn inspect_torrent_bytes_path_and_cached_magnet_with_so() {
+        let mut rnd = [0u8; 8];
+        getrandom::fill(&mut rnd).unwrap();
+        let suffix: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+        let dir = std::env::temp_dir().join(format!("ntv-torrent-inspect-{suffix}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let torrent_bytes = metainfo::test_helpers::build_multi_file_torrent(
+            "InspectShow",
+            &[
+                metainfo::test_helpers::SyntheticFile {
+                    path: &["S01E01.mkv"],
+                    length: 500_000_000,
+                    attr: None,
+                },
+                metainfo::test_helpers::SyntheticFile {
+                    path: &["S01E02.mkv"],
+                    length: 900_000_000,
+                    attr: None,
+                },
+            ],
+            Some("udp://tracker.inspect.example:1337/announce"),
+            &[],
+            false,
+        );
+        let b64 = metainfo::test_helpers::encode_base64(&torrent_bytes);
+
+        let via_bytes = Torrent::inspect_torrent_bytes(b64).await.unwrap();
+        assert_eq!(via_bytes.name, "InspectShow");
+        assert_eq!(via_bytes.default_file_idx, Some(1));
+        assert!(!via_bytes.is_private);
+
+        let torrent_path = dir.join("show.torrent");
+        std::fs::write(&torrent_path, &torrent_bytes).unwrap();
+        let via_path = Torrent::inspect_torrent_path(torrent_path.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        assert_eq!(via_path, via_bytes);
+
+        // Calling inspectMagnet on the already-cached infoHash resolves immediately and honors `so=0`.
+        let magnet = format!(
+            "magnet:?xt=urn:btih:{}&tr=https%3A%2F%2Fextra.tracker.example%2Fannounce&so=0",
+            via_bytes.info_hash
+        );
+        let via_magnet = Torrent::inspect_magnet(magnet.clone(), None).await.unwrap();
+        assert_eq!(via_magnet.info_hash, via_bytes.info_hash);
+        assert_eq!(via_magnet.default_file_idx, Some(0));
+        assert_eq!(
+            via_magnet.sources,
+            vec![
+                "tracker:https://extra.tracker.example/announce",
+                "tracker:udp://tracker.inspect.example:1337/announce",
+            ]
+        );
+
+        // Early cancellation token aborts inspectMagnet cleanly.
+        Torrent::cancel("inspect-cancel-1".into());
+        assert!(
+            Torrent::inspect_magnet(magnet, Some("inspect-cancel-1".into()))
+                .await
+                .is_err()
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

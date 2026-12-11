@@ -26,11 +26,12 @@ use tokio::time::timeout;
 use crate::{
     cache,
     config::{
-        CacheUsage, StartStreamRequest, StreamHandle, TorrentConfig, TorrentMode, TorrentState,
-        TorrentStats, ensure_rustls_crypto_provider,
+        CacheUsage, StartStreamRequest, StreamHandle, TorrentConfig, TorrentInspection,
+        TorrentMode, TorrentState, TorrentStats, ensure_rustls_crypto_provider,
     },
     i18n::tr,
-    magnet::{self, TorrentFileEntry},
+    magnet::{self, ParsedMagnet, TorrentFileEntry},
+    metainfo::{self, CachedTorrent, ResolvedStreamTarget},
     server::{LoopbackServer, OpenedStream, StreamOpenError, StreamOpenFuture, StreamSource},
 };
 
@@ -135,10 +136,77 @@ impl EmbeddedEngine {
         Ok(())
     }
 
+    /// Resolves metadata for a parsed `magnet:` URI via `librqbit` `list_only: true` and returns
+    /// both the public [`TorrentInspection`] and raw `.torrent` bytes + seen peers for LRU caching.
+    pub async fn inspect_magnet(
+        &mut self,
+        parsed: &ParsedMagnet,
+    ) -> Result<(TorrentInspection, CachedTorrent), String> {
+        ensure_rustls_crypto_provider();
+        let built = magnet::build_magnet(
+            &parsed.info_hash,
+            &parsed.sources,
+            parsed.display_name.as_deref(),
+        )?;
+        let id20 = parse_id20(&built.info_hash)?;
+        let session = self.ensure_session().await?;
+
+        if let Some(existing) = session.get(TorrentIdOrHash::Hash(id20)) {
+            return inspection_from_managed(&existing, &built.info_hash, parsed);
+        }
+
+        let list_opts = AddTorrentOptions {
+            list_only: true,
+            initial_peers: (!built.initial_peers.is_empty()).then(|| built.initial_peers.clone()),
+            ..Default::default()
+        };
+        let resp = timeout(
+            METADATA_TIMEOUT,
+            session.add_torrent(AddTorrent::from_url(&built.uri), Some(list_opts)),
+        )
+        .await
+        .map_err(|_| tr!("torrent.metadata_timeout"))?
+        .map_err(|e| tr!("torrent.add_failed", reason = e))?;
+
+        match resp {
+            AddTorrentResponse::ListOnly(list) => {
+                let (inspection, _) = metainfo::build_inspection_from_validated_info(
+                    built.info_hash,
+                    &list.info,
+                    parsed.display_name.as_deref(),
+                    parsed.sources.clone(),
+                    parsed.select_only.as_deref(),
+                )?;
+                let cached = CachedTorrent {
+                    torrent_bytes: list.torrent_bytes.to_vec(),
+                    seen_peers: list.seen_peers,
+                };
+                Ok((inspection, cached))
+            }
+            AddTorrentResponse::AlreadyManaged(_, existing)
+            | AddTorrentResponse::Added(_, existing) => {
+                inspection_from_managed(&existing, &built.info_hash, parsed)
+            }
+        }
+    }
+
     /// Starts (or reuses) sequential streaming for `req` and returns a loopback HTTP Range handle.
     pub async fn start_stream(&mut self, req: &StartStreamRequest) -> Result<StreamHandle, String> {
+        let target = metainfo::resolve_stream_target(req)?;
+        self.start_stream_resolved(req, target).await
+    }
+
+    /// Starts (or reuses) sequential streaming using a pre-validated [`ResolvedStreamTarget`],
+    /// immediately loading from `AddTorrent::from_bytes` whenever inline or LRU-cached `.torrent`
+    /// bytes are available.
+    pub(crate) async fn start_stream_resolved(
+        &mut self,
+        req: &StartStreamRequest,
+        target: ResolvedStreamTarget,
+    ) -> Result<StreamHandle, String> {
         ensure_rustls_crypto_provider();
-        let built = magnet::build_magnet(&req.info_hash, &req.sources, req.filename.as_deref())?;
+        let built =
+            magnet::build_magnet(&target.info_hash, &target.sources, req.filename.as_deref())?;
         let id20 = parse_id20(&built.info_hash)?;
 
         let session = self.ensure_session().await?;
@@ -163,7 +231,18 @@ impl EmbeddedEngine {
         let initial_peers = (!built.initial_peers.is_empty()).then(|| built.initial_peers.clone());
 
         let (torrent, file_idx) = if let Some(existing) = session.get(TorrentIdOrHash::Hash(id20)) {
-            let idx = select_file_from_managed(&existing, req.file_idx, req.filename.as_deref())?;
+            if matches!(existing.stats().state, RqbitState::Initializing { .. }) {
+                timeout(METADATA_TIMEOUT, existing.wait_until_initialized())
+                    .await
+                    .map_err(|_| tr!("torrent.metadata_timeout"))?
+                    .map_err(|e| tr!("torrent.operation_failed", reason = e))?;
+            }
+            let idx = select_file_from_managed(
+                &existing,
+                req.file_idx,
+                req.filename.as_deref(),
+                target.select_only.as_deref(),
+            )?;
             let only_set = HashSet::from([idx]);
             session
                 .update_only_files(&existing, &only_set)
@@ -179,6 +258,43 @@ impl EmbeddedEngine {
                     .map_err(|e| tr!("torrent.operation_failed", reason = e))?;
             }
             (existing, idx)
+        } else if let (Some(cached), Some(parsed)) = (target.cached, target.parsed_torrent) {
+            // Zero-double-fetch path: use inline or LRU-cached `.torrent` bytes immediately.
+            let selected_idx = select_file_from_entries(
+                &parsed.file_entries,
+                req.file_idx,
+                req.filename.as_deref(),
+                target.select_only.as_deref(),
+            )?;
+
+            let mut merged_peers: Vec<SocketAddr> = built.initial_peers.clone();
+            for addr in cached.seen_peers {
+                if !merged_peers.contains(&addr) {
+                    merged_peers.push(addr);
+                }
+            }
+
+            // Respect BEP 27 private torrents: never append fallback public trackers.
+            let extra_trackers = (!parsed.inspection.is_private).then(|| built.trackers.clone());
+
+            let add_opts = AddTorrentOptions {
+                paused: false,
+                overwrite: true,
+                only_files: Some(vec![selected_idx]),
+                sub_folder: Some(built.info_hash.clone()),
+                initial_peers: (!merged_peers.is_empty()).then_some(merged_peers),
+                peer_limit,
+                trackers: extra_trackers,
+                ..Default::default()
+            };
+            let added = session
+                .add_torrent(AddTorrent::from_bytes(cached.torrent_bytes), Some(add_opts))
+                .await
+                .map_err(|e| tr!("torrent.add_failed", reason = e))?;
+            let handle = added
+                .into_handle()
+                .ok_or_else(|| tr!("torrent.add_failed", reason = "missing torrent handle"))?;
+            (handle, selected_idx)
         } else if let Some(explicit_idx) = req.file_idx {
             let idx = explicit_idx as usize;
             let opts = AddTorrentOptions {
@@ -200,6 +316,9 @@ impl EmbeddedEngine {
             let handle = resp
                 .into_handle()
                 .ok_or_else(|| tr!("torrent.add_failed", reason = "missing torrent handle"))?;
+            if let Ok(bytes) = handle.with_metadata(|m| m.torrent_bytes.to_vec()) {
+                metainfo::cache_put(built.info_hash.clone(), bytes, Vec::new());
+            }
             (handle, idx)
         } else {
             // Resolve magnet metadata first so we can auto-select the main video file before
@@ -221,7 +340,18 @@ impl EmbeddedEngine {
                 AddTorrentResponse::ListOnly(list) => list,
                 AddTorrentResponse::AlreadyManaged(_, existing)
                 | AddTorrentResponse::Added(_, existing) => {
-                    let idx = select_file_from_managed(&existing, None, req.filename.as_deref())?;
+                    if matches!(existing.stats().state, RqbitState::Initializing { .. }) {
+                        timeout(METADATA_TIMEOUT, existing.wait_until_initialized())
+                            .await
+                            .map_err(|_| tr!("torrent.metadata_timeout"))?
+                            .map_err(|e| tr!("torrent.operation_failed", reason = e))?;
+                    }
+                    let idx = select_file_from_managed(
+                        &existing,
+                        None,
+                        req.filename.as_deref(),
+                        target.select_only.as_deref(),
+                    )?;
                     let only_set = HashSet::from([idx]);
                     session
                         .update_only_files(&existing, &only_set)
@@ -234,9 +364,19 @@ impl EmbeddedEngine {
                 }
             };
 
+            metainfo::cache_put(
+                built.info_hash.clone(),
+                list.torrent_bytes.to_vec(),
+                list.seen_peers.clone(),
+            );
+
             let entries = entries_from_info(&list.info);
-            let selected_idx = magnet::select_video_file(&entries, req.filename.as_deref())
-                .ok_or_else(|| tr!("torrent.no_playable_files"))?;
+            let selected_idx = select_file_from_entries(
+                &entries,
+                None,
+                req.filename.as_deref(),
+                target.select_only.as_deref(),
+            )?;
 
             let mut merged_peers: Vec<SocketAddr> = built.initial_peers.clone();
             for addr in list.seen_peers {
@@ -245,6 +385,9 @@ impl EmbeddedEngine {
                 }
             }
 
+            let is_private = list.info.info().private;
+            let extra_trackers = (!is_private).then(|| built.trackers.clone());
+
             let add_opts = AddTorrentOptions {
                 paused: false,
                 overwrite: true,
@@ -252,6 +395,7 @@ impl EmbeddedEngine {
                 sub_folder: Some(built.info_hash.clone()),
                 initial_peers: (!merged_peers.is_empty()).then_some(merged_peers),
                 peer_limit,
+                trackers: extra_trackers,
                 ..Default::default()
             };
             let added = session
@@ -620,10 +764,64 @@ fn entries_from_info(
         .collect()
 }
 
+fn inspection_from_managed(
+    torrent: &ManagedTorrent,
+    info_hash: &str,
+    parsed: &ParsedMagnet,
+) -> Result<(TorrentInspection, CachedTorrent), String> {
+    torrent
+        .with_metadata(|m| {
+            let (inspection, _) = metainfo::build_inspection_from_validated_info(
+                info_hash.to_owned(),
+                &m.info,
+                parsed.display_name.as_deref(),
+                parsed.sources.clone(),
+                parsed.select_only.as_deref(),
+            )?;
+            Ok((
+                inspection,
+                CachedTorrent {
+                    torrent_bytes: m.torrent_bytes.to_vec(),
+                    seen_peers: Vec::new(),
+                },
+            ))
+        })
+        .map_err(|e| tr!("torrent.operation_failed", reason = e))?
+}
+
+fn select_file_from_entries(
+    entries: &[TorrentFileEntry],
+    explicit_idx: Option<u32>,
+    filename_hint: Option<&str>,
+    select_only: Option<&[usize]>,
+) -> Result<usize, String> {
+    if let Some(idx) = explicit_idx {
+        let idx_usize = idx as usize;
+        if idx_usize >= entries.len() {
+            return Err(tr!("torrent.file_index_out_of_range", index = idx));
+        }
+        return Ok(idx_usize);
+    }
+
+    if filename_hint.is_some_and(|h| !h.trim().is_empty()) {
+        return magnet::select_video_file(entries, filename_hint)
+            .ok_or_else(|| tr!("torrent.no_playable_files"));
+    }
+
+    if let Some(so) = select_only
+        && let Some(idx) = magnet::pick_default_video_file(entries, Some(so))
+    {
+        return Ok(idx);
+    }
+
+    magnet::select_video_file(entries, None).ok_or_else(|| tr!("torrent.no_playable_files"))
+}
+
 fn select_file_from_managed(
     torrent: &ManagedTorrent,
     explicit_idx: Option<u32>,
     filename_hint: Option<&str>,
+    select_only: Option<&[usize]>,
 ) -> Result<usize, String> {
     let entries = torrent
         .with_metadata(|m| {
@@ -640,16 +838,7 @@ fn select_file_from_managed(
         })
         .map_err(|e| tr!("torrent.operation_failed", reason = e))?;
 
-    if let Some(idx) = explicit_idx {
-        let idx_usize = idx as usize;
-        if idx_usize >= entries.len() {
-            return Err(tr!("torrent.file_index_out_of_range", index = idx));
-        }
-        return Ok(idx_usize);
-    }
-
-    magnet::select_video_file(&entries, filename_hint)
-        .ok_or_else(|| tr!("torrent.no_playable_files"))
+    select_file_from_entries(&entries, explicit_idx, filename_hint, select_only)
 }
 
 fn file_details(torrent: &ManagedTorrent, file_idx: usize) -> Result<(String, u64), String> {
@@ -952,5 +1141,119 @@ mod tests {
         let (status, _) = http_get_body(&handle_a.url, None).await;
         assert_eq!(status, 403);
         engine.stop(&handle_b.handle_id, false).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn zero_double_fetch_starts_from_lru_cache_and_inline_bytes_without_network() {
+        let scratch = Scratch::new("zero-double-fetch");
+        let cache_dir = scratch.0.join("cache");
+
+        // Synthetic multi-file season pack with no live peers/trackers and DHT disabled.
+        let bytes_a = crate::metainfo::test_helpers::build_multi_file_torrent(
+            "SeasonOne",
+            &[
+                crate::metainfo::test_helpers::SyntheticFile {
+                    path: &["readme.nfo"],
+                    length: 1024,
+                    attr: None,
+                },
+                crate::metainfo::test_helpers::SyntheticFile {
+                    path: &["S01E01.mkv"],
+                    length: 40_000,
+                    attr: None,
+                },
+                crate::metainfo::test_helpers::SyntheticFile {
+                    path: &["S01E02.mp4"],
+                    length: 80_000,
+                    attr: None,
+                },
+            ],
+            None,
+            &[],
+            false,
+        );
+        let b64_a = crate::metainfo::test_helpers::encode_base64(&bytes_a);
+
+        // 1. Inspect offline -> populates the 8-entry LRU cache.
+        let inspection = crate::Torrent::inspect_torrent_bytes(b64_a).await.unwrap();
+        assert_eq!(inspection.files.len(), 3);
+        assert_eq!(inspection.default_file_idx, Some(2));
+
+        let mut engine = EmbeddedEngine::new(TorrentConfig {
+            cache_dir: cache_dir.to_string_lossy().into_owned(),
+            cache_max_bytes: 16 * 1024 * 1024,
+            max_upload_kbps: 256,
+            dht_enabled: false,
+            utp_enabled: false,
+            peer_limit: 8,
+            external_server_url: None,
+        });
+
+        // 2. Start stream with ONLY info_hash (no torrent_bytes_base64, DHT disabled):
+        //    succeeds immediately via AddTorrent::from_bytes from the LRU cache!
+        let handle = engine
+            .start_stream(&StartStreamRequest {
+                mode: TorrentMode::Embedded,
+                info_hash: inspection.info_hash.clone(),
+                file_idx: None,
+                sources: vec![],
+                filename: None,
+                external_server_url: None,
+                torrent_bytes_base64: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(handle.file_idx, 2);
+        assert_eq!(handle.file_name, "S01E02.mp4");
+        assert_eq!(handle.file_size, 80_000);
+
+        // 3. Switching to episode 1 reuses the managed torrent without metadata refetch.
+        let ep1 = engine
+            .start_stream(&StartStreamRequest {
+                mode: TorrentMode::Embedded,
+                info_hash: inspection.info_hash.clone(),
+                file_idx: Some(1),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(ep1.file_idx, 1);
+        assert_eq!(ep1.file_name, "S01E01.mkv");
+
+        // 4. Inline `torrent_bytes_base64` with empty info_hash works directly for private torrent.
+        let bytes_b = crate::metainfo::test_helpers::build_single_file_torrent(
+            "PrivateMovie.mkv",
+            64_000,
+            Some("https://private.tracker.example/announce"),
+            &[],
+            true,
+        );
+        let b64_b = crate::metainfo::test_helpers::encode_base64(&bytes_b);
+        let priv_handle = engine
+            .start_stream(&StartStreamRequest {
+                mode: TorrentMode::Embedded,
+                info_hash: String::new(),
+                torrent_bytes_base64: Some(b64_b.clone()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(priv_handle.file_idx, 0);
+        assert_eq!(priv_handle.file_name, "PrivateMovie.mkv");
+
+        // 5. Mismatched info_hash vs torrent_bytes_base64 is rejected.
+        let mismatch = engine
+            .start_stream(&StartStreamRequest {
+                mode: TorrentMode::Embedded,
+                info_hash: "0000000000000000000000000000000000000000".into(),
+                torrent_bytes_base64: Some(b64_b),
+                ..Default::default()
+            })
+            .await;
+        assert!(mismatch.is_err());
+
+        engine.stop(&handle.handle_id, true).await.unwrap();
+        engine.stop(&ep1.handle_id, true).await.unwrap();
+        engine.stop(&priv_handle.handle_id, true).await.unwrap();
     }
 }

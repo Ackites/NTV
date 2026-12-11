@@ -1,7 +1,8 @@
-//! Magnet URI construction, infoHash validation, and video file selection.
+//! Magnet URI parsing, construction, infoHash validation, and video file selection.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
     net::SocketAddr,
     path::{Path, PathBuf},
 };
@@ -9,6 +10,9 @@ use std::{
 use url::{Url, form_urlencoded};
 
 use crate::i18n::tr;
+
+/// Maximum number of file indices expanded from BEP 53 `so=` parameters to bound CPU and memory.
+pub const MAX_SO_INDICES: usize = 4096;
 
 /// Curated fallback public trackers appended when streaming magnets so discovery succeeds even
 /// when an addon omits trackers or its primary tracker is offline.
@@ -28,6 +32,25 @@ pub const FALLBACK_TRACKERS: &[&str] = &[
 pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mp4", "webm", "avi", "mov", "m4v", "ts", "m2ts", "iso",
 ];
+
+/// Parsed fields of a `magnet:?` URI (BEP 9 / BEP 53).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedMagnet {
+    /// Normalized 40-character lowercase hexadecimal BTv1 infoHash.
+    pub info_hash: String,
+    /// Optional URL-decoded display name (`dn=`).
+    pub display_name: Option<String>,
+    /// Ordered, deduplicated valid tracker URLs (`tr=`).
+    pub trackers: Vec<String>,
+    /// Direct socket addresses parsed from `x.pe=` endpoints (`ip:port`).
+    pub initial_peers: Vec<SocketAddr>,
+    /// Ordered, deduplicated raw peer hints (`ip:port` or `host:port`) from `x.pe=`.
+    pub peer_hints: Vec<String>,
+    /// Ordered, deduplicated Stremio-style sources (`tracker:<url>`, `dht:<peer>`).
+    pub sources: Vec<String>,
+    /// Optional BEP 53 selected file indices (`so=`), ordered and deduplicated.
+    pub select_only: Option<Vec<usize>>,
+}
 
 /// Validated magnet URI plus extracted trackers and direct peer addresses.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +88,11 @@ impl TorrentFileEntry {
     }
 }
 
+/// Returns true if `raw` begins with a case-insensitive `magnet:?` prefix.
+pub fn is_magnet_uri(raw: &str) -> bool {
+    strip_prefix_ignore_ascii_case(raw.trim(), "magnet:?").is_some()
+}
+
 /// Validates and lowercases a 40-character hexadecimal BTv1 infoHash.
 pub fn normalize_info_hash(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
@@ -72,6 +100,205 @@ pub fn normalize_info_hash(raw: &str) -> Result<String, String> {
         return Err(tr!("torrent.invalid_info_hash"));
     }
     Ok(trimmed.to_ascii_lowercase())
+}
+
+/// Decodes a BTv1 `urn:btih:` payload accepting either 40-char hexadecimal or 32-char RFC 4648
+/// Base32 (case-insensitive) and returns the normalized 40-character lowercase hex infoHash.
+pub fn decode_btih(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.len() == 40 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(trimmed.to_ascii_lowercase());
+    }
+    if trimmed.len() == 32 {
+        let bytes = decode_rfc4648_base32_20(trimmed)?;
+        let mut hex = String::with_capacity(40);
+        for b in bytes {
+            let _ = write!(hex, "{b:02x}");
+        }
+        return Ok(hex);
+    }
+    Err(tr!("torrent.invalid_info_hash"))
+}
+
+/// Decodes a 32-character RFC 4648 Base32 string (case-insensitive, unpadded) into 20 bytes.
+fn decode_rfc4648_base32_20(input: &str) -> Result<[u8; 20], String> {
+    let raw = input.as_bytes();
+    if raw.len() != 32 {
+        return Err(tr!("torrent.invalid_info_hash"));
+    }
+    let mut out = [0u8; 20];
+    // 32 Base32 chars = 4 groups of 8 chars (40 bits = 5 bytes each).
+    for (group_idx, chunk) in raw.as_chunks::<8>().0.iter().enumerate() {
+        let mut vals = [0u8; 8];
+        for (i, &b) in chunk.iter().enumerate() {
+            vals[i] = match b {
+                b'A'..=b'Z' => b - b'A',
+                b'a'..=b'z' => b - b'a',
+                b'2'..=b'7' => (b - b'2') + 26,
+                _ => return Err(tr!("torrent.invalid_info_hash")),
+            };
+        }
+        let base = group_idx * 5;
+        out[base] = (vals[0] << 3) | (vals[1] >> 2);
+        out[base + 1] = (vals[1] << 6) | (vals[2] << 1) | (vals[3] >> 4);
+        out[base + 2] = (vals[3] << 4) | (vals[4] >> 1);
+        out[base + 3] = (vals[4] << 7) | (vals[5] << 2) | (vals[6] >> 3);
+        out[base + 4] = (vals[6] << 5) | vals[7];
+    }
+    Ok(out)
+}
+
+/// Parses a `magnet:?` URI supporting case-insensitive `magnet:?`, 40-char hex and 32-char
+/// RFC 4648 Base32 `xt=urn:btih:...` hashes, URL-decoded `dn`, repeated `tr` trackers,
+/// `x.pe` peers, and BEP 53 `so` file index selections (single indices and `a-b` ranges).
+pub fn parse_magnet(raw: &str) -> Result<ParsedMagnet, String> {
+    let trimmed = raw.trim();
+    let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "magnet:?") else {
+        return Err(tr!(
+            "torrent.operation_failed",
+            reason = "invalid magnet URI"
+        ));
+    };
+    let query = rest.split('#').next().unwrap_or(rest);
+    if query.is_empty() {
+        return Err(tr!("torrent.invalid_info_hash"));
+    }
+
+    let mut info_hash: Option<String> = None;
+    let mut display_name: Option<String> = None;
+    let mut trackers = Vec::new();
+    let mut seen_trackers = HashSet::new();
+    let mut initial_peers = Vec::new();
+    let mut seen_peers = HashSet::new();
+    let mut peer_hints = Vec::new();
+    let mut seen_hints = HashSet::new();
+    let mut sources = Vec::new();
+    let mut select_only = Vec::new();
+    let mut seen_so = HashSet::new();
+
+    for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+        let key_lower = key.to_ascii_lowercase();
+        if key_lower == "xt" || is_indexed_param(&key_lower, "xt") {
+            let val = value.trim();
+            if let Some(btih_raw) = strip_prefix_ignore_ascii_case(val, "urn:btih:") {
+                let decoded = decode_btih(btih_raw)?;
+                if let Some(existing) = &info_hash {
+                    if existing != &decoded {
+                        return Err(tr!("torrent.invalid_info_hash"));
+                    }
+                } else {
+                    info_hash = Some(decoded);
+                }
+            }
+        } else if key_lower == "dn" {
+            let trimmed_name = value.trim();
+            if !trimmed_name.is_empty() && display_name.is_none() {
+                display_name = Some(trimmed_name.to_owned());
+            }
+        } else if key_lower == "tr" {
+            let tracker = value.trim();
+            if is_valid_tracker_url(tracker) && seen_trackers.insert(tracker.to_owned()) {
+                trackers.push(tracker.to_owned());
+                sources.push(format!("tracker:{tracker}"));
+            }
+        } else if key_lower == "x.pe" {
+            let peer = value.trim();
+            if peer.is_empty() {
+                continue;
+            }
+            if let Ok(addr) = peer.parse::<SocketAddr>() {
+                if seen_peers.insert(addr) {
+                    initial_peers.push(addr);
+                }
+                let hint = addr.to_string();
+                if seen_hints.insert(hint.clone()) {
+                    sources.push(format!("dht:{hint}"));
+                    peer_hints.push(hint);
+                }
+            } else if is_host_port(peer) && seen_hints.insert(peer.to_owned()) {
+                sources.push(format!("dht:{peer}"));
+                peer_hints.push(peer.to_owned());
+            }
+        } else if key_lower == "so" {
+            parse_so_param(value.as_ref(), &mut select_only, &mut seen_so);
+        }
+    }
+
+    let Some(info_hash) = info_hash else {
+        return Err(tr!("torrent.invalid_info_hash"));
+    };
+
+    Ok(ParsedMagnet {
+        info_hash,
+        display_name,
+        trackers,
+        initial_peers,
+        peer_hints,
+        sources,
+        select_only: (!select_only.is_empty()).then_some(select_only),
+    })
+}
+
+fn is_indexed_param(key_lower: &str, prefix: &str) -> bool {
+    let Some(rest) = key_lower.strip_prefix(prefix) else {
+        return false;
+    };
+    let Some(digits) = rest.strip_prefix('.') else {
+        return false;
+    };
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Parses a BEP 53 `so=` value containing comma-separated file indices and inclusive `a-b` ranges.
+fn parse_so_param(raw: &str, out: &mut Vec<usize>, seen: &mut HashSet<usize>) {
+    for token in raw.split(',') {
+        if out.len() >= MAX_SO_INDICES {
+            break;
+        }
+        let item = token.trim();
+        if item.is_empty() {
+            continue;
+        }
+        if let Some((start_str, end_str)) = item.split_once('-') {
+            let (Ok(start), Ok(end)) = (
+                start_str.trim().parse::<usize>(),
+                end_str.trim().parse::<usize>(),
+            ) else {
+                continue;
+            };
+            if start > end {
+                continue;
+            }
+            let remaining = MAX_SO_INDICES.saturating_sub(out.len());
+            let capped_end = start.saturating_add(remaining.saturating_sub(1)).min(end);
+            for idx in start..=capped_end {
+                if seen.insert(idx) {
+                    out.push(idx);
+                    if out.len() >= MAX_SO_INDICES {
+                        break;
+                    }
+                }
+            }
+        } else if let Ok(idx) = item.parse::<usize>()
+            && seen.insert(idx)
+        {
+            out.push(idx);
+        }
+    }
+}
+
+/// Merges two slices of Stremio-style sources (`tracker:...`, `dht:...`) preserving order
+/// and deduplicating entries.
+pub fn merge_sources(primary: &[String], secondary: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(primary.len() + secondary.len());
+    let mut seen = HashSet::new();
+    for raw in primary.iter().chain(secondary.iter()) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && seen.insert(trimmed.to_owned()) {
+            out.push(trimmed.to_owned());
+        }
+    }
+    out
 }
 
 /// Builds a magnet URI from `info_hash`, Stremio `sources` (`tracker:` / `dht:`), an optional
@@ -229,6 +456,39 @@ pub fn select_video_file(files: &[TorrentFileEntry], filename_hint: Option<&str>
         .map(|f| f.index)
 }
 
+/// Picks the default playable video file index for `TorrentInspection.default_file_idx`.
+///
+/// Priority:
+/// 1. First index in BEP 53 `select_only` (`so=`) pointing to a non-padding, non-empty video file.
+/// 2. Largest non-padding, non-empty recognized video file (tie-breaking on lowest index).
+/// 3. `None` if the torrent contains no recognized video files.
+pub fn pick_default_video_file(
+    files: &[TorrentFileEntry],
+    select_only: Option<&[usize]>,
+) -> Option<usize> {
+    if let Some(so_indices) = select_only
+        && !so_indices.is_empty()
+    {
+        let by_index: HashMap<usize, &TorrentFileEntry> =
+            files.iter().map(|entry| (entry.index, entry)).collect();
+        for &idx in so_indices {
+            if let Some(entry) = by_index.get(&idx)
+                && !entry.is_padding
+                && entry.size > 0
+                && is_video_path(&entry.path)
+            {
+                return Some(entry.index);
+            }
+        }
+    }
+
+    files
+        .iter()
+        .filter(|f| !f.is_padding && f.size > 0 && is_video_path(&f.path))
+        .max_by(|a, b| a.size.cmp(&b.size).then_with(|| b.index.cmp(&a.index)))
+        .map(|f| f.index)
+}
+
 /// Returns true if `path` has a recognized playable video/disc extension.
 pub fn is_video_path(path: &Path) -> bool {
     path.extension()
@@ -239,7 +499,7 @@ pub fn is_video_path(path: &Path) -> bool {
         })
 }
 
-fn is_valid_tracker_url(raw: &str) -> bool {
+pub(crate) fn is_valid_tracker_url(raw: &str) -> bool {
     let Ok(parsed) = Url::parse(raw) else {
         return false;
     };
@@ -395,5 +655,158 @@ mod tests {
             is_padding: false,
         }];
         assert_eq!(select_video_file(&iso_only, None), Some(0));
+    }
+
+    #[test]
+    fn parse_magnet_supports_40_hex_case_insensitive_dn_tr_xpe_and_so() {
+        let uri = "  MAGNET:?xt.1=urn:btmh:1220caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e\
+                   &xt=URN:BTIH:08ADA5A7A6183AAE1E09D831DF6748D566095A10\
+                   &dn=Show+Season+1+%5B1080p%5D\
+                   &tr=udp%3A%2F%2Ftracker.one.example%3A6969%2Fannounce\
+                   &tr=https%3A%2F%2Ftracker.two.example%2Fannounce\
+                   &tr=udp%3A%2F%2Ftracker.one.example%3A6969%2Fannounce\
+                   &tr=ftp%3A%2F%2Finvalid.example%2Fannounce\
+                   &x.pe=203.0.113.10%3A51413\
+                   &x.pe=%5B2001%3Adb8%3A%3A1%5D%3A6881\
+                   &x.pe=peer.example.com%3A6881\
+                   &so=0,3-5,2,4#frag  ";
+        let parsed = parse_magnet(uri).unwrap();
+
+        assert_eq!(parsed.info_hash, "08ada5a7a6183aae1e09d831df6748d566095a10");
+        assert_eq!(
+            parsed.display_name.as_deref(),
+            Some("Show Season 1 [1080p]")
+        );
+        assert_eq!(
+            parsed.trackers,
+            vec![
+                "udp://tracker.one.example:6969/announce",
+                "https://tracker.two.example/announce",
+            ]
+        );
+        assert_eq!(
+            parsed.initial_peers,
+            vec![
+                "203.0.113.10:51413".parse::<SocketAddr>().unwrap(),
+                "[2001:db8::1]:6881".parse::<SocketAddr>().unwrap(),
+            ]
+        );
+        assert_eq!(
+            parsed.peer_hints,
+            vec![
+                "203.0.113.10:51413",
+                "[2001:db8::1]:6881",
+                "peer.example.com:6881",
+            ]
+        );
+        assert_eq!(
+            parsed.sources,
+            vec![
+                "tracker:udp://tracker.one.example:6969/announce",
+                "tracker:https://tracker.two.example/announce",
+                "dht:203.0.113.10:51413",
+                "dht:[2001:db8::1]:6881",
+                "dht:peer.example.com:6881",
+            ]
+        );
+        assert_eq!(parsed.select_only, Some(vec![0, 3, 4, 5, 2]));
+    }
+
+    #[test]
+    fn parse_magnet_decodes_32_char_rfc4648_base32_case_insensitively() {
+        // Known vector from librqbit-core: Z7QRDHYSJCA4U4HXGBXTFYUSDFGIRQMV -> cfe1119f...
+        let upper = parse_magnet("magnet:?xt=urn:btih:Z7QRDHYSJCA4U4HXGBXTFYUSDFGIRQMV").unwrap();
+        let lower = parse_magnet("magnet:?xt=urn:btih:z7qrdhysjca4u4hxgbxtfyusdfgirqmv").unwrap();
+        let mixed = parse_magnet("Magnet:?xt=urn:btih:z7QrDhYsJcA4u4HxGbXtFyUsDfGiRqMv").unwrap();
+        let expected = "cfe1119f124881ca70f7306f32e292194c88c195";
+        assert_eq!(upper.info_hash, expected);
+        assert_eq!(lower.info_hash, expected);
+        assert_eq!(mixed.info_hash, expected);
+
+        // Invalid Base32 alphabet characters ('0', '1', '8', '9', '=') must fail.
+        for bad in [
+            "magnet:?xt=urn:btih:07QRDHYSJCA4U4HXGBXTFYUSDFGIRQMV",
+            "magnet:?xt=urn:btih:17QRDHYSJCA4U4HXGBXTFYUSDFGIRQMV",
+            "magnet:?xt=urn:btih:87QRDHYSJCA4U4HXGBXTFYUSDFGIRQMV",
+            "magnet:?xt=urn:btih:97QRDHYSJCA4U4HXGBXTFYUSDFGIRQMV",
+            "magnet:?xt=urn:btih:Z7QRDHYSJCA4U4HXGBXTFYUSDFGIRQ==",
+            "magnet:?xt=urn:btih:Z7QRDHYSJCA4U4HXGBXTFYUSDFGIRQM",
+        ] {
+            assert!(parse_magnet(bad).is_err(), "should reject {bad}");
+        }
+    }
+
+    #[test]
+    fn parse_magnet_rejects_malformed_uris_and_caps_so_ranges() {
+        for bad in [
+            "",
+            "http://example.com/?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10",
+            "magnet:",
+            "magnet:?",
+            "08ada5a7a6183aae1e09d831df6748d566095a10",
+            "magnet:?dn=NoHash",
+            "magnet:?xt=urn:btih:short",
+            "magnet:?xt=urn:btmh:1220caf1e1c30e81cb361b9ee167c4aa64228a7fa4fa9f6105232b28ad099f3a302e",
+            "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&xt=urn:btih:1111111111111111111111111111111111111111",
+        ] {
+            assert!(parse_magnet(bad).is_err(), "should reject {bad:?}");
+        }
+
+        // Inverted range is ignored; huge range is safely capped at MAX_SO_INDICES.
+        let capped = parse_magnet(
+            "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&so=9-2,0-999999999",
+        )
+        .unwrap();
+        let so = capped.select_only.unwrap();
+        assert_eq!(so.len(), MAX_SO_INDICES);
+        assert_eq!(so[0], 0);
+        assert_eq!(so[MAX_SO_INDICES - 1], MAX_SO_INDICES - 1);
+    }
+
+    #[test]
+    fn pick_default_video_file_respects_bep53_so_else_largest_video() {
+        let files = vec![
+            TorrentFileEntry {
+                index: 0,
+                path: PathBuf::from("Pack/info.nfo"),
+                size: 10_000,
+                is_padding: false,
+            },
+            TorrentFileEntry {
+                index: 1,
+                path: PathBuf::from("Pack/.pad/4096"),
+                size: 4096,
+                is_padding: true,
+            },
+            TorrentFileEntry {
+                index: 2,
+                path: PathBuf::from("Pack/S01E01.mkv"),
+                size: 800_000_000,
+                is_padding: false,
+            },
+            TorrentFileEntry {
+                index: 3,
+                path: PathBuf::from("Pack/S01E02.mp4"),
+                size: 1_400_000_000,
+                is_padding: false,
+            },
+        ];
+
+        // BEP 53 `so` skips non-video index 0 and selects first video index 2 even though 3 is larger.
+        assert_eq!(pick_default_video_file(&files, Some(&[0, 2, 3])), Some(2));
+        // Out-of-range or non-video-only `so` falls back to largest video file (3).
+        assert_eq!(pick_default_video_file(&files, Some(&[0, 99])), Some(3));
+        // Without `so`, picks largest video file (3).
+        assert_eq!(pick_default_video_file(&files, None), Some(3));
+
+        // Non-video-only torrent yields `None`.
+        let docs_only = vec![TorrentFileEntry {
+            index: 0,
+            path: PathBuf::from("README.txt"),
+            size: 1234,
+            is_padding: false,
+        }];
+        assert_eq!(pick_default_video_file(&docs_only, Some(&[0])), None);
+        assert_eq!(pick_default_video_file(&docs_only, None), None);
     }
 }
