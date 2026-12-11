@@ -6,11 +6,11 @@
 // 2. Stremio stream pipeline (`lib/stremio-playback`): resolves Stremio/TMDB/Douban targets and queries enabled Stremio `stream` addons (plus inline `meta.videos[].streams`)
 //    concurrently without blocking or waiting on `NTV.Source`. Stremio-only users with zero `NTV.Source` instances play smoothly via `StreamPicker` and 1-tap `defaultVideoId` launch.
 import { batch, cleanup, computed, effect, resource, signal, untracked } from "nsh";
-import type { MediaDetail, StremioStream } from "ntv-native";
+import type { MediaDetail, SourceDetail, StremioStream } from "ntv-native";
 import { errorMessage } from "../../lib/error";
 import { t } from "../../lib/i18n";
 import { type MatchTarget, titleTarget } from "../../lib/match/target";
-import { firstPlayableLine } from "../../lib/playability";
+import { firstPlayableLine, lineCanPlay } from "../../lib/playability";
 import { type Playback, resolvePlayback } from "../../lib/playback-source";
 import {
   type AddonStreamGroup,
@@ -35,7 +35,35 @@ import { addonHandlesResource } from "../../lib/stremio-match";
 import { Stremio } from "ntv-native";
 import { Torrent } from "ntv-torrent";
 
-type Ready = Extract<Playback, { state: "ready" }>;
+type MatchedReady = Extract<Playback, { state: "ready" }>;
+
+/** Normalized ready playback target shared by matched NTV sources and pre-resolved non-catalog sources. */
+export interface ReadyPlayback {
+  state: "ready";
+  source: { instance: { id: string; name: string } };
+  detail: SourceDetail;
+  matched: boolean;
+}
+
+/** Pre-resolved playback source for non-catalog items (`source:<instanceId>` or `direct`), bypassing cross-source matching. */
+export interface DirectPlaybackSource {
+  /** Instance identifier passed to `Player` and `DownloadPanel` (source instance ID, `"direct"`, or `"torrent"`). */
+  instanceId: string;
+  /** Display name shown on the source action button and accessibility label. */
+  instanceName: string;
+  /** Resolved `SourceDetail` containing playable lines and episodes (`null` while loading or when unplayable). */
+  detail: SourceDetail | null;
+  /** True while fetching/inspecting the non-catalog source. */
+  loading?: boolean;
+  /** Failure message shown under Play when loading/inspection fails. */
+  error?: string | null;
+  /** Informational note when loaded without any playable stream (e.g. no matching resolver). */
+  emptyNote?: string | null;
+  /** Optional retry hook invoked when the user taps Play after an error or empty result. */
+  onRetry?: () => void;
+  /** Whether HTTP downloading via `DownloadPanel` is supported for this source (defaults to `true`). */
+  canDownload?: boolean;
+}
 
 /** Selected episode/video context when opening Stremio streams from MediaDetail or EpisodeRows. */
 export interface StremioEpisodeSelection {
@@ -46,7 +74,7 @@ export interface StremioEpisodeSelection {
 }
 
 /** The binding of the found playback source film. */
-const bindingFor = (r: Ready) => ({
+const bindingFor = (r: MatchedReady) => ({
   instance: r.source.instance.id,
   itemId: r.detail.item.id,
   title: r.detail.item.title,
@@ -69,7 +97,12 @@ export function createPlaybackController(source: {
   detail?: () => StremioMediaDetailResult | MediaDetail | null | undefined;
   /** Optional `meta.behaviorHints.defaultVideoId` for 1-tap play on live channels / movies. */
   defaultVideoId?: () => string | null;
+  /** Pre-resolved direct/source playback feed for non-catalog items (`source:<instanceId>` or `direct`). */
+  directSource?: () => DirectPlaybackSource | null;
 }) {
+  /** Non-catalog mode bypasses cross-source title matching, bindings, and Stremio stream resolution. */
+  const hasDirectMode = () => !!source.directSource;
+  const direct = computed<DirectPlaybackSource | null>(() => source.directSource?.() ?? null);
   /** The key of this media (of this season of a multi-season show), used for the binding, the history and the downloads. */
   const key = computed<MediaKey>(
     () => {
@@ -88,15 +121,16 @@ export function createPlaybackController(source: {
   // ---------------- Stremio pipeline state (runs independently & in parallel with NTV.Source) ----------------
 
   const stremioMeta = computed<StremioMediaDetailResult | null>(() => {
+    if (hasDirectMode()) return null;
     const d = source.detail?.();
     return isStremioMetaResult(d) ? d : null;
   });
-  const hasStremioStreamAddons = computed(() =>
-    enabledStremioAddons().some((a) => a.manifest.resources.some((r) => r.name === "stream")),
+  const hasStremioStreamAddons = computed(
+    () => !hasDirectMode() && enabledStremioAddons().some((a) => a.manifest.resources.some((r) => r.name === "stream")),
   );
-  const hasInlineStreams = computed(() => (stremioMeta()?.inlineStreamsByVideoId.size ?? 0) > 0);
+  const hasInlineStreams = computed(() => !hasDirectMode() && (stremioMeta()?.inlineStreamsByVideoId.size ?? 0) > 0);
   /** Whether Stremio streams (installed stream addons or inline meta streams) are available. */
-  const stremioAvailable = computed(() => hasStremioStreamAddons() || hasInlineStreams());
+  const stremioAvailable = computed(() => !hasDirectMode() && (hasStremioStreamAddons() || hasInlineStreams()));
   /** True when zero NTV.Source instances exist and Stremio provides playback. */
   const stremioOnly = computed(() => stremioAvailable() && instancesLoaded() && activeInstances().length === 0);
 
@@ -150,14 +184,15 @@ export function createPlaybackController(source: {
     });
   };
 
-  /** Whether to load NTV.Source playback sources: the user asked, a source is remembered, or no source is available (and not Stremio-only). */
+  /** Whether to load NTV.Source playback sources: the user asked, a source is remembered, or no source is available (and not Stremio-only or direct mode). */
   const started = computed(
     () =>
+      !hasDirectMode() &&
       !stremioOnly() &&
       (requested() || !!bindingOf(key()) || (instancesLoaded() && activeInstances().length === 0)),
   );
   // The last result found: writing the binding after an automatic match changes the playback below, so it is reused instead of requested again
-  let last: Ready | null = null;
+  let last: MatchedReady | null = null;
   // A season change discards the earlier requests and results (the search itself is cancelled when the playback's source changes)
   let shown = mediaKeyOf(untracked(key));
   effect(() => {
@@ -175,6 +210,7 @@ export function createPlaybackController(source: {
 
   const playback = resource(
     () => {
+      if (hasDirectMode()) return null;
       const target = source.target();
       if (!instancesLoaded() || !bindingsLoaded() || !started() || !target) return null;
       const k = key();
@@ -193,7 +229,17 @@ export function createPlaybackController(source: {
     },
   );
 
-  const ready = computed<Ready | null>(() => {
+  const ready = computed<ReadyPlayback | null>(() => {
+    if (hasDirectMode()) {
+      const d = direct();
+      if (!d?.detail || !d.detail.lines.some(lineCanPlay)) return null;
+      return {
+        state: "ready",
+        source: { instance: { id: d.instanceId, name: d.instanceName } },
+        detail: d.detail,
+        matched: false,
+      };
+    }
     const p = playback();
     return p?.state === "ready" ? p : null;
   });
@@ -536,12 +582,31 @@ export function createPlaybackController(source: {
   });
 
   const searching = computed(() => {
+    if (hasDirectMode()) return !!direct()?.loading;
     if (stremioOnly()) return stremioLoading() && !stremioOpen();
     return started() && (!source.target() || playback.loading() || (!playback() && !playback.error()));
   });
 
+  /** Formats the Play / Resume label once a playable source is ready. */
+  const readyPlayLabel = () => {
+    const r = resume();
+    if (!r) return t("playback.play");
+    const eps = episodes();
+    const name = eps.length > 1 ? (eps[r.episode]?.name ?? "") : "";
+    const time = r.position > 0 ? formatDuration(r.position) : "";
+    if (name || time) return t("playback.resume_episode", { episode: name, time }).replace(/\s+/g, " ").trim();
+    return t("playback.resume");
+  };
+
   /** The play button's text. */
   const label = computed(() => {
+    if (hasDirectMode()) {
+      const d = direct();
+      if (d?.loading) return t("common.loading");
+      if (d?.error) return t("common.retry");
+      if (ready()) return readyPlayLabel();
+      return t("playback.play");
+    }
     if (stremioOnly()) {
       if (searching()) return t("stremio.loadingStreams");
       return t("playback.play");
@@ -561,15 +626,8 @@ export function createPlaybackController(source: {
         return t("playback.choose_source");
       case "error":
         return t("playback.find_again");
-      case "ready": {
-        const r = resume();
-        if (!r) return t("playback.play");
-        const eps = episodes();
-        const name = eps.length > 1 ? (eps[r.episode]?.name ?? "") : "";
-        const time = r.position > 0 ? formatDuration(r.position) : "";
-        if (name || time) return t("playback.resume_episode", { episode: name, time }).replace(/\s+/g, " ").trim();
-        return t("playback.resume");
-      }
+      case "ready":
+        return readyPlayLabel();
     }
   });
   /** The progress on the button, shown only when resuming partway into this episode. */
@@ -578,8 +636,18 @@ export function createPlaybackController(source: {
     const e = entry();
     return e && (resume()?.position ?? 0) > 0 ? progressOf(e) : 0;
   });
-  /** A tap on the play button: dispatches Stremio-only mode or runs NTV.Source + Stremio in parallel. */
+  /** A tap on the play button: dispatches direct mode, Stremio-only mode, or runs NTV.Source + Stremio in parallel. */
   const press = () => {
+    if (hasDirectMode()) {
+      const d = untracked(direct);
+      if (d?.loading) return;
+      if (untracked(ready)) {
+        playResume();
+        return;
+      }
+      d?.onRetry?.();
+      return;
+    }
     if (untracked(stremioOnly)) {
       const sel = defaultStremioSelection();
       const defaultVid = untracked(() => source.defaultVideoId?.() ?? stremioMeta()?.defaultVideoId ?? null);
@@ -614,20 +682,32 @@ export function createPlaybackController(source: {
   /** The playback source button's screen reader text, reading out the current site and line when found. */
   const sourceLabel = computed(() => {
     const r = ready();
-    if (!r) return t("playback.change_source");
+    if (!r) {
+      const directName = direct()?.instanceName;
+      return directName || t("playback.change_source");
+    }
     const lineName = r.detail.lines[line()]?.name;
     return t("playback.change_source_current", { name: `${r.source.instance.name}${lineName ? ` · ${lineName}` : ""}` });
   });
-  /** Without a source there is nothing to choose and during a search it waits for the result. */
-  const canChoose = computed(() => !stremioOnly() && !searching() && playback()?.state !== "no-sources");
-  /** Downloads: the panel opens when a source is found, a search comes first otherwise (opening it on a hit) and a failed search is retried. It is unavailable without a same-named match or without any source (the button and the caption already guide). */
-  const canDownload = computed(
-    () =>
+  /** Without a source there is nothing to choose and during a search it waits for the result; disabled for direct/non-catalog items. */
+  const canChoose = computed(() => !hasDirectMode() && !stremioOnly() && !searching() && playback()?.state !== "no-sources");
+  /** Downloads: the panel opens when a source is found, a search comes first otherwise (opening it on a hit) and a failed search is retried. */
+  const canDownload = computed(() => {
+    if (hasDirectMode()) {
+      const d = direct();
+      return !d?.loading && !!ready() && d?.canDownload !== false;
+    }
+    return (
       !stremioOnly() &&
       !searching() &&
-      (!playback() || playback()?.state === "ready" || playback()?.state === "error" || !!playback.error()),
-  );
+      (!playback() || playback()?.state === "ready" || playback()?.state === "error" || !!playback.error())
+    );
+  });
   const download = () => {
+    if (hasDirectMode()) {
+      if (ready() && direct()?.canDownload !== false) downloading.set(true);
+      return;
+    }
     if (ready()) return downloading.set(true);
     pending.set("download");
     if (!started()) requested.set(true);
@@ -636,6 +716,13 @@ export function createPlaybackController(source: {
 
   /** The small line under the play button, giving the reason only for no match or a failure; without any source the button itself asks to add one and nothing extra is written. */
   const note = computed(() => {
+    if (hasDirectMode()) {
+      const d = direct();
+      if (!d || d.loading) return "";
+      if (d.error) return d.error;
+      if (!ready() && d.emptyNote) return d.emptyNote;
+      return "";
+    }
     if (stremioOnly()) return "";
     const p = playback();
     if (searching()) return "";

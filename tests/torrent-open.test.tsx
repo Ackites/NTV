@@ -1,14 +1,16 @@
-// Unit and headless UI tests for Wave 2B (`b1-torrent-ui`):
+// Unit and headless UI tests for unified Open Link (`pages/TorrentOpen.tsx` + `pages/mine/entries.ts`):
 // - Natural episode sorting and clean episode title disambiguation
-// - `ntv-torrent://` URL codec, bounded LRU session registry, and `buildDirectTorrentRoute`
+// - `ntv-torrent://` URL codec, bounded LRU session registry, and `buildDirectTorrentRoute` (`catalog: "direct"`)
 // - `lib/playability.ts` resolution + cancellation + private-torrent-under-external-mode guard
-// - `TorrentSettings` entry -> `TorrentOpen` magnet/.torrent flows (0 / 1 / 2+ videos)
+// - `TorrentSettings` & `Mine` -> `TorrentOpen` magnet/.torrent flows (0 / 1 / 2+ videos)
 // - `.torrent` file picker (`Picker.pickFiles` + real native `Torrent.inspectTorrentBytes` + >16 MiB guard)
-// - Unmount cancellation during slow `Torrent.inspectMagnet` and strict zero-explanatory-copy compliance
+// - Direct video URL inspection + preview + Play + Open details + 1-tap Favorite
+// - HTML web page inspection (`og:title`/`og:image` + resolver streams + error/unresolvable state + 1-tap Favorite)
+// - Unmount cancellation during slow `Torrent.inspectMagnet` / `inspectDirectLink` and zero-explanatory-copy compliance
 import { mount, View } from "nsh";
 import { setLocale } from "nsh/i18n";
 import { expect, open, type OpenOptions, test } from "nsh/test";
-import type { Episode } from "ntv-native";
+import { type Episode, type PageMeta, Resolvers } from "ntv-native";
 import {
   type StreamHandle,
   Torrent,
@@ -35,6 +37,7 @@ import {
   resolveDirectTorrentUrl,
   sortTorrentVideoFiles,
 } from "../lib/direct-torrent";
+import { DIRECT_CATALOG, directPageId, directTorrentId, directUrlId } from "../lib/non-catalog";
 import { canPlay, lineCanPlay, playUrlOf } from "../lib/playability";
 import { nav, type Route } from "../nav";
 import { TorrentOpen } from "../pages/TorrentOpen";
@@ -44,6 +47,7 @@ import {
   setActiveTorrentHandle,
   updateTorrentSettings,
 } from "../store/torrent";
+import { DOUBAN_NETWORK, fakePageMeta, makePlugin, openApp, openMine, RESOLVER_PLUGIN } from "./fixtures";
 import { TORRENT_TEST_ROUTE_KEY } from "./torrent-open-harness";
 
 const HASH_A = "08ada5a7a6183aae1e09d831df6748d566095a10";
@@ -310,6 +314,8 @@ test("direct-torrent codec, bounded LRU registry, playability resolution, abort 
     });
     const route = buildDirectTorrentRoute(pack, 3, "dGVzdA==");
     expect(route.name).toBe("player");
+    expect(route.media.catalog).toBe(DIRECT_CATALOG);
+    expect(route.media.id).toBe(directTorrentId(HASH_A));
     expect(route.instance).toBe("torrent");
     expect(route.line).toBe(0);
     expect(route.episode).toBe(1);
@@ -490,27 +496,27 @@ test("TorrentSettings opens TorrentOpen, validates invalid sources, renders Empt
 
   // Navigate from TorrentSettings to TorrentOpen.
   await app.press("Open Magnet / Torrent");
-  await app.waitFor("label:Open Torrent");
+  await app.waitFor("label:Open Link");
   await app.waitFor("role:button[Pick .torrent]");
   await app.waitFor("role:button[Inspect]");
   assertNoExplanatoryCopy(app.texts());
 
-  // Non-magnet source shows localized invalidSource error without crashing.
-  await app.type("label:Open Torrent", "https://example.com/not-a-magnet");
+  // Invalid source shows localized invalidSource error without crashing.
+  await app.type("label:Open Link", "not-a-valid-source");
   await app.press("role:button[Inspect]");
   await app.waitFor("Invalid magnet link or torrent file");
   assertNoExplanatoryCopy(app.texts());
 
   // Valid magnet with 0 video files renders Empty state (`No video files`).
-  await app.clear("label:Open Torrent");
-  await app.type("label:Open Torrent", emptyMagnet);
+  await app.clear("label:Open Link");
+  await app.type("label:Open Link", emptyMagnet);
   await app.press("role:button[Inspect]");
   await app.waitFor("No video files");
   assertNoExplanatoryCopy(app.texts());
 
   // Chinese locale smoke check: zero explanatory copy in zh-CN too.
   const zhApp = await openScreen({ name: "torrent-open" }, { locale: "zh-CN" });
-  await zhApp.waitFor("打开磁力 / 种子");
+  await zhApp.waitFor("打开链接");
   await zhApp.waitFor("选择 .torrent 文件");
   await zhApp.waitFor("解析");
   assertNoExplanatoryCopy(zhApp.texts());
@@ -813,5 +819,203 @@ test("TorrentOpen: unmounting during slow Torrent.inspectMagnet calls Torrent.ca
     torrentMut.cancel = origCancel;
     navMut.replace = origReplace;
     navMut.push = origPush;
+  }
+});
+
+// ---------------------------------------------------------------- 8. Mine -> Open Link + direct video URL inspection, Play, Details, and 1-tap Favorite
+
+test("TorrentOpen: Mine entry opens direct video URL preview, toggles 1-tap Favorite under catalog='direct', plays, and opens MediaDetail", async () => {
+  const directUrl = "https://cdn.example/videos/Ocean.2025.m3u8";
+  const pageMeta = fakePageMeta();
+
+  const app = await openApp({
+    locale: "en-US",
+    network: DOUBAN_NETWORK,
+    modules: {
+      "ntv-native": pageMeta.module,
+    },
+  });
+
+  await openMine(app, "Open Link");
+  await app.waitFor("label:Open Link");
+  await app.type("label:Open Link", directUrl);
+  await app.press("role:button[Inspect]");
+
+  await app.waitFor("Ocean.2025");
+  await app.waitFor("Direct");
+  await app.waitFor("role:button[Play]");
+  await app.waitFor("role:button[Details]");
+  await app.waitFor("role:button[Favorite]");
+  expect(app.enabled("role:button[Play]")).toBe(true);
+  assertNoExplanatoryCopy(app.texts());
+
+  // 1-tap Favorite saves under catalog="direct" with self-contained `url:` ID.
+  await app.press("role:button[Favorite]");
+  await app.waitFor("role:button[Favorited]");
+  await app.waitUntil(() => {
+    const raw = app.storage()["ntv.favorites.v3"];
+    if (!raw) return false;
+    const list = JSON.parse(raw) as Array<{ media: { catalog: string; id: string; title: string } }>;
+    return list.some(
+      (f) => f.media.catalog === DIRECT_CATALOG && f.media.id === directUrlId(directUrl) && f.media.title === "Ocean.2025",
+    );
+  });
+
+  // Play launches Player cleanly and back returns to preview card.
+  await app.press("role:button[Play]");
+  await app.waitFor("role:button[Details]", { state: "gone" });
+  await app.waitFor("Ocean.2025");
+  await app.back();
+  await app.waitFor("role:button[Details]");
+
+  // Details pushes non-catalog MediaDetail with Favorite already active.
+  await app.press("role:button[Details]");
+  await app.waitFor("role:button[Remove from favorites]");
+  await app.waitFor("Ocean.2025");
+  assertNoExplanatoryCopy(app.texts());
+});
+
+// ---------------------------------------------------------------- 9. HTML web page inspection (`og:title`/`og:image`, resolver streams, error/unresolvable state, 1-tap Favorite, and unmount cancellation)
+
+const THROWING_RESOLVER = makePlugin({
+  id: "broken-resolver",
+  name: "Broken Resolver",
+  provides: "resolver",
+  hosts: "broken.example",
+  meta: ["// @match broken.example"],
+  body: [
+    "export const resolver = {",
+    '  resolve() { throw new Error("Resolver HTTP 503"); },',
+    "};",
+  ],
+});
+
+test("TorrentOpen: HTML web page inspection displays og:title/og:image, resolver badge, error/unresolvable states, 1-tap Favorite, and cancels on unmount", async () => {
+  const resolvedPageUrl = "https://v.share.example/share/1";
+  const unresolvedPageUrl = "https://unknown.example/watch/77";
+  const errorPageUrl = "https://broken.example/video/9";
+
+  const pageMeta = fakePageMeta({
+    pages: {
+      [resolvedPageUrl]: {
+        isHtml: true,
+        contentType: "text/html",
+        title: "Indie Short Film",
+        image: "https://img.share.example/cover.jpg",
+      },
+      [unresolvedPageUrl]: {
+        isHtml: true,
+        contentType: "text/html",
+        title: "Preview Only Page",
+        image: "https://img.unknown.example/thumb.jpg",
+      },
+      [errorPageUrl]: {
+        isHtml: true,
+        contentType: "text/html",
+        title: "Broken Stream Page",
+        image: null,
+      },
+    },
+  });
+
+  const app = await openApp({
+    locale: "en-US",
+    storage: {
+      "ntv.plugins.v1": JSON.stringify([
+        { url: null, source: RESOLVER_PLUGIN, addedAt: 1, checkedAt: 0, pendingVersion: null },
+        { url: null, source: THROWING_RESOLVER, addedAt: 2, checkedAt: 0, pendingVersion: null },
+      ]),
+    },
+    network: {
+      ...DOUBAN_NETWORK,
+      "POST https://api.share.example/parse": {
+        body: { m3u8: "https://cdn.share.example/hls/master.m3u8" },
+      },
+    },
+    modules: {
+      "ntv-native": pageMeta.module,
+    },
+  });
+
+  await openMine(app, "Open Link");
+  await app.waitFor("label:Open Link");
+
+  // 1) Resolved HTML web page: shows og:title, Web + resolver badges, enabled Play, and 1-tap Favorite.
+  await app.type("label:Open Link", resolvedPageUrl);
+  await app.press("role:button[Inspect]");
+  await app.waitFor("Indie Short Film");
+  await app.waitFor("Web");
+  await app.waitFor("示例解析");
+  expect(app.enabled("role:button[Play]")).toBe(true);
+  assertNoExplanatoryCopy(app.texts());
+
+  await app.press("role:button[Favorite]");
+  await app.waitFor("role:button[Favorited]");
+  await app.waitUntil(() => {
+    const raw = app.storage()["ntv.favorites.v3"];
+    if (!raw) return false;
+    const list = JSON.parse(raw) as Array<{ media: { catalog: string; id: string; title: string; poster: string | null } }>;
+    return list.some(
+      (f) =>
+        f.media.catalog === DIRECT_CATALOG &&
+        f.media.id === directPageId(resolvedPageUrl) &&
+        f.media.title === "Indie Short Film" &&
+        f.media.poster === "https://img.share.example/cover.jpg",
+    );
+  });
+
+  // Play launches Player cleanly with resolved stream.
+  await app.press("role:button[Play]");
+  await app.waitFor("role:button[Details]", { state: "gone" });
+  await app.waitFor("Indie Short Film");
+  await app.back();
+  await app.waitFor("role:button[Details]");
+
+  // 2) HTML web page without any matching resolver: shows preview + no_resolver status, Play disabled, Favorite still enabled.
+  await app.clear("label:Open Link");
+  await app.type("label:Open Link", unresolvedPageUrl);
+  await app.press("role:button[Inspect]");
+  await app.waitFor("Preview Only Page");
+  await app.waitFor("No plugin can resolve this address");
+  expect(app.enabled("role:button[Play]")).toBe(false);
+  await app.press("role:button[Favorite]");
+  await app.waitFor("role:button[Favorited]");
+  assertNoExplanatoryCopy(app.texts());
+
+  // 3) HTML web page whose resolver throws: preserves preview metadata and surfaces resolver error cleanly.
+  await app.clear("label:Open Link");
+  await app.type("label:Open Link", errorPageUrl);
+  await app.press("role:button[Inspect]");
+  await app.waitFor("Broken Stream Page");
+  await app.waitUntil(() => app.texts().some((line) => line.includes("Resolver HTTP 503")));
+  expect(app.enabled("role:button[Play]")).toBe(false);
+  assertNoExplanatoryCopy(app.texts());
+
+  // 4) Unmounting during slow direct-link inspection cancels Resolvers.fetchPageMeta cleanly.
+  const origFetchPageMeta = Resolvers.fetchPageMeta;
+  const origCancel = Resolvers.cancel;
+  const cancelledMeta: string[] = [];
+  let capturedMetaToken: string | null | undefined = null;
+  const resolversMut = Resolvers as unknown as Record<string, unknown>;
+  resolversMut.fetchPageMeta = (_url: string, token?: string | null) => {
+    capturedMetaToken = token;
+    return new Promise<PageMeta>(() => {});
+  };
+  resolversMut.cancel = (token: string) => {
+    cancelledMeta.push(token);
+  };
+  try {
+    const unmount = mount(() => (
+      <View class="flex-1">
+        <TorrentOpen uri="https://slow.example/watch/1" />
+      </View>
+    ));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(capturedMetaToken).toMatch(/^direct-link-/);
+    unmount();
+    expect(cancelledMeta).toEqual([capturedMetaToken]);
+  } finally {
+    resolversMut.fetchPageMeta = origFetchPageMeta;
+    resolversMut.cancel = origCancel;
   }
 });
