@@ -18,6 +18,7 @@ import { AmbientBackdrop, NowPlaying } from "../components/player/NowPlaying";
 import { PlayerControls } from "../components/player/PlayerControls";
 import { PlayerGestures } from "../components/player/PlayerGestures";
 import { PlayerSettings } from "../components/player/PlayerSettings";
+import { ChapterSkipPill, chapterSkipPrompt } from "../components/player/TimeBar";
 import {
   castControl,
   castSubtitleLabel,
@@ -61,7 +62,7 @@ import { castPause, castPlay, castSeek, castStatus, castVolume } from "../store/
 import { fetchDetail } from "../store/catalog";
 import { completedDownloadFor, downloadedSourceName } from "../store/downloads";
 import { instanceById } from "../store/instances";
-import { decoderMode, playbackRate, quality, resizeMode, setSkip, subtitleStyle } from "../store/player-prefs";
+import { audioNightMode, decoderMode, playbackRate, quality, resizeMode, setSkip, subtitleStyle, trackPrefs } from "../store/player-prefs";
 import { imageReferer, pluginById } from "../store/plugins";
 import type { MediaSnapshot } from "../store/snapshot";
 import { addonByInstanceId, enabledStremioAddons } from "../store/stremio";
@@ -73,6 +74,8 @@ const CONTROLS_TIMEOUT = 3000;
 
 /** The height (points) the subtitles keep clear of while the controls show, for the progress bar and times along the bottom. */
 const SUBTITLE_INSET_CONTROLS = 56;
+/** Extra subtitle bottom clearance (points) when the chapter navigation strip sits above the time bar. */
+const SUBTITLE_INSET_CHAPTERS = 96;
 
 /** Brief null gap (ms) when reloading an overridden stream after a playback error. */
 const RELOAD_GAP = 50;
@@ -152,6 +155,9 @@ export function Player(props: {
   const clearedErrorUrl = signal<string | null>(null);
   let overrideReloadTimer: ReturnType<typeof setTimeout> | undefined;
 
+  const hasTorrentSession = () =>
+    !!untracked(stremioCtx)?.torrentHandleId || untracked(activeTorrentHandle) !== null || props.instance === "torrent";
+
   const session = playerSession({
     media: props.media,
     instance: props.instance,
@@ -163,6 +169,11 @@ export function Player(props: {
     live: props.stremio?.live === true,
     player: () => player,
     onActivity: () => poke(),
+    onEpisodeSwitch: () => {
+      if (hasTorrentSession()) {
+        void stopActiveTorrent(false).catch(() => {});
+      }
+    },
   });
 
   const isLive = computed(() => session.live() || stremioCtx()?.live === true);
@@ -372,7 +383,7 @@ export function Player(props: {
     const token = stream.kind === "torrent" ? `stremio-switch:${++switchTokenSeq}` : undefined;
     if (token) activeSwitchToken = token;
 
-    const prevTorrentId = untracked(stremioCtx)?.torrentHandleId ?? null;
+    const prevTorrentId = untracked(stremioCtx)?.torrentHandleId ?? untracked(activeTorrentHandle)?.handleId ?? null;
     const res = await launchStremioStream({
       stream,
       addon,
@@ -417,6 +428,7 @@ export function Player(props: {
     batch(() => {
       clearedErrorUrl.set(res.playMedia.url);
       streamInfo.set(null);
+      session.onChapters({ chapters: [] });
       streamOverride.set({
         media: res.playMedia,
         subtitle: subParts.join(" · "),
@@ -628,7 +640,7 @@ export function Player(props: {
   /** Drops any active Stremio stream override and stops its torrent handle before returning control to `session` (`NTV.Source`). */
   const clearStreamOverrideForSource = () => {
     cancelPendingSwitch();
-    if (untracked(stremioCtx)?.torrentHandleId) void stopActiveTorrent(false).catch(() => {});
+    if (hasTorrentSession()) void stopActiveTorrent(false).catch(() => {});
     batch(() => {
       streamOverride.set(null);
       clearedErrorUrl.set(null);
@@ -692,7 +704,7 @@ export function Player(props: {
     bingeAbort?.abort();
     cancelPendingSwitch();
     gestures.dispose();
-    if (untracked(stremioCtx)?.torrentHandleId) {
+    if (hasTorrentSession()) {
       void stopActiveTorrent(false).catch(() => {});
     }
   });
@@ -807,7 +819,35 @@ export function Player(props: {
       enabledStremioAddons().some((a) => a.manifest.resources.some((r) => r.name === "stream")),
   );
 
-  const canDownload = computed(() => !isLive() && stremioCtx() === null);
+  const canDownload = computed(() => !isLive() && stremioCtx() === null && props.instance !== "torrent");
+  const hasChapters = computed(() => !isLive() && session.duration() > 0 && session.chapters().length > 1);
+  const showTorrentHud = computed(
+    () =>
+      (!!stremioCtx()?.torrentHandleId || activeTorrentHandle() !== null || props.instance === "torrent") &&
+      !casting.castingTo(),
+  );
+  const skipPrompt = computed(() => {
+    if (casting.castingTo() !== null || isLive() || activeError() || locked() || panel() !== null) return null;
+    return chapterSkipPrompt({
+      chapters: session.chapters(),
+      position: session.position(),
+      duration: session.duration(),
+      skip: session.skip(),
+      dismissed: session.dismissedChapterSkips(),
+      hasNext: effectiveHasNext(),
+    });
+  });
+
+  const handleChapterSkip = () => {
+    const prompt = untracked(skipPrompt);
+    if (!prompt) return;
+    session.dismissChapterSkip(prompt.chapterIndex);
+    if (prompt.action === "next-episode") {
+      handleNext();
+    } else if (prompt.seekTime !== undefined) {
+      session.seekTo(prompt.seekTime);
+    }
+  };
 
   /** The casting TV's state (handed to the player's media session); null for local playback. */
   const castInfo = computed(() => {
@@ -851,6 +891,7 @@ export function Player(props: {
   // Hardware keyboard shortcuts: disabled with a panel open or on an error; safely route to TV controls while casting.
   bindPlayerKeys({
     enabled: () => panel() === null && !activeError(),
+    chaptersEnabled: () => casting.castingTo() === null && !isLive() && session.chapters().length > 1,
     togglePaused: () => {
       if (untracked(casting.castingTo)) {
         if (untracked(castStatus).state === "playing") castPause();
@@ -876,6 +917,8 @@ export function Player(props: {
       }
     },
     toggleFullscreen,
+    prevChapter: session.prevChapter,
+    nextChapter: session.nextChapter,
   });
 
   /** The video's size: filling the screen in full screen, fixed in a landscape window and full width at 16:9 in portrait. */
@@ -1009,11 +1052,13 @@ export function Player(props: {
                 rate={isLive() ? 1 : session.rate()}
                 resizeMode={resizeMode()}
                 decoderMode={decoderMode()}
-                subtitleInset={controls() ? SUBTITLE_INSET_CONTROLS : 0}
+                subtitleInset={controls() ? (hasChapters() ? SUBTITLE_INSET_CHAPTERS : SUBTITLE_INSET_CONTROLS) : 0}
                 quality={quality()}
                 subtitleStyle={subtitleStyle()}
                 subtitleDelay={subtitleDelay()}
                 audioDelay={audioDelay()}
+                trackPrefs={trackPrefs()}
+                audioNightMode={audioNightMode()}
                 session={mediaSession()}
                 cast={castInfo()}
                 style={FILL_ABSOLUTE}
@@ -1026,6 +1071,7 @@ export function Player(props: {
                 }}
                 onEnd={handleEnd}
                 onTracks={session.onTracks}
+                onChapters={session.onChapters}
                 onInfo={(e) => streamInfo.set(e)}
                 onExpired={session.onExpired}
                 onLevels={(e) => levels.set(e)}
@@ -1059,8 +1105,8 @@ export function Player(props: {
                   gestures.level(kind, delta, done);
                 }}
               />
-              {/* Compact live P2P BitTorrent HUD pill when playing a torrent stream */}
-              <If when={stremioCtx()?.torrentHandleId && !casting.castingTo()}>
+              {/* Compact live P2P BitTorrent HUD pill when playing a Stremio or direct torrent stream */}
+              <If when={showTorrentHud()}>
                 <View class={`absolute right-3 ${controls() ? "top-14" : "top-3"}`} style={POINTER_NONE}>
                   <TorrentHud />
                 </View>
@@ -1132,8 +1178,24 @@ export function Player(props: {
                     clearTimeout(hideTimer);
                   }}
                   onSeek={session.seekTo}
+                  chapters={session.chapters()}
+                  onPrevChapter={session.prevChapter}
+                  onNextChapter={session.nextChapter}
                 />
               </View>
+              {/* Transient one-tap OP/ED skip pill for container chapters when no manual skip is configured */}
+              <If when={skipPrompt()}>
+                {(prompt) => (
+                  <ChapterSkipPill
+                    kind={prompt().kind}
+                    fullscreen={fullscreen()}
+                    controlsVisible={showLocalControls()}
+                    hasChapters={hasChapters()}
+                    onSkip={handleChapterSkip}
+                    onDismiss={() => session.dismissChapterSkip(prompt().chapterIndex)}
+                  />
+                )}
+              </If>
               <If when={casting.castingTo()}>
                 <CastOverlay
                   title={props.media.title}
@@ -1180,9 +1242,12 @@ export function Player(props: {
           audio={session.tracks().audio}
           text={casting.castingTo() ? castSubtitleTracks() : session.tracks().text}
           textOff={casting.castingTo() ? castStatus().subtitle < 0 : session.tracks().textOff}
+          secondaryTextOff={casting.castingTo() ? true : session.tracks().secondaryTextOff}
           onTrack={(type, id) => {
             if (untracked(casting.castingTo)) {
               if (type === "text") casting.setSubtitle(id ? Number(id) : -1);
+            } else if (type === "secondary-text") {
+              session.selectSecondarySubtitle(id);
             } else {
               if (type === "text") {
                 userSubtitleOff.set(id === "");

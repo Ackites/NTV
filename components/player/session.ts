@@ -21,9 +21,10 @@ import { completedDownloadFor } from "../../store/downloads";
 import { recordHistory } from "../../store/history";
 import { playbackRate, skipOf } from "../../store/player-prefs";
 import type { MediaSnapshot } from "../../store/snapshot";
-import type { Track } from "../VideoPlayer";
+import type { Chapter, Track } from "../VideoPlayer";
 import { t } from "../../lib/i18n";
 import { pending } from "../../ui";
+import { nextChapterTarget, prevChapterTarget } from "./TimeBar";
 
 /** The minimum interval (ms) between history records during playback. */
 const SAVE_INTERVAL = 5000;
@@ -51,8 +52,15 @@ export interface Tracks {
   audio: Track[];
   text: Track[];
   textOff: boolean;
+  secondaryTextOff: boolean;
   video: number[];
 }
+
+const EMPTY_TRACKS: Tracks = { audio: [], text: [], textOff: true, secondaryTextOff: true, video: [] };
+
+const chaptersEqual = (a: readonly Chapter[], b: readonly Chapter[]) =>
+  a.length === b.length &&
+  a.every((c, i) => c.time === b[i].time && c.title === b[i].title && c.kind === b[i].kind);
 
 export type PlayerSession = ReturnType<typeof playerSession>;
 
@@ -73,6 +81,8 @@ export function playerSession(deps: {
   player: () => Pick<NativeComponentRef, "command"> | undefined;
   /** Something the user should see changed (a new episode, a seek, a pause, an error, the end), which makes the playback page show the controls. */
   onActivity: () => void;
+  /** Optional hook notified when switching to another episode or line (used for torrent handle teardown). */
+  onEpisodeSwitch?: () => void;
 }) {
   const lineIndex = signal(deps.line);
   const episodeIndex = signal(deps.episode);
@@ -89,7 +99,11 @@ export function playerSession(deps: {
   /** Speeding up on a long press. */
   const boosting = signal(false);
   /** This episode's audio tracks, subtitles and quality levels. */
-  const tracks = signal<Tracks>({ audio: [], text: [], textOff: true, video: [] });
+  const tracks = signal<Tracks>(EMPTY_TRACKS);
+  /** This episode's container chapters (cleared on episode switch/reset). */
+  const chapters = signal<Chapter[]>([]);
+  /** Chapter indices whose one-tap OP/ED skip pill has been dismissed in the current episode. */
+  const dismissedChapterSkips = signal<ReadonlySet<number>>(new Set());
 
   const line = computed(() => deps.lines[lineIndex()]);
   const episode = computed(() => line()?.episodes[episodeIndex()]);
@@ -240,6 +254,7 @@ export function playerSession(deps: {
   const playEpisode = (l: number, e: number) => {
     flushSeek();
     save();
+    deps.onEpisodeSwitch?.();
     loaded = false;
     outroDone = false;
     pendingSeek = 0;
@@ -252,6 +267,9 @@ export function playerSession(deps: {
       paused.set(false);
       hasLoaded.set(false);
       buffering.set(true);
+      tracks.set(EMPTY_TRACKS);
+      chapters.set([]);
+      dismissedChapterSkips.set(new Set());
     });
     deps.onActivity();
   };
@@ -298,6 +316,43 @@ export function playerSession(deps: {
     if (d <= 0) return;
     const from = seekTarget ?? time();
     seekTo(Math.min(Math.max(from + delta, 0), d), true);
+  };
+
+  /** Selects or disables (`""`) the secondary dual-subtitle track on the native player. */
+  const selectSecondarySubtitle = (id: string) => {
+    deps.player()?.command("selectTrack", { type: "secondary-text", id });
+  };
+
+  /** Jumps to current chapter start when >3s past it, else previous chapter; no-op when live or unavailable. */
+  const prevChapter = () => {
+    if (untracked(live)) return;
+    const target = prevChapterTarget(untracked(chapters), seekTarget ?? untracked(time));
+    if (target !== null) seekTo(target);
+  };
+
+  /** Jumps to the next chapter start; no-op when live or already on the final chapter. */
+  const nextChapter = () => {
+    if (untracked(live)) return;
+    const target = nextChapterTarget(untracked(chapters), seekTarget ?? untracked(time));
+    if (target !== null) seekTo(target);
+  };
+
+  /** Marks `chapterIndex`'s one-tap OP/ED skip pill dismissed for the remainder of this episode. */
+  const dismissChapterSkip = (chapterIndex: number) => {
+    dismissedChapterSkips.update((prev) => {
+      if (prev.has(chapterIndex)) return prev;
+      const next = new Set(prev);
+      next.add(chapterIndex);
+      return next;
+    });
+  };
+
+  const onChapters = (e: { chapters: Chapter[] }) => {
+    if (chaptersEqual(untracked(chapters), e.chapters)) return;
+    batch(() => {
+      chapters.set(e.chapters);
+      dismissedChapterSkips.set(new Set());
+    });
   };
 
   // ---------- The native player's events ----------
@@ -421,6 +476,8 @@ export function playerSession(deps: {
     stalled,
     error: () => error(),
     tracks: () => tracks(),
+    chapters: () => chapters(),
+    dismissedChapterSkips: () => dismissedChapterSkips(),
 
     playEpisode,
     switchLine,
@@ -429,6 +486,10 @@ export function playerSession(deps: {
     /** Seeks to second `seconds`, handing it to the player at once (a drag ending, the keyboard, the notification). */
     seekTo: (seconds: number) => seekTo(seconds),
     skipBy,
+    selectSecondarySubtitle,
+    prevChapter,
+    nextChapter,
+    dismissChapterSkip,
     setPaused,
     togglePaused: () => setPaused(!untracked(paused)),
     /** Previews `seconds` while dragging (the progress bar follows it and the player's progress does not override it for now); null ends the drag. */
@@ -440,7 +501,8 @@ export function playerSession(deps: {
     onBuffer: (e: { isBuffering: boolean }) => buffering.set(e.isBuffering),
     onError,
     onEnd,
-    onTracks: (e: Tracks) => tracks.set(e),
+    onTracks: (e: Tracks) => tracks.set({ ...e, secondaryTextOff: e.secondaryTextOff ?? true }),
+    onChapters,
     /** An expired link: a renewable one is resolved again (and until the new URL arrives the player carries on with the data already fetched). */
     onExpired: () => {
       if (untracked(playUrl)?.renewable && !untracked(playUrl.loading)) playUrl.refetch();

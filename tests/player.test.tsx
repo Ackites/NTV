@@ -42,7 +42,7 @@ test("播放设置：倍速、画面比例与解码模式全局记住；没有�
     decoderMode: "software",
   });
   expect(app.accessibility("role:button[软解]")?.selected).toBe(true);
-  await app.press("自动");
+  await app.press("role:button[自动]");
   await app.waitUntil(() => JSON.parse(app.storage()["ntv.player.v1"] ?? "{}").decoderMode === "auto");
 });
 

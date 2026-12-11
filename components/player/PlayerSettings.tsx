@@ -6,6 +6,10 @@ import { computed, type JSX, Text, View } from "nsh";
 import { t } from "../../lib/i18n";
 import { formatDuration } from "../../lib/time";
 import {
+  AUDIO_LANG_PREFS,
+  type AudioLangPref,
+  audioLang,
+  audioNightMode,
   DECODER_MODES,
   decoderMode,
   playbackRate,
@@ -13,22 +17,57 @@ import {
   RATES,
   RESIZE_MODES,
   resizeMode,
+  SECONDARY_SUBTITLE_LANG_PREFS,
+  type SecondarySubtitleLangPref,
+  secondarySubtitleLang,
+  setAudioLang,
+  setAudioNightMode,
   setDecoderMode,
   setPlaybackRate,
   setQuality,
   setResizeMode,
+  setSecondarySubtitleLang,
   setSubtitleBox,
+  setSubtitleLang,
   setSubtitleSize,
   type Skip,
+  SUBTITLE_LANG_PREFS,
+  type SubtitleLangPref,
   SUBTITLE_SIZES,
   subtitleBox,
+  subtitleLang,
   subtitleSize,
 } from "../../store/player-prefs";
-import { Button, Chip, createSelector, PanelSection, TABULAR } from "../../ui";
+import { Button, Chip, createSelector, ListItem, PanelSection, SelectRow, Separator, TABULAR, Toggle } from "../../ui";
 import type { StreamInfo, Track } from "../VideoPlayer";
 import { DELAY_STEPS, formatDelay, stepDelay } from "./delay";
 import { preferenceFor, tierLabel, tierOf } from "./quality";
 import { infoFacts } from "./stream-info";
+
+type AnyLangPref = AudioLangPref | SubtitleLangPref | SecondarySubtitleLangPref;
+
+function langPrefLabel(pref: AnyLangPref): string {
+  switch (pref) {
+    case "auto":
+      return t("player.lang_auto");
+    case "off":
+      return t("player.off");
+    case "original":
+      return t("player.lang_original");
+    case "zh-Hans":
+      return t("player.lang_zh_hans");
+    case "zh-Hant":
+      return t("player.lang_zh_hant");
+    case "zh":
+      return t("player.lang_zh");
+    case "en":
+      return t("player.lang_en");
+    case "ja":
+      return t("player.lang_ja");
+    case "ko":
+      return t("player.lang_ko");
+  }
+}
 
 export function PlayerSettings(props: {
   /** Cast mode: hides local-only controls and routes speed/subtitles to the DLNA renderer. */
@@ -48,7 +87,9 @@ export function PlayerSettings(props: {
   audio: Track[];
   text: Track[];
   textOff: boolean;
-  onTrack: (type: "audio" | "text", id: string) => void;
+  /** Whether the secondary subtitle slot is currently turned off (defaults to true). */
+  secondaryTextOff?: boolean;
+  onTrack: (type: "audio" | "text" | "secondary-text", id: string) => void;
   /** Selectable heights (highest first, empty with a single level). */
   heights: number[];
   info: StreamInfo | null;
@@ -63,6 +104,17 @@ export function PlayerSettings(props: {
   const playing = computed(() => props.info?.video?.height ?? 0);
   const facts = computed(() => infoFacts(props.info));
   const castSpeeds = computed(() => props.supportedSpeeds ?? []);
+  const secondaryTextTracks = computed(() => props.text.filter((track) => track.secondarySupported !== false));
+  const showSecondarySubtitles = computed(
+    () => !isCasting() && !props.textOff && secondaryTextTracks().length > 0,
+  );
+  const audioLangOptions = computed(() => AUDIO_LANG_PREFS.map((value) => ({ value, label: langPrefLabel(value) })));
+  const subtitleLangOptions = computed(() =>
+    SUBTITLE_LANG_PREFS.map((value) => ({ value, label: langPrefLabel(value) })),
+  );
+  const secondarySubtitleLangOptions = computed(() =>
+    SECONDARY_SUBTITLE_LANG_PREFS.map((value) => ({ value, label: langPrefLabel(value) })),
+  );
   return (
     <>
       <If when={!isLive() && !isCasting()}>
@@ -146,6 +198,16 @@ export function PlayerSettings(props: {
         </Row>
       </If>
       <If when={!isCasting()}>
+        <ListItem
+          title={t("player.audio_night_mode")}
+          trailing={
+            <Toggle
+              checked={audioNightMode()}
+              onChange={setAudioNightMode}
+              label={t("player.audio_night_mode")}
+            />
+          }
+        />
         <DelayRow title={t("player.audio_delay")} value={props.audioDelay} onChange={props.onAudioDelay} />
       </If>
       <If when={props.text.length > 0}>
@@ -155,6 +217,27 @@ export function PlayerSettings(props: {
             {(track) => <Chip label={track().label} selected={track().selected} onPress={() => props.onTrack("text", track().id)} />}
           </Each>
         </Row>
+        <If when={showSecondarySubtitles()}>
+          <Row title={t("player.secondary_subtitle")}>
+            <Chip
+              label={t("player.off")}
+              accessibilityLabel={`${t("player.secondary_subtitle")}: ${t("player.off")}`}
+              selected={props.secondaryTextOff !== false}
+              onPress={() => props.onTrack("secondary-text", "")}
+            />
+            <Each of={secondaryTextTracks()} key={(track) => track.id}>
+              {(track) => (
+                <Chip
+                  label={track().label}
+                  accessibilityLabel={`${t("player.secondary_subtitle")}: ${track().label}`}
+                  selected={track().secondarySelected === true}
+                  disabled={track().selected}
+                  onPress={() => props.onTrack("secondary-text", track().id)}
+                />
+              )}
+            </Each>
+          </Row>
+        </If>
         <If when={!isCasting()}>
           <ChipRow
             title={t("player.subtitle_size")}
@@ -170,6 +253,30 @@ export function PlayerSettings(props: {
           </Row>
           <DelayRow title={t("player.subtitle_delay")} value={props.subtitleDelay} onChange={props.onSubtitleDelay} />
         </If>
+      </If>
+      <If when={!isCasting()}>
+        <View>
+          <SelectRow
+            label={t("player.audio_lang")}
+            value={audioLang()}
+            options={audioLangOptions()}
+            onChange={(value) => setAudioLang(value as AudioLangPref)}
+          />
+          <Separator />
+          <SelectRow
+            label={t("player.subtitle_lang")}
+            value={subtitleLang()}
+            options={subtitleLangOptions()}
+            onChange={(value) => setSubtitleLang(value as SubtitleLangPref)}
+          />
+          <Separator />
+          <SelectRow
+            label={t("player.secondary_subtitle_lang")}
+            value={secondarySubtitleLang()}
+            options={secondarySubtitleLangOptions()}
+            onChange={(value) => setSecondarySubtitleLang(value as SecondarySubtitleLangPref)}
+          />
+        </View>
       </If>
       <If when={!isCasting() && facts().length > 0}>
         <PanelSection title={t("player.info")}>

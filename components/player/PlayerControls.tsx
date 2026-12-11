@@ -4,8 +4,11 @@
 // Also exports TransportRow, TimeBar and fullscreen safe-area inset helpers shared with CastOverlay.
 import { computed, type JSX, Text, View } from "nsh";
 import { t } from "../../lib/i18n";
-import { formatDuration } from "../../lib/time";
-import { IconButton, SeekBar, Spinner, TABULAR } from "../../ui";
+import { IconButton, Spinner } from "../../ui";
+import type { Chapter } from "../VideoPlayer";
+import { ChapterBar, chapterMarkers, TimeBar } from "./TimeBar";
+
+export { TimeBar };
 
 const BOX_NONE = { pointerEvents: "box-none" } as const;
 const POINTER_NONE = { pointerEvents: "none" } as const;
@@ -64,30 +67,6 @@ export function TransportRow(props: {
   );
 }
 
-/** Elapsed time, progress slider and remaining time, quantized to integer seconds so 4Hz progress ticks only reformat text once per second. */
-export function TimeBar(props: {
-  time: number;
-  duration: number;
-  onSeeking: (seconds: number) => void;
-  onSeek: (seconds: number) => void;
-}) {
-  const elapsedSec = computed(() => Math.floor(Math.max(0, props.time)));
-  const remainingSec = computed(() => Math.floor(Math.max(0, props.duration - props.time)));
-  const elapsedText = computed(() => formatDuration(elapsedSec()));
-  const remainingText = computed(() => `-${formatDuration(remainingSec())}`);
-  return (
-    <>
-      <Text class="min-w-11 text-[13px] text-scrim-foreground" style={TABULAR}>
-        {elapsedText()}
-      </Text>
-      <SeekBar value={props.time} max={props.duration} class="flex-1" onSeeking={props.onSeeking} onSeek={props.onSeek} />
-      <Text class="min-w-11 text-right text-[13px] text-scrim-foreground" style={TABULAR}>
-        {remainingText()}
-      </Text>
-    </>
-  );
-}
-
 export function PlayerControls(props: {
   title: string;
   /** Below the title: "playback source · episode name" (adding the line name when there are several). */
@@ -123,9 +102,16 @@ export function PlayerControls(props: {
   onToggleFullscreen: () => void;
   onSeeking: (seconds: number) => void;
   onSeek: (seconds: number) => void;
+  /** Optional container chapters rendered as seek-bar markers and a compact chapter navigation bar. */
+  chapters?: readonly Chapter[];
+  onPrevChapter?: () => void;
+  onNextChapter?: () => void;
 }) {
   const isLive = computed(() => props.live === true || (props.live !== false && props.duration <= 0 && props.time > 0));
   const seekable = computed(() => !isLive() && props.duration > 0);
+  const chapterList = computed(() => props.chapters ?? []);
+  const hasChapters = computed(() => seekable() && chapterList().length > 1);
+  const markers = computed(() => chapterMarkers(chapterList()));
   return (
     <If when={!props.locked} else={<LockButton locked onPress={props.onToggleLock} />}>
       <View class="absolute inset-0" style={BOX_NONE}>
@@ -175,31 +161,47 @@ export function PlayerControls(props: {
         </If>
 
         <View
-          class="absolute inset-x-0 bottom-0 flex-row items-center justify-end gap-3 bg-linear-to-t from-player/80 to-transparent pt-8"
+          class="absolute inset-x-0 bottom-0 gap-1 bg-linear-to-t from-player/80 to-transparent pt-8"
           classList={bottomBarInsets(props.fullscreen, true)}
           style={BOX_NONE}
         >
-          <If
-            when={!isLive()}
-            else={
-              <View class="flex-1 flex-row items-center" style={POINTER_NONE}>
-                <View class="flex-row items-center gap-1.5 rounded-[5px] bg-destructive px-2 py-0.5">
-                  <View class="size-1.5 rounded-full bg-scrim-foreground" />
-                  <Text class="text-[12px] font-semibold text-scrim-foreground">LIVE</Text>
-                </View>
-              </View>
-            }
-          >
-            <If when={seekable()}>
-              <TimeBar time={props.time} duration={props.duration} onSeeking={props.onSeeking} onSeek={props.onSeek} />
-            </If>
+          <If when={hasChapters() && props.onPrevChapter && props.onNextChapter}>
+            <ChapterBar
+              chapters={chapterList()}
+              time={props.time}
+              onPrevChapter={() => props.onPrevChapter?.()}
+              onNextChapter={() => props.onNextChapter?.()}
+            />
           </If>
-          <IconButton
-            icon={props.fullscreen ? "fullscreen-exit" : "fullscreen"}
-            label={props.fullscreen ? t("player.exit_fullscreen") : t("player.fullscreen")}
-            size="sm"
-            onPress={props.onToggleFullscreen}
-          />
+          <View class="flex-row items-center justify-end gap-3" style={BOX_NONE}>
+            <If
+              when={!isLive()}
+              else={
+                <View class="flex-1 flex-row items-center" style={POINTER_NONE}>
+                  <View class="flex-row items-center gap-1.5 rounded-[5px] bg-destructive px-2 py-0.5">
+                    <View class="size-1.5 rounded-full bg-scrim-foreground" />
+                    <Text class="text-[12px] font-semibold text-scrim-foreground">LIVE</Text>
+                  </View>
+                </View>
+              }
+            >
+              <If when={seekable()}>
+                <TimeBar
+                  time={props.time}
+                  duration={props.duration}
+                  markers={markers()}
+                  onSeeking={props.onSeeking}
+                  onSeek={props.onSeek}
+                />
+              </If>
+            </If>
+            <IconButton
+              icon={props.fullscreen ? "fullscreen-exit" : "fullscreen"}
+              label={props.fullscreen ? t("player.exit_fullscreen") : t("player.fullscreen")}
+              size="sm"
+              onPress={props.onToggleFullscreen}
+            />
+          </View>
         </View>
       </View>
     </If>
