@@ -409,6 +409,17 @@ test("Phone Mine, Plugins quick link, and Tablet Settings split-pane navigate to
     network: DOUBAN_NETWORK,
     modules: {
       ...TABLET.modules,
+      "ntv-native": {
+        "Stremio.fetchAddonCatalog": () => [
+          {
+            transportUrl: STREAM_URL,
+            redactedUrl: STREAM_URL,
+            transportName: "http",
+            manifest: makeStreamManifest(),
+          },
+        ],
+        "Stremio.cancel": () => {},
+      },
       "ntv-torrent": torrentMock,
     },
   });
@@ -426,6 +437,12 @@ test("Phone Mine, Plugins quick link, and Tablet Settings split-pane navigate to
   await tablet.back();
   await tablet.press("role:button[Addon Directory]");
   await tablet.waitFor("Addon Directory");
+  // Built-in official directory loads cleanly with 0 installed addons and non-duplicate Source × Type chips.
+  await tablet.waitFor("Stream Hub");
+  expect(tablet.count("role:button[Community]")).toBe(1);
+  expect(tablet.count("role:button[Official]")).toBe(1);
+  expect(tablet.count("role:button[All]")).toBe(1);
+  expect(tablet.count("role:button[Movie]")).toBe(1);
   expect(tablet.count("role:button[Back]")).toBe(2);
 
   // Switch sidebar to Torrent & P2P -> right pane replaces with TorrentSettings (1 Back button).

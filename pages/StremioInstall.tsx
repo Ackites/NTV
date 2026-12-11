@@ -6,6 +6,7 @@ import { Stremio, type StremioManifest, type StremioManifestResult } from "ntv-n
 import { StremioConfigForm } from "../components/stremio/StremioConfigForm";
 import { errorMessage } from "../lib/error";
 import { t } from "../lib/i18n";
+import { formatStremioType } from "../lib/stremio-labels";
 import { nav } from "../nav";
 import {
   addonByTransportUrl,
@@ -391,7 +392,7 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
                       <Text class="text-[13px] text-muted-foreground">{t("stremio.types")}</Text>
                       <View class="flex-row flex-wrap gap-1.5">
                         <Each of={manifest().types} key={(tp) => tp}>
-                          {(tp) => <Badge label={tp()} variant="outline" />}
+                          {(tp) => <Badge label={formatStremioType(tp())} variant="outline" />}
                         </Each>
                       </View>
                     </View>

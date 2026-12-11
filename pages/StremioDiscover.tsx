@@ -12,6 +12,7 @@ import {
   discoverableStremioTypes,
   type StremioCatalogFetcher,
 } from "../lib/stremio-catalog";
+import { formatStremioCatalogTitle } from "../lib/stremio-labels";
 import { stremioCatalogKey } from "../lib/stremio-match";
 import { nav, openMedia } from "../nav";
 import { pinnedCatalogKey } from "../store/stremio-catalogs";
@@ -88,8 +89,11 @@ export function createStremioDiscoverState(props: StremioDiscoverProps, fetchPag
   const pageTitle = computed(() => {
     const cat = effectiveCatalog();
     if (!cat) return props.title ?? t("stremio.discover");
-    if (props.title && initialCatalogKey && cat.key === initialCatalogKey) return props.title;
-    return cat.title || t("stremio.discover");
+    return (
+      formatStremioCatalogTitle(cat, discoverableStremioCatalogs(), { includeType: true }) ||
+      props.title ||
+      t("stremio.discover")
+    );
   });
 
   const feed = createStremioCatalogFeed(() => {

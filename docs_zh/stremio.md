@@ -15,7 +15,7 @@ NTV 在原有 JavaScript 插件体系之外原生支持 **Stremio Protocol v3** 
 | `meta` | 请求 `/meta/{type}/{id}.json`，优先来源插件并支持跨插件回退（如第三方目录插件 → Cinemeta 详情）；将 `videos[]` 映射为季/集列表并保留原始 `video.id` 与内联 `videos[].streams`。 |
 | `stream` | 并发查询所有匹配且启用的插件 `/stream/{type}/{id}.json`，分类识别 `url`（含 `behaviorHints.proxyHeaders.request`）、`infoHash`（含 `fileIdx`、`sources`、`filename`）、`ytId`、`externalUrl` 与不支持的载荷（`nzbUrl`、压缩包流）。 |
 | `subtitles` | 携带 `videoHash`、`videoSize`、`filename` 请求 `/subtitles/{type}/{id}[/{extra}].json`，去重后通过 `addSubtitles` 动态注入正在播放的会话，无需重载视频。 |
-| `addon_catalog` | 浏览远程社区插件目录（`StremioAddonCatalog`），支持一键预览安装。 |
+| `addon_catalog` | 内置只读官方 Stremio 社区/官方插件目录回退（`v3-cinemeta.strem.io`，不自动安装 Cinemeta），并合并已安装的第三方 `addon_catalog` 目录（`StremioAddonCatalog`），按「目录来源 × 本地化类型」二级筛选，支持一键预览安装。 |
 
 **精确路由规则**（`lib/stremio-match.ts` 与 Rust `StremioManifest::handles` 保持一致）：当且仅当启用插件的 `resources` 中存在匹配 `resource` 的项、其有效 `types`（为空时回退顶层 `manifest.types`）包含 `type`，且传入 `id` 时满足 `resource.idPrefixes ?? manifest.idPrefixes` 任一前缀（为空/省略则匹配全部 ID）时，该插件参与路由。
 
@@ -26,7 +26,7 @@ NTV 在原有 JavaScript 插件体系之外原生支持 **Stremio Protocol v3** 
 ### 安装方式
 1. **系统深度链接（`stremio://`）**：`nsh.json` 声明了 `"schemes": ["stremio"]`。`App.tsx` 在启动时读取 `UrlScheme.url()` 并订阅 `UrlScheme.on("open", ...)`（结合启动重放去重与栈顶校验），统一进入 `StremioInstall` 预览确认页，**绝不静默安装**。
 2. **手动地址 / `PluginAdd.tsx`**：在「我的 → 插件 → +」或「我的 → Stremio 插件 → +」输入 `stremio://...` 或 `http(s)://.../manifest.json` 地址，均自动识别并跳转至 `StremioInstall`。
-3. **插件目录与一键预设**：`StremioAddons` 提供显式一键预设（官方 Cinemeta、OpenSubtitles v3，绝不静默预装），并可直接浏览已安装的 `addon_catalog` 目录。
+3. **插件目录与一键预设**：`StremioAddons` 提供显式一键预设（官方 Cinemeta、OpenSubtitles v3，绝不静默预装）；`StremioAddonCatalog` 内置只读官方社区/官方目录回退（安装 Cinemeta 后自动去重）并合并已安装的第三方 `addon_catalog` 目录，支持「目录来源 × 本地化类型」筛选。
 
 ### 配置方式
 - **原生 `manifest.config[]` 表单**（`components/stremio/StremioConfigForm.tsx`）：使用 NTV `ui` 控件渲染 `text`、`number`、`password`、`checkbox`、`select` 字段，校验必填与数值后通过 `Stremio.buildConfiguredUrl` 生成配置地址并验证清单。

@@ -5,6 +5,7 @@ import { Stremio, type StremioCatalogSpec, type StremioManifest } from "ntv-nati
 import { StremioConfigForm } from "../components/stremio/StremioConfigForm";
 import { errorMessage } from "../lib/error";
 import { t } from "../lib/i18n";
+import { formatStremioCatalogTitle, type StremioCatalogLabelEntry } from "../lib/stremio-labels";
 import { catalogRequiresSearch } from "../lib/stremio-match";
 import { nav } from "../nav";
 import {
@@ -143,6 +144,18 @@ function AddonDetailBody(props: { instanceId: string }) {
       out.push(spec);
     }
     return out;
+  });
+
+  const browsableCatalogEntries = computed<StremioCatalogLabelEntry[]>(() => {
+    const current = addon();
+    if (!current) return [];
+    return browsableCatalogs().map((spec) => ({
+      title: spec.name?.trim() || spec.id,
+      type: spec.type,
+      catalogId: spec.id,
+      instanceId: current.instanceId,
+      addonName: current.manifest.name,
+    }));
   });
 
   const openConfigureInApp = () => {
@@ -393,12 +406,22 @@ function AddonDetailBody(props: { instanceId: string }) {
                 >
                   {(spec) => {
                     const key = () => pinnedCatalogKey(current().instanceId, spec().type, spec().id);
-                    const catalogTitle = () => spec().name?.trim() || spec().id;
+                    const catalogTitle = () =>
+                      formatStremioCatalogTitle(
+                        {
+                          title: spec().name?.trim() || spec().id,
+                          type: spec().type,
+                          catalogId: spec().id,
+                          instanceId: current().instanceId,
+                          addonName: manifest().name,
+                        },
+                        browsableCatalogEntries(),
+                        { includeType: true },
+                      );
                     const checked = () => pinnedMap().get(key())?.enabled ?? false;
                     return (
                       <ListItem
                         title={catalogTitle()}
-                        subtitle={spec().type}
                         trailing={
                           <Toggle
                             checked={checked()}

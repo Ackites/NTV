@@ -236,6 +236,66 @@
     "en": "Type",
     "zh": "分类"
   },
+  "stremio.type.all": {
+    "en": "All",
+    "zh": "全部"
+  },
+  "stremio.type.movie": {
+    "en": "Movie",
+    "zh": "电影"
+  },
+  "stremio.type.series": {
+    "en": "Series",
+    "zh": "剧集"
+  },
+  "stremio.type.anime": {
+    "en": "Anime",
+    "zh": "动漫"
+  },
+  "stremio.type.channel": {
+    "en": "Channel",
+    "zh": "频道"
+  },
+  "stremio.type.tv": {
+    "en": "TV",
+    "zh": "电视"
+  },
+  "stremio.type.podcasts": {
+    "en": "Podcasts",
+    "zh": "播客"
+  },
+  "stremio.type.misc": {
+    "en": "Other",
+    "zh": "其他"
+  },
+  "stremio.catalogId.top": {
+    "en": "Top",
+    "zh": "热门"
+  },
+  "stremio.catalogId.year": {
+    "en": "Year",
+    "zh": "年份"
+  },
+  "stremio.catalogId.imdbRating": {
+    "en": "IMDb Rating",
+    "zh": "IMDb 评分"
+  },
+  "stremio.catalogId.lastVideos": {
+    "en": "New",
+    "zh": "最新"
+  },
+  "stremio.catalogId.calendarVideos": {
+    "en": "Calendar",
+    "zh": "日历"
+  },
+  "stremio.directory.community": {
+    "en": "Community",
+    "zh": "社区"
+  },
+  "stremio.directory.official": {
+    "en": "Official",
+    "zh": "官方"
+  },
   "stremio.catalog": {
     "en": "Catalog",
     "zh": "目录"

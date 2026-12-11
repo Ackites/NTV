@@ -3,6 +3,7 @@
 // and strict zero-explanatory-copy UI compliance.
 import { mount, View } from "nsh";
 import { createNavStack, NavStack } from "nsh/base";
+import { setLocale } from "nsh/i18n";
 import { expect, open, test } from "nsh/test";
 import { type Media, Plugins, type StremioManifest, type StremioMetaPreview } from "ntv-native";
 import { StremioDiscoverFilters } from "../components/stremio/StremioDiscoverFilters";
@@ -260,10 +261,18 @@ test("stremio-catalog helpers: stremioPreviewToMedia, discoverableStremioCatalog
       overview: "Space bounty hunters.",
     });
 
+    setLocale("en-US");
     expect(formatStremioType("movie")).toBe("Movie");
     expect(formatStremioType("series")).toBe("Series");
     expect(formatStremioType("tv")).toBe("TV");
     expect(formatStremioType("anime")).toBe("Anime");
+
+    setLocale("zh-CN");
+    expect(formatStremioType("movie")).toBe("电影");
+    expect(formatStremioType("series")).toBe("剧集");
+    expect(formatStremioType("tv")).toBe("电视");
+    expect(formatStremioType("anime")).toBe("动漫");
+    setLocale("en-US");
 
     const cinemeta = await installStremioAddon(CINEMETA_URL, {
       manifestResult: {
@@ -347,10 +356,10 @@ test("Home: renders pinned Stremio rows after primary NTV catalog, Discover acti
   await app.waitFor("豆瓣电影 Top250");
   // Compact Discover action button is shown when discoverable Stremio catalogs exist.
   await app.waitFor("role:button[发现]");
-  // Pinned Stremio rows render with fetched items (skip=0 omitted -> bare URL).
-  await app.waitFor("Popular Movies");
+  // Pinned Stremio rows render with localized disambiguated titles and fetched items (skip=0 omitted -> bare URL).
+  await app.waitFor("Popular Movies · 电影");
   await app.waitFor("label:The Matrix");
-  await app.waitFor("Popular Series");
+  await app.waitFor("Popular Series · 剧集");
   await app.waitFor("label:Breaking Bad");
 
   const stremioUrls = app.requests().map((r) => r.url).filter((u) => u.startsWith(CINEMETA_BASE));
@@ -362,7 +371,7 @@ test("Home: renders pinned Stremio rows after primary NTV catalog, Discover acti
   await app.press("label:The Matrix");
   await app.waitFor("The Matrix");
   await app.back();
-  await app.waitFor("Popular Movies");
+  await app.waitFor("Popular Movies · 电影");
 });
 
 test("Home: renders pinned Stremio rows cleanly without TMDB token and when primary NTV catalog fails", async () => {
@@ -382,7 +391,7 @@ test("Home: renders pinned Stremio rows cleanly without TMDB token and when prim
       },
     },
   });
-  await noTokenApp.waitFor("Popular Movies");
+  await noTokenApp.waitFor("Popular Movies · 电影");
   await noTokenApp.waitFor("label:The Matrix");
   await noTokenApp.waitFor("role:button[发现]");
 
@@ -414,7 +423,7 @@ test("Home: renders pinned Stremio rows cleanly without TMDB token and when prim
       },
     },
   });
-  await stremioOnlyApp.waitFor("Popular Movies");
+  await stremioOnlyApp.waitFor("Popular Movies · 电影");
   await stremioOnlyApp.waitFor("label:The Matrix");
   expect(stremioOnlyApp.count("加载失败")).toBe(0);
   assertNoExplanatoryCopy(stremioOnlyApp.texts());
@@ -484,7 +493,7 @@ test("Home: unconfigured primary with 0 active Stremio rows or orphaned pinned e
       },
     },
   });
-  await activeStremioApp.waitFor("Popular Movies");
+  await activeStremioApp.waitFor("Popular Movies · 电影");
   await activeStremioApp.waitFor("label:The Matrix");
   expect(activeStremioApp.count("加载失败")).toBe(0);
   expect(activeStremioApp.texts().some((line) => line.includes("missing TMDB_TOKEN"))).toBe(false);
@@ -821,7 +830,7 @@ test("Home: Stremio catalog row surfaces inline retry on error and recovers clea
     },
   });
 
-  await app.waitFor("Popular Movies");
+  await app.waitFor("Popular Movies · 电影");
   await app.waitFor("这一排加载失败");
   await app.press("role:button[重试]");
   await app.waitFor("label:The Matrix");
@@ -886,11 +895,11 @@ test("Search: parallel fan-out across optional & search-required Stremio catalog
 
   // Primary NTV search + ALL search-capable Stremio catalogs (incl. `search`-required) render grouped sections.
   await app.waitFor("label:黑客帝国");
-  await app.waitFor("Cinemeta · Popular Movies");
+  await app.waitFor("Cinemeta · Popular Movies · 电影");
   await app.waitFor("label:The Matrix");
-  await app.waitFor("Cinemeta · Cinema Search");
+  await app.waitFor("Cinemeta · Cinema Search · 电影");
   await app.waitFor("label:The Matrix Reloaded");
-  await app.waitFor("Kitsu · Anime Search");
+  await app.waitFor("Kitsu · Anime Search · 动漫");
   await app.waitFor("label:The Animatrix");
 
   const urls = app.requests().map((r) => r.url);
@@ -990,16 +999,16 @@ test("Catalogs: preserves primary NTV source, pins and reorders Stremio catalogs
   await app.waitFor("TMDB");
   // Stremio Catalogs section lists browsable catalogs only (`Cinema Search` search-required excluded) + quick links.
   await app.waitFor("首页目录");
-  await app.waitFor("Popular Movies");
-  await app.waitFor("Popular Series");
+  await app.waitFor("Popular Movies · 电影");
+  await app.waitFor("Popular Series · 剧集");
   expect(app.count("Cinema Search")).toBe(0);
   await app.waitFor("发现");
   await app.waitFor("Stremio 插件");
   assertNoExplanatoryCopy(app.texts());
 
   // Pin both catalogs via switches.
-  await app.press("label:启用Popular Movies");
-  await app.press("label:启用Popular Series");
+  await app.press("label:启用Popular Movies · 电影");
+  await app.press("label:启用Popular Series · 剧集");
   const readPinned = () => JSON.parse(app.storage()["ntv.stremio-home.v1"] ?? "[]") as PinnedStremioCatalog[];
   await app.waitUntil(() => readPinned().length === 2);
   expect(readPinned().map((c) => ({ id: `${c.type}/${c.catalogId}`, enabled: c.enabled, order: c.order }))).toEqual([
@@ -1008,7 +1017,7 @@ test("Catalogs: preserves primary NTV source, pins and reorders Stremio catalogs
   ]);
 
   // Reorder up: move Popular Series ahead of Popular Movies and verify persistence.
-  await app.press("role:button[上移，Popular Series]");
+  await app.press("role:button[上移，Popular Series · 剧集]");
   await app.waitUntil(() => readPinned()[0]?.type === "series");
   expect(readPinned().map((c) => ({ id: `${c.type}/${c.catalogId}`, order: c.order }))).toEqual([
     { id: "series/top", order: 0 },
@@ -1016,23 +1025,179 @@ test("Catalogs: preserves primary NTV source, pins and reorders Stremio catalogs
   ]);
 
   // Reorder down: move Popular Series back below Popular Movies, then move back up and disable Popular Movies.
-  await app.press("role:button[下移，Popular Series]");
+  await app.press("role:button[下移，Popular Series · 剧集]");
   await app.waitUntil(() => readPinned()[0]?.type === "movie");
-  await app.press("role:button[上移，Popular Series]");
+  await app.press("role:button[上移，Popular Series · 剧集]");
   await app.waitUntil(() => readPinned()[0]?.type === "series");
-  await app.press("label:启用Popular Movies");
+  await app.press("label:启用Popular Movies · 电影");
   await app.waitUntil(() => readPinned().find((c) => c.type === "movie")?.enabled === false);
 
-  // Returning to Home shows only the enabled pinned Stremio row (`Popular Series`).
+  // Returning to Home shows only the enabled pinned Stremio row (`Popular Series · 剧集`).
   await app.back();
   await app.press("role:tab[首页]");
-  await app.waitFor("Popular Series");
+  await app.waitFor("Popular Series · 剧集");
   await app.waitFor("label:Breaking Bad");
-  expect(app.count("Popular Movies")).toBe(0);
+  expect(app.count("Popular Movies · 电影")).toBe(0);
 
   // Reloading from persisted storage preserves the exact pinned/enabled state and order.
   const restarted = await openApp({ storage: app.storage(), network });
-  await restarted.waitFor("Popular Series");
+  await restarted.waitFor("Popular Series · 剧集");
   await restarted.waitFor("label:Breaking Bad");
-  expect(restarted.count("Popular Movies")).toBe(0);
+  expect(restarted.count("Popular Movies · 电影")).toBe(0);
+});
+
+// ---------------------------------------------------------------- Real-world Cinemeta duplicate-title disambiguation
+
+test("Cinemeta UX: Home, Discover, Search, and Catalogs disambiguate duplicate Popular & Featured catalogs with localized types", async () => {
+  const realCinemetaManifest: StremioManifest = {
+    id: "com.linvo.cinemeta",
+    version: "3.0.14",
+    name: "Cinemeta",
+    description: null,
+    logo: null,
+    background: null,
+    types: ["movie", "series"],
+    resources: [
+      { name: "catalog", types: ["movie", "series"], idPrefixes: null },
+      { name: "meta", types: ["movie", "series"], idPrefixes: ["tt"] },
+    ],
+    catalogs: [
+      {
+        type: "movie",
+        id: "top",
+        name: "Popular",
+        extra: [
+          { name: "search", isRequired: false, options: [], optionsLimit: null },
+          { name: "genre", isRequired: false, options: ["Action"], optionsLimit: 1 },
+        ],
+      },
+      {
+        type: "series",
+        id: "top",
+        name: "Popular",
+        extra: [
+          { name: "search", isRequired: false, options: [], optionsLimit: null },
+          { name: "genre", isRequired: false, options: ["Drama"], optionsLimit: 1 },
+        ],
+      },
+      { type: "movie", id: "year", name: "Featured", extra: [] },
+      { type: "movie", id: "imdbRating", name: "Featured", extra: [] },
+      { type: "series", id: "year", name: "Featured", extra: [] },
+      { type: "series", id: "imdbRating", name: "Featured", extra: [] },
+    ],
+    addonCatalogs: [],
+    idPrefixes: ["tt"],
+    behaviorHints: { adult: false, p2p: false, configurable: false, configurationRequired: false },
+    config: [],
+  };
+
+  const cinemeta = makeAddonInstance("inst-cinemeta", CINEMETA_URL, realCinemetaManifest);
+  const pinned = [
+    makePinned("inst-cinemeta", "movie", "top", "Popular", 0, true),
+    makePinned("inst-cinemeta", "series", "top", "Popular", 1, true),
+    makePinned("inst-cinemeta", "movie", "year", "Featured", 2, true),
+    makePinned("inst-cinemeta", "movie", "imdbRating", "Featured", 3, true),
+  ];
+
+  const network = {
+    ...DOUBAN_NETWORK,
+    [`${DOUBAN}/search/*`]: { body: { total: 0, items: [] } },
+    [`${CINEMETA_BASE}/catalog/movie/top.json`]: {
+      body: { metas: [{ id: "tt0133093", type: "movie", name: "The Matrix", year: "1999" }] },
+    },
+    [`${CINEMETA_BASE}/catalog/series/top.json`]: {
+      body: { metas: [{ id: "tt0903747", type: "series", name: "Breaking Bad", year: "2008" }] },
+    },
+    [`${CINEMETA_BASE}/catalog/movie/year.json`]: {
+      body: { metas: [{ id: "tt15398776", type: "movie", name: "Oppenheimer", year: "2023" }] },
+    },
+    [`${CINEMETA_BASE}/catalog/movie/imdbRating.json`]: {
+      body: { metas: [{ id: "tt0111161", type: "movie", name: "The Shawshank Redemption", year: "1994" }] },
+    },
+    [`${CINEMETA_BASE}/catalog/series/year.json`]: {
+      body: { metas: [{ id: "tt11198330", type: "series", name: "House of the Dragon", year: "2022" }] },
+    },
+    [`${CINEMETA_BASE}/catalog/series/imdbRating.json`]: {
+      body: { metas: [{ id: "tt5491994", type: "series", name: "Planet Earth II", year: "2016" }] },
+    },
+    [`${CINEMETA_BASE}/catalog/movie/top/search=*`]: {
+      body: { metas: [{ id: "tt0133093", type: "movie", name: "Matrix Movie", year: "1999" }] },
+    },
+    [`${CINEMETA_BASE}/catalog/series/top/search=*`]: {
+      body: { metas: [{ id: "tt0903747", type: "series", name: "Matrix Series", year: "2008" }] },
+    },
+  };
+
+  // 1) Home rows: zero duplicate titles, localized types + year vs IMDb Rating disambiguation.
+  const app = await openApp({ storage: stremioStorage([cinemeta], pinned), network });
+  for (const rowTitle of [
+    "Popular · 电影",
+    "Popular · 剧集",
+    "Featured · 电影 · 年份",
+    "Featured · 电影 · IMDb 评分",
+  ]) {
+    await app.waitFor(rowTitle);
+    expect(app.count(`text:${rowTitle}`)).toBe(1);
+  }
+  expect(app.count("text:Popular")).toBe(0);
+  expect(app.count("text:Featured")).toBe(0);
+  assertNoExplanatoryCopy(app.texts());
+
+  // 2) Search: distinct localized movie vs series sections for Cinemeta's two "Popular" search catalogs.
+  await app.press("role:tab[搜索]");
+  await app.type("label:搜索片名", "Matrix");
+  await app.submit("label:搜索片名");
+  await app.waitFor("Cinemeta · Popular · 电影");
+  await app.waitFor("Cinemeta · Popular · 剧集");
+  expect(app.count("text:Cinemeta · Popular · 电影")).toBe(1);
+  expect(app.count("text:Cinemeta · Popular · 剧集")).toBe(1);
+  assertNoExplanatoryCopy(app.texts());
+
+  // 3) Catalogs management: all 6 Cinemeta browsable catalogs have unique localized titles & clean addon subtitle.
+  await openMine(app, "首页来源");
+  for (const title of [
+    "Popular · 电影",
+    "Popular · 剧集",
+    "Featured · 电影 · 年份",
+    "Featured · 电影 · IMDb 评分",
+    "Featured · 剧集 · 年份",
+    "Featured · 剧集 · IMDb 评分",
+  ]) {
+    await app.waitFor(title);
+    expect(app.count(`text:${title}`)).toBe(1);
+  }
+  expect(app.count("text:Cinemeta · 电影")).toBe(0);
+  assertNoExplanatoryCopy(app.texts());
+
+  // 4) Discover (ZH): localized Type chips (电影/剧集) & distinct Catalog chips (Popular, Featured · 年份, Featured · IMDb 评分).
+  await app.press("发现");
+  await app.waitFor("label:The Matrix");
+  expect(app.count("role:button[电影]")).toBe(1);
+  expect(app.count("role:button[剧集]")).toBe(1);
+  expect(app.count("role:button[Popular]")).toBe(1);
+  expect(app.count("role:button[Featured · 年份]")).toBe(1);
+  expect(app.count("role:button[Featured · IMDb 评分]")).toBe(1);
+  expect(app.count("role:button[Featured · Cinemeta]")).toBe(0);
+  assertNoExplanatoryCopy(app.texts());
+
+  // Switching between Featured · 年份 and Featured · IMDb 评分 loads their distinct catalogs.
+  await app.press("role:button[Featured · 年份]");
+  await app.waitFor("label:Oppenheimer");
+  await app.press("role:button[Featured · IMDb 评分]");
+  await app.waitFor("label:The Shawshank Redemption");
+
+  // 5) Discover (EN): localized English Type & Catalog chips with zero duplicates.
+  const enDiscover = await open("./stremio-catalog-harness.tsx", {
+    locale: "en-US",
+    storage: stremioStorage([cinemeta]),
+    network,
+  });
+  await enDiscover.waitFor("label:The Matrix");
+  expect(enDiscover.count("role:button[Movie]")).toBe(1);
+  expect(enDiscover.count("role:button[Series]")).toBe(1);
+  expect(enDiscover.count("role:button[Popular]")).toBe(1);
+  expect(enDiscover.count("role:button[Featured · Year]")).toBe(1);
+  expect(enDiscover.count("role:button[Featured · IMDb Rating]")).toBe(1);
+  expect(enDiscover.count("role:button[Featured · Cinemeta]")).toBe(0);
+  assertNoExplanatoryCopy(enDiscover.texts());
 });

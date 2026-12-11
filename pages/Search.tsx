@@ -10,6 +10,7 @@ import { latest } from "../lib/cancel";
 import { errorMessage } from "../lib/error";
 import { t } from "../lib/i18n";
 import { searchableStremioCatalogs, searchStremioCatalogs, type StremioSearchSection } from "../lib/stremio-catalog";
+import { formatStremioCatalogTitle, type StremioCatalogLabelEntry } from "../lib/stremio-labels";
 import { openMedia } from "../nav";
 import { primaryCatalog } from "../store/catalog";
 import { imageReferer } from "../store/plugins";
@@ -94,6 +95,38 @@ export function Search() {
     if (kw && untracked(hasStremioSearch)) void runStremioSearch(kw);
   };
 
+  const stremioSectionSiblings = computed<StremioCatalogLabelEntry[]>(() => {
+    const out: StremioCatalogLabelEntry[] = searchableStremioCatalogs().map((target) => ({
+      title: target.rawTitle,
+      type: target.type,
+      catalogId: target.catalogId,
+      instanceId: target.addon.instanceId,
+      addonName: target.addon.manifest.name,
+    }));
+    for (const section of stremioSections()) {
+      out.push({
+        title: section.rawTitle,
+        type: section.type,
+        catalogId: section.catalogId,
+        instanceId: section.instanceId,
+        addonName: section.addonName,
+      });
+    }
+    return out;
+  });
+
+  const sectionTitle = (section: StremioSearchSection) =>
+    formatStremioCatalogTitle(
+      {
+        title: section.rawTitle,
+        type: section.type,
+        catalogId: section.catalogId,
+        instanceId: section.instanceId,
+        addonName: section.addonName,
+      },
+      stremioSectionSiblings(),
+      { includeType: true, includeAddonName: true },
+    );
   const hasNtvItems = computed(() => search.feed.items().length > 0);
   const hasStremioItems = computed(() => stremioSections().length > 0);
   const showNtvRow = computed(
@@ -184,7 +217,7 @@ export function Search() {
                 </If>
                 <Each of={stremioSections()} key={(section) => section.key}>
                   {(section) => (
-                    <ScrollRow title={section().title}>
+                    <ScrollRow title={sectionTitle(section())}>
                       <Each of={section().items} key={(m) => m.id}>
                         {(media) => (
                           <PosterTile

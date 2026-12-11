@@ -4,7 +4,8 @@ import { computed, View, type ViewStyle } from "nsh";
 import { ChoiceMark } from "../components/ChoiceMark";
 import { t, tn } from "../lib/i18n";
 import { type Move, moved, moveLabel, movesAt } from "../lib/order";
-import { discoverableStremioCatalogs, formatStremioType } from "../lib/stremio-catalog";
+import { discoverableStremioCatalogs } from "../lib/stremio-catalog";
+import { formatStremioCatalogTitle } from "../lib/stremio-labels";
 import { nav } from "../nav";
 import { isPrimary, setPrimaryCatalog } from "../store/catalog";
 import { originText, pluginsProviding } from "../store/plugins";
@@ -78,6 +79,16 @@ export function Catalogs() {
                 const canMove = () => catalog().pinned && pinnedCount() > 1;
                 const canUp = () => pinnedIdx() > 0;
                 const canDown = () => pinnedIdx() >= 0 && pinnedIdx() < pinnedCount() - 1;
+                const displayTitle = () =>
+                  formatStremioCatalogTitle(catalog(), orderedStremio(), { includeType: true });
+                const subtitle = () => {
+                  const addonName = catalog().addonName.trim();
+                  if (!addonName) return undefined;
+                  const lowerTitle = displayTitle().toLowerCase();
+                  const lowerAddon = addonName.toLowerCase();
+                  if (lowerTitle === lowerAddon || lowerTitle.endsWith(` · ${lowerAddon}`)) return undefined;
+                  return addonName;
+                };
                 return (
                   <HoldMenu
                     actions={
@@ -88,8 +99,8 @@ export function Catalogs() {
                     onSelect={(m) => movePinned(catalog().key, m as Move)}
                   >
                     <ListItem
-                      title={catalog().title}
-                      subtitle={`${catalog().addonName} · ${formatStremioType(catalog().type)}`}
+                      title={displayTitle()}
+                      subtitle={subtitle()}
                       leading={<IconTile icon="globe" color={catalog().enabled ? "purple" : "gray"} />}
                       trailing={
                         <View class="flex-row items-center gap-1">
@@ -101,7 +112,7 @@ export function Catalogs() {
                                 variant="ghost"
                                 tone={canUp() ? "foreground" : "muted"}
                                 disabled={!canUp()}
-                                label={t("common.label_value", { label: t("stremio.moveUp"), value: catalog().title })}
+                                label={t("common.label_value", { label: t("stremio.moveUp"), value: displayTitle() })}
                                 onPress={() => movePinned(catalog().key, "up")}
                               />
                             </View>
@@ -111,14 +122,14 @@ export function Catalogs() {
                               variant="ghost"
                               tone={canDown() ? "foreground" : "muted"}
                               disabled={!canDown()}
-                              label={t("common.label_value", { label: t("stremio.moveDown"), value: catalog().title })}
+                              label={t("common.label_value", { label: t("stremio.moveDown"), value: displayTitle() })}
                               onPress={() => movePinned(catalog().key, "down")}
                             />
                           </If>
                           <Toggle
                             checked={catalog().enabled}
                             onChange={(checked) => togglePinnedStremioCatalog(catalog().key, checked)}
-                            label={t("common.enable_label", { name: catalog().title })}
+                            label={t("common.enable_label", { name: displayTitle() })}
                           />
                         </View>
                       }
@@ -128,7 +139,7 @@ export function Catalogs() {
                           instanceId: catalog().instanceId,
                           type: catalog().type,
                           catalogId: catalog().catalogId,
-                          title: catalog().title,
+                          title: displayTitle(),
                         })
                       }
                       chevron={false}

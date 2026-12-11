@@ -15,7 +15,7 @@ The protocol client lives in `ext/ntv-native/src/stremio/` and is exported to TS
 | `meta` | Fetches `/meta/{type}/{id}.json` with originating-addon priority and cross-addon fallback (e.g., third-party catalog addon → Cinemeta meta). Maps `videos[]` into seasons/episodes while preserving exact `video.id` values and inline `videos[].streams`. |
 | `stream` | Fetches `/stream/{type}/{id}.json` across all matching enabled addons concurrently. Classifies `url` (+ `behaviorHints.proxyHeaders.request`), `infoHash` (+ `fileIdx`, `sources`, `filename`), `ytId`, `externalUrl`, and unsupported payloads (`nzbUrl`, archive URLs). |
 | `subtitles` | Fetches `/subtitles/{type}/{id}[/{extra}].json` with `videoHash`, `videoSize`, and `filename` extras. Deduplicates and injects tracks into active playback via `addSubtitles` without reloading the stream. |
-| `addon_catalog` | Browses remote community addon directories (`StremioAddonCatalog`) with 1-tap preview/install. |
+| `addon_catalog` | Browses Stremio's built-in read-only official community/official directory (`v3-cinemeta.strem.io`) plus any installed `addon_catalog` addons (`StremioAddonCatalog`), grouped by Directory Source × localized Type with 1-tap preview/install. |
 
 **Exact resource routing** (`lib/stremio-match.ts` & Rust `StremioManifest::handles`): an enabled addon handles `(resource, type, id)` iff a matching `resources` descriptor includes `type` (falling back to top-level `manifest.types`) and, when `id` is present, `id` matches at least one prefix in `resource.idPrefixes ?? manifest.idPrefixes` (empty/absent matches all IDs).
 
@@ -26,7 +26,7 @@ Installed addons are persisted under `"ntv.stremio-addons.v1"` (`store/stremio.t
 ### Install paths
 1. **OS deep links (`stremio://`)**: `nsh.json` registers `"schemes": ["stremio"]`. `App.tsx` reads `UrlScheme.url()` on launch and subscribes to `UrlScheme.on("open", ...)` (deduplicated across launch replay and top-route checks), routing to `StremioInstall` preview. Deep links **never** install silently.
 2. **Manual URL / `PluginAdd.tsx`**: Entering a `stremio://...` URL or an `http(s)://.../manifest.json` URL in either `Mine → Plugins → +` or `Mine → Stremio Addons → +` automatically routes to `StremioInstall`.
-3. **Addon Directory & 1-tap presets**: `StremioAddons` offers explicit one-tap presets (official Cinemeta and OpenSubtitles v3; nothing is pre-installed silently) and opens any installed `addon_catalog` directory.
+3. **Addon Directory & 1-tap presets**: `StremioAddons` offers explicit one-tap presets (official Cinemeta and OpenSubtitles v3; nothing is pre-installed silently). `StremioAddonCatalog` works out of the box via a built-in read-only official Stremio directory fallback (deduplicated if Cinemeta is installed) alongside any installed third-party `addon_catalog` directories, filtered by Directory Source × localized Type.
 
 ### Configuration paths
 - **Native `manifest.config[]` form** (`components/stremio/StremioConfigForm.tsx`): renders `text`, `number`, `password`, `checkbox`, and `select` fields using NTV's `ui` controls, validates required/numeric inputs, builds the encoded URL via `Stremio.buildConfiguredUrl`, and verifies the manifest before saving.

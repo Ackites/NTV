@@ -1,8 +1,9 @@
 // Compact filter chips bar for StremioDiscover: Type -> Catalog -> Genre ("All" + declared genres).
 // Strictly reuses NTV's Chip and layout tokens with zero explanatory copy.
-import { computed, Scroll, View } from "nsh";
+import { Scroll, View } from "nsh";
 import { t } from "../../lib/i18n";
-import { type DiscoverableStremioCatalog, formatStremioType } from "../../lib/stremio-catalog";
+import type { DiscoverableStremioCatalog } from "../../lib/stremio-catalog";
+import { formatStremioCatalogTitle, formatStremioType } from "../../lib/stremio-labels";
 import { Chip, GUTTER_X } from "../../ui";
 
 export interface StremioDiscoverFiltersProps {
@@ -26,20 +27,8 @@ export interface StremioDiscoverFiltersProps {
 }
 
 export function StremioDiscoverFilters(props: StremioDiscoverFiltersProps) {
-  /** Counts duplicate catalog titles within the active type so same-named catalogs across addons include their addon name. */
-  const duplicateTitles = computed(() => {
-    const counts = new Map<string, number>();
-    for (const cat of props.catalogs) {
-      const lower = cat.title.toLowerCase();
-      counts.set(lower, (counts.get(lower) ?? 0) + 1);
-    }
-    return counts;
-  });
-
-  const catalogLabel = (cat: DiscoverableStremioCatalog): string => {
-    const dup = (duplicateTitles().get(cat.title.toLowerCase()) ?? 0) > 1;
-    return dup ? `${cat.title} · ${cat.addonName}` : cat.title;
-  };
+  const catalogLabel = (cat: DiscoverableStremioCatalog): string =>
+    formatStremioCatalogTitle(cat, props.catalogs, { includeType: false });
 
   return (
     <View class="gap-2 pt-1 pb-3">

@@ -1,5 +1,6 @@
 // Headless UI & unit tests for Wave 2b-1 Stremio addon management, install/preview, native/web config,
 // addon directory, P2P torrent settings, secret URL redaction, and strict zero-explanatory-copy compliance.
+import { setLocale } from "nsh/i18n";
 import { expect, open, type OpenOptions, test } from "nsh/test";
 import { Stremio, type StremioAddonDescriptor, type StremioConfigField, type StremioManifest, type StremioManifestResult } from "ntv-native";
 import type { CacheUsage, ExternalServerStatus, TorrentConfig } from "ntv-torrent";
@@ -10,6 +11,11 @@ import {
   validateStremioConfig,
 } from "../components/stremio/StremioConfigForm";
 import type { Route } from "../nav";
+import {
+  buildAddonDirectoryGroups,
+  canonicalDirectoryUrl,
+  OFFICIAL_STREMIO_DIRECTORY_URL,
+} from "../pages/StremioAddonCatalog";
 import {
   extractAddonInstallUrl,
   parseConfigureBridgeMessage,
@@ -576,8 +582,8 @@ test("StremioAddonDetail: Browser openUrl, Refresh, per-addon catalog pin toggle
 
   await app.waitFor("Catalog A");
   await app.waitFor("Home Catalogs");
-  await app.waitFor("Popular Movies");
-  await app.waitFor("Top Series");
+  await app.waitFor("Popular Movies · Movie");
+  await app.waitFor("Top Series · Series");
   // Search-required catalog must not appear in home pin toggles.
   expect(app.count("Search Only Catalog")).toBe(0);
   assertNoExplanatoryCopy(app.texts());
@@ -600,7 +606,7 @@ test("StremioAddonDetail: Browser openUrl, Refresh, per-addon catalog pin toggle
 
   // Toggle per-addon catalog pins.
   const pinned = () => JSON.parse(app.storage()["ntv.stremio-home.v1"] ?? "[]") as PinnedStremioCatalog[];
-  await app.press("label:Popular Movies");
+  await app.press("label:Popular Movies · Movie");
   await app.waitUntil(() => pinned().find((p) => p.key === "inst-a|movie|popular")?.enabled === true);
 
   // Confirm delete -> removes addonA AND cleans its pinned catalogs while preserving addonB's!
@@ -613,31 +619,160 @@ test("StremioAddonDetail: Browser openUrl, Refresh, per-addon catalog pin toggle
   expect(pinned().map((p) => p.key)).toEqual(["inst-b|movie|b-top"]);
 });
 
-test("StremioAddonCatalog: renders directory entries via Stremio.fetchAddonCatalog, shows Installed badge, and 1-tap routes to install", async () => {
-  const dirUrl = "https://directory.example/manifest.json";
-  const installedEntryUrl = "https://already.example/manifest.json";
-  const newEntryUrl = "https://fresh.example/manifest.json";
-
-  const dirAddon = makeStoredAddon("inst-dir", dirUrl, {
-    id: "com.example.directory",
-    name: "Community Directory",
-    resources: [{ name: "addon_catalog", types: ["all"], idPrefixes: null }],
-    addonCatalogs: [{ type: "all", id: "community", name: "Community", extra: [] }],
+test("StremioAddonDetail: disambiguates duplicate Cinemeta Popular and Featured catalog toggles in ZH and EN", async () => {
+  const cinemeta = makeStoredAddon("inst-cinemeta", OFFICIAL_STREMIO_DIRECTORY_URL, {
+    id: "com.linvo.cinemeta",
+    name: "Cinemeta",
+    version: "3.0.14",
+    resources: [
+      { name: "catalog", types: ["movie", "series"], idPrefixes: null },
+      { name: "meta", types: ["movie", "series"], idPrefixes: ["tt"] },
+    ],
+    catalogs: [
+      { type: "movie", id: "top", name: "Popular", extra: [] },
+      { type: "series", id: "top", name: "Popular", extra: [] },
+      { type: "movie", id: "year", name: "Featured", extra: [] },
+      { type: "movie", id: "imdbRating", name: "Featured", extra: [] },
+      { type: "series", id: "year", name: "Featured", extra: [] },
+      { type: "series", id: "imdbRating", name: "Featured", extra: [] },
+    ],
   });
-  const alreadyInstalled = makeStoredAddon(
-    "inst-already",
-    installedEntryUrl,
-    { id: "com.example.already", name: "Already Installed", version: "1.0.0" },
-    { order: 1 },
+
+  // Chinese locale: all 6 rows are distinct with localized media types & catalogId disambiguation, no raw "movie"/"series".
+  const zhApp = await openScreen(
+    { name: "stremio-addon", instanceId: "inst-cinemeta" },
+    {
+      locale: "zh-CN",
+      storage: { "ntv.stremio-addons.v1": JSON.stringify([cinemeta]) },
+    },
+  );
+  const expectedZh = [
+    "Popular · 电影",
+    "Popular · 剧集",
+    "Featured · 电影 · 年份",
+    "Featured · 电影 · IMDb 评分",
+    "Featured · 剧集 · 年份",
+    "Featured · 剧集 · IMDb 评分",
+  ];
+  for (const label of expectedZh) {
+    await zhApp.waitFor(label);
+    expect(zhApp.count(`text:${label}`)).toBe(1);
+  }
+  expect(zhApp.count("text:movie")).toBe(0);
+  expect(zhApp.count("text:series")).toBe(0);
+  assertNoExplanatoryCopy(zhApp.texts());
+
+  // Toggling Featured · 电影 · IMDb 评分 enables only movie|imdbRating.
+  await zhApp.press("label:Featured · 电影 · IMDb 评分");
+  await zhApp.waitUntil(() => {
+    const pinned = JSON.parse(zhApp.storage()["ntv.stremio-home.v1"] ?? "[]") as PinnedStremioCatalog[];
+    return (
+      pinned.find((p) => p.key === "inst-cinemeta|movie|imdbRating")?.enabled === true &&
+      pinned.find((p) => p.key === "inst-cinemeta|movie|year")?.enabled === false
+    );
+  });
+
+  // English locale: all 6 rows are distinct and properly localized.
+  const enApp = await openScreen(
+    { name: "stremio-addon", instanceId: "inst-cinemeta" },
+    {
+      locale: "en-US",
+      storage: { "ntv.stremio-addons.v1": JSON.stringify([cinemeta]) },
+    },
+  );
+  for (const label of [
+    "Popular · Movie",
+    "Popular · Series",
+    "Featured · Movie · Year",
+    "Featured · Movie · IMDb Rating",
+    "Featured · Series · Year",
+    "Featured · Series · IMDb Rating",
+  ]) {
+    await enApp.waitFor(label);
+    expect(enApp.count(`text:${label}`)).toBe(1);
+  }
+  assertNoExplanatoryCopy(enApp.texts());
+});
+
+test("buildAddonDirectoryGroups: official fallback, Cinemeta deduplication, third-party disambiguation, and explicit route", () => {
+  setLocale("en-US");
+  expect(canonicalDirectoryUrl("stremio://V3-CINEMETA.STREM.IO:443/MANIFEST.JSON#frag")).toBe(
+    OFFICIAL_STREMIO_DIRECTORY_URL,
   );
 
-  const descriptors: StremioAddonDescriptor[] = [
-    {
-      transportUrl: installedEntryUrl,
-      redactedUrl: installedEntryUrl,
-      transportName: "http",
-      manifest: alreadyInstalled.manifest,
-    },
+  // 0 installed addons -> built-in official Community & Official directory groups with zero duplicate labels.
+  const builtinOnly = buildAddonDirectoryGroups([]);
+  expect(builtinOnly.map((g) => g.label)).toEqual(["Community", "Official"]);
+  expect(builtinOnly[0].entries.map((e) => e.type)).toEqual([
+    "all",
+    "movie",
+    "series",
+    "channel",
+    "tv",
+    "Podcasts",
+    "other",
+  ]);
+  expect(builtinOnly[1].entries.map((e) => e.type)).toEqual(["all", "movie", "series", "channel"]);
+
+  // Installed Cinemeta deduplicates cleanly against the built-in official fallback.
+  const installedCinemeta = makeStoredAddon("inst-cinemeta", OFFICIAL_STREMIO_DIRECTORY_URL, {
+    id: "com.linvo.cinemeta",
+    name: "Cinemeta",
+    addonCatalogs: [
+      { type: "all", id: "official", name: "Official", extra: [] },
+      { type: "movie", id: "official", name: "Official", extra: [] },
+      { type: "series", id: "official", name: "Official", extra: [] },
+      { type: "channel", id: "official", name: "Official", extra: [] },
+      { type: "all", id: "community", name: "Community", extra: [] },
+      { type: "movie", id: "community", name: "Community", extra: [] },
+      { type: "series", id: "community", name: "Community", extra: [] },
+      { type: "channel", id: "community", name: "Community", extra: [] },
+      { type: "tv", id: "community", name: "Community", extra: [] },
+      { type: "Podcasts", id: "community", name: "Community", extra: [] },
+      { type: "other", id: "community", name: "Community", extra: [] },
+    ],
+  });
+  const withCinemeta = buildAddonDirectoryGroups([installedCinemeta]);
+  expect(withCinemeta.map((g) => g.label)).toEqual(["Official", "Community"]);
+  expect(withCinemeta[0].entries.map((e) => e.type)).toEqual(["all", "movie", "series", "channel"]);
+  expect(withCinemeta[1].entries.map((e) => e.type)).toEqual([
+    "all",
+    "movie",
+    "series",
+    "channel",
+    "tv",
+    "Podcasts",
+    "other",
+  ]);
+
+  // Third-party directory sharing "Community" name disambiguates both chips cleanly and orders "all" first.
+  const thirdParty = makeStoredAddon("inst-dir", "https://directory.example/manifest.json", {
+    id: "com.example.directory",
+    name: "Community Directory",
+    addonCatalogs: [
+      { type: "movie", id: "community", name: "Community", extra: [] },
+      { type: "all", id: "community", name: "Community", extra: [] },
+    ],
+  });
+  const merged = buildAddonDirectoryGroups([thirdParty]);
+  expect(merged.map((g) => g.label)).toEqual([
+    "Community · Community Directory",
+    "Community · Cinemeta",
+    "Official",
+  ]);
+  expect(merged[0].entries.map((e) => e.type)).toEqual(["all", "movie"]);
+
+  // Chinese locale localizes Community/Official labels too.
+  setLocale("zh-CN");
+  expect(buildAddonDirectoryGroups([]).map((g) => g.label)).toEqual(["社区", "官方"]);
+});
+
+test("StremioAddonCatalog: built-in official fallback with 0 addons, 2-level Source × Type chips, Cinemeta dedup, and 1-tap install", async () => {
+  const calls: Array<{ transportUrl: string; type: string; id: string }> = [];
+  const newEntryUrl = "https://fresh.example/manifest.json";
+  const officialEntryUrl = "https://watchhub.example/manifest.json";
+
+  const communityAll: StremioAddonDescriptor[] = [
     {
       transportUrl: newEntryUrl,
       redactedUrl: newEntryUrl,
@@ -650,12 +785,126 @@ test("StremioAddonCatalog: renders directory entries via Stremio.fetchAddonCatal
       }),
     },
   ];
+  const communityMovie: StremioAddonDescriptor[] = [
+    {
+      transportUrl: "https://movie-only.example/manifest.json",
+      redactedUrl: "https://movie-only.example/manifest.json",
+      transportName: "http",
+      manifest: makeManifest({ id: "com.example.movieonly", name: "Movie Catalog Pro", version: "1.4.0" }),
+    },
+  ];
+  const officialAll: StremioAddonDescriptor[] = [
+    {
+      transportUrl: officialEntryUrl,
+      redactedUrl: officialEntryUrl,
+      transportName: "http",
+      manifest: makeManifest({ id: "com.example.watchhub", name: "WatchHub Official", version: "1.0.0" }),
+    },
+  ];
+
+  const fetchAddonCatalog = (req: { transportUrl: string; type: string; id: string }) => {
+    calls.push(req);
+    if (req.id === "community" && req.type === "movie") return communityMovie;
+    if (req.id === "official" && req.type === "all") return officialAll;
+    return communityAll;
+  };
+
+  // 1) 0 installed addons in Chinese: built-in fallback loads immediately without installing Cinemeta!
+  const zhEmpty = await openScreen(
+    { name: "stremio-addon-catalog" },
+    {
+      locale: "zh-CN",
+      modules: {
+        "ntv-native": {
+          "Stremio.fetchAddonCatalog": fetchAddonCatalog,
+          "Stremio.fetchManifest": (url: string) =>
+            makeManifestResult(url, [...communityAll, ...communityMovie, ...officialAll].find((d) => d.transportUrl === url)?.manifest ?? {}),
+        },
+      },
+    },
+  );
+
+  await zhEmpty.waitFor("Fresh Streams");
+  await zhEmpty.waitFor("1 个插件");
+  // Row 1: exact 1x 社区 + 1x 官方 (zero duplicate chips!); Row 2: localized types!
+  expect(zhEmpty.count("role:button[社区]")).toBe(1);
+  expect(zhEmpty.count("role:button[官方]")).toBe(1);
+  for (const typeChip of ["全部", "电影", "剧集", "频道", "电视", "播客", "其他"]) {
+    expect(zhEmpty.count(`role:button[${typeChip}]`)).toBe(1);
+  }
+  expect(calls[0]).toEqual({ transportUrl: OFFICIAL_STREMIO_DIRECTORY_URL, type: "all", id: "community" });
+  // Built-in fallback must NEVER silently install Cinemeta into store/stremio.ts!
+  expect(zhEmpty.storage()["ntv.stremio-addons.v1"]).toBeUndefined();
+  assertNoExplanatoryCopy(zhEmpty.texts());
+
+  // Switch Row 2 type chip to 电影 -> fetches community/movie.
+  await zhEmpty.press("role:button[电影]");
+  await zhEmpty.waitFor("Movie Catalog Pro");
+  expect(calls[calls.length - 1]).toEqual({
+    transportUrl: OFFICIAL_STREMIO_DIRECTORY_URL,
+    type: "movie",
+    id: "community",
+  });
+
+  // Switch Row 1 source chip to 官方 -> resets type to 全部, fetches official/all, and hides TV/Podcasts/Other.
+  await zhEmpty.press("role:button[官方]");
+  await zhEmpty.waitFor("WatchHub Official");
+  expect(calls[calls.length - 1]).toEqual({
+    transportUrl: OFFICIAL_STREMIO_DIRECTORY_URL,
+    type: "all",
+    id: "official",
+  });
+  expect(zhEmpty.count("role:button[电视]")).toBe(0);
+  expect(zhEmpty.count("role:button[其他]")).toBe(0);
+  assertNoExplanatoryCopy(zhEmpty.texts());
+
+  // 2) Installed Cinemeta + third-party directory + already-installed entry -> deduplicates Cinemeta,
+  // disambiguates colliding Community sources, shows Installed badge, and 1-tap routes to install!
+  const dirUrl = "https://directory.example/manifest.json";
+  const installedEntryUrl = "https://already.example/manifest.json";
+  const dirAddon = makeStoredAddon("inst-dir", dirUrl, {
+    id: "com.example.directory",
+    name: "Community Directory",
+    resources: [{ name: "addon_catalog", types: ["all"], idPrefixes: null }],
+    addonCatalogs: [{ type: "all", id: "community", name: "Community", extra: [] }],
+  });
+  const installedCinemeta = makeStoredAddon(
+    "inst-cinemeta",
+    OFFICIAL_STREMIO_DIRECTORY_URL,
+    {
+      id: "com.linvo.cinemeta",
+      name: "Cinemeta",
+      addonCatalogs: [
+        { type: "all", id: "official", name: "Official", extra: [] },
+        { type: "movie", id: "official", name: "Official", extra: [] },
+        { type: "all", id: "community", name: "Community", extra: [] },
+        { type: "movie", id: "community", name: "Community", extra: [] },
+      ],
+    },
+    { order: 1 },
+  );
+  const alreadyInstalled = makeStoredAddon(
+    "inst-already",
+    installedEntryUrl,
+    { id: "com.example.already", name: "Already Installed", version: "1.0.0" },
+    { order: 2 },
+  );
+
+  const descriptors: StremioAddonDescriptor[] = [
+    {
+      transportUrl: installedEntryUrl,
+      redactedUrl: installedEntryUrl,
+      transportName: "http",
+      manifest: alreadyInstalled.manifest,
+    },
+    ...communityAll,
+  ];
 
   const app = await openScreen(
     { name: "stremio-addon-catalog" },
     {
       storage: {
-        "ntv.stremio-addons.v1": JSON.stringify([dirAddon, alreadyInstalled]),
+        "ntv.stremio-addons.v1": JSON.stringify([dirAddon, installedCinemeta, alreadyInstalled]),
       },
       modules: {
         "ntv-native": {
@@ -672,6 +921,10 @@ test("StremioAddonCatalog: renders directory entries via Stremio.fetchAddonCatal
   await app.waitFor("Installed");
   await app.waitFor("Fresh Streams");
   await app.waitFor("P2P");
+  // Zero duplicate directory source chips even with both third-party directory and Cinemeta installed.
+  expect(app.count("role:button[Community · Community Directory]")).toBe(1);
+  expect(app.count("role:button[Community · Cinemeta]")).toBe(1);
+  expect(app.count("role:button[Official]")).toBe(1);
   assertNoExplanatoryCopy(app.texts());
 
   // 1-tap directory entry -> StremioInstall preview -> Install.
@@ -683,11 +936,6 @@ test("StremioAddonCatalog: renders directory entries via Stremio.fetchAddonCatal
     const stored = JSON.parse(app.storage()["ntv.stremio-addons.v1"] ?? "[]") as StremioAddonInstance[];
     return stored.some((a) => a.transportUrl === newEntryUrl);
   });
-
-  // Empty directory state when no directory addon is installed.
-  const emptyDir = await openScreen({ name: "stremio-addon-catalog" });
-  await emptyDir.waitFor("No addon directories");
-  assertNoExplanatoryCopy(emptyDir.texts());
 });
 
 test("TorrentSettings: mode, external URL probe (OK & error), cache limit + live usage + Clear, upload limit, DHT & uTP", async () => {

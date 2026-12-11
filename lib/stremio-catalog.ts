@@ -4,6 +4,7 @@ import { batch, cleanup, computed, effect, signal, untracked } from "nsh";
 import { type Media, type MediaKind, Stremio, type StremioCatalogSpec, type StremioMetaPreview } from "ntv-native";
 import { latest } from "./cancel";
 import type { PagedList } from "./paged";
+import { formatStremioCatalogTitle, formatStremioType } from "./stremio-labels";
 import {
   catalogGenres,
   catalogRequiresSearch,
@@ -13,6 +14,8 @@ import {
 } from "./stremio-match";
 import { enabledStremioAddons, type StremioAddonInstance } from "../store/stremio";
 import { pinnedCatalogKey } from "../store/stremio-catalogs";
+
+export { formatStremioType };
 
 /** Extra parameters forwarded to `Stremio.fetchCatalog`. */
 export interface StremioCatalogExtra {
@@ -34,6 +37,9 @@ export interface StremioSearchTarget {
   addon: StremioAddonInstance;
   type: string;
   catalogId: string;
+  /** Raw manifest base title (`spec.name || spec.id`) for reactive formatting. */
+  rawTitle: string;
+  /** Disambiguated localized section title. */
   title: string;
   catalogKey: string;
   spec: StremioCatalogSpec;
@@ -42,6 +48,9 @@ export interface StremioSearchTarget {
 /** One grouped search result section produced by `searchStremioCatalogs`. */
 export interface StremioSearchSection {
   key: string;
+  /** Raw manifest base title (`spec.name || spec.id`) for reactive formatting. */
+  rawTitle: string;
+  /** Disambiguated localized section title. */
   title: string;
   catalogKey: string;
   instanceId: string;
@@ -82,14 +91,6 @@ const TV_LIKE_TYPES = new Set(["series", "tv", "channel", "anime"]);
 /** Infers NTV `MediaKind` from a Stremio type string when `preview.kind` is absent. */
 function inferMediaKind(stremioType: string): MediaKind {
   return TV_LIKE_TYPES.has(stremioType.trim().toLowerCase()) ? "tv" : "movie";
-}
-
-/** Formats a Stremio content type identifier for compact UI display (e.g. `movie` -> `Movie`, `tv` -> `TV`). */
-export function formatStremioType(type: string): string {
-  const trimmed = type.trim();
-  if (!trimmed) return "";
-  if (trimmed.toLowerCase() === "tv") return "TV";
-  return trimmed[0].toUpperCase() + trimmed.slice(1);
 }
 
 /**
@@ -294,37 +295,51 @@ export const discoverableStremioTypes = computed<string[]>(() => {
 
 /** All enabled Stremio catalogs that support search (including `search`-required catalogs). */
 export const searchableStremioCatalogs = computed<StremioSearchTarget[]>(() => {
-  const out: StremioSearchTarget[] = [];
+  const collected: Array<{
+    key: string;
+    addon: StremioAddonInstance;
+    type: string;
+    catalogId: string;
+    rawTitle: string;
+    spec: StremioCatalogSpec;
+  }> = [];
   const seen = new Set<string>();
   for (const addon of enabledStremioAddons()) {
-    const matching = addon.manifest.catalogs.filter(isSearchableCatalog);
-    if (matching.length === 0) continue;
-    const nameCounts = new Map<string, number>();
-    for (const spec of matching) {
-      const lower = catalogBaseTitle(spec).toLowerCase();
-      nameCounts.set(lower, (nameCounts.get(lower) ?? 0) + 1);
-    }
-    for (const spec of matching) {
+    for (const spec of addon.manifest.catalogs) {
+      if (!isSearchableCatalog(spec)) continue;
       const key = pinnedCatalogKey(addon.instanceId, spec.type, spec.id);
       if (seen.has(key)) continue;
       seen.add(key);
-      const base = catalogBaseTitle(spec);
-      const needsType = (nameCounts.get(base.toLowerCase()) ?? 0) > 1;
-      const sameAsAddon = base.toLowerCase() === addon.manifest.name.toLowerCase();
-      const parts = sameAsAddon ? [base] : [addon.manifest.name, base];
-      if (needsType) parts.push(formatStremioType(spec.type));
-      out.push({
+      collected.push({
         key,
         addon,
         type: spec.type,
         catalogId: spec.id,
-        title: parts.join(" · "),
-        catalogKey: stremioCatalogKey(addon.instanceId),
+        rawTitle: catalogBaseTitle(spec),
         spec,
       });
     }
   }
-  return out;
+  const labelEntries = collected.map((item) => ({
+    title: item.rawTitle,
+    type: item.type,
+    catalogId: item.catalogId,
+    instanceId: item.addon.instanceId,
+    addonName: item.addon.manifest.name,
+  }));
+  return collected.map((item, idx) => ({
+    key: item.key,
+    addon: item.addon,
+    type: item.type,
+    catalogId: item.catalogId,
+    rawTitle: item.rawTitle,
+    title: formatStremioCatalogTitle(labelEntries[idx], labelEntries, {
+      includeType: true,
+      includeAddonName: true,
+    }),
+    catalogKey: stremioCatalogKey(item.addon.instanceId),
+    spec: item.spec,
+  }));
 });
 
 /**
@@ -383,6 +398,7 @@ export async function searchStremioCatalogs(
       const target = targets[i];
       sections.push({
         key: target.key,
+        rawTitle: target.rawTitle,
         title: target.title,
         catalogKey: target.catalogKey,
         instanceId: target.addon.instanceId,

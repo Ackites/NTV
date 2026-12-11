@@ -4,10 +4,15 @@
 import { computed, effect, resource, untracked, View } from "nsh";
 import { t } from "../../lib/i18n";
 import { fetchStremioCatalogItems, stremioTokenForSignal } from "../../lib/stremio-catalog";
-import { stremioCatalogKey } from "../../lib/stremio-match";
+import { formatStremioCatalogTitle, type StremioCatalogLabelEntry } from "../../lib/stremio-labels";
+import { catalogRequiresSearch, stremioCatalogKey } from "../../lib/stremio-match";
 import { nav, openMedia } from "../../nav";
 import { addonByInstanceId } from "../../store/stremio";
-import type { PinnedStremioCatalog } from "../../store/stremio-catalogs";
+import {
+  enabledPinnedStremioCatalogs,
+  pinnedCatalogKey,
+  type PinnedStremioCatalog,
+} from "../../store/stremio-catalogs";
 import { Empty, GUTTER_X, PosterSkeleton, SectionHeader } from "../../ui";
 import { POSTER_TILE, ScrollRow } from "../MediaRow";
 import { PosterTile } from "../MediaTiles";
@@ -51,6 +56,59 @@ export function StremioCatalogRow(props: StremioCatalogRowProps) {
     if (page() || page.error()) untracked(() => props.onSettled?.());
   });
 
+  const displayTitle = computed(() => {
+    const current = props.catalog;
+    const owner = addon();
+    const siblings: StremioCatalogLabelEntry[] = [];
+    const seen = new Set<string>();
+
+    // Include every active pinned row so cross-addon collisions disambiguate with addonName.
+    for (const pinned of enabledPinnedStremioCatalogs()) {
+      const pinnedOwner = addonByInstanceId(pinned.instanceId);
+      if (pinnedOwner && !pinnedOwner.enabled) continue;
+      const key = pinnedCatalogKey(pinned.instanceId, pinned.type, pinned.catalogId);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      siblings.push({
+        title: pinned.title,
+        type: pinned.type,
+        catalogId: pinned.catalogId,
+        instanceId: pinned.instanceId,
+        addonName: pinnedOwner?.manifest.name ?? null,
+      });
+    }
+
+    // Also include the owning addon's browsable catalogs so same-addon same-type collisions
+    // (e.g. `year` vs `imdbRating`) stay clearly labeled even when only one is pinned.
+    if (owner) {
+      for (const spec of owner.manifest.catalogs) {
+        if (catalogRequiresSearch(spec) || spec.extra.some((extra) => extra.isRequired)) continue;
+        const key = pinnedCatalogKey(owner.instanceId, spec.type, spec.id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        siblings.push({
+          title: spec.name?.trim() || spec.id,
+          type: spec.type,
+          catalogId: spec.id,
+          instanceId: owner.instanceId,
+          addonName: owner.manifest.name,
+        });
+      }
+    }
+
+    return formatStremioCatalogTitle(
+      {
+        title: current.title,
+        type: current.type,
+        catalogId: current.catalogId,
+        instanceId: current.instanceId,
+        addonName: owner?.manifest.name ?? null,
+      },
+      siblings,
+      { includeType: true },
+    );
+  });
+
   const openDiscover = () => {
     const c = props.catalog;
     nav.push({
@@ -58,7 +116,7 @@ export function StremioCatalogRow(props: StremioCatalogRowProps) {
       instanceId: c.instanceId,
       type: c.type,
       catalogId: c.catalogId,
-      title: c.title,
+      title: displayTitle(),
     });
   };
 
@@ -70,7 +128,7 @@ export function StremioCatalogRow(props: StremioCatalogRowProps) {
         when={!isEmpty()}
         else={
           <View class="gap-3">
-            <SectionHeader title={props.catalog.title} action={t("stremio.more")} onAction={openDiscover} />
+            <SectionHeader title={displayTitle()} action={t("stremio.more")} onAction={openDiscover} />
             <View class={GUTTER_X}>
               <Empty mini icon="film" title={t("stremio.noItems")} />
             </View>
@@ -78,7 +136,7 @@ export function StremioCatalogRow(props: StremioCatalogRowProps) {
         }
       >
         <ScrollRow
-          title={props.catalog.title}
+          title={displayTitle()}
           action={t("stremio.more")}
           onMore={openDiscover}
           error={page.error()}
