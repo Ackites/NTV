@@ -20,6 +20,11 @@
       android:name="com.ntv.player.NtvInit"
       android:authorities="${applicationId}.ntv-init"
       android:exported="false" />
+    <provider
+      android:name="com.ntv.player.NtvExportProvider"
+      android:authorities="${applicationId}.ntv.export"
+      android:exported="false"
+      android:grantUriPermissions="true" />
     <service
       android:name="com.ntv.player.NtvPlaybackService"
       android:exported="false"
