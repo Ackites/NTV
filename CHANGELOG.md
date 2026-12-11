@@ -2,6 +2,46 @@
 
 The release notes of each version, newest first. A version's section here becomes its GitHub release notes (`tools/release-notes.mjs`, used by the release workflow); a version without an entry falls back to the notes GitHub generates from the commits. Format: [Keep a Changelog](https://keepachangelog.com), [semantic versions](https://semver.org).
 
+## 1.2.0 - 2026-12-11
+
+Full Stremio Protocol v3 addon ecosystem, native P2P BitTorrent and external Stremio Streaming Server support, external subtitles and playback controls during DLNA casting, smoother online HLS playback, a fluid UI-thread stills lightbox carousel, and formatted Markdown release notes in the in-app updater.
+
+### Added
+
+- **Stremio Protocol v3 addon ecosystem**: Install and manage multiple Stremio addon instances via `stremio://` deep links, `/manifest.json` URLs, native `manifest.config[]` forms, or hosted in-app WebView configuration, with secret URL redaction and 1-tap Cinemeta and OpenSubtitles v3 presets. Browse composable pinned Home catalog rows, a dedicated Discover page (type/catalog/genre filters), unified parallel Search, and `addon_catalog` directories.
+- **Dual-pipeline playback, Douban-to-IMDb bridge, subtitles & live streams**: Unified `StreamPicker` brings NTV playback sources and Stremio streams together with `bingeGroup` auto-next episode continuity. A cached Douban-to-IMDb bridge (Cinemeta with optional TMDB fallback) lets Stremio addons resolve titles discovered from Douban. Runtime Stremio subtitle loading adds strict header isolation, transparent gzip decompression, format/language sniffing, and OpenSubtitles 64-bit `videoHash` matching. Also adds Live TV playback (`LIVE` badge with VOD-only controls hidden), extensionless HTTP(S) HLS/DASH probing, and direct `rtmp`/`rtsp`/`ftp` playback.
+- **Native P2P BitTorrent & external Stremio server**: Built-in Rust BitTorrent streaming (`librqbit`, lazily initialized with zero overhead when unused) with a token-gated loopback HTTP Range server, configurable cache limit with LRU eviction, upload rate limit, DHT/uTP toggles, and a live peer/speed/buffer HUD in the player, plus an optional External Stremio Streaming Server mode.
+- **DLNA casting external subtitles & playback controls**: Cast external subtitles from Quark Drive, WebDAV, SMB, and Stremio addons by transcoding text formats (`SRT`/`ASS`/`SSA`/`VTT`/`LRC`/`SMI`/`TTML` with CJK/legacy charset detection) into proxied UTF-8 `.srt` streams via DIDL-Lite and `CaptionInfo.sec` (with strict-TV fallback retry, header isolation, and Quark Drive MKV container detection). Cast mode now supports live external subtitle switching, capability-gated playback speed, skip intro/outro, and fullscreen episode selection.
+
+### Changed
+
+- **Fluid fullscreen stills lightbox carousel**: Rebuilt the stills lightbox on a UI-thread horizontal carousel with critically damped spring physics, rubber-band edge resistance, pre-mounted adjacent slides, lookahead image prefetch, wheel and keyboard paging, and one-tap retry on failed image loads.
+
+### Fixed
+
+- **Online HLS & Apple CMS playback smoothness**: Resolved keep-alive stalls triggered by `Content-Range: .../*` responses in the local media proxy, increased libmpv demuxer readahead with transient upstream retries, throttled noisy bitrate/FPS telemetry updates, and added bounded VOD HLS segment ahead-prefetch.
+- **In-app update changelog rendering**: Render release notes on the update screen as formatted Markdown (`TextView`) with theme-aware contrast, CRLF normalization, locale fallback, and safe `http(s)` links instead of raw plain text.
+
+---
+
+新增完整 Stremio Protocol v3 插件生态、原生 P2P BitTorrent 与外部 Stremio 流媒体服务支持、DLNA 投屏外挂字幕与播控能力，优化在线 HLS 播放流畅度与全屏剧照灯箱切换体验，并修复应用内更新页的 Markdown 渲染。
+
+### 新增
+
+- **Stremio Protocol v3 插件生态**：支持多实例安装与管理 Stremio 插件，支持 `stremio://` 深链与 `/manifest.json` 自动识别、原生 `manifest.config[]` 表单及应用内 WebView 托管配置、敏感链接脱敏与 Cinemeta / OpenSubtitles v3 一键预设；支持将 Stremio 分类固定到首页、独立发现页（类型/目录/题材筛选）、统一并行搜索与 `addon_catalog` 目录浏览。
+- **双管线选源、豆瓣-IMDb 桥接、实时字幕与直播流**：`StreamPicker` 融合 NTV 播放源与 Stremio 流并支持 `bingeGroup` 自动续播；内置带缓存的豆瓣转 IMDb 桥接（Cinemeta 及可选 TMDB 回退），让豆瓣发现的影视可直接匹配 Stremio 资源；支持播放期实时注入 Stremio 字幕（严格请求头隔离、gzip 解压、格式/语言嗅探与 OpenSubtitles 64 位 `videoHash` 匹配）；新增直播播放（`LIVE` 徽标并隐藏点播专属控件）、无后缀 HTTP(S) HLS/DASH 探测及 `rtmp`/`rtsp`/`ftp` 直连播放。
+- **原生 P2P BitTorrent 与外部 Stremio 服务**：内置 Rust BitTorrent 流式播放引擎（`librqbit`，未使用时零线程/零内存开销），提供随机令牌鉴权的本机回环 HTTP Range 服务、LRU 缓存配额管理、上传限速、DHT/uTP 开关及播放器实时节点/速度/缓冲 HUD，同时支持切换至外部 Stremio Streaming Server。
+- **DLNA 投屏外挂字幕与播控**：支持夸克网盘、WebDAV、SMB 与 Stremio 外挂字幕投屏，自动将 `SRT`/`ASS`/`SSA`/`VTT`/`LRC`/`SMI`/`TTML`（含 CJK/传统编码识别）转码为代理 UTF-8 `.srt`，通过 DIDL-Lite 与 `CaptionInfo.sec` 下发（含严格电视兼容回退、请求头隔离与夸克 MKV 容器识别）；投屏浮层新增外挂字幕切换、按设备能力自适应的倍速控制、跳过片头片尾与全屏选集。
+
+### 改进
+
+- **全屏剧照灯箱丝滑轮播**：重写为原生 UI 线程横向轮播，具备临界阻尼弹簧物理、边缘橡皮筋阻尼、相邻剧照预挂载、前瞻预取、滚轮/键盘翻页与加载失败重试。
+
+### 修复
+
+- **在线 HLS 与苹果 CMS 播放流畅度**：修复本地媒体代理中 `Content-Range: .../*` 配合长连接导致的卡顿，调优 libmpv 预读与上游瞬态重试，节流码率/帧率遥测上报，并为点播 HLS 增加有界分片前瞻预取。
+- **应用内更新日志渲染**：将更新页纯文本展示改为原生 Markdown 渲染（`TextView`），匹配深浅主题对比度，规范换行符与语言回退，并支持安全打开 `http(s)` 链接。
+
 ## 1.1.0 - 2026-12-10
 
 Unified LGPL libmpv playback engine, broader container/subtitle and optical disc support, full-screen stills lightbox, NSH 0.9.0 with a full-stack performance overhaul, and downloaded-video DLNA casting fixes.
