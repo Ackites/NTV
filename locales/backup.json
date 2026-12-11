@@ -123,5 +123,213 @@
   "backup.export_io": {
     "en": "Failed to write backup file: %{reason}",
     "zh": "写入备份文件失败：%{reason}"
+  },
+  "backup.title": {
+    "en": "Backup & Sync",
+    "zh": "备份与同步"
+  },
+  "backup.localBackup": {
+    "en": "Local Backup",
+    "zh": "本地备份"
+  },
+  "backup.export": {
+    "en": "Export",
+    "zh": "导出"
+  },
+  "backup.exportAndShare": {
+    "en": "Export & Share",
+    "zh": "导出并分享"
+  },
+  "backup.import": {
+    "en": "Import",
+    "zh": "导入"
+  },
+  "backup.includeCredentials": {
+    "en": "Include credentials",
+    "zh": "包含凭据"
+  },
+  "backup.passphrase": {
+    "en": "Passphrase",
+    "zh": "口令"
+  },
+  "backup.passphrasePlaceholder": {
+    "en": "Enter passphrase",
+    "zh": "输入口令"
+  },
+  "backup.confirmPassphrase": {
+    "en": "Confirm passphrase",
+    "zh": "确认口令"
+  },
+  "backup.confirmPassphrasePlaceholder": {
+    "en": "Re-enter passphrase",
+    "zh": "再次输入口令"
+  },
+  "backup.passphraseRequired": {
+    "en": "Passphrase required",
+    "zh": "需要口令"
+  },
+  "backup.passphraseMismatch": {
+    "en": "Passphrases do not match",
+    "zh": "两次输入的口令不一致"
+  },
+  "backup.exporting": {
+    "en": "Exporting",
+    "zh": "导出中"
+  },
+  "backup.exported": {
+    "en": "Exported",
+    "zh": "已导出"
+  },
+  "backup.exportedTo": {
+    "en": "Saved to %{path}",
+    "zh": "已保存至 %{path}"
+  },
+  "backup.copiedFallback": {
+    "en": "Copied to clipboard",
+    "zh": "已复制到剪贴板"
+  },
+  "backup.exportFailed": {
+    "en": "Export failed: %{reason}",
+    "zh": "导出失败：%{reason}"
+  },
+  "backup.importing": {
+    "en": "Importing",
+    "zh": "导入中"
+  },
+  "backup.importMode": {
+    "en": "Import mode",
+    "zh": "导入方式"
+  },
+  "backup.modeMerge": {
+    "en": "Merge",
+    "zh": "合并"
+  },
+  "backup.modeReplace": {
+    "en": "Replace",
+    "zh": "覆盖"
+  },
+  "backup.imported": {
+    "en": "Imported",
+    "zh": "已导入"
+  },
+  "backup.importedCount.one": {
+    "en": "Restored %{count} section",
+    "zh": "已恢复 %{count} 项配置"
+  },
+  "backup.importedCount.other": {
+    "en": "Restored %{count} sections",
+    "zh": "已恢复 %{count} 项配置"
+  },
+  "backup.importFailed": {
+    "en": "Import failed: %{reason}",
+    "zh": "导入失败：%{reason}"
+  },
+  "backup.decryptTitle": {
+    "en": "Encrypted backup",
+    "zh": "加密备份"
+  },
+  "backup.webdavSync": {
+    "en": "WebDAV Sync",
+    "zh": "WebDAV 同步"
+  },
+  "backup.serverUrl": {
+    "en": "Server URL",
+    "zh": "服务器地址"
+  },
+  "backup.serverUrlPlaceholder": {
+    "en": "https://dav.example.com/ntv/",
+    "zh": "https://dav.example.com/ntv/"
+  },
+  "backup.username": {
+    "en": "Username",
+    "zh": "用户名"
+  },
+  "backup.usernamePlaceholder": {
+    "en": "Username",
+    "zh": "用户名"
+  },
+  "backup.password": {
+    "en": "Password",
+    "zh": "密码"
+  },
+  "backup.passwordPlaceholder": {
+    "en": "Password",
+    "zh": "密码"
+  },
+  "backup.remotePath": {
+    "en": "Remote path",
+    "zh": "远程路径"
+  },
+  "backup.remotePathPlaceholder": {
+    "en": "ntv-backup.json",
+    "zh": "ntv-backup.json"
+  },
+  "backup.test": {
+    "en": "Test",
+    "zh": "测试"
+  },
+  "backup.testing": {
+    "en": "Testing",
+    "zh": "测试中"
+  },
+  "backup.connectionOk": {
+    "en": "Connected",
+    "zh": "连接正常"
+  },
+  "backup.connectionFailed": {
+    "en": "Connection failed: %{reason}",
+    "zh": "连接失败：%{reason}"
+  },
+  "backup.syncNow": {
+    "en": "Sync now",
+    "zh": "立即同步"
+  },
+  "backup.syncing": {
+    "en": "Syncing",
+    "zh": "同步中"
+  },
+  "backup.autoSync": {
+    "en": "Auto-sync",
+    "zh": "自动同步"
+  },
+  "backup.lastSync": {
+    "en": "Last sync",
+    "zh": "上次同步"
+  },
+  "backup.neverSynced": {
+    "en": "Never",
+    "zh": "从未同步"
+  },
+  "backup.synced": {
+    "en": "Synced",
+    "zh": "已同步"
+  },
+  "backup.syncFailed": {
+    "en": "Sync failed: %{reason}",
+    "zh": "同步失败：%{reason}"
+  },
+  "backup.encrypted": {
+    "en": "Encrypted",
+    "zh": "已加密"
+  },
+  "backup.plain": {
+    "en": "Plain",
+    "zh": "明文"
+  },
+  "backup.cancel": {
+    "en": "Cancel",
+    "zh": "取消"
+  },
+  "backup.confirm": {
+    "en": "Confirm",
+    "zh": "确认"
+  },
+  "backup.invalidFormat": {
+    "en": "Invalid backup file",
+    "zh": "无效的备份文件"
+  },
+  "backup.syncConflict": {
+    "en": "Sync conflict",
+    "zh": "同步冲突"
   }
 }

@@ -243,5 +243,73 @@
   "player.cast": {
     "en": "Cast",
     "zh": "投屏"
+  },
+  "player.secondary_subtitle": {
+    "en": "Secondary subtitles",
+    "zh": "第二字幕"
+  },
+  "player.audio_lang": {
+    "en": "Default audio",
+    "zh": "默认音轨"
+  },
+  "player.subtitle_lang": {
+    "en": "Default subtitles",
+    "zh": "默认字幕"
+  },
+  "player.secondary_subtitle_lang": {
+    "en": "Default secondary",
+    "zh": "默认第二字幕"
+  },
+  "player.lang_auto": {
+    "en": "Auto",
+    "zh": "自动"
+  },
+  "player.lang_original": {
+    "en": "Original",
+    "zh": "原声"
+  },
+  "player.lang_zh_hans": {
+    "en": "Chinese (Simplified)",
+    "zh": "简体中文"
+  },
+  "player.lang_zh_hant": {
+    "en": "Chinese (Traditional)",
+    "zh": "繁体中文"
+  },
+  "player.lang_zh": {
+    "en": "Chinese",
+    "zh": "中文"
+  },
+  "player.lang_en": {
+    "en": "English",
+    "zh": "英语"
+  },
+  "player.lang_ja": {
+    "en": "Japanese",
+    "zh": "日语"
+  },
+  "player.lang_ko": {
+    "en": "Korean",
+    "zh": "韩语"
+  },
+  "player.audio_night_mode": {
+    "en": "Night mode",
+    "zh": "夜间模式"
+  },
+  "player.chapters": {
+    "en": "Chapters",
+    "zh": "章节"
+  },
+  "player.chapter_number": {
+    "en": "Chapter %{index}",
+    "zh": "第 %{index} 章"
+  },
+  "player.prev_chapter": {
+    "en": "Previous chapter",
+    "zh": "上一章节"
+  },
+  "player.next_chapter": {
+    "en": "Next chapter",
+    "zh": "下一章节"
   }
 }

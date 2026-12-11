@@ -219,5 +219,81 @@
   "torrent.streamFailed": {
     "en": "P2P stream failed: %{reason}",
     "zh": "P2P 流启动失败：%{reason}"
+  },
+  "torrent.open": {
+    "en": "Open Torrent",
+    "zh": "打开种子"
+  },
+  "torrent.openTitle": {
+    "en": "Open Magnet / Torrent",
+    "zh": "打开磁力 / 种子"
+  },
+  "torrent.magnetPlaceholder": {
+    "en": "magnet:?xt=urn:btih:...",
+    "zh": "magnet:?xt=urn:btih:..."
+  },
+  "torrent.pickFile": {
+    "en": "Pick .torrent",
+    "zh": "选择 .torrent 文件"
+  },
+  "torrent.inspect": {
+    "en": "Inspect",
+    "zh": "解析"
+  },
+  "torrent.inspecting": {
+    "en": "Inspecting",
+    "zh": "解析中"
+  },
+  "torrent.play": {
+    "en": "Play",
+    "zh": "播放"
+  },
+  "torrent.playing": {
+    "en": "Starting playback",
+    "zh": "正在准备播放"
+  },
+  "torrent.files": {
+    "en": "Files",
+    "zh": "文件列表"
+  },
+  "torrent.fileCount.one": {
+    "en": "%{count} file",
+    "zh": "%{count} 个文件"
+  },
+  "torrent.fileCount.other": {
+    "en": "%{count} files",
+    "zh": "%{count} 个文件"
+  },
+  "torrent.videoCount.one": {
+    "en": "%{count} video",
+    "zh": "%{count} 个视频"
+  },
+  "torrent.videoCount.other": {
+    "en": "%{count} videos",
+    "zh": "%{count} 个视频"
+  },
+  "torrent.privateTorrent": {
+    "en": "Private",
+    "zh": "私有种子"
+  },
+  "torrent.noVideos": {
+    "en": "No video files",
+    "zh": "没有视频文件"
+  },
+  "torrent.inspectFailed": {
+    "en": "Inspect failed: %{reason}",
+    "zh": "解析失败：%{reason}"
+  },
+  "torrent.unsupportedExternalPrivate": {
+    "en": "Private torrents require embedded mode",
+    "zh": "私有种子需使用内置模式"
+  },
+  "torrent.invalidSource": {
+    "en": "Invalid magnet link or torrent file",
+    "zh": "无效的磁力链接或种子文件"
+  },
+  "torrent.fileTooLarge": {
+    "en": "Torrent file exceeds size limit",
+    "zh": "种子文件超出大小限制"
   }
 }

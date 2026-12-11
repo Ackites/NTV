@@ -67,6 +67,10 @@ export type Route =
   | { name: "stremio-configure"; url: string; instanceId?: string; title?: string }
   | { name: "stremio-addon-catalog"; instanceId?: string; type?: string; catalogId?: string; title?: string }
   | { name: "torrent-settings" }
+  /** Opening a magnet link or `.torrent` file directly to inspect and play multi-file torrents. */
+  | { name: "torrent-open"; uri?: string; filePath?: string; title?: string }
+  /** Local encrypted/plain backup export/import and WebDAV cross-device sync. */
+  | { name: "backup-sync" }
   /** Stremio catalog discovery with type, catalog, and genre filtering plus infinite pagination. */
   | { name: "stremio-discover"; instanceId?: string; type?: string; catalogId?: string; genre?: string; title?: string }
   /** A ranking page: the media library plugin id, the ranking id and its name. */
@@ -110,6 +114,7 @@ const SIDEBAR_ROUTE_NAMES = [
   "plugins",
   "stremio-addons",
   "torrent-settings",
+  "backup-sync",
   "language",
   "about",
 ] as const;
@@ -126,6 +131,7 @@ const PANE_ROUTE_NAMES = [
   "stremio-addon",
   "stremio-configure",
   "stremio-addon-catalog",
+  "torrent-open",
   "app-update",
   "licenses",
   "license",

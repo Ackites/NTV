@@ -100,6 +100,10 @@ export function renderRoute(route: Route): JSX.Element {
       );
     case "torrent-settings":
       return <TorrentSettings />;
+    case "torrent-open":
+      return null; // Wired in Wave 3
+    case "backup-sync":
+      return null; // Wired in Wave 3
     case "stremio-discover":
       return (
         <StremioDiscover

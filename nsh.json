@@ -18,7 +18,19 @@
     "ext/ntv-torrent"
   ],
   "schemes": [
-    "stremio"
+    "stremio",
+    "magnet"
+  ],
+  "fileTypes": [
+    {
+      "name": "BitTorrent",
+      "extensions": [
+        "torrent"
+      ],
+      "mimeTypes": [
+        "application/x-bittorrent"
+      ]
+    }
   ],
   "android": {
     "launchScreen": {
