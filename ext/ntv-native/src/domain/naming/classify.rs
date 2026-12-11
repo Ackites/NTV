@@ -1,5 +1,6 @@
 //! One directory level -> recognized works (movies, series, season folders, Blu-ray/DVD discs),
-//! subdirectories to descend into, and paired sidecar subtitles (shared by WebDAV, SMB, and drives).
+//! subdirectories to descend into, paired sidecar subtitles, and paired sidecar cover images
+//! (shared by WebDAV, SMB, and drives).
 //!
 //! Heuristic invariants:
 //! - A directory containing a `BDMV` or `VIDEO_TS` folder is a single disc work (plugin locates
@@ -7,17 +8,22 @@
 //! - Videos group by `(episodic, season, normalized title, movie year)`; extras/trailers/samples are
 //!   dropped (samples also detected by size: `< 1/10` of largest file and `< 1 GiB`, movies only).
 //! - Files with no parsed title (`2026.2160p.mkv`, `第05集.mp4`) inherit the folder's title/year;
-//!   generic filing folders (`电影`, `影视`, `来自：分享`) are never promoted as titles.
+//!   generic filing folders (`电影`, `影视`, `来自：分享`) are never promoted as titles, and when
+//!   no folder title is usable the video falls back to its raw filename stem instead of being dropped.
 //! - Episodic files become series (one line per version, ordered by episode); movies get one line per
 //!   version with multi-part files (`CD1`, `上`/`下`) merged into one line.
 //! - Single-work directories promote a richer folder name to title and demote the filename to alias.
 //! - Season subfolders (`Season 1`, `第2季`) become season works referencing `folder`; subtitle
 //!   folders (`Subs`, `字幕`) return in `subtitle_folders` for a second-pass `detail()` pairing.
+//! - Sidecar cover images (`.jpg`, `.jpeg`, `.png`, `.webp`) pair by exact video/season-folder stem
+//!   first, then directory-level cover names (`poster.*`, `cover.*`, etc.) for single-work or disc
+//!   directories.
 
 use std::collections::HashMap;
 
 use serde::Serialize;
 
+use super::covers;
 use super::parse::{ParsedName, parse_name};
 use super::subtitles::{WorkSubtitle, attach};
 use super::words::{has_cjk, is_generic_folder, is_skipped_folder, is_subtitle_folder, normalize};
@@ -66,6 +72,9 @@ pub struct Work {
     pub context: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub disc: bool,
+    /// Sidecar cover image entry index in `entries`, when paired by [`covers::attach`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<usize>,
     pub lines: Vec<WorkLine>,
 }
 
@@ -139,7 +148,7 @@ fn is_disc_marker(entry: &ShelfEntry) -> bool {
 pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
     let context = Context::new(folder);
     if entries.iter().any(is_disc_marker) {
-        let works = context
+        let mut works: Vec<Work> = context
             .named()
             .map(|c| Work {
                 key: "disc".into(),
@@ -151,6 +160,7 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
             })
             .into_iter()
             .collect();
+        covers::attach(&mut works, entries);
         return Shelf {
             works,
             ..Default::default()
@@ -189,6 +199,7 @@ pub fn classify(folder: &str, entries: &[ShelfEntry]) -> Shelf {
             }
         }
     }
+    covers::attach(&mut works, entries);
     works.sort_by_cached_key(|w| (normalize(&w.title), w.season));
     Shelf {
         works,
@@ -224,13 +235,33 @@ fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
         {
             continue;
         }
-        let (title, aliases, from_folder, folder_year) = if parsed.title.is_empty() {
+        let (title, aliases, from_folder, folder_year, episodic) = if parsed.title.is_empty() {
             match context.named() {
-                Some(c) => (c.title.clone(), c.aliases.clone(), true, c.year.clone()),
-                None => continue,
+                Some(c) => (
+                    c.title.clone(),
+                    c.aliases.clone(),
+                    true,
+                    c.year.clone(),
+                    episodic,
+                ),
+                None => {
+                    let stem = raw_stem(&e.name);
+                    if stem.is_empty() {
+                        continue;
+                    }
+                    // Preserve standalone/unlabeled non-media videos in generic folders under
+                    // their raw filename stem instead of silently dropping them.
+                    (stem.to_owned(), Vec::new(), false, None, false)
+                }
             }
         } else {
-            (parsed.title.clone(), parsed.aliases.clone(), false, None)
+            (
+                parsed.title.clone(),
+                parsed.aliases.clone(),
+                false,
+                None,
+                episodic,
+            )
         };
         let season = episodic
             .then(|| parsed.season.or(context.parsed.season))
@@ -240,7 +271,7 @@ fn group_videos(context: &Context, entries: &[ShelfEntry]) -> Vec<Group> {
         let key = (
             episodic,
             season,
-            normalize(&title),
+            normalized_key(&title),
             (!episodic).then(|| year.clone()).flatten(),
         );
         let slot = *index.entry(key).or_insert_with(|| {
@@ -378,8 +409,26 @@ fn season_folder(context: &Context, name: &str) -> Option<Work> {
     })
 }
 
+fn raw_stem(name: &str) -> &str {
+    let trimmed = name.trim();
+    trimmed
+        .rsplit_once('.')
+        .filter(|(stem, _)| !stem.is_empty())
+        .map_or(trimmed, |(stem, _)| stem)
+        .trim()
+}
+
+fn normalized_key(title: &str) -> String {
+    let normalized = normalize(title);
+    if normalized.is_empty() {
+        title.to_lowercase()
+    } else {
+        normalized
+    }
+}
+
 fn work_of(group: Group) -> Work {
-    let normalized = normalize(&group.title);
+    let normalized = normalized_key(&group.title);
     let (kind, key, title, lines) = if group.episodic {
         let title = group.season.map_or_else(
             || group.title.clone(),

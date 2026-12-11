@@ -31,6 +31,7 @@ impl Shares for Nas {
             ("影视", "") => Some(vec![
                 entry("肖申克的救赎 (1994).chs.srt", false, 10),
                 entry("肖申克的救赎 (1994).mkv", false, 8 << 30),
+                entry("肖申克的救赎 (1994).jpg", false, 20_000),
                 entry("请回答1988", true, 0),
                 entry("阿凡达 BluRay", true, 0),
                 entry("教父 DVD", true, 0),
@@ -41,17 +42,21 @@ impl Shares for Nas {
             ("影视", "纪录片/地球脉动 (2006)") => Some(vec![
                 entry("Planet.Earth.S01E01.1080p.mkv", false, 1 << 30),
                 entry("Planet.Earth.S01E02.1080p.mkv", false, 1 << 30),
+                entry("cover.png", false, 18_000),
             ]),
             ("影视", "请回答1988") => Some(vec![
                 entry("Season 2", true, 0),
+                entry("Season 2.jpg", false, 15_000),
                 entry("第01集.chs.ass", false, 10),
                 entry("第01集.mkv", false, 1 << 30),
                 entry("第02集.mkv", false, 1 << 30),
                 entry("第10集.mkv", false, 1 << 30),
             ]),
-            ("影视", "阿凡达 BluRay") => {
-                Some(vec![entry("BDMV", true, 0), entry("CERTIFICATE", true, 0)])
-            }
+            ("影视", "阿凡达 BluRay") => Some(vec![
+                entry("BDMV", true, 0),
+                entry("CERTIFICATE", true, 0),
+                entry("poster.webp", false, 12_000),
+            ]),
             ("影视", "阿凡达 BluRay/BDMV") => Some(vec![entry("STREAM", true, 0)]),
             ("影视", "阿凡达 BluRay/BDMV/STREAM") => Some(vec![
                 entry("00001.m2ts", false, 2_000_000_000),
@@ -280,4 +285,72 @@ fn smb_guest_sends_no_credentials() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn smb_sidecar_covers_attach_credential_free_urls() {
+    let (_nas, s) = services();
+    let p = smb("smb://nas.local/影视/", "u", "p");
+    let browse = |path: &str| {
+        block_on(source::browse(&p, s.clone(), path))
+            .unwrap()
+            .unwrap()
+    };
+
+    let root = browse("");
+    let movie_poster = root.items[0].poster.as_deref().expect("movie sidecar");
+    assert!(
+        movie_poster
+            .ends_with("%E8%82%96%E7%94%B3%E5%85%8B%E7%9A%84%E6%95%91%E8%B5%8E%20(1994).jpg"),
+        "{movie_poster}"
+    );
+    let movie_detail = block_on(source::detail(&p, s.clone(), &root.items[0].id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(movie_detail.item.poster.as_deref(), Some(movie_poster));
+
+    let show_dir = root
+        .folders
+        .iter()
+        .find(|f| f.name == "请回答1988")
+        .unwrap();
+    let show = browse(&show_dir.path);
+    let season2 = show
+        .items
+        .iter()
+        .find(|i| i.title == "请回答1988 第2季")
+        .unwrap();
+    let season_poster = season2.poster.as_deref().expect("season sidecar");
+    assert!(
+        season_poster.ends_with("/Season%202.jpg"),
+        "{season_poster}"
+    );
+
+    let disc_dir = root
+        .folders
+        .iter()
+        .find(|f| f.name == "阿凡达 BluRay")
+        .unwrap();
+    let disc_poster = browse(&disc_dir.path).items[0]
+        .poster
+        .as_deref()
+        .expect("disc folder cover")
+        .to_owned();
+    assert!(disc_poster.ends_with("/poster.webp"), "{disc_poster}");
+
+    let docs = block_on(source::search(&p, s, "地球脉动", 1)).unwrap();
+    let docs_poster = docs.items[0].poster.as_deref().expect("tv folder cover");
+    assert!(docs_poster.ends_with("/cover.png"), "{docs_poster}");
+
+    for poster in [
+        movie_poster,
+        season_poster,
+        disc_poster.as_str(),
+        docs_poster,
+    ] {
+        assert!(poster.starts_with("smb://nas.local/"));
+        assert!(!poster.contains('@'), "credentials leaked: {poster}");
+        assert!(!poster.contains("Basic"), "auth leaked: {poster}");
+        assert!(!poster.contains("dTpw"), "base64 auth leaked: {poster}");
+    }
 }

@@ -7,3 +7,4 @@ pub mod resolver;
 pub mod runtime;
 pub mod source;
 pub mod theme;
+pub mod web_meta;

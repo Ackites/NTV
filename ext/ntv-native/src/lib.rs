@@ -38,7 +38,7 @@ use std::{collections::BTreeMap, future::Future};
 
 use nsh_core::prelude::*;
 
-pub use application::{builtins::BuiltinPlugin, runtime::PluginRef};
+pub use application::{builtins::BuiltinPlugin, runtime::PluginRef, web_meta::PageMeta};
 pub use domain::{
     Appearance, BrowsePage, BuiltinSection, Capability, ConfigField, ConfigLevel, ConfigOption,
     Episode, Fact, FieldKind, GlassSpec, LoginKind, LoginPoll, LoginSpec, LoginStatus, Media,
@@ -49,7 +49,7 @@ pub use domain::{
 
 use crate::i18n::tr;
 use application::{
-    builtins, catalog, login, resolver, runtime, runtime::PluginError, source, theme,
+    builtins, catalog, login, resolver, runtime, runtime::PluginError, source, theme, web_meta,
 };
 use infrastructure::{
     http,
@@ -252,6 +252,17 @@ impl Resolvers {
         run!(plugin, "resolver.resolve", |p, s| resolver::resolve(
             &p, s, &url
         ))
+    }
+
+    /// Fetches HTML metadata (`og:title`/`twitter:title`/`<title>` and `og:image`/`twitter:image`)
+    /// for `url`, returning `isHtml: false` immediately for direct video/audio/playlist responses.
+    pub async fn fetch_page_meta(url: String, cancel: Option<String>) -> Result<PageMeta, String> {
+        web_meta::fetch(url, cancel).await
+    }
+
+    /// Cancels an in-flight `Resolvers.fetchPageMeta` call carrying `token`.
+    pub fn cancel(token: String) {
+        web_meta::cancel(&token);
     }
 }
 

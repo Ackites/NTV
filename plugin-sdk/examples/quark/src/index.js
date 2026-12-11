@@ -270,6 +270,17 @@ function remarksOf(w) {
 }
 
 /**
+ * Sidecar cover reference (`fid:<id>`, credential-free): the host resolves it via `source.resolve` at fetch time.
+ * @param {NTV.Work} work
+ * @param {{ fid: string }[]} entries
+ */
+function coverUrl(work, entries) {
+  const index = /** @type {NTV.Work & { cover?: number }} */ (work).cover;
+  const fid = index !== undefined ? entries[index]?.fid : undefined;
+  return fid ? PLAY + fid : undefined;
+}
+
+/**
  * Classifying one directory (the host's media.classify, sharing rules with the other storage plugins) → the films recognized and the subdirectories to descend into.
  * @param {string} fid the directory id
  * @param {string} name the directory's name (an empty string for the root)
@@ -283,6 +294,7 @@ function shelve(fid, name, entries) {
     year: w.year,
     kind: w.kind,
     aliases: w.aliases,
+    poster: coverUrl(w, entries),
     remarks: remarksOf(w),
   }));
   return { items, folders: shelf.folders.map((i) => entries[i]) };
@@ -410,7 +422,14 @@ async function detail(id) {
   const { entries, works } = await shelveWithSubtitles(ref.fid, ref.name);
   const work = ref.key ? works.find((w) => w.key === ref.key) : primary(works);
   if (!work) return null;
-  const base = { id, title: work.title, year: work.year, kind: work.kind, aliases: work.aliases };
+  const base = {
+    id,
+    title: work.title,
+    year: work.year,
+    kind: work.kind,
+    aliases: work.aliases,
+    poster: coverUrl(work, entries),
+  };
   if (work.disc) {
     const main = await discMain(ref.fid);
     return main ? { ...base, lines: [{ name: i18n.pick({ en: "Disc", zh: "原盘" }), episodes: [episode(main.fid, i18n.pick({ en: "Feature", zh: "正片" }))] }] } : null;

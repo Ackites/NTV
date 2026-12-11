@@ -70,6 +70,7 @@ fn listing(path: &str) -> Option<String> {
         "" => vec![
             ("/dav/影视/".to_owned(), true, 0),
             f("肖申克的救赎 (1994).mkv", 8 << 30),
+            f("肖申克的救赎 (1994).jpg", 24_000),
             d("电影/"),
             d("剧集/"),
         ],
@@ -78,6 +79,7 @@ fn listing(path: &str) -> Option<String> {
             d("电影/阿凡达 BluRay/"),
             d("电影/阿凡达 BluRay/BDMV/"),
             d("电影/阿凡达 BluRay/CERTIFICATE/"),
+            f("电影/阿凡达 BluRay/cover.png", 18_000),
         ],
         "电影/阿凡达 BluRay/BDMV/" => vec![
             d("电影/阿凡达 BluRay/BDMV/"),
@@ -107,6 +109,7 @@ fn listing(path: &str) -> Option<String> {
             f("剧集/请回答1988/第02集.mp4", 1 << 30),
             f("剧集/请回答1988/第01集.mp4", 1 << 30),
             f("剧集/请回答1988/第01集.chs.srt", 10),
+            f("剧集/请回答1988/poster.jpg", 32_000),
             f("剧集/请回答1988/说明.txt", 1),
             d("剧集/请回答1988/字幕/"),
         ],
@@ -434,4 +437,39 @@ fn public_directory_sends_no_auth_header() {
     let d = block_on(detail(&p, s, &movie[0].id)).unwrap().unwrap();
     assert!(d.lines[0].episodes[0].headers.is_empty());
     assert!(dav.authorizations.borrow().iter().all(Option::is_none));
+}
+
+#[test]
+fn sidecar_covers_attach_credential_free_urls() {
+    let dav = Rc::new(Dav::default());
+    let s = Services::with_fetcher(dav);
+    let p = account();
+    let layer = |path: &str| block_on(browse(&p, s.clone(), path)).unwrap().unwrap();
+
+    let root = layer("");
+    let movie_poster = root.items[0].poster.as_deref().expect("movie sidecar");
+    assert!(
+        movie_poster
+            .ends_with("%E8%82%96%E7%94%B3%E5%85%8B%E7%9A%84%E6%95%91%E8%B5%8E%20(1994).jpg"),
+        "{movie_poster}"
+    );
+    let movie_detail = block_on(detail(&p, s.clone(), &root.items[0].id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(movie_detail.item.poster.as_deref(), Some(movie_poster));
+
+    let show = layer(&layer(&root.folders[1].path).folders[0].path);
+    let show_poster = show.items[0].poster.as_deref().expect("show folder cover");
+    assert!(show_poster.ends_with("/poster.jpg"), "{show_poster}");
+
+    let disc = layer(&layer(&root.folders[0].path).folders[0].path);
+    let disc_poster = disc.items[0].poster.as_deref().expect("disc folder cover");
+    assert!(disc_poster.ends_with("/cover.png"), "{disc_poster}");
+
+    for poster in [movie_poster, show_poster, disc_poster] {
+        assert!(poster.starts_with("https://dav.example.com/"));
+        assert!(!poster.contains('@'), "credentials leaked: {poster}");
+        assert!(!poster.contains("Basic"), "auth leaked: {poster}");
+        assert!(!poster.contains("dTpw"), "base64 auth leaked: {poster}");
+    }
 }

@@ -180,6 +180,13 @@ function remarksOf(w) {
     : i18n.pick({ en: "Video", zh: "视频" });
 }
 
+/** @param {NTV.Work} work @param {{ url: string }[]} entries */
+function coverUrl(work, entries) {
+  const index = /** @type {NTV.Work & { cover?: number }} */ (work).cover;
+  // Never embed Basic auth credentials into poster URLs; the host resolves auth dynamically.
+  return index !== undefined ? entries[index]?.url : undefined;
+}
+
 /** @param {string} url @param {string} name @param {{ name: string, url: string, dir: boolean, size: number }[]} entries */
 function shelve(url, name, entries) {
   const shelf = media.classify(name, entries);
@@ -189,6 +196,7 @@ function shelve(url, name, entries) {
     year: w.year,
     kind: w.kind,
     aliases: w.aliases,
+    poster: coverUrl(w, entries),
     remarks: remarksOf(w),
   }));
   return { items, folders: shelf.folders.map((i) => entries[i]) };
@@ -301,7 +309,14 @@ async function detail(id) {
   const { entries, works } = await shelveWithSubtitles(ref.dir, ref.name);
   const work = ref.key ? works.find((w) => w.key === ref.key) : primary(works);
   if (!work) return null;
-  const base = { id, title: work.title, year: work.year, kind: work.kind, aliases: work.aliases };
+  const base = {
+    id,
+    title: work.title,
+    year: work.year,
+    kind: work.kind,
+    aliases: work.aliases,
+    poster: coverUrl(work, entries),
+  };
   const epHeaders = auth();
   const epConnections = Number(config.connections) || 1;
   /** @param {string} url @param {string} name @param {NTV.WorkSubtitle[]} [subtitles] */

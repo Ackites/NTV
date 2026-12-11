@@ -8,6 +8,7 @@
 //! so the rules are written once, here, and tested here.
 
 mod classify;
+mod covers;
 mod parse;
 mod subtitle_label;
 mod subtitles;

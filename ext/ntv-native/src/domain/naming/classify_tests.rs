@@ -189,13 +189,18 @@ fn generic_folder_is_not_a_title() {
             .map(|w| (w.title.as_str(), w.year.as_deref()))
             .collect::<Vec<_>>(),
         [
+            ("2026.2160p.WEB-DL", Some("2026")),
             ("Arrival", Some("2016")),
             ("Dune", Some("1984")),
             ("Dune", Some("2021"))
         ]
     );
     assert_eq!(shelf.folders, [4, 5]);
-    assert!(classify("", &[file("2026.2160p.mkv", GB)]).works.is_empty());
+    // Generic/empty folder is never promoted as title; untitled video falls back to raw stem.
+    let root_only = classify("", &[file("2026.2160p.mkv", GB)]);
+    assert_eq!(root_only.works.len(), 1);
+    assert_eq!(root_only.works[0].title, "2026.2160p");
+    assert_eq!(root_only.works[0].year.as_deref(), Some("2026"));
 }
 
 #[test]
@@ -427,4 +432,170 @@ fn keys_are_stable() {
     }
     assert_eq!(keys(&a), keys(&b));
     assert_eq!(keys(&a), ["m:dune:2021", "t:show:1"]);
+}
+
+#[test]
+fn non_media_videos_in_generic_folders_fall_back_to_raw_stem() {
+    let entries = [
+        file("20260410.mp4", 200_000_000),
+        file("IMG_0012.mp4", 200_000_000),
+        file("12345.mkv", 200_000_000),
+        file("01.mp4", 200_000_000),
+        file("4K.mkv", 200_000_000),
+        file("S01E01.mkv", 200_000_000),
+    ];
+    let shelf = classify("Videos", &entries);
+    let titles: Vec<&str> = shelf.works.iter().map(|w| w.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        ["01", "12345", "20260410", "4K", "IMG 0012", "S01E01"]
+    );
+    assert!(shelf.works.iter().all(|w| w.kind == WorkKind::Movie));
+}
+
+#[test]
+fn sidecar_covers_pair_by_exact_stem_and_suffix_priority() {
+    let entries = [
+        file("Dune.2021.2160p.mkv", 30 * GB),
+        file("Dune.2021.2160p-fanart.jpg", 10_000),
+        file("Dune.2021.2160p-thumb.png", 10_000),
+        file("Dune.2021.2160p-poster.webp", 10_000),
+        file("Dune.2021.2160p.JPEG", 10_000),
+        file("Arrival.2016.mkv", 10 * GB),
+        file("arrival.2016-poster.PNG", 10_000),
+        file("Arrival.2016-fanart.jpg", 10_000),
+        file("20260410.mp4", 5 * GB),
+        file("20260410-thumb.webp", 10_000),
+        file("Unmatched.2020.mkv", 5 * GB),
+        // Folder cover must NOT leak to individual works in a multi-work directory.
+        file("poster.jpg", 10_000),
+    ];
+    let shelf = classify("Movies", &entries);
+    let covers: Vec<(&str, Option<&str>)> = shelf
+        .works
+        .iter()
+        .map(|w| (w.title.as_str(), w.cover.map(|i| entries[i].name.as_str())))
+        .collect();
+    assert_eq!(
+        covers,
+        [
+            ("20260410", Some("20260410-thumb.webp")),
+            ("Arrival", Some("arrival.2016-poster.PNG")),
+            ("Dune", Some("Dune.2021.2160p.JPEG")),
+            ("Unmatched", None),
+        ]
+    );
+}
+
+#[test]
+fn sidecar_folder_covers_apply_to_single_work_and_disc_directories() {
+    // Single-work TV directory falls back to folder cover with priority poster > cover > folder > ...
+    let tv_entries = [
+        file("fanart.jpg", 10_000),
+        file("backdrop.png", 10_000),
+        file("cover.webp", 10_000),
+        file("poster.png", 10_000),
+        file("poster.jpg", 10_000),
+        file("第01集.mp4", GB),
+        file("第02集.mp4", GB),
+    ];
+    let tv_shelf = classify("请回答1988", &tv_entries);
+    assert_eq!(tv_shelf.works.len(), 1);
+    assert_eq!(
+        tv_shelf.works[0].cover.map(|i| tv_entries[i].name.as_str()),
+        Some("poster.jpg")
+    );
+
+    // Blu-ray disc directory pairs folder cover.
+    let bd_entries = [
+        dir("BDMV"),
+        dir("CERTIFICATE"),
+        file("backdrop.jpg", 10_000),
+        file("cover.PNG", 10_000),
+    ];
+    let bd_shelf = classify("阿凡达.2009.UHD.BluRay.2160p", &bd_entries);
+    assert_eq!(bd_shelf.works.len(), 1);
+    assert!(bd_shelf.works[0].disc);
+    assert_eq!(
+        bd_shelf.works[0].cover.map(|i| bd_entries[i].name.as_str()),
+        Some("cover.PNG")
+    );
+
+    // DVD VIDEO_TS disc directory pairs folder cover.
+    let dvd_entries = [
+        dir("VIDEO_TS"),
+        dir("AUDIO_TS"),
+        file("folder.webp", 10_000),
+    ];
+    let dvd_shelf = classify("教父.1972.DVD", &dvd_entries);
+    assert_eq!(dvd_shelf.works.len(), 1);
+    assert!(dvd_shelf.works[0].disc);
+    assert_eq!(
+        dvd_shelf.works[0]
+            .cover
+            .map(|i| dvd_entries[i].name.as_str()),
+        Some("folder.webp")
+    );
+}
+
+#[test]
+fn sidecar_covers_pair_season_folders_and_ignore_non_images_or_hidden_files() {
+    let entries = [
+        dir("第1季（2024）"),
+        dir("第2季（2026）"),
+        file("第1季（2024）.jpg", 10_000),
+        file("第2季（2026）-poster.webp", 10_000),
+        file("poster.jpg", 10_000),
+    ];
+    let shelf = classify("H 好搭档", &entries);
+    let covers: Vec<(&str, Option<&str>)> = shelf
+        .works
+        .iter()
+        .map(|w| (w.title.as_str(), w.cover.map(|i| entries[i].name.as_str())))
+        .collect();
+    assert_eq!(
+        covers,
+        [
+            ("好搭档 第1季", Some("第1季（2024）.jpg")),
+            ("好搭档 第2季", Some("第2季（2026）-poster.webp")),
+        ]
+    );
+
+    // Hidden files, directories named like images, subtitle-folder entries, and unsupported extensions are ignored.
+    let ignored = [
+        file("Dune.2021.mkv", 4 * GB),
+        file(".poster.jpg", 10_000),
+        dir("poster.jpg"),
+        file("poster.gif", 10_000),
+        file("poster.nfo", 1_000),
+        ShelfEntry {
+            name: "poster.jpg".into(),
+            dir: false,
+            size: 10_000,
+            folder: Some(2),
+        },
+    ];
+    let ignored_shelf = classify("Dune (2021)", &ignored);
+    assert_eq!(ignored_shelf.works.len(), 1);
+    assert_eq!(ignored_shelf.works[0].cover, None);
+}
+
+#[test]
+fn pairing_thousands_of_sidecar_covers_is_not_quadratic() {
+    let mut entries = Vec::with_capacity(10_000);
+    for i in 0..5000 {
+        entries.push(file(
+            &format!("Movie Number {i}.{}.1080p.mkv", 1950 + i % 70),
+            4 * GB,
+        ));
+        entries.push(file(
+            &format!("Movie Number {i}.{}.1080p.jpg", 1950 + i % 70),
+            20_000,
+        ));
+    }
+    let started = std::time::Instant::now();
+    let shelf = classify("", &entries);
+    assert_eq!(shelf.works.len(), 5000);
+    assert!(shelf.works.iter().all(|w| w.cover.is_some()));
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
