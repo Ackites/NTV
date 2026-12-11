@@ -97,6 +97,8 @@ export function PlayerSettings(props: {
   onSubtitleDelay: (seconds: number) => void;
   audioDelay: number;
   onAudioDelay: (seconds: number) => void;
+  /** Captures the active local video frame as this item's persistent cover (hidden when absent or casting). */
+  onCaptureCover?: () => void;
 }) {
   const isCasting = computed(() => props.casting === true);
   const isLive = computed(() => props.live === true || (props.live !== false && props.duration <= 0 && props.time > 0));
@@ -277,6 +279,13 @@ export function PlayerSettings(props: {
             onChange={(value) => setSecondarySubtitleLang(value as SecondarySubtitleLangPref)}
           />
         </View>
+      </If>
+      <If when={!isCasting() && !!props.onCaptureCover}>
+        <ListItem
+          title={t("player.set_cover")}
+          chevron={false}
+          onPress={() => props.onCaptureCover?.()}
+        />
       </If>
       <If when={!isCasting() && facts().length > 0}>
         <PanelSection title={t("player.info")}>

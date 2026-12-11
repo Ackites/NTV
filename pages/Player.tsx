@@ -3,12 +3,12 @@
 // when not full screen a blurred, darkened still fills the page behind (AmbientBackdrop).
 // Supports both NTV.Source playback and Stremio streams (direct URL, P2P BitTorrent with live TorrentHud, Live TV without watch-progress history,
 // runtime Stremio subtitle injection on start & `onVideoHash`, `bingeGroup` auto-next episode switching, and in-player StreamPicker switching).
-import { batch, cleanup, computed, effect, type NativeComponentRef, resource, Scroll, type ScrollRef, signal, Text, untracked, View, windowSize } from "nsh";
-import { NavPage } from "nsh/base";
+import { batch, cleanup, computed, effect, type NativeComponentRef, reduceMotion, resource, safeArea, Scroll, type ScrollRef, signal, Text, untracked, View, windowSize } from "nsh";
+import { NavPage, Toast, ToastStack, type ToastTransitionStatus } from "nsh/base";
 import { type MediaDetail, type PlayLine, Stremio, type StremioStream } from "ntv-native";
 import type { PlayMedia } from "ntv-player";
 import { Torrent } from "ntv-torrent";
-import { type StreamInfo, type Track, VideoPlayer } from "../components/VideoPlayer";
+import { type CoverCapturedEvent, type StreamInfo, type Track, VideoPlayer } from "../components/VideoPlayer";
 import { CastOverlay } from "../components/player/CastOverlay";
 import { CastPanel } from "../components/player/CastPanel";
 import { DownloadPanel } from "../components/player/DownloadPanel";
@@ -34,8 +34,19 @@ import { creditsOf, PeopleRow } from "../components/sections/rows";
 import { TextBlock } from "../components/sections/text";
 import { StreamPicker } from "../components/stremio/StreamPicker";
 import { TorrentHud } from "../components/stremio/TorrentHud";
+import { notifyCoverChanged } from "../lib/covers";
 import { errorMessage } from "../lib/error";
 import { t } from "../lib/i18n";
+import {
+  coverKeyForDirect,
+  coverKeyForEntry,
+  DIRECT_CATALOG,
+  isDirectCatalog,
+  isSourceCatalog,
+  isValidCoverKey,
+  ntvCoverUri,
+  sourceInstanceFromCatalog,
+} from "../lib/non-catalog";
 import { lineCanPlay } from "../lib/playability";
 import { addonHandlesResource, buildStremioVideoId, isStremioCatalog } from "../lib/stremio-match";
 import {
@@ -67,7 +78,7 @@ import { imageReferer, pluginById } from "../store/plugins";
 import type { MediaSnapshot } from "../store/snapshot";
 import { addonByInstanceId, enabledStremioAddons } from "../store/stremio";
 import { activeTorrentHandle, stopActiveTorrent } from "../store/torrent";
-import { Button, Chip, createSelector, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, PanelSection, SectionHeader, Spinner, TABLET, wideLayout } from "../ui";
+import { Button, Chip, createSelector, ENTER, EXIT, GUTTER, GUTTER_X, Icon, IconButton, PAGE_END, Panel, PanelSection, SectionHeader, Spinner, TABLET, wideLayout } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
@@ -124,6 +135,77 @@ function initialStremioStreamKey(
     return `${addonId}|url|${episodeUrl}`;
   }
   return null;
+}
+
+/** Auto-dismiss lifetime (ms) for transient in-player cover capture toasts. */
+const COVER_TOAST_TIMEOUT = 3000;
+
+interface CoverToastItem {
+  id: number;
+  message: string;
+  tone: "ok" | "error";
+  status: ToastTransitionStatus;
+}
+
+/** Computes the deterministic cover cache key for the active playback item, or `null` when covers do not apply. */
+export function playerCoverKey(
+  media: Pick<MediaSnapshot, "catalog" | "id">,
+  instance: string,
+  itemId: string,
+): string | null {
+  if (isDirectCatalog(media.catalog)) {
+    return media.id.trim() ? coverKeyForDirect(media.id) : null;
+  }
+  if (isSourceCatalog(media.catalog)) {
+    const srcInstance = sourceInstanceFromCatalog(media.catalog) ?? instance;
+    return srcInstance && itemId ? coverKeyForEntry(srcInstance, itemId) : null;
+  }
+  if (!instance || !itemId) return null;
+  if (
+    instance === "stremio" ||
+    instance.startsWith("stremio:") ||
+    instance === "torrent" ||
+    instance === DIRECT_CATALOG
+  ) {
+    return null;
+  }
+  return coverKeyForEntry(instance, itemId);
+}
+
+export interface CoverCaptureController {
+  readonly key: () => string | null;
+  readonly capture: () => boolean;
+  readonly onCoverCaptured: (ev: CoverCapturedEvent) => void;
+}
+
+/** Coordinates in-player `captureCover` commands with `onCoverCaptured` notifications and UI feedback. */
+export function createCoverCapture(options: {
+  key: () => string | null;
+  player: () => Pick<NativeComponentRef, "command"> | undefined;
+  onCaptured?: (uri: string, key: string) => void;
+  onToast: (message: string, tone: "ok" | "error") => void;
+  onBeforeCapture?: () => void;
+}): CoverCaptureController {
+  return {
+    key: options.key,
+    capture: () => {
+      const k = untracked(options.key);
+      if (!k) return false;
+      options.onBeforeCapture?.();
+      options.player()?.command("captureCover", { key: k });
+      return true;
+    },
+    onCoverCaptured: (ev) => {
+      if (ev.ok) {
+        notifyCoverChanged(ev.key);
+        if (isValidCoverKey(ev.key)) options.onCaptured?.(ntvCoverUri(ev.key), ev.key);
+        options.onToast(t("player.cover_saved"), "ok");
+      } else {
+        const reason = ev.error?.trim() || t("common.failed");
+        options.onToast(t("library.cover_failed", { reason }), "error");
+      }
+    },
+  };
 }
 
 export function Player(props: {
@@ -685,6 +767,54 @@ export function Player(props: {
   };
 
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
+  let toastSeq = 0;
+  const coverToasts = signal<readonly CoverToastItem[]>([]);
+  const toastTimers = new Map<number, { enter?: ReturnType<typeof setTimeout>; expiry?: ReturnType<typeof setTimeout>; exit?: ReturnType<typeof setTimeout> }>();
+  const capturedCoverUri = signal<string | null>(null);
+  const coverKey = computed(() => playerCoverKey(props.media, props.instance, props.itemId));
+  const displayMedia = computed<MediaSnapshot>(() =>
+    capturedCoverUri() ? { ...props.media, poster: capturedCoverUri() } : props.media,
+  );
+
+  const clearToastTimers = (id: number) => {
+    const tmr = toastTimers.get(id);
+    if (!tmr) return;
+    clearTimeout(tmr.enter);
+    clearTimeout(tmr.expiry);
+    clearTimeout(tmr.exit);
+    toastTimers.delete(id);
+  };
+
+  const dismissCoverToast = (id: number) => {
+    const current = untracked(coverToasts).find((item) => item.id === id);
+    if (!current || current.status === "ending") return;
+    const tmr = toastTimers.get(id) ?? {};
+    clearTimeout(tmr.enter);
+    clearTimeout(tmr.expiry);
+    tmr.enter = undefined;
+    tmr.expiry = undefined;
+    coverToasts.set(untracked(coverToasts).map((item) => (item.id === id ? { ...item, status: "ending" } : item)));
+    tmr.exit = setTimeout(() => {
+      clearToastTimers(id);
+      if (!playerDisposed) coverToasts.set(untracked(coverToasts).filter((item) => item.id !== id));
+    }, EXIT.duration);
+    toastTimers.set(id, tmr);
+  };
+
+  const showCoverToast = (message: string, tone: "ok" | "error") => {
+    if (playerDisposed) return;
+    const id = ++toastSeq;
+    for (const prev of untracked(coverToasts)) clearToastTimers(prev.id);
+    const tmr: { enter?: ReturnType<typeof setTimeout>; expiry?: ReturnType<typeof setTimeout>; exit?: ReturnType<typeof setTimeout> } = {};
+    toastTimers.set(id, tmr);
+    coverToasts.set([{ id, message, tone, status: "starting" }]);
+    tmr.enter = setTimeout(() => {
+      tmr.enter = undefined;
+      if (playerDisposed) return;
+      coverToasts.set(untracked(coverToasts).map((item) => (item.id === id ? { ...item, status: "present" } : item)));
+      tmr.expiry = setTimeout(() => dismissCoverToast(id), COVER_TOAST_TIMEOUT);
+    }, 16);
+  };
 
   const gestures = gestureState({
     time: () => untracked(session.time),
@@ -699,6 +829,7 @@ export function Player(props: {
     playerDisposed = true;
     clearTimeout(hideTimer);
     clearTimeout(overrideReloadTimer);
+    for (const id of [...toastTimers.keys()]) clearToastTimers(id);
     subtitleLoader.dispose();
     pickerAbort?.abort();
     bingeAbort?.abort();
@@ -739,6 +870,14 @@ export function Player(props: {
     panel.set(null);
     poke();
   };
+
+  const coverCapture = createCoverCapture({
+    key: coverKey,
+    player: () => player,
+    onCaptured: (uri) => capturedCoverUri.set(uri),
+    onToast: showCoverToast,
+    onBeforeCapture: closePanel,
+  });
 
   /** Tracks whether the user explicitly turned subtitles off locally (respected when starting a cast). */
   const userSubtitleOff = signal(false);
@@ -1000,7 +1139,7 @@ export function Player(props: {
   /** The content below the video (in its own scroll view in portrait and right after the video in landscape; the two never appear together). */
   const below = () => (
     <View class={`gap-7 pt-6 ${PAGE_END}`}>
-      <NowPlaying media={props.media} subtitle={subtitle()} detail={detail()} />
+      <NowPlaying media={displayMedia()} subtitle={subtitle()} detail={detail()} />
       <If when={detail()?.media.overview}>{(text) => <TextBlock text={text()} lines={3} />}</If>
       {episodeList("page")}
       <If when={people().length > 0}>
@@ -1024,7 +1163,7 @@ export function Player(props: {
       <View class="flex-1" classList={{ "bg-background": !fullscreen(), "bg-player": fullscreen() }}>
         {/* Outside full screen the ambient backdrop fills the page */}
         <If when={!fullscreen()}>
-          <AmbientBackdrop media={props.media} />
+          <AmbientBackdrop media={displayMedia()} />
         </If>
         {/* Only a sideways tablet scrolls the whole page; grow: the content is at least as tall as the viewport, so upright the scroll view below the video fills the rest */}
         <Scroll ref={(node) => (scroll = node)} class="flex-1" contentClass="grow" scrollable={landscape()} scrollbar={false}>
@@ -1079,6 +1218,7 @@ export function Player(props: {
                 onVideoHash={(e) => {
                   void subtitleLoader.onVideoHash(e.hash, e.size);
                 }}
+                onCoverCaptured={coverCapture.onCoverCaptured}
               />
               <PlayerGestures
                 locked={locked()}
@@ -1262,6 +1402,13 @@ export function Player(props: {
           onSubtitleDelay={(s) => subtitleDelay.set(s)}
           audioDelay={audioDelay()}
           onAudioDelay={(s) => audioDelay.set(s)}
+          onCaptureCover={
+            coverKey()
+              ? () => {
+                  coverCapture.capture();
+                }
+              : undefined
+          }
         />
       </Panel>
       <Panel open={panel() === "episodes"} side="right" title={t("player.episodes")} onClose={closePanel}>
@@ -1292,6 +1439,44 @@ export function Player(props: {
           {(l) => <DownloadPanel media={props.media} instance={props.instance} itemId={props.itemId} line={l()} />}
         </If>
       </Panel>
+      <View
+        class="absolute inset-x-0 bottom-0 items-center px-4"
+        style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + 24 }}
+      >
+        <ToastStack
+          placement="bottomCenter"
+          motion={{ duration: ENTER.duration, exitDuration: EXIT.duration }}
+          onCancel={() => {
+            const list = untracked(coverToasts);
+            const last = list[list.length - 1];
+            if (last) dismissCoverToast(last.id);
+          }}
+          class="w-full max-w-[420px]"
+        >
+          <Each of={coverToasts()} key={(item) => item.id}>
+            {(item) => (
+              <Toast
+                transitionStatus={item().status}
+                accessibilityLabel={item().message}
+                swipeDirection="down"
+                onDismissRequest={() => dismissCoverToast(item().id)}
+                class="transition duration-200 ease-out"
+                startingClass={reduceMotion() ? "opacity-0" : "opacity-0 translate-y-3"}
+                endingClass="opacity-0 ease-in"
+              >
+                <View class="min-h-12 flex-row items-center gap-3 overflow-hidden rounded-(--radius) border border-border bg-popover px-4">
+                  <Icon
+                    name={item().tone === "error" ? "alert" : "check"}
+                    size="sm"
+                    tone={item().tone === "error" ? "destructive" : "muted"}
+                  />
+                  <Text class="flex-1 py-3 text-[15px] text-popover-foreground line-clamp-2">{item().message}</Text>
+                </View>
+              </Toast>
+            )}
+          </Each>
+        </ToastStack>
+      </View>
     </NavPage>
   );
 }

@@ -32,15 +32,18 @@ function PlayBadge(props: { progress?: number; class: string; icon: "sm" | "lg";
 }
 
 /**
- * A portrait poster: a 2:3 rounded poster with a thin border, the title below it (no year or rating, keeping the poster wall clean) and an optional caption line. The width comes from the caller's `class`.
- * With watch progress a small play button with a progress ring sits at the poster's bottom right.
- * selected (the one in use on the "选择播放源" page): a white tick on an accent colored disc at the poster's top right (with a thin dark rim so it shows on light posters too)
+ * A media card: a rounded artwork box (`2:3` portrait poster by default, or `16:9` horizontal card when `aspect="landscape"`) with a thin border, the title below it and an optional caption line.
+ * The width comes from the caller's `class`.
+ * With watch progress a small play button with a progress ring sits at the artwork's bottom right.
+ * selected (the one in use on the "选择播放源" page): a white tick on an accent colored disc at the top right (with a thin dark rim so it shows on light posters too)
  * and the caption below turns accent colored; both are overlays that do not change the layout. A screen reader reads "已选中".
  */
 export function PosterTile(props: {
   media: TileMedia;
   referer: string | null;
   onPress: () => void;
+  /** Artwork aspect ratio: `"poster"` (2:3 portrait, default) or `"landscape"` (16:9 horizontal). */
+  aspect?: "poster" | "landscape";
   /** The caption under the title (such as the episode name in the playback history); only the title without one. */
   caption?: string;
   /** 0 to 1: the watch progress. */
@@ -48,19 +51,24 @@ export function PosterTile(props: {
   selected?: boolean;
   class?: string;
 }) {
+  const isLandscape = () => props.aspect === "landscape";
   const label = () => (props.selected ? t("common.selected_item", { name: props.media.title }) : props.media.title);
   return (
     <Pressable onPress={() => props.onPress()} accessibilityLabel={label()} class={`gap-1.5 ${props.class ?? ""}`}>
       <Artwork
         src={props.media.poster}
         referer={props.referer}
-        ratio={2 / 3}
-        class="rounded-(--radius-artwork) border border-border"
+        ratio={isLandscape() ? 16 / 9 : 2 / 3}
+        class={`${isLandscape() ? "rounded-(--radius)" : "rounded-(--radius-artwork)"} border border-border`}
       >
-        {/* No poster (a cloud drive video with only a file name): the title is drawn where the poster would be */}
+        {/* No poster (a cloud drive video with only a file name): the title is drawn where the artwork would be */}
         <If when={!props.media.poster}>
           <View class="absolute inset-0 items-center justify-center p-3" style={POINTER_NONE}>
-            <Text class="text-center text-[15px] font-semibold text-muted-foreground line-clamp-4">{props.media.title}</Text>
+            <Text
+              class={`text-center text-[15px] font-semibold text-muted-foreground ${isLandscape() ? "line-clamp-2" : "line-clamp-4"}`}
+            >
+              {props.media.title}
+            </Text>
           </View>
         </If>
         <If when={(props.progress ?? 0) > 0}>
