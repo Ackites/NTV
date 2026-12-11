@@ -17,6 +17,7 @@ import {
   Button,
   Field,
   IconButton,
+  IconTile,
   ListItem,
   ListSection,
   Page,
@@ -225,6 +226,14 @@ export function TorrentSettings() {
   return (
     <Page title={t("torrent.title")} onBack={() => nav.pop()}>
       <PageBody keyboardDismiss>
+        <ListSection>
+          <ListItem
+            leading={<IconTile icon="film" color="indigo" />}
+            title={t("torrent.openTitle")}
+            onPress={() => nav.push({ name: "torrent-open" })}
+          />
+        </ListSection>
+
         <ListSection title={t("torrent.mode")}>
           <SelectRow
             label={t("torrent.mode")}

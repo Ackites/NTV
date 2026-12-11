@@ -9,6 +9,7 @@ import type { Plugin } from "../store/plugins";
 import { activeResolvers, activeResolversVersion } from "../store/resolvers";
 import { refOf } from "../store/settings";
 import { cancellable } from "./cancel";
+import { isDirectTorrentUrl, parseDirectTorrentUrl, resolveDirectTorrentUrl } from "./direct-torrent";
 import { t } from "./i18n";
 
 const MAX_HOST_CACHE = 512;
@@ -52,7 +53,7 @@ export function resolverFor(url: string): Plugin | null {
 
 /** This episode can play. */
 export const canPlay = (episode: Episode): boolean =>
-  episode.playable || episode.resolve || resolverFor(episode.url) !== null;
+  episode.playable || episode.resolve || parseDirectTorrentUrl(episode.url) !== null || resolverFor(episode.url) !== null;
 
 /** This line has a playable episode. */
 export const lineCanPlay = (line: PlayLine): boolean => line.episodes.some(canPlay);
@@ -74,6 +75,12 @@ export const renewDue = (media: PlayMedia, now = Date.now()): boolean =>
  * External subtitles: resolved ones are used when given (a signed URL usually changes with the video) and the episode's own otherwise.
  */
 export async function playUrlOf(episode: Episode, instance: string, signal?: AbortSignal): Promise<PlayMedia> {
+  if (isDirectTorrentUrl(episode.url)) {
+    const resolved = await resolveDirectTorrentUrl(episode.url, undefined, signal);
+    const key = episode.key || resolved.key;
+    const subtitles = resolved.subtitles.length > 0 ? resolved.subtitles : episode.subtitles;
+    return key === resolved.key && subtitles === resolved.subtitles ? resolved : { ...resolved, key, subtitles };
+  }
   const key = episode.key || episode.url;
   if (episode.playable) {
     return {
