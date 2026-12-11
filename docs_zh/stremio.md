@@ -12,7 +12,7 @@ NTV 在原有 JavaScript 插件体系之外原生支持 **Stremio Protocol v3** 
 |---|---|
 | `manifest.json` | 统一规范化字符串与对象形式的 `resources`、`types`、`idPrefixes`、`catalogs`、`addonCatalogs`、`behaviorHints`（`adult`、`p2p`、`configurable`、`configurationRequired`）及 `config[]` 字段；拒绝畸形清单与超大响应（> 512 KiB）。 |
 | `catalog` | 按 RFC 3986 编码 `search`、`genre`、`skip` 等 `extra` 参数请求 `/catalog/{type}/{id}[/{extra}].json`，驱动首页固定行（`StremioCatalogRow`）、发现页（`StremioDiscover`）和并行搜索（`Search.tsx`）。 |
-| `meta` | 请求 `/meta/{type}/{id}.json`，优先来源插件并支持跨插件回退（如第三方目录插件 → Cinemeta 详情）；将 `videos[]` 映射为季/集列表并保留原始 `video.id` 与内联 `videos[].streams`。 |
+| `meta` | 请求 `/meta/{type}/{id}.json`，优先来源插件并支持跨插件回退（如第三方目录插件 → Cinemeta 详情）；将 `videos[]` 映射为季/集列表并保留原始 `video.id` 与内联 `videos[].streams`；解析可选的 `credits_cast`/`credits_crew` 头像（自动补全经校验的 TMDB 相对 `profile_path` 并拒绝不安全 URL），无头像演职员自动以紧凑芯片（`PeopleRow`）呈现。 |
 | `stream` | 并发查询所有匹配且启用的插件 `/stream/{type}/{id}.json`，分类识别 `url`（含 `behaviorHints.proxyHeaders.request`）、`infoHash`（含 `fileIdx`、`sources`、`filename`）、`ytId`、`externalUrl` 与不支持的载荷（`nzbUrl`、压缩包流）。 |
 | `subtitles` | 携带 `videoHash`、`videoSize`、`filename` 请求 `/subtitles/{type}/{id}[/{extra}].json`，去重后通过 `addSubtitles` 动态注入正在播放的会话，无需重载视频。 |
 | `addon_catalog` | 内置只读官方 Stremio 社区/官方插件目录回退（`v3-cinemeta.strem.io`，不自动安装 Cinemeta），并合并已安装的第三方 `addon_catalog` 目录（`StremioAddonCatalog`），按「目录来源 × 本地化类型」二级筛选，支持一键预览安装。 |
@@ -24,7 +24,7 @@ NTV 在原有 JavaScript 插件体系之外原生支持 **Stremio Protocol v3** 
 已安装插件持久化在 `"ntv.stremio-addons.v1"`（`store/stremio.ts`），以 UUID `instanceId` 为主键，支持同一 `manifest.id` 安装多个不同配置实例（例如不同网盘/Debrid 服务配置），并按用户排定的优先级生效。
 
 ### 安装方式
-1. **系统深度链接（`stremio://`）**：`nsh.json` 声明了 `"schemes": ["stremio"]`。`App.tsx` 在启动时读取 `UrlScheme.url()` 并订阅 `UrlScheme.on("open", ...)`（结合启动重放去重与栈顶校验），统一进入 `StremioInstall` 预览确认页，**绝不静默安装**。
+1. **系统深度链接（`stremio://` 与 `magnet:`）及 `.torrent` 文件**：`nsh.json` 声明了 `"schemes": ["stremio", "magnet"]` 与 `.torrent`（`application/x-bittorrent`）`fileTypes`。`App.tsx` 在启动时读取 `UrlScheme.url()` 并订阅 `UrlScheme.on("open", ...)`（结合启动重放去重与栈顶校验），将 `stremio://` 统一路由至 `StremioInstall` 预览页（**绝不静默安装**）、将 `magnet:` 路由至 `TorrentOpen`；`Application.on("openFiles", ...)` 将打开/分享的 `.torrent` 文件路由至 `TorrentOpen`。
 2. **手动地址 / `PluginAdd.tsx`**：在「我的 → 插件 → +」或「我的 → Stremio 插件 → +」输入 `stremio://...` 或 `http(s)://.../manifest.json` 地址，均自动识别并跳转至 `StremioInstall`。
 3. **插件目录与一键预设**：`StremioAddons` 提供显式一键预设（官方 Cinemeta、OpenSubtitles v3，绝不静默预装）；`StremioAddonCatalog` 内置只读官方社区/官方目录回退（安装 Cinemeta 后自动去重）并合并已安装的第三方 `addon_catalog` 目录，支持「目录来源 × 本地化类型」筛选。
 
@@ -54,6 +54,9 @@ P2P 播放独立在原生模块 crate `ext/ntv-torrent`（导出模块 `Torrent`
   - **生命周期**：`Player.tsx` 展示 `TorrentHud`（实时节点数、速度、进度）并在离开或切流时停止句柄；`App.tsx` 监听 `lifecycle()`，当应用切入 `"background"` 且既不在 `player` 路由也未投屏时自动调用 `pauseActiveTorrent()` 暂停内置下载/做种。
 - **外部 Stremio Streaming Server（`mode: "external"`）**：
   - 连接用户指定的流媒体服务端（如 `http://127.0.0.1:11470`），通过 `GET {baseUrl}/settings`（4 秒超时）探测版本与连通性，构造 `{baseUrl}/{infoHash}/{fileIdx}` 播放地址并轮询 `{baseUrl}/{infoHash}/{fileIdx}/stats.json` 输出统一的 `TorrentStats` HUD 状态。
+- **直链 `magnet:` 与 `.torrent` 季包播放（`pages/TorrentOpen.tsx`、`lib/direct-torrent.ts`）**：
+  - 可从「我的 → 种子与 P2P → 打开磁力 / 种子」、系统 `magnet:` 深度链接或 `.torrent` 文件打开/分享（`Application.on("openFiles")` 与 `Picker.pickFiles`，上限 16 MiB）进入。
+  - 通过 `Torrent.inspectMagnet` / `Torrent.inspectTorrentBytes` / `Torrent.inspectTorrentPath` 解析元数据并支持卸载协作取消；单视频种子自动直达 `Player`，多文件季包按自然顺序展示选集列表（`ntv-torrent://<infoHash>/<fileIdx>` 由 `lib/playability.ts` 透明解析，外部服务器模式下拒绝私有种子）。
 
 ## 豆瓣 → IMDb 桥接
 

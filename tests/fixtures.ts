@@ -65,10 +65,20 @@ export async function playShawshank(app: TestApp, waitFor: string | null = "甲�
   if (waitFor) await app.waitFor(waitFor);
 }
 
-/** Opens a section under the phone "我的" tab (e.g. `openMine(app, "插件")`). */
+/** Opens a section under the phone "我的" / "Mine" tab (e.g. `openMine(app, "插件")`), scrolling down if the entry sits behind the floating tab bar. */
 export async function openMine(app: TestApp, item?: string) {
-  await app.press("role:tab[我的]");
-  if (item) await app.press(item);
+  await app.press(app.shows("role:tab[我的]") ? "role:tab[我的]" : "role:tab[Mine]");
+  if (!item) return;
+  try {
+    await app.press(item);
+  } catch (err: unknown) {
+    if (typeof err === "object" && err !== null && (err as { code?: string }).code === "ERR_NSH_TEST_COVERED") {
+      await app.scroll(item, 300);
+      await app.press(item);
+      return;
+    }
+    throw err;
+  }
 }
 
 /** Opens Mine -> Plugins -> Add plugin. */

@@ -14,6 +14,7 @@ import { languageChoice } from "../../store/language";
 import { allPlugins } from "../../store/plugins";
 import { activeResolvers, orderedResolvers } from "../../store/resolvers";
 import { enabledStremioAddons, stremioAddons } from "../../store/stremio";
+import { syncConfig, syncStatus } from "../../store/sync";
 import { activeTheme } from "../../store/theme";
 import { torrentSettings } from "../../store/torrent";
 import type { IconName, TileColor } from "../../ui";
@@ -110,11 +111,20 @@ function aboutCaption(): string | undefined {
   return update ? t("update.available", { version: update.version }) : versionLabel() || undefined;
 }
 
-/** Other: language and about. */
+/** Backup & Sync's caption: active sync status when configured, otherwise empty. */
+function backupCaption(): string | undefined {
+  if (syncStatus() === "syncing") return t("backup.syncing");
+  const cfg = syncConfig();
+  if (!cfg.enabled) return undefined;
+  return cfg.lastSyncAt !== null ? t("backup.synced") : t("backup.webdavSync");
+}
+
+/** Other: backup & sync, language and about. */
 const OTHERS: MineGroup = {
   id: "others",
   title: () => t("mine.group.others"),
   entries: [
+    { route: { name: "backup-sync" }, title: () => t("backup.title"), icon: "refresh", color: "indigo", caption: backupCaption },
     { route: { name: "language" }, title: () => t("mine.language"), icon: "globe", color: "blue", caption: () => languageName(languageChoice()) },
     { route: { name: "about" }, title: () => t("mine.about"), icon: "info", color: "gray", caption: aboutCaption },
   ],

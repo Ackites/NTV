@@ -129,8 +129,7 @@ test("应用更新页：仅含 HTML 注释或空更新说明时不显示空白�
     },
   });
 
-  await app.press("role:tab[Mine]");
-  await app.press("About");
+  await openMine(app, "About");
   await app.waitFor("1.2.0");
   await app.press("App update");
   await app.waitFor("New version 1.2.0");
@@ -168,8 +167,7 @@ test("应用更新页：长更新日志在手机与平板宽度下可正常滚�
     },
   });
 
-  await app.press("role:tab[Mine]");
-  await app.press("About");
+  await openMine(app, "About");
   await app.waitFor("2.0.0");
   await app.press("App update");
   await app.waitFor("New version 2.0.0");

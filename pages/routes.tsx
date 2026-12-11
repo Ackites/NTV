@@ -3,6 +3,7 @@ import type { JSX } from "nsh";
 import type { Route } from "../nav";
 import { About } from "./About";
 import { AppUpdate } from "./AppUpdate";
+import { BackupSync } from "./BackupSync";
 import { Catalogs } from "./Catalogs";
 import { DownloadDetail } from "./DownloadDetail";
 import { Downloads } from "./Downloads";
@@ -35,6 +36,7 @@ import { StremioConfigureWeb } from "./StremioConfigureWeb";
 import { StremioDiscover } from "./StremioDiscover";
 import { StremioInstall } from "./StremioInstall";
 import { Themes } from "./Themes";
+import { TorrentOpen } from "./TorrentOpen";
 import { TorrentSettings } from "./TorrentSettings";
 
 export function renderRoute(route: Route): JSX.Element {
@@ -101,9 +103,9 @@ export function renderRoute(route: Route): JSX.Element {
     case "torrent-settings":
       return <TorrentSettings />;
     case "torrent-open":
-      return null; // Wired in Wave 3
+      return <TorrentOpen uri={route.uri} filePath={route.filePath} title={route.title} />;
     case "backup-sync":
-      return null; // Wired in Wave 3
+      return <BackupSync />;
     case "stremio-discover":
       return (
         <StremioDiscover

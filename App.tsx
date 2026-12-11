@@ -1,17 +1,28 @@
 // The app shell: root view, root navigation stack (pages/routes), launch cover, language sync,
-// Stremio `stremio://` deep-link handling (always routing to install preview, never silent install),
-// startup torrent config sync, and background lifecycle pause guard for embedded `librqbit` streams.
+// Stremio `stremio://` & BitTorrent `magnet:`/`.torrent` deep-link handling (never silent install),
+// startup torrent config sync, throttled WebDAV auto-sync, and background lifecycle pause guard
+// for embedded `librqbit` streams.
 import { cleanup, effect, lifecycle, mount, untracked, UrlScheme, View } from "nsh";
 import { NavStack } from "nsh/base";
+import { Application } from "nsh/desktop";
+import { maybeAutoSync } from "./lib/backup";
+import { isMagnetUri } from "./lib/direct-torrent";
 import { isStremioDeepLink } from "./lib/stremio-match";
 import { nav, paneStack, rootStack, type Route } from "./nav";
 import { renderRoute } from "./pages/routes";
 import { castStatus } from "./store/cast";
 import { followLanguage } from "./store/language";
+import { syncConfigLoaded } from "./store/sync";
 import { activeTorrentHandle, applyTorrentConfig, pauseActiveTorrent, torrentSettingsLoaded } from "./store/torrent";
 import { LaunchCover, LightboxHost, ToastHost } from "./ui";
 
 const LAUNCH_DEDUPE_MS = 250;
+const TORRENT_FILE_EXT_RE = /\.torrent$/i;
+
+/** Reports whether a filesystem path points to a `.torrent` metadata file. */
+function isTorrentFilePath(raw: string): boolean {
+  return TORRENT_FILE_EXT_RE.test(raw.trim());
+}
 
 /** Returns the topmost visible route across the root stack and tablet Settings pane stack. */
 function currentTopRoute(): Route | undefined {
@@ -43,12 +54,25 @@ function App() {
     });
   });
 
-  // Pause embedded `librqbit` transfers on app background unless actively playing or casting.
+  // Trigger opportunistic WebDAV auto-sync once after persisted sync config hydrates.
+  let startupAutoSyncChecked = false;
+  effect(() => {
+    if (!syncConfigLoaded() || startupAutoSyncChecked) return;
+    startupAutoSyncChecked = true;
+    void maybeAutoSync();
+  });
+
+  // Pause embedded `librqbit` transfers on app background unless actively playing or casting,
+  // and run throttled WebDAV auto-sync when returning to the foreground.
   let prevLifecycle = untracked(lifecycle);
   effect(() => {
     const next = lifecycle();
     const enteredBackground = prevLifecycle !== "background" && next === "background";
+    const becameActive = prevLifecycle !== "active" && next === "active";
     prevLifecycle = next;
+    if (becameActive && untracked(syncConfigLoaded)) {
+      void maybeAutoSync();
+    }
     if (!enteredBackground) return;
     const handle = untracked(activeTorrentHandle);
     if (!handle || handle.mode !== "embedded") return;
@@ -59,17 +83,32 @@ function App() {
     });
   });
 
-  // Route `stremio://` launch and live deep links to the StremioInstall preview (never auto-install).
+  // Route `stremio://` (never auto-install) and `magnet:` launch/live deep links.
   let seenOpenEvent = false;
   let consumedLaunchUrl: string | null = null;
   let dedupeTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const openStremioDeepLink = (raw: string | null | undefined) => {
+  const openDeepLink = (raw: string | null | undefined) => {
     const url = raw?.trim() ?? "";
-    if (!isStremioDeepLink(url)) return;
+    if (isStremioDeepLink(url)) {
+      const top = currentTopRoute();
+      if (top?.name === "stremio-install" && top.url === url) return;
+      nav.push({ name: "stremio-install", url });
+      return;
+    }
+    if (isMagnetUri(url)) {
+      const top = currentTopRoute();
+      if (top?.name === "torrent-open" && top.uri === url) return;
+      nav.push({ name: "torrent-open", uri: url });
+    }
+  };
+
+  const openTorrentFile = (rawPath: string | null | undefined) => {
+    const filePath = rawPath?.trim() ?? "";
+    if (!isTorrentFilePath(filePath)) return;
     const top = currentTopRoute();
-    if (top?.name === "stremio-install" && top.url === url) return;
-    nav.push({ name: "stremio-install", url });
+    if (top?.name === "torrent-open" && top.filePath === filePath) return;
+    nav.push({ name: "torrent-open", filePath });
   };
 
   const unsubScheme = UrlScheme.on("open", ({ url }) => {
@@ -80,24 +119,44 @@ function App() {
       return;
     }
     consumedLaunchUrl = null;
-    openStremioDeepLink(trimmed);
+    openDeepLink(trimmed);
   });
 
   const launchUrl = UrlScheme.url();
   if (!seenOpenEvent && launchUrl) {
     const trimmed = launchUrl.trim();
-    if (isStremioDeepLink(trimmed)) {
+    if (isStremioDeepLink(trimmed) || isMagnetUri(trimmed)) {
       consumedLaunchUrl = trimmed;
       dedupeTimer = setTimeout(() => {
         consumedLaunchUrl = null;
         dedupeTimer = undefined;
       }, LAUNCH_DEDUPE_MS);
-      openStremioDeepLink(trimmed);
+      openDeepLink(trimmed);
     }
+  }
+
+  // Route `.torrent` files opened or shared from the OS into `TorrentOpen`.
+  let unsubOpenFiles: (() => void) | undefined;
+  try {
+    if (typeof Application?.on === "function") {
+      const unsub = Application.on("openFiles", ({ paths }) => {
+        if (!Array.isArray(paths)) return;
+        for (const raw of paths) {
+          if (typeof raw === "string" && isTorrentFilePath(raw)) {
+            openTorrentFile(raw);
+            return;
+          }
+        }
+      });
+      if (typeof unsub === "function") unsubOpenFiles = unsub;
+    }
+  } catch (e) {
+    console.warn("ntv.app: openFiles listener unavailable", e);
   }
 
   cleanup(() => {
     unsubScheme();
+    unsubOpenFiles?.();
     if (dedupeTimer !== undefined) {
       clearTimeout(dedupeTimer);
       dedupeTimer = undefined;

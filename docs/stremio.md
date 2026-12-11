@@ -12,7 +12,7 @@ The protocol client lives in `ext/ntv-native/src/stremio/` and is exported to TS
 |---|---|
 | `manifest.json` | Normalizes string and object `resources`, `types`, `idPrefixes`, `catalogs`, `addonCatalogs`, `behaviorHints` (`adult`, `p2p`, `configurable`, `configurationRequired`), and `config[]` fields. Rejects malformed manifests and oversized responses (> 512 KiB). |
 | `catalog` | Fetches `/catalog/{type}/{id}[/{extra}].json` with RFC 3986 encoding for `search`, `genre`, `skip`, and custom `extra` keys. Powers pinned Home rows (`StremioCatalogRow`), Discover (`StremioDiscover`), and parallel Search fan-out (`Search.tsx`). |
-| `meta` | Fetches `/meta/{type}/{id}.json` with originating-addon priority and cross-addon fallback (e.g., third-party catalog addon → Cinemeta meta). Maps `videos[]` into seasons/episodes while preserving exact `video.id` values and inline `videos[].streams`. |
+| `meta` | Fetches `/meta/{type}/{id}.json` with originating-addon priority and cross-addon fallback (e.g., third-party catalog addon → Cinemeta meta). Maps `videos[]` into seasons/episodes while preserving exact `video.id` values and inline `videos[].streams`. Parses optional `credits_cast`/`credits_crew` photos (expanding validated TMDB-style relative `profile_path` values while rejecting unsafe URLs) and renders photo-less cast lists cleanly as compact chips (`PeopleRow`). |
 | `stream` | Fetches `/stream/{type}/{id}.json` across all matching enabled addons concurrently. Classifies `url` (+ `behaviorHints.proxyHeaders.request`), `infoHash` (+ `fileIdx`, `sources`, `filename`), `ytId`, `externalUrl`, and unsupported payloads (`nzbUrl`, archive URLs). |
 | `subtitles` | Fetches `/subtitles/{type}/{id}[/{extra}].json` with `videoHash`, `videoSize`, and `filename` extras. Deduplicates and injects tracks into active playback via `addSubtitles` without reloading the stream. |
 | `addon_catalog` | Browses Stremio's built-in read-only official community/official directory (`v3-cinemeta.strem.io`) plus any installed `addon_catalog` addons (`StremioAddonCatalog`), grouped by Directory Source × localized Type with 1-tap preview/install. |
@@ -24,7 +24,7 @@ The protocol client lives in `ext/ntv-native/src/stremio/` and is exported to TS
 Installed addons are persisted under `"ntv.stremio-addons.v1"` (`store/stremio.ts`), keyed by a UUID `instanceId` so multiple configured instances of the same `manifest.id` (e.g., different debrid providers) coexist cleanly in user-defined priority order.
 
 ### Install paths
-1. **OS deep links (`stremio://`)**: `nsh.json` registers `"schemes": ["stremio"]`. `App.tsx` reads `UrlScheme.url()` on launch and subscribes to `UrlScheme.on("open", ...)` (deduplicated across launch replay and top-route checks), routing to `StremioInstall` preview. Deep links **never** install silently.
+1. **OS deep links (`stremio://` & `magnet:`) and `.torrent` files**: `nsh.json` registers `"schemes": ["stremio", "magnet"]` and `.torrent` (`application/x-bittorrent`) `fileTypes`. `App.tsx` reads `UrlScheme.url()` on launch and subscribes to `UrlScheme.on("open", ...)` (deduplicated across launch replay and top-route checks), routing `stremio://` to `StremioInstall` preview (**never** silent install) and `magnet:` to `TorrentOpen`, while `Application.on("openFiles", ...)` routes `.torrent` files to `TorrentOpen`.
 2. **Manual URL / `PluginAdd.tsx`**: Entering a `stremio://...` URL or an `http(s)://.../manifest.json` URL in either `Mine → Plugins → +` or `Mine → Stremio Addons → +` automatically routes to `StremioInstall`.
 3. **Addon Directory & 1-tap presets**: `StremioAddons` offers explicit one-tap presets (official Cinemeta and OpenSubtitles v3; nothing is pre-installed silently). `StremioAddonCatalog` works out of the box via a built-in read-only official Stremio directory fallback (deduplicated if Cinemeta is installed) alongside any installed third-party `addon_catalog` directories, filtered by Directory Source × localized Type.
 
@@ -54,6 +54,9 @@ P2P playback is isolated in its own native module crate (`ext/ntv-torrent`, expo
   - **Lifecycle**: `Player.tsx` displays `TorrentHud` (live peers, speed, progress) and stops the handle on unmount or stream switch; `App.tsx` automatically calls `pauseActiveTorrent()` when `lifecycle()` moves to `"background"` while neither on the `player` route nor actively casting.
 - **External Stremio Streaming Server (`mode: "external"`)**:
   - Connects to a user-configured server (e.g. `http://127.0.0.1:11470`), probes `GET {baseUrl}/settings` (4 s timeout), builds `{baseUrl}/{infoHash}/{fileIdx}` playback URLs, and polls `{baseUrl}/{infoHash}/{fileIdx}/stats.json` into the same `TorrentStats` HUD shape.
+- **Direct `magnet:` & `.torrent` season-pack playback (`pages/TorrentOpen.tsx`, `lib/direct-torrent.ts`)**:
+  - Reachable from `Mine → Torrent & P2P → Open Magnet / Torrent`, OS `magnet:` deep links, or OS `.torrent` file open/share (`Application.on("openFiles")` & `Picker.pickFiles`, capped at 16 MiB).
+  - Inspects metadata via `Torrent.inspectMagnet` / `Torrent.inspectTorrentBytes` / `Torrent.inspectTorrentPath` with cooperative unmount cancellation, auto-launches single-video torrents directly into `Player`, and presents a naturally sorted episode picker for multi-file season packs (`ntv-torrent://<infoHash>/<fileIdx>` resolved seamlessly by `lib/playability.ts`, refusing private torrents under external server mode).
 
 ## Douban → IMDb Bridge
 

@@ -10,18 +10,18 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 │ ui/         设计系统（只认 token；深浅、圆角、玻璃材质可由主题换）       │
 │ store/      持久化状态：插件订阅、配置项、播放源实例、首页来源、主题、   │
 │             绑定、历史、收藏、插件仓库、Stremio 插件与目录、种子设置、   │
-│             豆瓣→IMDb 桥接缓存                                           │
+│             豆瓣→IMDb 桥接缓存、WebDAV 同步配置                          │
 │ lib/        不持久化的逻辑：插件下载与更新判定、播放源匹配、能否播放与解析、│
 │             套用主题、片名解析与匹配打分、分页、图片加载、错误文案、     │
-│             Stremio 路由与目录/详情/选流/字幕编排                        │
+│             Stremio 路由与编排、直链磁力/种子会话、备份合并与 WebDAV 同步 │
 └───────┬───────────────────────────────┬─────────────────┬────────────────┘
         │ Plugins / Catalog / Sources / │ Torrent         │ nativeComponent("ntv.player")、Downloads、Cast
         │ Resolvers / Themes / Stremio  │                 │
 ┌───────▼─────────────────────────┐ ┌───▼───────────────┐ ┌▼──────────────────────────┐
 │ ntv-native（Rust）               │ │ ntv-torrent（Rust）│ │ ntv-player（Rust + Java） │
-│ QuickJS 插件运行时 +            │ │ 懒启动 librqbit   │ │ LGPL libmpv、HLS 代理预取 │
-│ Stremio Protocol v3 客户端与    │ │ P2P 回环 Range    │ │ 与去广告、离线下载、DLNA  │
-│ 豆瓣→IMDb 桥接                  │ │ 服务端 + 外部服务 │ │ 投屏、运行时字幕注入      │
+│ QuickJS 插件运行时、            │ │ 懒启动 librqbit   │ │ LGPL libmpv、HLS 代理预取 │
+│ Stremio Protocol v3 与桥接、    │ │ P2P 回环 Range    │ │ 与去广告、离线下载、DLNA、│
+│ 备份加解密与 WebDAV 同步        │ │ 磁力/.torrent 探测│ │ Android 备份导出与分享    │
 └─────────────────────────────────┘ └───────────────────┘ └───────────────────────────┘
 ```
 
@@ -54,9 +54,10 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `infrastructure/worker.rs`、`host_limit.rs` | 插件线程池：调用在 2～4 个专用线程上并行执行，网络与计时经通道回到引擎线程（`http.rs`：nsh 的 `fetch`、`timer`；`host_limit.rs`：同一站点同时最多 6 个请求，多出的排队，排队的不等了就让给下一个） |
 | `infrastructure/http.rs`、`atomic_io.rs` | `http.rs` 基于 nsh `fetch` 与 `timer`（`engine()`）：统一 UA 与 15 秒超时，`send_once` 任意方法、不跟随重定向（由运行时逐跳检查域名）；`charset.rs` 推断正文编码；`atomic_io.rs` 提供 `LibraryFiles` 与插件存储共用的临时文件原子写入 |
 | `library_files.rs` | `LibraryFiles`：片库索引文件的读出与整个写入（`<应用数据目录>/library/index.json`；没有应用数据目录时只在内存里），直接读取 `nsh_core::data_dir()`；`save` 把临时文件加原子改名落盘交给单个合并写入的后台线程（`ntv-library-io`），数 MB 写入不阻塞界面线程，同时 `load` 优先读取待写 / 在途快照再退回磁盘，保持线性一致 |
-| `stremio/` | Stremio Protocol v3 客户端与豆瓣→IMDb 桥接（[stremio.md](stremio.md)）：`mod.rs`（`#[module] pub struct Stremio` 入口与协作取消）、`types.rs`（Manifest/Catalog/Meta/Stream/Subtitle/AddonCatalog 序列化模型）、`url.rs`（`stremio://` 规范化、RFC 3986 `extra` 与配置编码、`redact_url` 密钥脱敏）、`client.rs`（有界 HTTP + `host_limit` + `cacheMaxAge` TTL 缓存）、`mapper.rs`（Meta/Stream 分类）与 `bridge.rs`（Cinemeta/TMDB 豆瓣→IMDb 解析器） |
+| `stremio/` | Stremio Protocol v3 客户端与豆瓣→IMDb 桥接（[stremio.md](stremio.md)）：`mod.rs`（`#[module] pub struct Stremio` 入口与协作取消）、`types.rs`（Manifest/Catalog/Meta/Stream/Subtitle/AddonCatalog 序列化模型）、`url.rs`（`stremio://` 规范化、RFC 3986 `extra` 与配置编码、`redact_url` 密钥脱敏）、`client.rs`（有界 HTTP + `host_limit` + `cacheMaxAge` TTL 缓存）、`mapper.rs`（Meta/Stream 分类及 `credits_cast`/`credits_crew` 头像映射）与 `bridge.rs`（Cinemeta/TMDB 豆瓣→IMDb 解析器） |
+| `backup/` | 加密备份封装、本地下载目录导出与 WebDAV 同步客户端（`#[module] pub struct Backup`）：`crypto.rs`（PBKDF2-HMAC-SHA256 20 万次迭代 + AES-256-GCM `.ntvbak` 封装）、`webdav.rs`（`PROPFIND` 测试、`MKCOL` 建目录、`GET`、带 `If-Match` 冲突检测的条件 `PUT` 与协作取消）及 `mod.rs`（桌面端下载目录原子写入） |
 | `cli.rs`、`infrastructure/cli_net.rs`、`bin/ntv-plugin.rs` | 命令行插件运行器（`--features cli`，应用不打开）：与应用相同的用例与沙箱，网络换成 `ureq`（每个请求一个线程）与按地址指定的本地样本，结果按 TSX 看到的字段名输出 JSON（领域类型为此带 `Serialize`） |
-| `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes` 与 `Stremio`，错误按当前语言格式化 |
+| `lib.rs` | 导出模块 `Plugins`（`builtins`、`manifest`、`validate` 插件级、`cancel`、`hostAllowed`、`clearStorage`）、`Catalog`、`Sources`（含实例级 `validate`）、`Resolvers`、`Themes`、`Stremio` 与 `Backup`，错误按当前语言格式化 |
 
 插件作者用的东西都在 `plugin-sdk/`，不在应用的构建范围内：类型定义 `ntv-plugin.d.ts`（手写，与宿主一起维护），以及 SDK——它是独立的 npm 包，`ntvp` 命令负责生成工程、打包、检查与测试插件（[docs_zh/plugins/sdk.md](plugins/sdk.md)）。应用的 `tsconfig.json` 排除了 `plugin-sdk`（插件的全局对象不能混进应用），`plugin-sdk/tsconfig.json` 单独检查示例与内置插件（`tools/check-plugins.mjs`）。SDK 用上面那个命令行运行器跑插件，并把它按平台发布成 npm 包 `ntv-plugin-<平台>`；SDK 自己的测试会逐字核对它用 JavaScript 镜像的清单规则与宿主是否一致。
 
@@ -113,7 +114,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 
 | 模块 | 存储键 | 内容 |
 |---|---|---|
-| `persist.ts` | — | 共享持久化辅助：同一同步轮次注册的启动期 `Storage.getItem` 合并为一次 `Promise.all` + 单次 `batch()` 恢复；写入按微任务合并，未变化的 JSON 跳过写盘 |
+| `persist.ts` | — | 共享持久化辅助：同一同步轮次注册的启动期 `Storage.getItem` 合并为一次 `Promise.all` + 单次 `batch()` 恢复；写入按微任务合并，未变化的 JSON 跳过写盘；维护键注册表（`snapshotPersistedMap` / `restorePersistedMap`），让备份与同步直接复用各 store 校验器并在单次 `batch()` 内更新实时信号 |
 | `plugins.ts` | — | 记忆化注册表快照，仅在语言或订阅变化时重建：内置插件（`Plugins.builtins(language)`）按语言懒缓存 + 订阅插件（`id` / `source` / `url` 相同即复用原 `Plugin` 对象，并提供基于 `WeakMap` 的 `pluginIdentity` 让同版本粘贴修改也能失效下游缓存）；O(1) `pluginById`、`refererFor`、`pluginsProviding(扩展点)` |
 | `subscriptions.ts` | `ntv.plugins.v1` | 第三方插件（按插件 id 认）：地址（粘贴脚本添加的为 null）、源码、检查时间、待确认的版本；按订阅对象做 `WeakMap` 清单记忆化（另配每语言 64 条有界原文缓存）；按地址订阅的每天以有界并发（4）自动检查更新并单次写盘，粘贴的不检查 |
 | `settings.ts` | `ntv.plugin-settings.v1` | 插件级配置项；`refOf(插件, 实例配置项)` 拼出调用用的 `PluginRef` |
@@ -128,12 +129,13 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `history.ts`、`favorites.ts` | `ntv.history.v3`、`ntv.favorites.v3` | 按影视记录（条目是 `snapshot.ts` 的影视快照，`catalog` + `id`），带 O(1) 查找索引与细粒度选择器（`hasHistory()`、`historyCount()`、`favoritesCount()`，避免播放页每 5 秒写历史惊动无关页面）；多季的剧整部一条：历史的快照带最后看的季号，收藏不带 |
 | `library.ts` | `ntv.library.v1` | 片库目录（播放源实例 + 插件给的目录 path + 显示名 + 包含它的片库目录 `within`）与上次全部扫完的时间；删目录时连同它扫到的影片一起删，在别的片库目录里面的把影片交给那个目录 |
 | `library-index.ts` | 文件 `<应用数据目录>/library/index.json`（ntv-native 的 `LibraryFiles`） | 片库的索引：扫描到的影片（播放源实例 + 影片 id、片名、年份、类型、所在目录、第一次扫到的时间、手动选的匹配）与刮削结果。因规模较大不放 Storage；将 `entries` 与 `scrapes` 拆成独立响应式通道（`entriesState` 对比突发合并的 `scrapesVersion` 与按需创建的每键 `scrapeOf(key)` 信号），配 O(1) 可变 scrapes 映射与 O(1) `rootEntryCount()`；启动时读一次，改动经尾沿防抖（1 秒，批量刮削期间最长 4 秒）交由 `LibraryFiles.save` 后台落盘，并拆分 `entriesDirty` / `scrapesDirty` 标记以安全合并读完前的修改 |
-| `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例、解码模式（`auto` \| `software`）、清晰度偏好、字幕大小与底色（全局）；跳过片头片尾（按影视，多季的剧各季共用，最多 300 部） |
+| `player-prefs.ts` | `ntv.player.v1` | 倍速、画面比例、解码模式（`auto` \| `software`）、清晰度偏好、字幕大小与底色、默认音轨/主字幕/副字幕语言偏好与音频夜间模式（`dynaudnorm`）（全局）；跳过片头片尾（按影视，多季的剧各季共用，最多 300 部） |
 | `app-update.ts` | `ntv.update.v1` | 应用自身的更新：只存用户跳过的 build；启动时检查到的新版本放在内存里（能自装更新的平台即 Android，每次启动检查一次），下载/安装状态在下载中或安装确认弹出时从原生 `Update` 轮询 |
 | `downloads.ts` | —（下载列表在原生的下载数据库里） | 离线下载：一集一个，id 为“影视 + 线路名 + 选集下标”，下载的这一集（`PlayMedia`）与元数据（影视快照、播放源实例与影片、下载时的播放源名、线路、选集、原选集）存在下载里；按 id 缓存已解析的 `DownloadMeta`、对每秒轮询快照做差分避免无变化时通知，并提供记忆化的 O(1) `downloadGroupOf(media)` 与按集 `downloadItemOf(id)` 信号让进度刷新只重绘正在下载的那枚芯片；`downloadForEpisode` / `completedDownloadFor` 按 `(lineName, episodeIndex)` 匹配并校验 `media.key`，避免稠密的 `offlineLines` 下标丢掉 `local=true` 或在稀疏下载间撞下标；分组标题与离线播放写播放源名（还在用现名、删了用下载时名字）；读不了的下载连同已下载数据一起删掉；按影视分组、离线播放的线路（按文件标识读本地缓存）；链接过期的（`renew`）用原选集再解析、`Downloads.renew` 交回新地址。有进行中的下载时，没有页面在看也每 5 秒轮询一次（续期要用） |
 | `stremio.ts`、`stremio-catalogs.ts` | `ntv.stremio-addons.v1`、`ntv.stremio-home.v1` | 多实例 Stremio Protocol v3 插件管理（UUID `instanceId`、密钥脱敏 URL、优先级排序、`addonsForResource`）与首页固定目录行（`syncPinnedCatalogsForAddon`、开关、排序） |
 | `torrent.ts` | `ntv.torrent-settings.v1` | P2P BitTorrent 与外部 Stremio Streaming Server 偏好设置（`mode`、`cacheMaxMb`、`maxUploadKbps`、`dhtEnabled`、`utpEnabled`、`externalServerUrl`）、`Torrent.configure` 同步（`applyTorrentConfig`）与活跃流句柄 + 1 Hz `TorrentStats` 轮询 |
 | `imdb-cache.ts` | `ntv.imdb-bridge.v1` | 有界持久化 LRU 缓存（最多 500 条，命中 30 天 / 未命中 24 小时），支撑豆瓣→IMDb 桥接 |
+| `sync.ts` | `ntv.sync.v1` | 仅存本机的 WebDAV 同步配置（`enabled`、`autoSync`、`url`、`username`、`password`、`path`、`includeCredentials`、`encrypted`、`lastSyncAt`、`lastEtag`、`lastError`）与 5 分钟自动同步节流；永不进入备份载荷 |
 
 存储键带版本号；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
 
@@ -162,6 +164,8 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `i18n.ts` | 应用的文字：nsh 的 `t()`（按 `locales/` 加了类型）、取单复数的 `tn()`、`uiLanguage()`（见「语言」） |
 | `theme.ts` | 套用主题：颜色叠在 `theme.json` 对应深浅的色板上、圆角写进 token，`setTheme`；深浅 `setColorScheme`（`darkWhile()` 让播放页在时保持深色）；玻璃交给 `ui/glass`；失败回到默认 |
 | `stremio-match.ts`、`stremio-catalog.ts`、`stremio-meta.ts`、`stremio-playback.ts`、`stremio-subtitles.ts` | Stremio 领域与编排（[stremio.md](stremio.md)）：资源/`idPrefixes` 路由与 `stremio://` / `/manifest.json` 识别；目录分页与并行搜索扇出；跨插件回退详情解析；双管线目标解析、并发选流、直链/P2P/YouTube/外链调度与 `bingeGroup` 自动连播；运行时字幕扇出与 `onVideoHash` `addSubtitles` 加载器 |
+| `direct-torrent.ts` | 直链磁力与 `.torrent` 播放领域：多文件季包自然顺序排序、有界 LRU 元数据注册表（`ntv-torrent://<infoHash>/<fileIdx>`）、`Player` 路由构建及供 `lib/playability.ts` 调用的流解析器 |
+| `backup-envelope.ts`、`backup-merge.ts`、`backup.ts` | 备份与 WebDAV 同步领域：带版本封装与密钥剥离（`stripBackupSecrets`）、确定性合并（历史按剧最新、收藏并集 + 90 天删除墓碑、按键合并跳过/绑定/手动匹配、插件/实例/Stremio 插件并集、标量偏好 LWW）、平台导出路由（Android `BackupExport` → 桌面 `Backup.exportLocalFile` → 剪贴板）、带单次 412 冲突重试的 WebDAV 拉取-合并-推送，以及接入 `App.tsx` 的节流 `maybeAutoSync` |
 
 ### 页面
 
@@ -185,7 +189,8 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `Resolvers.tsx` | 网页解析插件：按优先级列出，开关启用，长按调整顺序（`ui/sheet.tsx` 的 `HoldMenu`，`lib/order.ts`） |
 | `PluginAdd.tsx` | 一个输入框：插件地址、插件仓库地址、直接粘贴的脚本或 Stremio 插件地址（自动识别 `stremio://` 与 `/manifest.json` 并直达 `StremioInstall`），“粘贴”钮从剪贴板取 |
 | `PluginIndex.tsx` | 插件仓库：列出插件，已装的标出，其余逐个添加；删除仓库 |
-| `StremioAddons.tsx`、`StremioInstall.tsx`、`StremioAddonDetail.tsx`、`StremioConfigureWeb.tsx`、`StremioAddonCatalog.tsx`、`StremioDiscover.tsx`、`TorrentSettings.tsx` | Stremio Protocol v3 与 P2P 界面（[stremio.md](stremio.md)）：多实例插件管理与一键预设、密钥脱敏安装预览（亦由 `App.tsx` 的 `UrlScheme` `stremio://` 深度链接拉起）、插件详情与原生 `manifest.config[]` 表单（`components/stremio/StremioConfigForm.tsx`）、应用内 `<WebView>` `/configure` 拦截、远程 `addon_catalog` 插件目录、发现网格（类型/目录/分类 + `skip` 分页）以及内置/外部 P2P 种子设置 |
+| `StremioAddons.tsx`、`StremioInstall.tsx`、`StremioAddonDetail.tsx`、`StremioConfigureWeb.tsx`、`StremioAddonCatalog.tsx`、`StremioDiscover.tsx`、`TorrentSettings.tsx`、`TorrentOpen.tsx` | Stremio Protocol v3 与 P2P 界面（[stremio.md](stremio.md)）：多实例插件管理与一键预设、密钥脱敏安装预览（亦由 `App.tsx` 的 `UrlScheme` `stremio://` 深度链接拉起）、插件详情与原生 `manifest.config[]` 表单（`components/stremio/StremioConfigForm.tsx`）、应用内 `<WebView>` `/configure` 拦截、远程 `addon_catalog` 插件目录、发现网格（类型/目录/分类 + `skip` 分页）、内置/外部 P2P 种子设置以及磁力/`.torrent` 季包打开页（亦由 `App.tsx` 的 `UrlScheme` `magnet:` 与 `Application.on("openFiles")` `.torrent` 处理拉起） |
+| `BackupSync.tsx` | 本地备份导出/导入（明文 `.json` / 加密 `.ntvbak`、包含凭据时强制口令、合并/覆盖确认面板）与 WebDAV 跨设备同步设置（`PROPFIND` 测试、手动同步、可选自动同步） |
 | `Sources.tsx`、`SourceAdd.tsx`、`SourceEdit.tsx` | 播放源实例：列表（不可用的标出，缺插件级登录凭据的标“需要登录”，开关启用，长按调整顺序）；添加（先选插件，只有一个能添加的时直接用它，只能有一个播放源、已经有了的标“已添加”、点不了；表单按 `@field` 生成，加名称（没有实例配置项的插件默认用插件名，第一个配置项是选项时默认用选中项的显示名，`lib/config-fields.ts` 的 `defaultInstanceName`），`source.validate` 测试并整理配置项，重复的不加；凭据是实例级的可扫码登录，登录后接着测试并保存）；改名、改开关与选项、重新扫码换凭据（测试通过才换）、删除 |
 | `Mine.tsx`、`Settings.tsx` | “我的”：播放历史、收藏、下载；“功能”：首页来源（写名称）、播放源与网页解析（写启用数；网页解析只在装了这类插件时列出）、主题（写名称）、插件（写数量）；关于（写版本）。入口清单在 `mine/entries.ts`：手机的 `Mine.tsx` 画成分组列表；平板的 `Settings.tsx` 是左右分栏（左栏 `ui/sidebar.tsx`：粗标题的分组列表，选中项衬底；右栏是 `paneStack`，第一页是左栏选中的项、不显示返回钮——`ui/page.tsx` 的 `PaneLevel` 提供在右栏导航栈外，`Page` 按创建时右栏的页数判断） |
 | `About.tsx` | 关于：logo、名称、版本（取自构建时的 `nsh.json`）、应用更新入口、开源许可的入口 |
@@ -218,15 +223,15 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 - 选集交给播放器前经 `playUrlOf`，得到这一集的 `PlayMedia`（地址、请求头、文件标识 `key`、连接数、能否续期）：可直接播放的原样用（带选集的 `headers`）；否则交给第一个匹配的 `resolver`，请求头合并（解析结果优先），解析出的能续期；解析失败与播放出错一样显示在错误层，可重试（重新解析）。播放器报 `expired`（分段传输的直链过期）时再解析一次（`resource.refetch`），新地址交回同一个 `key`，播放器原处接着拉、不重新加载（见 [transfer.md](transfer.md)）。
 - 播放页的组件在 `components/player/`：
   - `session.ts` “正在播放”的状态与规则（不画界面，与详情页的 `components/playback/controller.ts` 同一种分工）：当前线路与选集、解析出的地址与请求头（对已下载完成的 HLS 选集优先直接使用下载时存下的 `PlayMedia`，确保离线播放与投屏命中本地 `SimpleCache` 键，并在在线解析失败时回退到它）、进度与时长、缓冲与加载圈、错误与重试、续播与跳过片头片尾、记历史、播完换下一集、换线路停在同一集；原生播放器的事件（`onLoad`、`onProgress`、`onBuffer`、`onError`、`onEnd`、`onTracks`）与投屏时电视的进度（`castProgress`、结束投屏后的 `resumeAt`）都交给它。`Player.tsx` 只管版式、控制层的显示与各部分的接线。
-  - `PlayerControls.tsx` 控制层：上下渐变遮罩；返回、片名与“播放源名 · 集名”（资源站的线路名多是 lzm3u8 这类代号，只在几条能播的线路时才加上）、下一集、选集（全屏时）、播放设置；左侧居中锁屏（全屏时）；后退 10 秒、播放/暂停（缓冲时为加载圈）、前进 10 秒；进度条与剩余时间，最右是全屏 / 退出全屏。3 秒无操作自动隐藏；拖动、暂停、出错、面板打开时保持显示；隐藏时保持挂载并门控进度更新、时间文案按整秒量化。锁屏后只剩解锁钮。
+  - `PlayerControls.tsx`、`TimeBar.tsx` 控制层：上下渐变遮罩；返回、片名与“播放源名 · 集名”（资源站的线路名多是 lzm3u8 这类代号，只在几条能播的线路时才加上）、下一集、选集（全屏时）、播放设置；左侧居中锁屏（全屏时）；后退 10 秒、播放/暂停（缓冲时为加载圈）、前进 10 秒；`TimeBar` 含带章节刻度的 `SeekBar`、当前章节胶囊、上/下一章切换、OP/ED 章节在未设手动跳过时弹出的一键跳过片头/片尾胶囊、剩余时间，最右是全屏 / 退出全屏。3 秒无操作自动隐藏；拖动、暂停、出错、面板打开时保持显示；隐藏时保持挂载并门控进度更新、时间文案按整秒量化。锁屏后只剩解锁钮。
   - `PlayerGestures.tsx` 手势层（`PanResponder`，铺在视频上、控制层之下，控制层是 `box-none`，空白处的触摸落到它）：轻点显示/隐藏控制层；双击播放/暂停；长按 0.5 秒临时加速（不到 2 倍时 2 倍，否则 3 倍），松手恢复；移动超过 12 点后按方向锁定：横滑拖进度（整屏宽 = 本集时长与 3 分钟中较短的），左半屏竖滑亮度、右半屏竖滑音量（整屏高 = 0～1）。锁屏时只认轻点。
   - `gesture-state.ts` 把相对变化换成目标值（起点在手势开始时取一次），对拖动进度与亮度/音量做量化以减少 HUD 重绘和原生 IPC，并驱动 `GestureHud.tsx`（进度“目标 / 时长”与增量、亮度 / 音量条、加速倍数）；手势中控制层收起，只留提示，松手后提示再留 0.6 秒。
-  - `PlayerSettings.tsx` 播放设置：倍速（0.5～3）、清晰度（片源有几档时：“自动”后面写正在播的那一档，其余按档名列出，`components/player/quality.ts`）、画面（适应 / 填充 / 16:9 / 4:3）、解码（自动 / 软解）、跳过片头片尾（“设为当前”取当前位置，片尾取剩余时长）、音轨（多于一条时）与音频延迟、字幕（有时，可关闭）与字幕大小（小 / 标准 / 大 / 特大）、字幕底色（描边 / 半透明底）与字幕延迟，最后是“信息”（`components/player/stream-info.ts`：画面尺寸与帧率，视频编码、动态范围、位深、码率，视频解码器，音频编码、声道、采样率，音频解码器，丢帧，屏幕支持的 HDR）。
+  - `PlayerSettings.tsx` 播放设置：倍速（0.5～3）、清晰度（片源有几档时：“自动”后面写正在播的那一档，其余按档名列出，`components/player/quality.ts`）、画面（适应 / 填充 / 16:9 / 4:3）、解码（自动 / 软解）、跳过片头片尾（“设为当前”取当前位置，片尾取剩余时长）、章节列表（含内嵌章节时）、音轨（多于一条时）、音频夜间模式（`dynaudnorm`）、默认音轨语言与音频延迟、主字幕与纯文本副字幕（`secondary-sid`，含冲突/关闭联动）、主/副字幕语言偏好、字幕大小（小 / 标准 / 大 / 特大）、字幕底色（描边 / 半透明底）与字幕延迟，最后是“信息”（`components/player/stream-info.ts`：画面尺寸与帧率，视频编码、动态范围、位深、码率，视频解码器，音频编码、声道、采样率，音频解码器，丢帧，屏幕支持的 HDR）。
   - `EpisodePanel.tsx` 线路与选集：非全屏时在视频下方（`variant="page"`，页面的分区标题），全屏时在右侧面板里（`variant="panel"`，面板的小标题）。
   - `NowPlaying.tsx` 视频下方的影视封面（海报）、片名、“播放源名 · 集名”与资料行（有详情时年份、地区、类型、评分）；`AmbientBackdrop` 是铺在页面后面的氛围背景（剧照模糊 40、半透明，往下渐隐到底色；`Artwork` 的 `blur`）。
   - `DownloadPanel.tsx` 下载（播放页与详情页共用）：当前线路的选集芯片写下载状态，点按加入（失败的重新下载），分区标题右侧“全部下载”。
   - `CastPanel.tsx` 投屏：“设备”分区右侧搜索中为加载圈、搜完为重新搜索钮，设备是整宽行。
-  - `player-keys.ts` 实体键盘（`keymap.bind`）：空格 / K 播放暂停、← / → 进退 10 秒与 ↑ / ↓ 音量（按住连续）、F 全屏；只在没有面板、没在投屏、没出错时绑定，面板里的方向键与空格留给面板。
+  - `player-keys.ts` 实体键盘（`keymap.bind`）：空格 / K 播放暂停、← / → 进退 10 秒与 ↑ / ↓ 音量（按住连续）、`[` / `]` 上/下一章节、F 全屏；只在没有面板、没在投屏、没出错时绑定，面板里的方向键与空格留给面板。
   - `media-actions.ts` 通知栏、锁屏、耳机按键上的操作（播放器的 `media` 事件）：播放页按是否在投屏给出对象（本地播放器或电视），这里换成对它的调用，跳转限定在本集范围内。
   - 面板用 `ui/sheet.tsx` 的 `Panel`：全屏时与平板上从右侧滑出（不挡视频），手机竖屏时从底部（顶端拖动条，可下滑关闭）；点背景、返回键关闭，不放关闭钮。
 - 字幕延迟与音频延迟（`components/player/delay.ts` → `ext/ntv-player/src/mpv/engine.rs`）：直接映射到 `libmpv` 原生的 `sub-delay` 与 `audio-delay` 属性，对文字、位图与 ASS 字幕统一生效，无需额外的渲染器包装或原地跳转。按 0.1 / 0.5 秒调、±10 秒；只在播放页里保留（换集后保持，离开清零），不记住：字幕不同步多是那一份片源的问题。
