@@ -54,9 +54,9 @@ P2P playback is isolated in its own native module crate (`ext/ntv-torrent`, expo
   - **Lifecycle**: `Player.tsx` displays `TorrentHud` (live peers, speed, progress) and stops the handle on unmount or stream switch; `App.tsx` automatically calls `pauseActiveTorrent()` when `lifecycle()` moves to `"background"` while neither on the `player` route nor actively casting.
 - **External Stremio Streaming Server (`mode: "external"`)**:
   - Connects to a user-configured server (e.g. `http://127.0.0.1:11470`), probes `GET {baseUrl}/settings` (4 s timeout), builds `{baseUrl}/{infoHash}/{fileIdx}` playback URLs, and polls `{baseUrl}/{infoHash}/{fileIdx}/stats.json` into the same `TorrentStats` HUD shape.
-- **Direct `magnet:` & `.torrent` season-pack playback (`pages/TorrentOpen.tsx`, `lib/direct-torrent.ts`)**:
-  - Reachable from `Mine → Torrent & P2P → Open Magnet / Torrent`, OS `magnet:` deep links, or OS `.torrent` file open/share (`Application.on("openFiles")` & `Picker.pickFiles`, capped at 16 MiB).
-  - Inspects metadata via `Torrent.inspectMagnet` / `Torrent.inspectTorrentBytes` / `Torrent.inspectTorrentPath` with cooperative unmount cancellation, auto-launches single-video torrents directly into `Player`, and presents a naturally sorted episode picker for multi-file season packs (`ntv-torrent://<infoHash>/<fileIdx>` resolved seamlessly by `lib/playability.ts`, refusing private torrents under external server mode).
+- **Unified Open Link (`pages/TorrentOpen.tsx`, `lib/direct-torrent.ts`, `lib/direct-link.ts`)**:
+  - Reachable from `Mine → Open Link`, `Mine → Torrent & P2P → Open Link`, OS `magnet:` deep links, or OS `.torrent` file open/share (`Application.on("openFiles")` & `Picker.pickFiles`, capped at 16 MiB).
+  - Handles `magnet:` URIs and `.torrent` files (`Torrent.inspectMagnet` / `inspectTorrentBytes` / `inspectTorrentPath`, persisting as `catalog: "direct"`, `id: "torrent:<infoHash>"`, auto-launching single-video torrents and presenting a naturally sorted episode picker for multi-file season packs with `ntv-torrent://<infoHash>/<fileIdx>`), direct video/playlist URLs, and HTML web pages (`Resolvers.fetchPageMeta` `og:title`/`og:image` + matching web resolver plugins), with preview card, stream selector, Play, Open details (`MediaDetail`), and 1-tap Favorite.
 
 ## Douban → IMDb Bridge
 

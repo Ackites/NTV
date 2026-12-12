@@ -4,6 +4,7 @@ import type { Route } from "../nav";
 import { About } from "./About";
 import { AppUpdate } from "./AppUpdate";
 import { BackupSync } from "./BackupSync";
+import { CatalogBrowse } from "./CatalogBrowse";
 import { Catalogs } from "./Catalogs";
 import { DownloadDetail } from "./DownloadDetail";
 import { Downloads } from "./Downloads";
@@ -117,7 +118,7 @@ export function renderRoute(route: Route): JSX.Element {
         />
       );
     case "catalog-browse":
-      return null; // Wired in Wave 3
+      return <CatalogBrowse catalog={route.catalog} title={route.title} />;
     case "media-list":
       return <MediaList catalog={route.catalog} listId={route.listId} title={route.title} />;
     case "media":

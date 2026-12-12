@@ -204,9 +204,11 @@ test("Catalogs: pins, reorders, persists secondary NTV JS catalogs and launches 
   await app.waitUntil(() => (readConfig().pinned ?? []).length === 1);
   expect(readConfig().pinned).toEqual(["cat-b"]);
 
-  // Direct browse action pushes `catalog-browse` route (popping returns cleanly to Catalogs).
+  // Direct browse action pushes `catalog-browse` route wired in pages/routes.tsx (popping returns cleanly to Catalogs).
   await app.press("role:button[浏览，频道乙]");
   await app.waitFor("首页频道", { state: "gone" });
+  await app.waitFor("乙频道精选");
+  await app.waitFor("label:乙片-featured");
   await app.back();
   await app.waitFor("首页频道");
 
@@ -219,6 +221,13 @@ test("Catalogs: pins, reorders, persists secondary NTV JS catalogs and launches 
   await app.waitFor("label:乙片-featured");
   expect(app.count("甲频道精选")).toBe(0);
   assertNoExplanatoryCopy(app.texts());
+
+  // Tapping a channel chip on Home routes to CatalogBrowse via pages/routes.tsx.
+  await app.press("role:button[频道甲]");
+  await app.waitFor("甲频道精选");
+  await app.waitFor("label:甲片-featured");
+  await app.back();
+  await app.waitFor("乙频道精选");
 
   // Restarting from persisted storage restores the exact pinned catalog.
   const restarted = await openApp({ storage: app.storage(), network: DOUBAN_NETWORK });

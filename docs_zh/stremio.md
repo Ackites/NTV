@@ -54,9 +54,9 @@ P2P 播放独立在原生模块 crate `ext/ntv-torrent`（导出模块 `Torrent`
   - **生命周期**：`Player.tsx` 展示 `TorrentHud`（实时节点数、速度、进度）并在离开或切流时停止句柄；`App.tsx` 监听 `lifecycle()`，当应用切入 `"background"` 且既不在 `player` 路由也未投屏时自动调用 `pauseActiveTorrent()` 暂停内置下载/做种。
 - **外部 Stremio Streaming Server（`mode: "external"`）**：
   - 连接用户指定的流媒体服务端（如 `http://127.0.0.1:11470`），通过 `GET {baseUrl}/settings`（4 秒超时）探测版本与连通性，构造 `{baseUrl}/{infoHash}/{fileIdx}` 播放地址并轮询 `{baseUrl}/{infoHash}/{fileIdx}/stats.json` 输出统一的 `TorrentStats` HUD 状态。
-- **直链 `magnet:` 与 `.torrent` 季包播放（`pages/TorrentOpen.tsx`、`lib/direct-torrent.ts`）**：
-  - 可从「我的 → 种子与 P2P → 打开磁力 / 种子」、系统 `magnet:` 深度链接或 `.torrent` 文件打开/分享（`Application.on("openFiles")` 与 `Picker.pickFiles`，上限 16 MiB）进入。
-  - 通过 `Torrent.inspectMagnet` / `Torrent.inspectTorrentBytes` / `Torrent.inspectTorrentPath` 解析元数据并支持卸载协作取消；单视频种子自动直达 `Player`，多文件季包按自然顺序展示选集列表（`ntv-torrent://<infoHash>/<fileIdx>` 由 `lib/playability.ts` 透明解析，外部服务器模式下拒绝私有种子）。
+- **统一打开链接（`pages/TorrentOpen.tsx`、`lib/direct-torrent.ts`、`lib/direct-link.ts`）**：
+  - 可从「我的 → 打开链接」、「我的 → 种子与 P2P → 打开链接」、系统 `magnet:` 深度链接或 `.torrent` 文件打开/分享（`Application.on("openFiles")` 与 `Picker.pickFiles`，上限 16 MiB）进入。
+  - 统一处理 `magnet:` 磁力链接与 `.torrent` 文件（通过 `Torrent.inspectMagnet` / `inspectTorrentBytes` / `inspectTorrentPath` 探测元数据，持久化为 `catalog: "direct"`、`id: "torrent:<infoHash>"`，单视频直达播放、多文件季包按自然顺序选集并由 `lib/playability.ts` 解析 `ntv-torrent://<infoHash>/<fileIdx>`）、直链视频/播放列表 URL 以及网页链接（`Resolvers.fetchPageMeta` 提取 `og:title`/`og:image` 并调用已安装网页解析插件），提供预览卡、选流、立即播放、查看详情（`MediaDetail`）与一键收藏。
 
 ## 豆瓣 → IMDb 桥接
 
