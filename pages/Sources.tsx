@@ -12,7 +12,11 @@ export function Sources() {
   return (
     <OrderedToggleList
       title={t("mine.sources")}
-      actions={<IconButton icon="plus" variant="glass" label={t("playback.add_source")} onPress={add} />}
+      actions={
+        <If when={allInstances().length > 0}>
+          <IconButton icon="plus" variant="toolbar" label={t("playback.add_source")} onPress={add} />
+        </If>
+      }
       sectionTitle={t("sources.added_count", { count: allInstances().length })}
       items={allInstances()}
       keyOf={(i) => i.id}

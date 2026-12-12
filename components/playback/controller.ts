@@ -689,8 +689,10 @@ export function createPlaybackController(source: {
     const lineName = r.detail.lines[line()]?.name;
     return t("playback.change_source_current", { name: `${r.source.instance.name}${lineName ? ` · ${lineName}` : ""}` });
   });
-  /** Without a source there is nothing to choose and during a search it waits for the result; disabled for direct/non-catalog items. */
-  const canChoose = computed(() => !hasDirectMode() && !stremioOnly() && !searching() && playback()?.state !== "no-sources");
+  // Capability controls visibility; transient search/loading state only disables an available action.
+  const showSources = computed(() => !hasDirectMode() && activeInstances().length > 0);
+  const showDownload = computed(() => hasDirectMode() ? direct()?.canDownload !== false : showSources());
+  const canChoose = computed(() => showSources() && !searching() && playback()?.state !== "no-sources");
   /** Downloads: the panel opens when a source is found, a search comes first otherwise (opening it on a hit) and a failed search is retried. */
   const canDownload = computed(() => {
     if (hasDirectMode()) {
@@ -770,6 +772,9 @@ export function createPlaybackController(source: {
     press,
     play,
     choose,
+    showSources,
+    showDownload,
+    addingSource: () => !hasDirectMode() && !stremioOnly() && playback()?.state === "no-sources",
     canChoose,
     sourceLabel,
     canDownload,

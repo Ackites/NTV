@@ -2,6 +2,7 @@
 // A tab root page carries no large page title (as commercial media apps do) and its content starts at the top.
 import { Text, type TextStyle, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { Icon } from "./icon";
 import { GUTTER_X } from "./layout";
 import { PRESS_TRANSITION, touchSlop } from "./interaction";
 import { t } from "../lib/i18n";
@@ -16,22 +17,26 @@ import { t } from "../lib/i18n";
  */
 export const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
 
-/** A section title: the title on the left and an optional accent colored action on the right ("查看全部" by default), with the page margins either side (16 on a phone, 32 on a tablet) lining it up with the rows below. */
+/** A navigable heading is one generous target, not a separate tiny “See all” link on every row. */
 export function SectionHeader(props: { title: string; action?: string; onAction?: () => void; class?: string }) {
+  const title = () => (
+    <Text role="header" class="min-w-0 shrink text-[22px] leading-7 font-bold text-foreground line-clamp-1">
+      {props.title}
+    </Text>
+  );
   return (
-    <View class={`h-9 flex-row items-center justify-between gap-3 ${GUTTER_X} ${props.class ?? ""}`}>
-      <Text role="header" class="flex-1 text-[22px] leading-7 font-bold text-foreground line-clamp-1">
-        {props.title}
-      </Text>
-      <If when={props.onAction}>
+    <View class={`justify-center min-h-9 ${GUTTER_X} ${props.class ?? ""}`}>
+      <If when={props.onAction} else={title()}>
         {(onAction) => (
           <BaseButton
             onPress={() => onAction()()}
-            hitSlop={touchSlop(28)}
-            class="h-7 justify-center active:opacity-60"
+            accessibilityLabel={t("common.label_value", { label: props.action ?? t("common.see_all"), value: props.title })}
+            hitSlop={touchSlop(36)}
+            class="min-h-9 flex-row items-center gap-1 rounded-(--radius) hover:opacity-80 active:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
             style={PRESS_TRANSITION}
           >
-            <Text class="text-[17px] text-highlight">{props.action ?? t("common.see_all")}</Text>
+            {title()}
+            <Icon name="forward" tone="muted" />
           </BaseButton>
         )}
       </If>

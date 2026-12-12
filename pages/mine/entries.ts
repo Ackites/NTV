@@ -38,11 +38,11 @@ interface MineGroup {
 }
 
 /** The number of titles, or none without a single one. */
-const countCaption = (n: number) => (n > 0 ? tn("mine.titles", n) : t("common.none"));
+const countCaption = (n: number) => (n > 0 ? tn("mine.titles", n) : undefined);
 
 /** How many are enabled out of how many, the plain count when all are, or none without a single one. */
 const enabledCaption = (enabled: number, total: number) =>
-  total === 0 ? t("common.none") : enabled === total ? t("common.count", { count: total }) : t("mine.enabled", { enabled, total });
+  total === 0 ? undefined : enabled === total ? t("common.count", { count: total }) : t("mine.enabled", { enabled, total });
 
 /** Content: the playback history, the favorites and the downloads. */
 const CONTENT: MineGroup = {
@@ -51,7 +51,7 @@ const CONTENT: MineGroup = {
   entries: [
     { route: { name: "history" }, title: () => t("mine.history"), icon: "history", color: "blue", caption: () => countCaption(historyCount()) },
     { route: { name: "favorites" }, title: () => t("mine.favorites"), icon: "star", color: "orange", caption: () => countCaption(favoritesCount()) },
-    { route: { name: "downloads" }, title: () => t("mine.downloads"), icon: "download", color: "teal", caption: () => downloadCaption(allDownloads()) },
+    { route: { name: "downloads" }, title: () => t("mine.downloads"), icon: "download", color: "teal", caption: () => allDownloads().length ? downloadCaption(allDownloads()) : undefined },
   ],
 };
 

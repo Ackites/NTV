@@ -8,10 +8,6 @@
     "en": "%{title} (%{year})",
     "zh": "%{title}（%{year}）"
   },
-  "media.favorited": {
-    "en": "Favorited",
-    "zh": "已收藏"
-  },
   "media.favorite": {
     "en": "Favorite",
     "zh": "收藏"
@@ -79,6 +75,10 @@
   "media.catalogs_pinned": {
     "en": "Pinned Catalogs",
     "zh": "首页频道"
+  },
+  "media.choose_home_source": {
+    "en": "Use %{name} as home source",
+    "zh": "将%{name}设为首页来源"
   },
   "media.browse_catalog": {
     "en": "Browse",

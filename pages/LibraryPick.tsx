@@ -98,7 +98,7 @@ function FolderList(props: { instance: string; trail: Step[] }) {
         <IconButton
           icon={added() || contained() ? "check" : "plus"}
           label={added() ? t("library.added") : contained() ? t("library.contained") : t("library.add_this")}
-          variant="glass"
+          variant="toolbar"
           disabled={added() || contained()}
           onPress={add}
         />

@@ -453,12 +453,14 @@ export function StremioAddonCatalog(props: {
       title={pageTitle()}
       onBack={() => nav.pop()}
       actions={
-        <IconButton
-          icon="plus"
-          variant="glass"
-          label={t("stremio.installTitle")}
-          onPress={() => nav.push({ name: "stremio-install" })}
-        />
+        <If when={activeEntry()}>
+          <IconButton
+            icon="plus"
+            variant="toolbar"
+            label={t("stremio.installTitle")}
+            onPress={() => nav.push({ name: "stremio-install" })}
+          />
+        </If>
       }
     >
       <If

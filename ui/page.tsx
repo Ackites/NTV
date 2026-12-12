@@ -1,4 +1,4 @@
-// The page skeleton: the system title bar is hidden and replaced by a transparent top bar (a frosted glass back button on the left, the title between the two sides and frosted glass actions on the right).
+// Transparent top bar: plain commands on solid pages, glass only when controls overlap artwork.
 // Every navigation stack page uses it rather than NavPage directly. List and form pages put their body in PageBody (centered into a readable width column on a tablet).
 // The pages of a tablet's "我的" side column use PaneLevel: the column's first page has nothing to go back to and shows no back button.
 import { type Accessor, context, type JSX, Scroll, Text, untracked, View } from "nsh";
@@ -20,7 +20,7 @@ export interface PageProps {
   title: string;
   /** A back button is shown; usually `() => nav.pop()`. */
   onBack?: () => void;
-  /** The right of the top bar: frosted glass icon buttons or actions. */
+  /** Trailing navigation commands. */
   actions?: JSX.Element;
   /**
    * standard: the top bar takes its space and the content starts below it;
@@ -70,7 +70,7 @@ export function Page(props: PageProps) {
               style={{ pointerEvents: "none" }}
             />
             <View class="absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)]" style={{ pointerEvents: "box-none" }}>
-              <TopBar onBack={onBack()} actions={props.actions} />
+              <TopBar overlay onBack={onBack()} actions={props.actions} />
             </View>
           </If>
         </If>
@@ -85,20 +85,20 @@ export function Page(props: PageProps) {
  * (a back button and at most one action) and, when the actions are wider than that, moves aside and clips rather
  * than ending up underneath them.
  */
-function TopBar(props: { title?: string; onBack?: () => void; actions?: JSX.Element }) {
+function TopBar(props: { overlay?: boolean; title?: string; onBack?: () => void; actions?: JSX.Element }) {
   return (
-    <View class="h-14 flex-row items-center gap-2 px-4" style={{ pointerEvents: "box-none" }}>
+    <View class={`min-h-14 flex-row items-center gap-2 ${props.overlay ? "px-4" : "px-2"}`} style={{ pointerEvents: "box-none" }}>
       <View class="min-w-11 flex-none flex-row items-center" style={{ pointerEvents: "box-none" }}>
         <If when={props.onBack}>
-          {(onBack) => <IconButton icon="back" label={t("common.back")} variant="glass" onPress={() => onBack()()} />}
+          {(onBack) => <IconButton icon="back" label={t("common.back")} variant={props.overlay ? "glass" : "toolbar"} onPress={() => onBack()()} />}
         </If>
       </View>
       <View class="min-w-0 flex-1 items-center justify-center" style={{ pointerEvents: "none" }}>
         <If when={props.title}>
-          {(title) => <Text class="text-[17px] font-semibold text-foreground line-clamp-1">{title()}</Text>}
+          {(title) => <Text role="header" class="text-[17px] font-semibold text-foreground line-clamp-1">{title()}</Text>}
         </If>
       </View>
-      <View class="min-w-11 flex-none flex-row items-center justify-end gap-2" style={{ pointerEvents: "box-none" }}>
+      <View class="min-w-11 flex-none flex-row items-center justify-end gap-1" style={{ pointerEvents: "box-none" }}>
         {props.actions}
       </View>
     </View>

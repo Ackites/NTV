@@ -171,6 +171,9 @@ test("片库：选目录、扫描、刮削成海报墙；几个来源的同一�
     network: { ...DOUBAN_NETWORK, ...DOUBAN_SEARCH },
   });
   await app.press("role:tab[片库]");
+  expect(app.count("role:tab[电影]")).toBe(0);
+  expect(app.count("role:button[片库目录]")).toBe(0);
+  expect(app.count("role:button[添加目录]")).toBe(1);
   await app.press("role:button[添加目录]");
   await app.waitFor("网盘乙");
   await addMovies(app, "网盘甲");
@@ -180,6 +183,8 @@ test("片库：选目录、扫描、刮削成海报墙；几个来源的同一�
 
   await app.press("role:button[片库目录]");
   await app.waitFor("2 部");
+  await app.press("role:button[重新扫描]");
+  await app.waitUntil(() => JSON.parse(app.storage()["ntv.library.v1"] ?? "{}").scannedAt > 0);
   await app.press("role:button[添加目录]");
   await addMovies(app, "网盘乙");
   await app.waitFor("网盘乙");
@@ -357,7 +362,14 @@ test("片库：其他筛选与16:9横卡、单文件直进播放、多文件进�
   await app.waitFor("label:肖申克的救赎");
   await app.waitFor("label:家庭单集");
   await app.waitFor("label:旅行合集");
-  await app.waitFor("role:button[其他]");
+  await app.waitFor("role:tab[其他]");
+  expect(app.count("role:button[重新扫描]")).toBe(0);
+  await app.setViewport(320, 640);
+  const last = app.layout("role:tab[其他]")!;
+  const folders = app.layout("role:button[片库目录]")!;
+  expect(last.width).toBeGreaterThanOrEqual(48);
+  expect(last.x + last.width).toBeLessThanOrEqual(folders.x);
+  expect(folders.x + folders.width).toBeLessThanOrEqual(320);
 
   // Mixed scraped + unscraped under "全部" stays in 2:3 portrait layout (height > width).
   const portraitBox = app.layout("label:家庭单集");
@@ -373,7 +385,9 @@ test("片库：其他筛选与16:9横卡、单文件直进播放、多文件进�
   expect(covers.extracted.some((r) => r.key === movKey)).toBe(false);
 
   // Switch to "其他" filter: hides scraped movie and switches to 16:9 horizontal cards (width > height).
-  await app.press("role:button[其他]");
+  await app.press("role:tab[其他]");
+  expect(app.accessibility("role:tab[其他]")?.selected).toBe(true);
+  expect(app.accessibility("role:tab[全部]")?.selected).toBe(false);
   await app.waitUntil(() => app.count("label:肖申克的救赎") === 0);
   await app.waitFor("label:家庭单集");
   await app.waitFor("label:旅行合集");
@@ -450,7 +464,7 @@ test("片库：其他筛选与16:9横卡、单文件直进播放、多文件进�
 
   // Returning to Library under "全部": all tiles are now unscraped so the wall auto-switches to 16:9 landscape!
   await app.back();
-  await app.press("role:button[全部]");
+  await app.press("role:tab[全部]");
   await app.waitFor("label:肖申克的救赎");
   const allUnscrapedBox = app.layout("label:肖申克的救赎");
   expect(allUnscrapedBox).not.toBeNull();

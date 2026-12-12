@@ -41,7 +41,7 @@ export function Plugins() {
     <Page
       title={t("mine.plugins")}
       onBack={() => nav.pop()}
-      actions={<IconButton icon="plus" variant="glass" label={t("plugins.add")} onPress={() => nav.push({ name: "plugin-add" })} />}
+      actions={<IconButton icon="plus" variant="toolbar" label={t("plugins.add")} onPress={() => nav.push({ name: "plugin-add" })} />}
     >
       <PageBody>
         <CapabilityFilter present={present()} value={filter()} onChange={(c) => filter.set(c)} />

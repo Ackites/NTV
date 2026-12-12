@@ -315,7 +315,8 @@ test("StremioAddons & StremioInstall: multi-instance install, secret URL redacti
   await app.waitFor("OpenSubtitles v3");
   assertNoExplanatoryCopy(app.texts());
 
-  // Open Install screen via top-bar Add button -> preset chips show when URL is empty.
+  // One install action in the empty state, not a duplicate in the toolbar.
+  expect(app.count("label:Install Stremio Addon")).toBe(1);
   await app.press("label:Install Stremio Addon");
   await app.waitFor("label:Manifest URL");
   await app.waitFor("Cinemeta");
@@ -600,7 +601,7 @@ test("StremioAddonDetail: Browser openUrl, Refresh, per-addon catalog pin toggle
   await app.waitFor("Catalog A");
 
   // Refresh updates cached manifest version to v1.1.0.
-  await app.press("role:button[Refresh]");
+  await app.press("role:button[Update manifest]");
   await app.waitFor("Updated");
   await app.waitFor("v1.1.0");
 
@@ -1171,6 +1172,7 @@ test("StremioConfigureWeb: toolbar Browser action opens configureUrl and unavail
     title: "Addon Setup",
   });
   await app.waitFor("Addon Setup");
+  expect(app.count("role:button[Refresh]")).toBe(0);
   await app.press("label:Browser");
   await app.waitUntil(() => app.openedUrls().includes(configureUrl));
   assertNoExplanatoryCopy(app.texts());
@@ -1187,7 +1189,8 @@ test("StremioConfigureWeb: toolbar Browser action opens configureUrl and unavail
     },
   );
   await fallbackApp.waitFor("Configure in App");
-  await fallbackApp.press("role:button[Browser] >> nth=1");
+  expect(fallbackApp.count("role:button[Browser]")).toBe(1);
+  await fallbackApp.press("role:button[Browser]");
   await fallbackApp.waitUntil(() => fallbackApp.openedUrls().includes(configureUrl));
   assertNoExplanatoryCopy(fallbackApp.texts());
 });

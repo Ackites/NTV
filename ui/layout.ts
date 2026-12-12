@@ -5,7 +5,7 @@
 // - The page margins are 16 on a phone and 48 on a tablet (which gets more breathing room); the horizontal rows, section titles and body text share one margin so the content's left edges line up.
 // - The readable width: list, form and explanatory pages center into one column on a tablet (720 at most) instead of filling the screen.
 // - A tablet has no navigation bar: the home page carries a search box and buttons at the top (pages/main/TabletHome) and "我的" is a two column settings page (pages/Settings).
-import { platform, token, windowSize } from "nsh";
+import { platform, screenReaderEnabled, token, windowSize } from "nsh";
 
 /**
  * The inner radius for a rounded child that sits inside a rounded parent (the continuous-corners rule):
@@ -26,6 +26,9 @@ export function innerRadius(outer: "radius" | "radius-artwork", inset: number): 
 
 /** A tablet, which does not change while running. */
 export const TABLET = platform.idiom === "pad";
+
+/** A pointer or screen reader needs a visible alternative to mobile pull-to-refresh. */
+export const canPullToRefresh = () => (platform.os === "ios" || platform.os === "android") && !screenReaderEnabled();
 
 /** The page's horizontal margins (points). */
 export const GUTTER = TABLET ? 48 : 16;

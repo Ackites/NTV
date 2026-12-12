@@ -76,6 +76,12 @@ function BottomBar<T extends string>(props: NavProps<T>) {
   const isSelected = createSelector(() => props.selected);
   return (
     <View class="absolute inset-x-0 bottom-0 items-center pb-[env(safe-area-inset-bottom)]" style={BOX_NONE}>
+      {/* Let cover art recede under the controls, including when a theme makes the glass nearly clear. */}
+      <View
+        class="absolute inset-x-0 -top-6 bottom-0 bg-linear-to-b from-transparent via-background/60 to-background/90"
+        style={{ pointerEvents: "none" }}
+        accessibilityElementsHidden
+      />
       <View class="mb-3 rounded-full p-1">
         <GlassBackdrop />
         <Tabs
@@ -90,7 +96,7 @@ function BottomBar<T extends string>(props: NavProps<T>) {
                 selected={isSelected(item().id)}
                 accessibilityLabel={item().label}
                 onPress={() => props.onSelect(item().id)}
-                class="h-12 w-16 items-center justify-center rounded-full"
+                class="h-12 w-16 items-center justify-center rounded-full hover:bg-foreground/5 active:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Icon name={item().icon} size="lg" tone={isSelected(item().id) ? "highlight" : "foreground"} />
               </Tab>

@@ -255,6 +255,7 @@ test("non-catalog MediaDetail (direct url:): reopens without route snapshot, der
   await app.waitFor("Mountain.Trip");
   await app.waitFor("Direct");
   await app.waitFor("role:button[Resume 01:30]");
+  expect(app.count("role:button[Download]")).toBe(1);
   assertNoExplanatoryCopy(app.texts());
 
   // Custom cover persists under `coverKeyForDirect(directId)`.
@@ -453,6 +454,7 @@ test("non-catalog MediaDetail (direct torrent:): reopens after restart with empt
   await app.waitFor("Restart.S01E01");
   await app.waitFor("Restart.S01E02");
   await app.waitFor("role:button[Resume Restart.S01E02 03:00]");
+  expect(app.count("role:button[Download]")).toBe(0);
   expect(inspectedUris).toHaveLength(1);
   expect(inspectedUris[0]).toContain(`magnet:?xt=urn:btih:${HASH_A}`);
   assertNoExplanatoryCopy(app.texts());

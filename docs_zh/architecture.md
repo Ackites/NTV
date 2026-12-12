@@ -173,12 +173,12 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | 页面 | 内容 |
 |---|---|
 | `Main.tsx` | 手机：四个 Tab（首页、片库、搜索、我的）；平板：`main/TabletHome.tsx`（首页铺满，顶上浮着搜索框、片库、下载与“我的”；搜索框原地展开、首页淡出，结果在下面，取消或返回键收回）。首页来源、配置项与订阅都读完后才加载首页与搜索（换来源或改配置项时整页重建）；后台检查订阅更新；套用当前主题 |
-| `Home.tsx`、`CatalogBrowse.tsx` | `Home.tsx` 按 `catalog.home()` 绘制区块（`components/sections/`）、「继续观看」、「猜你喜欢」（`lib/recommend.ts`）、次级 NTV JS 目录频道快捷芯片、首页固定 NTV JS 目录块（`components/PinnedCatalogBlock.tsx`）与 Stremio 固定目录行；`CatalogBrowse.tsx`（`catalog-browse` 路由）是任意已安装 NTV JS 目录插件的独立频道浏览页 |
+| `Home.tsx`、`CatalogBrowse.tsx` | `Home.tsx` 按 `catalog.home()` 绘制区块（`components/sections/`）、「继续观看」、「猜你喜欢」（`lib/recommend.ts`）、次级 NTV JS 目录频道快捷芯片、首页固定 NTV JS 目录块（`components/PinnedCatalogBlock.tsx`）与 Stremio 固定目录行；`CatalogBrowse.tsx`（`catalog-browse` 路由）是任意已安装 NTV JS 目录插件的独立频道浏览页。下拉时绕过缓存，更新区块与各榜单第一页；桌面端和开启读屏时保留顶栏刷新按钮 |
 | `MediaList.tsx` | 一个榜单的海报网格（`components/PosterGrid.tsx`：手机 3 列，平板按网格宽度约 3～8 列），分页加载 |
 | `Search.tsx` | 搜索 Tab（手机）：统一并行搜索扇出（`components/SearchResults.tsx`），同时搜索主 NTV JS 目录、已配置的次级 NTV JS 目录与支持搜索的 Stremio 目录，带按来源分页与 `AbortController`/`Plugins.cancel` 取消，平板首页搜索框共用 |
-| `MediaDetail.tsx` | 大背景图、片名（Logo）、元信息与评分、播放区（`components/playback/`：`controller.ts` 同时支持预解析直链/来源流，跳过跨源匹配）。兼容 NTV 目录、Stremio 插件以及非目录 `source:<instanceId>`、`direct`（`url:`、`page:`、`torrent:`、`magnet:`）条目（直查 `Sources.detail`、`inspectDirectLink`、重启后重新探测种子、收藏、手动匹配影视信息与自定义/重置封面）；竖排与平板横放侧栏两种版式，正文按 `sections` 排布 |
-| `Library.tsx` | 片库媒体墙（`lib/library/wall`）：全部 / 电影 / 剧集 / 其他，刷新（重新扫描）与片库目录钮；「其他」或全未刮削片墙自动将 `PosterGrid`/`PosterTile` 切为 16:9 横版，并驱动仅针对可见项的四层封面懒提取（含 `AbortController` 清理）。已匹配点按带 `prefer` 进 `MediaDetail`，未刮削经 `openUnscrapedTile` 处理（单集直播、多集进详情）；长按（`HoldMenu`）支持选源、查看详情、手动匹配与自定义/重置封面 |
-| `LibraryFolders.tsx`、`LibraryPick.tsx` | 片库目录：按播放源分组，每行显示扫到部数、扫描中转圈、失败原因、按目录独立的「刮削信息」`Toggle` 开关与移除操作；添加时逐级调用 `Sources.browse` 并阻止重复添加已包含的子目录 |
+| `MediaDetail.tsx` | 大背景图、右上角收藏星标、片名（Logo）、元信息与评分、只显示支持操作的播放区（`components/playback/`：`controller.ts` 同时支持预解析直链/来源流，跳过跨源匹配）。兼容 NTV 目录、Stremio 插件以及非目录 `source:<instanceId>`、`direct`（`url:`、`page:`、`torrent:`、`magnet:`）条目（直查 `Sources.detail`、`inspectDirectLink`、重启后重新探测种子、收藏、手动匹配影视信息与自定义/重置封面）；竖排与平板横放侧栏两种版式，正文按 `sections` 排布 |
+| `Library.tsx` | 片库媒体墙（`lib/library/wall`）：添加目录后显示「全部 / 电影 / 剧集 / 其他」分段筛选和目录按钮，海报墙下拉可重扫；「其他」或全未刮削片墙自动将 `PosterGrid`/`PosterTile` 切为 16:9 横版，并驱动仅针对可见项的四层封面懒提取（含 `AbortController` 清理）。已匹配点按带 `prefer` 进 `MediaDetail`，未刮削经 `openUnscrapedTile` 处理（单集直播、多集进详情）；长按（`HoldMenu`）支持选源、查看详情、手动匹配与自定义/重置封面 |
+| `LibraryFolders.tsx`、`LibraryPick.tsx` | 片库目录：提供「重新扫描」，按播放源分组，每行显示扫到部数、扫描中转圈、失败原因、按目录独立的「刮削信息」`Toggle` 开关与移除操作；添加时逐级调用 `Sources.browse` 并阻止重复添加已包含的子目录 |
 | `LibraryMatch.tsx` | 片库里的一部片手动选影视：在首页来源里搜（默认片名，可改），选中的写进这部片在各播放源上每一份的 `manual`（优先于刮削，只在同一个首页来源时有效） |
 | `Match.tsx` | 手动选择播放源：用匹配的关键词搜索，结果按实例分组（`components/SourceResults.tsx`），默认只列对得上的（按把握排序），可切到全部结果 |
 | `Player.tsx` | 播放（见下） |
@@ -386,11 +386,11 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 
 - **默认深色**：`nsh.json` 的 `appearance: "dark"`；`theme.json` 另有一套浅色色板（iOS 浅色模式的系统色），主题插件 `appearance: "light"` 时用它打底，播放页始终深色。圆角两个 token：`radius`（卡片、输入框、横版卡、分类方块，12）与 `radius-artwork`（海报、剧照，10）。深色色板：深石墨底（`#0E0F13`，带一点冷调，比纯黑柔和；播放器背后仍是纯黑）、`#1B1C21` 分组卡片、浅灰胶囊主按钮配黑字；柔和蓝 `#4C8DFF`（`highlight`）是唯一强调色。主题插件可以改任意颜色 token 与两个圆角。
 - **玻璃材质与 Android 渲染补丁**（`ui/glass.tsx`、`tools/nsh-patches/`）：浮层控件（底部导航、返回钮、播放钮、工具组）第一个子元素放 `GlassBackdrop`。默认毛玻璃：`backdropFilter: blur(24px)` + `glass` 底色 + `glass-border` 细边（Android 12+ 由 nsh 用 `RenderEffect` 模糊，更早的系统只剩半透明底）。主题插件给了着色器时改用 nsh 的 `Shader`（WGSL，`sample_backdrop` 读背后的画面），下面垫一层不模糊的 `glass` 底色：nsh 取到背后画面之前（刚挂上、切回 Tab 的头几帧）`sample_backdrop` 是透明的，着色器按它的透明度输出，就露出底色而不是黑块。设备不支持着色器或运行时 GPU 驱动拒绝管线（`Shader.onError`）时仍是毛玻璃；着色器在取主题时先编译检查，编译不过就丢掉。卡片上的播放钮用 `GlassBackdrop frosted`，着色器主题下也只用毛玻璃以保证 120 Hz 滑动流畅。两份 Android 运行时补丁把玻璃与大半径模糊的开销压低（全部 7 份补丁见 [development.md](development.md#nsh-补丁)）：`0006` 将图片网络/文件 IO（`IO_POOL`）与解码/模糊（`DECODE_POOL`）拆池，并在解码期对大模糊半径图片（如 `AmbientBackdrop` 的 `blur=40`）降采样、将 CPU StackBlur 半径上限封在 12 px；`0007` 为 `BACKDROP` 着色器容器加上脏追踪（`Box.backdropShaders`，在 API 29+ 上对齐 `Backdrop.java` 语义），背后未变时跳过逐帧抓拍，并复用 `ImageBox`、`Backdrop`、`Box`、`Pictures` 的临时对象。底部导航的选中底块用 `glass-active`（默认不透明深灰，主题可改）。
-- **文字层级**：分区标题 22 粗体加强调色“全部”（`SectionHeader`）、正文 17、卡片标题 15、说明 13。Tab 根页面不放页面大标题。
+- **文字层级**：分区标题 22 粗体，可点的标题右侧带箭头（`SectionHeader`）、正文 17、卡片标题 15、说明 13。Tab 根页面不放页面大标题。
 - **面板**（`ui/sheet.tsx`）：底部面板上沿 20 圆角、顶端拖动条、17 号粗体标题；面板里的分区用 `PanelSection`（13 号灰色小标题，右侧可放一个操作），内容与标题同一条 16 点左边距。多选一的选项列表、长按菜单共用 `BOTTOM_SHEET` / `SHEET_BACKDROP`。
 - **选择类控件**：开关（`ui/choice.tsx` 的 `Toggle`，iOS 式，开时为强调色）、“多选一”行（`SelectRow`，点按从底部弹出选项）、长按菜单（`ui/sheet.tsx` 的 `HoldMenu`，排序等）。配置项表单、播放源与网页解析的启用都用它们。
-- **区块**（`components/sections/`）：首页与详情页按插件给的排布画：`SectionBlock` 按排布分派，影视排布给了榜单时按需加载并有“查看全部”；海报与横版行（`components/MediaRow.tsx`）、分类方块 / 人物 / 图片（`rows.tsx`）、资料与文字（`text.tsx`）。
-- **页面骨架**（`ui/page.tsx`）：隐藏系统标题栏，自绘透明顶栏；`bar="overlay"` 时内容铺到状态栏下；`bar="bare"` 什么都不加，内容自己避开状态栏（“我的”分栏页：Android 上每个导航栈页面都按整屏报告状态栏的高度，右栏里的页面会自己留，外层再留就重复了）。列表、表单、说明类页面的正文用 `PageBody`（可滚动，平板上居中成最宽 720 的一栏）。
+- **区块**（`components/sections/`）：首页与详情页按插件给的排布画：`SectionBlock` 按排布分派，影视排布给了榜单时按需加载，点标题查看完整榜单；海报与横版行（`components/MediaRow.tsx`）、分类方块 / 人物 / 图片（`rows.tsx`）、资料与文字（`text.tsx`）。
+- **页面骨架**（`ui/page.tsx`）：隐藏系统标题栏，纯色页面用无底色的强调色按钮，叠在图片上时用玻璃按钮；`bar="overlay"` 时内容铺到状态栏下；`bar="bare"` 什么都不加，内容自己避开状态栏（“我的”分栏页：Android 上每个导航栈页面都按整屏报告状态栏的高度，右栏里的页面会自己留，外层再留就重复了）。列表、表单、说明类页面的正文用 `PageBody`（可滚动，平板上居中成最宽 720 的一栏）。
 - **平板适配**（`ui/layout.ts`，页面与组件只从这里取，不各自判断设备）：
   - `TABLET`：`platform.idiom === "pad"`（Android 上最短边 ≥ 600dp），运行期间不变；`wideLayout()`：平板横放，随旋转变化（`windowSize` 订阅）。
   - 页边距 `GUTTER_X` / `GUTTER_MX`：手机 16、平板 48。分区标题、横向滚动行的 `contentClass`、正文、海报网格（`PosterGrid` 的内边距加格子间距）都用它，内容左缘对齐成一条线。

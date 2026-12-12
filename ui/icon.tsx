@@ -62,6 +62,7 @@ const GLYPHS = {
   "skip-forward": (cx) => skip(cx, false),
   back: "M15 5L8 12L15 19",
   forward: "M9 5L16 12L9 19",
+  "chevron-up": "M6 15L12 9L18 15",
   "chevron-down": "M6 9L12 15L18 9",
   plus: "M12 5V19M5 12H19",
   close: "M6 6L18 18M18 6L6 18",

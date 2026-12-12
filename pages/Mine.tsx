@@ -21,7 +21,7 @@ export function Mine(props: { active?: boolean } = {}) {
                 {(entry) => (
                   <ListItem
                     title={entry().title()}
-                    subtitle={entry().caption()}
+                    value={entry().caption()}
                     leading={<IconTile icon={entry().icon} color={entry().color} />}
                     onPress={() => nav.push(entry().route)}
                   />

@@ -62,14 +62,17 @@ export function IconTile(props: { icon: IconName; color: TileColor }) {
   return (
     // Inner radius = card's --radius minus the row's inset (nested corners stay concentric)
     <View class={`size-7 items-center justify-center ${TILE_BG[props.color]}`} style={{ borderRadius: innerRadius("radius", 4) }}>
-      <Icon name={props.icon} size="sm" />
+      <Icon name={props.icon} size="sm" tone="on-scrim" />
     </View>
   );
 }
 
 export interface ListItemProps {
   title: string;
+  accessibilityLabel?: string;
   subtitle?: string;
+  /** A short setting or count on the trailing edge of a navigation row. */
+  value?: string;
   /** The left content, usually an `IconTile`. */
   leading?: JSX.Element;
   /** The right content: a value, a switch, a badge, a button and so on. */
@@ -87,13 +90,18 @@ export function ListItem(props: ListItemProps) {
   const body = () => (
     <>
       {props.leading}
-      <View class="flex-1 gap-0.5">
-        <Text class="text-[17px] text-foreground line-clamp-1">{props.title}</Text>
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text class="text-[17px] text-foreground" classList={{ "line-clamp-1": !props.value, "line-clamp-2": !!props.value }}>{props.title}</Text>
         <If when={props.subtitle}>
           {/* A row's caption is where the counts, sizes and states live, so its digits are equal width (ui/typography's TABULAR) */}
           {(subtitle) => <Text class="text-[13px] text-muted-foreground line-clamp-2" style={TABULAR}>{subtitle()}</Text>}
         </If>
       </View>
+      <If when={props.value}>
+        {(value) => (
+          <Text class="max-w-[45%] text-[15px] text-right text-muted-foreground line-clamp-2" style={TABULAR}>{value()}</Text>
+        )}
+      </If>
       {props.trailing}
       <If when={props.onPress && props.chevron !== false}>
         <Icon name="forward" size="sm" tone="muted" />
@@ -105,8 +113,9 @@ export function ListItem(props: ListItemProps) {
   return (
     <BaseButton
       disabled={props.disabled}
+      accessibilityLabel={props.accessibilityLabel}
       onPress={() => onPress()}
-      class={`${row} active:bg-accent disabled:opacity-40`}
+      class={`${row} hover:bg-secondary/60 active:bg-accent focus-visible:bg-highlight/15 disabled:opacity-40`}
       style={PRESS_TRANSITION}
     >
       {body()}
@@ -118,7 +127,7 @@ export function ListItem(props: ListItemProps) {
 export function ListSection(props: { title?: string; children: JSX.Element; class?: string }) {
   return (
     <View class={`gap-1.5 ${props.class ?? ""}`}>
-      <If when={props.title}>{(title) => <Text class="px-1 text-[15px] text-muted-foreground">{title()}</Text>}</If>
+      <If when={props.title}>{(title) => <Text role="header" class="px-1 text-[13px] font-medium text-muted-foreground">{title()}</Text>}</If>
       <Card>{props.children}</Card>
     </View>
   );
@@ -151,7 +160,7 @@ export function Badge(props: { label: string; variant?: BadgeVariant; class?: st
 /**
  * An empty state.
  *
- * - **Default** (no `mini`): a full-page pattern — large icon in a circle, 20 pt bold title, optional description and actions.
+ * - **Default** (no `mini`): a full-page pattern — a plain symbol, 20 pt title, optional description and actions.
  *   For entire pages and large areas.
  * - **Mini** (`mini`): a single horizontal row — small icon, title and optional action. For sidebars, panel sections and
  *   anything too narrow for the full pattern. Never shows a description; pass children as the inline action button.
@@ -179,9 +188,7 @@ export function Empty(props: {
   }
   return (
     <View class="items-center justify-center gap-3 p-8">
-      <View class="size-16 items-center justify-center rounded-full bg-secondary">
-        <Icon name={props.icon} size="lg" tone="muted" />
-      </View>
+      <Icon name={props.icon} size="xl" tone="muted" />
       <Text class="text-[20px] font-semibold text-foreground text-center">{props.title}</Text>
       <If when={props.description}>
         {(description) => <Text class="text-[15px] text-muted-foreground text-center">{description()}</Text>}

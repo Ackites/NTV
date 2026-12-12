@@ -202,7 +202,9 @@ test("播放源插件：删除插件时一并删除用它添加的播放源", as
   app.onDialog((d) => (d.title === "删除「示例网盘」？" ? "删除" : null));
   await app.press("role:button[删除插件]");
   await app.back();
-  await app.waitFor("暂无");
+  await app.press("播放源");
+  await app.waitFor("还没有播放源");
+  expect(app.count("role:button[添加播放源]")).toBe(1);
 });
 
 test("播放源：停用的不参与匹配，保留配置，可再启用", async () => {

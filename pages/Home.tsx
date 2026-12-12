@@ -1,7 +1,7 @@
 // The home page (the media library): no page title, starting straight with the content, whose order the sections of the media library plugin's catalog.home() decide while the framework draws them with its own components (components/sections):
 // The first row is "继续观看" (the playback history as landscape cards with progress) and without a history the first hero section's large still cards take its place (with a history it becomes a row of small landscape cards);
 // with a history or favorites a row of "猜你喜欢" follows (composed from the related items) and the other sections come in the plugin's order (poster rows, landscape rows, category tiles and so on),
-// a section with a ranking offering "查看全部" to the ranking page.
+// a section with a ranking opening it from the heading.
 import { computed, effect, resource, Scroll, untracked, View } from "nsh";
 import { BackdropTile } from "../components/MediaTiles";
 import { MediaRow, ScrollRow, wideWidth } from "../components/MediaRow";

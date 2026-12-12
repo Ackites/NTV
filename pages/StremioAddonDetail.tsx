@@ -339,18 +339,14 @@ function AddonDetailBody(props: { instanceId: string }) {
                 <View class="flex-row gap-3">
                   <Button
                     label={t("stremio.configure")}
-                    icon="gear"
                     variant={needsSetup() ? "primary" : "secondary"}
-                    size="lg"
                     class="flex-1"
                     disabled={refreshing() || savingConfig()}
                     onPress={openConfigureInApp}
                   />
                   <Button
                     label={t("stremio.openInBrowser")}
-                    icon="globe"
                     variant="secondary"
-                    size="lg"
                     class="flex-1"
                     disabled={refreshing() || savingConfig()}
                     onPress={() => void openConfigureInBrowser()}
@@ -361,10 +357,8 @@ function AddonDetailBody(props: { instanceId: string }) {
               <Button
                 label={t("stremio.refresh")}
                 busyLabel={t("stremio.updating")}
-                accessibilityLabel={t("stremio.refresh")}
-                icon="refresh"
-                variant="secondary"
-                size="lg"
+                variant="toolbar"
+                size="sm"
                 busy={refreshing()}
                 disabled={savingConfig()}
                 class="self-stretch"

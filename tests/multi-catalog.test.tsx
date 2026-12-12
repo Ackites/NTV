@@ -186,10 +186,13 @@ test("Catalogs: pins, reorders, persists secondary NTV JS catalogs and launches 
 
   // Pin both secondary NTV JS catalogs via toggles.
   await app.press("label:启用频道甲");
+  expect(app.count("role:button[下移，频道甲]")).toBe(0);
   await app.press("label:启用频道乙");
   await app.waitUntil(() => (readConfig().pinned ?? []).length === 2);
   expect(readConfig().pinned).toEqual(["cat-a", "cat-b"]);
 
+  expect(app.count("role:button[上移，频道甲]")).toBe(0);
+  expect(app.count("role:button[下移，频道乙]")).toBe(0);
   // Reorder up: move 频道乙 ahead of 频道甲.
   await app.press("role:button[上移，频道乙]");
   await app.waitUntil(() => readConfig().pinned?.[0] === "cat-b");
@@ -226,6 +229,7 @@ test("Catalogs: pins, reorders, persists secondary NTV JS catalogs and launches 
   await app.press("role:button[频道甲]");
   await app.waitFor("甲频道精选");
   await app.waitFor("label:甲片-featured");
+  expect(app.count("role:button[刷新]")).toBe(0);
   await app.back();
   await app.waitFor("乙频道精选");
 
@@ -234,6 +238,45 @@ test("Catalogs: pins, reorders, persists secondary NTV JS catalogs and launches 
   await restarted.waitFor("乙频道精选");
   await restarted.waitFor("label:乙片-featured");
   expect(restarted.count("甲频道精选")).toBe(0);
+});
+
+test("CatalogBrowse: explicit refresh renews the same section and list IDs without waiting for cache expiry", async () => {
+  const source = makePlugin({
+    id: "changing-feed",
+    name: "每日精选",
+    provides: "catalog",
+    hosts: "feed.example",
+    body: [
+      "export const catalog = {",
+      '  async home() { return JSON.parse(await http.get("https://feed.example/home")); },',
+      '  async list() { return JSON.parse(await http.get("https://feed.example/list")); },',
+      "  detail() { return null; },",
+      "  search() { return { items: [], hasMore: false }; },",
+      "};",
+    ],
+  });
+  let generation = 1;
+  const app = await openApp({
+    platform: "windows",
+    storage: multiSubscribed([{ source }]),
+    network: {
+      ...DOUBAN_NETWORK,
+      "https://feed.example/home": () => ({
+        body: [{ id: "daily", layout: "hero", list: "top", title: "榜单" + generation }],
+      }),
+      "https://feed.example/list": () => ({
+        body: { items: [{ id: "one", kind: "movie", title: "影片" + generation }], hasMore: false },
+      }),
+    },
+  });
+  await app.press("role:button[每日精选]");
+  await app.waitFor("label:影片1");
+  for (generation of [2, 3]) {
+    await app.press("role:button[刷新]");
+    await app.waitFor("榜单" + generation);
+    await app.waitFor("label:影片" + generation);
+    expect(app.count("label:影片" + (generation - 1))).toBe(0);
+  }
 });
 
 // ---------------------------------------------------------------- CatalogBrowse.tsx & PinnedCatalogBlock.tsx direct render

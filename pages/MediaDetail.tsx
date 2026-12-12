@@ -47,7 +47,7 @@ import { imageReferer, type Plugin, pluginById } from "../store/plugins";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
 import { subscriptionsLoaded } from "../store/subscriptions";
 import { torrentSettings } from "../store/torrent";
-import { ActionButton, Artwork, Badge, Button, Empty, GUTTER_X, Page, PAGE_END, pageSignal, Skeleton, TABLET, wideLayout } from "../ui";
+import { Artwork, Badge, Button, Empty, GUTTER_X, IconButton, Page, PAGE_END, pageSignal, Skeleton, TABLET, wideLayout } from "../ui";
 
 /** The most stills shown. */
 const MAX_STILLS = 12;
@@ -727,12 +727,6 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
     return null;
   });
 
-  const retryNonCatalog = () => {
-    if (isSource) sourceRes.refetch();
-    else if (parsedDirect?.kind === "page") directPageRes.refetch();
-    else if (parsedDirect?.kind === "torrent" || parsedDirect?.kind === "magnet") directTorrentRes.refetch();
-  };
-
   const canMatchMetadata = computed(() => isSource && !!libraryEntry());
   const openMatchMetadata = () => {
     if (!sourceInstanceId) return;
@@ -747,11 +741,11 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
     const favorite = () => isFavorite(show);
     const canFavorite = () => isNonCat || !!media();
     return (
-      <ActionButton
+      <IconButton
         icon={favorite() ? "star-filled" : "star"}
-        label={favorite() ? t("media.favorited") : t("media.favorite")}
-        accessibilityLabel={favorite() ? t("media.unfavorite") : t("media.favorite")}
-        active={favorite()}
+        label={favorite() ? t("media.unfavorite") : t("media.favorite")}
+        variant="glass"
+        tone={favorite() ? "highlight" : "foreground"}
         disabled={!canFavorite()}
         onPress={() => {
           const m = media();
@@ -775,16 +769,14 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
           <If when={canMatchMetadata()}>
             <Button
               label={t("library.correct")}
-              icon="search"
-              variant="secondary"
+              variant="toolbar"
               size="sm"
               onPress={openMatchMetadata}
             />
           </If>
           <Button
             label={t("library.custom_cover")}
-            icon="folder"
-            variant="secondary"
+            variant="toolbar"
             size="sm"
             busy={coverBusy()}
             disabled={coverBusy()}
@@ -793,8 +785,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
           <If when={customCoverExists()}>
             <Button
               label={t("library.reset_cover")}
-              icon="refresh"
-              variant="secondary"
+              variant="toolbar"
               size="sm"
               disabled={coverBusy()}
               onPress={() => void handleResetCover()}
@@ -822,7 +813,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
   const hero: HeroProps = { title, backdrop, referer, detail: () => detail(), sourceName, nonCatalogMeta: nonCatalogHeroMeta };
 
   return (
-    <Page title={title()} bar="overlay" onBack={() => nav.pop()}>
+    <Page title={title()} bar="overlay" onBack={() => nav.pop()} actions={<Favorite />}>
       <Scroll class="flex-1" scrollbar={false}>
         <View>
           <If
@@ -836,18 +827,14 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
                   </View>
                 </Artwork>
                 <View class={`pt-3 ${GUTTER_X}`}>
-                  <PlayActions playback={playback} align="center">
-                    <Favorite />
-                  </PlayActions>
+                  <PlayActions playback={playback} align="center" />
                   <NonCatalogActions align="center" />
                 </View>
               </>
             }
           >
             <SideHero {...hero}>
-              <PlayActions playback={playback} align="start">
-                <Favorite />
-              </PlayActions>
+              <PlayActions playback={playback} align="start" />
               <NonCatalogActions align="start" />
             </SideHero>
           </If>
@@ -867,11 +854,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
                 <>
                   <If when={nonCatalogError()}>
                     {(err) => (
-                      <Empty icon="alert" title={t("media.load_failed")} description={err()}>
-                        <If when={isSource || !!parsedDirect}>
-                          <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={retryNonCatalog} />
-                        </If>
-                      </Empty>
+                      <Empty icon="alert" title={t("media.load_failed")} description={err()} />
                     )}
                   </If>
                   <If when={isSource && !nonCatalogError() && !sourceRes.loading() && instancesLoaded() && sourceRes() === null}>

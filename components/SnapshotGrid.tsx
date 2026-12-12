@@ -46,12 +46,13 @@ export function SnapshotPage<T extends { media: MediaSnapshot }>(props: {
       actions={
         <If when={count() > 0}>
           <If when={isEditing()}>
-            <IconButton icon="trash" variant="glass" label={props.clearLabel} onPress={clear} />
+            <IconButton icon="trash" variant="toolbar" tone="destructive" label={props.clearLabel} onPress={clear} />
           </If>
           <Button
             label={isEditing() ? t("common.done") : t("common.edit")}
-            variant="glass"
+            variant="toolbar"
             size="sm"
+            class="px-2"
             onPress={() => editing.update((e) => !e)}
           />
         </If>

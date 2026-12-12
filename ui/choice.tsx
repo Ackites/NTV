@@ -1,9 +1,10 @@
 // The choice controls: a switch (an iOS style capsule track with a round knob) and a "choose one" row (a row of a grouped list whose options pop up from the bottom on a tap).
 // nsh/base's Switch and Select handle pressing, the keyboard, the screen reader and the selected state while the look lives here.
 import { Text, View } from "nsh";
-import { Select, Switch } from "nsh/base";
+import { Select, Switch, Tab, Tabs } from "nsh/base";
 import { Icon } from "./icon";
-import { PRESS_TRANSITION } from "./interaction";
+import { PRESS_TRANSITION, touchSlop } from "./interaction";
+import { createSelector } from "./selector";
 import { BOTTOM_LIST, SHEET_BACKDROP } from "./sheet";
 import { TABULAR } from "./typography";
 
@@ -20,6 +21,47 @@ export function Toggle(props: { checked: boolean; onChange: (checked: boolean) =
       trackClass="h-[31px] w-[51px] justify-center rounded-full bg-secondary checked:bg-highlight transition-colors"
       thumbClass="size-[27px] translate-x-0.5 rounded-full bg-highlight-foreground checked:translate-x-[22px] transition-transform"
     />
+  );
+}
+
+/** Two to four mutually exclusive views. Tabs owns the indicator, arrow keys and selected state announcement. */
+export function SegmentedControl<T extends string>(props: {
+  label: string;
+  items: readonly { id: T; label: string }[];
+  selected: T;
+  onSelect: (id: T) => void;
+}) {
+  const selected = createSelector(() => props.selected);
+  const hit = touchSlop(36);
+  return (
+    <Tabs
+      orientation="horizontal"
+      accessibilityLabel={props.label}
+      class="min-w-0 flex-1 flex-row rounded-full bg-foreground/10 p-0.5"
+      indicatorClass="inset-y-0.5 rounded-full bg-segment"
+    >
+      <Each of={props.items} key={(item) => item.id}>
+        {(item) => (
+          <Tab
+            selected={selected(item().id)}
+            accessibilityLabel={item().label}
+            onPress={() => props.onSelect(item().id)}
+            hitSlop={{ top: hit, bottom: hit }}
+            class="min-h-9 min-w-0 flex-1 items-center justify-center rounded-full py-1.5 hover:bg-foreground/5 active:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring"
+            style={PRESS_TRANSITION}
+          >
+            <Text
+              class="max-w-full text-sm text-center text-foreground line-clamp-1"
+              classList={{ "font-semibold": selected(item().id) }}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+            >
+              {item().label}
+            </Text>
+          </Tab>
+        )}
+      </Each>
+    </Tabs>
   );
 }
 

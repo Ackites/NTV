@@ -1,11 +1,11 @@
 // The library: the films in the directories picked on each playback source, scraped into a poster wall (lib/library/wall). It is a tab on a phone and opened from the library button of a tablet's top bar.
 //
-// - a row at the top: all / movies / series / other, with a refresh (a rescan, spinning while it runs) and the directory management at the right;
+// - with roots: a segmented kind filter and one folder action; pull the wall to scan or use the command in LibraryFolders;
 // - portrait 2:3 cards by default, switching automatically to 16:9 horizontal cards when filtering "other" or when every displayed tile is unscraped;
 // - tapping a scraped tile opens catalog MediaDetail (or picks the source when multi-source); tapping an unscraped tile runs `openUnscrapedTile` (direct to Player for a single video, non-catalog MediaDetail for multi-file folders);
 // - long-pressing any tile offers Open details, Choose source (multi-entry), Correct the match, Custom cover (`Picker.pickFiles` -> Layer 4), and Reset cover (when a custom cover exists);
 // - visible-only lazy cover extraction (`ensureEntryCover`) runs strictly for currently rendered cells and cancels via `AbortController` on scroll recycle, filter change, or unmount.
-import { batch, cleanup, computed, effect, Picker, type PickedFile, reduceMotion, safeArea, Scroll, signal, Text, untracked, View } from "nsh";
+import { batch, cleanup, computed, effect, Picker, type PickedFile, reduceMotion, safeArea, signal, Text, untracked, View } from "nsh";
 import { Toast, ToastStack, type ToastTransitionStatus } from "nsh/base";
 import { PosterTile } from "../components/MediaTiles";
 import { type GridAspect, PosterGrid } from "../components/PosterGrid";
@@ -36,8 +36,6 @@ import { libraryRoots } from "../store/library";
 import { refererFor } from "../store/plugins";
 import {
   Button,
-  Chip,
-  createSelector,
   DividedList,
   Empty,
   ENTER,
@@ -50,6 +48,7 @@ import {
   Page,
   PAGE_END,
   Panel,
+  SegmentedControl,
   Spinner,
   TABLET,
 } from "../ui";
@@ -108,7 +107,9 @@ const correct = (tile: WallTile) =>
 
 function LibraryWall(props: { active: boolean }) {
   const kind = signal<Kind>("all");
-  const isKind = createSelector(kind);
+  const rescan = () => {
+    if (hasRoots() && !scanning()) void scanLibrary();
+  };
   /** The tile whose source is being chosen. */
   const choosing = signal<WallTile | null>(null);
   /** Known Layer 4 custom cover overrides keyed by cover key (kept at page scope so recycled List cells never leak state). */
@@ -329,23 +330,22 @@ function LibraryWall(props: { active: boolean }) {
 
   return (
     <View class="flex-1">
-      <View class={`flex-row items-center gap-2 pt-3 pb-1 ${GUTTER_X}`}>
-        <Scroll horizontal scrollbar={false} class="flex-1" contentClass="flex-row items-center gap-2">
-          <Each of={kinds()} key={(k) => k.id}>
-            {(k) => <Chip label={k().label} selected={isKind(k().id)} onPress={() => kind.set(k().id)} />}
-          </Each>
-        </Scroll>
-        <If when={!scanning()} else={<View class="size-11 items-center justify-center"><Spinner size="sm" /></View>}>
-          <IconButton icon="refresh" label={t("library.rescan")} variant="glass" disabled={!hasRoots()} onPress={() => void scanLibrary()} />
-        </If>
-        <IconButton icon="folder" label={t("library.folders")} variant="glass" onPress={() => nav.push({ name: "library-folders" })} />
-      </View>
+      <If when={hasRoots()}>
+        <View class={`flex-row items-center justify-between gap-2 pt-2 pb-1 ${GUTTER_X}`}>
+          <View class="min-w-0 flex-1 max-w-md flex-row">
+            <SegmentedControl label={t("main.library")} items={kinds()} selected={kind()} onSelect={(id) => kind.set(id)} />
+          </View>
+          <IconButton icon="folder" label={t("library.folders")} variant="toolbar" onPress={() => nav.push({ name: "library-folders" })} />
+        </View>
+      </If>
       <PosterGrid
         each={tiles()}
         aspect={gridAspect()}
         keyExtractor={(tile) => tile.key}
         contentClass={`pt-2 ${PAGE_END}`}
         tabBar={!TABLET}
+        onRefresh={rescan}
+        refreshing={scanning()}
         empty={
           <If
             when={hasRoots()}

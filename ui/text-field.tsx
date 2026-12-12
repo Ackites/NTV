@@ -53,8 +53,10 @@ export function TextField(props: TextFieldProps) {
         autoCapitalize={props.autoCapitalize}
         autoCorrect={props.autoCorrect}
         accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
-        class="rounded-(--radius) border bg-input px-3 text-[17px] text-foreground caret-highlight placeholder:text-muted-foreground"
+        class="border bg-input px-3 text-[17px] text-foreground caret-highlight placeholder:text-muted-foreground"
         classList={{
+          "rounded-full": props.icon === "search",
+          "rounded-(--radius)": props.icon !== "search",
           "h-11": !props.multiline,
           "h-40 py-2.5 text-[13px]": !!props.multiline,
           "border-destructive": !!props.invalid,

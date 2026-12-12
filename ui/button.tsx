@@ -12,12 +12,12 @@ import { TABULAR } from "./typography";
 /**
  * primary is the screen's single main action (play, continue playing) and secondary an ordinary one;
  * glass is an action over a picture and video one over the video (looking like glass without sampling behind it, see GlassTint);
- * ghost is a light inline action and danger a destructive one.
+ * ghost is a quiet inline action, toolbar a tinted navigation command and danger a destructive one.
  */
-export type ButtonVariant = "primary" | "secondary" | "glass" | "video" | "ghost" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "glass" | "video" | "ghost" | "toolbar" | "danger";
 
 /** glass is a round button over a picture (back), video one over the video (the player controls, see GlassTint), scrim one over a dark full-screen scrim, secondary has a dark grey background and ghost a transparent one. */
-export type IconButtonVariant = "glass" | "video" | "scrim" | "secondary" | "ghost";
+export type IconButtonVariant = "glass" | "video" | "scrim" | "secondary" | "ghost" | "toolbar";
 
 /** The heights: sm 36, md 44 and lg 50 points, with every tappable area at least 48 points. */
 export type ButtonSize = "sm" | "md" | "lg";
@@ -27,7 +27,8 @@ const SURFACE_FRAME = {
   glass: "active:bg-accent",
   // Pressing brightens it (translucent white) rather than using accent, which is an opaque dark grey in a dark theme and would look like a black flash over the video
   video: "active:bg-scrim-foreground/20",
-  ghost: "active:bg-secondary",
+  ghost: "hover:bg-secondary/60 active:bg-secondary",
+  toolbar: "hover:bg-highlight/10 active:bg-highlight/15 active:opacity-70",
 } as const;
 
 const FRAME: Record<ButtonVariant, string> = {
@@ -50,6 +51,7 @@ interface VariantTokens {
 const DEFAULT_TOKENS: VariantTokens = { label: "text-foreground", icon: "foreground", spinner: "foreground" };
 const VARIANT_TOKENS: Partial<Record<ButtonVariant, VariantTokens>> = {
   primary: { label: "text-primary-foreground", icon: "on-primary", spinner: "on-primary" },
+  toolbar: { label: "text-highlight", icon: "highlight", spinner: "foreground" },
   danger: { label: "text-destructive", icon: "destructive", spinner: "muted" },
 };
 const tokensOf = (v: ButtonVariant): VariantTokens => VARIANT_TOKENS[v] ?? DEFAULT_TOKENS;
@@ -127,7 +129,7 @@ export function Button(props: ButtonProps) {
         dismissKeyboard();
         props.onPress();
       }}
-      class={`flex-row items-center justify-center overflow-hidden rounded-full disabled:opacity-40 ${showBusy() ? "opacity-60" : ""} ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
+      class={`flex-row items-center justify-center overflow-hidden rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${showBusy() ? "opacity-60" : ""} ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
@@ -144,7 +146,7 @@ export function Button(props: ButtonProps) {
       >
         <Spinner size="sm" tone={look().spinner} />
       </If>
-      <Text class={`font-semibold line-clamp-1 ${look().label} ${size().label}`}>
+      <Text class={`min-w-0 shrink line-clamp-1 ${variant() === "toolbar" ? "font-medium" : "font-semibold"} ${look().label} ${size().label}`}>
         {showBusy() && props.busyLabel ? props.busyLabel : props.label}
       </Text>
     </BaseButton>
@@ -171,48 +173,59 @@ export function IconButton(props: {
       accessibilityLabel={props.label}
       hitSlop={touchSlop(size().height)}
       onPress={() => props.onPress()}
-      class={`items-center justify-center rounded-full disabled:opacity-40 ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
+      class={`items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
       <ButtonChrome variant={variant()} />
-      <Icon name={props.icon} size={size().icon} tone={props.tone ?? "foreground"} />
+      <Icon
+        name={props.icon}
+        size={variant() === "toolbar" ? "lg" : size().icon}
+        tone={props.tone ?? (variant() === "toolbar" ? "highlight" : "foreground")}
+      />
     </BaseButton>
   );
 }
 
-/**
- * An action button: a dark grey round icon with a small line of text below (the row of round buttons under the detail page's play button), the icon and text tappable as a whole.
- * `label` is the small text below (and the default screen reader text). An `active` one (favorited, say) has its text in the accent color while the icon stays white:
- * the state comes from the icon's shape (filled or outlined) and the text, keeping one icon color across the row.
- */
+/** Inline alternatives to long-press sorting. An unpinned item has index -1. */
+export function ReorderButtons(props: {
+  index: number;
+  total: number;
+  upLabel: string;
+  downLabel: string;
+  onMove: (direction: "up" | "down") => void;
+}) {
+  return (
+    <>
+      <If when={props.index > 0}>
+        <IconButton icon="chevron-up" label={props.upLabel} onPress={() => props.onMove("up")} />
+      </If>
+      <If when={props.index >= 0 && props.index < props.total - 1}>
+        <IconButton icon="chevron-down" label={props.downLabel} onPress={() => props.onMove("down")} />
+      </If>
+    </>
+  );
+}
+
+/** A secondary command beneath Play. The whole cell is tappable, not just its glyph. */
 export function ActionButton(props: {
   icon: IconName;
   label: string;
   onPress: () => void;
   accessibilityLabel?: string;
-  active?: boolean;
   disabled?: boolean;
-  class?: string;
 }) {
   return (
     <BaseButton
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       onPress={() => props.onPress()}
-      class={`w-16 items-center gap-1.5 disabled:opacity-40 ${props.class ?? ""}`}
+      class="min-h-12 min-w-12 max-w-24 flex-1 items-center justify-center gap-1 rounded-(--radius) py-1 hover:bg-secondary/60 active:bg-secondary focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
-      <View class="size-12 items-center justify-center rounded-full bg-secondary">
-        <Icon name={props.icon} size="md" />
-      </View>
-      <Text
-        class="text-[12px] text-center line-clamp-1"
-        classList={{ "text-highlight": !!props.active, "text-muted-foreground": !props.active }}
-      >
-        {props.label}
-      </Text>
+      <Icon name={props.icon} size="lg" />
+      <Text class="max-w-full text-[13px] text-center text-muted-foreground line-clamp-1">{props.label}</Text>
     </BaseButton>
   );
 }
@@ -233,10 +246,10 @@ export function Chip(props: {
       accessibilityLabel={props.accessibilityLabel}
       hitSlop={CHIP_HIT_SLOP}
       onPress={() => props.onPress()}
-      class={`h-9 min-w-16 items-center justify-center rounded-full px-4 disabled:opacity-35 ${props.class ?? ""}`}
+      class={`min-h-9 min-w-12 items-center justify-center rounded-full px-3.5 py-1.5 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35 ${props.class ?? ""}`}
       classList={{
-        "bg-primary": !!props.selected,
-        "bg-secondary active:bg-accent": !props.selected,
+        "bg-primary active:bg-primary/80": !!props.selected,
+        "bg-secondary hover:bg-accent/80 active:bg-accent": !props.selected,
       }}
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}

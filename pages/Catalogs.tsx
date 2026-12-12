@@ -1,7 +1,7 @@
 // Home source picker: built-in and subscribed catalog plugins with setup guard,
 // pinned secondary NTV JS catalog management with priority reordering and channel browsing,
 // plus Stremio catalog Home pinning, priority reordering, and quick navigation to Discover and Addons.
-import { computed, View, type ViewStyle } from "nsh";
+import { computed, View } from "nsh";
 import { ChoiceMark } from "../components/ChoiceMark";
 import { t, tn } from "../lib/i18n";
 import { type Move, moved, moveLabel, movesAt } from "../lib/order";
@@ -28,9 +28,7 @@ import {
   reorderPinnedStremioCatalogs,
   togglePinnedStremioCatalog,
 } from "../store/stremio-catalogs";
-import { Button, DividedList, HoldMenu, IconButton, IconTile, ListItem, ListSection, Page, PageBody, Separator, Toggle } from "../ui";
-
-const FLIP_UP: ViewStyle = { transform: [{ rotate: "180deg" }] };
+import { DividedList, HoldMenu, IconTile, ListItem, ListSection, Page, PageBody, ReorderButtons, Separator, Toggle } from "../ui";
 
 export function Catalogs() {
   /** Configured secondary NTV JS catalogs with pinned entries first in persisted priority order. */
@@ -95,6 +93,13 @@ export function Catalogs() {
                 subtitle={originText(plugin())}
                 leading={<IconTile icon="film" color={isPrimary(plugin()) ? "blue" : "gray"} />}
                 trailing={<ChoiceMark plugin={plugin()} chosen={isPrimary(plugin())} />}
+                accessibilityLabel={
+                  !isConfigured(plugin())
+                    ? t("common.label_value", { label: plugin().manifest.name, value: t("plugins.needs_setup") })
+                    : isPrimary(plugin())
+                      ? t("common.selected_item", { name: plugin().manifest.name })
+                      : t("media.choose_home_source", { name: plugin().manifest.name })
+                }
                 onPress={() =>
                   isConfigured(plugin()) ? setPrimaryCatalog(plugin()) : nav.push({ name: "plugin", id: plugin().manifest.id })
                 }
@@ -111,8 +116,6 @@ export function Catalogs() {
                 const pinnedIdx = () => activePinnedCatalogIds().indexOf(plugin().manifest.id);
                 const pinnedCount = () => activePinnedCatalogIds().length;
                 const canMove = () => pinned() && pinnedCount() > 1;
-                const canUp = () => pinnedIdx() > 0;
-                const canDown = () => pinnedIdx() >= 0 && pinnedIdx() < pinnedCount() - 1;
                 const openBrowse = () =>
                   nav.push({
                     name: "catalog-browse",
@@ -132,39 +135,16 @@ export function Catalogs() {
                       title={plugin().manifest.name}
                       subtitle={originText(plugin())}
                       leading={<IconTile icon="film" color={pinned() ? "teal" : "gray"} />}
+                      accessibilityLabel={t("common.label_value", { label: t("media.browse_catalog"), value: plugin().manifest.name })}
+                      onPress={openBrowse}
                       trailing={
                         <View class="flex-row items-center gap-1">
-                          <If when={canMove()}>
-                            <View style={FLIP_UP}>
-                              <IconButton
-                                icon="chevron-down"
-                                size="sm"
-                                variant="ghost"
-                                tone={canUp() ? "foreground" : "muted"}
-                                disabled={!canUp()}
-                                label={t("common.label_value", { label: t("common.move.up"), value: plugin().manifest.name })}
-                                onPress={() => movePinnedCatalog(plugin().manifest.id, "up")}
-                              />
-                            </View>
-                            <IconButton
-                              icon="chevron-down"
-                              size="sm"
-                              variant="ghost"
-                              tone={canDown() ? "foreground" : "muted"}
-                              disabled={!canDown()}
-                              label={t("common.label_value", { label: t("common.move.down"), value: plugin().manifest.name })}
-                              onPress={() => movePinnedCatalog(plugin().manifest.id, "down")}
-                            />
-                          </If>
-                          <Button
-                            label={t("media.browse_catalog")}
-                            size="sm"
-                            variant="ghost"
-                            accessibilityLabel={t("common.label_value", {
-                              label: t("media.browse_catalog"),
-                              value: plugin().manifest.name,
-                            })}
-                            onPress={openBrowse}
+                          <ReorderButtons
+                            index={pinnedIdx()}
+                            total={pinnedCount()}
+                            upLabel={t("common.label_value", { label: t("common.move.up"), value: plugin().manifest.name })}
+                            downLabel={t("common.label_value", { label: t("common.move.down"), value: plugin().manifest.name })}
+                            onMove={(dir) => movePinnedCatalog(plugin().manifest.id, dir)}
                           />
                           <Toggle
                             checked={pinned()}
@@ -188,8 +168,6 @@ export function Catalogs() {
                 const pinnedIdx = () => pinnedKeys().indexOf(catalog().key);
                 const pinnedCount = () => pinnedKeys().length;
                 const canMove = () => catalog().pinned && pinnedCount() > 1;
-                const canUp = () => pinnedIdx() > 0;
-                const canDown = () => pinnedIdx() >= 0 && pinnedIdx() < pinnedCount() - 1;
                 const displayTitle = () =>
                   formatStremioCatalogTitle(catalog(), orderedStremio(), { includeType: true });
                 const subtitle = () => {
@@ -215,28 +193,13 @@ export function Catalogs() {
                       leading={<IconTile icon="globe" color={catalog().enabled ? "purple" : "gray"} />}
                       trailing={
                         <View class="flex-row items-center gap-1">
-                          <If when={canMove()}>
-                            <View style={FLIP_UP}>
-                              <IconButton
-                                icon="chevron-down"
-                                size="sm"
-                                variant="ghost"
-                                tone={canUp() ? "foreground" : "muted"}
-                                disabled={!canUp()}
-                                label={t("common.label_value", { label: t("stremio.moveUp"), value: displayTitle() })}
-                                onPress={() => movePinned(catalog().key, "up")}
-                              />
-                            </View>
-                            <IconButton
-                              icon="chevron-down"
-                              size="sm"
-                              variant="ghost"
-                              tone={canDown() ? "foreground" : "muted"}
-                              disabled={!canDown()}
-                              label={t("common.label_value", { label: t("stremio.moveDown"), value: displayTitle() })}
-                              onPress={() => movePinned(catalog().key, "down")}
-                            />
-                          </If>
+                          <ReorderButtons
+                            index={pinnedIdx()}
+                            total={pinnedCount()}
+                            upLabel={t("common.label_value", { label: t("stremio.moveUp"), value: displayTitle() })}
+                            downLabel={t("common.label_value", { label: t("stremio.moveDown"), value: displayTitle() })}
+                            onMove={(dir) => movePinned(catalog().key, dir)}
+                          />
                           <Toggle
                             checked={catalog().enabled}
                             onChange={(checked) => togglePinnedStremioCatalog(catalog().key, checked)}

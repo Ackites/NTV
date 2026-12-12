@@ -31,6 +31,8 @@ test("媒体库：首页按豆瓣榜单分区，点海报进详情，播放进�
   await app.waitFor("豆瓣 9.7");
   // No playback source: the play button is "添加播放源" and, with several built-in source plugins (Apple CMS, WebDAV, SMB), the plugin is picked first
   await app.waitFor("role:button[添加播放源]");
+  expect(app.count("role:button[更换播放源]")).toBe(0);
+  expect(app.count("role:button[下载]")).toBe(0);
   await app.press("role:button[添加播放源]");
   await app.press("苹果 CMS");
   await app.waitFor("label:接口地址");
@@ -85,7 +87,7 @@ test("详情页区块：插件给出资料与文字、按需加载的海报行�
   // The built-in sections not given (credits, stills, related) do not show
   expect(app.count("相关推荐")).toBe(0);
   // Opening the ranking page: the title is the section's name and the detail page's body is gone
-  await app.press("查看全部");
+  await app.press("role:button[查看全部，同系列]");
   await app.waitUntil(() => app.count("幕后的一段话") === 0);
   await app.waitFor("同系列");
   await app.waitFor("label:示例的片cat");
@@ -172,7 +174,7 @@ test("多媒体库首页：渲染首页频道区块与频道芯片，点频道�
   await app.waitFor("role:button[示例来源]");
   await app.waitFor("示例热门");
   await app.waitFor("label:示例的片hot");
-  await app.waitFor("role:button[浏览]");
+  await app.waitFor("role:button[浏览，示例来源]");
 
   // Tapping an item in the pinned catalog opens MediaDetail carrying `catalog: "demo"`.
   await app.press("label:示例的片hot");

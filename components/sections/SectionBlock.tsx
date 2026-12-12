@@ -1,5 +1,5 @@
 // One section a plugin provides (Section in domain/section): drawn by a component chosen from its layout. Shared by the home and detail pages, filling the page width.
-// A media layout (hero, posters, backdrops) with a list fetches page 1 on demand and "查看全部" at the right opens the ranking page, while items given directly are drawn as they are.
+// A media layout (hero, posters, backdrops) with a list fetches page 1 on demand and its heading opens the ranking page, while items given directly are drawn as they are.
 // Built-in sections (the detail page's synopsis, cast and so on) do not come through here and the detail page draws them itself.
 import { resource } from "nsh";
 import type { Section } from "ntv-native";
@@ -16,6 +16,8 @@ export function SectionBlock(props: {
   section: Section;
   /** hero draws large cards (the home page's first row); without it hero draws a row of small landscape cards. */
   wide?: boolean;
+  /** A user-initiated channel refresh also renews the first pages of list-backed sections. */
+  refreshList?: boolean;
   /** A failed or empty on-demand load hides the whole section (the detail page); without it "这一排加载失败" and a retry show (the home page). */
   quiet?: boolean;
 }) {
@@ -27,7 +29,7 @@ export function SectionBlock(props: {
     case "hero":
     case "posters":
     case "backdrops":
-      return <MediaSection plugin={props.plugin} section={s} wide={props.wide} quiet={props.quiet} onMore={openList} />;
+      return <MediaSection plugin={props.plugin} section={s} wide={props.wide} refreshList={props.refreshList} quiet={props.quiet} onMore={openList} />;
     case "tiles":
       return <TileRow title={s.title} tiles={s.tiles} onOpen={(tile) => openList(tile.list, tile.title)} />;
     case "people":
@@ -46,6 +48,7 @@ function MediaSection(props: {
   plugin: Plugin;
   section: Section;
   wide?: boolean;
+  refreshList?: boolean;
   quiet?: boolean;
   onMore: (listId: string, title: string) => void;
 }) {
@@ -54,7 +57,7 @@ function MediaSection(props: {
   const page = resource(
     () => listId,
     (id, { signal }) =>
-      fetchList(props.plugin, id, 1, signal).catch((e) => {
+      fetchList(props.plugin, id, 1, signal, { bypass: props.refreshList }).catch((e) => {
         console.warn(`loading the section ${s.title} failed: ${errorMessage(e)}`);
         throw e;
       }),

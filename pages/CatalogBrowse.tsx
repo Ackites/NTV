@@ -1,7 +1,7 @@
 // Dedicated channel browser page for any installed NTV JS catalog plugin:
 // loads its `home()` sections, renders `SectionBlock`s (wide hero + media, tile, and info rows)
 // with per-section paginated list navigation (`media-list`) and media detail routing carrying `catalog`.
-import { computed, resource, Scroll, signal, View } from "nsh";
+import { computed, resource, Scroll, View } from "nsh";
 import { SectionBlock } from "../components/sections/SectionBlock";
 import { SectionsSkeleton } from "../components/sections/SectionsSkeleton";
 import { errorMessage } from "../lib/error";
@@ -10,7 +10,7 @@ import { nav } from "../nav";
 import { fetchHome } from "../store/catalog";
 import { type Plugin, pluginById, pluginIdentity, provides } from "../store/plugins";
 import { isConfigured, pluginKey } from "../store/settings";
-import { Button, Centered, Empty, IconButton, Page, PAGE_END } from "../ui";
+import { Button, canPullToRefresh, Centered, Empty, IconButton, Page, PAGE_END } from "../ui";
 
 export interface CatalogBrowseProps {
   /** Installed NTV JS catalog plugin ID. */
@@ -20,7 +20,6 @@ export interface CatalogBrowseProps {
 }
 
 export function CatalogBrowse(props: CatalogBrowseProps) {
-  const refreshSeq = signal(0);
   const plugin = computed<Plugin | undefined>(() => {
     const found = pluginById(props.catalog);
     return found && provides(found, "catalog") ? found : undefined;
@@ -35,35 +34,34 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
     () => {
       const p = plugin();
       if (!p || !isConfigured(p)) return null;
-      const seq = refreshSeq();
       return {
         plugin: p,
-        bypass: seq > 0,
-        sig: `${pluginIdentity(p)}|${pluginKey(p)}|${uiLanguage()}|${seq}`,
+        sig: `${pluginIdentity(p)}|${pluginKey(p)}|${uiLanguage()}`,
       };
     },
     { equals: (a, b) => a?.sig === b?.sig },
   );
 
-  const sections = resource(requestKey, (req, { signal: abort }) =>
-    fetchHome(req.plugin, abort, req.bypass ? { bypass: true } : undefined),
-  );
-
-  const reload = () => refreshSeq.update((n) => n + 1);
-
-  const hero = computed(() => (sections() ?? []).find((s) => s.layout === "hero"));
-  const rest = computed(() => {
-    const h = hero();
-    return (sections() ?? []).filter((s) => s.id !== h?.id);
+  const sections = resource(requestKey, async (req, { signal, refetching }) => {
+    const rows = await fetchHome(req.plugin, signal, { bypass: refetching });
+    const hero = rows.find((row) => row.layout === "hero");
+    return {
+      rows: hero ? [hero, ...rows.filter((row) => row !== hero)] : rows,
+      hero,
+      refreshed: refetching,
+    };
   });
+  const reload = () => {
+    if (!sections.loading()) sections.refetch();
+  };
 
   return (
     <Page
       title={title()}
       onBack={() => nav.pop()}
       actions={
-        <If when={configured()}>
-          <IconButton icon="refresh" label={t("common.refresh")} variant="glass" onPress={reload} />
+        <If when={!canPullToRefresh() && configured() && !sections.error() && sections()?.rows.length}>
+          <IconButton icon="refresh" label={t("common.refresh")} variant="toolbar" disabled={sections.loading()} onPress={reload} />
         </If>
       }
     >
@@ -95,7 +93,7 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
               else={
                 <Centered>
                   <Empty icon="alert" title={t("common.load_failed")} description={errorMessage(sections.error())}>
-                    <Button label={t("common.retry")} icon="refresh" variant="secondary" onPress={reload} />
+                    <Button label={t("common.retry")} variant="secondary" busy={sections.loading()} onPress={reload} />
                   </Empty>
                 </Centered>
               }
@@ -112,20 +110,27 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
               >
                 {(loaded) => (
                   <If
-                    when={loaded().length > 0}
+                    when={loaded().rows.length > 0}
                     else={
                       <Centered>
-                        <Empty icon="film" title={t("media.list_empty")} />
+                        <Empty icon="film" title={t("media.list_empty")}>
+                          <Button label={t("common.retry")} variant="toolbar" busy={sections.loading()} onPress={reload} />
+                        </Empty>
                       </Centered>
                     }
                   >
-                    <Scroll class="flex-1" scrollbar={false}>
+                    <Scroll class="flex-1" scrollbar={false} onRefresh={reload} refreshing={sections.loading()}>
                       <View class={`gap-7 pt-3 ${PAGE_END}`}>
-                        <If when={hero()}>
-                          {(section) => <SectionBlock plugin={p()} section={section()} wide />}
-                        </If>
-                        <Each of={rest()} key={(s) => s.id}>
-                          {(section) => <SectionBlock plugin={p()} section={section()} />}
+                        {/* SectionBlock captures the layout at mount. A new response can reuse IDs with different content. */}
+                        <Each of={loaded().rows}>
+                          {(section) => (
+                            <SectionBlock
+                              plugin={p()}
+                              section={section()}
+                              wide={section() === loaded().hero}
+                              refreshList={loaded().refreshed}
+                            />
+                          )}
                         </Each>
                       </View>
                     </Scroll>

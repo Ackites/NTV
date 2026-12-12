@@ -137,8 +137,8 @@
     "zh": "已更新"
   },
   "stremio.refresh": {
-    "en": "Refresh",
-    "zh": "刷新"
+    "en": "Update manifest",
+    "zh": "更新插件清单"
   },
   "stremio.remove": {
     "en": "Delete",

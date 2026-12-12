@@ -1,6 +1,6 @@
 // In-app Stremio hosted configuration page: renders an addon's /configure URL in NSH <WebView>,
 // intercepts stremio:// and */manifest.json redirects or clicks -> hands off to StremioInstall,
-// and exposes toolbar controls to reload or open in the system browser.
+// and offers one browser action, moving it next to Retry on failure.
 import { openUrl, signal, View, WebView, type WebViewRef } from "nsh";
 import { errorMessage } from "../lib/error";
 import { t } from "../lib/i18n";
@@ -178,10 +178,10 @@ export function StremioConfigureWeb(props: { url: string; instanceId?: string; t
     }
   };
 
+  // Clearing the error remounts the WebView at the original configuration URL.
   const retry = () => {
-    webError.set(null);
     loading.set(true);
-    webRef?.reload();
+    webError.set(null);
   };
 
   const title = () => props.title?.trim() || loadedTitle() || t("stremio.configureWeb");
@@ -191,20 +191,14 @@ export function StremioConfigureWeb(props: { url: string; instanceId?: string; t
       title={title()}
       onBack={() => nav.pop()}
       actions={
-        <>
-          <IconButton
-            icon="refresh"
-            variant="glass"
-            label={t("stremio.refresh")}
-            onPress={retry}
-          />
+        <If when={webAvailable() && !webError()}>
           <IconButton
             icon="globe"
-            variant="glass"
+            variant="toolbar"
             label={t("stremio.openInBrowser")}
             onPress={() => void openInBrowser()}
           />
-        </>
+        </If>
       }
     >
       <View class="flex-1 bg-background">
@@ -227,11 +221,11 @@ export function StremioConfigureWeb(props: { url: string; instanceId?: string; t
             else={
               <Centered>
                 <Empty icon="alert" title={t("common.load_failed")} description={webError() ?? undefined}>
-                  <View class="flex-row gap-3">
-                    <Button label={t("stremio.retry")} icon="refresh" variant="secondary" onPress={retry} />
+                  <View class="items-center gap-2">
+                    <Button label={t("stremio.retry")} onPress={retry} />
                     <Button
                       label={t("stremio.openInBrowser")}
-                      icon="globe"
+                      variant="toolbar"
                       onPress={() => void openInBrowser()}
                     />
                   </View>

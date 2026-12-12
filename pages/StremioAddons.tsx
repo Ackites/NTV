@@ -33,6 +33,7 @@ import {
   PageBody,
   pageSignal,
   Pressable,
+  ReorderButtons,
   TABULAR,
   Toggle,
 } from "../ui";
@@ -146,16 +147,18 @@ export function StremioAddons() {
         <>
           <IconButton
             icon="grid"
-            variant="glass"
+            variant="toolbar"
             label={t("stremio.addonDirectory")}
             onPress={() => nav.push({ name: "stremio-addon-catalog" })}
           />
-          <IconButton
-            icon="plus"
-            variant="glass"
-            label={t("stremio.installTitle")}
-            onPress={() => nav.push({ name: "stremio-install" })}
-          />
+          <If when={addons().length > 0}>
+            <IconButton
+              icon="plus"
+              variant="toolbar"
+              label={t("stremio.installTitle")}
+              onPress={() => nav.push({ name: "stremio-install" })}
+            />
+          </If>
         </>
       }
     >
@@ -166,6 +169,7 @@ export function StremioAddons() {
             <Empty icon="grid" title={t("stremio.noAddons")}>
               <Button
                 label={t("stremio.install")}
+                accessibilityLabel={t("stremio.installTitle")}
                 icon="plus"
                 onPress={() => nav.push({ name: "stremio-install" })}
               />
@@ -247,7 +251,6 @@ function AddonListRow(props: {
   const resources = () => resourceKeysOf(manifest());
   const needsSetup = () => manifest().behaviorHints.configurationRequired;
   const configured = () => !needsSetup() && isConfiguredInstance(props.addon);
-  const canReorder = () => props.total > 1;
   const menuActions = () =>
     movesAt(props.index, props.total).map((move) => ({ id: move, label: moveLabel(move) }));
 
@@ -305,26 +308,13 @@ function AddonListRow(props: {
         </Pressable>
 
         <View class="flex-row items-center gap-1">
-          <If when={canReorder()}>
-            <View style={{ transform: [{ rotate: "180deg" }] }}>
-              <IconButton
-                icon="chevron-down"
-                size="sm"
-                variant="ghost"
-                label={`${t("stremio.moveUp")} ${manifest().name}`}
-                disabled={props.index === 0}
-                onPress={() => props.onMove("up")}
-              />
-            </View>
-            <IconButton
-              icon="chevron-down"
-              size="sm"
-              variant="ghost"
-              label={`${t("stremio.moveDown")} ${manifest().name}`}
-              disabled={props.index >= props.total - 1}
-              onPress={() => props.onMove("down")}
-            />
-          </If>
+          <ReorderButtons
+            index={props.index}
+            total={props.total}
+            upLabel={`${t("stremio.moveUp")} ${manifest().name}`}
+            downLabel={`${t("stremio.moveDown")} ${manifest().name}`}
+            onMove={props.onMove}
+          />
           <Toggle
             checked={props.addon.enabled}
             onChange={(checked) => toggleStremioAddon(props.addon.instanceId, checked)}

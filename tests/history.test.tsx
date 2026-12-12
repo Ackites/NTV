@@ -90,6 +90,8 @@ test("收藏：详情页点星标收藏，我的页出现", async () => {
   const app = await openApp({ network: DOUBAN_NETWORK });
   await openShawshank(app);
   await app.waitUntil(() => app.enabled("role:button[收藏]"));
+  expect(app.count("role:button[收藏]")).toBe(1);
+  expect(app.layout("role:button[收藏]")?.y).toBe(app.layout("role:button[返回]")?.y);
   await app.press("role:button[收藏]");
   await app.waitFor("role:button[取消收藏]");
   await app.back();

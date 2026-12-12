@@ -13,7 +13,7 @@ import { nav } from "../nav";
 import { bindingOf, removeBinding, setBinding } from "../store/bindings";
 import { type ActiveInstance, activeInstances, instancesLoaded } from "../store/instances";
 import type { MediaKey } from "../store/snapshot";
-import { Button, Centered, Chip, Empty, GUTTER_X, Page, PAGE_END } from "../ui";
+import { Button, Centered, Empty, GUTTER_X, Page, PAGE_END, SegmentedControl } from "../ui";
 import { t } from "../lib/i18n";
 
 export function Match(props: { media: MediaKey; target: MatchTarget }) {
@@ -62,16 +62,19 @@ export function Match(props: { media: MediaKey; target: MatchTarget }) {
                 {heading()}
               </Text>
               <Text class="text-[13px] text-muted-foreground">{search.summary()}</Text>
-              <View class="flex-row items-center gap-2">
-                <Chip label={t("match.matched")} selected={!showAll()} onPress={() => showAll.set(false)} />
-                <Chip label={t("match.all_results")} selected={showAll()} onPress={() => showAll.set(true)} />
-                <View class="flex-1" />
+              <View class="flex-row items-center gap-3 max-w-md">
+                <SegmentedControl
+                  label={t("playback.choose_source")}
+                  items={[{ id: "matched", label: t("match.matched") }, { id: "all", label: t("match.all_results") }]}
+                  selected={showAll() ? "all" : "matched"}
+                  onSelect={(id) => showAll.set(id === "all")}
+                />
                 <If when={current()}>
                   <Button
                     label={t("match.auto")}
-                    icon="refresh"
                     size="sm"
-                    variant="ghost"
+                    variant="toolbar"
+                    class="px-1"
                     onPress={() => {
                       removeBinding(key);
                       nav.pop();

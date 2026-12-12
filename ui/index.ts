@@ -1,13 +1,13 @@
 // The app's own ui layer (a dark design): pages import controls only from here, never using nsh/base's controls directly or writing colors, radii and font sizes themselves.
 export { Artwork } from "./artwork";
-export { ActionButton, Button, Chip, IconButton } from "./button";
-export { SelectRow, Toggle } from "./choice";
+export { ActionButton, Button, Chip, IconButton, ReorderButtons } from "./button";
+export { SegmentedControl, SelectRow, Toggle } from "./choice";
 export { GlassBackdrop, GlassTint, setGlassLook } from "./glass";
 export { Icon, ICON_NAMES } from "./icon";
 export type { IconName } from "./icon";
 export { dismissKeyboard, Pressable, TAP_THROUGH } from "./interaction";
 export { hideLaunchCover, LaunchCover } from "./launch-cover";
-export { compactGrid, GUTTER, GUTTER_MX, GUTTER_X, PAGE_END, posterColumns, READABLE, TABLET, wideLayout } from "./layout";
+export { canPullToRefresh, compactGrid, GUTTER, GUTTER_MX, GUTTER_X, PAGE_END, posterColumns, READABLE, TABLET, wideLayout } from "./layout";
 export { createLightboxPrefix, LightboxHost, LightboxImage } from "./lightbox";
 export { hasMarkdownContent, Markdown } from "./markdown";
 export type { MarkdownProps } from "./markdown";

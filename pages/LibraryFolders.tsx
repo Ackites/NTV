@@ -2,7 +2,7 @@
 // Disabled sources stay listed with a disabled label (not scanned, their films hidden); removing a child root hands its films to any containing ancestor root.
 import { computed, Text, View } from "nsh";
 import { t, tn } from "../lib/i18n";
-import { removeLibraryRoot, scanFailure, scanningRoot, scrapePending } from "../lib/library/scan";
+import { removeLibraryRoot, scanFailure, scanLibrary, scanning, scanningRoot, scrapePending } from "../lib/library/scan";
 import { nav } from "../nav";
 import { instanceById } from "../store/instances";
 import { isLibraryRootScrapeEnabled, type LibraryRoot, libraryRoots, setLibraryRootScrape } from "../store/library";
@@ -26,7 +26,15 @@ export function LibraryFolders() {
   };
 
   return (
-    <Page title={t("library.folders")} onBack={() => nav.pop()} actions={<IconButton icon="plus" label={t("library.add_folder")} variant="glass" onPress={add} />}>
+    <Page
+      title={t("library.folders")}
+      onBack={() => nav.pop()}
+      actions={
+        <If when={groups().length > 0}>
+          <IconButton icon="plus" label={t("library.add_folder")} variant="toolbar" onPress={add} />
+        </If>
+      }
+    >
       <If
         when={libraryRoots().length > 0}
         else={
@@ -86,6 +94,13 @@ export function LibraryFolders() {
               );
             }}
           </Each>
+          <Button
+            label={t("library.rescan")}
+            variant="toolbar"
+            busy={scanning()}
+            disabled={!groups().some((group) => instanceById(group.instance)?.enabled)}
+            onPress={() => void scanLibrary()}
+          />
         </PageBody>
       </If>
     </Page>

@@ -77,6 +77,9 @@ export function PosterGrid<T>(props: {
   /** Inside a phone tab root page: both the end of the list and the empty state make room for the floating bottom bar. */
   tabBar?: boolean;
   onLoadMore?: () => void;
+  /** Native pull-to-refresh on the existing scroll owner, without wrapping a virtualized grid. */
+  onRefresh?: () => void;
+  refreshing?: boolean;
   /** Dismisses the keyboard while dragging (search results). */
   dismissKeyboard?: boolean;
   /** One cell's content; the cell already has its spacing, so overlays (`absolute`) can go inside it. */
@@ -126,6 +129,8 @@ export function PosterGrid<T>(props: {
         </>
       }
       onLoadMore={props.onLoadMore}
+      onRefresh={props.onRefresh}
+      refreshing={props.refreshing}
     >
       {(item) => <View class={`flex-1 ${gridSpacing().cell}`}>{props.children(item)}</View>}
     </List>

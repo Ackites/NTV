@@ -42,13 +42,14 @@ test("首页来源：填写 TMDB 令牌、测试连接后选为首页来源", as
   await openMine(app, "首页来源");
   // Without the token it cannot be chosen: it reads "需要配置" and a tap opens its page to fill it in
   await app.waitFor("需要配置");
-  await app.press("TMDB");
+  await app.press("role:button[TMDB，需要配置]");
   await app.type("label:API 读访问令牌", "test-token");
   await app.press("role:button[保存]");
   await app.waitFor("已保存");
   await app.back();
   expect(app.count("需要配置")).toBe(0);
-  await app.press("TMDB");
+  await app.press("role:button[将TMDB设为首页来源]");
+  await app.waitFor("role:button[TMDB，已选中]");
   await app.back();
   await app.waitFor("TMDB");
   await app.press("role:tab[首页]");
@@ -82,7 +83,7 @@ test("插件订阅：按地址下载，确认版本与域名后添加，设为�
   // The plugin page's "功能" says it is not in use and a tap opens the home source page
   await app.waitFor("未选用");
   await app.press("媒体库");
-  await app.press("示例来源");
+  await app.press("role:button[将示例来源设为首页来源]");
   await app.back();
   await app.waitFor("首页来源");
   await app.back();

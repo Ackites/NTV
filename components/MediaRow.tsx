@@ -22,7 +22,7 @@ export function wideWidth(): number {
   return Math.round(available / (wideLayout() ? 2.2 : 1.25));
 }
 
-/** A titled horizontally scrolling section with optional "See all" action and inline failure retry row. */
+/** A titled horizontally scrolling section with an optional navigable heading and inline retry on failure. */
 export function ScrollRow(props: {
   title: string;
   action?: string;
