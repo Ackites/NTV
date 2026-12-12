@@ -2,20 +2,25 @@
 
 The release notes of each version, newest first. A version's section here becomes its GitHub release notes (`tools/release-notes.mjs`, used by the release workflow); a version without an entry falls back to the notes GitHub generates from the commits. Format: [Keep a Changelog](https://keepachangelog.com), [semantic versions](https://semver.org).
 
-## 1.2.0 - 2026-12-11
+## 1.2.0 - 2026-12-12
 
-Full Stremio Protocol v3 addon ecosystem, native P2P BitTorrent and external Stremio Streaming Server support, external subtitles and playback controls during DLNA casting, smoother online HLS playback, a fluid UI-thread stills lightbox carousel, and formatted Markdown release notes in the in-app updater.
+Full Stremio Protocol v3 addon ecosystem, native P2P BitTorrent and direct magnet/torrent playback, dual subtitles, video chapters and audio night mode, encrypted local backup and WebDAV sync, unscraped/non-media library with a 4-layer automatic cover engine, multi-catalog NTV JS plugins and unified Open Link, DLNA casting external subtitles and playback controls, smoother online HLS playback, a fluid UI-thread stills lightbox carousel, and formatted Markdown release notes in the in-app updater.
 
 ### Added
 
 - **Stremio Protocol v3 addon ecosystem**: Install and manage multiple Stremio addon instances via `stremio://` deep links, `/manifest.json` URLs, native `manifest.config[]` forms, or hosted in-app WebView configuration, with secret URL redaction and 1-tap Cinemeta and OpenSubtitles v3 presets. Browse composable pinned Home catalog rows, a dedicated Discover page (type/catalog/genre filters), unified parallel Search, and `addon_catalog` directories.
 - **Dual-pipeline playback, Douban-to-IMDb bridge, subtitles & live streams**: Unified `StreamPicker` brings NTV playback sources and Stremio streams together with `bingeGroup` auto-next episode continuity. A cached Douban-to-IMDb bridge (Cinemeta with optional TMDB fallback) lets Stremio addons resolve titles discovered from Douban. Runtime Stremio subtitle loading adds strict header isolation, transparent gzip decompression, format/language sniffing, and OpenSubtitles 64-bit `videoHash` matching. Also adds Live TV playback (`LIVE` badge with VOD-only controls hidden), extensionless HTTP(S) HLS/DASH probing, and direct `rtmp`/`rtsp`/`ftp` playback.
-- **Native P2P BitTorrent & external Stremio server**: Built-in Rust BitTorrent streaming (`librqbit`, lazily initialized with zero overhead when unused) with a token-gated loopback HTTP Range server, configurable cache limit with LRU eviction, upload rate limit, DHT/uTP toggles, and a live peer/speed/buffer HUD in the player, plus an optional External Stremio Streaming Server mode.
+- **Native P2P BitTorrent, direct magnet/torrent & external Stremio server**: Built-in Rust BitTorrent streaming (`librqbit`, lazily initialized with zero overhead when unused) with a token-gated loopback HTTP Range server, configurable cache limit with LRU eviction, upload rate limit, DHT/uTP toggles, and a live peer/speed/buffer HUD in the player, plus an optional External Stremio Streaming Server mode. Supports direct `magnet:` links and `.torrent` files (including season packs with file selection and `magnet:` deep-link launch).
+- **Dual subtitles, video chapters & audio night mode**: Display primary and secondary subtitles simultaneously (`secondary-sid`) with default audio/subtitle language preferences, navigate container chapter markers with a one-tap OP/ED skip pill, and enable dynamic-range audio night mode (`dynaudnorm`).
+- **Encrypted local backup & WebDAV cross-device sync**: Export and restore password-protected encrypted backups (PBKDF2-HMAC-SHA256 + AES-256-GCM) via Android MediaStore/Share, and sync history, favorites, bindings, library roots, and settings across devices over WebDAV with deterministic merge and tombstone support.
+- **Unscraped / non-media library & 4-layer automatic cover engine**: Play unmatched videos directly on tap (single file straight to player, multi-file folder to lightweight detail) with per-folder scrape toggles and automatic 16:9 horizontal cards. Automatically resolves covers across 4 layers — credential-free sidecar/folder images (WebDAV, SMB, Quark), embedded video art (`attached_pic`), lazy 12% remote keyframes (128 MiB LRU cache), and persistent custom gallery images or in-player current-frame capture (`screenshot-to-file`). Non-catalog `source:` and `direct` items work natively across History, Favorites, Continue Watching, and Backup/Sync.
+- **Multi-catalog NTV JS plugins & unified Open Link**: Pin secondary NTV JS catalog plugins to Home, browse dedicated catalog channels, and fan out parallel searches across primary NTV, secondary NTV JS, and Stremio catalogs. Upgraded Open Link handles `magnet:`, `.torrent`, direct video/playlist URLs, and HTML web pages with `og:title`/`og:image` preview, resolver plugins, and one-tap Favorite.
 - **DLNA casting external subtitles & playback controls**: Cast external subtitles from Quark Drive, WebDAV, SMB, and Stremio addons by transcoding text formats (`SRT`/`ASS`/`SSA`/`VTT`/`LRC`/`SMI`/`TTML` with CJK/legacy charset detection) into proxied UTF-8 `.srt` streams via DIDL-Lite and `CaptionInfo.sec` (with strict-TV fallback retry, header isolation, and Quark Drive MKV container detection). Cast mode now supports live external subtitle switching, capability-gated playback speed, skip intro/outro, and fullscreen episode selection.
 
 ### Changed
 
 - **Fluid fullscreen stills lightbox carousel**: Rebuilt the stills lightbox on a UI-thread horizontal carousel with critically damped spring physics, rubber-band edge resistance, pre-mounted adjacent slides, lookahead image prefetch, wheel and keyboard paging, and one-tap retry on failed image loads.
+- **Stremio catalog & cast polish**: Added Cinemeta/Stremio catalog directory fallback, localized source/type filter chips, disambiguated Home catalog titles, and Stremio `credits_cast` headshots with compact chips for photo-less cast entries.
 
 ### Fixed
 
@@ -24,18 +29,23 @@ Full Stremio Protocol v3 addon ecosystem, native P2P BitTorrent and external Str
 
 ---
 
-新增完整 Stremio Protocol v3 插件生态、原生 P2P BitTorrent 与外部 Stremio 流媒体服务支持、DLNA 投屏外挂字幕与播控能力，优化在线 HLS 播放流畅度与全屏剧照灯箱切换体验，并修复应用内更新页的 Markdown 渲染。
+新增完整 Stremio Protocol v3 插件生态、原生 P2P BitTorrent 与直开磁力/种子、双字幕/章节/夜间音频模式、加密本地备份与 WebDAV 跨设备同步、无元数据片库与 4 层自动封面引擎、多目录 NTV JS 插件与统一「打开链接」、DLNA 投屏外挂字幕与播控能力，优化在线 HLS 播放流畅度与全屏剧照灯箱切换体验，并修复应用内更新页的 Markdown 渲染。
 
 ### 新增
 
 - **Stremio Protocol v3 插件生态**：支持多实例安装与管理 Stremio 插件，支持 `stremio://` 深链与 `/manifest.json` 自动识别、原生 `manifest.config[]` 表单及应用内 WebView 托管配置、敏感链接脱敏与 Cinemeta / OpenSubtitles v3 一键预设；支持将 Stremio 分类固定到首页、独立发现页（类型/目录/题材筛选）、统一并行搜索与 `addon_catalog` 目录浏览。
 - **双管线选源、豆瓣-IMDb 桥接、实时字幕与直播流**：`StreamPicker` 融合 NTV 播放源与 Stremio 流并支持 `bingeGroup` 自动续播；内置带缓存的豆瓣转 IMDb 桥接（Cinemeta 及可选 TMDB 回退），让豆瓣发现的影视可直接匹配 Stremio 资源；支持播放期实时注入 Stremio 字幕（严格请求头隔离、gzip 解压、格式/语言嗅探与 OpenSubtitles 64 位 `videoHash` 匹配）；新增直播播放（`LIVE` 徽标并隐藏点播专属控件）、无后缀 HTTP(S) HLS/DASH 探测及 `rtmp`/`rtsp`/`ftp` 直连播放。
-- **原生 P2P BitTorrent 与外部 Stremio 服务**：内置 Rust BitTorrent 流式播放引擎（`librqbit`，未使用时零线程/零内存开销），提供随机令牌鉴权的本机回环 HTTP Range 服务、LRU 缓存配额管理、上传限速、DHT/uTP 开关及播放器实时节点/速度/缓冲 HUD，同时支持切换至外部 Stremio Streaming Server。
+- **原生 P2P BitTorrent、直开磁力/种子与外部 Stremio 服务**：内置 Rust BitTorrent 流式播放引擎（`librqbit`，未使用时零线程/零内存开销），提供随机令牌鉴权的本机回环 HTTP Range 服务、LRU 缓存配额管理、上传限速、DHT/uTP 开关及播放器实时节点/速度/缓冲 HUD，同时支持切换至外部 Stremio Streaming Server；新增直开 `magnet:` 链接与 `.torrent` 文件（含合集多文件选集播放与 `magnet:` 深链唤起）。
+- **双字幕、视频章节与夜间音频模式**：支持同时展示主/副双字幕（`secondary-sid`）与默认音轨/字幕语言偏好，支持容器章节导航与一键跳过 OP/ED 浮标，并新增动态范围压缩夜间音频模式（`dynaudnorm`）。
+- **加密本地备份与 WebDAV 跨设备同步**：支持口令加密备份导入/导出（PBKDF2-HMAC-SHA256 + AES-256-GCM，接入 Android MediaStore 与系统分享），并支持通过 WebDAV 在多设备间确定性合并与墓碑同步观看历史、收藏、源绑定、片库目录与偏好设置。
+- **无元数据 / 非影视片库与 4 层自动封面引擎**：支持按片库目录开关刮削、原始文件名兜底与未刮削 16:9 横卡视图，点击未匹配单视频直接播放、多文件目录进轻量详情页，手动匹配移至长按菜单；内置 4 层自动封面引擎——WebDAV/SMB/夸克零凭据侧车与目录图、视频内嵌封面（`attached_pic`）、可见项按需 12% 远端抽帧（128 MiB LRU 缓存）及相册自选/播放器当前帧截为封面（持久化保存）；非目录 `source:` 与 `direct` 条目全面贯通历史、收藏、继续观看与备份同步。
+- **多站 NTV JS 目录插件与统一「打开链接」**：支持将次级 NTV JS 目录插件固定到首页、独立频道页浏览，以及主目录 + 次级 NTV JS 目录 + Stremio 统一并行搜索；升级「打开链接」一站式支持磁力、`.torrent`、视频直链与网页解析（自动提取 `og:title`/`og:image` 预览、联动解析插件与一键收藏）。
 - **DLNA 投屏外挂字幕与播控**：支持夸克网盘、WebDAV、SMB 与 Stremio 外挂字幕投屏，自动将 `SRT`/`ASS`/`SSA`/`VTT`/`LRC`/`SMI`/`TTML`（含 CJK/传统编码识别）转码为代理 UTF-8 `.srt`，通过 DIDL-Lite 与 `CaptionInfo.sec` 下发（含严格电视兼容回退、请求头隔离与夸克 MKV 容器识别）；投屏浮层新增外挂字幕切换、按设备能力自适应的倍速控制、跳过片头片尾与全屏选集。
 
 ### 改进
 
 - **全屏剧照灯箱丝滑轮播**：重写为原生 UI 线程横向轮播，具备临界阻尼弹簧物理、边缘橡皮筋阻尼、相邻剧照预挂载、前瞻预取、滚轮/键盘翻页与加载失败重试。
+- **Stremio 目录与演职员体验**：完善目录列表回退、来源 × 本地化类型筛选与首页重名分类区分，支持 Stremio `credits_cast` 演职员头像展示及无图紧凑标签。
 
 ### 修复
 
