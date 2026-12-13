@@ -258,25 +258,47 @@ test("CatalogBrowse: explicit refresh renews the same section and list IDs witho
   let generation = 1;
   const app = await openApp({
     platform: "windows",
+    clock: {},
     storage: multiSubscribed([{ source }]),
     network: {
       ...DOUBAN_NETWORK,
-      "https://feed.example/home": () => ({
-        body: [{ id: "daily", layout: "hero", list: "top", title: "榜单" + generation }],
+      "https://feed.example/home": () => generation === 5 ? { status: 503 } : ({
+        body: [
+          { id: "daily", layout: "hero", list: "top", title: "榜单" + generation },
+          { id: "cats", layout: "tiles", title: "分类列表", items: [{ title: "精选", list: "popular", icon: "film" }] },
+        ],
       }),
-      "https://feed.example/list": () => ({
+      "https://feed.example/list": () => generation === 4 ? { status: 503 } : ({
+        delay: 800,
         body: { items: [{ id: "one", kind: "movie", title: "影片" + generation }], hasMore: false },
       }),
     },
   });
   await app.press("role:button[每日精选]");
+  await app.waitFor("分类列表");
+  const before = app.layout("分类列表")!.y;
   await app.waitFor("label:影片1");
+  const loaded = app.layout("分类列表")!.y;
   for (generation of [2, 3]) {
     await app.press("role:button[刷新]");
     await app.waitFor("榜单" + generation);
+    // Keep the previous cards on screen while the fresh list request is pending.
+    expect(app.count("label:影片" + (generation - 1))).toBe(1);
+    expect(app.layout("分类列表")!.y).toBe(loaded);
     await app.waitFor("label:影片" + generation);
     expect(app.count("label:影片" + (generation - 1))).toBe(0);
   }
+  expect(before).toBe(loaded);
+  for (generation of [4, 5]) {
+    await app.press("role:button[刷新]");
+    await app.waitFor("加载失败");
+    expect(app.count("label:影片3")).toBe(1);
+    expect(app.layout("分类列表")!.y).toBe(loaded);
+  }
+  generation = 6;
+  await app.press("role:button[刷新]");
+  await app.waitFor("label:影片6");
+  expect(app.count("加载失败")).toBe(0);
 });
 
 // ---------------------------------------------------------------- CatalogBrowse.tsx & PinnedCatalogBlock.tsx direct render

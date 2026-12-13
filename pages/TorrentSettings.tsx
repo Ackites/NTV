@@ -2,7 +2,7 @@
 // mode selector, external server URL + live probe, disk cache budget + live usage/clear,
 // upload rate limit, and DHT / uTP switches synced to the native Torrent module via applyTorrentConfig().
 import { computed, effect, resource, signal, Text, untracked, View } from "nsh";
-import { type ExternalServerStatus, Torrent, type TorrentMode } from "ntv-torrent";
+import { Torrent, type TorrentMode } from "ntv-torrent";
 import { formatBytes } from "../lib/download-label";
 import { errorMessage } from "../lib/error";
 import { t, tn } from "../lib/i18n";
@@ -15,6 +15,8 @@ import {
 } from "../store/torrent";
 import {
   Button,
+  createFeedback,
+  Feedback,
   Field,
   IconButton,
   IconTile,
@@ -25,7 +27,6 @@ import {
   pageSignal,
   SelectRow,
   Separator,
-  Spinner,
   TextField,
   Toggle,
 } from "../ui";
@@ -65,7 +66,7 @@ export function TorrentSettings() {
   const settings = () => torrentSettings();
   const externalUrlDraft = signal(untracked(() => settings().externalServerUrl));
   const testing = signal(false);
-  const probeStatus = signal<ExternalServerStatus | null>(null);
+  const feedback = createFeedback();
   const clearing = signal(false);
   const configError = signal<string | null>(null);
   const usageTick = signal(0);
@@ -152,7 +153,7 @@ export function TorrentSettings() {
     const trimmed = raw.trim();
     if (!trimmed) {
       syncedExternalUrl = "";
-      probeStatus.set(null);
+      feedback.clear();
       await applyPatch({ externalServerUrl: "" });
       return;
     }
@@ -168,20 +169,23 @@ export function TorrentSettings() {
     const target = untracked(externalUrlDraft).trim();
     if (!target || testing()) return;
     testing.set(true);
-    probeStatus.set(null);
+    feedback.clear();
     configError.set(null);
+    const isCurrent = () => !sig.aborted && externalUrlDraft().trim() === target;
     try {
       const result = await Torrent.checkExternalServer(target);
-      if (sig.aborted) return;
-      probeStatus.set(result);
-      if (result.ok) {
-        syncedExternalUrl = target;
-        await applyPatch({ externalServerUrl: target });
+      if (!isCurrent()) return;
+      if (!result.ok) {
+        feedback.show(t("torrent.serverFailed", { reason: result.error || t("torrent.error") }), "error");
+        return;
+      }
+      syncedExternalUrl = target;
+      await applyPatch({ externalServerUrl: target });
+      if (isCurrent() && !configError()) {
+        feedback.show(result.version ? t("torrent.serverOkVersion", { version: result.version }) : t("torrent.serverOk"));
       }
     } catch (err) {
-      if (!sig.aborted) {
-        probeStatus.set({ ok: false, version: null, error: errorMessage(err) });
-      }
+      if (isCurrent()) feedback.show(t("torrent.serverFailed", { reason: errorMessage(err) }), "error");
     } finally {
       if (!sig.aborted) testing.set(false);
     }
@@ -214,15 +218,6 @@ export function TorrentSettings() {
     return snapshot.entries > 0 ? `${ratio} · ${tn("torrent.cacheEntries", snapshot.entries)}` : ratio;
   };
 
-  const probeText = () => {
-    const res = probeStatus();
-    if (!res) return null;
-    if (res.ok) {
-      return res.version ? t("torrent.serverOkVersion", { version: res.version }) : t("torrent.serverOk");
-    }
-    return t("torrent.serverFailed", { reason: res.error || t("torrent.error") });
-  };
-
   return (
     <Page title={t("torrent.title")} onBack={() => nav.pop()}>
       <PageBody keyboardDismiss>
@@ -250,7 +245,7 @@ export function TorrentSettings() {
                 value={externalUrlDraft()}
                 onChange={(next) => {
                   externalUrlDraft.set(next);
-                  probeStatus.set(null);
+                  feedback.clear();
                   configError.set(null);
                   if (!next.trim()) {
                     void commitExternalUrl("");
@@ -270,32 +265,12 @@ export function TorrentSettings() {
                 icon="refresh"
                 variant="secondary"
                 label={t("torrent.test")}
-                disabled={testing() || !externalUrlDraft().trim()}
+                busy={testing()}
+                disabled={!externalUrlDraft().trim()}
                 onPress={() => void testExternalServer()}
               />
             </View>
           </Field>
-
-          <If when={testing()}>
-            <View class="flex-row items-center gap-2 px-1">
-              <Spinner size="sm" tone="muted" />
-              <Text class="text-[13px] text-muted-foreground">{t("torrent.testing")}</Text>
-            </View>
-          </If>
-
-          <If when={!testing() && probeText()}>
-            {(text) => (
-              <Text
-                class="px-1 text-[13px]"
-                classList={{
-                  "text-success": !!probeStatus()?.ok,
-                  "text-destructive": !probeStatus()?.ok,
-                }}
-              >
-                {text()}
-              </Text>
-            )}
-          </If>
         </View>
 
         <ListSection title={t("torrent.cache")}>
@@ -317,7 +292,6 @@ export function TorrentSettings() {
                 size="sm"
                 variant="secondary"
                 busy={clearing()}
-                disabled={clearing()}
                 onPress={() => void handleClearCache()}
               />
             }
@@ -359,6 +333,7 @@ export function TorrentSettings() {
           {(err) => <Text class="px-1 text-[13px] text-destructive">{err()}</Text>}
         </If>
       </PageBody>
+      <Feedback state={feedback} />
     </Page>
   );
 }

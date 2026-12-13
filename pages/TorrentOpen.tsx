@@ -47,7 +47,6 @@ import {
   Page,
   PageBody,
   pageSignal,
-  Spinner,
   TextField,
 } from "../ui";
 
@@ -491,12 +490,6 @@ export function TorrentOpen(props: TorrentOpenProps) {
             />
           </View>
         </View>
-
-        <If when={loading()}>
-          <View class="items-center py-8">
-            <Spinner />
-          </View>
-        </If>
 
         <If when={!loading() ? linkResult() : null}>
           {(result) => {

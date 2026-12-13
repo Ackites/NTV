@@ -9,9 +9,12 @@ Use the system font, the shared 22/17/15/13 title/body/item/caption scale, theme
 | Surface / change | Feedback |
 | --- | --- |
 | Header, list, artwork and text actions | Press wash or opacity via PRESS_TRANSITION; button press uses pressSink. Keyboard focus is distinct from hover. No layout movement. |
-| Phone tabs / library and source filters | Native Tabs indicator slides to the selected item; tab panes keep the existing ENTER curtain. Swap filtered results directly; do not animate recycled cells. |
+| Phone tabs / library and source filters | Slide the native selection indicator. Reveal the retained pane directly, without scaling content or flashing a background curtain. Tablet search animates the field only. |
 | Channel and library pull | Native scroll indicator follows the gesture. Keep the populated view during the request; replace results only when ready. Initial skeletons, errors and empty states are not pull indicators. |
 | Folder scans / addon update | Use the existing busy spinner in place and ignore duplicate presses. Counts, errors and switches follow their data; no confirmation animation. |
 | Detail actions / edit mode | Use the existing press feedback, active favorite glyph and native panel transitions. Keep temporary busy states in their slots; hide unsupported commands. |
+| Short operations / busy commands | Block duplicate presses immediately. Delay the spinner by one press interval, overlay it within the idle footprint, and stop on completion. Do not add a separate loading row. |
+| Temporary results | Show one page-local alert above the safe area. Fade in and out with the shared enter/exit timings. Update in place and restart expiry on replacement; never move the scroll content. Keep validation and actionable errors with their controls. |
+| Channel reload / artwork | Keep matching rows and their images mounted during refresh. On failure keep the last useful result and provide retry. Reserve image, title and caption space while new rows load. |
 
 Use native navigation, the shared motion tokens and reduced-motion behavior. No decorative loops or sound.

@@ -4,7 +4,7 @@ import type { Media } from "ntv-native";
 import { t } from "../lib/i18n";
 import { openMedia } from "../nav";
 import { imageReferer, type Plugin } from "../store/plugins";
-import { Button, Empty, GUTTER, GUTTER_X, PosterSkeleton, SectionHeader, Skeleton, TABLET, wideLayout } from "../ui";
+import { BackdropSkeleton, Button, Empty, GUTTER, GUTTER_X, PosterSkeleton, SectionHeader, TABLET, wideLayout } from "../ui";
 import { BackdropTile, PosterTile } from "./MediaTiles";
 
 /** The poster width: w-28 on a phone and w-36 on a tablet (shared with SectionsSkeleton). */
@@ -13,7 +13,6 @@ export const POSTER_TILE = TABLET ? "w-36" : "w-28";
 const SMALL_BACKDROP = TABLET ? "w-72" : "w-64";
 const MAX_BACKDROPS = 10;
 const POSTER_SKELETONS = [0, 1, 2, 3] as const;
-const ASPECT_WIDE = { aspectRatio: 16 / 9 } as const;
 
 /** Width of a large landscape card (home hero & continue watching), showing the next card's edge. */
 export function wideWidth(): number {
@@ -94,7 +93,7 @@ export function BackdropRow(props: MediaRowProps & { wide?: boolean }) {
     props.wide ? <View style={wideStyle()}>{child()}</View> : <View class={SMALL_BACKDROP}>{child()}</View>;
   return (
     <ScrollRow title={props.title} onMore={props.onMore} error={props.error} onRetry={props.onRetry}>
-      <If when={props.items} else={card(() => <Skeleton class="rounded-(--radius)" style={ASPECT_WIDE} />)}>
+      <If when={props.items} else={card(() => <BackdropSkeleton />)}>
         <Each of={capped()} key={(m) => m.id}>
           {(media) =>
             card(() => (

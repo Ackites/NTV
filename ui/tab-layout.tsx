@@ -1,14 +1,13 @@
 // The tab layout of a root page (a phone): the navigation is a frosted glass capsule floating at the bottom of the content. A tablet has no tabs, its home page being pages/main/TabletHome.
 // nsh/base's Tabs/Tab provide the selected state, the screen reader and the indicator: the slightly lighter block behind the selected item springs to its new place natively, without JS,
-// while the newly shown tab's content fades in (`TabPane`). Both land at once where the system asks for reduced animation.
+// while the current pane is shown at full opacity and scale, including on rapid re-selection.
 // The system TabBar is not used, since its icons on Android need drawable resources while ours are drawn on a Canvas.
 // The bottom bar sits over the content, so a scrollable page puts a `TabBarSpacer` at the end of its content to let the last row scroll above it.
-import { createMotion, effect, type JSX, signal, untracked, View } from "nsh";
+import { effect, type JSX, signal, untracked, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { GlassBackdrop } from "./glass";
 import { Icon, type IconName } from "./icon";
 import { TABLET } from "./layout";
-import { ENTER } from "./motion";
 import { createSelector } from "./selector";
 import { t } from "../lib/i18n";
 
@@ -36,37 +35,15 @@ export function TabLayout<T extends string>(props: NavProps<T> & { children: JSX
   );
 }
 
-/**
- * One tab's content: unselected it is hidden rather than unmounted (keeping the scroll position and the rest when switched back to) and selected it fades in, growing from 98% to its size.
- * The first showing is not animated (it appears at once on start-up).
- *
- * The fade in does not change the content's opacity but covers it with the page's background color (bg-background) and fades that out, which looks the same since that color is what lies beneath.
- * The reason is that glass (a shader) sampling the picture behind counts an ancestor's opacity and that the shader's result arrives a frame or two after the picture:
- * with the whole page fading in from transparent, a glass button inside first shows the almost black background sampled at the start of the fade (a black flash). A cover over the content is not behind the glass and never gets sampled.
- */
+/** Mount once on first use. A full-screen fade would briefly expose the background on each switch. */
 export function TabPane(props: { active: boolean; children: JSX.Element }) {
-  // Mount lazily on first activation, then keep mounted while hidden to preserve scroll and state.
   const mounted = signal(untracked(() => props.active));
-  const motion = createMotion();
-  const curtain = createMotion({ initial: { opacity: 0 } });
-  const curtainStyle = { ...curtain.style, pointerEvents: "none" } as const;
-  let first = true;
   effect(() => {
-    const active = props.active;
-    if (active && !untracked(mounted)) mounted.set(true);
-    if (first) {
-      first = false;
-      return;
-    }
-    if (!active) return;
-    // The tab's content is arriving: the entrance rhythm (ui/motion)
-    void motion.play({ keyframes: { scale: [0.98, 1] }, ...ENTER });
-    void curtain.play({ keyframes: { opacity: [1, 0] }, ...ENTER });
+    if (props.active) mounted.set(true);
   });
   return (
-    <View class="flex-1" classList={{ hidden: !props.active }} style={motion.style}>
+    <View class="flex-1" classList={{ hidden: !props.active }}>
       <If when={mounted()}>{props.children}</If>
-      <View class="absolute inset-0 bg-background" style={curtainStyle} accessibilityElementsHidden />
     </View>
   );
 }

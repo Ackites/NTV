@@ -260,11 +260,13 @@ test("BackupSync UI (Android): enforces passphrase when credentials included, ex
   await app.waitFor("Local Backup");
   await app.waitFor("WebDAV Sync");
   await app.waitFor("role:button[Export & Share]");
+  const webdavTop = app.layout("WebDAV Sync")!.y;
   assertNoExplanatoryCopy(app.texts());
 
   // 1. Plain export (credentials OFF by default): strips NAS password cleanly and invokes Android Share Sheet.
   await app.press("role:button[Export & Share]");
   await app.waitFor("Exported");
+  expect(app.layout("WebDAV Sync")!.y).toBe(webdavTop);
   expect(androidExports).toHaveLength(1);
   expect(androidExports[0].filename.endsWith(".json")).toBe(true);
   expect(androidExports[0].share).toBe(true);

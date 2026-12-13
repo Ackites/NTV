@@ -5,6 +5,7 @@ import { Button as BaseButton } from "nsh/base";
 import { GlassBackdrop, GlassTint } from "./glass";
 import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
 import { dismissKeyboard, PRESS_TRANSITION, pressSink, touchSlop } from "./interaction";
+import { DURATION } from "./motion";
 import { pending } from "./pending";
 import { Spinner, type SpinnerTone } from "./spinner";
 import { TABULAR } from "./typography";
@@ -79,12 +80,9 @@ export interface ButtonProps {
   progress?: number;
   /** Unavailable: dimmed and ignoring taps. */
   disabled?: boolean;
-  /**
-   * The action it started is running: taps are ignored and it dims (clearly not tappable) with a spinner at the icon and the label replaced by busyLabel for at least MIN_BUSY,
-   * so an operation finishing quickly (saving or testing a connection mostly takes under half a second) is still visible instead of flashing by.
-   */
+  /** Disable repeat presses immediately. Only longer work needs a visible spinner. */
   busy?: boolean;
-  /** The label shown while busy (see busy), such as "正在保存"; the label stays as it is without one. */
+  /** Optional label beside the spinner, e.g. "正在保存". */
   busyLabel?: string;
   /** The screen reader text (label by default). */
   accessibilityLabel?: string;
@@ -92,8 +90,10 @@ export interface ButtonProps {
   class?: string;
 }
 
-/** The spinner and busyLabel show for at least this long (ms). */
-const MIN_BUSY = 600;
+/** Visual feedback is delayed, never the command or its accessibility state. */
+function busyIndicator(props: { busy?: boolean }) {
+  return "busy" in props ? pending(() => !!props.busy, DURATION.press, 0) : NEVER_BUSY;
+}
 const CHIP_HIT_SLOP = touchSlop(36);
 const NEVER_BUSY = () => false;
 
@@ -112,17 +112,17 @@ function ButtonChrome(props: { variant: ButtonVariant | IconButtonVariant }) {
 
 /** A capsule button with text. */
 export function Button(props: ButtonProps) {
-  /** Shows the spinner and busyLabel: skip signal/effect/cleanup setup when `busy` is not passed. */
-  const showBusy = "busy" in props ? pending(() => !!props.busy, 0, MIN_BUSY) : NEVER_BUSY;
+  const showBusy = busyIndicator(props);
   const variant = () => props.variant ?? "primary";
   const look = () => tokensOf(variant());
   const size = () => SIZE[props.size ?? "md"];
   const progress = () => Math.min(1, Math.max(0, props.progress ?? 0));
+  const labelClass = () => `min-w-0 shrink line-clamp-1 ${variant() === "toolbar" ? "font-medium" : "font-semibold"} ${look().label} ${size().label}`;
   return (
     <BaseButton
       disabled={props.disabled}
       busy={props.busy}
-      accessibilityLabel={props.accessibilityLabel}
+      accessibilityLabel={props.accessibilityLabel ?? props.label}
       hitSlop={touchSlop(size().height)}
       onPress={() => {
         if (props.busy) return;
@@ -140,15 +140,23 @@ export function Button(props: ButtonProps) {
           style={{ width: `${progress() * 100}%`, pointerEvents: "none" }}
         />
       </If>
-      <If
-        when={showBusy()}
-        else={<If when={props.icon}>{(name) => <Icon name={name()} size={size().icon} tone={look().icon} />}</If>}
-      >
-        <Spinner size="sm" tone={look().spinner} />
+      {/* The idle content continues to size the button. Progress never pushes a sibling. */}
+      <If when={props.icon}>
+        {(name) => (
+          <View classList={{ "opacity-0": showBusy() }}>
+            <Icon name={name()} size={size().icon} tone={look().icon} />
+          </View>
+        )}
       </If>
-      <Text class={`min-w-0 shrink line-clamp-1 ${variant() === "toolbar" ? "font-medium" : "font-semibold"} ${look().label} ${size().label}`}>
-        {showBusy() && props.busyLabel ? props.busyLabel : props.label}
+      <Text class={labelClass()} classList={{ "opacity-0": showBusy() }} accessibilityElementsHidden={showBusy()}>
+        {props.label}
       </Text>
+      <If when={showBusy()}>
+        <View class="absolute inset-0 flex-row items-center justify-center gap-1.5 px-2" style={{ pointerEvents: "none" }}>
+          <Spinner size="sm" tone={look().spinner} />
+          <If when={props.busyLabel}>{(label) => <Text class={labelClass()}>{label()}</Text>}</If>
+        </View>
+      </If>
     </BaseButton>
   );
 }
@@ -163,26 +171,31 @@ export function IconButton(props: {
   /** The icon's tone, white by default, with highlight for states such as favorited. */
   tone?: IconTone;
   disabled?: boolean;
+  busy?: boolean;
   class?: string;
 }) {
+  const showBusy = busyIndicator(props);
   const variant = () => props.variant ?? "ghost";
   const size = () => ICON_BUTTON_SIZE[props.size ?? "md"];
   return (
     <BaseButton
       disabled={props.disabled}
+      busy={props.busy}
       accessibilityLabel={props.label}
       hitSlop={touchSlop(size().height)}
-      onPress={() => props.onPress()}
+      onPress={() => !props.busy && props.onPress()}
       class={`items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
       <ButtonChrome variant={variant()} />
-      <Icon
-        name={props.icon}
-        size={variant() === "toolbar" ? "lg" : size().icon}
-        tone={props.tone ?? (variant() === "toolbar" ? "highlight" : "foreground")}
-      />
+      <If when={!showBusy()} else={<Spinner size="sm" />}>
+        <Icon
+          name={props.icon}
+          size={variant() === "toolbar" ? "lg" : size().icon}
+          tone={props.tone ?? (variant() === "toolbar" ? "highlight" : "foreground")}
+        />
+      </If>
     </BaseButton>
   );
 }

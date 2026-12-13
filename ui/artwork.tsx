@@ -49,14 +49,21 @@ export function Artwork(props: {
   const immediate = computed(() => (props.src ? cachedImageSource(props.src, props.referer) : null));
   const loaded = resource(
     () => (props.src && !immediate() ? { src: props.src, referer: props.referer ?? null } : null),
-    ({ src, referer }, { signal }) => imageSource(src, referer, signal),
+    async ({ src, referer }, { signal }) => ({ src, referer, url: await imageSource(src, referer, signal) }),
   );
-  const url = computed(() => (props.src ? (immediate() ?? loaded() ?? null) : null));
+  // A recycled cell may still hold the previous request's blob while the next one loads.
+  const url = computed(() => {
+    if (!props.src) return null;
+    const cached = immediate();
+    if (cached) return cached;
+    const result = loaded();
+    return result?.src === props.src && result.referer === (props.referer ?? null) ? result.url : null;
+  });
   // Forward Referer-fetch rejections so callers waiting on onError/onLoadEnd never spin forever when <Image> never mounts.
   // Skip the effect on ordinary poster/avatar cells that pass neither callback.
   if ("onError" in props || "onLoadEnd" in props) {
     effect(() => {
-      if (props.src && !immediate() && loaded.error()) {
+      if (props.src && !immediate() && loaded.state() === "errored") {
         props.onError?.();
         props.onLoadEnd?.();
       }

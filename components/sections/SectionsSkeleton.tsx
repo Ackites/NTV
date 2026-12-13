@@ -3,7 +3,7 @@
 // The home page used to show a lone spinner in an empty screen here; the sections then arrived all at once and pushed it away. With the skeleton the page has its shape
 // from the first frame and the rows fill in where they already are.
 import { View } from "nsh";
-import { GUTTER_X, PosterSkeleton, Skeleton } from "../../ui";
+import { BackdropSkeleton, GUTTER_X, PosterSkeleton, Skeleton } from "../../ui";
 import { POSTER_TILE, wideWidth } from "../MediaRow";
 
 /** A section title's placeholder: the 36 point tall header row with a bar where the 22 point title would be. */
@@ -25,13 +25,8 @@ export function SectionsSkeleton(props: { hero: boolean }) {
           <View class={`flex-row gap-3 overflow-hidden ${GUTTER_X}`}>
             <Each of={[0, 1]}>
               {() => (
-                <View class="gap-2" style={{ width: wideWidth() }}>
-                  <Skeleton style={{ aspectRatio: 16 / 9 }} />
-                  {/* The card's title and caption lines (15 and 13 points) */}
-                  <View class="gap-1.5 py-0.5">
-                    <Skeleton class="h-3.5 w-1/2" round />
-                    <Skeleton class="h-2.5 w-1/4" round />
-                  </View>
+                <View style={{ width: wideWidth() }}>
+                  <BackdropSkeleton />
                 </View>
               )}
             </Each>

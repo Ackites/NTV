@@ -30,6 +30,8 @@ import {
   Card,
   Centered,
   confirm,
+  createFeedback,
+  Feedback,
   DividedList,
   Empty,
   type IconName,
@@ -45,8 +47,6 @@ import {
 
 const RESOURCE_ORDER = ["catalog", "meta", "stream", "subtitles", "addon_catalog"] as const;
 type ResourceKey = (typeof RESOURCE_ORDER)[number];
-
-type Status = { ok: boolean; text: string };
 
 let nextDetailTicket = 1;
 
@@ -95,6 +95,7 @@ function isBrowsableCatalog(spec: StremioCatalogSpec): boolean {
 
 export function StremioAddonDetail(props: { instanceId: string }) {
   const addon = () => addonByInstanceId(props.instanceId);
+  const feedback = createFeedback();
 
   return (
     <Page title={addon()?.manifest.name ?? t("stremio.addonDetail")} onBack={() => nav.pop()}>
@@ -106,18 +107,18 @@ export function StremioAddonDetail(props: { instanceId: string }) {
           </Centered>
         }
       >
-        {(current) => <AddonDetailBody instanceId={current().instanceId} />}
+        {(current) => <AddonDetailBody instanceId={current().instanceId} feedback={feedback} />}
       </If>
+      <Feedback state={feedback} />
     </Page>
   );
 }
 
-function AddonDetailBody(props: { instanceId: string }) {
+function AddonDetailBody(props: { instanceId: string; feedback: ReturnType<typeof createFeedback> }) {
   const addon = () => addonByInstanceId(props.instanceId);
   const logoFailed = signal(false);
   const refreshing = signal(false);
   const savingConfig = signal(false);
-  const status = signal<Status | null>(null);
   const configError = signal<string | null>(null);
   const sig = pageSignal();
 
@@ -172,15 +173,15 @@ function AddonDetailBody(props: { instanceId: string }) {
   const openConfigureInBrowser = async () => {
     const current = addon();
     if (!current?.configureUrl) return;
-    status.set(null);
+    props.feedback.clear();
     try {
       const res = await openUrl(current.configureUrl);
       if (!sig.aborted && !res.opened) {
-        status.set({ ok: false, text: t("stremio.externalFailed") });
+        props.feedback.show(t("stremio.externalFailed"), "error");
       }
     } catch (err) {
       if (!sig.aborted) {
-        status.set({ ok: false, text: errorMessage(err) });
+        props.feedback.show(errorMessage(err), "error");
       }
     }
   };
@@ -192,18 +193,18 @@ function AddonDetailBody(props: { instanceId: string }) {
     const token = `stremio-refresh-${nextDetailTicket++}`;
     activeToken = token;
     refreshing.set(true);
-    status.set(null);
+    props.feedback.clear();
     try {
       const updated = await refreshStremioAddon(current.instanceId, token);
       if (sig.aborted || activeToken !== token) return;
       activeToken = null;
       logoFailed.set(false);
       syncPinnedCatalogsForAddon(updated, false);
-      status.set({ ok: true, text: t("stremio.updated") });
+      props.feedback.show(t("stremio.updated"));
     } catch (err) {
       if (sig.aborted || activeToken !== token) return;
       activeToken = null;
-      status.set({ ok: false, text: t("stremio.updateFailed", { reason: errorMessage(err) }) });
+      props.feedback.show(t("stremio.updateFailed", { reason: errorMessage(err) }), "error");
     } finally {
       if (!sig.aborted && activeToken === null) refreshing.set(false);
     }
@@ -217,13 +218,13 @@ function AddonDetailBody(props: { instanceId: string }) {
     activeToken = token;
     savingConfig.set(true);
     configError.set(null);
-    status.set(null);
+    props.feedback.clear();
     try {
       const updated = await updateStremioAddon(current.instanceId, configuredUrl, { token });
       if (sig.aborted || activeToken !== token) return;
       activeToken = null;
       syncPinnedCatalogsForAddon(updated, false);
-      status.set({ ok: true, text: t("stremio.saved") });
+      props.feedback.show(t("stremio.saved"));
     } catch (err) {
       if (sig.aborted || activeToken !== token) return;
       activeToken = null;
@@ -364,17 +365,6 @@ function AddonDetailBody(props: { instanceId: string }) {
                 class="self-stretch"
                 onPress={() => void refresh()}
               />
-
-              <If when={status()}>
-                {(s) => (
-                  <Text
-                    class="px-1 text-[14px]"
-                    classList={{ "text-success": s().ok, "text-destructive": !s().ok }}
-                  >
-                    {s().text}
-                  </Text>
-                )}
-              </If>
             </View>
 
             <If when={manifest().config.length > 0}>

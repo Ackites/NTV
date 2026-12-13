@@ -20,25 +20,25 @@ import { isConfigured, loginAt, needsLogin, refOf, setSetting, settingsOf } from
 import { checkUpdate, replaceSource, subscriptionById } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
 import { uninstall } from "../store/uninstall";
-import { Button, Card, Centered, confirm, DividedList, Empty, IconTile, ListItem, ListSection, Page, PageBody, pageSignal } from "../ui";
+import { Button, Card, Centered, confirm, createFeedback, DividedList, Empty, Feedback, IconTile, ListItem, ListSection, Page, PageBody, pageSignal } from "../ui";
 
 /** How long (ms) the button reads "已保存" after a successful save. */
 const SAVED_MS = 2000;
-/** The note on the result of an action. */
-type Status = { ok: boolean; text: string };
 
 export function PluginDetail(props: { id: string }) {
   const plugin = () => pluginById(props.id);
+  const feedback = createFeedback();
   return (
     <Page title={plugin()?.manifest.name ?? t("mine.plugins")} onBack={() => nav.pop()}>
       <If when={plugin()} else={<Centered><Empty icon="alert" title={t("plugins.missing")} /></Centered>}>
-        {(p) => <PluginBody plugin={p()} />}
+        {(p) => <PluginBody plugin={p()} feedback={feedback} />}
       </If>
+      <Feedback state={feedback} />
     </Page>
   );
 }
 
-function PluginBody(props: { plugin: Plugin }) {
+function PluginBody(props: { plugin: Plugin; feedback: ReturnType<typeof createFeedback> }) {
   /** The current version, whose manifest and source change on an update and stay stable through deletion. */
   const plugin = () => pluginById(props.plugin.manifest.id) ?? props.plugin;
   const manifest = () => plugin().manifest;
@@ -58,7 +58,7 @@ function PluginBody(props: { plugin: Plugin }) {
       </If>
       <FeatureSection plugin={plugin()} />
       <If when={plugin().origin !== "builtin"}>
-        <InstalledSection plugin={plugin()} />
+        <InstalledSection plugin={plugin()} feedback={props.feedback} />
       </If>
     </PageBody>
   );
@@ -72,8 +72,7 @@ function SettingsSection(props: { plugin: Plugin }) {
   /** Settings being typed, written only on save. */
   const drafts = signal<Record<string, string>>({ ...settingsOf(props.plugin) });
   const busy = signal(false);
-  /** Failure reason shown below the button; success briefly flips the button label to "已保存". */
-  const status = signal<Status | null>(null);
+  const error = signal<string | null>(null);
   const saved = signal(false);
   const scanning = signal(false);
   const sig = pageSignal();
@@ -91,11 +90,11 @@ function SettingsSection(props: { plugin: Plugin }) {
     const p = props.plugin;
     write(p, drafts());
     if (!isConfigured(p)) {
-      status.set({ ok: false, text: t("plugins.settings_incomplete") });
+      error.set(t("plugins.settings_incomplete"));
       return;
     }
     busy.set(true);
-    status.set(null);
+    error.set(null);
     saved.set(false);
     try {
       // Not cancelled on unmount: settings are already persisted and normalized values should still be stored when returned
@@ -111,7 +110,7 @@ function SettingsSection(props: { plugin: Plugin }) {
         savedTimer = setTimeout(() => saved.set(false), SAVED_MS);
       }
     } catch (err) {
-      if (!sig.aborted) status.set({ ok: false, text: t("common.connection_failed", { reason: errorMessage(err) }) });
+      if (!sig.aborted) error.set(t("common.connection_failed", { reason: errorMessage(err) }));
     } finally {
       if (!sig.aborted) busy.set(false);
     }
@@ -125,7 +124,7 @@ function SettingsSection(props: { plugin: Plugin }) {
         readonly={busy()}
         onChange={(name, value) => {
           drafts.update((d) => ({ ...d, [name]: value }));
-          status.set(null);
+          error.set(null);
           saved.set(false);
         }}
       />
@@ -146,7 +145,7 @@ function SettingsSection(props: { plugin: Plugin }) {
           onPress={save}
         />
       </View>
-      <If when={status()}>{(s) => <StatusText status={s()} />}</If>
+      <If when={error()}>{(message) => <Text class="px-1 text-[15px] text-destructive">{message()}</Text>}</If>
       <If when={loginAt(props.plugin, "plugin")}>
         <QrLoginPanel
           plugin={props.plugin}
@@ -206,17 +205,8 @@ function FeatureSection(props: { plugin: Plugin }) {
   );
 }
 
-function StatusText(props: { status: Status }) {
-  return (
-    <Text class="px-1 text-[15px]" classList={{ "text-success": props.status.ok, "text-destructive": !props.status.ok }}>
-      {props.status.text}
-    </Text>
-  );
-}
-
-function InstalledSection(props: { plugin: Plugin }) {
+function InstalledSection(props: { plugin: Plugin; feedback: ReturnType<typeof createFeedback> }) {
   const busy = signal(false);
-  const status = signal<Status | null>(null);
   const sig = pageSignal();
   const id = () => props.plugin.manifest.id;
   const pending = () => subscriptionById(id())?.pendingVersion ?? null;
@@ -230,7 +220,7 @@ function InstalledSection(props: { plugin: Plugin }) {
     });
     if (!ok || sig.aborted) return;
     replaceSource(id(), next.source);
-    status.set({ ok: true, text: t("plugins.updated", { version: next.manifest.version }) });
+    props.feedback.show(t("plugins.updated", { version: next.manifest.version }));
   };
 
   const check = async () => {
@@ -238,18 +228,18 @@ function InstalledSection(props: { plugin: Plugin }) {
     if (busy() || !sub?.url) return;
     const current = props.plugin;
     busy.set(true);
-    status.set(null);
+    props.feedback.clear();
     try {
       const { kind, downloaded } = await checkUpdate({ ...sub, url: sub.url });
       if (sig.aborted) return;
       busy.set(false);
       const version = downloaded.manifest.version;
-      if (kind === "latest") status.set({ ok: true, text: t("plugins.latest") });
-      else if (kind === "auto") status.set({ ok: true, text: t("plugins.updated", { version }) });
-      else if (kind === "mismatch") status.set({ ok: false, text: t("plugins.mismatch", { id: downloaded.manifest.id }) });
+      if (kind === "latest") props.feedback.show(t("plugins.latest"));
+      else if (kind === "auto") props.feedback.show(t("plugins.updated", { version }));
+      else if (kind === "mismatch") props.feedback.show(t("plugins.mismatch", { id: downloaded.manifest.id }), "error");
       else await confirmUpdate(current, downloaded);
     } catch (e) {
-      if (!sig.aborted) status.set({ ok: false, text: errorMessage(e) });
+      if (!sig.aborted) props.feedback.show(errorMessage(e), "error");
     } finally {
       if (!sig.aborted) busy.set(false);
     }
@@ -258,24 +248,24 @@ function InstalledSection(props: { plugin: Plugin }) {
   /** A pasted plugin: a clipboard script with the same plugin id updates it (another plugin's script is refused). */
   const pasteUpdate = async () => {
     if (busy()) return;
-    status.set(null);
+    props.feedback.clear();
     try {
       const text = await Clipboard.readText();
       if (sig.aborted) return;
       if (!isScript(text)) {
-        status.set({ ok: false, text: t("plugins.clipboard_not_script") });
+        props.feedback.show(t("plugins.clipboard_not_script"), "error");
         return;
       }
       if (checkScript(text).manifest.id !== id()) {
-        status.set({ ok: false, text: t("plugins.clipboard_other", { name: props.plugin.manifest.name }) });
+        props.feedback.show(t("plugins.clipboard_other", { name: props.plugin.manifest.name }), "error");
         return;
       }
       const result = await installScript(text);
       if (result && !sig.aborted) {
-        status.set({ ok: true, text: t("plugins.updated", { version: pluginById(id())?.manifest.version ?? "" }) });
+        props.feedback.show(t("plugins.updated", { version: pluginById(id())?.manifest.version ?? "" }));
       }
     } catch (e) {
-      if (!sig.aborted) status.set({ ok: false, text: errorMessage(e) });
+      if (!sig.aborted) props.feedback.show(errorMessage(e), "error");
     }
   };
 
@@ -320,7 +310,6 @@ function InstalledSection(props: { plugin: Plugin }) {
           </>
         )}
       </If>
-      <If when={status()}>{(s) => <StatusText status={s()} />}</If>
       <Button label={t("plugins.delete")} icon="trash" variant="danger" size="lg" class="self-stretch" onPress={remove} />
     </View>
   );

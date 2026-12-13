@@ -3,8 +3,8 @@
 // when not full screen a blurred, darkened still fills the page behind (AmbientBackdrop).
 // Supports both NTV.Source playback and Stremio streams (direct URL, P2P BitTorrent with live TorrentHud, Live TV without watch-progress history,
 // runtime Stremio subtitle injection on start & `onVideoHash`, `bingeGroup` auto-next episode switching, and in-player StreamPicker switching).
-import { batch, cleanup, computed, effect, type NativeComponentRef, reduceMotion, resource, safeArea, Scroll, type ScrollRef, signal, Text, untracked, View, windowSize } from "nsh";
-import { NavPage, Toast, ToastStack, type ToastTransitionStatus } from "nsh/base";
+import { batch, cleanup, computed, effect, type NativeComponentRef, resource, Scroll, type ScrollRef, signal, Text, untracked, View, windowSize } from "nsh";
+import { NavPage } from "nsh/base";
 import { type MediaDetail, type PlayLine, Stremio, type StremioStream } from "ntv-native";
 import type { PlayMedia } from "ntv-player";
 import { Torrent } from "ntv-torrent";
@@ -78,7 +78,7 @@ import { imageReferer, pluginById } from "../store/plugins";
 import type { MediaSnapshot } from "../store/snapshot";
 import { addonByInstanceId, enabledStremioAddons } from "../store/stremio";
 import { activeTorrentHandle, stopActiveTorrent } from "../store/torrent";
-import { Button, Chip, createSelector, ENTER, EXIT, GUTTER, GUTTER_X, Icon, IconButton, PAGE_END, Panel, PanelSection, SectionHeader, Spinner, TABLET, wideLayout } from "../ui";
+import { Button, Chip, createFeedback, createSelector, Feedback, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, PanelSection, SectionHeader, Spinner, TABLET, wideLayout } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
@@ -135,16 +135,6 @@ function initialStremioStreamKey(
     return `${addonId}|url|${episodeUrl}`;
   }
   return null;
-}
-
-/** Auto-dismiss lifetime (ms) for transient in-player cover capture toasts. */
-const COVER_TOAST_TIMEOUT = 3000;
-
-interface CoverToastItem {
-  id: number;
-  message: string;
-  tone: "ok" | "error";
-  status: ToastTransitionStatus;
 }
 
 /** Computes the deterministic cover cache key for the active playback item, or `null` when covers do not apply. */
@@ -767,54 +757,12 @@ export function Player(props: {
   };
 
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
-  let toastSeq = 0;
-  const coverToasts = signal<readonly CoverToastItem[]>([]);
-  const toastTimers = new Map<number, { enter?: ReturnType<typeof setTimeout>; expiry?: ReturnType<typeof setTimeout>; exit?: ReturnType<typeof setTimeout> }>();
+  const feedback = createFeedback();
   const capturedCoverUri = signal<string | null>(null);
   const coverKey = computed(() => playerCoverKey(props.media, props.instance, props.itemId));
   const displayMedia = computed<MediaSnapshot>(() =>
     capturedCoverUri() ? { ...props.media, poster: capturedCoverUri() } : props.media,
   );
-
-  const clearToastTimers = (id: number) => {
-    const tmr = toastTimers.get(id);
-    if (!tmr) return;
-    clearTimeout(tmr.enter);
-    clearTimeout(tmr.expiry);
-    clearTimeout(tmr.exit);
-    toastTimers.delete(id);
-  };
-
-  const dismissCoverToast = (id: number) => {
-    const current = untracked(coverToasts).find((item) => item.id === id);
-    if (!current || current.status === "ending") return;
-    const tmr = toastTimers.get(id) ?? {};
-    clearTimeout(tmr.enter);
-    clearTimeout(tmr.expiry);
-    tmr.enter = undefined;
-    tmr.expiry = undefined;
-    coverToasts.set(untracked(coverToasts).map((item) => (item.id === id ? { ...item, status: "ending" } : item)));
-    tmr.exit = setTimeout(() => {
-      clearToastTimers(id);
-      if (!playerDisposed) coverToasts.set(untracked(coverToasts).filter((item) => item.id !== id));
-    }, EXIT.duration);
-    toastTimers.set(id, tmr);
-  };
-
-  const showCoverToast = (message: string, tone: "ok" | "error") => {
-    if (playerDisposed) return;
-    const id = ++toastSeq;
-    for (const prev of untracked(coverToasts)) clearToastTimers(prev.id);
-    const tmr: { enter?: ReturnType<typeof setTimeout>; expiry?: ReturnType<typeof setTimeout>; exit?: ReturnType<typeof setTimeout> } = {};
-    toastTimers.set(id, tmr);
-    coverToasts.set([{ id, message, tone, status: "starting" }]);
-    tmr.enter = setTimeout(() => {
-      tmr.enter = undefined;
-      if (playerDisposed) return;
-      coverToasts.set(untracked(coverToasts).map((item) => (item.id === id ? { ...item, status: "present" } : item)));
-      tmr.expiry = setTimeout(() => dismissCoverToast(id), COVER_TOAST_TIMEOUT);
-    }, 16);
-  };
 
   const gestures = gestureState({
     time: () => untracked(session.time),
@@ -829,7 +777,6 @@ export function Player(props: {
     playerDisposed = true;
     clearTimeout(hideTimer);
     clearTimeout(overrideReloadTimer);
-    for (const id of [...toastTimers.keys()]) clearToastTimers(id);
     subtitleLoader.dispose();
     pickerAbort?.abort();
     bingeAbort?.abort();
@@ -875,7 +822,7 @@ export function Player(props: {
     key: coverKey,
     player: () => player,
     onCaptured: (uri) => capturedCoverUri.set(uri),
-    onToast: showCoverToast,
+    onToast: feedback.show,
     onBeforeCapture: closePanel,
   });
 
@@ -1439,44 +1386,7 @@ export function Player(props: {
           {(l) => <DownloadPanel media={props.media} instance={props.instance} itemId={props.itemId} line={l()} />}
         </If>
       </Panel>
-      <View
-        class="absolute inset-x-0 bottom-0 items-center px-4"
-        style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + 24 }}
-      >
-        <ToastStack
-          placement="bottomCenter"
-          motion={{ duration: ENTER.duration, exitDuration: EXIT.duration }}
-          onCancel={() => {
-            const list = untracked(coverToasts);
-            const last = list[list.length - 1];
-            if (last) dismissCoverToast(last.id);
-          }}
-          class="w-full max-w-[420px]"
-        >
-          <Each of={coverToasts()} key={(item) => item.id}>
-            {(item) => (
-              <Toast
-                transitionStatus={item().status}
-                accessibilityLabel={item().message}
-                swipeDirection="down"
-                onDismissRequest={() => dismissCoverToast(item().id)}
-                class="transition duration-200 ease-out"
-                startingClass={reduceMotion() ? "opacity-0" : "opacity-0 translate-y-3"}
-                endingClass="opacity-0 ease-in"
-              >
-                <View class="min-h-12 flex-row items-center gap-3 overflow-hidden rounded-(--radius) border border-border bg-popover px-4">
-                  <Icon
-                    name={item().tone === "error" ? "alert" : "check"}
-                    size="sm"
-                    tone={item().tone === "error" ? "destructive" : "muted"}
-                  />
-                  <Text class="flex-1 py-3 text-[15px] text-popover-foreground line-clamp-2">{item().message}</Text>
-                </View>
-              </Toast>
-            )}
-          </Each>
-        </ToastStack>
-      </View>
+      <Feedback state={feedback} />
     </NavPage>
   );
 }

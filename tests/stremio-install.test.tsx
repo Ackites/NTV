@@ -987,14 +987,18 @@ test("TorrentSettings: mode, external URL probe (OK & error), cache limit + live
 
   // External Server URL + Test icon button: OK with version, then failure error.
   await app.type("label:Server URL", "http://127.0.0.1:11470");
+  const cacheTop = app.layout("label:Cache Limit")!.y;
   await app.press("label:Test");
   await app.waitFor("OK · v4.20.9");
+  expect(app.layout("label:Cache Limit")!.y).toBe(cacheTop);
   expect(configured[configured.length - 1]?.externalServerUrl).toBe("http://127.0.0.1:11470");
 
   await app.clear("label:Server URL");
   await app.type("label:Server URL", "http://127.0.0.1:19999");
   await app.press("label:Test");
   await app.waitFor("Failed: Connection refused");
+  expect(app.layout("label:Cache Limit")!.y).toBe(cacheTop);
+  expect(app.count("OK · v4.20.9")).toBe(0);
 
   // Cache Limit selector: 2 GB -> 4 GB updates Torrent.configure and refreshes usage limit.
   await app.press("label:Cache Limit");

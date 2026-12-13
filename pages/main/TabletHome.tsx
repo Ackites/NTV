@@ -1,18 +1,15 @@
 // The tablet's root page (standing in for the phone's three tabs): the home content fills the screen with a top bar floating over it (the tablet layout),
 // the glass capsule search box on the left and "片库", "下载" (ringed with the overall progress while downloads run) and "我的" (a portrait opening the two column settings page pages/Settings) on the right.
 //
-// Searching has no page of its own: a tap on the search box expands it in place into a long input (ui/search-field's native layout animation), the buttons at the right become "取消" and the home page fades out,
-// with the results (a poster grid) under the top bar once something is typed. "取消" or the back key collapses it, clearing the search and fading the home page back in at the same scroll position (it stays mounted throughout, only covered).
-//
-// The fade does not change the home page's opacity but covers it with the page's background color and changes that layer's opacity (for the same reason as TabPane in ui/tab-layout:
-// a glass shader sampling the picture behind counts an ancestor's opacity and a transparent page makes the glass buttons inside flash black).
-import { cleanup, createMotion, effect, signal, untracked, View } from "nsh";
+// SearchField owns the expansion animation. Switch panes atomically so results never draw over a fading
+// home screen and a rapid cancellation cannot replay an obsolete exit animation.
+import { cleanup, signal, untracked, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { createUnifiedSearch, SearchResults } from "../../components/SearchResults";
 import { nav, openSettings, rootStack } from "../../nav";
 import { primaryCatalog } from "../../store/catalog";
 import { activeProgress, watchDownloads } from "../../store/downloads";
-import { Button, ENTER, EXIT, GUTTER_X, IconButton, ProgressRing, SearchField } from "../../ui";
+import { Button, GUTTER_X, IconButton, ProgressRing, SearchField } from "../../ui";
 import { Home } from "../Home";
 import { t } from "../../lib/i18n";
 
@@ -24,9 +21,6 @@ export function TabletHome(props: { onReady: () => void }) {
   const plugin = primaryCatalog();
   const search = createUnifiedSearch(plugin);
   const searching = signal(false);
-  /** The home page is covered and no longer shown (once the fade out ends) and shown again before the fade back starts. */
-  const homeHidden = signal(false);
-  const curtain = createMotion({ initial: { opacity: 0 } });
   cleanup(watchDownloads());
 
   const expand = () => searching.set(true);
@@ -40,28 +34,6 @@ export function TabletHome(props: { onReady: () => void }) {
     searching.set(false);
   };
 
-  // Expanding fades the home page out (hiding it afterwards) and collapsing shows it before fading back in
-  let first = true;
-  effect(() => {
-    const on = searching();
-    if (first) {
-      first = false;
-      return;
-    }
-    untracked(() => {
-      if (on) {
-        // The home page is leaving: the curtain comes up on the exit rhythm (shorter, easing in), getting it out of the way
-        void curtain.play({ keyframes: { opacity: [0, 1] }, ...EXIT }).then(({ finished }) => {
-          if (finished && searching()) homeHidden.set(true);
-        });
-      } else {
-        // The home page is coming back: the curtain leaves on the entrance rhythm
-        homeHidden.set(false);
-        void curtain.play({ keyframes: { opacity: [1, 0] }, ...ENTER });
-      }
-    });
-  });
-
   // The back key collapses an expanded search while the home page is on top (handing it to the navigation stack when a detail or another page covers it)
   cleanup(
     BackHandler.on("press", () => {
@@ -73,13 +45,8 @@ export function TabletHome(props: { onReady: () => void }) {
 
   return (
     <View class="flex-1">
-      <View class="flex-1" classList={{ hidden: homeHidden() }}>
+      <View class="flex-1" classList={{ hidden: searching() }}>
         <Home onReady={props.onReady} topInset={BAR + 8} />
-        <View
-          class="absolute inset-0 bg-background"
-          style={{ ...curtain.style, pointerEvents: "none" }}
-          accessibilityElementsHidden
-        />
       </View>
       <If when={searching()}>
         <View class="absolute inset-0" style={{ paddingTop: BAR }}>

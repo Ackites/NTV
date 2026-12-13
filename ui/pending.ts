@@ -5,7 +5,7 @@
 // - **Once it shows it stays for `MIN_VISIBLE`**: a loader that appears just as the data arrives would otherwise blink. Holding it a moment
 //   also keeps the layout still, since the content takes the loader's place in one step instead of two.
 //
-// It is the loading counterpart of `Button`'s `busy` (which holds its spinner for 600 ms for the same reason).
+// For controls whose busy state must end immediately, pass zero as minVisible.
 import { cleanup, effect, signal, untracked } from "nsh";
 
 /** A load shorter than this shows no indicator at all (ms). */

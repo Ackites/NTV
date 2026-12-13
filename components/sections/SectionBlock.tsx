@@ -1,7 +1,7 @@
 // One section a plugin provides (Section in domain/section): drawn by a component chosen from its layout. Shared by the home and detail pages, filling the page width.
 // A media layout (hero, posters, backdrops) with a list fetches page 1 on demand and its heading opens the ranking page, while items given directly are drawn as they are.
 // Built-in sections (the detail page's synopsis, cast and so on) do not come through here and the detail page draws them itself.
-import { resource } from "nsh";
+import { effect, resource } from "nsh";
 import type { Section } from "ntv-native";
 import { errorMessage } from "../../lib/error";
 import { nav } from "../../nav";
@@ -18,28 +18,28 @@ export function SectionBlock(props: {
   wide?: boolean;
   /** A user-initiated channel refresh also renews the first pages of list-backed sections. */
   refreshList?: boolean;
+  onRefreshError?: (error: unknown) => void;
   /** A failed or empty on-demand load hides the whole section (the detail page); without it "这一排加载失败" and a retry show (the home page). */
   quiet?: boolean;
 }) {
-  const s = props.section;
   const openList = (listId: string, title: string) =>
     nav.push({ name: "media-list", catalog: props.plugin.manifest.id, listId, title });
   const referer = imageReferer(props.plugin);
-  switch (s.layout) {
+  switch (props.section.layout) {
     case "hero":
     case "posters":
     case "backdrops":
-      return <MediaSection plugin={props.plugin} section={s} wide={props.wide} refreshList={props.refreshList} quiet={props.quiet} onMore={openList} />;
+      return <MediaSection plugin={props.plugin} section={props.section} onRefreshError={props.onRefreshError} wide={props.wide} refreshList={props.refreshList} quiet={props.quiet} onMore={openList} />;
     case "tiles":
-      return <TileRow title={s.title} tiles={s.tiles} onOpen={(tile) => openList(tile.list, tile.title)} />;
+      return <TileRow title={props.section.title} tiles={props.section.tiles} onOpen={(tile) => openList(tile.list, tile.title)} />;
     case "people":
-      return <PeopleRow title={s.title} people={s.people} referer={referer} />;
+      return <PeopleRow title={props.section.title} people={props.section.people} referer={referer} />;
     case "images":
-      return <ImageRow title={s.title} images={s.images} referer={referer} />;
+      return <ImageRow title={props.section.title} images={props.section.images} referer={referer} />;
     case "facts":
-      return <FactList title={s.title} facts={s.facts} />;
+      return <FactList title={props.section.title} facts={props.section.facts} />;
     case "text":
-      return <TextBlock title={s.title} text={s.text ?? ""} />;
+      return <TextBlock title={props.section.title} text={props.section.text ?? ""} />;
   }
 }
 
@@ -49,41 +49,50 @@ function MediaSection(props: {
   section: Section;
   wide?: boolean;
   refreshList?: boolean;
+  onRefreshError?: (error: unknown) => void;
   quiet?: boolean;
   onMore: (listId: string, title: string) => void;
 }) {
-  const s = props.section;
-  const listId = s.list ?? null;
+  // Each successful channel refresh supplies a new section object, even when its ID is unchanged.
+  // Resource retains the previous page in flight; the parent keys this row by list and layout.
+  const listId = props.section.list;
   const page = resource(
-    () => listId,
-    (id, { signal }) =>
-      fetchList(props.plugin, id, 1, signal, { bypass: props.refreshList }).catch((e) => {
-        console.warn(`loading the section ${s.title} failed: ${errorMessage(e)}`);
+    () => listId ? props.section : null,
+    (section, { signal, refetching }) =>
+      fetchList(props.plugin, section.list!, 1, signal, { bypass: refetching || props.refreshList }).catch((e) => {
+        if (!signal.aborted) console.warn(`loading the section ${section.title} failed: ${errorMessage(e)}`);
         throw e;
       }),
   );
-  const items = () => (listId ? page()?.items : s.media);
-  const onMore = listId ? () => props.onMore(listId, s.title) : undefined;
+  const items = () => (listId ? page()?.items : props.section.media);
+  const onMore = listId ? () => props.onMore(listId, props.section.title) : undefined;
   const retry = () => page.refetch();
+  const keepItems = () => !!props.onRefreshError && !!page()?.items.length;
+  const rowError = () => keepItems() ? undefined : page.error();
+  if (props.onRefreshError) {
+    effect(() => {
+      if (page.state() === "errored" && keepItems()) props.onRefreshError?.(page.error());
+    });
+  }
   /** In quiet mode nothing shows on a failure or when empty. */
-  const visible = () => !props.quiet || (!page.error() && (items()?.length ?? 1) > 0);
+  const visible = () => !props.quiet || (!rowError() && (items()?.length ?? 1) > 0);
   return (
     <If when={visible()}>
       <If
-        when={s.layout === "posters"}
+        when={props.section.layout === "posters"}
         else={
           <BackdropRow
-            title={s.title}
+            title={props.section.title}
             plugin={props.plugin}
             items={items()}
-            wide={props.wide && s.layout === "hero"}
+            wide={props.wide && props.section.layout === "hero"}
             onMore={onMore}
-            error={page.error()}
+            error={rowError()}
             onRetry={retry}
           />
         }
       >
-        <MediaRow title={s.title} plugin={props.plugin} items={items()} onMore={onMore} error={page.error()} onRetry={retry} />
+        <MediaRow title={props.section.title} plugin={props.plugin} items={items()} onMore={onMore} error={rowError()} onRetry={retry} />
       </If>
     </If>
   );

@@ -1,7 +1,7 @@
 // Local backup export/import and WebDAV cross-device sync settings page.
 // Zero explanatory copy: conveys state strictly through titles, badges, timestamps, input placeholders, and error reasons.
 import { effect, Picker, platform, signal, Text, untracked, View } from "nsh";
-import { Backup, type WebdavTestResult } from "ntv-native";
+import { Backup } from "ntv-native";
 import {
   exportLocalBackup,
   formatBackupError,
@@ -29,6 +29,8 @@ import {
   Badge,
   Button,
   Chip,
+  createFeedback,
+  Feedback,
   Field,
   ListItem,
   ListSection,
@@ -37,19 +39,12 @@ import {
   pageSignal,
   Panel,
   Separator,
-  Spinner,
   TABULAR,
   TextField,
   Toggle,
 } from "../ui";
 
 const MAX_BACKUP_MIB = MAX_BACKUP_JSON_BYTES / (1024 * 1024);
-
-interface LocalNotice {
-  title: string;
-  detail: string | null;
-  encrypted: boolean;
-}
 
 interface PendingImport {
   name: string;
@@ -76,7 +71,7 @@ export function BackupSync() {
   const localConfirm = signal("");
   const exporting = signal(false);
   const importing = signal(false);
-  const localNotice = signal<LocalNotice | null>(null);
+  const feedback = createFeedback();
   const localError = signal<string | null>(null);
 
   // Import confirmation bottom sheet state.
@@ -93,7 +88,7 @@ export function BackupSync() {
   const pathDraft = signal(initial.path);
   // Session-only WebDAV encryption passphrase (in memory only; never persisted or exported).
   const webdavPassphrase = signal(getSyncPassphrase());
-  const testResult = signal<WebdavTestResult | null>(null);
+  const testError = signal<string | null>(null);
 
   let syncedUrl = initial.url;
   let syncedUsername = initial.username;
@@ -177,6 +172,7 @@ export function BackupSync() {
   const handleLocalExport = async () => {
     if (untracked(exporting) || untracked(importing)) return;
     localError.set(null);
+    feedback.clear();
 
     const includeCredentials = untracked(localIncludeCreds);
     const passphrase = untracked(localPassphrase);
@@ -184,12 +180,10 @@ export function BackupSync() {
     const hasPassphrase = passphrase.trim().length > 0;
 
     if (includeCredentials && !hasPassphrase) {
-      localNotice.set(null);
       localError.set(t("backup.passphraseRequired"));
       return;
     }
     if (hasPassphrase && passphrase !== confirm) {
-      localNotice.set(null);
       localError.set(t("backup.passphraseMismatch"));
       return;
     }
@@ -202,17 +196,16 @@ export function BackupSync() {
         share: platform.os === "android",
       });
       if (sig.aborted) return;
-      localNotice.set({
-        title: t("backup.exported"),
-        detail:
-          result.destination === "clipboard" || !result.path
-            ? t("backup.copiedFallback")
-            : t("backup.exportedTo", { path: result.path }),
-        encrypted: result.encrypted,
-      });
+      feedback.show(
+        t("backup.exported"),
+        "ok",
+        result.destination === "clipboard" || !result.path
+          ? t("backup.copiedFallback")
+          : t("backup.exportedTo", { path: result.path }),
+        result.encrypted ? t("backup.encrypted") : t("backup.plain"),
+      );
     } catch (err) {
       if (!sig.aborted) {
-        localNotice.set(null);
         localError.set(t("backup.exportFailed", { reason: formatBackupError(err) }));
       }
     } finally {
@@ -223,6 +216,7 @@ export function BackupSync() {
   const handlePickImportFile = async () => {
     if (untracked(exporting) || untracked(importing)) return;
     localError.set(null);
+    feedback.clear();
     try {
       const picked = await Picker.pickFiles({
         multiple: false,
@@ -286,11 +280,10 @@ export function BackupSync() {
       importPassphrase.set("");
       importError.set(null);
       localError.set(null);
-      localNotice.set({
-        title: t("backup.imported"),
-        detail: tn("backup.importedCount", res.restoredKeys.length),
-        encrypted: res.encrypted,
-      });
+      feedback.show(
+        t("backup.imported"), "ok", tn("backup.importedCount", res.restoredKeys.length),
+        res.encrypted ? t("backup.encrypted") : t("backup.plain"),
+      );
     } catch (err) {
       if (!sig.aborted) {
         importError.set(t("backup.importFailed", { reason: formatBackupError(err) }));
@@ -371,7 +364,8 @@ export function BackupSync() {
   const handleTestWebdav = async () => {
     if (untracked(isSyncBusy)) return;
     flushWebdavDraft();
-    testResult.set(null);
+    testError.set(null);
+    feedback.clear();
     clearSyncError();
     const token = `webdav-test-${nextWebdavTicket++}`;
     activeWebdavToken = token;
@@ -383,18 +377,20 @@ export function BackupSync() {
       );
       if (sig.aborted || activeWebdavToken !== token) return;
       activeWebdavToken = null;
-      testResult.set(res);
+      if (res.ok) feedback.show(t("backup.connectionOk"));
+      else testError.set(t("backup.connectionFailed", { reason: res.error || "" }));
     } catch (err) {
       if (sig.aborted || activeWebdavToken !== token) return;
       activeWebdavToken = null;
-      testResult.set({ ok: false, status: null, error: formatBackupError(err) });
+      testError.set(t("backup.connectionFailed", { reason: formatBackupError(err) }));
     }
   };
 
   const handleSyncWebdav = async () => {
     if (untracked(isSyncBusy)) return;
     flushWebdavDraft();
-    testResult.set(null);
+    testError.set(null);
+    feedback.clear();
     clearSyncError();
     const token = `webdav-sync-${nextWebdavTicket++}`;
     activeWebdavToken = token;
@@ -529,24 +525,6 @@ export function BackupSync() {
             </View>
           </View>
 
-          <If when={localNotice()}>
-            {(notice) => (
-              <>
-                <Separator />
-                <ListItem
-                  title={notice().title}
-                  subtitle={notice().detail ?? undefined}
-                  trailing={
-                    <Badge
-                      label={notice().encrypted ? t("backup.encrypted") : t("backup.plain")}
-                      variant={notice().encrypted ? "highlight" : "neutral"}
-                    />
-                  }
-                />
-              </>
-            )}
-          </If>
-
           <If when={localError()}>
             {(err) => (
               <>
@@ -566,7 +544,8 @@ export function BackupSync() {
                 value={urlDraft()}
                 onChange={(next) => {
                   urlDraft.set(next);
-                  testResult.set(null);
+                  testError.set(null);
+                  feedback.clear();
                   clearSyncError();
                 }}
                 onSubmit={flushWebdavDraft}
@@ -586,7 +565,8 @@ export function BackupSync() {
                 value={usernameDraft()}
                 onChange={(next) => {
                   usernameDraft.set(next);
-                  testResult.set(null);
+                  testError.set(null);
+                  feedback.clear();
                   clearSyncError();
                 }}
                 onSubmit={flushWebdavDraft}
@@ -605,7 +585,8 @@ export function BackupSync() {
                 value={passwordDraft()}
                 onChange={(next) => {
                   passwordDraft.set(next);
-                  testResult.set(null);
+                  testError.set(null);
+                  feedback.clear();
                   clearSyncError();
                 }}
                 onSubmit={flushWebdavDraft}
@@ -718,38 +699,20 @@ export function BackupSync() {
             title={t("backup.lastSync")}
             subtitle={formatSyncTimestamp(cfg().lastSyncAt)}
             trailing={
-              <If
-                when={!isSyncBusy()}
-                else={<Spinner size="sm" tone="muted" />}
-              >
-                <If when={cfg().lastSyncAt !== null && !cfg().lastError}>
-                  <Badge label={t("backup.synced")} variant="highlight" />
-                </If>
+              <If when={cfg().lastSyncAt !== null && !cfg().lastError}>
+                <Badge label={t("backup.synced")} variant="highlight" />
               </If>
             }
           />
 
-          <If when={syncStatus() !== "testing" ? testResult() : null}>
-            {(res) => (
+          <If when={testError()}>
+            {(message) => (
               <>
                 <Separator />
-                <View class="px-4 py-2.5">
-                  <Text
-                    class="text-[13px]"
-                    classList={{
-                      "text-success": res().ok,
-                      "text-destructive": !res().ok,
-                    }}
-                  >
-                    {res().ok
-                      ? t("backup.connectionOk")
-                      : t("backup.connectionFailed", { reason: res().error || "" })}
-                  </Text>
-                </View>
+                <Text class="px-4 py-2.5 text-[13px] text-destructive">{message()}</Text>
               </>
             )}
           </If>
-
           <If when={cfg().lastError}>
             {(err) => (
               <>
@@ -764,6 +727,7 @@ export function BackupSync() {
           </If>
         </ListSection>
       </PageBody>
+      <Feedback state={feedback} />
 
       <Panel
         open={pendingImport() !== null}

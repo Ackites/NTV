@@ -3,7 +3,7 @@
 // so the page keeps its shape and the content lands in place; a spinner for a short action or where nothing about the shape is known;
 // and, for a centered spinner, `pending` (ui/pending) so a load faster than 300 ms shows nothing at all.
 // Spinner and ProgressRing draw arcs on a Canvas (Android borders colored per side cannot be drawn as a ring).
-import { Canvas, type CanvasRenderingContext2D, token, View, type ViewStyle } from "nsh";
+import { Canvas, type CanvasRenderingContext2D, reduceMotion, Text, token, View, type ViewStyle } from "nsh";
 import { t } from "../lib/i18n";
 import { DividedList } from "./surface";
 
@@ -73,7 +73,7 @@ export function Spinner(props: { size?: SpinnerSize; tone?: SpinnerTone }) {
   return (
     <View accessibilityLabel={t("common.loading")} style={size().box}>
       <Canvas
-        style={size().canvas}
+        style={reduceMotion() ? size().box : size().canvas}
         draw={(cx, { width }) => {
           // Tokens are read in draw, so switching light and dark redraws automatically
           const color = token(TONE_TOKEN[props.tone ?? "foreground"]);
@@ -105,10 +105,29 @@ export function ProgressRing(props: { value: number; stroke?: number }) {
 export function Skeleton(props: { class?: string; round?: boolean; inset?: boolean; style?: ViewStyle }) {
   return (
     <View
-      class={`animate-pulse ${props.inset ? "bg-secondary" : "bg-card"} ${props.round ? "rounded-full" : "rounded-(--radius)"} ${props.class ?? ""}`}
+      class={`${reduceMotion() ? "" : "animate-pulse"} ${props.inset ? "bg-secondary" : "bg-card"} ${props.round ? "rounded-full" : "rounded-(--radius)"} ${props.class ?? ""}`}
       style={props.style}
       accessibilityElementsHidden
     />
+  );
+}
+
+/** Match BackdropTile's two text lines even at a non-default system font scale. */
+export function BackdropSkeleton() {
+  return (
+    <View class="gap-2" accessibilityElementsHidden>
+      <Skeleton style={{ aspectRatio: 16 / 9 }} />
+      <View class="gap-0.5">
+        <View class="justify-center">
+          <Text class="text-[15px] line-clamp-1">{" "}</Text>
+          <Skeleton class="absolute left-0 h-3.5 w-1/2" round />
+        </View>
+        <View class="justify-center">
+          <Text class="text-[13px] line-clamp-1">{" "}</Text>
+          <Skeleton class="absolute left-0 h-2.5 w-1/4" round />
+        </View>
+      </View>
+    </View>
   );
 }
 

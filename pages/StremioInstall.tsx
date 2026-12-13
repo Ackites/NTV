@@ -28,7 +28,6 @@ import {
   Page,
   PageBody,
   pageSignal,
-  Spinner,
   TABULAR,
   TextField,
 } from "../ui";
@@ -294,12 +293,6 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
                 )}
               </Each>
             </View>
-          </View>
-        </If>
-
-        <If when={loading() && !preview()}>
-          <View class="items-center py-8">
-            <Spinner />
           </View>
         </If>
 

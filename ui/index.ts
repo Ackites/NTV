@@ -2,6 +2,7 @@
 export { Artwork } from "./artwork";
 export { ActionButton, Button, Chip, IconButton, ReorderButtons } from "./button";
 export { SegmentedControl, SelectRow, Toggle } from "./choice";
+export { createFeedback, Feedback } from "./feedback";
 export { GlassBackdrop, GlassTint, setGlassLook } from "./glass";
 export { Icon, ICON_NAMES } from "./icon";
 export type { IconName } from "./icon";
@@ -19,7 +20,7 @@ export { SeekBar } from "./seek-bar";
 export { createSelector } from "./selector";
 export { confirm, HoldMenu, Panel, PanelSection } from "./sheet";
 export { SidebarItem, SidebarSection, sidebarWidth } from "./sidebar";
-export { ListSkeleton, PosterSkeleton, ProgressRing, Skeleton, Spinner } from "./spinner";
+export { BackdropSkeleton, ListSkeleton, PosterSkeleton, ProgressRing, Skeleton, Spinner } from "./spinner";
 export { Badge, Card, Centered, DividedList, Empty, IconTile, ListItem, ListSection, Separator } from "./surface";
 export type { TileColor } from "./surface";
 export { TabBarSpacer, TabLayout, TabPane } from "./tab-layout";

@@ -5,8 +5,7 @@
 // - tapping a scraped tile opens catalog MediaDetail (or picks the source when multi-source); tapping an unscraped tile runs `openUnscrapedTile` (direct to Player for a single video, non-catalog MediaDetail for multi-file folders);
 // - long-pressing any tile offers Open details, Choose source (multi-entry), Correct the match, Custom cover (`Picker.pickFiles` -> Layer 4), and Reset cover (when a custom cover exists);
 // - visible-only lazy cover extraction (`ensureEntryCover`) runs strictly for currently rendered cells and cancels via `AbortController` on scroll recycle, filter change, or unmount.
-import { batch, cleanup, computed, effect, Picker, type PickedFile, reduceMotion, safeArea, signal, Text, untracked, View } from "nsh";
-import { Toast, ToastStack, type ToastTransitionStatus } from "nsh/base";
+import { batch, cleanup, computed, effect, Picker, type PickedFile, signal, untracked, View } from "nsh";
 import { PosterTile } from "../components/MediaTiles";
 import { type GridAspect, PosterGrid } from "../components/PosterGrid";
 import {
@@ -38,8 +37,8 @@ import {
   Button,
   DividedList,
   Empty,
-  ENTER,
-  EXIT,
+  createFeedback,
+  Feedback,
   GUTTER_X,
   HoldMenu,
   Icon,
@@ -57,16 +56,6 @@ type Kind = "all" | "movie" | "tv" | "other";
 
 /** Maximum custom cover image size accepted from the system file picker (16 MiB). */
 const MAX_COVER_IMAGE_BYTES = 16 * 1024 * 1024;
-/** Auto-dismiss lifetime (ms) for transient cover status toasts. */
-const STATUS_TOAST_TIMEOUT = 3000;
-
-interface StatusToastItem {
-  id: number;
-  message: string;
-  tone: "ok" | "error";
-  status: ToastTransitionStatus;
-}
-
 /** The filters by kind (read while rendering, so they follow the language). */
 const kinds = (): { id: Kind; label: string }[] => [
   { id: "all", label: t("common.all") },
@@ -114,58 +103,16 @@ function LibraryWall(props: { active: boolean }) {
   const choosing = signal<WallTile | null>(null);
   /** Known Layer 4 custom cover overrides keyed by cover key (kept at page scope so recycled List cells never leak state). */
   const customCovers = signal<Record<string, true>>({});
-  const toasts = signal<readonly StatusToastItem[]>([]);
+  const feedback = createFeedback();
+  const showStatusToast = feedback.show;
 
   let disposed = false;
   let openAbort: AbortController | null = null;
-  let toastSeq = 0;
-  const toastTimers = new Map<number, { enter?: ReturnType<typeof setTimeout>; expiry?: ReturnType<typeof setTimeout>; exit?: ReturnType<typeof setTimeout> }>();
-
-  const clearToastTimers = (id: number) => {
-    const tmr = toastTimers.get(id);
-    if (!tmr) return;
-    clearTimeout(tmr.enter);
-    clearTimeout(tmr.expiry);
-    clearTimeout(tmr.exit);
-    toastTimers.delete(id);
-  };
-
-  const dismissToast = (id: number) => {
-    const current = untracked(toasts).find((item) => item.id === id);
-    if (!current || current.status === "ending") return;
-    const tmr = toastTimers.get(id) ?? {};
-    clearTimeout(tmr.enter);
-    clearTimeout(tmr.expiry);
-    tmr.enter = undefined;
-    tmr.expiry = undefined;
-    toasts.set(untracked(toasts).map((item) => (item.id === id ? { ...item, status: "ending" } : item)));
-    tmr.exit = setTimeout(() => {
-      clearToastTimers(id);
-      if (!disposed) toasts.set(untracked(toasts).filter((item) => item.id !== id));
-    }, EXIT.duration);
-    toastTimers.set(id, tmr);
-  };
-
-  const showStatusToast = (message: string, tone: "ok" | "error") => {
-    if (disposed) return;
-    const id = ++toastSeq;
-    for (const prev of untracked(toasts)) clearToastTimers(prev.id);
-    const tmr: { enter?: ReturnType<typeof setTimeout>; expiry?: ReturnType<typeof setTimeout>; exit?: ReturnType<typeof setTimeout> } = {};
-    toastTimers.set(id, tmr);
-    toasts.set([{ id, message, tone, status: "starting" }]);
-    tmr.enter = setTimeout(() => {
-      tmr.enter = undefined;
-      if (disposed) return;
-      toasts.set(untracked(toasts).map((item) => (item.id === id ? { ...item, status: "present" } : item)));
-      tmr.expiry = setTimeout(() => dismissToast(id), STATUS_TOAST_TIMEOUT);
-    }, 16);
-  };
 
   cleanup(() => {
     disposed = true;
     openAbort?.abort();
     openAbort = null;
-    for (const id of [...toastTimers.keys()]) clearToastTimers(id);
   });
 
   const setCustomCoverFlag = (key: string, exists: boolean) => {
@@ -439,40 +386,7 @@ function LibraryWall(props: { active: boolean }) {
         }}
       </PosterGrid>
       <SourceSheet tile={choosing()} onClose={() => choosing.set(null)} onSelectUnscraped={launchUnscraped} />
-      <View
-        class="absolute inset-x-0 bottom-0 items-center px-4"
-        style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + (TABLET ? 24 : 88) }}
-      >
-        <ToastStack
-          placement="bottomCenter"
-          motion={{ duration: ENTER.duration, exitDuration: EXIT.duration }}
-          onCancel={() => {
-            const list = untracked(toasts);
-            const last = list[list.length - 1];
-            if (last) dismissToast(last.id);
-          }}
-          class="w-full max-w-[420px]"
-        >
-          <Each of={toasts()} key={(item) => item.id}>
-            {(item) => (
-              <Toast
-                transitionStatus={item().status}
-                accessibilityLabel={item().message}
-                swipeDirection="down"
-                onDismissRequest={() => dismissToast(item().id)}
-                class="transition duration-200 ease-out"
-                startingClass={reduceMotion() ? "opacity-0" : "opacity-0 translate-y-3"}
-                endingClass="opacity-0 ease-in"
-              >
-                <View class="min-h-12 flex-row items-center gap-3 overflow-hidden rounded-(--radius) border border-border bg-popover px-4">
-                  <Icon name={item().tone === "error" ? "alert" : "check"} size="sm" tone={item().tone === "error" ? "destructive" : "muted"} />
-                  <Text class="flex-1 py-3 text-[15px] text-popover-foreground line-clamp-2">{item().message}</Text>
-                </View>
-              </Toast>
-            )}
-          </Each>
-        </ToastStack>
-      </View>
+      <Feedback state={feedback} tabBar={!TABLET} />
     </View>
   );
 }

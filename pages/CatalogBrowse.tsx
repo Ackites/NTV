@@ -1,7 +1,7 @@
 // Dedicated channel browser page for any installed NTV JS catalog plugin:
 // loads its `home()` sections, renders `SectionBlock`s (wide hero + media, tile, and info rows)
 // with per-section paginated list navigation (`media-list`) and media detail routing carrying `catalog`.
-import { computed, resource, Scroll, View } from "nsh";
+import { computed, effect, resource, Scroll, View } from "nsh";
 import { SectionBlock } from "../components/sections/SectionBlock";
 import { SectionsSkeleton } from "../components/sections/SectionsSkeleton";
 import { errorMessage } from "../lib/error";
@@ -10,7 +10,7 @@ import { nav } from "../nav";
 import { fetchHome } from "../store/catalog";
 import { type Plugin, pluginById, pluginIdentity, provides } from "../store/plugins";
 import { isConfigured, pluginKey } from "../store/settings";
-import { Button, canPullToRefresh, Centered, Empty, IconButton, Page, PAGE_END } from "../ui";
+import { Button, canPullToRefresh, Centered, createFeedback, Empty, Feedback, IconButton, Page, PAGE_END } from "../ui";
 
 export interface CatalogBrowseProps {
   /** Installed NTV JS catalog plugin ID. */
@@ -42,17 +42,33 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
     { equals: (a, b) => a?.sig === b?.sig },
   );
 
+  const feedback = createFeedback();
+  const reportFailure = (error: unknown) => feedback.show(t("common.load_failed"), "error", errorMessage(error));
   const sections = resource(requestKey, async (req, { signal, refetching }) => {
     const rows = await fetchHome(req.plugin, signal, { bypass: refetching });
     const hero = rows.find((row) => row.layout === "hero");
+    const ordered = hero ? [hero, ...rows.filter((row) => row !== hero)] : rows;
     return {
-      rows: hero ? [hero, ...rows.filter((row) => row !== hero)] : rows,
-      hero,
+      source: req.sig,
+      rows: ordered.map((section) => ({
+        section,
+        wide: section === hero,
+        // Keep the horizontal Scroll across responses, not across layout or list changes.
+        key: JSON.stringify([section.id, section.layout, section.list, section === hero]),
+      })),
       refreshed: refetching,
     };
   });
+  // A resource retains its last result across errors. Only reuse it for the same source and language.
+  const content = computed(() => sections()?.source === requestKey()?.sig ? sections() : undefined);
+  const populated = () => !!content()?.rows.length;
+  effect(() => {
+    if (sections.state() === "errored" && populated()) reportFailure(sections.error());
+  });
   const reload = () => {
-    if (!sections.loading()) sections.refetch();
+    if (sections.loading()) return;
+    feedback.clear();
+    sections.refetch();
   };
 
   return (
@@ -60,8 +76,8 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
       title={title()}
       onBack={() => nav.pop()}
       actions={
-        <If when={!canPullToRefresh() && configured() && !sections.error() && sections()?.rows.length}>
-          <IconButton icon="refresh" label={t("common.refresh")} variant="toolbar" disabled={sections.loading()} onPress={reload} />
+        <If when={!canPullToRefresh() && populated()}>
+          <IconButton icon="refresh" label={t("common.refresh")} variant="toolbar" busy={sections.loading()} onPress={reload} />
         </If>
       }
     >
@@ -89,7 +105,7 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
             }
           >
             <If
-              when={!sections.error()}
+              when={!sections.error() || populated()}
               else={
                 <Centered>
                   <Empty icon="alert" title={t("common.load_failed")} description={errorMessage(sections.error())}>
@@ -99,7 +115,7 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
               }
             >
               <If
-                when={sections()}
+                when={content()}
                 else={
                   <Scroll class="flex-1" scrollbar={false}>
                     <View class={`pt-3 ${PAGE_END}`}>
@@ -121,14 +137,14 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
                   >
                     <Scroll class="flex-1" scrollbar={false} onRefresh={reload} refreshing={sections.loading()}>
                       <View class={`gap-7 pt-3 ${PAGE_END}`}>
-                        {/* SectionBlock captures the layout at mount. A new response can reuse IDs with different content. */}
-                        <Each of={loaded().rows}>
-                          {(section) => (
+                        <Each of={loaded().rows} key={(row) => row.key}>
+                          {(row) => (
                             <SectionBlock
                               plugin={p()}
-                              section={section()}
-                              wide={section() === loaded().hero}
+                              section={row().section}
+                              wide={row().wide}
                               refreshList={loaded().refreshed}
+                              onRefreshError={reportFailure}
                             />
                           )}
                         </Each>
@@ -141,6 +157,7 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
           </If>
         )}
       </If>
+      <Feedback state={feedback} />
     </Page>
   );
 }

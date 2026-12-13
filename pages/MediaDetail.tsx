@@ -47,7 +47,7 @@ import { imageReferer, type Plugin, pluginById } from "../store/plugins";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
 import { subscriptionsLoaded } from "../store/subscriptions";
 import { torrentSettings } from "../store/torrent";
-import { Artwork, Badge, Button, Empty, GUTTER_X, IconButton, Page, PAGE_END, pageSignal, Skeleton, TABLET, wideLayout } from "../ui";
+import { Artwork, Badge, Button, createFeedback, Empty, Feedback, GUTTER_X, IconButton, Page, PAGE_END, pageSignal, Skeleton, TABLET, wideLayout } from "../ui";
 
 /** The most stills shown. */
 const MAX_STILLS = 12;
@@ -295,7 +295,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
   const hasDiskCover = signal(false);
   const customCoverExists = signal(false);
   const coverBusy = signal(false);
-  const coverStatus = signal<{ tone: "info" | "error"; text: string } | null>(null);
+  const feedback = createFeedback();
 
   if (isNonCat) {
     const initialCoverKey = untracked(coverKey);
@@ -385,7 +385,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
   const pickCustomCover = async () => {
     const key = untracked(coverKey);
     if (!key || untracked(coverBusy)) return;
-    coverStatus.set(null);
+    feedback.clear();
     let picked;
     try {
       picked = await Picker.pickFiles({
@@ -395,7 +395,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
       });
     } catch (err) {
       if (!sig.aborted) {
-        coverStatus.set({ tone: "error", text: t("library.cover_failed", { reason: errorMessage(err) }) });
+        feedback.show(t("library.cover_failed", { reason: errorMessage(err) }), "error");
       }
       return;
     }
@@ -403,11 +403,11 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
 
     const fileEntry = picked[0];
     if (fileEntry.status === "tooLarge" || fileEntry.size > MAX_CUSTOM_COVER_BYTES) {
-      coverStatus.set({ tone: "error", text: t("library.cover_failed", { reason: t("common.failed") }) });
+      feedback.show(t("library.cover_failed", { reason: t("common.failed") }), "error");
       return;
     }
     if (!fileEntry.file) {
-      coverStatus.set({ tone: "error", text: t("library.cover_failed", { reason: t("common.failed") }) });
+      feedback.show(t("library.cover_failed", { reason: t("common.failed") }), "error");
       return;
     }
 
@@ -416,7 +416,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
       const bytes = await readPickedFileBytes(fileEntry.file);
       if (sig.aborted) return;
       if (bytes.byteLength === 0) {
-        coverStatus.set({ tone: "error", text: t("library.cover_failed", { reason: t("common.failed") }) });
+        feedback.show(t("library.cover_failed", { reason: t("common.failed") }), "error");
         return;
       }
       const ok = await saveCustomCover(key, bytesToBase64(bytes));
@@ -425,14 +425,14 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
         batch(() => {
           hasDiskCover.set(true);
           customCoverExists.set(true);
-          coverStatus.set({ tone: "info", text: t("library.cover_updated") });
+          feedback.show(t("library.cover_updated"));
         });
       } else {
-        coverStatus.set({ tone: "error", text: t("library.cover_failed", { reason: t("common.failed") }) });
+        feedback.show(t("library.cover_failed", { reason: t("common.failed") }), "error");
       }
     } catch (err) {
       if (!sig.aborted) {
-        coverStatus.set({ tone: "error", text: t("library.cover_failed", { reason: errorMessage(err) }) });
+        feedback.show(t("library.cover_failed", { reason: errorMessage(err) }), "error");
       }
     } finally {
       if (!sig.aborted) coverBusy.set(false);
@@ -443,7 +443,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
     const key = untracked(coverKey);
     if (!key || untracked(coverBusy)) return;
     coverBusy.set(true);
-    coverStatus.set(null);
+    feedback.clear();
     try {
       await resetCustomCover(key);
       if (sig.aborted) return;
@@ -452,11 +452,11 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
       batch(() => {
         customCoverExists.set(false);
         hasDiskCover.set(status.exists);
-        coverStatus.set({ tone: "info", text: t("library.cover_updated") });
+        feedback.show(t("library.cover_updated"));
       });
     } catch (err) {
       if (!sig.aborted) {
-        coverStatus.set({ tone: "error", text: t("library.cover_failed", { reason: errorMessage(err) }) });
+        feedback.show(t("library.cover_failed", { reason: errorMessage(err) }), "error");
       }
     } finally {
       if (!sig.aborted) coverBusy.set(false);
@@ -792,19 +792,6 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
             />
           </If>
         </View>
-        <If when={coverStatus()}>
-          {(status) => (
-            <Text
-              class={`text-[13px] ${actionsProps.align === "start" ? "" : "text-center"}`}
-              classList={{
-                "text-destructive": status().tone === "error",
-                "text-muted-foreground": status().tone === "info",
-              }}
-            >
-              {status().text}
-            </Text>
-          )}
-        </If>
       </View>
     </If>
   );
@@ -927,6 +914,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
           </View>
         </View>
       </Scroll>
+      <Feedback state={feedback} />
     </Page>
   );
 }

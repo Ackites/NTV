@@ -5,7 +5,7 @@ import { openUrl, signal, View, WebView, type WebViewRef } from "nsh";
 import { errorMessage } from "../lib/error";
 import { t } from "../lib/i18n";
 import { nav } from "../nav";
-import { Button, Centered, Empty, IconButton, Page, pageSignal, Spinner } from "../ui";
+import { Button, Centered, Empty, IconButton, Page, pageSignal, pending, Spinner } from "../ui";
 
 /** Reports whether `rawUrl` is an absolute `http://` or `https://` URL with a non-empty hostname. */
 function isHttpUrl(rawUrl: string | null | undefined): boolean {
@@ -140,6 +140,7 @@ export function StremioConfigureWeb(props: { url: string; instanceId?: string; t
   const currentUrl = signal(props.url);
   const loadedTitle = signal<string | null>(null);
   const loading = signal(true);
+  const showLoading = pending(loading, 300, 0);
   const webError = signal<string | null>(null);
   const webAvailable = signal(true);
   const sig = pageSignal();
@@ -274,9 +275,9 @@ export function StremioConfigureWeb(props: { url: string; instanceId?: string; t
                 }}
                 class="flex-1 bg-background"
               />
-              <If when={loading()}>
+              <If when={showLoading()}>
                 <View
-                  class="absolute inset-0 items-center justify-center bg-background/60"
+                  class="absolute inset-x-0 top-0 items-center pt-4"
                   style={{ pointerEvents: "none" }}
                 >
                   <Spinner />
