@@ -1,8 +1,9 @@
 // Windows desktop shell, form factor, capability gating, window chrome, navigation,
 // external launch classification, and lifecycle tests.
 import { expect, test } from "nsh/test";
+import { nextHorizontalWheelOffset } from "../components/MediaRow";
 import { buildLocalMediaPlayRoute, classifyExternalArg, normalizeLocalPath, resolveExternalPath } from "../lib/open-external";
-import { cmsWith, DESKTOP, DESKTOP_MIN, DOUBAN, DOUBAN_NETWORK, HISTORY, openApp } from "./fixtures";
+import { cmsWith, DESKTOP, DESKTOP_MIN, DOUBAN, DOUBAN_NETWORK, HISTORY, makePlugin, openApp } from "./fixtures";
 
 test("Desktop shell: persistent left sidebar, top search bar, no phone tabs, and v1 hides Downloads/Cast", async () => {
   const app = await openApp({ ...DESKTOP, network: DOUBAN_NETWORK });
@@ -187,4 +188,163 @@ test("External arg & path classification: handles stremio://, magnet:, .torrent,
   expect(route.media.title).toBe("Interstellar.2014");
   expect(route.lines[0].episodes[0].url).toBe("C:\\Videos\\Interstellar.2014.mkv");
   expect(route.lines[0].episodes[0].playable).toBe(true);
+});
+
+test("Desktop keyboard shortcuts: Ctrl+F/Ctrl+K search, Escape closes search, Ctrl+1..4/O/, switch panes, Ctrl+[ goes back", async () => {
+  const app = await openApp({ ...DESKTOP, storage: HISTORY, network: DOUBAN_NETWORK });
+  await app.waitFor("label:搜索片名");
+
+  // Ctrl+K focuses and expands top search bar; Escape collapses it cleanly.
+  await app.keyboard.press("Control+k");
+  await app.waitFor("role:button[取消]");
+  await app.keyboard.press("Escape");
+  await app.waitFor("role:button[取消]", { state: "gone" });
+
+  // Ctrl+2 -> Library, Ctrl+3 -> History, Ctrl+4 -> Favorites, Ctrl+O -> Open Link, Ctrl+, -> Plugins.
+  await app.keyboard.press("Control+2");
+  await app.waitFor("片库是空的");
+
+  await app.keyboard.press("Control+3");
+  await app.waitFor("测试影片");
+
+  await app.keyboard.press("Control+4");
+  await app.waitFor("还没有收藏");
+
+  await app.keyboard.press("Control+o");
+  await app.waitFor("role:button[解析]");
+
+  await app.keyboard.press("Control+,");
+  await app.waitFor("role:button[添加插件]");
+  await app.press("role:button[添加插件]");
+  await app.waitFor("下载并添加");
+
+  // Ctrl+[ pops back inside content pane while preserving sidebar.
+  await app.keyboard.press("Control+[");
+  await app.waitFor("role:button[添加插件]");
+  expect(app.shows("首页来源")).toBe(true);
+
+  // Ctrl+1 returns to Home.
+  await app.keyboard.press("Control+1");
+  await app.waitFor("label:肖申克的救赎");
+});
+
+test("Desktop right-click context menu: uses native Menu.popup instead of a mobile bottom sheet and executes action", async () => {
+  const catA = makePlugin({
+    id: "alt-cat-a",
+    name: "甲库",
+    provides: "catalog",
+    hosts: "a.example",
+    body: 'export const catalog = { home() { return []; }, list() { return { items: [], hasMore: false }; }, detail() { return null; }, search() { return { items: [], hasMore: false }; } };',
+  });
+  const catB = makePlugin({
+    id: "alt-cat-b",
+    name: "乙库",
+    provides: "catalog",
+    hosts: "b.example",
+    body: 'export const catalog = { home() { return []; }, list() { return { items: [], hasMore: false }; }, detail() { return null; }, search() { return { items: [], hasMore: false }; } };',
+  });
+  const app = await openApp({
+    ...DESKTOP,
+    storage: {
+      "ntv.plugins.v1": JSON.stringify([
+        { url: null, source: catA, addedAt: 1, checkedAt: 0, pendingVersion: null },
+        { url: null, source: catB, addedAt: 2, checkedAt: 0, pendingVersion: null },
+      ]),
+      "ntv.catalog.v1": JSON.stringify({ primary: null, pinned: ["alt-cat-a", "alt-cat-b"] }),
+    },
+    network: DOUBAN_NETWORK,
+  });
+
+  await app.waitFor("首页来源");
+  await app.press("首页来源");
+  await app.waitFor("乙库 >> nth=1");
+
+  // Right-click the second pinned catalog row -> native Menu.popup opens (not a bottom sheet) and reorders on select.
+  await app.rightClick("乙库 >> nth=1");
+  await app.waitUntil(() => app.menu() !== null);
+  const labels = (app.menu() ?? []).map((item) => item.label);
+  expect(labels).toContain("上移");
+  await app.chooseMenuItem("上移");
+  await app.waitUntil(() => {
+    const raw = app.storage()["ntv.catalog.v1"];
+    return typeof raw === "string" && JSON.parse(raw).pinned?.[0] === "alt-cat-b";
+  });
+});
+
+test("Desktop drag-and-drop: dropping a .torrent or local video file routes directly to TorrentOpen or Player", async () => {
+  const inspectedPaths: string[] = [];
+  const app = await openApp({
+    ...DESKTOP,
+    network: DOUBAN_NETWORK,
+    modules: {
+      "ntv-torrent": {
+        "Torrent.configure": () => undefined,
+        "Torrent.cancel": () => undefined,
+        "Torrent.inspectTorrentPath": (path: string) => {
+          inspectedPaths.push(path);
+          return {
+            infoHash: "0123456789abcdef0123456789abcdef01234567",
+            name: "DroppedPack",
+            totalSize: 1024,
+            isPrivate: false,
+            sources: [],
+            files: [{ index: 0, name: "ep1.mkv", path: "ep1.mkv", length: 1024, isVideo: true }],
+          };
+        },
+      },
+    },
+  });
+
+  await app.waitFor("label:搜索片名");
+  // Drop a local video file -> opens full-window Player directly.
+  await app.dropFiles("label:搜索片名", ["file:///C:/Videos/DemoClip.mkv"]);
+  await app.waitFor("DemoClip");
+  expect(app.shows("首页来源")).toBe(false);
+  await app.back();
+  await app.waitFor("label:搜索片名");
+
+  // Drop a .torrent file -> routes to TorrentOpen and inspects the local path.
+  await app.dropFiles("label:搜索片名", ["file:///C:/Downloads/season.torrent"]);
+  await app.waitUntil(() => inspectedPaths.length === 1);
+  expect(inspectedPaths[0]).toBe("C:/Downloads/season.torrent");
+});
+
+test("Desktop density and anchored SelectRow: controls use compact desktop heights and SelectRow changes value cleanly", async () => {
+  const app = await openApp({
+    ...DESKTOP,
+    network: DOUBAN_NETWORK,
+    modules: {
+      "ntv-torrent": {
+        "Torrent.configure": () => undefined,
+        "Torrent.cacheUsage": () => ({ bytes: 0, limitBytes: 2 * 1024 * 1024 * 1024, items: 0 }),
+      },
+    },
+  });
+
+  await app.waitFor("种子与 P2P");
+  const sidebarBox = app.layout("首页");
+  expect(sidebarBox).not.toBeNull();
+  expect(sidebarBox!.height).toBeLessThanOrEqual(40);
+
+  await app.press("种子与 P2P");
+  await app.waitFor("label:引擎模式");
+  await app.press("label:引擎模式");
+  await app.waitFor("外部服务器");
+  await app.press("外部服务器");
+  await app.waitUntil(() => {
+    const raw = app.storage()["ntv.torrent-settings.v1"];
+    return typeof raw === "string" && JSON.parse(raw).mode === "external";
+  });
+});
+
+test("Desktop horizontal row wheel helper: translates horizontal delta and Shift+vertical wheel, ignores plain vertical wheel", () => {
+  // Plain vertical wheel passes through to page vertical scroll.
+  expect(nextHorizontalWheelOffset(0, 600, { x: 0, y: 3 }, "lines", false)).toBeNull();
+  // Shift + vertical wheel scrolls horizontally (lines * 48px).
+  expect(nextHorizontalWheelOffset(0, 600, { x: 0, y: 2 }, "lines", true)).toBe(96);
+  // Trackpad horizontal points delta scrolls directly and clamps to [0, maxX].
+  expect(nextHorizontalWheelOffset(550, 600, { x: 120, y: 0 }, "points", false)).toBe(600);
+  expect(nextHorizontalWheelOffset(20, 600, { x: -80, y: 0 }, "points", false)).toBe(0);
+  // Zero overflow never scrolls.
+  expect(nextHorizontalWheelOffset(0, 0, { x: 50, y: 0 }, "points", false)).toBeNull();
 });

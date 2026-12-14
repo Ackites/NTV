@@ -2,7 +2,7 @@
 import { type JSX, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "./icon";
-import { innerRadius } from "./layout";
+import { FORM, innerRadius } from "./layout";
 import { PRESS_TRANSITION } from "./interaction";
 import { TabBarSpacer } from "./tab-layout";
 import { TABULAR } from "./typography";
@@ -18,7 +18,8 @@ export function Card(props: { children: JSX.Element; padded?: boolean; class?: s
 
 /** A thin divider: its right end lines up with the row's content (not reaching the card's edge) and `inset` starts its left end at the row's text (for rows with an icon tile). */
 export function Separator(props: { inset?: boolean }) {
-  return <View class={`mr-4 h-px bg-border ${props.inset ? "ml-[60px]" : "ml-4"}`} />;
+  const insetClass = FORM === "desktop" ? "ml-[48px]" : "ml-[60px]";
+  return <View class={`mr-4 h-px bg-border ${props.inset ? insetClass : "ml-4"}`} />;
 }
 
 /** Renders `each` inside a card or list with a `Separator` between consecutive rows. */
@@ -61,7 +62,7 @@ const TILE_BG: Record<TileColor, string> = {
 export function IconTile(props: { icon: IconName; color: TileColor }) {
   return (
     // Inner radius = card's --radius minus the row's inset (nested corners stay concentric)
-    <View class={`size-7 items-center justify-center ${TILE_BG[props.color]}`} style={{ borderRadius: innerRadius("radius", 4) }}>
+    <View class={`${FORM === "desktop" ? "size-6" : "size-7"} items-center justify-center ${TILE_BG[props.color]}`} style={{ borderRadius: innerRadius("radius", 4) }}>
       <Icon name={props.icon} size="sm" tone="on-scrim" />
     </View>
   );
@@ -84,22 +85,23 @@ export interface ListItemProps {
   disabled?: boolean;
 }
 
-/** One row of a grouped list, at least 52 points tall. */
+/** One row of a grouped list: 52pt minimum on touch devices, 40pt compact on desktop. */
 export function ListItem(props: ListItemProps) {
-  const row = "min-h-[52px] flex-row items-center gap-3 px-4 py-2.5";
+  const desktop = FORM === "desktop";
+  const row = desktop ? "min-h-10 flex-row items-center gap-2.5 px-3.5 py-1.5" : "min-h-[52px] flex-row items-center gap-3 px-4 py-2.5";
   const body = () => (
     <>
       {props.leading}
       <View class="min-w-0 flex-1 gap-0.5">
-        <Text class="text-[17px] text-foreground" classList={{ "line-clamp-1": !props.value, "line-clamp-2": !!props.value }}>{props.title}</Text>
+        <Text class={`${desktop ? "text-[14px]" : "text-[17px]"} text-foreground`} classList={{ "line-clamp-1": !props.value, "line-clamp-2": !!props.value }}>{props.title}</Text>
         <If when={props.subtitle}>
           {/* A row's caption is where the counts, sizes and states live, so its digits are equal width (ui/typography's TABULAR) */}
-          {(subtitle) => <Text class="text-[13px] text-muted-foreground line-clamp-2" style={TABULAR}>{subtitle()}</Text>}
+          {(subtitle) => <Text class={`${desktop ? "text-[12px]" : "text-[13px]"} text-muted-foreground line-clamp-2`} style={TABULAR}>{subtitle()}</Text>}
         </If>
       </View>
       <If when={props.value}>
         {(value) => (
-          <Text class="max-w-[45%] text-[15px] text-right text-muted-foreground line-clamp-2" style={TABULAR}>{value()}</Text>
+          <Text class={`max-w-[45%] ${desktop ? "text-[13px]" : "text-[15px]"} text-right text-muted-foreground line-clamp-2`} style={TABULAR}>{value()}</Text>
         )}
       </If>
       {props.trailing}

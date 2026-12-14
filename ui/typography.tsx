@@ -1,6 +1,6 @@
 // The text hierarchy: section titles at 22, body text at 17, card titles at 15 and captions at 13.
 // A tab root page carries no large page title (as commercial media apps do) and its content starts at the top.
-import { Text, type TextStyle, View } from "nsh";
+import { type JSX, Text, type TextStyle, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "./icon";
 import { GUTTER_X } from "./layout";
@@ -18,28 +18,38 @@ import { t } from "../lib/i18n";
 export const TABULAR: TextStyle = { fontVariant: ["tabular-nums"] };
 
 /** A navigable heading is one generous target, not a separate tiny “See all” link on every row. */
-export function SectionHeader(props: { title: string; action?: string; onAction?: () => void; class?: string }) {
+export function SectionHeader(props: {
+  title: string;
+  action?: string;
+  onAction?: () => void;
+  trailing?: JSX.Element;
+  class?: string;
+}) {
   const title = () => (
     <Text role="header" class="min-w-0 shrink text-[22px] leading-7 font-bold text-foreground line-clamp-1">
       {props.title}
     </Text>
   );
+  const heading = () => (
+    <If when={props.onAction} else={title()}>
+      {(onAction) => (
+        <BaseButton
+          onPress={() => onAction()()}
+          accessibilityLabel={t("common.label_value", { label: props.action ?? t("common.see_all"), value: props.title })}
+          hitSlop={touchSlop(36)}
+          class="min-h-9 flex-1 flex-row items-center justify-between gap-2 rounded-(--radius) hover:opacity-80 active:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
+          style={PRESS_TRANSITION}
+        >
+          {title()}
+          <Icon name="forward" tone="muted" />
+        </BaseButton>
+      )}
+    </If>
+  );
   return (
-    <View class={`justify-center min-h-9 ${GUTTER_X} ${props.class ?? ""}`}>
-      <If when={props.onAction} else={title()}>
-        {(onAction) => (
-          <BaseButton
-            onPress={() => onAction()()}
-            accessibilityLabel={t("common.label_value", { label: props.action ?? t("common.see_all"), value: props.title })}
-            hitSlop={touchSlop(36)}
-            class="min-h-9 flex-row items-center justify-between gap-2 rounded-(--radius) hover:opacity-80 active:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
-            style={PRESS_TRANSITION}
-          >
-            {title()}
-            <Icon name="forward" tone="muted" />
-          </BaseButton>
-        )}
-      </If>
+    <View class={`min-h-9 flex-row items-center justify-between gap-2 ${GUTTER_X} ${props.class ?? ""}`}>
+      <View class="min-w-0 flex-1 flex-row items-center">{heading()}</View>
+      <If when={props.trailing}>{(trailing) => <View class="flex-none flex-row items-center gap-1">{trailing()}</View>}</If>
     </View>
   );
 }

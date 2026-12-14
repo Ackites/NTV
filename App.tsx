@@ -2,10 +2,11 @@
 // language sync, deep links (`stremio://`, `magnet:`), OS file opening & `secondInstance` forwarding,
 // startup torrent config sync, throttled WebDAV auto-sync, mobile-only background torrent pause guard,
 // and native background-writer flush on quit / window close.
-import { appInfo, cleanup, effect, lifecycle, mount, untracked, UrlScheme, View } from "nsh";
+import { appInfo, cleanup, effect, lifecycle, mount, signal, Text, untracked, UrlScheme, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { Application, Window } from "nsh/desktop";
 import { maybeAutoSync } from "./lib/backup";
+import { t } from "./lib/i18n";
 import { flushPendingNativeWrites } from "./lib/native-flush";
 import { buildLocalMediaPlayRoute, classifyExternalArg, type ExternalTarget } from "./lib/open-external";
 import { nav, paneStack, rootStack, type Route } from "./nav";
@@ -14,7 +15,7 @@ import { castStatus } from "./store/cast";
 import { followLanguage } from "./store/language";
 import { syncConfigLoaded } from "./store/sync";
 import { activeTorrentHandle, applyTorrentConfig, pauseActiveTorrent, torrentSettingsLoaded } from "./store/torrent";
-import { DESKTOP_TITLE_BAR_HEIGHT, FORM, LaunchCover, LightboxHost, ToastHost } from "./ui";
+import { DESKTOP_TITLE_BAR_HEIGHT, FORM, Icon, LaunchCover, LightboxHost, ToastHost } from "./ui";
 
 const LAUNCH_DEDUPE_MS = 250;
 
@@ -203,11 +204,56 @@ function App() {
     }
   });
 
+  const draggingFile = signal(false);
+
+  /** Finds the first supported external target across dropped URIs and web links. */
+  const findDroppedTarget = (uris: readonly string[], links: readonly string[]): ExternalTarget | null => {
+    for (const raw of uris) {
+      const target = classifyExternalArg(raw);
+      if (target) return target;
+    }
+    for (const raw of links) {
+      const target = classifyExternalArg(raw);
+      if (target) return target;
+    }
+    return null;
+  };
+
   return (
-    <View class="flex-1 bg-background">
+    <View
+      class="flex-1 bg-background"
+      onFileDragEnter={
+        FORM === "desktop"
+          ? (e) => {
+              if (findDroppedTarget(e.uris, e.links)) draggingFile.set(true);
+            }
+          : undefined
+      }
+      onFileDragLeave={FORM === "desktop" ? () => draggingFile.set(false) : undefined}
+      onFileDrop={
+        FORM === "desktop"
+          ? (e) => {
+              draggingFile.set(false);
+              openExternalTarget(findDroppedTarget(e.uris, e.links));
+            }
+          : undefined
+      }
+    >
       <NavStack state={rootStack} class="flex-1">
         {(route) => renderRoute(route)}
       </NavStack>
+      <If when={draggingFile()}>
+        <View
+          testID="desktop-drop-overlay"
+          class="absolute inset-3 items-center justify-center rounded-(--radius) border-2 border-highlight bg-background/85"
+          style={{ pointerEvents: "none" }}
+        >
+          <View class="items-center gap-2 rounded-(--radius) bg-card px-6 py-4 shadow-lg">
+            <Icon name="film" size="lg" tone="highlight" />
+            <Text class="text-[15px] font-semibold text-foreground">{t("desktop.drop_open")}</Text>
+          </View>
+        </View>
+      </If>
       <LightboxHost />
       <ToastHost />
       <LaunchCover />

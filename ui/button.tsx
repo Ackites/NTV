@@ -5,6 +5,7 @@ import { Button as BaseButton } from "nsh/base";
 import { GlassBackdrop, GlassTint } from "./glass";
 import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
 import { dismissKeyboard, PRESS_TRANSITION, pressSink, touchSlop } from "./interaction";
+import { FORM } from "./layout";
 import { DURATION } from "./motion";
 import { pending } from "./pending";
 import { Spinner, type SpinnerTone } from "./spinner";
@@ -24,22 +25,22 @@ export type IconButtonVariant = "glass" | "video" | "scrim" | "secondary" | "gho
 export type ButtonSize = "sm" | "md" | "lg";
 
 const SURFACE_FRAME = {
-  secondary: "bg-secondary active:bg-accent",
-  glass: "active:bg-accent",
+  secondary: "bg-secondary hover:bg-accent/80 active:bg-accent",
+  glass: "hover:bg-accent/60 active:bg-accent",
   // Pressing brightens it (translucent white) rather than using accent, which is an opaque dark grey in a dark theme and would look like a black flash over the video
-  video: "active:bg-scrim-foreground/20",
+  video: "hover:bg-scrim-foreground/15 active:bg-scrim-foreground/25",
   ghost: "hover:bg-secondary/60 active:bg-secondary",
 } as const;
 
 const FRAME: Record<ButtonVariant, string> = {
   ...SURFACE_FRAME,
-  primary: "bg-primary active:bg-primary/80",
-  danger: "bg-destructive/15 active:bg-destructive/25",
+  primary: "bg-primary hover:bg-primary/90 active:bg-primary/80",
+  danger: "bg-destructive/15 hover:bg-destructive/20 active:bg-destructive/25",
 };
 
 const ICON_FRAME: Record<IconButtonVariant, string> = {
   ...SURFACE_FRAME,
-  scrim: "border border-scrim-foreground/15 bg-scrim-foreground/15 active:bg-scrim-foreground/25",
+  scrim: "border border-scrim-foreground/15 bg-scrim-foreground/15 hover:bg-scrim-foreground/20 active:bg-scrim-foreground/25",
 };
 
 interface VariantTokens {
@@ -55,17 +56,31 @@ const VARIANT_TOKENS: Partial<Record<ButtonVariant, VariantTokens>> = {
 };
 const tokensOf = (v: ButtonVariant): VariantTokens => VARIANT_TOKENS[v] ?? DEFAULT_TOKENS;
 
-const SIZE: Record<ButtonSize, { frame: string; label: string; icon: IconSize; height: number }> = {
-  sm: { frame: "h-9 gap-1.5 px-4", label: "text-[15px]", icon: "sm", height: 36 },
-  md: { frame: "h-11 gap-2 px-5", label: "text-[17px]", icon: "md", height: 44 },
-  lg: { frame: "h-[50px] gap-2 px-6", label: "text-[17px]", icon: "md", height: 50 },
-};
+const SIZE: Record<ButtonSize, { frame: string; label: string; icon: IconSize; height: number }> =
+  FORM === "desktop"
+    ? {
+        sm: { frame: "h-7 gap-1.5 px-3", label: "text-[13px]", icon: "sm", height: 28 },
+        md: { frame: "h-8 gap-1.5 px-3.5", label: "text-[14px]", icon: "sm", height: 32 },
+        lg: { frame: "h-10 gap-2 px-5", label: "text-[15px]", icon: "md", height: 40 },
+      }
+    : {
+        sm: { frame: "h-9 gap-1.5 px-4", label: "text-[15px]", icon: "sm", height: 36 },
+        md: { frame: "h-11 gap-2 px-5", label: "text-[17px]", icon: "md", height: 44 },
+        lg: { frame: "h-[50px] gap-2 px-6", label: "text-[17px]", icon: "md", height: 50 },
+      };
 
-const ICON_BUTTON_SIZE: Record<ButtonSize, { frame: string; icon: IconSize; height: number }> = {
-  sm: { frame: "size-9", icon: "md", height: 36 },
-  md: { frame: "size-11", icon: "md", height: 44 },
-  lg: { frame: "size-16", icon: "xl", height: 64 },
-};
+const ICON_BUTTON_SIZE: Record<ButtonSize, { frame: string; icon: IconSize; height: number }> =
+  FORM === "desktop"
+    ? {
+        sm: { frame: "size-7", icon: "sm", height: 28 },
+        md: { frame: "size-8", icon: "md", height: 32 },
+        lg: { frame: "size-14", icon: "xl", height: 56 },
+      }
+    : {
+        sm: { frame: "size-9", icon: "md", height: 36 },
+        md: { frame: "size-11", icon: "md", height: 44 },
+        lg: { frame: "size-16", icon: "xl", height: 64 },
+      };
 
 export interface ButtonProps {
   label: string;
@@ -180,6 +195,13 @@ export function IconButton(props: {
       disabled={props.disabled}
       busy={props.busy}
       accessibilityLabel={props.label}
+      tooltip={
+        FORM === "desktop" ? (
+          <View class="rounded-md border border-border bg-popover px-2 py-1 shadow-md">
+            <Text class="text-[12px] text-popover-foreground">{props.label}</Text>
+          </View>
+        ) : undefined
+      }
       hitSlop={touchSlop(size().height)}
       onPress={() => !props.busy && props.onPress()}
       class={`items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
@@ -231,7 +253,7 @@ export function ActionButton(props: {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       onPress={() => props.onPress()}
-      class="min-h-12 min-w-12 max-w-24 flex-1 items-center justify-center gap-1 rounded-(--radius) py-1 hover:bg-secondary/60 active:bg-secondary focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+      class={`${FORM === "desktop" ? "min-h-10 min-w-10" : "min-h-12 min-w-12"} max-w-24 flex-1 items-center justify-center gap-1 rounded-(--radius) py-1 hover:bg-secondary/60 active:bg-secondary focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40`}
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
@@ -257,16 +279,16 @@ export function Chip(props: {
       accessibilityLabel={props.accessibilityLabel}
       hitSlop={CHIP_HIT_SLOP}
       onPress={() => props.onPress()}
-      class={`min-h-9 min-w-12 items-center justify-center rounded-full px-3.5 py-1.5 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35 ${props.class ?? ""}`}
+      class={`${FORM === "desktop" ? "min-h-7 min-w-10 px-3 py-1" : "min-h-9 min-w-12 px-3.5 py-1.5"} items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35 ${props.class ?? ""}`}
       classList={{
-        "bg-primary active:bg-primary/80": !!props.selected,
+        "bg-primary hover:bg-primary/90 active:bg-primary/80": !!props.selected,
         "bg-secondary hover:bg-accent/80 active:bg-accent": !props.selected,
       }}
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >
       <Text
-        class="text-[15px] line-clamp-1"
+        class={`${FORM === "desktop" ? "text-[13px]" : "text-[15px]"} line-clamp-1`}
         style={TABULAR}
         classList={{ "font-semibold text-primary-foreground": !!props.selected, "text-foreground": !props.selected }}
       >

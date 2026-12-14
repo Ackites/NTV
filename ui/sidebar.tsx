@@ -19,17 +19,26 @@ export function sidebarWidth(): number {
   return Math.round(Math.min(340, Math.max(300, w * 0.36)));
 }
 
-/** A group: a bold header over a column of rows (with `SidebarItem` drawing the dividers itself). */
+/** A group: bold header on tablet Settings, compact section label on desktop sidebar. */
 export function SidebarSection(props: { title: string; children: JSX.Element }) {
+  const desktop = FORM === "desktop";
   return (
-    <View class="gap-1">
-      <Text class="px-3 pb-1 text-[22px] font-bold text-foreground">{props.title}</Text>
+    <View class={desktop ? "gap-0.5" : "gap-1"}>
+      <Text
+        class={
+          desktop
+            ? "px-2.5 pb-1 text-[12px] font-semibold text-muted-foreground"
+            : "px-3 pb-1 text-[22px] font-bold text-foreground"
+        }
+      >
+        {props.title}
+      </Text>
       {props.children}
     </View>
   );
 }
 
-/** A row: a colored icon tile, the name and a grey value at the right (the plugin in use, a count), with a background when selected. */
+/** A row: a colored icon tile, the name and a muted value at the right, with hover, focus ring, and selected background. */
 export function SidebarItem(props: {
   icon: IconName;
   color: TileColor;
@@ -38,19 +47,20 @@ export function SidebarItem(props: {
   selected: boolean;
   onPress: () => void;
 }) {
+  const desktop = FORM === "desktop";
   return (
     <BaseButton
       selected={props.selected}
       accessibilityLabel={props.value ? t("common.label_value", { label: props.title, value: props.value }) : props.title}
       onPress={() => props.onPress()}
-      class="min-h-12 flex-row items-center gap-3 rounded-[12px] px-3 py-2"
-      classList={{ "bg-accent": props.selected, "active:bg-secondary": !props.selected }}
+      class={`${desktop ? "min-h-9 gap-2.5 rounded-[8px] px-2.5 py-1.5" : "min-h-12 gap-3 rounded-[12px] px-3 py-2"} flex-row items-center focus-visible:ring-2 focus-visible:ring-ring`}
+      classList={{ "bg-accent": props.selected, "hover:bg-secondary/70 active:bg-secondary": !props.selected }}
       style={PRESS_TRANSITION}
     >
       <IconTile icon={props.icon} color={props.color} />
-      <Text class="flex-1 text-[17px] text-foreground line-clamp-1">{props.title}</Text>
+      <Text class={`flex-1 ${desktop ? "text-[14px]" : "text-[17px]"} text-foreground line-clamp-1`}>{props.title}</Text>
       <If when={props.value}>
-        {(value) => <Text class="max-w-32 text-[15px] text-muted-foreground line-clamp-1">{value()}</Text>}
+        {(value) => <Text class={`max-w-28 ${desktop ? "text-[12px]" : "text-[15px]"} text-muted-foreground line-clamp-1`}>{value()}</Text>}
       </If>
     </BaseButton>
   );

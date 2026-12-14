@@ -5,7 +5,7 @@ import { type Accessor, context, type JSX, Scroll, Text, untracked, View } from 
 import { NavPage } from "nsh/base";
 import { IconButton } from "./button";
 import { TAP_THROUGH } from "./interaction";
-import { PAGE_END, READABLE } from "./layout";
+import { FORM, PAGE_END, READABLE } from "./layout";
 import { t } from "../lib/i18n";
 
 /** Provided outside a tablet's right-column NavStack (NavStack requires each route's outermost element to be a NavPage) so `Page` suppresses the back button on depth 1. */
@@ -86,19 +86,20 @@ export function Page(props: PageProps) {
  * than ending up underneath them.
  */
 function TopBar(props: { overlay?: boolean; title?: string; onBack?: () => void; actions?: JSX.Element }) {
+  const desktop = FORM === "desktop";
   return (
-    <View class={`min-h-14 flex-row items-center gap-2 ${props.overlay ? "px-4" : "px-2"}`} style={{ pointerEvents: "box-none" }}>
-      <View class="min-w-11 flex-none flex-row items-center" style={{ pointerEvents: "box-none" }}>
+    <View class={`${desktop ? "min-h-11" : "min-h-14"} flex-row items-center gap-2 ${props.overlay ? "px-4" : "px-2"}`} style={{ pointerEvents: "box-none" }}>
+      <View class={`${desktop ? "min-w-8" : "min-w-11"} flex-none flex-row items-center`} style={{ pointerEvents: "box-none" }}>
         <If when={props.onBack}>
           {(onBack) => <IconButton icon="back" label={t("common.back")} variant={props.overlay ? "glass" : "ghost"} onPress={() => onBack()()} />}
         </If>
       </View>
       <View class="min-w-0 flex-1 items-center justify-center" style={{ pointerEvents: "none" }}>
         <If when={props.title}>
-          {(title) => <Text role="header" class="text-[17px] font-semibold text-foreground line-clamp-1">{title()}</Text>}
+          {(title) => <Text role="header" class={`${desktop ? "text-[15px]" : "text-[17px]"} font-semibold text-foreground line-clamp-1`}>{title()}</Text>}
         </If>
       </View>
-      <View class="min-w-11 flex-none flex-row items-center justify-end gap-1" style={{ pointerEvents: "box-none" }}>
+      <View class={`${desktop ? "min-w-8" : "min-w-11"} flex-none flex-row items-center justify-end gap-1`} style={{ pointerEvents: "box-none" }}>
         {props.actions}
       </View>
     </View>
@@ -106,14 +107,13 @@ function TopBar(props: { overlay?: boolean; title?: string; onBack?: () => void;
 }
 
 /**
- * The body of list, form and explanatory pages: scrollable, 16 points around the content with PAGE_END after it and, on a tablet, centered into a column of 720 points at most
- * rather than stretching the grouped lists and inputs across the screen (as an iPad's settings page does). `class` only gives the content's spacing (gap-6 by default).
+ * The body of list, form and explanatory pages: scrollable, 16 points around the content with PAGE_END after it and, on a tablet/desktop, centered into a column of 720 points at most.
  */
 export function PageBody(props: { children: JSX.Element; class?: string; keyboardDismiss?: boolean }) {
   return (
     <Scroll
       class="flex-1"
-      scrollbar={false}
+      scrollbar={FORM === "desktop"}
       keyboardShouldPersistTaps={TAP_THROUGH}
       keyboardDismissMode={props.keyboardDismiss ? "on-drag" : undefined}
     >

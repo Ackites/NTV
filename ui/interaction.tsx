@@ -1,53 +1,52 @@
-// Interaction primitives: soft-keyboard tap-through, native press feedback, 48dp touch targets and tappable content blocks.
-import { type JSX, Keyboard, reduceMotion, type ViewStyle } from "nsh";
+// Interaction primitives: press motion, keyboard dismissal, hit slop for touch targets, and the Pressable wrapper for artwork/cards.
+import { Keyboard, type JSX, reduceMotion, type ViewStyle } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { FORM } from "./layout";
 import { transition } from "./motion";
 
-/** With the keyboard up a tap goes to the tappable control inside the scroll view as usual and only a tap on empty space dismisses the keyboard. */
+/** Passed to scrollable lists so a tap on a card or row runs immediately without first needing a tap to dismiss the keyboard. */
 export const TAP_THROUGH = "handled" as const;
 
-/** Dismisses the keyboard (doing nothing while no input is being typed in). */
+/** Dismisses the software keyboard (no-op on desktops). */
 export function dismissKeyboard() {
   Keyboard.dismiss();
 }
 
-/** The transition of the press and the state color change: a snappy tap curve (see ui/motion). */
+/** Smooth transition for press wash, hover wash, border, and press sink scale. */
 export const PRESS_TRANSITION: ViewStyle = transition("transform, background-color, border-color, opacity", "snap");
 
-const EMPTY_STYLE: ViewStyle = {};
-const SINK_STYLE: ViewStyle = { transform: [{ scale: 0.97 }] };
-
-/** The pressed style (for `activeStyle`), shrinking to 97% and empty under reduced animation. Called in a binding to follow the system setting. */
-export function pressSink(): ViewStyle {
-  return reduceMotion() ? EMPTY_STYLE : SINK_STYLE;
-}
-
-/** The minimum side of a touch target (48dp on Android). */
+/** Minimum tappable size (points) on touch devices (Android 48dp / iOS 44pt). */
 const TOUCH_TARGET = 48;
 
-/** The hitSlop needed to bring a control `height` points tall up to 48 points of tappable area. */
+/** Subtle scale down on press, disabled when the system requests reduced motion. */
+export function pressSink(): ViewStyle {
+  return reduceMotion() ? {} : { transform: [{ scale: 0.97 }] };
+}
+
+/** Extra hit slop bringing a control up to 48pt on touch devices; 0 on desktop pointer targets. */
 export function touchSlop(height: number): number {
+  if (FORM === "desktop") return 0;
   return Math.max(0, (TOUCH_TARGET - height) / 2);
 }
 
-/** A tappable content block (a poster card and the like) giving only press feedback and the screen reader role, with its look decided by its children. */
+/** A pressable content block (poster card, backdrop tile, text action) with hover, focus ring, press feedback, and accessible role. */
 export function Pressable(props: {
   onPress: () => void;
   accessibilityLabel?: string;
   hitSlop?: number;
   children: JSX.Element;
-  /** Only for the layout. */
+  /** Layout classes only. */
   class?: string;
 }) {
   return (
     <BaseButton
       accessibilityLabel={props.accessibilityLabel}
-      hitSlop={props.hitSlop}
+      hitSlop={FORM === "desktop" ? undefined : props.hitSlop}
       onPress={() => {
         dismissKeyboard();
         props.onPress();
       }}
-      class={`active:opacity-80 ${props.class ?? ""}`}
+      class={`rounded-(--radius) hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring ${props.class ?? ""}`}
       style={PRESS_TRANSITION}
       activeStyle={pressSink()}
     >

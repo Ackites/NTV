@@ -1,0 +1,35 @@
+{
+  "_version": 2,
+  "desktop.menu.file": {
+    "en": "File",
+    "zh": "文件"
+  },
+  "desktop.menu.edit": {
+    "en": "Edit",
+    "zh": "编辑"
+  },
+  "desktop.menu.view": {
+    "en": "View",
+    "zh": "视图"
+  },
+  "desktop.menu.go": {
+    "en": "Go",
+    "zh": "前往"
+  },
+  "desktop.menu.window": {
+    "en": "Window",
+    "zh": "窗口"
+  },
+  "desktop.drop_open": {
+    "en": "Drop to open",
+    "zh": "松开以打开"
+  },
+  "desktop.scroll_prev": {
+    "en": "Scroll left",
+    "zh": "向左滚动"
+  },
+  "desktop.scroll_next": {
+    "en": "Scroll right",
+    "zh": "向右滚动"
+  }
+}

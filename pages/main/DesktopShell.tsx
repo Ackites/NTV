@@ -7,6 +7,7 @@ import {
   cleanup,
   computed,
   Image,
+  type InputRef,
   type JSX,
   Scroll,
   signal,
@@ -18,6 +19,7 @@ import { NavStack } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import logo from "../../assets/launch/logo@3x.png";
 import { createUnifiedSearch, SearchResults } from "../../components/SearchResults";
+import { bindDesktopCommands } from "../../lib/desktop-commands";
 import { t } from "../../lib/i18n";
 import { paneStack, type Route, selectPane, setDesktopNavigateHook } from "../../nav";
 import { canDownloadMedia } from "../../store/capabilities";
@@ -43,12 +45,17 @@ export function DesktopShell(props: {
   const plugin = primaryCatalog();
   const search = createUnifiedSearch(plugin);
   const searching = signal(false);
+  let searchInput: InputRef | undefined;
 
   if (canDownloadMedia()) {
     cleanup(watchDownloads());
   }
 
   const expandSearch = () => searching.set(true);
+  const focusSearch = () => {
+    if (!untracked(searching)) searching.set(true);
+    searchInput?.focus();
+  };
   const changeSearch = (value: string) => {
     if (!untracked(searching)) expandSearch();
     search.change(value);
@@ -57,6 +64,12 @@ export function DesktopShell(props: {
     search.clear();
     searching.set(false);
   };
+
+  bindDesktopCommands({
+    focusSearch,
+    collapseSearch,
+    isSearching: () => searching(),
+  });
 
   setDesktopNavigateHook(() => {
     if (untracked(searching)) collapseSearch();
@@ -95,6 +108,7 @@ export function DesktopShell(props: {
           rightInset={barMetrics().right}
           draft={search.draft()}
           searching={searching()}
+          inputRef={(node) => (searchInput = node)}
           onChange={changeSearch}
           onSubmit={search.submit}
           onExpand={expandSearch}
@@ -192,6 +206,7 @@ function DesktopTitleBar(props: {
   rightInset: number;
   draft: string;
   searching: boolean;
+  inputRef: (node: InputRef) => void;
   onChange: (value: string) => void;
   onSubmit: () => void;
   onExpand: () => void;
@@ -210,6 +225,7 @@ function DesktopTitleBar(props: {
           onSubmit={props.onSubmit}
           expanded={props.searching}
           onExpand={props.onExpand}
+          inputRef={props.inputRef}
           label={t("main.search")}
           placeholder={t("search.placeholder")}
           accessibilityLabel={t("search.label")}

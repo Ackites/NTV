@@ -1,10 +1,11 @@
 // Horizontal media rows (posters and landscape backdrops) plus the shared ScrollRow section shell.
-import { computed, type JSX, Scroll, View, windowSize } from "nsh";
+// On desktop, ScrollRow adds horizontal mouse-wheel / Shift+wheel translation and accessible prev/next paging buttons.
+import { computed, type JSX, Scroll, type ScrollEvent, type ScrollRef, signal, View, type WheelEvent, windowSize } from "nsh";
 import type { Media } from "ntv-native";
 import { t } from "../lib/i18n";
 import { openMedia } from "../nav";
 import { imageReferer, type Plugin } from "../store/plugins";
-import { BackdropSkeleton, Button, Empty, FORM, GUTTER, GUTTER_X, PosterSkeleton, SectionHeader, wideLayout } from "../ui";
+import { BackdropSkeleton, Button, Empty, FORM, GUTTER, GUTTER_X, IconButton, PosterSkeleton, SectionHeader, wideLayout } from "../ui";
 import { BackdropTile, PosterTile } from "./MediaTiles";
 
 /** The poster width: w-28 on a phone, w-36 on a tablet, and w-40 on desktop (shared with SectionsSkeleton). */
@@ -13,6 +14,7 @@ export const POSTER_TILE = FORM === "phone" ? "w-28" : FORM === "desktop" ? "w-4
 const SMALL_BACKDROP = FORM === "phone" ? "w-64" : "w-72";
 const MAX_BACKDROPS = 10;
 const POSTER_SKELETONS = [0, 1, 2, 3] as const;
+const WHEEL_LINE_PX = 48;
 
 /** Width of a large landscape card (home hero & continue watching), showing the next card's edge. */
 export function wideWidth(): number {
@@ -25,6 +27,24 @@ export function wideWidth(): number {
   return Math.round(available / (wideLayout() ? 2.2 : 1.25));
 }
 
+/** Computes a clamped horizontal wheel scroll target for `ScrollRow` on desktop. */
+export function nextHorizontalWheelOffset(
+  currentX: number,
+  maxX: number,
+  delta: { x: number; y: number },
+  deltaMode: "points" | "lines",
+  shiftKey: boolean,
+): number | null {
+  if (maxX <= 0) return null;
+  const hasHorizontal = Math.abs(delta.x) > 0.01;
+  const useVertical = !hasHorizontal && shiftKey && Math.abs(delta.y) > 0.01;
+  if (!hasHorizontal && !useVertical) return null;
+  const raw = hasHorizontal ? delta.x : delta.y;
+  const step = deltaMode === "lines" ? raw * WHEEL_LINE_PX : raw;
+  const next = Math.min(maxX, Math.max(0, currentX + step));
+  return Math.abs(next - currentX) > 0.5 ? next : null;
+}
+
 /** A titled horizontally scrolling section with an optional navigable heading and inline retry on failure. */
 export function ScrollRow(props: {
   title: string;
@@ -35,9 +55,79 @@ export function ScrollRow(props: {
   gap?: string;
   children: JSX.Element;
 }) {
+  const desktop = FORM === "desktop";
+  let scrollRef: ScrollRef | undefined;
+  let offsetX = 0;
+  let contentWidth = 0;
+  let viewportWidth = 0;
+  const canPrev = signal(false);
+  const canNext = signal(false);
+
+  const syncBounds = () => {
+    const maxX = Math.max(0, contentWidth - viewportWidth);
+    const prev = offsetX > 4;
+    const next = maxX > 4 && offsetX < maxX - 4;
+    if (canPrev() !== prev) canPrev.set(prev);
+    if (canNext() !== next) canNext.set(next);
+  };
+
+  const onScroll = (e: ScrollEvent) => {
+    offsetX = e.offset.x;
+    contentWidth = e.contentSize.width;
+    viewportWidth = e.size.width;
+    syncBounds();
+  };
+
+  const pageStep = () => Math.max(240, Math.round(viewportWidth * 0.78));
+
+  const scrollBy = (delta: number, animated: boolean) => {
+    const maxX = Math.max(0, contentWidth - viewportWidth);
+    const next = Math.min(maxX, Math.max(0, offsetX + delta));
+    offsetX = next;
+    scrollRef?.scrollTo({ x: next, animated });
+    syncBounds();
+  };
+
+  const onWheel = (e: WheelEvent) => {
+    const maxX = Math.max(0, contentWidth - viewportWidth);
+    const next = nextHorizontalWheelOffset(offsetX, maxX, e.delta, e.deltaMode, !!e.modifiers.shift);
+    if (next === null) return;
+    offsetX = next;
+    scrollRef?.scrollTo({ x: next, animated: false });
+    syncBounds();
+  };
+
+  const showPager = computed(() => desktop && (canPrev() || canNext()));
+
   return (
     <View class="gap-3">
-      <SectionHeader title={props.title} action={props.action} onAction={props.onMore} />
+      <SectionHeader
+        title={props.title}
+        action={props.action}
+        onAction={props.onMore}
+        trailing={
+          showPager() ? (
+            <>
+              <IconButton
+                icon="back"
+                label={t("desktop.scroll_prev")}
+                variant="ghost"
+                size="sm"
+                disabled={!canPrev()}
+                onPress={() => scrollBy(-pageStep(), true)}
+              />
+              <IconButton
+                icon="forward"
+                label={t("desktop.scroll_next")}
+                variant="ghost"
+                size="sm"
+                disabled={!canNext()}
+                onPress={() => scrollBy(pageStep(), true)}
+              />
+            </>
+          ) : undefined
+        }
+      />
       <If
         when={!(props.error && props.onRetry)}
         else={
@@ -48,7 +138,14 @@ export function ScrollRow(props: {
           </View>
         }
       >
-        <Scroll horizontal scrollbar={false} contentClass={`flex-row ${props.gap ?? "gap-3"} ${GUTTER_X}`}>
+        <Scroll
+          ref={desktop ? (node) => (scrollRef = node) : undefined}
+          horizontal
+          scrollbar={false}
+          onScroll={desktop ? onScroll : undefined}
+          onWheel={desktop ? onWheel : undefined}
+          contentClass={`flex-row ${props.gap ?? "gap-3"} ${GUTTER_X}`}
+        >
           {props.children}
         </Scroll>
       </If>

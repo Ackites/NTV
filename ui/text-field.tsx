@@ -3,6 +3,7 @@ import { type JSX, Text, View } from "nsh";
 import { Input, type InputProps } from "nsh/base";
 import { IconButton } from "./button";
 import { Icon, type IconName } from "./icon";
+import { FORM } from "./layout";
 import { t } from "../lib/i18n";
 
 export interface TextFieldProps {
@@ -36,6 +37,7 @@ export interface TextFieldProps {
 
 /** A text field 44 points tall on one line: a dark grey rounded background with no border (a search box) and a red outline on an error. */
 export function TextField(props: TextFieldProps) {
+  const desktop = FORM === "desktop";
   return (
     <View class={`relative justify-center ${props.class ?? ""}`}>
       <Input
@@ -46,23 +48,26 @@ export function TextField(props: TextFieldProps) {
         readonly={props.disabled || props.readonly}
         masked={props.masked}
         multiline={props.multiline}
-        scrollbar={props.multiline ? false : undefined}
+        scrollbar={props.multiline ? desktop : undefined}
         autoFocus={props.autoFocus}
         keyboardType={props.keyboardType}
         returnKeyType={props.returnKeyType}
         autoCapitalize={props.autoCapitalize}
         autoCorrect={props.autoCorrect}
         accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
-        class="border bg-input px-3 text-[17px] text-foreground caret-highlight placeholder:text-muted-foreground"
+        class={`border bg-input px-3 ${desktop ? "text-[14px]" : "text-[17px]"} text-foreground caret-highlight placeholder:text-muted-foreground focus:border-ring`}
         classList={{
           "rounded-full": props.icon === "search",
           "rounded-(--radius)": props.icon !== "search",
-          "h-11": !props.multiline,
+          "h-8": desktop && !props.multiline,
+          "h-11": !desktop && !props.multiline,
           "h-40 py-2.5 text-[13px]": !!props.multiline,
           "border-destructive": !!props.invalid,
           "border-transparent": !props.invalid,
-          "pl-10": !!props.icon,
-          "pr-11": !!props.clearable,
+          "pl-9": desktop && !!props.icon,
+          "pl-10": !desktop && !!props.icon,
+          "pr-9": desktop && !!props.clearable,
+          "pr-11": !desktop && !!props.clearable,
           "opacity-60": !!props.disabled,
         }}
       />

@@ -1,6 +1,7 @@
 // Overlays and sheets: edge-sliding panels, long-press bottom menus and system confirmation dialogs sharing the same dark surface, radii and scrim.
 import { type JSX, Scroll, Text, View } from "nsh";
 import { AlertDialog, ContextMenu, MenuItem, Sheet } from "nsh/base";
+import { Menu, type MenuItem as DesktopMenuItem } from "nsh/desktop";
 import { t } from "../lib/i18n";
 import { TAP_THROUGH } from "./interaction";
 import { FORM } from "./layout";
@@ -103,13 +104,31 @@ export interface MenuAction {
   disabled?: boolean;
 }
 
-/** Long-press bottom menu: holding a row pops the actions up from the bottom sheet. */
+/** Context actions: native right-click `Menu.popup` on desktop; long-press bottom sheet on phone and tablet. */
 export function HoldMenu(props: {
   actions: readonly MenuAction[];
   onSelect: (id: string) => void;
   children: JSX.Element;
   disabled?: boolean;
 }) {
+  if (FORM === "desktop") {
+    return (
+      <View
+        onContextMenu={(e) => {
+          if (props.disabled || props.actions.length === 0) return;
+          const items: DesktopMenuItem[] = props.actions.map((action) => ({
+            label: action.label,
+            disabled: action.disabled,
+            destructive: action.destructive,
+            onSelect: () => props.onSelect(action.id),
+          }));
+          void Menu.popup(items, e.pagePosition);
+        }}
+      >
+        {props.children}
+      </View>
+    );
+  }
   return (
     <ContextMenu
       trigger={props.children}
