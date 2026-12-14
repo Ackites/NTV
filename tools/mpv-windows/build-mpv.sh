@@ -140,7 +140,7 @@ build_cmake_static() {
 append_pc_libcxx() {
     local pc="$1"
     if [ -f "${pc}" ]; then
-        sed -i '/^Libs:/ s|$| -l:libc++.a -l:libunwind.a|' "${pc}"
+        sed -i '/^Libs:/ s|$| -l:libc++.a -l:libunwind.a -l:libwinpthread.a|' "${pc}"
     fi
 }
 
@@ -285,6 +285,7 @@ meson setup "${WORK_DIR}/build-harfbuzz" "${SRC_DIR}/harfbuzz" \
     -Dutilities=disabled
 "${NINJA_BIN}" -C "${WORK_DIR}/build-harfbuzz" -j "${JOBS}"
 "${NINJA_BIN}" -C "${WORK_DIR}/build-harfbuzz" install
+append_pc_libcxx "${PREFIX}/lib/pkgconfig/harfbuzz.pc"
 
 # 10. libunibreak (Zlib)
 echo "  -> libunibreak (windows-x86_64)"
@@ -317,6 +318,7 @@ meson setup "${WORK_DIR}/build-libass" "${SRC_DIR}/libass" \
     -Dlibunibreak=enabled \
     -Dasm=enabled \
     -Dtest=disabled \
+    -Dcheckasm=disabled \
     -Dcompare=disabled \
     -Dprofile=disabled \
     -Dfuzz=disabled
