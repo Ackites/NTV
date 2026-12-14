@@ -63,7 +63,8 @@ pub enum TorrentState {
 #[derive(Debug, Clone, PartialEq, Eq, JsObject, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TorrentConfig {
-    /// Directory where embedded torrent pieces are cached. Empty uses the app data directory.
+    /// Directory where embedded torrent pieces are cached. Empty uses the app cache directory
+    /// (`nsh_core::cache_dir()`, falling back to `nsh_core::data_dir()`).
     #[prop(default)]
     pub cache_dir: String,
     /// Maximum on-disk cache size in bytes before LRU eviction removes inactive torrents (default 2 GiB).
@@ -121,18 +122,6 @@ impl TorrentConfig {
         Ok(self)
     }
 
-    /// Resolves the on-disk cache root, falling back to app data dir or OS temp dir.
-    pub fn resolved_cache_dir(&self) -> PathBuf {
-        let trimmed = self.cache_dir.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
-        if let Some(dir) = nsh_core::data_dir().filter(|d| !d.as_os_str().is_empty()) {
-            return dir.join("torrent-cache");
-        }
-        std::env::temp_dir().join("ntv-torrent-cache")
-    }
-
     /// Converts `max_upload_kbps` to `librqbit`'s per-second byte limit.
     ///
     /// `0` maps to `None` (no upload rate limit). Positive values are clamped to at least
@@ -155,12 +144,68 @@ impl TorrentConfig {
             download_bps: None,
         }
     }
+}
+
+/// Resolves the on-disk torrent cache root from explicit settings and engine-supplied app dirs.
+///
+/// Priority:
+/// 1. Non-empty explicit `configured` path.
+/// 2. `<cache_dir>/torrent-cache` (`%LOCALAPPDATA%` on Windows, `cacheDir` on Android).
+/// 3. `<data_dir>/torrent-cache` fallback when no cache directory is configured.
+/// 4. `<temp_dir>/ntv-torrent-cache` fallback for headless tests without NSH app dirs.
+pub fn resolve_cache_dir_with(
+    configured: &str,
+    cache_dir: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+) -> PathBuf {
+    let trimmed = configured.trim();
+    if !trimmed.is_empty() {
+        return PathBuf::from(trimmed);
+    }
+    if let Some(dir) = cache_dir.filter(|d| !d.as_os_str().is_empty()) {
+        return dir.join("torrent-cache");
+    }
+    if let Some(dir) = data_dir.filter(|d| !d.as_os_str().is_empty()) {
+        return dir.join("torrent-cache");
+    }
+    std::env::temp_dir().join("ntv-torrent-cache")
+}
+
+/// Validated [`TorrentConfig`] paired with its engine-thread-resolved on-disk cache root.
+///
+/// `nsh_core::cache_dir()` and `nsh_core::data_dir()` are thread-local to the NSH engine thread
+/// and return `None` on Tokio worker threads. Resolving the path once into this type guarantees
+/// every Tokio task and cache query uses the exact same directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTorrentConfig {
+    pub config: TorrentConfig,
+    pub cache_dir: PathBuf,
+}
+
+impl ResolvedTorrentConfig {
+    /// Resolves `config`'s cache directory on the current (NSH engine) thread.
+    pub fn resolve(config: TorrentConfig) -> Self {
+        Self::with_dirs(config, nsh_core::cache_dir(), nsh_core::data_dir())
+    }
+
+    /// Resolves `config`'s cache directory from explicit host directories.
+    pub fn with_dirs(
+        config: TorrentConfig,
+        cache_dir: Option<PathBuf>,
+        data_dir: Option<PathBuf>,
+    ) -> Self {
+        let resolved = resolve_cache_dir_with(&config.cache_dir, cache_dir, data_dir);
+        Self {
+            config,
+            cache_dir: resolved,
+        }
+    }
 
     /// Returns true if switching from `self` to `next` requires rebuilding the `librqbit::Session`.
     pub fn session_needs_restart(&self, next: &Self) -> bool {
-        self.resolved_cache_dir() != next.resolved_cache_dir()
-            || self.dht_enabled != next.dht_enabled
-            || self.utp_enabled != next.utp_enabled
+        self.cache_dir != next.cache_dir
+            || self.config.dht_enabled != next.config.dht_enabled
+            || self.config.utp_enabled != next.config.utp_enabled
     }
 }
 
@@ -364,5 +409,55 @@ mod tests {
             .validate_and_normalize();
             assert!(err.is_err(), "expected error for {bad}");
         }
+    }
+
+    #[test]
+    fn resolves_cache_dir_preferring_explicit_then_cache_dir_then_data_dir_then_temp() {
+        let cache = PathBuf::from("/local/cache");
+        let data = PathBuf::from("/roaming/data");
+
+        // 1. Explicit cache_dir wins over both app dirs.
+        assert_eq!(
+            resolve_cache_dir_with(" /custom/dir ", Some(cache.clone()), Some(data.clone())),
+            PathBuf::from("/custom/dir")
+        );
+
+        // 2. nsh_core::cache_dir() wins over nsh_core::data_dir() when unconfigured.
+        assert_eq!(
+            resolve_cache_dir_with("", Some(cache.clone()), Some(data.clone())),
+            cache.join("torrent-cache")
+        );
+
+        // 3. Falls back to data_dir when cache_dir is absent or empty.
+        assert_eq!(
+            resolve_cache_dir_with("", None, Some(data.clone())),
+            data.join("torrent-cache")
+        );
+        assert_eq!(
+            resolve_cache_dir_with("", Some(PathBuf::new()), Some(data.clone())),
+            data.join("torrent-cache")
+        );
+
+        // 4. Falls back to temp_dir when both are absent.
+        assert_eq!(
+            resolve_cache_dir_with("", None, None),
+            std::env::temp_dir().join("ntv-torrent-cache")
+        );
+    }
+
+    #[test]
+    fn resolved_config_reads_engine_context_cache_dir_over_data_dir() {
+        use nsh_core::element::{AppDirs, EngineContext};
+
+        let mut dirs = AppDirs::default();
+        dirs.cache_dir = Some(PathBuf::from("local-cache-root"));
+        dirs.data_dir = Some(PathBuf::from("roaming-data-root"));
+
+        let _guard = EngineContext::default().with(dirs).enter();
+        let resolved = ResolvedTorrentConfig::resolve(TorrentConfig::default());
+        assert_eq!(
+            resolved.cache_dir,
+            PathBuf::from("local-cache-root").join("torrent-cache")
+        );
     }
 }

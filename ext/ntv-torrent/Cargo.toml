@@ -8,6 +8,7 @@ description = "NTV P2P BitTorrent (librqbit) and External Stremio Streaming Serv
 [workspace]
 
 [dependencies]
+anyhow = "1.0.105"
 getrandom = "0.4"
 librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
 log = "0.4.35"

@@ -12,6 +12,7 @@ mod i18n;
 pub mod magnet;
 pub mod metainfo;
 pub mod server;
+mod storage;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -27,8 +28,9 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, oneshot};
 
 pub use config::{
     CacheUsage, DEFAULT_CACHE_MAX_BYTES, DEFAULT_MAX_UPLOAD_KBPS, DEFAULT_PEER_LIMIT,
-    ExternalServerStatus, StartStreamRequest, StreamHandle, TorrentConfig, TorrentFileItem,
-    TorrentInspection, TorrentMode, TorrentState, TorrentStats, ensure_rustls_crypto_provider,
+    ExternalServerStatus, ResolvedTorrentConfig, StartStreamRequest, StreamHandle, TorrentConfig,
+    TorrentFileItem, TorrentInspection, TorrentMode, TorrentState, TorrentStats,
+    ensure_rustls_crypto_provider,
 };
 
 use crate::{engine::EmbeddedEngine, external::ExternalManager, i18n::tr};
@@ -39,10 +41,10 @@ fn native(registry: &mut Registry) {
     registry.module::<Torrent>();
 }
 
-/// Active configuration stored outside [`TorrentRuntime`] so `Torrent.configure` on app launch
-/// does not spin up Tokio worker threads or `librqbit`.
-static ACTIVE_CONFIG: LazyLock<RwLock<TorrentConfig>> =
-    LazyLock::new(|| RwLock::new(TorrentConfig::default()));
+/// Active configuration (with engine-thread-resolved cache path) stored outside [`TorrentRuntime`]
+/// so `Torrent.configure` on app launch does not spin up Tokio worker threads or `librqbit`.
+static ACTIVE_CONFIG: LazyLock<RwLock<Option<ResolvedTorrentConfig>>> =
+    LazyLock::new(|| RwLock::new(None));
 
 /// Lazily initialized Tokio runtime and backend managers.
 static RUNTIME: OnceLock<Result<TorrentRuntime, String>> = OnceLock::new();
@@ -176,8 +178,17 @@ fn trigger_cancel(token: &str) {
     }
 }
 
-fn current_config() -> TorrentConfig {
-    ACTIVE_CONFIG.read().map(|g| g.clone()).unwrap_or_default()
+/// Returns the active resolved configuration, resolving default paths on the caller's engine
+/// thread if `Torrent.configure` has not been called yet.
+fn current_config() -> ResolvedTorrentConfig {
+    if let Some(existing) = ACTIVE_CONFIG.read().ok().and_then(|g| g.clone()) {
+        return existing;
+    }
+    let resolved = ResolvedTorrentConfig::resolve(TorrentConfig::default());
+    if let Ok(mut guard) = ACTIVE_CONFIG.write() {
+        return guard.get_or_insert_with(|| resolved).clone();
+    }
+    resolved
 }
 
 /// Runs `fut` inside [`TorrentRuntime`]'s Tokio executor and bridges the result back to NSH's
@@ -228,21 +239,24 @@ pub struct Torrent;
 impl Torrent {
     /// Applies P2P engine and external streaming server configuration.
     ///
-    /// Lazily skips initializing the Tokio runtime when no P2P session is active yet.
+    /// Resolves the on-disk cache directory synchronously on the NSH engine thread (where
+    /// `nsh_core::cache_dir()` / `nsh_core::data_dir()` are populated) and lazily skips
+    /// initializing the Tokio runtime when no P2P session is active yet.
     pub async fn configure(config: TorrentConfig) -> Result<(), String> {
         let normalized = config.validate_and_normalize()?;
+        let resolved = ResolvedTorrentConfig::resolve(normalized);
         {
             let mut guard = ACTIVE_CONFIG
                 .write()
                 .map_err(|_| tr!("torrent.operation_failed", reason = "config lock poisoned"))?;
-            *guard = normalized.clone();
+            *guard = Some(resolved.clone());
         }
         if let Some(rt) = TorrentRuntime::get_if_initialized() {
             let embedded = Arc::clone(&rt.embedded);
             run_on_tokio(None, async move {
                 let mut guard = embedded.lock().await;
                 if let Some(engine) = guard.as_mut() {
-                    engine.apply_config(normalized).await?;
+                    engine.apply_config(resolved).await?;
                 }
                 Ok(())
             })
@@ -272,7 +286,9 @@ impl Torrent {
                 TorrentMode::External => {
                     let external = Arc::clone(&rt.external);
                     let mut guard = external.lock().await;
-                    guard.start_stream_resolved(&req, target, &config).await
+                    guard
+                        .start_stream_resolved(&req, target, &config.config)
+                        .await
                 }
             }
         })
@@ -436,12 +452,12 @@ impl Torrent {
                 if let Some(engine) = guard.as_ref() {
                     engine.cache_usage()
                 } else {
-                    cache::compute_cache_usage(&config.resolved_cache_dir(), config.cache_max_bytes)
+                    cache::compute_cache_usage(&config.cache_dir, config.config.cache_max_bytes)
                 }
             })
             .await;
         }
-        cache::compute_cache_usage(&config.resolved_cache_dir(), config.cache_max_bytes)
+        cache::compute_cache_usage(&config.cache_dir, config.config.cache_max_bytes)
     }
 
     /// Deletes all cached torrent files on disk (stopping any active embedded handles first).
@@ -456,14 +472,14 @@ impl Torrent {
                     engine.clear_cache().await
                 } else {
                     let empty = HashSet::new();
-                    cache::clear_cache_dir(&config.resolved_cache_dir(), &empty)?;
+                    cache::clear_cache_dir(&config.cache_dir, &empty)?;
                     Ok(())
                 }
             })
             .await;
         }
         let empty = HashSet::new();
-        cache::clear_cache_dir(&config.resolved_cache_dir(), &empty)?;
+        cache::clear_cache_dir(&config.cache_dir, &empty)?;
         Ok(())
     }
 
@@ -502,6 +518,8 @@ mod tests {
     };
 
     use super::*;
+
+    static TEST_CONFIG_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
 
     #[test]
     fn native_module_registers_all_torrent_functions() {
@@ -550,6 +568,7 @@ mod tests {
 
     #[tokio::test]
     async fn public_module_external_end_to_end_and_cache_apis() {
+        let _lock = TEST_CONFIG_LOCK.lock().await;
         let mut rnd = [0u8; 8];
         getrandom::fill(&mut rnd).unwrap();
         let suffix: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
@@ -712,5 +731,39 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn configure_resolves_cache_dir_on_engine_thread_for_background_workers() {
+        use nsh_core::element::{AppDirs, EngineContext};
+
+        let mut rnd = [0u8; 8];
+        getrandom::fill(&mut rnd).unwrap();
+        let suffix: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+        let root = std::env::temp_dir().join(format!("ntv-torrent-ctx-{suffix}"));
+        let cache_root = root.join("local-cache");
+        let data_root = root.join("roaming-data");
+
+        let mut dirs = AppDirs::default();
+        dirs.cache_dir = Some(cache_root.clone());
+        dirs.data_dir = Some(data_root);
+
+        // Configure synchronously on a thread with an active EngineContext, then read from a fresh
+        // background thread with no EngineContext (simulating Tokio workers).
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _lock = rt.block_on(TEST_CONFIG_LOCK.lock());
+        {
+            let _guard = EngineContext::default().with(dirs).enter();
+            rt.block_on(Torrent::configure(TorrentConfig::default()))
+                .unwrap();
+        }
+
+        let off_thread = std::thread::spawn(current_config).join().unwrap();
+        assert_eq!(off_thread.cache_dir, cache_root.join("torrent-cache"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

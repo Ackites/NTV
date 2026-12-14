@@ -16,6 +16,7 @@ use std::{
 };
 
 use librqbit::dht::Id20;
+use librqbit::storage::StorageFactoryExt;
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListenerMode,
     ListenerOptions, ManagedTorrent, Session, SessionOptions, TorrentStats as RqbitStats,
@@ -26,13 +27,14 @@ use tokio::time::timeout;
 use crate::{
     cache,
     config::{
-        CacheUsage, StartStreamRequest, StreamHandle, TorrentConfig, TorrentInspection,
-        TorrentMode, TorrentState, TorrentStats, ensure_rustls_crypto_provider,
+        CacheUsage, ResolvedTorrentConfig, StartStreamRequest, StreamHandle, TorrentConfig,
+        TorrentInspection, TorrentMode, TorrentState, TorrentStats, ensure_rustls_crypto_provider,
     },
     i18n::tr,
     magnet::{self, ParsedMagnet, TorrentFileEntry},
     metainfo::{self, CachedTorrent, ResolvedStreamTarget},
     server::{LoopbackServer, OpenedStream, StreamOpenError, StreamOpenFuture, StreamSource},
+    storage::SanitizingStorageFactory,
 };
 
 /// Maximum time spent waiting for magnet metadata before surfacing a timeout error.
@@ -97,7 +99,7 @@ impl StreamSource for TorrentStreamSource {
 
 /// Stateful embedded P2P engine holding a lazy `librqbit::Session` and loopback Range server.
 pub struct EmbeddedEngine {
-    config: TorrentConfig,
+    config: ResolvedTorrentConfig,
     session: Option<Arc<Session>>,
     server: Option<LoopbackServer>,
     handles: HashMap<String, EmbeddedHandle>,
@@ -105,7 +107,7 @@ pub struct EmbeddedEngine {
 }
 
 impl EmbeddedEngine {
-    pub fn new(config: TorrentConfig) -> Self {
+    pub fn new(config: ResolvedTorrentConfig) -> Self {
         Self {
             config,
             session: None,
@@ -117,7 +119,7 @@ impl EmbeddedEngine {
 
     /// Applies updated configuration dynamically (rate limit & cache budget immediately;
     /// tears down the `Session` only when `cache_dir`, `dht_enabled`, or `utp_enabled` change).
-    pub async fn apply_config(&mut self, next: TorrentConfig) -> Result<(), String> {
+    pub async fn apply_config(&mut self, next: ResolvedTorrentConfig) -> Result<(), String> {
         let needs_restart = self.config.session_needs_restart(&next);
         self.config = next;
 
@@ -126,13 +128,10 @@ impl EmbeddedEngine {
         } else if let Some(session) = &self.session {
             session
                 .ratelimits
-                .set_upload_bps(self.config.upload_limit_bps());
+                .set_upload_bps(self.config.config.upload_limit_bps());
         }
 
-        let protected = self.protected_info_hashes(None);
-        let cache_dir = self.config.resolved_cache_dir();
-        let max_bytes = self.config.cache_max_bytes;
-        let _ = cache::evict_lru(&cache_dir, max_bytes, &protected);
+        self.evict_cache(None).await;
         Ok(())
     }
 
@@ -210,7 +209,6 @@ impl EmbeddedEngine {
         let id20 = parse_id20(&built.info_hash)?;
 
         let session = self.ensure_session().await?;
-        let cache_dir = self.config.resolved_cache_dir();
 
         // Single active streaming torrent policy: pause the previously active torrent if switching.
         if let Some(prev_id) = self.active_handle_id.as_deref()
@@ -221,13 +219,12 @@ impl EmbeddedEngine {
             log::warn!("ntv-torrent: pausing previous torrent failed: {err:#}");
         }
 
-        // Evict oldest inactive cache entries before adding new data, protecting the incoming hash.
-        let protected = self.protected_info_hashes(Some(&built.info_hash));
-        if let Ok(report) = cache::evict_lru(&cache_dir, self.config.cache_max_bytes, &protected) {
-            self.forget_evicted(&session, &report.evicted).await;
-        }
+        // Evict oldest inactive cache entries before adding new data, deleting them from the
+        // session first so open file handles close before removing directories on Windows.
+        self.evict_cache(Some(&built.info_hash)).await;
 
-        let peer_limit = (self.config.peer_limit > 0).then_some(self.config.peer_limit as usize);
+        let peer_limit =
+            (self.config.config.peer_limit > 0).then_some(self.config.config.peer_limit as usize);
         let initial_peers = (!built.initial_peers.is_empty()).then(|| built.initial_peers.clone());
 
         let (torrent, file_idx) = if let Some(existing) = session.get(TorrentIdOrHash::Hash(id20)) {
@@ -432,11 +429,7 @@ impl EmbeddedEngine {
         let short_hash = &info_hash[..8];
         let handle_id = format!("emb-{seq}-{short_hash}");
 
-        let _ = cache::touch_entry(
-            &self.config.resolved_cache_dir(),
-            &info_hash,
-            cache::now_unix_ms(),
-        );
+        let _ = cache::touch_entry(&self.config.cache_dir, &info_hash, cache::now_unix_ms());
 
         let entry = EmbeddedHandle {
             handle_id: handle_id.clone(),
@@ -514,11 +507,7 @@ impl EmbeddedEngine {
             .await
             .map_err(|e| tr!("torrent.operation_failed", reason = e))?;
         self.active_handle_id = Some(handle_id.to_owned());
-        let _ = cache::touch_entry(
-            &self.config.resolved_cache_dir(),
-            &target_hash,
-            cache::now_unix_ms(),
-        );
+        let _ = cache::touch_entry(&self.config.cache_dir, &target_hash, cache::now_unix_ms());
         Ok(())
     }
 
@@ -547,23 +536,15 @@ impl EmbeddedEngine {
                 {
                     log::warn!("ntv-torrent: session delete failed: {err:#}");
                 }
-                let _ = cache::remove_entry(&self.config.resolved_cache_dir(), &handle.info_hash);
+                let _ = cache::remove_entry(&self.config.cache_dir, &handle.info_hash);
             } else if !still_referenced {
                 let _ = session.pause(&handle.torrent).await;
             }
         } else if delete_files {
-            let _ = cache::remove_entry(&self.config.resolved_cache_dir(), &handle.info_hash);
+            let _ = cache::remove_entry(&self.config.cache_dir, &handle.info_hash);
         }
 
-        let protected = self.protected_info_hashes(None);
-        if let Ok(report) = cache::evict_lru(
-            &self.config.resolved_cache_dir(),
-            self.config.cache_max_bytes,
-            &protected,
-        ) && let Some(session) = self.session.as_ref().cloned()
-        {
-            self.forget_evicted(&session, &report.evicted).await;
-        }
+        self.evict_cache(None).await;
 
         Ok(())
     }
@@ -575,10 +556,7 @@ impl EmbeddedEngine {
 
     /// Reports current disk cache usage and limit.
     pub fn cache_usage(&self) -> Result<CacheUsage, String> {
-        cache::compute_cache_usage(
-            &self.config.resolved_cache_dir(),
-            self.config.cache_max_bytes,
-        )
+        cache::compute_cache_usage(&self.config.cache_dir, self.config.config.cache_max_bytes)
     }
 
     /// Stops all managed torrents and removes all cached torrent files on disk.
@@ -595,7 +573,7 @@ impl EmbeddedEngine {
             }
         }
         let empty = HashSet::new();
-        cache::clear_cache_dir(&self.config.resolved_cache_dir(), &empty)?;
+        cache::clear_cache_dir(&self.config.cache_dir, &empty)?;
         Ok(())
     }
 
@@ -605,12 +583,12 @@ impl EmbeddedEngine {
         }
 
         ensure_rustls_crypto_provider();
-        let cache_dir = self.config.resolved_cache_dir();
+        let cache_dir = self.config.cache_dir.clone();
         tokio::fs::create_dir_all(&cache_dir)
             .await
             .map_err(|e| tr!("torrent.cache_io_failed", reason = e))?;
 
-        let session = create_session_with_fallback(cache_dir, &self.config).await?;
+        let session = create_session_with_fallback(cache_dir, &self.config.config).await?;
         self.session = Some(Arc::clone(&session));
         Ok(session)
     }
@@ -651,6 +629,26 @@ impl EmbeddedEngine {
         protected
     }
 
+    /// Evicts oldest inactive cache entries by detaching them from the active `librqbit::Session`
+    /// first (closing open file handles) and then deleting their directories on disk.
+    async fn evict_cache(&mut self, incoming: Option<&str>) {
+        let protected = self.protected_info_hashes(incoming);
+        let Ok(candidates) = cache::plan_lru_eviction(
+            &self.config.cache_dir,
+            self.config.config.cache_max_bytes,
+            &protected,
+        ) else {
+            return;
+        };
+        if candidates.is_empty() {
+            return;
+        }
+        if let Some(session) = self.session.as_ref().cloned() {
+            self.forget_evicted(&session, &candidates).await;
+        }
+        let _ = cache::remove_entries(&self.config.cache_dir, &candidates);
+    }
+
     async fn forget_evicted(&mut self, session: &Arc<Session>, evicted: &[String]) {
         if evicted.is_empty() {
             return;
@@ -662,18 +660,28 @@ impl EmbeddedEngine {
             .filter(|h| evicted_set.contains(h.info_hash.as_str()))
             .map(|h| h.handle_id.clone())
             .collect();
+        let mut deleted_hashes = HashSet::new();
         for id in evicted_ids {
             if let Some(h) = self.handles.remove(&id) {
                 if let Some(server) = &self.server {
                     server.revoke(&h.url_token);
                 }
-                let _ = session
-                    .delete(TorrentIdOrHash::Id(h.torrent_id), false)
-                    .await;
+                let EmbeddedHandle {
+                    torrent_id,
+                    info_hash,
+                    torrent,
+                    ..
+                } = h;
+                drop(torrent);
+                if deleted_hashes.insert(info_hash) {
+                    let _ = session.delete(TorrentIdOrHash::Id(torrent_id), false).await;
+                }
             }
         }
         for hash in evicted {
-            if let Ok(id20) = parse_id20(hash) {
+            if !deleted_hashes.contains(hash)
+                && let Ok(id20) = parse_id20(hash)
+            {
                 let _ = session.delete(TorrentIdOrHash::Hash(id20), false).await;
             }
         }
@@ -699,6 +707,7 @@ async fn create_session_with_fallback(
         }),
         fastresume: false,
         persistence: None,
+        default_storage_factory: Some(SanitizingStorageFactory::default().boxed()),
         listen,
         ratelimits: config.limits_config(),
         peer_limit: (config.peer_limit > 0).then_some(config.peer_limit as usize),
@@ -1070,15 +1079,19 @@ mod tests {
         // Keep create_torrent import verified while creating offline seeds.
         let _check_fn = create_torrent;
 
-        let mut engine = EmbeddedEngine::new(TorrentConfig {
-            cache_dir: cache_dir.to_string_lossy().into_owned(),
-            cache_max_bytes: 16 * 1024 * 1024,
-            max_upload_kbps: 256,
-            dht_enabled: false,
-            utp_enabled: false,
-            peer_limit: 16,
-            external_server_url: None,
-        });
+        let mut engine = EmbeddedEngine::new(ResolvedTorrentConfig::with_dirs(
+            TorrentConfig {
+                cache_dir: cache_dir.to_string_lossy().into_owned(),
+                cache_max_bytes: 16 * 1024 * 1024,
+                max_upload_kbps: 256,
+                dht_enabled: false,
+                utp_enabled: false,
+                peer_limit: 16,
+                external_server_url: None,
+            },
+            None,
+            None,
+        ));
 
         let handle_a = add_local_seed_torrent(&mut engine, &file_a).await;
         assert_eq!(handle_a.mode, TorrentMode::Embedded);
@@ -1096,15 +1109,19 @@ mod tests {
 
         // Dynamic upload limit update does not restart session.
         engine
-            .apply_config(TorrentConfig {
-                cache_dir: cache_dir.to_string_lossy().into_owned(),
-                cache_max_bytes: 16 * 1024 * 1024,
-                max_upload_kbps: 1024,
-                dht_enabled: false,
-                utp_enabled: false,
-                peer_limit: 16,
-                external_server_url: None,
-            })
+            .apply_config(ResolvedTorrentConfig::with_dirs(
+                TorrentConfig {
+                    cache_dir: cache_dir.to_string_lossy().into_owned(),
+                    cache_max_bytes: 16 * 1024 * 1024,
+                    max_upload_kbps: 1024,
+                    dht_enabled: false,
+                    utp_enabled: false,
+                    peer_limit: 16,
+                    external_server_url: None,
+                },
+                None,
+                None,
+            ))
             .await
             .unwrap();
         assert_eq!(
@@ -1179,15 +1196,19 @@ mod tests {
         assert_eq!(inspection.files.len(), 3);
         assert_eq!(inspection.default_file_idx, Some(2));
 
-        let mut engine = EmbeddedEngine::new(TorrentConfig {
-            cache_dir: cache_dir.to_string_lossy().into_owned(),
-            cache_max_bytes: 16 * 1024 * 1024,
-            max_upload_kbps: 256,
-            dht_enabled: false,
-            utp_enabled: false,
-            peer_limit: 8,
-            external_server_url: None,
-        });
+        let mut engine = EmbeddedEngine::new(ResolvedTorrentConfig::with_dirs(
+            TorrentConfig {
+                cache_dir: cache_dir.to_string_lossy().into_owned(),
+                cache_max_bytes: 16 * 1024 * 1024,
+                max_upload_kbps: 256,
+                dht_enabled: false,
+                utp_enabled: false,
+                peer_limit: 8,
+                external_server_url: None,
+            },
+            None,
+            None,
+        ));
 
         // 2. Start stream with ONLY info_hash (no torrent_bytes_base64, DHT disabled):
         //    succeeds immediately via AddTorrent::from_bytes from the LRU cache!
@@ -1255,5 +1276,114 @@ mod tests {
         engine.stop(&handle.handle_id, true).await.unwrap();
         engine.stop(&ep1.handle_id, true).await.unwrap();
         engine.stop(&priv_handle.handle_id, true).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sanitizing_storage_handles_windows_invalid_torrent_filenames_and_evicts_session_first()
+    {
+        let scratch = Scratch::new("win-names");
+        let cache_dir = scratch.0.join("cache");
+
+        // Multi-file torrent with Windows-forbidden characters, reserved DOS names, trailing dots,
+        // and sanitization collisions.
+        let bytes = crate::metainfo::test_helpers::build_multi_file_torrent(
+            "Show: Special?",
+            &[
+                crate::metainfo::test_helpers::SyntheticFile {
+                    path: &["Season: 1...", "CON.mkv"],
+                    length: 32_768,
+                    attr: None,
+                },
+                crate::metainfo::test_helpers::SyntheticFile {
+                    path: &["Season? 1   ", "ep:1.mkv"],
+                    length: 65_536,
+                    attr: None,
+                },
+                crate::metainfo::test_helpers::SyntheticFile {
+                    path: &["Season_ 1", "ep?1.mkv"],
+                    length: 49_152,
+                    attr: None,
+                },
+            ],
+            None,
+            &[],
+            false,
+        );
+        let b64 = crate::metainfo::test_helpers::encode_base64(&bytes);
+        let parsed = metainfo::parse_torrent_bytes(&bytes).unwrap();
+
+        let mut engine = EmbeddedEngine::new(ResolvedTorrentConfig::with_dirs(
+            TorrentConfig {
+                cache_dir: cache_dir.to_string_lossy().into_owned(),
+                cache_max_bytes: 16 * 1024 * 1024,
+                max_upload_kbps: 256,
+                dht_enabled: false,
+                utp_enabled: false,
+                peer_limit: 8,
+                external_server_url: None,
+            },
+            None,
+            None,
+        ));
+
+        let handle = engine
+            .start_stream(&StartStreamRequest {
+                mode: TorrentMode::Embedded,
+                info_hash: String::new(),
+                file_idx: Some(0),
+                torrent_bytes_base64: Some(b64),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        // Original display filename is preserved for UI while on-disk file is sanitized.
+        assert_eq!(handle.file_name, "CON.mkv");
+        let torrent_dir = cache_dir.join(&parsed.info_hash);
+        assert!(torrent_dir.join("Season_ 1").join("_CON.mkv").exists());
+        assert!(torrent_dir.join("Season_ 1").join("ep_1.mkv").exists());
+        assert!(torrent_dir.join("Season_ 1").join("ep_1_2.mkv").exists());
+
+        // Write dummy bytes into the cached directory, stop without deleting, then shrink budget
+        // to trigger eviction via apply_config: session must forget the torrent before dir removal.
+        engine.stop(&handle.handle_id, false).await.unwrap();
+        fs::write(torrent_dir.join("payload.bin"), vec![0xAA; 4096]).unwrap();
+
+        let id20 = parse_id20(&parsed.info_hash).unwrap();
+        assert!(
+            engine
+                .session
+                .as_ref()
+                .unwrap()
+                .get(TorrentIdOrHash::Hash(id20))
+                .is_some()
+        );
+
+        engine
+            .apply_config(ResolvedTorrentConfig::with_dirs(
+                TorrentConfig {
+                    cache_dir: cache_dir.to_string_lossy().into_owned(),
+                    cache_max_bytes: 1,
+                    max_upload_kbps: 256,
+                    dht_enabled: false,
+                    utp_enabled: false,
+                    peer_limit: 8,
+                    external_server_url: None,
+                },
+                None,
+                None,
+            ))
+            .await
+            .unwrap();
+
+        assert!(
+            engine
+                .session
+                .as_ref()
+                .unwrap()
+                .get(TorrentIdOrHash::Hash(id20))
+                .is_none(),
+            "evicted torrent must be removed from the active librqbit session"
+        );
+        assert!(!torrent_dir.exists(), "evicted directory must be removed");
     }
 }

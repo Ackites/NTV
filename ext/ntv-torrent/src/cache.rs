@@ -63,23 +63,22 @@ pub fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Removes the least-recently-used inactive torrent folders until total bytes `<= max_bytes`.
+/// Plans which least-recently-used inactive torrent folders should be evicted to bring total
+/// disk usage `<= max_bytes`, without modifying the filesystem.
 ///
-/// Any folder name present in `protected` is never removed, even if it alone exceeds `max_bytes`.
-pub fn evict_lru(
+/// Callers that hold an active `librqbit::Session` should delete the returned infoHashes from
+/// the session first (releasing open file handles) before calling [`remove_entries`].
+pub fn plan_lru_eviction(
     cache_dir: &Path,
     max_bytes: u64,
     protected: &HashSet<String>,
-) -> Result<EvictionReport, String> {
+) -> Result<Vec<String>, String> {
     let mut entries = scan_entries(cache_dir)?;
     let mut total_bytes = entries
         .iter()
         .fold(0u64, |acc, e| acc.saturating_add(e.bytes));
     if total_bytes <= max_bytes {
-        return Ok(EvictionReport {
-            evicted: Vec::new(),
-            remaining_bytes: total_bytes,
-        });
+        return Ok(Vec::new());
     }
 
     // Oldest first; deterministic tie-breaker on folder name.
@@ -89,10 +88,7 @@ pub fn evict_lru(
             .then_with(|| a.name.cmp(&b.name))
     });
 
-    let mut index = read_lru_index(cache_dir);
-    let mut evicted = Vec::new();
-    let mut index_dirty = false;
-
+    let mut candidates = Vec::new();
     for entry in entries {
         if total_bytes <= max_bytes {
             break;
@@ -100,28 +96,64 @@ pub fn evict_lru(
         if protected.contains(&entry.name) {
             continue;
         }
-        let path = cache_dir.join(&entry.name);
+        total_bytes = total_bytes.saturating_sub(entry.bytes);
+        candidates.push(entry.name);
+    }
+    Ok(candidates)
+}
+
+/// Removes the specified torrent cache subdirectories and prunes their timestamps from the LRU index.
+pub fn remove_entries(cache_dir: &Path, names: &[String]) -> Result<EvictionReport, String> {
+    if names.is_empty() {
+        let usage = compute_cache_usage(cache_dir, 0)?;
+        return Ok(EvictionReport {
+            evicted: Vec::new(),
+            remaining_bytes: usage.bytes,
+        });
+    }
+
+    let mut index = read_lru_index(cache_dir);
+    let mut evicted = Vec::with_capacity(names.len());
+    let mut index_dirty = false;
+
+    for name in names {
+        let path = cache_dir.join(name);
         if let Err(err) = fs::remove_dir_all(&path)
             && err.kind() != ErrorKind::NotFound
         {
             log::warn!("ntv-torrent: failed to evict cache entry {:?}: {err}", path);
             continue;
         }
-        total_bytes = total_bytes.saturating_sub(entry.bytes);
-        if index.remove(&entry.name).is_some() {
+        if index.remove(name).is_some() {
             index_dirty = true;
         }
-        evicted.push(entry.name);
+        evicted.push(name.clone());
     }
 
     if index_dirty {
         let _ = write_lru_index(cache_dir, &index);
     }
 
+    let remaining_bytes = scan_entries(cache_dir)?
+        .iter()
+        .fold(0u64, |acc, e| acc.saturating_add(e.bytes));
     Ok(EvictionReport {
         evicted,
-        remaining_bytes: total_bytes,
+        remaining_bytes,
     })
+}
+
+/// Removes the least-recently-used inactive torrent folders until total bytes `<= max_bytes`.
+///
+/// Any folder name present in `protected` is never removed, even if it alone exceeds `max_bytes`.
+#[cfg(test)]
+pub fn evict_lru(
+    cache_dir: &Path,
+    max_bytes: u64,
+    protected: &HashSet<String>,
+) -> Result<EvictionReport, String> {
+    let candidates = plan_lru_eviction(cache_dir, max_bytes, protected)?;
+    remove_entries(cache_dir, &candidates)
 }
 
 /// Deletes a single torrent cache folder and forgets its LRU timestamp.
@@ -264,9 +296,8 @@ fn write_lru_index(cache_dir: &Path, index: &BTreeMap<String, u64>) -> Result<()
         serde_json::to_string(index).map_err(|e| tr!("torrent.cache_io_failed", reason = e))?;
     fs::write(&tmp, data).map_err(|e| tr!("torrent.cache_io_failed", reason = e))?;
     if let Err(err) = fs::rename(&tmp, &path) {
-        // On Windows `rename` fails if destination exists; overwrite safely.
-        let _ = fs::remove_file(&path);
-        fs::rename(&tmp, &path).map_err(|_| tr!("torrent.cache_io_failed", reason = err))?;
+        let _ = fs::remove_file(&tmp);
+        return Err(tr!("torrent.cache_io_failed", reason = err));
     }
     Ok(())
 }
@@ -353,5 +384,28 @@ mod tests {
         assert_eq!(report.remaining_bytes, 1000);
         assert!(tmp.0.join(active).exists());
         assert!(!tmp.0.join(inactive).exists());
+    }
+
+    #[test]
+    fn plan_lru_eviction_is_read_only_and_overwrite_index_is_atomic() {
+        let tmp = TempDir::new("lru-plan");
+        let a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        write_entry(&tmp.0, a, 500, 100);
+        write_entry(&tmp.0, b, 500, 200);
+        // Repeated touches overwrite `.ntv_lru.json` atomically without leaving `.tmp`.
+        touch_entry(&tmp.0, b, 250).unwrap();
+        assert!(!tmp.0.join(".ntv_lru.json.tmp").exists());
+
+        let candidates = plan_lru_eviction(&tmp.0, 600, &HashSet::new()).unwrap();
+        assert_eq!(candidates, vec![a.to_owned()]);
+        assert!(tmp.0.join(a).exists(), "planning must not remove dirs");
+
+        let report = remove_entries(&tmp.0, &candidates).unwrap();
+        assert_eq!(report.evicted, vec![a.to_owned()]);
+        assert_eq!(report.remaining_bytes, 500);
+        assert!(!tmp.0.join(a).exists());
+        assert!(tmp.0.join(b).exists());
     }
 }
