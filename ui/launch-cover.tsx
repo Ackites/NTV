@@ -6,10 +6,11 @@
 // Motion lands at once where the system asks for reduced animation.
 import { createMotion, effect, Image, signal, View } from "nsh";
 import logo from "../assets/launch/logo@3x.png";
+import { FORM } from "./layout";
 import { DURATION, EASE } from "./motion";
 
-/** Covering → leaving → unmounted, one way only. */
-const phase = signal<"shown" | "leaving" | "gone">("shown");
+/** Covering → leaving → unmounted, one way only (skipped immediately on desktop where there is no mobile splash screen). */
+const phase = signal<"shown" | "leaving" | "gone">(FORM === "desktop" ? "gone" : "shown");
 
 /** The first screen is ready: it leaves (only the first call counts). */
 export function hideLaunchCover() {

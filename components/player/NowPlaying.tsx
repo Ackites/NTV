@@ -5,11 +5,11 @@ import { Text, View } from "nsh";
 import type { MediaDetail } from "ntv-native";
 import { refererFor } from "../../store/plugins";
 import type { MediaSnapshot } from "../../store/snapshot";
-import { Artwork, GUTTER_X, TABLET } from "../../ui";
+import { Artwork, FORM, GUTTER_X } from "../../ui";
 import { mediaCaption } from "../MediaTiles";
 
-/** The poster width: w-20 on a phone and w-24 on a tablet. */
-const POSTER = TABLET ? "w-24" : "w-20";
+/** The poster width: w-20 on a phone and w-24 on tablet and desktop. */
+const POSTER = FORM === "phone" ? "w-20" : "w-24";
 
 export function NowPlaying(props: {
   media: MediaSnapshot;

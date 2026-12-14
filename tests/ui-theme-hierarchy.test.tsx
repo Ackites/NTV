@@ -5,9 +5,7 @@
 // - TorrentOpen keeps a single primary commit by demoting "Inspect" to secondary once a playable result renders.
 // - Tablet Settings sidebar back button shares the neutral ghost style of standard Page headers.
 import { expect, test } from "nsh/test";
-import { DOUBAN_NETWORK, HISTORY, makePlugin, openApp, openMine, subscribed } from "./fixtures";
-
-const TABLET = { width: 1280, height: 800, modules: { nsh: { "platform.idiom": "pad" } } };
+import { DOUBAN_NETWORK, HISTORY, makePlugin, openApp, openMine, subscribed, TABLET } from "./fixtures";
 
 const LIGHT_THEME = makePlugin({
   id: "test-light",

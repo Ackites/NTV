@@ -8,7 +8,20 @@ export { Icon, ICON_NAMES } from "./icon";
 export type { IconName } from "./icon";
 export { dismissKeyboard, Pressable, TAP_THROUGH } from "./interaction";
 export { hideLaunchCover, LaunchCover } from "./launch-cover";
-export { canPullToRefresh, compactGrid, GUTTER, GUTTER_MX, GUTTER_X, PAGE_END, posterColumns, READABLE, TABLET, wideLayout } from "./layout";
+export {
+  canPullToRefresh,
+  compactGrid,
+  DESKTOP_TITLE_BAR_HEIGHT,
+  FORM,
+  type FormFactor,
+  GUTTER,
+  GUTTER_MX,
+  GUTTER_X,
+  PAGE_END,
+  posterColumns,
+  READABLE,
+  wideLayout,
+} from "./layout";
 export { createLightboxPrefix, LightboxHost, LightboxImage } from "./lightbox";
 export { hasMarkdownContent, Markdown } from "./markdown";
 export type { MarkdownProps } from "./markdown";

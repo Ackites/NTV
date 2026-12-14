@@ -69,6 +69,7 @@ import {
 import { createStremioSubtitleLoader } from "../lib/stremio-subtitles";
 import { darkWhile } from "../lib/theme";
 import { nav, type StremioPlayerContext } from "../nav";
+import { canCast, canDownloadMedia } from "../store/capabilities";
 import { castPause, castPlay, castSeek, castStatus, castVolume } from "../store/cast";
 import { fetchDetail } from "../store/catalog";
 import { completedDownloadFor, downloadedSourceName } from "../store/downloads";
@@ -78,7 +79,7 @@ import { imageReferer, pluginById } from "../store/plugins";
 import type { MediaSnapshot } from "../store/snapshot";
 import { addonByInstanceId, enabledStremioAddons } from "../store/stremio";
 import { activeTorrentHandle, stopActiveTorrent } from "../store/torrent";
-import { Button, Chip, createFeedback, createSelector, Feedback, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, PanelSection, SectionHeader, Spinner, TABLET, wideLayout } from "../ui";
+import { Button, Chip, createFeedback, createSelector, Feedback, FORM, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, PanelSection, SectionHeader, Spinner, wideLayout } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
@@ -91,8 +92,8 @@ const SUBTITLE_INSET_CHAPTERS = 96;
 /** Brief null gap (ms) when reloading an overridden stream after a playback error. */
 const RELOAD_GAP = 50;
 
-/** Not full screen on a phone locks portrait, since merely releasing a landscape lock would leave it sideways without a gravity sensor (or with auto-rotate turned off). A tablet is not locked. */
-const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = TABLET ? undefined : ["portrait"];
+/** Not full screen on a phone locks portrait, since merely releasing a landscape lock would leave it sideways without a gravity sensor (or with auto-rotate turned off). Tablets and desktops are not orientation-locked. */
+const WINDOWED_ORIENTATIONS: ("portrait" | "landscape")[] | undefined = FORM === "phone" ? ["portrait"] : undefined;
 const LANDSCAPE_ORIENTATIONS: ("portrait" | "landscape")[] = ["landscape"];
 const ASPECT_VIDEO = { aspectRatio: 16 / 9 } as const;
 const FILL_ABSOLUTE = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
@@ -280,8 +281,8 @@ export function Player(props: {
   const landscape = computed(() => !fullscreen() && wideLayout());
   /** A portrait window: a phone or an upright tablet not full screen (the video stays at the top while the content below scrolls). */
   const portrait = computed(() => !fullscreen() && !wideLayout());
-  /** Which side the panel comes from: the right in full screen and on a tablet (covering no video) and the bottom on an upright phone. */
-  const panelSide = computed<"right" | "bottom">(() => (fullscreen() || TABLET ? "right" : "bottom"));
+  /** Which side the panel comes from: the right in full screen, on a tablet, or on desktop (covering no video) and the bottom on an upright phone. */
+  const panelSide = computed<"right" | "bottom">(() => (fullscreen() || FORM !== "phone" ? "right" : "bottom"));
   const controls = signal(true);
   const locked = signal(false);
   const panel = signal<"settings" | "episodes" | "download" | "cast" | "streams" | null>(null);
@@ -808,6 +809,8 @@ export function Player(props: {
   };
 
   const openPanel = (which: "settings" | "episodes" | "download" | "cast" | "streams") => {
+    if (which === "cast" && !canCast()) return;
+    if (which === "download" && !canDownloadMedia()) return;
     panel.set(which);
     controls.set(true);
     clearTimeout(hideTimer);
@@ -905,7 +908,7 @@ export function Player(props: {
       enabledStremioAddons().some((a) => a.manifest.resources.some((r) => r.name === "stream")),
   );
 
-  const canDownload = computed(() => !isLive() && stremioCtx() === null && props.instance !== "torrent");
+  const canDownload = computed(() => canDownloadMedia() && !isLive() && stremioCtx() === null && props.instance !== "torrent");
   const hasChapters = computed(() => !isLive() && session.duration() > 0 && session.chapters().length > 1);
   const showTorrentHud = computed(
     () =>
@@ -1250,11 +1253,13 @@ export function Player(props: {
                           onPress={() => openStreamSwitcher()}
                         />
                       </If>
-                      <IconButton icon="cast" label={t("player.cast")} variant="video" size="sm" onPress={() => openPanel("cast")} />
+                      <If when={canCast()}>
+                        <IconButton icon="cast" label={t("player.cast")} variant="video" size="sm" onPress={() => openPanel("cast")} />
+                      </If>
                     </>
                   }
                   onBack={back}
-                  back={fullscreen() || !TABLET ? "button" : "slot"}
+                  back={fullscreen() || FORM === "phone" ? "button" : "slot"}
                   onTogglePaused={session.togglePaused}
                   onSkip={session.skipBy}
                   onNext={handleNext}
@@ -1287,7 +1292,7 @@ export function Player(props: {
                 <CastOverlay
                   title={props.media.title}
                   fullscreen={fullscreen()}
-                  back={fullscreen() || !TABLET ? "button" : "slot"}
+                  back={fullscreen() || FORM === "phone" ? "button" : "slot"}
                   onBack={back}
                   onStop={casting.end}
                   onSettings={hasCastSettings() ? () => openPanel("settings") : undefined}
@@ -1295,8 +1300,8 @@ export function Player(props: {
                   onToggleFullscreen={toggleFullscreen}
                 />
               </If>
-              {/* A tablet outside full screen: a back button always shown, pinned to the video's top left (the controls leave room for it); on a phone it is only in the controls */}
-              <If when={TABLET && !fullscreen()}>
+              {/* On tablet and desktop outside full screen: a back button always shown, pinned to the video's top left (the controls leave room for it); on a phone it is only in the controls */}
+              <If when={FORM !== "phone" && !fullscreen()}>
                 <View class="absolute left-3 top-2">
                   <IconButton icon="back" label={t("common.back")} variant="video" size="sm" onPress={back} />
                 </View>

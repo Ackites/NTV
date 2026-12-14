@@ -16,9 +16,8 @@ import { fetchHome, fetchList } from "../store/catalog";
 import { pluginById } from "../store/plugins";
 import { type StremioAddonInstance } from "../store/stremio";
 import { addSubscription, removeSubscription } from "../store/subscriptions";
-import { DOUBAN, DOUBAN_NETWORK, makePlugin, openApp, openMine } from "./fixtures";
+import { DESKTOP, DOUBAN, DOUBAN_NETWORK, makePlugin, openApp, openMine, TABLET } from "./fixtures";
 
-const TABLET = { width: 1280, height: 800, modules: { nsh: { "platform.idiom": "pad" } } };
 const CINEMETA_BASE = "https://cinemeta.example";
 const CINEMETA_URL = `${CINEMETA_BASE}/manifest.json`;
 
@@ -257,7 +256,7 @@ test("CatalogBrowse: explicit refresh renews the same section and list IDs witho
   });
   let generation = 1;
   const app = await openApp({
-    platform: "windows",
+    ...DESKTOP,
     clock: {},
     storage: multiSubscribed([{ source }]),
     network: {

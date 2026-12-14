@@ -1,7 +1,7 @@
 // Flow tests (phone form): the playback history and the favorites.
 // The shared fake data and stand-ins are in fixtures.ts.
 import { expect, test } from "nsh/test";
-import { DOUBAN_NETWORK, HISTORY, openApp, openShawshank, snap } from "./fixtures";
+import { DESKTOP, DOUBAN_NETWORK, HISTORY, openApp, openShawshank, snap } from "./fixtures";
 
 test("播放历史：首页继续观看，我的页显示条数，历史页列出进度，编辑后删除，删光为空", async () => {
   const app = await openApp({ storage: HISTORY });
@@ -21,8 +21,8 @@ test("播放历史：首页继续观看，我的页显示条数，历史页列�
 });
 
 test("播放历史：删除后可撤销恢复，悬停暂停倒计时，离开后自动消失", async () => {
-  const app = await openApp({ storage: HISTORY, clock: {}, platform: "macos" });
-  await app.press("role:tab[我的]");
+  const app = await openApp({ ...DESKTOP, storage: HISTORY, clock: {} });
+  // On desktop, Playback History is directly reachable in the persistent left sidebar (no phone Mine tab).
   await app.press("播放历史");
   await app.waitFor("测试影片");
   await app.press("role:button[编辑]");

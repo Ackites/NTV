@@ -4,7 +4,8 @@ import { appInfo, Image, Text, View } from "nsh";
 import logo from "../assets/launch/logo@3x.png";
 import { t } from "../lib/i18n";
 import { nav } from "../nav";
-import { appUpdateToOffer, canUpdateApp } from "../store/app-update";
+import { appUpdateToOffer } from "../store/app-update";
+import { canUpdate } from "../store/capabilities";
 import { Badge, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
 
 /** The version for humans, "Version 1.0.0" (the build number only tells the system which is newer and is not shown); empty when the build gives no version. */
@@ -24,7 +25,7 @@ export function About() {
           <If when={versionLabel()}>{(label) => <Text class="text-[15px] text-muted-foreground">{label()}</Text>}</If>
         </View>
         <ListSection>
-          <If when={canUpdateApp()}>
+          <If when={canUpdate()}>
             <ListItem
               title={t("update.title")}
               leading={<IconTile icon="refresh" color="green" />}

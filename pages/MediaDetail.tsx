@@ -47,7 +47,7 @@ import { imageReferer, type Plugin, pluginById } from "../store/plugins";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
 import { subscriptionsLoaded } from "../store/subscriptions";
 import { torrentSettings } from "../store/torrent";
-import { Artwork, Badge, Button, createFeedback, Empty, Feedback, GUTTER_X, IconButton, Page, PAGE_END, pageSignal, Skeleton, TABLET, wideLayout } from "../ui";
+import { Artwork, Badge, Button, createFeedback, Empty, Feedback, FORM, GUTTER_X, IconButton, Page, PAGE_END, pageSignal, Skeleton, wideLayout } from "../ui";
 
 /** The most stills shown. */
 const MAX_STILLS = 12;
@@ -807,7 +807,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
             when={wideLayout()}
             else={
               <>
-                <Artwork src={backdrop()} referer={referer} ratio={TABLET ? 1 : 4 / 5} class="w-full">
+                <Artwork src={backdrop()} referer={referer} ratio={FORM === "phone" ? 4 / 5 : 1} class="w-full">
                   <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={POINTER_NONE} />
                   <View class="absolute inset-x-0 bottom-0 items-center gap-1.5 px-6 pb-3">
                     <HeroHeading {...hero} align="center" />

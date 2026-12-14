@@ -5,6 +5,7 @@ import { downloadCaption } from "../../lib/download-label";
 import { t, tn } from "../../lib/i18n";
 import type { PaneRoute } from "../../nav";
 import { appUpdateToOffer } from "../../store/app-update";
+import { canDownloadMedia } from "../../store/capabilities";
 import { primaryCatalog } from "../../store/catalog";
 import { allDownloads } from "../../store/downloads";
 import { favoritesCount } from "../../store/favorites";
@@ -44,16 +45,18 @@ const countCaption = (n: number) => (n > 0 ? tn("mine.titles", n) : undefined);
 const enabledCaption = (enabled: number, total: number) =>
   total === 0 ? undefined : enabled === total ? t("common.count", { count: total }) : t("mine.enabled", { enabled, total });
 
-/** Content: the playback history, the favorites and the downloads. */
-const CONTENT: MineGroup = {
+/** Content: playback history, favorites, and offline downloads (when supported by the platform). */
+const contentGroup = (): MineGroup => ({
   id: "content",
   title: () => t("mine.group.content"),
   entries: [
     { route: { name: "history" }, title: () => t("mine.history"), icon: "history", color: "blue", caption: () => countCaption(historyCount()) },
     { route: { name: "favorites" }, title: () => t("mine.favorites"), icon: "star", color: "orange", caption: () => countCaption(favoritesCount()) },
-    { route: { name: "downloads" }, title: () => t("mine.downloads"), icon: "download", color: "teal", caption: () => allDownloads().length ? downloadCaption(allDownloads()) : undefined },
+    ...(canDownloadMedia()
+      ? [{ route: { name: "downloads" } as PaneRoute, title: () => t("mine.downloads"), icon: "download" as IconName, color: "teal" as TileColor, caption: () => (allDownloads().length ? downloadCaption(allDownloads()) : undefined) }]
+      : []),
   ],
-};
+});
 
 /**
  * Capabilities: choosing and managing each capability the plugins provide plus the plugins themselves (subscribed where read). Web resolving is an advanced capability left out while no such plugin is installed,
@@ -131,4 +134,4 @@ const OTHERS: MineGroup = {
   ],
 };
 
-export const mineGroups = (): MineGroup[] => [CONTENT, featureGroup(), OTHERS];
+export const mineGroups = (): MineGroup[] => [contentGroup(), featureGroup(), OTHERS];

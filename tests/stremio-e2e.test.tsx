@@ -15,9 +15,7 @@ import {
 import type { CacheUsage, StreamHandle, TorrentConfig, TorrentStats } from "ntv-torrent";
 import { isStremioAddonUrl, isStremioDeepLink } from "../lib/stremio-match";
 import type { StremioAddonInstance } from "../store/stremio";
-import { DOUBAN_NETWORK, openApp } from "./fixtures";
-
-const TABLET = { width: 1280, height: 800, modules: { nsh: { "platform.idiom": "pad" } } };
+import { DOUBAN_NETWORK, openApp, TABLET } from "./fixtures";
 
 const CATALOG_URL = "https://cinema.example/manifest.json";
 const STREAM_URL = "https://streams.example/manifest.json";

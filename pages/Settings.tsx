@@ -10,6 +10,7 @@ import { cleanup, type JSX, Scroll, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { t } from "../lib/i18n";
 import { closeSettings, paneStack, type Route, selectPane } from "../nav";
+import { canDownloadMedia } from "../store/capabilities";
 import { watchDownloads } from "../store/downloads";
 import { IconButton, Page, PAGE_END, PaneLevel, SidebarItem, SidebarSection, sidebarWidth, TAP_THROUGH } from "../ui";
 import { type MineEntry, mineGroups } from "./mine/entries";
@@ -18,7 +19,7 @@ export function Settings(props: {
   /** The route to page mapping (pages/routes), passed in by the caller so the two do not reference each other. */
   render: (route: Route) => JSX.Element;
 }) {
-  cleanup(watchDownloads());
+  if (canDownloadMedia()) cleanup(watchDownloads());
   return (
     <Page title={t("mine.title")} bar="bare">
       <View class="flex-1 flex-row">

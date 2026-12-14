@@ -4,6 +4,28 @@ import type { PageMeta } from "ntv-native";
 import type { CoverExtractResult, CoverFetchResult, CoverHas, CoverRequest, CoverSaveResult } from "ntv-player";
 
 export const APP = "../App.tsx";
+
+/** Shared tablet form-factor viewport and idiom override for headless tests. */
+export const TABLET: OpenOptions = {
+  width: 1280,
+  height: 800,
+  modules: { nsh: { "platform.idiom": "pad" } },
+};
+
+/** Shared Windows desktop viewport fixture (default window size). */
+export const DESKTOP: OpenOptions = {
+  platform: "windows",
+  width: 1280,
+  height: 800,
+};
+
+/** Shared Windows desktop fixture at the configured minimum window size. */
+export const DESKTOP_MIN: OpenOptions = {
+  platform: "windows",
+  width: 920,
+  height: 600,
+};
+
 export const openApp = (options: OpenOptions = {}) => {
   const covers = fakeCovers();
   const pageMeta = fakePageMeta();

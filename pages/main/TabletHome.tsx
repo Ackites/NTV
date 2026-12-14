@@ -7,6 +7,7 @@ import { cleanup, signal, untracked, View } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { createUnifiedSearch, SearchResults } from "../../components/SearchResults";
 import { nav, openSettings, rootStack } from "../../nav";
+import { canDownloadMedia } from "../../store/capabilities";
 import { primaryCatalog } from "../../store/catalog";
 import { activeProgress, watchDownloads } from "../../store/downloads";
 import { Button, GUTTER_X, IconButton, ProgressRing, SearchField } from "../../ui";
@@ -21,7 +22,7 @@ export function TabletHome(props: { onReady: () => void }) {
   const plugin = primaryCatalog();
   const search = createUnifiedSearch(plugin);
   const searching = signal(false);
-  cleanup(watchDownloads());
+  if (canDownloadMedia()) cleanup(watchDownloads());
 
   const expand = () => searching.set(true);
   /** Text was typed: it expands first when still collapsed (typing straight on a hardware keyboard). */
@@ -99,7 +100,9 @@ function TopBar(props: {
             <>
               <View class="flex-1" />
               <IconButton icon="film" label={t("main.library")} variant="glass" onPress={() => nav.push({ name: "library" })} />
-              <DownloadsButton />
+              <If when={canDownloadMedia()}>
+                <DownloadsButton />
+              </If>
               <IconButton icon="user" label={t("mine.title")} variant="glass" onPress={() => openSettings()} />
             </>
           }

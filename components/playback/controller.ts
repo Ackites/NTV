@@ -26,6 +26,7 @@ import { type StremioMediaDetailResult, videosForSeason } from "../../lib/stremi
 import { formatDuration } from "../../lib/time";
 import { nav } from "../../nav";
 import { bindingOf, bindingsLoaded, sameBinding, setBinding } from "../../store/bindings";
+import { canDownloadMedia } from "../../store/capabilities";
 import { historyOf, progressOf, resumeTarget, type ResumeTarget } from "../../store/history";
 import { activeInstances, instancesLoaded } from "../../store/instances";
 import { type MediaKey, mediaKeyOf, type MediaSnapshot } from "../../store/snapshot";
@@ -691,10 +692,11 @@ export function createPlaybackController(source: {
   });
   // Capability controls visibility; transient search/loading state only disables an available action.
   const showSources = computed(() => !hasDirectMode() && activeInstances().length > 0);
-  const showDownload = computed(() => hasDirectMode() ? direct()?.canDownload !== false : showSources());
+  const showDownload = computed(() => canDownloadMedia() && (hasDirectMode() ? direct()?.canDownload !== false : showSources()));
   const canChoose = computed(() => showSources() && !searching() && playback()?.state !== "no-sources");
   /** Downloads: the panel opens when a source is found, a search comes first otherwise (opening it on a hit) and a failed search is retried. */
   const canDownload = computed(() => {
+    if (!canDownloadMedia()) return false;
     if (hasDirectMode()) {
       const d = direct();
       return !d?.loading && !!ready() && d?.canDownload !== false;

@@ -3,7 +3,7 @@ import { type JSX, Scroll, Text, View } from "nsh";
 import { AlertDialog, ContextMenu, MenuItem, Sheet } from "nsh/base";
 import { t } from "../lib/i18n";
 import { TAP_THROUGH } from "./interaction";
-import { TABLET } from "./layout";
+import { FORM } from "./layout";
 
 /** The scrim behind the panel. */
 export const SHEET_BACKDROP = "bg-scrim/60";
@@ -12,7 +12,7 @@ export const SHEET_BACKDROP = "bg-scrim/60";
  * A bottom panel (the option lists of choose one and the long press menu included) has 20 point radii on its top edge and 12 points beyond the safe area at the bottom, keeping clear of the gesture bar.
  * On a tablet it does not fill the screen's width but centers at 600 points at most (what Material's bottom panels do on large screens).
  */
-const BOTTOM_SHEET = `rounded-t-[20px] bg-card pb-[calc(env(safe-area-inset-bottom)+12px)] ${TABLET ? "w-full max-w-[600px] mx-auto" : ""}`;
+const BOTTOM_SHEET = `rounded-t-[20px] bg-card pb-[calc(env(safe-area-inset-bottom)+12px)] ${FORM === "phone" ? "" : "w-full max-w-[600px] mx-auto"}`;
 
 /**
  * The option lists popping up from the bottom (choose one, the long press menu) keep a top padding equal to their radius (20 points).

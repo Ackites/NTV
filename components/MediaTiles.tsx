@@ -2,7 +2,7 @@
 // The corner radii come from the theme: radius-artwork for a poster and radius for a landscape card and a category tile.
 import { Text, View } from "nsh";
 import type { Media } from "ntv-native";
-import { Artwork, GlassBackdrop, Icon, type IconName, Pressable, ProgressRing, TABLET, TABULAR } from "../ui";
+import { Artwork, FORM, GlassBackdrop, Icon, type IconName, Pressable, ProgressRing, TABULAR } from "../ui";
 import { t } from "../lib/i18n";
 
 /** The fields a card needs, satisfied both by a media library plugin's item (Media) and by a snapshot in the history or the favorites. */
@@ -146,8 +146,8 @@ export interface TileLook {
   icon: IconName;
 }
 
-/** The height of a category tile's block, one step taller with the width on a tablet. */
-const CATEGORY_HEIGHT = TABLET ? "h-24" : "h-[86px]";
+/** The height of a category tile's block, one step taller with the width on tablet and desktop. */
+const CATEGORY_HEIGHT = FORM === "phone" ? "h-[86px]" : "h-24";
 
 /** A category tile: a colored gradient rounded block with a white icon and its name below (the "收藏" row). */
 export function CategoryTile(props: { title: string; look: TileLook; onPress: () => void; class?: string }) {

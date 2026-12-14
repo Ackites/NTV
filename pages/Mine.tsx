@@ -1,6 +1,7 @@
 // The "我的" tab (a phone): content, plugin capabilities and app entries (shared with tablet pages/Settings via pages/mine/entries).
 import { effect, Scroll, View } from "nsh";
 import { nav } from "../nav";
+import { canDownloadMedia } from "../store/capabilities";
 import { watchDownloads } from "../store/downloads";
 import { DividedList, GUTTER_X, IconTile, ListItem, ListSection, TabBarSpacer } from "../ui";
 import { mineGroups } from "./mine/entries";
@@ -8,7 +9,7 @@ import { mineGroups } from "./mine/entries";
 export function Mine(props: { active?: boolean } = {}) {
   // Poll downloads only while the Mine tab is active (never in the background while hidden).
   effect(() => {
-    if (props.active === false) return;
+    if (props.active === false || !canDownloadMedia()) return;
     return watchDownloads();
   });
   return (

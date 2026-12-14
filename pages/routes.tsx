@@ -16,7 +16,7 @@ import { LibraryMatch } from "./LibraryMatch";
 import { Language } from "./Language";
 import { LibraryPick } from "./LibraryPick";
 import { LicenseDetail, Licenses } from "./Licenses";
-import { Main } from "./Main";
+import { DesktopHomePage, Main } from "./Main";
 import { Match } from "./Match";
 import { MediaDetail } from "./MediaDetail";
 import { MediaList } from "./MediaList";
@@ -43,7 +43,9 @@ import { TorrentSettings } from "./TorrentSettings";
 export function renderRoute(route: Route): JSX.Element {
   switch (route.name) {
     case "main":
-      return <Main />;
+      return <Main render={renderRoute} />;
+    case "home":
+      return <DesktopHomePage />;
     case "settings":
       return <Settings render={renderRoute} />;
     case "sources":

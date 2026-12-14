@@ -1,18 +1,20 @@
-// The app's navigation: one root navigation stack plus, on a tablet, the stack of the "我的" column; pages move forward and back through `nav` only and never touch the stacks themselves.
+// The app's navigation: one root navigation stack plus a content/settings pane stack shared by
+// the tablet's "我的" split view and the desktop's persistent left-sidebar workspace.
+// Pages navigate strictly through `nav` (and `openSettings`/`closeSettings`/`selectPane`) without touching stacks directly.
 //
-// - the root stack (`rootStack`, App.tsx's NavStack) has the home page at its root (three tabs on a phone) with detail, playback and other pages over it.
-// - the column stack (`paneStack`, the right column of a tablet's "我的", pages/Settings): as in an iPad's settings, the page picked on the left is the column's first page
-//   and the pages opened from it (a plugin detail, editing a playback source...) push inside the column, where going back only pops the column.
-// - `nav.push` routes by kind: with "我的" on top of the root stack the pages belonging to it (`PANE_ROUTES`) go into the column while the rest (detail, playback) cover the whole screen on the root stack;
-//   opening one of the left column's items from elsewhere on a tablet (the home page's download button, "继续观看 → 全部") opens "我的" with that item picked rather than covering the screen with a page of its own;
-//   `nav.pop` and `nav.replace` act on the stack holding the page the user is looking at, and only a visible page calls them, so the choice is never wrong.
-// - The Android back key goes through nsh to the innermost stack that can still pop (the root one once the column holds a single page), which matches these rules.
+// - Phone (`FORM === "phone"`): `rootStack` holds `{ name: "main" }` (four bottom tabs) with detail, settings, and playback pages pushed over it.
+// - Tablet (`FORM === "tablet"`): `rootStack` holds `{ name: "main" }` (TabletHome), `{ name: "settings" }` (two-column Settings with `paneStack`),
+//   and full-screen detail/playback pages; `PANE_ROUTES` push inside `paneStack` while Settings is on top.
+// - Desktop (`FORM === "desktop"`): `rootStack` holds `{ name: "main" }` (DesktopShell, whose content area renders `paneStack`, rooted at `{ name: "home" }`)
+//   and `{ name: "player" }` (which takes the full window over the sidebar and title bar).
+//   Every detail, library, catalog, and settings page pushes inside `paneStack` so the persistent sidebar stays visible;
+//   selecting a top-level sidebar route resets `paneStack` to that single root route.
 import { createNavStack, type NavStackState } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import type { MatchTarget } from "./lib/match/target";
 import type { Binding } from "./store/bindings";
 import type { MediaRef, MediaSnapshot } from "./store/snapshot";
-import { TABLET } from "./ui/layout";
+import { FORM } from "./ui/layout";
 
 /** Stremio, P2P BitTorrent, or Live playback metadata carried on a `player` route alongside `NTV.Source` playback. */
 export interface StremioPlayerContext {
@@ -32,42 +34,43 @@ export interface StremioPlayerContext {
 
 export type Route =
   | { name: "main" }
-  /** A tablet's "我的": the left column of grouped lists with the picked page in the right one (paneStack). On a phone "我的" is a tab and this route is not used. */
+  /** Desktop content-pane root for the Home view. */
+  | { name: "home" }
+  /** A tablet's "我的": the left column of grouped lists with the picked page in the right one (`paneStack`). */
   | { name: "settings" }
-  /** The playback source instances, adding one (`plugin` being the plugin providing source, with the plugin picked first when absent) and editing one (rename, delete). */
+  /** Playback source instances, adding one, and editing one. */
   | { name: "sources" }
   | { name: "source-add"; plugin?: string }
   | { name: "source-edit"; id: string }
   | { name: "history" }
-  /** Downloads grouped by media, and one media's downloads (the episodes, pausing, deleting, offline playback). */
+  /** Downloads grouped by media, and one media's downloads. */
   | { name: "downloads" }
   | { name: "download-detail"; catalog: string; id: string; season: number | null }
   | { name: "favorites" }
   | { name: "language" }
   | { name: "about" }
-  /** A newer release of the app: its notes, downloading it and handing it to the system installer. */
+  /** A newer release of the app: release notes and update installer. */
   | { name: "app-update" }
-  /** The open source licenses, and one component's (its index in lib/licenses' list). */
+  /** Open source licenses list and one component's full text. */
   | { name: "licenses" }
   | { name: "license"; index: number }
-  /** Picking: the home source and the theme, plus the enablement and order of the web resolver plugins. */
+  /** Home catalog selection, theme selection, and web resolver order. */
   | { name: "catalogs" }
   | { name: "themes" }
   | { name: "resolvers" }
-  /** The plugin list (filtered by capability), one plugin's settings and subscription, and adding a plugin or a repository by URL. */
+  /** Plugin management, detail, install, and repository index browsing. */
   | { name: "plugins" }
   | { name: "plugin"; id: string }
   | { name: "plugin-add" }
-  /** A plugin repository: the plugins of its index, to install from. */
   | { name: "plugin-index"; url: string }
-  /** Stremio addons management, install/update preview, addon details, in-app web configuration, directory browsing, and P2P torrent settings. */
+  /** Stremio addons management, install/update preview, detail, hosted web configuration, directory, and torrent settings. */
   | { name: "stremio-addons" }
   | { name: "stremio-install"; url?: string; instanceId?: string }
   | { name: "stremio-addon"; instanceId: string }
   | { name: "stremio-configure"; url: string; instanceId?: string; title?: string }
   | { name: "stremio-addon-catalog"; instanceId?: string; type?: string; catalogId?: string; title?: string }
   | { name: "torrent-settings" }
-  /** Opening a magnet link or `.torrent` file directly to inspect and play multi-file torrents. */
+  /** Opening a magnet link, direct video URL, or `.torrent` file. */
   | { name: "torrent-open"; uri?: string; filePath?: string; title?: string }
   /** Local encrypted/plain backup export/import and WebDAV cross-device sync. */
   | { name: "backup-sync" }
@@ -75,21 +78,21 @@ export type Route =
   | { name: "stremio-discover"; instanceId?: string; type?: string; catalogId?: string; genre?: string; title?: string }
   /** Browsing a secondary NTV JS catalog plugin's home sections and rankings. */
   | { name: "catalog-browse"; catalog: string; title?: string }
-  /** A ranking page: the media library plugin id, the ranking id and its name. */
+  /** A ranking page: the catalog plugin id, the ranking id and its title. */
   | { name: "media-list"; catalog: string; listId: string; title: string }
-  /** A media detail (the media library). `prefer`: the playback source film picked when opened from the library, recorded as this media's source. */
+  /** Media detail view. `prefer`: playback source binding picked when opened from the library. */
   | ({ name: "media"; prefer?: Binding } & MediaRef)
-  /** The library (a tablet page, a tab on a phone). */
+  /** The library (desktop sidebar root, tablet page, phone tab). */
   | { name: "library" }
-  /** The library directories: those picked on each playback source. */
+  /** Library directories configured per playback source. */
   | { name: "library-folders" }
-  /** Picking a library directory: the source is picked first without an `instance`, and `trail` holds the directories gone through (the last one being this level and an empty one the source's root). */
+  /** Picking a library directory on a playback source. */
   | { name: "library-pick"; instance?: string; trail?: { path: string; name: string }[] }
-  /** Picking the media of a library film by hand (nothing scraped, or the wrong thing): these playback source films change together. */
+  /** Manually matching a library entry to a catalog title. */
   | { name: "library-match"; title: string; entries: { instance: string; itemId: string }[] }
-  /** Choosing a playback source: looking for a media (media library plugin + entry id) across the sources by its match target (title, alternative titles, year and so on) and remembering the choice. */
+  /** Choosing a playback source match across active sources. */
   | { name: "match"; catalog: string; id: string; season: number | null; target: MatchTarget }
-  /** Playback: the media snapshot (for the history), the matched playback source instance and film, every line, the starting line and episode index and the starting position (seconds, for resuming), plus optional Stremio/P2P/Live context. */
+  /** Full-window media playback. */
   | {
       name: "player";
       media: MediaSnapshot;
@@ -102,7 +105,7 @@ export type Route =
       stremio?: StremioPlayerContext;
     };
 
-/** The routes the column may hold: the pages of "我的". */
+/** The routes a tablet's "我的" column may hold. */
 export type PaneRoute = Extract<Route, { name: (typeof PANE_ROUTE_NAMES)[number] }>;
 
 const SIDEBAR_ROUTE_NAMES = [
@@ -140,69 +143,160 @@ const PANE_ROUTE_NAMES = [
 ] as const;
 
 const PANE_ROUTES: ReadonlySet<string> = new Set(PANE_ROUTE_NAMES);
-
 const isPaneRoute = (route: Route): route is PaneRoute => PANE_ROUTES.has(route.name);
 
 /** The items of a tablet's "我的" left column, which are the only ones the column's first page can be. */
 const SIDEBAR_ROUTES: ReadonlySet<string> = new Set(SIDEBAR_ROUTE_NAMES);
 
+/** Top-level destinations represented directly in the desktop persistent sidebar. */
+const DESKTOP_ROOT_ROUTES: ReadonlySet<string> = new Set([
+  "home",
+  "library",
+  ...SIDEBAR_ROUTE_NAMES,
+]);
+
+/** Reports whether `route` is a plain desktop sidebar root (excluding parameterized `torrent-open` deep links). */
+function isDesktopSidebarRoot(route: Route): boolean {
+  if (route.name === "torrent-open") return !route.uri && !route.filePath;
+  return DESKTOP_ROOT_ROUTES.has(route.name);
+}
+
 /** The root navigation stack (rendered by App.tsx). */
 export const rootStack = createNavStack<Route>([{ name: "main" }]);
 
-/** The navigation stack of the "我的" column (a tablet, rendered by pages/Settings), whose first page is the item picked on the left, the playback history by default. */
-export const paneStack = createNavStack<PaneRoute>([{ name: "history" }]);
+/**
+ * The pane navigation stack:
+ * - On desktop: the persistent content workspace inside `DesktopShell`, rooted at `{ name: "home" }`.
+ * - On tablet: the right column of `Settings`, rooted at the selected sidebar item (`{ name: "history" }` by default).
+ */
+export const paneStack = createNavStack<Route>(FORM === "desktop" ? [{ name: "home" }] : [{ name: "history" }]);
 
-/** Whether "我的" (on a tablet) is on top of the root stack, in which case the pages belonging to it go into the column. */
-function paneShown(): boolean {
+/** Whether the tablet Settings split page is on top of the root stack. */
+function tabletPaneShown(): boolean {
   const routes = rootStack.routes();
   return routes[routes.length - 1]?.name === "settings";
 }
 
-/** The stack holding the page the user is looking at: the column once it has pushed a page and the root stack otherwise. */
-function currentStack(): NavStackState<Route> | NavStackState<PaneRoute> {
-  return paneShown() && paneStack.routes().length > 1 ? paneStack : rootStack;
+/** Whether the desktop shell (with its persistent `paneStack` content area) is currently visible on top. */
+function desktopShellShown(): boolean {
+  if (FORM !== "desktop") return false;
+  const routes = rootStack.routes();
+  return routes[routes.length - 1]?.name === "main";
+}
+
+/** The stack holding the page the user is currently looking at. */
+function currentStack(): NavStackState<Route> {
+  if (desktopShellShown()) return paneStack;
+  return tabletPaneShown() && paneStack.routes().length > 1 ? paneStack : rootStack;
+}
+
+/** Optional hook registered by `DesktopShell` to dismiss its search overlay on sidebar or content navigation. */
+let onDesktopNavigate: (() => void) | null = null;
+
+/** Registers a callback invoked whenever navigation changes inside the desktop workspace. */
+export function setDesktopNavigateHook(hook: (() => void) | null) {
+  onDesktopNavigate = hook;
 }
 
 export const nav = {
-  /** Opens a page: one of "我的" goes into the column while "我的" shows, opening one of the left column's items from elsewhere on a tablet opens "我的" with it picked, and everything else covers the root stack. */
+  /** Opens a page using form-factor routing rules (desktop pushes into content pane except full-window player). */
   push(route: Route) {
-    if (paneShown() && isPaneRoute(route)) paneStack.push(route);
-    else if (TABLET && isPaneRoute(route) && SIDEBAR_ROUTES.has(route.name)) openSettings(route);
+    if (FORM === "desktop") {
+      onDesktopNavigate?.();
+      if (route.name === "player") {
+        rootStack.push(route);
+        return;
+      }
+      if (route.name === "settings") {
+        selectPane({ name: "history" });
+        return;
+      }
+      if (desktopShellShown()) {
+        if (isDesktopSidebarRoot(route)) {
+          paneStack.setRoutes([route]);
+        } else {
+          paneStack.push(route);
+        }
+        return;
+      }
+      // A full-window route (e.g. player) is currently covering the shell: push over rootStack so deep links remain visible.
+      rootStack.push(route);
+      return;
+    }
+    if (tabletPaneShown() && isPaneRoute(route)) paneStack.push(route);
+    else if (FORM === "tablet" && isPaneRoute(route) && SIDEBAR_ROUTES.has(route.name)) openSettings(route);
     else rootStack.push(route);
   },
   /** Leaves the current page. */
   pop() {
+    if (FORM === "desktop") {
+      if (rootStack.routes().length > 1) {
+        rootStack.pop();
+      } else if (paneStack.routes().length > 1) {
+        paneStack.pop();
+      }
+      return;
+    }
     currentStack().pop();
   },
-  /** Replaces the current page with another (the plugin page after adding one), doing so in the stack holding it. */
+  /** Replaces the current page with another in whichever stack holds it. */
   replace(route: Route) {
-    if (paneShown() && isPaneRoute(route)) {
-      // A page above the column's first is replaced, and with only the first one left (which cannot happen since the add page is always pushed) it pushes instead
+    if (FORM === "desktop") {
+      onDesktopNavigate?.();
+      if (rootStack.routes().length > 1 || route.name === "player") {
+        rootStack.replace(route);
+      } else if (paneStack.routes().length > 1) {
+        paneStack.replace(route);
+      } else {
+        paneStack.setRoutes([route]);
+      }
+      return;
+    }
+    if (tabletPaneShown() && isPaneRoute(route)) {
       if (paneStack.routes().length > 1) paneStack.replace(route);
       else paneStack.push(route);
     } else rootStack.replace(route);
   },
 };
 
-/** Opens "我的" (a tablet) with the column on `select` (one of the left column's items), or back at the first page of the item picked last without one. */
+/** Opens "我的" (a tablet) with the column on `select`, or switches the desktop sidebar to `select`. */
 export function openSettings(select?: PaneRoute) {
+  if (FORM === "desktop") {
+    onDesktopNavigate?.();
+    if (rootStack.routes().length > 1) rootStack.setRoutes([{ name: "main" }]);
+    paneStack.setRoutes([select ?? { name: "history" }]);
+    return;
+  }
   const first = select ?? paneStack.routes()[0];
   if (first) paneStack.setRoutes([first]);
   rootStack.push({ name: "settings" });
 }
 
-/** Leaves "我的" (the back button of a tablet's left column), leaving the whole split page however many pages the column pushed. */
+/** Leaves "我的" (the back button of a tablet's left column). */
 export function closeSettings() {
   const routes = rootStack.routes();
   if (routes[routes.length - 1]?.name === "settings") rootStack.pop();
 }
 
-/** Picks an item on the left, replacing the column with it (tapping the same item again returning to its first page). */
-export function selectPane(route: PaneRoute) {
+/** Picks an item in the left sidebar (tablet Settings or desktop shell), resetting the content pane to it. */
+export function selectPane(route: Route) {
+  if (FORM === "desktop") {
+    onDesktopNavigate?.();
+    if (rootStack.routes().length > 1) rootStack.setRoutes([{ name: "main" }]);
+  }
   paneStack.setRoutes([route]);
 }
 
-/** Opens a media detail, showing the card's title, poster and backdrop first and replacing them once the detail loads. A season number (continue watching, the history) opens that season. */
+/** Opens a media detail, showing the card's title, poster and backdrop first and replacing them once the detail loads. */
 export function openMedia(catalog: string, m: Omit<MediaRef, "catalog">, prefer?: Binding) {
-  nav.push({ name: "media", catalog, id: m.id, title: m.title, poster: m.poster ?? null, backdrop: m.backdrop ?? null, season: m.season ?? null, prefer });
+  nav.push({
+    name: "media",
+    catalog,
+    id: m.id,
+    title: m.title,
+    poster: m.poster ?? null,
+    backdrop: m.backdrop ?? null,
+    season: m.season ?? null,
+    prefer,
+  });
 }

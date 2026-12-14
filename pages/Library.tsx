@@ -39,6 +39,7 @@ import {
   Empty,
   createFeedback,
   Feedback,
+  FORM,
   GUTTER_X,
   HoldMenu,
   Icon,
@@ -49,7 +50,6 @@ import {
   Panel,
   SegmentedControl,
   Spinner,
-  TABLET,
 } from "../ui";
 
 type Kind = "all" | "movie" | "tv" | "other";
@@ -70,9 +70,16 @@ async function readPickedBytes(file: File): Promise<Uint8Array> {
 }
 
 export function Library(props: { active?: boolean } = {}) {
-  if (TABLET) {
+  if (FORM === "tablet") {
     return (
       <Page title={t("main.library")} onBack={() => nav.pop()}>
+        <LibraryWall active />
+      </Page>
+    );
+  }
+  if (FORM === "desktop") {
+    return (
+      <Page title={t("main.library")} bar="none">
         <LibraryWall active />
       </Page>
     );
@@ -290,7 +297,7 @@ function LibraryWall(props: { active: boolean }) {
         aspect={gridAspect()}
         keyExtractor={(tile) => tile.key}
         contentClass={`pt-2 ${PAGE_END}`}
-        tabBar={!TABLET}
+        tabBar={FORM === "phone"}
         onRefresh={rescan}
         refreshing={scanning()}
         empty={
@@ -386,7 +393,7 @@ function LibraryWall(props: { active: boolean }) {
         }}
       </PosterGrid>
       <SourceSheet tile={choosing()} onClose={() => choosing.set(null)} onSelectUnscraped={launchUnscraped} />
-      <Feedback state={feedback} tabBar={!TABLET} />
+      <Feedback state={feedback} tabBar={FORM === "phone"} />
     </View>
   );
 }

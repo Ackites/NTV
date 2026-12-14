@@ -9,7 +9,7 @@ import { Button as BaseButton, Toast, ToastStack, type ToastTransitionStatus } f
 import { t } from "../lib/i18n";
 import { Icon } from "./icon";
 import { PRESS_TRANSITION, pressSink, touchSlop } from "./interaction";
-import { TABLET } from "./layout";
+import { FORM } from "./layout";
 import { DURATION } from "./motion";
 
 /** How long an undo toast stays (ms): time to notice the slip and reach the button. */
@@ -136,8 +136,8 @@ export function ToastHost() {
   return (
     <View
       class="absolute inset-x-0 bottom-0 items-center px-4"
-      // Clear of the gesture bar, and of the floating bottom navigation on a phone (none on a tablet)
-      style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + (TABLET ? 24 : 88) }}
+      // Clear of the gesture bar, and of the floating bottom navigation on a phone (none on tablet/desktop)
+      style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + (FORM === "phone" ? 88 : 24) }}
     >
       <ToastStack
         placement="bottomCenter"

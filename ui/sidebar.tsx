@@ -3,16 +3,20 @@
 import { type JSX, Text, View, windowSize } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { PRESS_TRANSITION } from "./interaction";
+import { FORM } from "./layout";
 import { IconTile, type TileColor } from "./surface";
 import type { IconName } from "./icon";
 import { t } from "../lib/i18n";
 
 /**
- * The column's width (points, subscribed where read and changing on rotation): 36% of the screen, between 300 and 340 (340 being an iPad split view's default).
- * It is 340 sideways while an upright tablet gets a narrower one, leaving the right column more room.
+ * The sidebar's width (points, reactive on resize/rotation):
+ * - Desktop: 22% of the window clamped to 220..256pt (subordinate to the content workspace).
+ * - Tablet: 36% of the screen clamped to 300..340pt (iPad split-view Settings proportion).
  */
 export function sidebarWidth(): number {
-  return Math.round(Math.min(340, Math.max(300, windowSize().width * 0.36)));
+  const w = windowSize().width;
+  if (FORM === "desktop") return Math.round(Math.min(256, Math.max(220, w * 0.22)));
+  return Math.round(Math.min(340, Math.max(300, w * 0.36)));
 }
 
 /** A group: a bold header over a column of rows (with `SidebarItem` drawing the dividers itself). */

@@ -1,9 +1,7 @@
 // Flow tests in the tablet form: no tabs, the home page carrying the search box, the downloads and "我的" at the top; the search box expanding in place and collapsing on cancel; "我的" as two columns whose right one has its own navigation stack.
 // A headless run is always the phone form, so platform.idiom is replaced to imitate a tablet (ui/layout's TABLET reading it at load).
 import { expect, test } from "nsh/test";
-import { DOUBAN, historyEntry, historyStorage, openApp } from "./fixtures";
-
-const TABLET = { width: 1280, height: 800, modules: { nsh: { "platform.idiom": "pad" } } };
+import { DOUBAN, historyEntry, historyStorage, openApp, TABLET } from "./fixtures";
 
 test("平板首页：没有 Tab，顶上是搜索框、片库、下载与我的", async () => {
   const app = await openApp(TABLET);

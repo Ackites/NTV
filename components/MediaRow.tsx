@@ -4,19 +4,23 @@ import type { Media } from "ntv-native";
 import { t } from "../lib/i18n";
 import { openMedia } from "../nav";
 import { imageReferer, type Plugin } from "../store/plugins";
-import { BackdropSkeleton, Button, Empty, GUTTER, GUTTER_X, PosterSkeleton, SectionHeader, TABLET, wideLayout } from "../ui";
+import { BackdropSkeleton, Button, Empty, FORM, GUTTER, GUTTER_X, PosterSkeleton, SectionHeader, wideLayout } from "../ui";
 import { BackdropTile, PosterTile } from "./MediaTiles";
 
-/** The poster width: w-28 on a phone and w-36 on a tablet (shared with SectionsSkeleton). */
-export const POSTER_TILE = TABLET ? "w-36" : "w-28";
+/** The poster width: w-28 on a phone, w-36 on a tablet, and w-40 on desktop (shared with SectionsSkeleton). */
+export const POSTER_TILE = FORM === "phone" ? "w-28" : FORM === "desktop" ? "w-40" : "w-36";
 
-const SMALL_BACKDROP = TABLET ? "w-72" : "w-64";
+const SMALL_BACKDROP = FORM === "phone" ? "w-64" : "w-72";
 const MAX_BACKDROPS = 10;
 const POSTER_SKELETONS = [0, 1, 2, 3] as const;
 
 /** Width of a large landscape card (home hero & continue watching), showing the next card's edge. */
 export function wideWidth(): number {
-  if (!TABLET) return Math.round(windowSize().width * 0.82);
+  if (FORM === "phone") return Math.round(windowSize().width * 0.82);
+  if (FORM === "desktop") {
+    const content = Math.max(480, windowSize().width - 240 - 2 * GUTTER);
+    return Math.min(460, Math.max(280, Math.round(content / (wideLayout() ? 2.4 : 1.35))));
+  }
   const available = windowSize().width - 2 * GUTTER;
   return Math.round(available / (wideLayout() ? 2.2 : 1.25));
 }

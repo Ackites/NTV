@@ -10,15 +10,16 @@
 // instead of hitting the bottom and bouncing. The row height is estimated from the real cell width (EST_EXTRA), so unmeasured rows differ little and the total height does not jump while scrolling.
 // With the keyboard up a poster tap still opens it (ui's TAP_THROUGH) without a first tap to dismiss the keyboard.
 import { computed, type JSX, List, signal, View, windowSize } from "nsh";
-import { Centered, compactGrid, GUTTER, PosterSkeleton, posterColumns, Skeleton, TABLET, TabBarSpacer, TAP_THROUGH } from "../ui";
+import { Centered, compactGrid, FORM, GUTTER, PosterSkeleton, posterColumns, Skeleton, TabBarSpacer, TAP_THROUGH } from "../ui";
 
 /** Grid card aspect ratio: portrait 2:3 (`"poster"`, default) or horizontal 16:9 (`"landscape"`). */
 export type GridAspect = "poster" | "landscape";
 
-/** The horizontal padding of the list content and of a cell, adding up to the page margin (10 + 6 = 16 on a phone and a narrow grid, 40 + 8 = 48 on a tablet). */
+/** The horizontal padding of the list content and of a cell, adding up to the page margin (10 + 6 = 16 compact, 24 + 8 = 32 desktop, 40 + 8 = 48 tablet). */
 const COMPACT_SPACING = { content: "px-2.5", cell: "p-1.5" } as const;
-const WIDE_SPACING = { content: "px-10", cell: "p-2" } as const;
-const spacing = (width: number) => (compactGrid(width) ? COMPACT_SPACING : WIDE_SPACING);
+const DESKTOP_SPACING = { content: "px-6", cell: "p-2" } as const;
+const TABLET_SPACING = { content: "px-10", cell: "p-2" } as const;
+const spacing = (width: number) => (compactGrid(width) ? COMPACT_SPACING : FORM === "desktop" ? DESKTOP_SPACING : TABLET_SPACING);
 
 /** How many screens from the end the next page loads (nsh defaults to 1, where a fast flick reaches the bottom and only carries on after the bounce). */
 const LOAD_AHEAD = 3;
@@ -30,9 +31,9 @@ const EST_EXTRA = 40;
 const MIN_LANDSCAPE_WIDTH = 220;
 const LANDSCAPE_RATIO = { aspectRatio: 16 / 9 } as const;
 
-/** Column count for 16:9 horizontal cards: 2 on a phone and scaled by measured width on a tablet. */
+/** Column count for 16:9 horizontal cards: 2 on a phone and scaled by measured width on tablet and desktop. */
 function landscapeColumns(width: number): number {
-  if (!TABLET) return 2;
+  if (FORM === "phone") return 2;
   const gutter = compactGrid(width) ? 16 : GUTTER;
   return Math.max(2, Math.floor((width - 2 * gutter) / MIN_LANDSCAPE_WIDTH));
 }
@@ -40,7 +41,8 @@ function landscapeColumns(width: number): number {
 /** The estimated height of a row: the artwork (2:3 or 16:9) plus EST_EXTRA, with `width` the grid's width (the screen's on a phone). */
 function estimatedRow(width: number, columns: number, landscape: boolean): number {
   const compact = compactGrid(width);
-  const inner = width - (compact ? 20 : 80);
+  const padX = compact ? 20 : FORM === "desktop" ? 48 : 80;
+  const inner = width - padX;
   const cell = inner / columns - (compact ? 12 : 16);
   const ratio = landscape ? 9 / 16 : 1.5;
   return Math.max(landscape ? 96 : 120, Math.round(cell * ratio + EST_EXTRA));
@@ -90,10 +92,10 @@ export function PosterGrid<T>(props: {
   const items = computed(() => props.each);
   const hasItems = computed(() => items().length > 0);
   const isLandscape = computed(() => props.aspect === "landscape");
-  /** The column count: 3 (poster) or 2 (landscape) on a phone; on a tablet waits for measured width (0 before layout). */
+  /** The column count: 3 (poster) or 2 (landscape) on a phone; on tablet and desktop waits for measured width (0 before layout). */
   const columns = computed(() => {
     const landscape = isLandscape();
-    if (!TABLET) return landscape ? landscapeColumns(0) : posterColumns(0);
+    if (FORM === "phone") return landscape ? landscapeColumns(0) : posterColumns(0);
     if (width() <= 0) return 0;
     return landscape ? landscapeColumns(width()) : posterColumns(width());
   });
@@ -106,7 +108,7 @@ export function PosterGrid<T>(props: {
     },
   );
   const gridSpacing = computed(() => spacing(width()));
-  const estRow = computed(() => estimatedRow(TABLET ? width() : windowSize().width, Math.max(1, columns()), isLandscape()));
+  const estRow = computed(() => estimatedRow(FORM !== "phone" ? width() : windowSize().width, Math.max(1, columns()), isLandscape()));
   /** The real list: used both when items exist and when items just arrived after showing skeletons. */
   const realList = (n: number) => (
     <List
@@ -157,7 +159,7 @@ export function PosterGrid<T>(props: {
     );
   };
   return (
-    <View class="flex-1" onLayout={TABLET ? (e) => width.set(Math.round(e.bounds.size.width)) : undefined}>
+    <View class="flex-1" onLayout={FORM !== "phone" ? (e) => width.set(Math.round(e.bounds.size.width)) : undefined}>
       {/* The three states branch on `If`, which re-evaluates when the items or the loading flag change (the branch must not be
           chosen inside the `Each` callback, which only re-runs when the column geometry changes): the real list whenever items
           exist (it then stays mounted while more pages load), the skeleton rows while the first page is on its way, and the

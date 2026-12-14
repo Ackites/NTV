@@ -8,6 +8,7 @@ import { batch, computed, type Signal, signal, untracked } from "nsh";
 import type { Episode, PlayLine } from "ntv-native";
 import { type DownloadItem, Downloads, type DownloadState, type PlayMedia } from "ntv-player";
 import { playUrlOf, renewDue } from "../lib/playability";
+import { canDownloadMedia } from "./capabilities";
 import { instanceById } from "./instances";
 import { isSnapshot, type MediaKey, type MediaSnapshot, mediaKeyOf, sameMedia } from "./snapshot";
 
@@ -222,7 +223,10 @@ export function resumeDownload(id: string) {
 }
 
 /** On app start-up: the download list is read once and, with something still running (left over from last time and carrying on), polling starts (which the renewal needs). */
-export const startDownloadPolling = () => poll();
+export const startDownloadPolling = () => {
+  if (!canDownloadMedia()) return;
+  poll();
+};
 
 function commitRemoval(ids: readonly string[], next: Download[]) {
   batch(() => {
@@ -271,6 +275,7 @@ export const activeProgress = computed<number | null>(() => {
  * the next poll decides between falling back to every 5 seconds (with something running) and stopping.
  */
 export function watchDownloads(): () => void {
+  if (!canDownloadMedia()) return () => {};
   watchers += 1;
   if (watchers === 1) poll();
   return () => {

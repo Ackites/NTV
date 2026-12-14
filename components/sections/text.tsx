@@ -2,14 +2,14 @@
 // Like the horizontal rows they fill the page width and leave the page margins themselves; on a tablet the line width is capped (720 points at most) so a long passage does not stretch across the whole screen.
 import { signal, Text, View } from "nsh";
 import type { Fact } from "ntv-native";
-import { Card, DividedList, GUTTER_MX, GUTTER_X, Pressable, SectionHeader, TABLET } from "../../ui";
+import { Card, DividedList, FORM, GUTTER_MX, GUTTER_X, Pressable, SectionHeader } from "../../ui";
 import { t } from "../../lib/i18n";
 
 /** Only beyond this many characters is the text collapsed with "更多" showing. */
 const FOLD_LENGTH = 90;
 
-/** The maximum width of the body text and the facts card on a tablet. */
-const MEASURE = TABLET ? "max-w-[720px]" : "";
+/** The maximum width of the body text and the facts card on tablet and desktop. */
+const MEASURE = FORM === "phone" ? "" : "max-w-[720px]";
 
 /**
  * A passage of text; an empty `title` leaves the heading out (such as the tablet side hero's compact summary).

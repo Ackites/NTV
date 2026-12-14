@@ -2,7 +2,7 @@
 import { computed, Text, View } from "nsh";
 import type { MediaDetail, Person, Tile } from "ntv-native";
 import { t } from "../../lib/i18n";
-import { Artwork, createLightboxPrefix, GUTTER_X, ICON_NAMES, type IconName, LightboxImage, SectionHeader, TABLET } from "../../ui";
+import { Artwork, createLightboxPrefix, FORM, GUTTER_X, ICON_NAMES, type IconName, LightboxImage, SectionHeader } from "../../ui";
 import { ScrollRow } from "../MediaRow";
 import { CategoryTile, type TileLook } from "../MediaTiles";
 
@@ -15,9 +15,9 @@ const GRADIENTS = [
   "bg-linear-to-br from-tile-purple to-tile-indigo",
 ];
 
-const TILE = TABLET ? "w-44" : "w-36";
-const AVATAR = TABLET ? "w-24" : "w-20";
-const IMAGE = TABLET ? "w-80" : "w-60";
+const TILE = FORM === "phone" ? "w-36" : "w-44";
+const AVATAR = FORM === "phone" ? "w-20" : "w-24";
+const IMAGE = FORM === "phone" ? "w-60" : "w-80";
 
 const FALLBACK_ICONS: IconName[] = ["film", "clapper", "tv", "sparkles", "globe", "heart"];
 const ICON_SET: ReadonlySet<string> = new Set(ICON_NAMES);
