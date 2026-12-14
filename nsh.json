@@ -15,7 +15,8 @@
     "windows": "assets/icon/windows.png"
   },
   "updater": {
-    "github": "Ackites/NTV"
+    "github": "Ackites/NTV",
+    "publicKey": "wkbIAjvszJ6Fa3vyx+LfcXFeSTkwSquAo7JZXR8W608="
   },
   "rust": [
     "ext/ntv-native",
