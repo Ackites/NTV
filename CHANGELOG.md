@@ -2,9 +2,9 @@
 
 The release notes of each version, newest first. A version's section here becomes its GitHub release notes (`tools/release-notes.mjs`, used by the release workflow); a version without an entry falls back to the notes GitHub generates from the commits. Format: [Keep a Changelog](https://keepachangelog.com), [semantic versions](https://semver.org).
 
-## 1.2.0 - 2026-12-12
+## 1.2.0 - 2026-12-14
 
-Full Stremio Protocol v3 addon ecosystem, native P2P BitTorrent and direct magnet/torrent playback, dual subtitles, video chapters and audio night mode, encrypted local backup and WebDAV sync, unscraped/non-media library with a 4-layer automatic cover engine, multi-catalog NTV JS plugins and unified Open Link, DLNA casting external subtitles and playback controls, smoother online HLS playback, a fluid UI-thread stills lightbox carousel, and formatted Markdown release notes in the in-app updater.
+Full Stremio Protocol v3 addon ecosystem, native P2P BitTorrent and direct magnet/torrent playback, dual subtitles, video chapters and audio night mode, encrypted local backup and WebDAV sync, unscraped/non-media library with a 4-layer automatic cover engine, multi-catalog NTV JS plugins and unified Open Link, richer built-in Douban & TMDB catalogs, refined monochrome UI hierarchy, DLNA casting external subtitles and playback controls, smoother online HLS playback, a fluid UI-thread stills lightbox carousel, and formatted Markdown release notes in the in-app updater.
 
 ### Added
 
@@ -19,6 +19,8 @@ Full Stremio Protocol v3 addon ecosystem, native P2P BitTorrent and direct magne
 
 ### Changed
 
+- **Richer built-in Douban & TMDB catalogs (v9)**: Expanded Douban and TMDB home feeds with separate movie and series category tile rows backed by deep paginated discovery (`/movie/recommend`, `/tv/recommend`, `/discover/movie`, `/discover/tv`) plus upcoming, latest, top-rated, documentary, and variety rankings. Enriched detail pages with full cast (`/celebrities` for Douban, all-season `aggregate_credits` for TMDB), up to 20 landscape stills, fuller metadata cards (original titles, taglines, rating counts/percentiles, certifications, honors, episode lengths, air progress, writers), plus Douban sibling seasons, awards, clickable featured lists, popular reviews, and TMDB clickable genre discovery tiles.
+- **Refined UI color hierarchy, Backup & Sync layout, and interaction polish**: Unified top-bar buttons to neutral monochrome `ghost`, moved positive states and toggles to `success` green, kept a single primary action per screen, redesigned Backup & Sync with a `Local Backup / WebDAV Sync` segmented layout, debounced library rescan spinners to prevent flash/layout shifts, added an explicit `Overview` heading on media detail, right-aligned section header chevrons, and moved `About` to the end of Mine.
 - **Fluid fullscreen stills lightbox carousel**: Rebuilt the stills lightbox on a UI-thread horizontal carousel with critically damped spring physics, rubber-band edge resistance, pre-mounted adjacent slides, lookahead image prefetch, wheel and keyboard paging, and one-tap retry on failed image loads.
 - **Stremio catalog & cast polish**: Added Cinemeta/Stremio catalog directory fallback, localized source/type filter chips, disambiguated Home catalog titles, and Stremio `credits_cast` headshots with compact chips for photo-less cast entries.
 
@@ -29,7 +31,7 @@ Full Stremio Protocol v3 addon ecosystem, native P2P BitTorrent and direct magne
 
 ---
 
-新增完整 Stremio Protocol v3 插件生态、原生 P2P BitTorrent 与直开磁力/种子、双字幕/章节/夜间音频模式、加密本地备份与 WebDAV 跨设备同步、无元数据片库与 4 层自动封面引擎、多目录 NTV JS 插件与统一「打开链接」、DLNA 投屏外挂字幕与播控能力，优化在线 HLS 播放流畅度与全屏剧照灯箱切换体验，并修复应用内更新页的 Markdown 渲染。
+新增完整 Stremio Protocol v3 插件生态、原生 P2P BitTorrent 与直开磁力/种子、双字幕/章节/夜间音频模式、加密本地备份与 WebDAV 跨设备同步、无元数据片库与 4 层自动封面引擎、多目录 NTV JS 插件与统一「打开链接」、全面升级内置豆瓣与 TMDB 媒体库资料与分类深度、重塑中性克制的界面视觉层级、DLNA 投屏外挂字幕与播控能力，优化在线 HLS 播放流畅度与全屏剧照灯箱切换体验，并修复应用内更新页的 Markdown 渲染。
 
 ### 新增
 
@@ -44,6 +46,8 @@ Full Stremio Protocol v3 addon ecosystem, native P2P BitTorrent and direct magne
 
 ### 改进
 
+- **内置豆瓣与 TMDB 媒体库全面增强（v9）**：首页拆分「电影分类」与「剧集分类」并接入深度翻页接口（豆瓣 `/recommend` 每类 500 条、TMDB `/discover` 多页发现），补齐即将上映、最新/高分电影、本周热门、今日播出、纪录片与口碑综艺等榜单；详情页全面补齐完整演职员（豆瓣切换 `/celebrities`、TMDB 剧集切换全季 `aggregate_credits`）、更多横屏剧照（上限 20 张）与丰富资料卡片（原名、宣传语、评价热度与口碑百分位、内容分级、榜单荣誉、剧集更新进度/下集播出/单集片长、编剧等），并新增豆瓣「其他季 / 获奖记录 / 所属榜单 / 热门短评」及 TMDB「所属类型」探索板块。
+- **界面配色层级、备份同步重构与交互精修**：顶栏按钮统一为中性无底色 `ghost` 风格，开关与正向状态徽章切至 `success` 绿色语义，全屏严守单一主操作按钮；「备份与同步」重构为「本地备份 / WebDAV 同步」分段页；片库重扫加入防抖与原位叠加加载态消除闪烁；详情页补齐「简介」标题，首页可导航板块箭头右对齐，「关于」移至「我的」列表末尾。
 - **全屏剧照灯箱丝滑轮播**：重写为原生 UI 线程横向轮播，具备临界阻尼弹簧物理、边缘橡皮筋阻尼、相邻剧照预挂载、前瞻预取、滚轮/键盘翻页与加载失败重试。
 - **Stremio 目录与演职员体验**：完善目录列表回退、来源 × 本地化类型筛选与首页重名分类区分，支持 Stremio `credits_cast` 演职员头像展示及无图紧凑标签。
 
