@@ -228,6 +228,10 @@ mkdir -p "${WORK_DIR}/build-libiconv"
         --enable-extra-encodings
     make -j "${JOBS}"
     make install
+    # Meson's IconvSystemDependency under `--prefer-static` only searches `clang --print-search-dirs`
+    # (`${TOOLCHAIN_LIB}`), ignoring `-L` in `c_link_args` and `iconv.pc`, so expose `libiconv.a` there.
+    ln -sf "${PREFIX}/lib/libiconv.a" "${TOOLCHAIN_LIB}/libiconv.a"
+    ln -sf "${PREFIX}/include/iconv.h" "${TOOLCHAIN_DIR}/${TRIPLE}/include/iconv.h"
     cat > "${PREFIX}/lib/pkgconfig/iconv.pc" <<EOF
 prefix=${PREFIX}
 exec_prefix=\${prefix}
