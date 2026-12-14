@@ -4608,6 +4608,7 @@ dependencies = [
  "flate2",
  "form_urlencoded",
  "libc",
+ "libloading",
  "log",
  "nsh-core",
  "nsh-platform-android",

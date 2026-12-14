@@ -1,14 +1,14 @@
 //! Unified LGPL `libmpv` playback engine for NTV.
 //!
-//! Domain logic (`subtitle`, `tracks`, `errors`, `state`, and `ntv://` URI parsing) is platform-independent
-//! and unit-tested on the host; Android-specific `dlopen` FFI (`ffi`), custom stream bridging (`stream`),
-//! and the event-loop controller (`engine`) compile under `cfg(target_os = "android")`.
+//! All core modules (`engine`, `host`, `ffi`, `state`, `subtitle`, `tracks`, `errors`, and `ntv://`
+//! URI parsing + OpenSubtitles hashing in `stream`) are platform-neutral and compile/unit-test on
+//! every target. Platform adapters implement [`host::PlayerHost`] (Android JNI in `crate::android::host`,
+//! Windows desktop in Phase 2).
 
-#[cfg(target_os = "android")]
 pub(crate) mod engine;
 pub(crate) mod errors;
-#[cfg(target_os = "android")]
 pub(crate) mod ffi;
+pub(crate) mod host;
 pub(crate) mod state;
 pub(crate) mod stream;
 pub(crate) mod subtitle;

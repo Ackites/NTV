@@ -75,6 +75,11 @@ pub struct Downloads;
 
 #[module]
 impl Downloads {
+    /// Whether offline downloads are supported on the current platform.
+    pub fn available() -> bool {
+        cfg!(target_os = "android")
+    }
+
     /// Adds a download (the same id is not downloaded twice); the first download asks for notification permission.
     pub async fn add(task: DownloadTask) -> Result<(), String> {
         #[cfg(target_os = "android")]
@@ -244,5 +249,10 @@ mod tests {
             items.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(),
             ["b"]
         );
+    }
+
+    #[test]
+    fn available_matches_android_target() {
+        assert_eq!(Downloads::available(), cfg!(target_os = "android"));
     }
 }

@@ -1959,7 +1959,21 @@ fn detect_bit_depth(vp: Option<&serde_json::Map<String, Value>>) -> i64 {
 fn format_video_decoder(hwdec: &str, video_codec: &str) -> String {
     let hw = hwdec.trim();
     if !hw.is_empty() && !hw.eq_ignore_ascii_case("no") {
-        return format!("MediaCodec ({hw})");
+        let lower = hw.to_ascii_lowercase();
+        let label = if lower.starts_with("mediacodec") {
+            "MediaCodec"
+        } else if lower.starts_with("d3d11va") {
+            "D3D11VA"
+        } else if lower.starts_with("dxva2") {
+            "DXVA2"
+        } else if lower.starts_with("nvdec") || lower.starts_with("cuda") {
+            "NVDEC"
+        } else if lower.starts_with("vulkan") {
+            "Vulkan"
+        } else {
+            "HW"
+        };
+        return format!("{label} ({hw})");
     }
     let vc = video_codec.trim();
     if vc.is_empty() {
@@ -2298,6 +2312,29 @@ mod tests {
             format_video_decoder("mediacodec-copy", "hevc (HEVC)"),
             "MediaCodec (mediacodec-copy)"
         );
+
+        // Windows and generic hardware decoders.
+        assert_eq!(
+            format_video_decoder("d3d11va", "hevc (HEVC)"),
+            "D3D11VA (d3d11va)"
+        );
+        assert_eq!(
+            format_video_decoder("d3d11va-copy", "av1 (AV1)"),
+            "D3D11VA (d3d11va-copy)"
+        );
+        assert_eq!(
+            format_video_decoder("dxva2-copy", "h264 (H.264)"),
+            "DXVA2 (dxva2-copy)"
+        );
+        assert_eq!(
+            format_video_decoder("nvdec", "hevc (HEVC)"),
+            "NVDEC (nvdec)"
+        );
+        assert_eq!(
+            format_video_decoder("vulkan", "av1 (AV1)"),
+            "Vulkan (vulkan)"
+        );
+        assert_eq!(format_video_decoder("vaapi", "h264 (H.264)"), "HW (vaapi)");
 
         // Software fallback: `hwdec-current` == "no" or unavailable (None -> "").
         assert_eq!(format_video_decoder("no", "hevc (HEVC)"), "FFmpeg (hevc)");

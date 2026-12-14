@@ -145,6 +145,11 @@ pub struct Cast;
 
 #[module]
 impl Cast {
+    /// Whether DLNA casting is supported on the current platform.
+    pub fn available() -> bool {
+        cfg!(target_os = "android")
+    }
+
     /// Starts a search (about 4 seconds); nothing happens when one is running. The devices found come from `devices`.
     pub fn discover() {
         {

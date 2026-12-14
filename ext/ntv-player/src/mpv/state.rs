@@ -10,11 +10,20 @@ use serde::Deserialize;
 
 use crate::media::{MediaSubtitle, MediaSubtitleFormat};
 
+/// Default Android `hwdec` chain: zero-copy `mediacodec` via Android NDK `AImageReader` +
+/// `AHardwareBuffer` EGL interop first, frame-copy `mediacodec-copy` fallback, and automatic
+/// FFmpeg/`dav1d` CPU software decode via `vd-lavc-software-fallback=yes`.
+pub(crate) const ANDROID_AUTO_HWDEC: &str = "mediacodec,mediacodec-copy";
+
+/// Default Windows `hwdec` chain: safe hardware acceleration (`d3d11va` zero-copy, `d3d11va-copy` /
+/// `dxva2` fallback) with automatic FFmpeg/`dav1d` CPU software fallback.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub(crate) const WINDOWS_AUTO_HWDEC: &str = "auto-safe";
+
 /// Video decoding mode matching `store/player-prefs.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum DecoderMode {
-    /// Hardware MediaCodec (zero-copy `aimagereader` first, frame-copy fallback) with automatic
-    /// fallback to FFmpeg/`dav1d` CPU software decode.
+    /// Platform hardware decoding with automatic fallback to FFmpeg/`dav1d` CPU software decode.
     #[default]
     Auto,
     /// Pure CPU FFmpeg/`dav1d` software decode (`hwdec=no`).
@@ -30,18 +39,10 @@ impl DecoderMode {
         }
     }
 
-    /// The `libmpv` `hwdec` property value for this mode.
-    ///
-    /// Uses `mediacodec,mediacodec-copy` in `Auto` mode for a 3-tier fallback chain:
-    /// 1. Zero-copy `mediacodec` via Android NDK `AImageReader` + `AHardwareBuffer` EGL interop
-    ///    (`hwdec_aimagereader` on `vo=gpu`/`vo=gpu-next`, Android API 26+);
-    /// 2. Frame-copy `mediacodec-copy` when zero-copy is unavailable (e.g. `vo=null` during
-    ///    background playback, missing EGL interop, or surface contention);
-    /// 3. FFmpeg/`dav1d` CPU software decode via `vd-lavc-software-fallback=yes` whenever hardware
-    ///    rejects a codec or profile (Hi10P, 10-bit H.264, High 4:4:4, RV40, WMV, VC-1, etc.).
-    pub(crate) fn mpv_hwdec(self) -> &'static str {
+    /// Resolves the `libmpv` `hwdec` property value for this mode given the host's auto chain.
+    pub(crate) fn mpv_hwdec_for(self, auto_hwdec: &'static str) -> &'static str {
         match self {
-            Self::Auto => "mediacodec,mediacodec-copy",
+            Self::Auto => auto_hwdec,
             Self::Software => "no",
         }
     }
@@ -454,8 +455,22 @@ mod tests {
         assert_eq!(DecoderMode::parse(""), DecoderMode::Auto);
         assert_eq!(DecoderMode::parse("software"), DecoderMode::Software);
         assert_eq!(DecoderMode::parse("SOFTWARE"), DecoderMode::Software);
-        assert_eq!(DecoderMode::Auto.mpv_hwdec(), "mediacodec,mediacodec-copy");
-        assert_eq!(DecoderMode::Software.mpv_hwdec(), "no");
+        assert_eq!(
+            DecoderMode::Auto.mpv_hwdec_for(ANDROID_AUTO_HWDEC),
+            "mediacodec,mediacodec-copy"
+        );
+        assert_eq!(
+            DecoderMode::Auto.mpv_hwdec_for(WINDOWS_AUTO_HWDEC),
+            "auto-safe"
+        );
+        assert_eq!(
+            DecoderMode::Software.mpv_hwdec_for(ANDROID_AUTO_HWDEC),
+            "no"
+        );
+        assert_eq!(
+            DecoderMode::Software.mpv_hwdec_for(WINDOWS_AUTO_HWDEC),
+            "no"
+        );
     }
 
     #[test]

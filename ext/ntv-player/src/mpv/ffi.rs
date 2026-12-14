@@ -1,18 +1,21 @@
-//! Dynamic `dlopen("libmpv.so")` C ABI bindings for Android (libmpv API 2.2+).
+//! Dynamic `libmpv` C ABI bindings (API 2.2+) across Android and Windows.
 //!
-//! Follows `ext/ntv-player/android/mpv/ABI.md`:
-//! - Single self-contained `libmpv.so` (`RTLD_NOW | RTLD_LOCAL`), no manual dependency load order.
-//! - Calls `av_jni_set_java_vm` (or `mpv_lavc_set_java_vm`) once before creating/initializing any handle,
-//!   which is mandatory on Android even when `hwdec=no` (`vo_android_init` and `ao_audiotrack` require it).
-//! - Structured properties (`track-list`, `video-params`, `audio-params`) use `MPV_FORMAT_NODE` converted
-//!   directly into `serde_json::Value`.
+//! - **Android (`cfg(target_os = "android")`)**: dynamically loads `libmpv.so` (`RTLD_NOW | RTLD_LOCAL`)
+//!   packaged in `android/mpv/ntv-libmpv.aar` and registers `JavaVM*` via `av_jni_set_java_vm` /
+//!   `mpv_lavc_set_java_vm` once before the first `mpv_initialize`.
+//! - **Windows (`cfg(target_os = "windows")`)**: dynamically loads `libmpv-2.dll` (or `mpv-2.dll`)
+//!   through `libloading` using `LoadLibraryExW` restricted to the executable directory (or an explicit
+//!   `NTV_LIBMPV_PATH` override) plus `System32`, preventing CWD/PATH DLL search-order hijacking.
+//! - Structured properties (`track-list`, `video-params`, `audio-params`) use `MPV_FORMAT_NODE`
+//!   converted directly into `serde_json::Value`.
 
 #![allow(non_camel_case_types, dead_code)]
 
 use std::{
     ffi::{CStr, CString, c_char, c_double, c_int, c_void},
+    path::{Path, PathBuf},
     ptr,
-    sync::{Once, OnceLock},
+    sync::OnceLock,
 };
 
 use serde_json::{Map, Value};
@@ -55,6 +58,12 @@ pub(crate) const MPV_ERROR_SUCCESS: c_int = 0;
 pub(crate) const MPV_ERROR_LOADING_FAILED: c_int = -13;
 pub(crate) const MPV_ERROR_UNSUPPORTED: c_int = -18;
 pub(crate) const MPV_ERROR_GENERIC: c_int = -20;
+
+/// Environment variable overriding the `libmpv-2.dll` path (file or directory) on Windows.
+pub(crate) const WINDOWS_LIBMPV_ENV: &str = "NTV_LIBMPV_PATH";
+
+/// Windows DLL filenames probed inside the application directory or `NTV_LIBMPV_PATH` directory.
+const WINDOWS_DLL_NAMES: &[&str] = &["libmpv-2.dll", "mpv-2.dll"];
 
 #[repr(C)]
 pub(crate) struct mpv_event {
@@ -134,9 +143,17 @@ pub(crate) struct mpv_stream_cb_info {
     pub(crate) cancel_fn: Option<mpv_stream_cb_cancel_fn>,
 }
 
-/// Resolved function table dynamically loaded from `libmpv.so`.
+/// Platform handle keeping the dynamically loaded `libmpv` module mapped for process lifetime.
+struct LoadedLibrary {
+    #[cfg(target_os = "android")]
+    _handle: *mut c_void,
+    #[cfg(target_os = "windows")]
+    _handle: libloading::os::windows::Library,
+}
+
+/// Resolved function table dynamically loaded from `libmpv.so` (Android) or `libmpv-2.dll` (Windows).
 pub(crate) struct MpvApi {
-    _lib: *mut c_void,
+    _lib: LoadedLibrary,
     pub(crate) client_api_version: unsafe extern "C" fn() -> u64,
     pub(crate) error_string: unsafe extern "C" fn(c_int) -> *const c_char,
     pub(crate) free: unsafe extern "C" fn(*mut c_void),
@@ -171,18 +188,22 @@ pub(crate) struct MpvApi {
         *mut c_void,
         mpv_stream_cb_open_ro_fn,
     ) -> c_int,
+    #[cfg(target_os = "android")]
     pub(crate) av_jni_set_java_vm: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>,
+    #[cfg(target_os = "android")]
     pub(crate) mpv_lavc_set_java_vm: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
 }
 
-// SAFETY: Every field is a process-global function pointer or dlopen handle valid for the lifetime of the process.
+// SAFETY: Every field is a process-global function pointer or OS module handle valid for process lifetime.
 unsafe impl Send for MpvApi {}
 unsafe impl Sync for MpvApi {}
 
 static API: OnceLock<Result<MpvApi, String>> = OnceLock::new();
-static JVM_INIT: Once = Once::new();
 
-/// Loads `libmpv.so` once and returns its resolved function table.
+#[cfg(target_os = "android")]
+static JVM_INIT: std::sync::Once = std::sync::Once::new();
+
+/// Loads the platform `libmpv` shared library once and returns its resolved function table.
 pub(crate) fn load() -> Result<&'static MpvApi, String> {
     match API.get_or_init(load_inner) {
         Ok(api) => Ok(api),
@@ -190,6 +211,7 @@ pub(crate) fn load() -> Result<&'static MpvApi, String> {
     }
 }
 
+#[cfg(target_os = "android")]
 fn load_inner() -> Result<MpvApi, String> {
     // SAFETY: `libmpv.so` is packaged in `ntv-libmpv.aar` with zero non-system DT_NEEDED dependencies.
     let lib = unsafe { libc::dlopen(c"libmpv.so".as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
@@ -236,7 +258,7 @@ fn load_inner() -> Result<MpvApi, String> {
     }
 
     let api = MpvApi {
-        _lib: lib,
+        _lib: LoadedLibrary { _handle: lib },
         client_api_version: sym!(c"mpv_client_api_version"),
         error_string: sym!(c"mpv_error_string"),
         free: sym!(c"mpv_free"),
@@ -271,8 +293,243 @@ fn load_inner() -> Result<MpvApi, String> {
     Ok(api)
 }
 
+/// Strategy for loading a Windows `libmpv` DLL candidate with `LoadLibraryExW` search restrictions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WindowsDllCandidate {
+    pub(crate) path: PathBuf,
+    pub(crate) use_dll_load_dir: bool,
+}
+
+/// Computes the ordered list of safe Windows DLL load candidates without ever searching `PATH`.
+///
+/// - When `env_override` (`NTV_LIBMPV_PATH`) is set, probes only that explicit file or directory
+///   (resolved against `cwd` if relative) using `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | SYSTEM32`.
+/// - Otherwise probes `<exe_dir>\libmpv-2.dll` and `<exe_dir>\mpv-2.dll` using
+///   `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | SYSTEM32`, falling back to bare application-directory lookup
+///   (`LOAD_LIBRARY_SEARCH_APPLICATION_DIR | SYSTEM32`) only if `exe_dir` cannot be determined.
+/// - In debug/dev builds (`include_dev_nsh_dir = true`), also probes `<cwd>\.nsh\mpv-windows\` so
+///   `nsh run` finds `tools/mpv-windows/fetch.mjs`'s output automatically; release builds never probe CWD.
+pub(crate) fn resolve_windows_dll_candidates(
+    exe_dir: Option<&Path>,
+    env_override: Option<&str>,
+    cwd: Option<&Path>,
+    include_dev_nsh_dir: bool,
+) -> Vec<WindowsDllCandidate> {
+    if let Some(raw) = env_override.map(str::trim).filter(|s| !s.is_empty()) {
+        let mut path = PathBuf::from(raw);
+        if !path.is_absolute()
+            && let Some(base) = cwd
+        {
+            path = base.join(&path);
+        }
+        let looks_like_dir = raw.ends_with('\\') || raw.ends_with('/') || path.is_dir();
+        if looks_like_dir {
+            return WINDOWS_DLL_NAMES
+                .iter()
+                .map(|name| WindowsDllCandidate {
+                    path: path.join(name),
+                    use_dll_load_dir: true,
+                })
+                .collect();
+        }
+        return vec![WindowsDllCandidate {
+            path,
+            use_dll_load_dir: true,
+        }];
+    }
+
+    let mut out: Vec<WindowsDllCandidate> = if let Some(dir) = exe_dir {
+        WINDOWS_DLL_NAMES
+            .iter()
+            .map(|name| WindowsDllCandidate {
+                path: dir.join(name),
+                use_dll_load_dir: true,
+            })
+            .collect()
+    } else {
+        WINDOWS_DLL_NAMES
+            .iter()
+            .map(|name| WindowsDllCandidate {
+                path: PathBuf::from(name),
+                use_dll_load_dir: false,
+            })
+            .collect()
+    };
+
+    if include_dev_nsh_dir && let Some(base) = cwd {
+        let dev_dir = base.join(".nsh").join("mpv-windows");
+        for name in WINDOWS_DLL_NAMES {
+            out.push(WindowsDllCandidate {
+                path: dev_dir.join(name),
+                use_dll_load_dir: true,
+            });
+        }
+    }
+
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn load_inner() -> Result<MpvApi, String> {
+    use libloading::os::windows::{
+        LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+        LOAD_LIBRARY_SEARCH_SYSTEM32, Library,
+    };
+
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let env_override = std::env::var(WINDOWS_LIBMPV_ENV).ok();
+    let cwd = std::env::current_dir().ok();
+    let candidates = resolve_windows_dll_candidates(
+        exe_dir.as_deref(),
+        env_override.as_deref(),
+        cwd.as_deref(),
+        cfg!(debug_assertions),
+    );
+
+    let mut errors = Vec::new();
+    let mut loaded: Option<(PathBuf, Library)> = None;
+    for candidate in candidates {
+        let flags = if candidate.use_dll_load_dir && candidate.path.is_absolute() {
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32
+        } else {
+            LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32
+        };
+        // SAFETY: `LoadLibraryExW` with restricted flags loads only from the explicit/application dir and System32.
+        match unsafe { Library::load_with_flags(&candidate.path, flags) } {
+            Ok(lib) => {
+                loaded = Some((candidate.path, lib));
+                break;
+            }
+            Err(err) => errors.push(format!("{}: {err}", candidate.path.display())),
+        }
+    }
+
+    let (loaded_path, lib) = loaded.ok_or_else(|| {
+        format!(
+            "failed to load libmpv-2.dll ({})",
+            if errors.is_empty() {
+                "no candidates".to_owned()
+            } else {
+                errors.join("; ")
+            }
+        )
+    })?;
+
+    macro_rules! sym {
+        ($name:literal, $ty:ty) => {{
+            // SAFETY: symbol ABI matches the official libmpv 2.2+ C header.
+            let symbol = unsafe { lib.get::<$ty>($name) }.map_err(|err| {
+                format!(
+                    "{} missing required symbol {}: {err}",
+                    loaded_path.display(),
+                    String::from_utf8_lossy($name).trim_end_matches('\0')
+                )
+            })?;
+            *symbol
+        }};
+    }
+
+    let api = MpvApi {
+        client_api_version: sym!(b"mpv_client_api_version\0", unsafe extern "C" fn() -> u64),
+        error_string: sym!(
+            b"mpv_error_string\0",
+            unsafe extern "C" fn(c_int) -> *const c_char
+        ),
+        free: sym!(b"mpv_free\0", unsafe extern "C" fn(*mut c_void)),
+        free_node_contents: sym!(
+            b"mpv_free_node_contents\0",
+            unsafe extern "C" fn(*mut mpv_node)
+        ),
+        create: sym!(b"mpv_create\0", unsafe extern "C" fn() -> *mut mpv_handle),
+        initialize: sym!(
+            b"mpv_initialize\0",
+            unsafe extern "C" fn(*mut mpv_handle) -> c_int
+        ),
+        terminate_destroy: sym!(
+            b"mpv_terminate_destroy\0",
+            unsafe extern "C" fn(*mut mpv_handle)
+        ),
+        set_option_string: sym!(
+            b"mpv_set_option_string\0",
+            unsafe extern "C" fn(*mut mpv_handle, *const c_char, *const c_char) -> c_int
+        ),
+        command: sym!(
+            b"mpv_command\0",
+            unsafe extern "C" fn(*mut mpv_handle, *mut *const c_char) -> c_int
+        ),
+        command_async: sym!(
+            b"mpv_command_async\0",
+            unsafe extern "C" fn(*mut mpv_handle, u64, *mut *const c_char) -> c_int
+        ),
+        command_string: sym!(
+            b"mpv_command_string\0",
+            unsafe extern "C" fn(*mut mpv_handle, *const c_char) -> c_int
+        ),
+        set_property: sym!(
+            b"mpv_set_property\0",
+            unsafe extern "C" fn(*mut mpv_handle, *const c_char, c_int, *mut c_void) -> c_int
+        ),
+        set_property_async: sym!(
+            b"mpv_set_property_async\0",
+            unsafe extern "C" fn(*mut mpv_handle, u64, *const c_char, c_int, *mut c_void) -> c_int
+        ),
+        set_property_string: sym!(
+            b"mpv_set_property_string\0",
+            unsafe extern "C" fn(*mut mpv_handle, *const c_char, *const c_char) -> c_int
+        ),
+        get_property: sym!(
+            b"mpv_get_property\0",
+            unsafe extern "C" fn(*mut mpv_handle, *const c_char, c_int, *mut c_void) -> c_int
+        ),
+        get_property_string: sym!(
+            b"mpv_get_property_string\0",
+            unsafe extern "C" fn(*mut mpv_handle, *const c_char) -> *mut c_char
+        ),
+        observe_property: sym!(
+            b"mpv_observe_property\0",
+            unsafe extern "C" fn(*mut mpv_handle, u64, *const c_char, c_int) -> c_int
+        ),
+        wait_event: sym!(
+            b"mpv_wait_event\0",
+            unsafe extern "C" fn(*mut mpv_handle, c_double) -> *mut mpv_event
+        ),
+        wakeup: sym!(b"mpv_wakeup\0", unsafe extern "C" fn(*mut mpv_handle)),
+        request_log_messages: sym!(
+            b"mpv_request_log_messages\0",
+            unsafe extern "C" fn(*mut mpv_handle, *const c_char) -> c_int
+        ),
+        stream_cb_add_ro: sym!(
+            b"mpv_stream_cb_add_ro\0",
+            unsafe extern "C" fn(
+                *mut mpv_handle,
+                *const c_char,
+                *mut c_void,
+                mpv_stream_cb_open_ro_fn,
+            ) -> c_int
+        ),
+        _lib: LoadedLibrary { _handle: lib },
+    };
+
+    let version = unsafe { (api.client_api_version)() };
+    log::info!(
+        "ntv.player: loaded {} (client API {}.{:#x})",
+        loaded_path.display(),
+        version >> 16,
+        version & 0xFFFF
+    );
+    Ok(api)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "windows")))]
+fn load_inner() -> Result<MpvApi, String> {
+    Err("libmpv dynamic loading is unsupported on this platform".to_owned())
+}
+
 impl MpvApi {
     /// Registers the process `JavaVM*` with FFmpeg/mpv JNI once (mandatory on Android even for `hwdec=no`).
+    #[cfg(target_os = "android")]
     pub(crate) fn ensure_java_vm(&self, vm: *mut c_void) {
         if vm.is_null() {
             return;
@@ -556,5 +813,179 @@ pub(crate) unsafe fn node_to_json(node: &mpv_node) -> Value {
             }
             _ => Value::Null,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn windows_dll_candidates_prefer_exe_dir_without_path_search() {
+        let exe_dir = Path::new(r"C:\Apps\NTV");
+        let cwd = Path::new(r"E:\work\NTV");
+        let list = resolve_windows_dll_candidates(Some(exe_dir), None, Some(cwd), false);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].path, exe_dir.join("libmpv-2.dll"));
+        assert!(list[0].use_dll_load_dir);
+        assert_eq!(list[1].path, exe_dir.join("mpv-2.dll"));
+        assert!(list[1].use_dll_load_dir);
+
+        // Dev builds append `<cwd>\.nsh\mpv-windows\` after `<exe_dir>`.
+        let dev_list = resolve_windows_dll_candidates(Some(exe_dir), None, Some(cwd), true);
+        assert_eq!(dev_list.len(), 4);
+        assert_eq!(dev_list[0].path, exe_dir.join("libmpv-2.dll"));
+        assert_eq!(
+            dev_list[2].path,
+            cwd.join(".nsh").join("mpv-windows").join("libmpv-2.dll")
+        );
+        assert!(dev_list[2].use_dll_load_dir);
+    }
+
+    #[test]
+    fn windows_dll_candidates_respect_explicit_file_and_dir_overrides() {
+        let exe_dir = Path::new(r"C:\Apps\NTV");
+        let file_list = resolve_windows_dll_candidates(
+            Some(exe_dir),
+            Some(r"  E:\deps\custom-mpv.dll  "),
+            None,
+            true,
+        );
+        assert_eq!(file_list.len(), 1);
+        assert_eq!(file_list[0].path, PathBuf::from(r"E:\deps\custom-mpv.dll"));
+        assert!(file_list[0].use_dll_load_dir);
+
+        let dir_list =
+            resolve_windows_dll_candidates(Some(exe_dir), Some(r"E:\deps\mpv\"), None, true);
+        assert_eq!(dir_list.len(), 2);
+        assert_eq!(
+            dir_list[0].path,
+            PathBuf::from(r"E:\deps\mpv\").join("libmpv-2.dll")
+        );
+        assert_eq!(
+            dir_list[1].path,
+            PathBuf::from(r"E:\deps\mpv\").join("mpv-2.dll")
+        );
+
+        let rel_list = resolve_windows_dll_candidates(
+            Some(exe_dir),
+            Some("vendor/libmpv-2.dll"),
+            Some(Path::new(r"E:\work")),
+            false,
+        );
+        assert_eq!(
+            rel_list[0].path,
+            Path::new(r"E:\work").join("vendor/libmpv-2.dll")
+        );
+
+        // Relative directory without trailing slash must resolve against `cwd` before `is_dir()`.
+        let tmp_root = std::env::temp_dir().join(format!(
+            "ntv-mpv-ffi-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let rel_sub = tmp_root.join("mpv-bin");
+        std::fs::create_dir_all(&rel_sub).unwrap();
+        let rel_dir_list =
+            resolve_windows_dll_candidates(Some(exe_dir), Some("mpv-bin"), Some(&tmp_root), false);
+        let _ = std::fs::remove_dir_all(&tmp_root);
+        assert_eq!(rel_dir_list.len(), 2);
+        assert_eq!(rel_dir_list[0].path, rel_sub.join("libmpv-2.dll"));
+        assert!(rel_dir_list[0].use_dll_load_dir);
+        assert_eq!(rel_dir_list[1].path, rel_sub.join("mpv-2.dll"));
+    }
+
+    #[test]
+    fn windows_dll_candidates_fallback_to_application_dir_when_exe_dir_missing() {
+        let list = resolve_windows_dll_candidates(None, Some("   "), None, false);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].path, PathBuf::from("libmpv-2.dll"));
+        assert!(!list[0].use_dll_load_dir);
+        assert_eq!(list[1].path, PathBuf::from("mpv-2.dll"));
+        assert!(!list[1].use_dll_load_dir);
+    }
+
+    #[test]
+    fn node_to_json_converts_scalars_arrays_and_maps() {
+        let title = CString::new("Main").unwrap();
+        let key_title = CString::new("title").unwrap();
+        let key_id = CString::new("id").unwrap();
+        let key_selected = CString::new("selected").unwrap();
+        let key_fps = CString::new("fps").unwrap();
+        let key_nan = CString::new("nan").unwrap();
+
+        let mut map_keys = [
+            key_title.as_ptr().cast_mut(),
+            key_id.as_ptr().cast_mut(),
+            key_selected.as_ptr().cast_mut(),
+            key_fps.as_ptr().cast_mut(),
+            key_nan.as_ptr().cast_mut(),
+        ];
+        let mut map_vals = [
+            mpv_node {
+                u: mpv_node_u {
+                    string: title.as_ptr().cast_mut(),
+                },
+                format: MPV_FORMAT_STRING,
+            },
+            mpv_node {
+                u: mpv_node_u { int64: 2 },
+                format: MPV_FORMAT_INT64,
+            },
+            mpv_node {
+                u: mpv_node_u { flag: 1 },
+                format: MPV_FORMAT_FLAG,
+            },
+            mpv_node {
+                u: mpv_node_u { double_: 23.976 },
+                format: MPV_FORMAT_DOUBLE,
+            },
+            mpv_node {
+                u: mpv_node_u { double_: f64::NAN },
+                format: MPV_FORMAT_DOUBLE,
+            },
+        ];
+        let mut map_list = mpv_node_list {
+            num: map_vals.len() as c_int,
+            values: map_vals.as_mut_ptr(),
+            keys: map_keys.as_mut_ptr(),
+        };
+        let mut arr_vals = [
+            mpv_node {
+                u: mpv_node_u {
+                    list: &mut map_list,
+                },
+                format: MPV_FORMAT_NODE_MAP,
+            },
+            mpv_node {
+                u: mpv_node_u { int64: 0 },
+                format: MPV_FORMAT_NONE,
+            },
+        ];
+        let mut arr_list = mpv_node_list {
+            num: arr_vals.len() as c_int,
+            values: arr_vals.as_mut_ptr(),
+            keys: ptr::null_mut(),
+        };
+        let root = mpv_node {
+            u: mpv_node_u {
+                list: &mut arr_list,
+            },
+            format: MPV_FORMAT_NODE_ARRAY,
+        };
+
+        let converted = unsafe { node_to_json(&root) };
+        assert_eq!(
+            converted,
+            json!([
+                { "title": "Main", "id": 2, "selected": true, "fps": 23.976, "nan": null },
+                null
+            ])
+        );
     }
 }

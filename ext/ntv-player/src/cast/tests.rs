@@ -793,3 +793,8 @@ fn prepare_trims_url_opens_proxy_for_subtitles_and_rejects_invalid() {
         .is_err()
     );
 }
+
+#[test]
+fn available_matches_android_target() {
+    assert_eq!(super::Cast::available(), cfg!(target_os = "android"));
+}

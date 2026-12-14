@@ -1,0 +1,680 @@
+//! Platform-neutral thread-safe `libmpv` playback engine.
+//!
+//! Owns the `mpv_handle`, background `ntv-mpv-events` thread, playback state machine, track/quality/subtitle
+//! coordination, and deterministic shutdown. All platform-specific concerns (surface/swapchain lifecycle,
+//! event delivery to UI thread, custom stream bridging, subtitle fetching, cover finalization) are delegated
+//! through [`crate::mpv::host::PlayerHost`].
+
+mod cover;
+mod events;
+mod shared;
+mod subtitles;
+
+use std::{
+    fs,
+    path::Path,
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    thread::{self, JoinHandle},
+};
+
+use self::{
+    events::event_loop,
+    shared::{
+        EngineState, MpvCallGate, REPLY_RELOAD_VIDEO, REPLY_SET_HWDEC, SendHandle, Shared,
+        apply_direct_headers, apply_subtitle_style, apply_video_quality, configure_initial_options,
+        emit_to_host, is_direct_playback_url, notify_host_state, register_observers,
+    },
+    subtitles::{clear_sub_cache, execute_track_actions},
+};
+use crate::{
+    media::MediaSubtitle,
+    mpv::{
+        ffi::{self, MPV_ERROR_SUCCESS, MpvApi, mpv_handle},
+        host::{LoadRequest, PlayerHost},
+        state::{
+            self, DecoderMode, ExternalSub, QualityPref, ResizeMode, SubtitleStyle, TrackPrefs,
+            clamp_delay, clamp_rate, subtitle_margin_y,
+        },
+        tracks,
+    },
+};
+
+/// Active `libmpv` player instance backed by a platform [`PlayerHost`] adapter.
+pub(crate) struct MpvEngine {
+    shared: Arc<Shared>,
+    event_thread: Option<JoinHandle<()>>,
+    destroyed: bool,
+}
+
+impl MpvEngine {
+    /// Creates and initializes a new `libmpv` instance, registers host streams, and spawns the event thread.
+    pub(crate) fn create(
+        host: Arc<dyn PlayerHost>,
+        cache_dir: &Path,
+        display_hdr: Vec<String>,
+    ) -> Result<Self, String> {
+        let api = ffi::load()?;
+        host.prepare_api(api);
+
+        let raw_handle = unsafe { (api.create)() };
+        if raw_handle.is_null() {
+            return Err("mpv_create returned null".to_owned());
+        }
+
+        configure_initial_options(api, raw_handle, host.as_ref());
+        unsafe {
+            (api.request_log_messages)(raw_handle, c"warn".as_ptr());
+        }
+
+        let init_rc = unsafe { (api.initialize)(raw_handle) };
+        if init_rc != MPV_ERROR_SUCCESS {
+            let msg = api.error_text(init_rc);
+            unsafe { (api.terminate_destroy)(raw_handle) };
+            return Err(format!("mpv_initialize failed: {msg}"));
+        }
+
+        if let Err(err) = host.register_streams(api, raw_handle) {
+            unsafe { (api.terminate_destroy)(raw_handle) };
+            host.after_destroy();
+            return Err(err);
+        }
+
+        register_observers(api, raw_handle);
+
+        let sub_cache_dir = cache_dir.join("ntv-subs");
+        let _ = fs::create_dir_all(&sub_cache_dir);
+
+        let shared = Arc::new(Shared {
+            api,
+            handle: SendHandle(raw_handle),
+            host,
+            sub_cache_dir,
+            shutting_down: AtomicBool::new(false),
+            episode_gen: AtomicU64::new(1),
+            mpv_calls: (
+                Mutex::new(MpvCallGate {
+                    closed: false,
+                    active: 0,
+                }),
+                Condvar::new(),
+            ),
+            state: Mutex::new(EngineState::new(display_hdr)),
+        });
+
+        let thread_shared = Arc::clone(&shared);
+        let event_thread = match thread::Builder::new()
+            .name("ntv-mpv-events".to_owned())
+            .spawn(move || event_loop(thread_shared))
+        {
+            Ok(handle) => handle,
+            Err(err) => {
+                shared.shutting_down.store(true, Ordering::Release);
+                shared.host.cancel_streams();
+                unsafe { (api.terminate_destroy)(raw_handle) };
+                shared.host.after_destroy();
+                return Err(format!("spawn event thread: {err}"));
+            }
+        };
+
+        Ok(Self {
+            shared,
+            event_thread: Some(event_thread),
+            destroyed: false,
+        })
+    }
+
+    /// Runs `f` with direct access to the live `(MpvApi, *mut mpv_handle)` unless shutdown has started.
+    ///
+    /// Used by platform adapters for OS-specific video target binding (e.g. Android `Surface` attach
+    /// or Windows D3D11 swapchain / composition queries).
+    pub(crate) fn with_raw_mpv<R>(
+        &self,
+        f: impl FnOnce(&MpvApi, *mut mpv_handle) -> R,
+    ) -> Option<R> {
+        if self.shared.shutting_down.load(Ordering::Acquire) {
+            return None;
+        }
+        Some(f(self.shared.api, self.shared.handle.0))
+    }
+
+    /// Updates viewport dimensions (physical pixels), notifies the host, and refreshes `sub-margin-y`.
+    pub(crate) fn resize_view(&self, width: i32, height: i32) {
+        if self.shared.shutting_down.load(Ordering::Acquire) || width <= 0 || height <= 0 {
+            return;
+        }
+        let ctx = self.shared.handle.0;
+        self.shared
+            .host
+            .on_view_resize(self.shared.api, ctx, width, height);
+        let margin = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.view_height_px = height;
+            subtitle_margin_y(st.subtitle_inset_px, st.view_height_px)
+        };
+        self.shared.api.set_prop_i64(ctx, "sub-margin-y", margin);
+    }
+
+    /// Synchronously detaches the host video output target (`vo=null` / surface release on Android).
+    pub(crate) fn detach_video_output(&self) {
+        self.shared
+            .host
+            .detach_video_output(self.shared.api, self.shared.handle.0);
+    }
+
+    /// Loads a new media URL with optional external subtitles, direct-protocol headers, and live flag.
+    pub(crate) fn load_media(&self, req: LoadRequest<'_>) {
+        if self.shared.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        let subs: Vec<MediaSubtitle> = serde_json::from_str(req.subtitles_json).unwrap_or_default();
+        let ext_subs = ExternalSub::from_media(&subs);
+        self.shared.episode_gen.fetch_add(1, Ordering::AcqRel);
+        self.shared.host.cancel_streams();
+        clear_sub_cache(&self.shared.sub_cache_dir);
+
+        let (
+            initial_info,
+            initial_tracks,
+            initial_chapters,
+            paused,
+            rate,
+            decoder_mode,
+            audio_night_mode,
+            sub_delay,
+            audio_delay,
+            reset_vo,
+        ) = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            let prev_has_media = st.has_media;
+            let reset_vo = prev_has_media
+                && self.shared.host.needs_vo_reset_on_media_change(
+                    &st.info.telemetry.hwdec_current,
+                    st.decoder_mode,
+                );
+            st.has_media = true;
+            st.load_reported = false;
+            st.ended_reported = false;
+            st.buffering = true;
+            st.duration_sec = 0.0;
+            st.position_sec = 0.0;
+            st.active_stream_id = req.stream_id;
+            st.active_proxy_session = req.proxy_session.to_owned();
+            st.last_error_log = None;
+            st.disc_track_languages = None;
+            st.tracks.clear();
+            st.external_subs = ext_subs;
+            st.active_sid = None;
+            st.active_secondary_sid = None;
+            st.auto_track.reset_for_episode();
+            st.primary_sub_req_gen = st.primary_sub_req_gen.wrapping_add(1);
+            st.secondary_sub_req_gen = st.secondary_sub_req_gen.wrapping_add(1);
+            st.chapters.clear();
+            st.info.reset_for_episode();
+            st.decoder_dropped = 0;
+            st.vo_dropped = 0;
+            st.last_dropped_emit = None;
+            st.last_progress_emit = None;
+            st.quality_applied_for_load = false;
+            st.last_selected_vid = None;
+            st.video_reload_pending = 0;
+            let info = st.info.emit_initial();
+            let tr = tracks::build_tracks_event(&st.tracks, &st.external_subs).to_string();
+            let ch = tracks::build_chapters_event(&st.chapters).to_string();
+            st.last_tracks_json = Some(tr.clone());
+            st.last_chapters_json = Some(ch.clone());
+            (
+                info,
+                tr,
+                ch,
+                st.effective_paused(),
+                if req.live { 1.0 } else { st.rate },
+                st.decoder_mode,
+                st.audio_night_mode,
+                st.subtitle_delay,
+                st.audio_delay,
+                reset_vo,
+            )
+        };
+
+        let ctx = self.shared.handle.0;
+        if reset_vo {
+            self.shared.host.reset_video_output(self.shared.api, ctx);
+        }
+        // Apply or clear direct-stream headers before `loadfile` so credentials never leak across episodes.
+        apply_direct_headers(
+            self.shared.api,
+            ctx,
+            if is_direct_playback_url(req.playback_url) {
+                req.headers_json
+            } else {
+                ""
+            },
+        );
+        self.shared.api.set_prop_flag_async(ctx, "pause", paused);
+        self.shared.api.set_prop_f64_async(ctx, "speed", rate);
+        self.shared.api.set_prop_str_async(
+            ctx,
+            "hwdec",
+            decoder_mode.mpv_hwdec_for(self.shared.host.auto_hwdec()),
+        );
+        self.shared
+            .api
+            .set_prop_str_async(ctx, "af", state::audio_night_mode_af(audio_night_mode));
+        self.shared
+            .api
+            .set_prop_f64_async(ctx, "sub-delay", sub_delay);
+        self.shared
+            .api
+            .set_prop_f64_async(ctx, "audio-delay", audio_delay);
+        // Reset track selections before loading so each episode starts cleanly before preferences apply.
+        self.shared.api.set_prop_str_async(ctx, "vid", "auto");
+        self.shared.api.set_prop_str_async(ctx, "aid", "auto");
+        self.shared.api.set_prop_str_async(ctx, "sid", "auto");
+        self.shared
+            .api
+            .set_prop_str_async(ctx, "secondary-sid", "no");
+        self.shared
+            .api
+            .command_async_args(ctx, &["loadfile", req.playback_url, "replace"]);
+
+        emit_to_host(&self.shared, "info", &initial_info);
+        emit_to_host(&self.shared, "tracks", &initial_tracks);
+        emit_to_host(&self.shared, "chapters", &initial_chapters);
+        notify_host_state(&self.shared);
+    }
+
+    /// Appends external subtitles dynamically without reloading playback (deduplicated by URL),
+    /// emitting an updated `tracks` event and re-evaluating unmet subtitle language preferences.
+    pub(crate) fn append_external_subtitles(&self, subtitles_json: &str) {
+        if self.shared.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        let incoming: Vec<MediaSubtitle> = serde_json::from_str(subtitles_json).unwrap_or_default();
+        if incoming.is_empty() {
+            return;
+        }
+        let (tracks_json, auto_actions) = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.has_media {
+                return;
+            }
+            if state::append_external_subtitles(&mut st.external_subs, &incoming) == 0 {
+                return;
+            }
+            let actions = if st.load_reported {
+                let prefs = st.track_prefs;
+                let active_sid = st.active_sid;
+                let active_sec = st.active_secondary_sid;
+                let EngineState {
+                    tracks,
+                    external_subs,
+                    auto_track,
+                    ..
+                } = &mut *st;
+                tracks::plan_auto_track_prefs(
+                    tracks,
+                    external_subs,
+                    prefs,
+                    auto_track,
+                    active_sid,
+                    active_sec,
+                )
+            } else {
+                Vec::new()
+            };
+            let tr = tracks::build_tracks_event(&st.tracks, &st.external_subs).to_string();
+            st.last_tracks_json = Some(tr.clone());
+            (tr, actions)
+        };
+        emit_to_host(&self.shared, "tracks", &tracks_json);
+        if !auto_actions.is_empty() {
+            execute_track_actions(&self.shared, auto_actions);
+        }
+    }
+
+    /// Stops playback and clears the current playlist entry.
+    pub(crate) fn stop(&self) {
+        if self.shared.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        self.shared.episode_gen.fetch_add(1, Ordering::AcqRel);
+        self.shared.host.cancel_streams();
+        clear_sub_cache(&self.shared.sub_cache_dir);
+        let (prev_has_media, empty_chapters) = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            let had_media = st.has_media;
+            st.has_media = false;
+            st.load_reported = false;
+            st.ended_reported = false;
+            st.buffering = false;
+            st.active_stream_id = 0;
+            st.active_proxy_session.clear();
+            st.disc_track_languages = None;
+            st.tracks.clear();
+            st.external_subs.clear();
+            st.active_sid = None;
+            st.active_secondary_sid = None;
+            st.auto_track.reset_for_episode();
+            st.primary_sub_req_gen = st.primary_sub_req_gen.wrapping_add(1);
+            st.secondary_sub_req_gen = st.secondary_sub_req_gen.wrapping_add(1);
+            st.chapters.clear();
+            st.last_tracks_json = None;
+            st.last_chapters_json = None;
+            st.info.reset_for_episode();
+            st.last_selected_vid = None;
+            st.video_reload_pending = 0;
+            let ch = tracks::build_chapters_event(&st.chapters).to_string();
+            (had_media, ch)
+        };
+        let ctx = self.shared.handle.0;
+        if prev_has_media {
+            self.shared.host.reset_video_output(self.shared.api, ctx);
+            emit_to_host(&self.shared, "chapters", &empty_chapters);
+        }
+        self.shared.api.command_async_args(ctx, &["stop"]);
+        notify_host_state(&self.shared);
+    }
+
+    pub(crate) fn set_paused(&self, paused: bool) {
+        let effective = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.user_paused = paused;
+            if !paused {
+                st.transient_paused = false;
+            }
+            st.effective_paused()
+        };
+        self.shared
+            .api
+            .set_prop_flag_async(self.shared.handle.0, "pause", effective);
+    }
+
+    /// Temporarily pauses/resumes for transient OS audio-focus loss without mutating TSX's `paused` state.
+    pub(crate) fn set_transient_paused(&self, transient: bool) {
+        let effective = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.transient_paused = transient;
+            st.effective_paused()
+        };
+        self.shared
+            .api
+            .set_prop_flag_async(self.shared.handle.0, "pause", effective);
+    }
+
+    /// Ducks or restores mpv software audio gain (`volume`) during transient duckable audio focus loss.
+    pub(crate) fn set_ducked(&self, ducked: bool) {
+        let vol = if ducked { 20.0 } else { 100.0 };
+        self.shared
+            .api
+            .set_prop_f64_async(self.shared.handle.0, "volume", vol);
+    }
+
+    pub(crate) fn set_rate(&self, rate: f64) {
+        let clamped = clamp_rate(rate);
+        {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.rate = clamped;
+        }
+        self.shared
+            .api
+            .set_prop_f64_async(self.shared.handle.0, "speed", clamped);
+    }
+
+    pub(crate) fn set_resize_mode(&self, mode: &str) {
+        let parsed = ResizeMode::parse(mode);
+        let (panscan, aspect) = parsed.mpv_properties();
+        {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.resize_mode = parsed;
+        }
+        let ctx = self.shared.handle.0;
+        self.shared.api.set_prop_f64_async(ctx, "panscan", panscan);
+        self.shared
+            .api
+            .set_prop_str_async(ctx, "video-aspect-override", aspect);
+    }
+
+    pub(crate) fn set_decoder_mode(&self, mode: &str) {
+        let parsed = DecoderMode::parse(mode);
+        let reload_vid = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.decoder_mode == parsed {
+                return;
+            }
+            st.decoder_mode = parsed;
+            if st.has_media && st.load_reported {
+                let vid = st
+                    .tracks
+                    .iter()
+                    .find(|t| t.kind == "video" && t.selected)
+                    .map(|t| t.id)
+                    .or(st.last_selected_vid);
+                if vid.is_some() {
+                    st.video_reload_pending = st.video_reload_pending.saturating_add(1);
+                }
+                vid
+            } else {
+                None
+            }
+        };
+        let ctx = self.shared.handle.0;
+        let hwdec = parsed.mpv_hwdec_for(self.shared.host.auto_hwdec());
+        log::info!(
+            "ntv.player: switching decoder mode -> hwdec={hwdec} (reload_vid={reload_vid:?})"
+        );
+        self.shared
+            .api
+            .set_prop_str_async_reply(ctx, REPLY_SET_HWDEC, "hwdec", hwdec);
+        if let Some(vid) = reload_vid {
+            // Re-selecting the active video track forces mpv's `reinit_video_chain` to tear down
+            // and recreate `vd_lavc` cleanly with the new `hwdec` without dropping audio or streams.
+            let vid_str = vid.to_string();
+            self.shared.api.set_prop_str_async(ctx, "vid", "no");
+            self.shared
+                .api
+                .set_prop_str_async_reply(ctx, REPLY_RELOAD_VIDEO, "vid", &vid_str);
+        }
+    }
+
+    pub(crate) fn set_subtitle_inset_px(&self, inset_px: f64) {
+        let margin = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.subtitle_inset_px = inset_px.max(0.0);
+            subtitle_margin_y(st.subtitle_inset_px, st.view_height_px)
+        };
+        self.shared
+            .api
+            .set_prop_i64(self.shared.handle.0, "sub-margin-y", margin);
+    }
+
+    pub(crate) fn set_subtitle_delay(&self, seconds: f64) {
+        let clamped = clamp_delay(seconds);
+        {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.subtitle_delay = clamped;
+        }
+        self.shared
+            .api
+            .set_prop_f64_async(self.shared.handle.0, "sub-delay", clamped);
+    }
+
+    pub(crate) fn set_audio_delay(&self, seconds: f64) {
+        let clamped = clamp_delay(seconds);
+        {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.audio_delay = clamped;
+        }
+        self.shared
+            .api
+            .set_prop_f64_async(self.shared.handle.0, "audio-delay", clamped);
+    }
+
+    pub(crate) fn set_quality(&self, raw: &str) {
+        let pref = QualityPref::parse(raw);
+        let (chosen, reset_vo) = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.quality = pref;
+            let chosen = tracks::choose_video_track_id(&st.tracks, pref);
+            let has_multiple_variants = !tracks::selectable_video_heights(&st.tracks).is_empty();
+            let current_vid = st
+                .tracks
+                .iter()
+                .find(|t| t.kind == "video" && t.selected)
+                .map(|t| t.id)
+                .or(st.last_selected_vid);
+            let reset_vo = st.has_media
+                && st.load_reported
+                && has_multiple_variants
+                && chosen != current_vid
+                && self.shared.host.needs_vo_reset_on_media_change(
+                    &st.info.telemetry.hwdec_current,
+                    st.decoder_mode,
+                );
+            if reset_vo {
+                st.video_reload_pending = st.video_reload_pending.saturating_add(1);
+            }
+            (chosen, reset_vo)
+        };
+        let ctx = self.shared.handle.0;
+        if reset_vo {
+            self.shared.host.reset_video_output(self.shared.api, ctx);
+            match chosen {
+                Some(vid) => {
+                    let s = vid.to_string();
+                    self.shared
+                        .api
+                        .set_prop_str_async_reply(ctx, REPLY_RELOAD_VIDEO, "vid", &s);
+                }
+                None => {
+                    self.shared.api.set_prop_str_async_reply(
+                        ctx,
+                        REPLY_RELOAD_VIDEO,
+                        "vid",
+                        "auto",
+                    );
+                }
+            }
+            return;
+        }
+        apply_video_quality(self.shared.api, ctx, chosen);
+    }
+
+    pub(crate) fn set_subtitle_style(&self, json_str: &str) {
+        let style = SubtitleStyle::parse_json(json_str);
+        {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.subtitle_style = style;
+        }
+        apply_subtitle_style(self.shared.api, self.shared.handle.0, style);
+    }
+
+    pub(crate) fn set_track_prefs(&self, json_str: &str) {
+        let prefs = TrackPrefs::parse_json(json_str);
+        let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.track_prefs = prefs;
+    }
+
+    pub(crate) fn set_audio_night_mode(&self, enabled: bool) {
+        {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.audio_night_mode == enabled {
+                return;
+            }
+            st.audio_night_mode = enabled;
+        }
+        self.shared.api.set_prop_str_async(
+            self.shared.handle.0,
+            "af",
+            state::audio_night_mode_af(enabled),
+        );
+    }
+
+    pub(crate) fn seek(&self, seconds: f64) {
+        if !seconds.is_finite() {
+            return;
+        }
+        let target = seconds.max(0.0);
+        {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.position_sec = target;
+            st.ended_reported = false;
+        }
+        let secs = format!("{target:.3}");
+        self.shared
+            .api
+            .command_async_args(self.shared.handle.0, &["seek", &secs, "absolute"]);
+        notify_host_state(&self.shared);
+    }
+
+    pub(crate) fn select_track(&self, kind: &str, id: &str) {
+        let plan = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            let plan = tracks::plan_track_selection(
+                kind,
+                id,
+                &st.tracks,
+                &st.external_subs,
+                st.active_sid,
+                st.active_secondary_sid,
+            );
+            st.auto_track.record_manual(&plan);
+            if plan.invalidate_primary_fetch {
+                st.primary_sub_req_gen = st.primary_sub_req_gen.wrapping_add(1);
+            }
+            if plan.invalidate_secondary_fetch {
+                st.secondary_sub_req_gen = st.secondary_sub_req_gen.wrapping_add(1);
+            }
+            plan
+        };
+        if !plan.actions.is_empty() {
+            execute_track_actions(&self.shared, plan.actions);
+        }
+    }
+
+    /// Captures the active video frame via `screenshot-to-file <tmp_path> video` on a background thread.
+    pub(crate) fn capture_cover(&self, key: &str, tmp_path: &str) {
+        cover::start_capture(&self.shared, key, tmp_path);
+    }
+
+    /// Gracefully shuts down the event thread, destroys `mpv_handle`, and frees all host resources.
+    pub(crate) fn destroy(mut self) {
+        self.shutdown();
+    }
+
+    /// Deterministic idempotent shutdown:
+    /// 1. Detach host video output synchronously (e.g. `vo=null`, `wid=0`, release `Surface` `GlobalRef`).
+    /// 2. Set `shutting_down`, close background command gate, cancel host streams, send `quit` + `mpv_wakeup`.
+    /// 3. Join the event loop thread and drain in-flight background `mpv_command` calls.
+    /// 4. Call `mpv_terminate_destroy`, invoke `host.after_destroy()`, and clean cached subtitles.
+    fn shutdown(&mut self) {
+        if self.destroyed {
+            return;
+        }
+        self.destroyed = true;
+        let ctx = self.shared.handle.0;
+        self.shared.host.detach_video_output(self.shared.api, ctx);
+        self.shared.shutting_down.store(true, Ordering::Release);
+        self.shared.close_mpv_calls();
+        self.shared.host.cancel_streams();
+        let _ = self.shared.api.command_async_args(ctx, &["quit"]);
+        unsafe { (self.shared.api.wakeup)(ctx) };
+        if let Some(handle) = self.event_thread.take() {
+            let _ = handle.join();
+        }
+        self.shared.wait_mpv_calls_drained();
+        unsafe {
+            (self.shared.api.terminate_destroy)(ctx);
+        }
+        self.shared.host.after_destroy();
+        clear_sub_cache(&self.shared.sub_cache_dir);
+    }
+}
+
+impl Drop for MpvEngine {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
