@@ -115,9 +115,13 @@ export async function playShawshank(app: TestApp, waitFor: string | null = "甲�
   if (waitFor) await app.waitFor(waitFor);
 }
 
-/** Opens a section under the phone "我的" / "Mine" tab (e.g. `openMine(app, "插件")`), scrolling down if the entry sits behind the floating tab bar. */
+/** Opens a section under "我的" / "Mine": taps the phone tab first when present, or selects directly in the desktop sidebar. */
 export async function openMine(app: TestApp, item?: string) {
-  await app.press(app.shows("role:tab[我的]") ? "role:tab[我的]" : "role:tab[Mine]");
+  if (app.shows("role:tab[我的]")) {
+    await app.press("role:tab[我的]");
+  } else if (app.shows("role:tab[Mine]")) {
+    await app.press("role:tab[Mine]");
+  }
   if (!item) return;
   try {
     await app.press(item);

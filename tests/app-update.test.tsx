@@ -1,7 +1,7 @@
 // Headless end-to-end tests for pages/AppUpdate: verifies real CHANGELOG.md & GitHub Release Markdown
 // rendering, bilingual language switching, link opening, empty/comment-only hiding, and scrolling on phone & tablet.
 import { expect, test } from "nsh/test";
-import { DOUBAN_NETWORK, openApp, openMine } from "./fixtures";
+import { DESKTOP, DOUBAN_NETWORK, openApp, openMine } from "./fixtures";
 
 const MANIFEST_URL = "https://github.com/Ackites/NTV/releases/latest/download/update.json";
 
@@ -195,7 +195,7 @@ test("桌面应用更新：经 nsh/updater 检查、渲染双语更新日志、�
   let scheduledOnQuit = 0;
   let downloads = 0;
   const app = await openApp({
-    platform: "windows",
+    ...DESKTOP,
     locale: "en-US",
     modules: {
       "ntv-player": {
@@ -235,13 +235,10 @@ test("桌面应用更新：经 nsh/updater 检查、渲染双语更新日志、�
   await app.waitFor("Windows desktop");
   expect(checkedLocales).toContain("en");
 
-  // Switch app language to Chinese and revisit App update: triggers localized desktop check
-  await app.back();
-  await app.back();
+  // Switch app language to Chinese via the persistent desktop sidebar and revisit App update: triggers localized desktop check
   await app.press("Language");
   await app.press("简体中文");
-  await app.waitFor("语言");
-  await app.back();
+  await app.waitFor("关于");
   await app.press("关于");
   await app.press("应用更新");
   await app.waitFor("Windows 桌面版");
@@ -265,7 +262,7 @@ test("桌面应用更新：只读目录无法就地覆盖时打开下载页，�
   let attempts = 0;
   const url = "https://github.com/Ackites/NTV/releases/download/v1.4.0/NTV-1.4.0-windows-x86_64.zip";
   const readonlyApp = await openApp({
-    platform: "windows",
+    ...DESKTOP,
     locale: "en-US",
     modules: {
       "ntv-player": { "Update.abi": "" },
@@ -297,7 +294,7 @@ test("桌面应用更新：只读目录无法就地覆盖时打开下载页，�
 
   // Download failure offers Retry and succeeds on the second try
   const retryApp = await openApp({
-    platform: "windows",
+    ...DESKTOP,
     locale: "en-US",
     modules: {
       "ntv-player": { "Update.abi": "" },
@@ -333,7 +330,7 @@ test("桌面应用更新：只读目录无法就地覆盖时打开下载页，�
 
 test("桌面开发模式（shellInfo 无 version）：关于页隐藏应用更新入口", async () => {
   const app = await openApp({
-    platform: "windows",
+    ...DESKTOP,
     locale: "en-US",
     modules: {
       "ntv-player": { "Update.abi": "" },
