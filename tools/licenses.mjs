@@ -1,9 +1,12 @@
-// Generates THIRD_PARTY_NOTICES.md and assets/licenses.json from what the Android app ships:
-// - Rust crates: normal deps for aarch64-linux-android from nsh's .nsh/rust-describe workspace
-//   (run `nsh check` first); crates without a license file get the preferred SPDX text.
+// Generates THIRD_PARTY_NOTICES.md and assets/licenses.json from what the Android and Windows apps ship:
+// - Rust crates: normal deps for aarch64-linux-android (android runner) and x86_64-pc-windows-msvc
+//   (windows-app runner) from nsh's .nsh/rust-describe workspace (run `nsh check` first); crates
+//   without a license file get the preferred SPDX text.
 // - Android libraries: Maven artifacts in ext/ntv-player/android/maven/maven.json (checked against
 //   MAVEN below so new groups fail until audited).
-// - Native libraries: libmpv/FFmpeg/libass/deps and Rust std, with license files in tools/licenses/.
+// - Native libraries: Android libmpv.so (from ntv-libmpv.aar metadata), Windows libmpv-2.dll
+//   (from .nsh/mpv-windows/ntv-mpv-metadata.json or tools/mpv-windows/deps.mjs), and Rust std,
+//   with license files in tools/licenses/.
 //
 // Usage: node tools/licenses.mjs
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -11,13 +14,18 @@ import path from "node:path";
 import { MPV_AAR, readAarMetadata } from "../ext/ntv-player/android/mpv/pack-aar.mjs";
 import { isMain, main, output, repo } from "./lib/run.mjs";
 import { unzip } from "./lib/zip.mjs";
+import { windowsBuildMetadata } from "./mpv-windows/deps.mjs";
+import { WINDOWS_MPV_CACHE_META } from "./mpv-windows/fetch.mjs";
 
 const JSON_OUT = path.join(repo, "assets", "licenses.json");
 const MD_OUT = path.join(repo, "THIRD_PARTY_NOTICES.md");
 const TEXTS = path.join(repo, "tools", "licenses");
 const ANDROID = path.join(repo, "ext", "ntv-player", "android");
-const TARGET = "aarch64-linux-android";
-const PREFERRED = ["Apache-2.0", "MIT", "BSD-3-Clause", "MPL-2.0", "CC0-1.0"];
+const RUST_TARGETS = [
+  { target: "aarch64-linux-android", runnerDir: "android" },
+  { target: "x86_64-pc-windows-msvc", runnerDir: "windows-app" },
+];
+const PREFERRED = ["Apache-2.0", "MIT", "BSD-3-Clause", "MPL-2.0", "CC0-1.0", "Zlib"];
 
 /**
  * License metadata per Maven group prefix (longest prefix first so specific entries match before
@@ -111,41 +119,45 @@ function licenseFiles(dir) {
     .map((name) => path.join(dir, name));
 }
 
-/** Third-party Rust crates compiled into the Android runner workspace. */
+/** Third-party Rust crates compiled into the Android and Windows runner workspaces. */
 function rustCrates(texts) {
   const dir = path.join(repo, ".nsh", "rust-describe");
   const workspace = path.join(dir, "Cargo.toml");
   if (!existsSync(workspace)) throw new Error("nsh's runner workspace .nsh/rust-describe is missing: run nsh check first");
-  const metadata = JSON.parse(
-    output("cargo", ["metadata", "--format-version", "1", "--locked", "--filter-platform", TARGET, "--manifest-path", workspace], {
-      maxBuffer: 256 * 1024 * 1024,
-    }),
-  );
-  const packages = new Map(metadata.packages.map((p) => [p.id, p]));
-  const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
-  const runner = metadata.packages.find((p) => path.relative(path.join(dir, "android"), path.dirname(p.manifest_path)) === "");
-  if (!runner) throw new Error("no Android runner in .nsh/rust-describe: run nsh check first");
 
-  const shipped = new Set();
-  const pending = [runner.id];
-  while (pending.length) {
-    const id = pending.pop();
-    if (shipped.has(id)) continue;
-    shipped.add(id);
-    for (const dep of nodes.get(id).deps) {
-      if (dep.dep_kinds.some((k) => k.kind === null)) pending.push(dep.pkg);
+  const collected = new Map();
+  for (const { target, runnerDir } of RUST_TARGETS) {
+    const metadata = JSON.parse(
+      output("cargo", ["metadata", "--format-version", "1", "--locked", "--filter-platform", target, "--manifest-path", workspace], {
+        maxBuffer: 256 * 1024 * 1024,
+      }),
+    );
+    const packages = new Map(metadata.packages.map((p) => [p.id, p]));
+    const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
+    const runner = metadata.packages.find((p) => path.relative(path.join(dir, runnerDir), path.dirname(p.manifest_path)) === "");
+    if (!runner) throw new Error(`no ${runnerDir} runner in .nsh/rust-describe: run nsh check first`);
+
+    const shipped = new Set();
+    const pending = [runner.id];
+    while (pending.length) {
+      const id = pending.pop();
+      if (shipped.has(id)) continue;
+      shipped.add(id);
+      for (const dep of nodes.get(id).deps) {
+        if (dep.dep_kinds.some((k) => k.kind === null)) pending.push(dep.pkg);
+      }
     }
-  }
-  return [...shipped]
-    .map((id) => packages.get(id))
-    .filter((p) => p.source)
-    .map((p) => {
+    for (const id of shipped) {
+      const p = packages.get(id);
+      if (!p.source) continue;
+      const key = `${p.name}@${p.version}`;
+      if (collected.has(key)) continue;
       const crateDir = path.dirname(p.manifest_path);
       const files = licenseFiles(crateDir);
       if (p.license_file && !files.includes(path.join(crateDir, p.license_file))) files.push(path.join(crateDir, p.license_file));
       const holders = p.authors.map((a) => a.replace(/\s*<[^>]*>/, "")).filter(Boolean);
       const ids = files.length ? [] : licensesOf(p.license ?? "");
-      return {
+      collected.set(key, {
         group: "rust",
         name: p.name,
         version: p.version,
@@ -154,8 +166,10 @@ function rustCrates(texts) {
         texts: files.length
           ? files.map((f) => texts.add(readFileSync(f, "utf8")))
           : ids.map((id) => (id === "LLVM-exception" ? texts.file("libcxx-LICENSE.txt") : texts.standard(id, holders.length ? holders : [`the ${p.name} developers`]))),
-      };
-    });
+      });
+    }
+  }
+  return [...collected.values()];
 }
 
 /** License and notice files packed in a jar/AAR (and its nested classes.jar). */
@@ -196,18 +210,22 @@ function androidLibraries(texts, resolved = JSON.parse(readFileSync(path.join(AN
     .filter(Boolean);
 }
 
-/** Native components linked inside `ext/ntv-player/android/mpv/ntv-libmpv.aar` (read from its embedded metadata). */
-function libmpvNativeEntries(meta) {
+/** Native components linked inside a platform's `libmpv` binary (read from its metadata). */
+function libmpvNativeEntries(meta, platformLabel) {
   const c = meta.components ?? {};
+  const isWindows = platformLabel === "Windows";
+  const binaryName = isWindows ? "libmpv-2.dll" : "libmpv.so";
+  const rebuildScript = isWindows ? "tools/mpv-windows/build.mjs" : "ext/ntv-player/android/mpv/build.mjs";
+  const rebuildDir = isWindows ? "tools/mpv-windows/" : "ext/ntv-player/android/mpv/";
   const originNote =
     meta.origin === "prebuilt"
-      ? `Statically linked inside libmpv.so from audited non-GPL ${meta.sourceRepo} (${meta.flavor} flavor); ext/ntv-player/android/mpv/ rebuilds libmpv.so from source so it can be relinked.`
-      : "Statically linked inside libmpv.so by ext/ntv-player/android/mpv/build.mjs; the repository's build scripts rebuild libmpv.so from upstream sources so it can be relinked.";
+      ? `${platformLabel}: Statically linked inside ${binaryName} from audited non-GPL ${meta.sourceRepo} (${meta.flavor} flavor); ${rebuildDir} rebuilds ${binaryName} from source so it can be relinked.`
+      : `${platformLabel}: Statically linked inside ${binaryName} by ${rebuildScript}; ${rebuildDir} rebuilds ${binaryName} from upstream sources so it can be relinked.`;
   const entries = [];
   const add = (key, name, url, files, note) => {
     const info = c[key];
     if (!info) return;
-    entries.push([name, info.version, info.license, url, files, note]);
+    entries.push({ name, version: info.version, license: info.license, url, files, note });
   };
   add("mpv", "mpv (libmpv)", "https://github.com/mpv-player/mpv", ["mpv-Copyright.txt", "ffmpeg-COPYING.LGPLv2.1.txt"], `Configured with -Dgpl=false (LGPL-2.1-or-later). ${originNote}`);
   if (c.ffmpeg) {
@@ -227,23 +245,61 @@ function libmpvNativeEntries(meta) {
   add("mbedtls", "Mbed TLS", "https://github.com/Mbed-TLS/mbedtls", ["spdx-Apache-2.0.txt"], originNote);
   add("uchardet", "uchardet", "https://gitlab.freedesktop.org/uchardet/uchardet", ["uchardet-COPYING.txt"], originNote);
   add("libiconv", "GNU libiconv", "https://www.gnu.org/software/libiconv/", ["ffmpeg-COPYING.LGPLv2.1.txt"], originNote);
+  add("zlib", "zlib", "https://zlib.net", ["spdx-Zlib.txt"], originNote);
+  add("spirv-cross", "SPIRV-Cross", "https://github.com/KhronosGroup/SPIRV-Cross", ["spdx-Apache-2.0.txt"], originNote);
+  add("shaderc", "shaderc", "https://github.com/google/shaderc", ["spdx-Apache-2.0.txt"], originNote);
+  add("glslang", "glslang", "https://github.com/KhronosGroup/glslang", ["spdx-BSD-3-Clause.txt", "spdx-Apache-2.0.txt"], originNote);
+  add("spirv-headers", "SPIRV-Headers", "https://github.com/KhronosGroup/SPIRV-Headers", ["spdx-MIT.txt"], originNote);
+  add("spirv-tools", "SPIRV-Tools", "https://github.com/KhronosGroup/SPIRV-Tools", ["spdx-Apache-2.0.txt"], originNote);
   return entries;
 }
 
-/** Non-Rust native libraries shipped in the Android app. */
+/** Merges native entries with identical `(name, version, license)` across Android and Windows. */
+function mergeNativeEntries(entries) {
+  const byKey = new Map();
+  for (const entry of entries) {
+    const key = `${entry.name}\0${entry.version}\0${entry.license}`;
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, { ...entry, files: [...entry.files], notes: entry.note ? [entry.note] : [] });
+      continue;
+    }
+    for (const file of entry.files) {
+      if (!existing.files.includes(file)) existing.files.push(file);
+    }
+    if (entry.note && !existing.notes.includes(entry.note)) existing.notes.push(entry.note);
+  }
+  return [...byKey.values()].map(({ notes, ...rest }) => ({
+    ...rest,
+    note: notes.length ? notes.join(" ") : undefined,
+  }));
+}
+
+/** Non-Rust native libraries shipped in the Android and Windows apps. */
 function nativeLibraries(texts) {
   if (!usesLibmpvAar()) {
     throw new Error("android/mpv/ntv-libmpv.aar is not configured in ext/ntv-player/Cargo.toml: update tools/licenses.mjs");
   }
   const toolchain = readFileSync(path.join(repo, "rust-toolchain.toml"), "utf8").match(/^channel = "([^"]+)"/m)?.[1];
-  const meta = readAarMetadata(MPV_AAR);
-  if (!meta) throw new Error("android/mpv/ntv-libmpv.aar is missing or lacks META-INF/ntv-mpv-metadata.json");
-  const table = [
-    ...libmpvNativeEntries(meta),
-    ["Rust standard library", toolchain, "MIT OR Apache-2.0", "https://github.com/rust-lang/rust", ["rust-LICENSE-MIT.txt"]],
-  ];
+  const androidMeta = readAarMetadata(MPV_AAR);
+  if (!androidMeta) throw new Error("android/mpv/ntv-libmpv.aar is missing or lacks META-INF/ntv-mpv-metadata.json");
+  const windowsMeta = existsSync(WINDOWS_MPV_CACHE_META)
+    ? JSON.parse(readFileSync(WINDOWS_MPV_CACHE_META, "utf8"))
+    : windowsBuildMetadata();
 
-  return table.map(([name, version, license, url, files, note]) => ({
+  const merged = mergeNativeEntries([
+    ...libmpvNativeEntries(androidMeta, "Android"),
+    ...libmpvNativeEntries(windowsMeta, "Windows"),
+    {
+      name: "Rust standard library",
+      version: toolchain,
+      license: "MIT OR Apache-2.0",
+      url: "https://github.com/rust-lang/rust",
+      files: ["rust-LICENSE-MIT.txt"],
+    },
+  ]);
+
+  return merged.map(({ name, version, license, url, files, note }) => ({
     group: "native",
     name,
     version,
@@ -277,13 +333,13 @@ function markdown({ components }) {
   return [
     "# Third-party notices",
     "",
-    "NTV is licensed under the [Apache License 2.0](LICENSE). The Android app includes the components below, each under its own license.",
+    "NTV is licensed under the [Apache License 2.0](LICENSE). The Android and Windows apps include the components below, each under its own license.",
     "Their full license texts are in the app (Mine → About → Open source licenses) and in [assets/licenses.json](assets/licenses.json).",
     "Both files are generated by `node tools/licenses.mjs` from what the app ships; do not edit them by hand.",
     "",
     "## Notes",
     "",
-    ...components.filter((c) => c.note).map((c) => `- **${c.name}**: ${c.note}`),
+    ...components.filter((c) => c.note).map((c) => `- **${c.name} (${c.version})**: ${c.note}`),
     "",
     table("native", "Native libraries"),
     table("android", "Android libraries"),

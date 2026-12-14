@@ -22,6 +22,17 @@ export function releaseNotes(version) {
   return body || null;
 }
 
+/** Splits a CHANGELOG.md section on `---` into `{ en?, zh? }`. */
+export function splitReleaseNotes(version) {
+  const body = releaseNotes(version);
+  if (!body) return {};
+  const lines = body.split("\n");
+  const split = lines.findIndex((line) => /^-{3,}\s*$/.test(line));
+  const parts = split < 0 ? [body, ""] : [lines.slice(0, split).join("\n"), lines.slice(split + 1).join("\n")];
+  const [en, zh] = parts.map((part) => part.trim());
+  return { ...(en ? { en } : {}), ...(zh ? { zh } : {}) };
+}
+
 if (isMain(import.meta.url)) {
   main(() => {
     const version = process.argv[2];

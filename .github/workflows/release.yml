@@ -1,16 +1,25 @@
-# Builds the release APKs, signed with the release key, and drafts a GitHub release for a version tag (v1.2.3). The draft is published by
-# hand after reading it over. A manual run (workflow_dispatch) builds and signs the same way and only keeps the APKs as a workflow artifact.
+# Builds the Android release APKs (signed with the release key) and the Windows x86_64 portable archive
+# (bundled with NTV's audited LGPL libmpv-2.dll and nsh/updater manifest), and drafts a GitHub release for
+# a version tag (v1.2.3). The draft is published by hand after reading it over. A manual run (workflow_dispatch)
+# builds the same way and only keeps the packages as workflow artifacts.
 #
-# The signing job runs in the `release` environment, whose secrets only it can read and which should require approval (docs/release.md):
+# Signing jobs run in the `release` environment, whose secrets only they can read and which should require approval (docs/release.md):
 #   secrets.ANDROID_KEYSTORE_BASE64     the PKCS12 keystore, Base64 encoded
 #   secrets.ANDROID_KEYSTORE_PASSWORD   the password of the keystore and its key
 #   vars.ANDROID_KEY_ALIAS              the key's alias (ntv when unset)
+#   secrets.NSH_UPDATER_KEY             Ed25519 secret key (`nsh keygen`'s `.secret`) for signing `latest.json.sig`
+#                                       (required once `updater.publicKey` is set in `nsh.json`)
 name: Release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      mpv_windows_url:
+        description: "Optional override HTTPS URL for ntv-libmpv-windows-x86_64.zip (default: repository mpv-windows prerelease)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -25,8 +34,8 @@ env:
   NDK_VERSION: 27.1.12297006
 
 jobs:
-  build:
-    name: Build and sign the APKs
+  android:
+    name: Build and sign Android APKs
     runs-on: ubuntu-24.04
     environment: release
     steps:
@@ -82,10 +91,70 @@ jobs:
           path: build/
           if-no-files-found: error
 
+  windows:
+    name: Build Windows x86_64 portable archive
+    runs-on: windows-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Check the version and the build number
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: node tools/check-release.mjs "$env:TAG"
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      # Pinned to match ext/*/Cargo.toml (=0.9.0); cache off for a fresh verified download
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: v0.9.0
+          cache: "false"
+      - name: Locate LLVM libclang for QuickJS bindgen
+        shell: pwsh
+        run: |
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (-not $env:LIBCLANG_PATH -and (Test-Path "$llvm\libclang.dll")) {
+            "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+      - name: The Rust dependency versions of Cargo.lock
+        run: node tools/rust-lock.mjs
+      - name: Type check (it also writes the runner workspace the third-party notices are read from)
+        run: nsh check
+      - name: Fetch and audit LGPL libmpv-2.dll
+        shell: pwsh
+        env:
+          MPV_URL: ${{ inputs.mpv_windows_url }}
+        run: |
+          if ($env:MPV_URL) {
+            node tools/mpv-windows/fetch.mjs --url "$env:MPV_URL" --no-sync-dev --force
+          } else {
+            node tools/mpv-windows/fetch.mjs --repo "$env:GITHUB_REPOSITORY" --no-sync-dev --force
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package Windows portable archive and updater manifest
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          NSH_UPDATER_KEY: ${{ secrets.NSH_UPDATER_KEY }}
+        run: |
+          node tools/release-windows.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: build/
+          if-no-files-found: error
+
   draft:
     name: Draft the GitHub release
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [android, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -99,8 +168,25 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: apks
-          path: build
-      - name: Create the draft release with the APKs and their checksums
+          path: staging/android
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: staging/windows
+      - name: Assemble release assets and combined SHA256SUMS
+        run: |
+          mkdir -p build
+          for dir in staging/android staging/windows; do
+            for file in "$dir"/*; do
+              [ -f "$file" ] || continue
+              base="$(basename "$file")"
+              [ "$base" = "SHA256SUMS" ] && continue
+              cp "$file" "build/$base"
+            done
+          done
+          cat staging/android/SHA256SUMS staging/windows/SHA256SUMS | LC_ALL=C sort -k2 > build/SHA256SUMS
+          ls -lh build/
+      - name: Create the draft release with all packages and checksums
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}

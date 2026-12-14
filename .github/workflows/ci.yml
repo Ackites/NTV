@@ -81,6 +81,54 @@ jobs:
       - name: Plugin types
         run: node tools/check-plugins.mjs
 
+  windows:
+    name: Windows type check and tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ext/ntv-i18n
+            ext/ntv-smb
+            ext/ntv-native
+            ext/ntv-player
+            ext/ntv-torrent
+          cache-directories: target
+      # Pinned to match ext/*/Cargo.toml (=0.9.0)
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: v0.9.0
+      - name: Locate LLVM libclang for QuickJS bindgen
+        shell: pwsh
+        run: |
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (-not $env:LIBCLANG_PATH -and (Test-Path "$llvm\libclang.dll")) {
+            "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+      - name: The Rust dependency versions of Cargo.lock
+        run: node tools/rust-lock.mjs
+      - name: Type check (cargo check and tsc)
+        run: nsh check
+      - name: Tests (cargo test of the app's crates and headless UI tests)
+        run: nsh test --junit .nsh/test-results-windows.xml
+      - name: The build kept the versions of Cargo.lock
+        run: node tools/rust-lock.mjs --check
+      - name: ntv-i18n and ntv-smb Rust tests
+        shell: pwsh
+        run: |
+          foreach ($crate in @("ntv-i18n", "ntv-smb")) {
+            cargo test --locked --manifest-path "ext/$crate/Cargo.toml"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
   sdk:
     name: Plugin SDK
     runs-on: ubuntu-24.04

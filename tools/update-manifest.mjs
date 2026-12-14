@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import path from "node:path";
 import { ABIS } from "./lib/java.mjs";
 import { isMain, main, repo } from "./lib/run.mjs";
-import { releaseNotes } from "./release-notes.mjs";
+import { splitReleaseNotes } from "./release-notes.mjs";
 
 /** Writes `<dir>/update.json` from the built APKs and CHANGELOG.md notes, returning the manifest. */
 export function writeManifest(dir = path.join(repo, "build")) {
@@ -29,20 +29,9 @@ export function writeManifest(dir = path.join(repo, "build")) {
     const found = existsSync(dir) ? readdirSync(dir).join(", ") : "nothing";
     throw new Error(`no APK of ${app.name} ${app.version} in ${dir} (found ${found}): run tools/release-android.mjs first`);
   }
-  const manifest = { version: app.version, build: app.build, notes: notes(app.version), apks };
+  const manifest = { version: app.version, build: app.build, notes: splitReleaseNotes(app.version), apks };
   writeFileSync(path.join(dir, "update.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
-}
-
-/** Splits a CHANGELOG.md section on `---` into `{ en?, zh? }`. */
-function notes(version) {
-  const body = releaseNotes(version);
-  if (!body) return {};
-  const lines = body.split("\n");
-  const split = lines.findIndex((line) => /^-{3,}\s*$/.test(line));
-  const parts = split < 0 ? [body, ""] : [lines.slice(0, split).join("\n"), lines.slice(split + 1).join("\n")];
-  const [en, zh] = parts.map((part) => part.trim());
-  return { ...(en ? { en } : {}), ...(zh ? { zh } : {}) };
 }
 
 if (isMain(import.meta.url)) {

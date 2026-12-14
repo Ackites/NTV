@@ -5,12 +5,17 @@
   "build": 3,
   "theme": "theme.json",
   "appearance": "dark",
+  "singleInstance": true,
   "icon": {
     "android": {
       "foreground": "assets/icon/foreground.png",
       "background": "assets/icon/background.png",
       "monochrome": "assets/icon/monochrome.png"
-    }
+    },
+    "windows": "assets/icon/windows.png"
+  },
+  "updater": {
+    "github": "Ackites/NTV"
   },
   "rust": [
     "ext/ntv-native",
