@@ -93,7 +93,7 @@ function hostTools() {
   const cmake = which("cmake");
   const ninja = which("ninja");
   if (!cmake || !ninja) throw new Error("cmake and ninja are required on PATH");
-  for (const tool of ["bash", "meson", "pkg-config", "make", "nasm", "autoconf", "automake", "libtool", "tar", "xz"]) {
+  for (const tool of ["bash", "meson", "pkg-config", "make", "nasm", "autoconf", "automake", "libtoolize", "tar", "xz"]) {
     if (!which(tool)) throw new Error(`missing required Linux build tool: ${tool}`);
   }
   return { cmake, ninja };
