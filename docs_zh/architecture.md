@@ -28,7 +28,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 - **Rust 无状态**：插件源码、配置项随每次调用传入（`PluginRef`）；状态全在 TSX 的 `Storage`（上限 5 MB）。唯一的例外是插件自己的存储（`storage`），存在应用数据目录下的文件里。
 - **插件只给数据**：插件不画界面。首页与详情页由哪些区块组成、每块用哪种排布（`domain/section.rs`，排布是封闭的清单）、主题（颜色 token、玻璃着色器）都是描述，由框架用自己的组件画出来。
 - **页面只用 `ui/`**：颜色、圆角、字号只来自主题 token；`ui/` 组件只接受 variant、size、状态和插槽，`class` 只调布局。
-- **导航**（`nav.ts`）：一个根导航栈（`rootStack`，`App.tsx`），根页面在手机上是四个 Tab（`pages/Main.tsx` + `ui/tab-layout.tsx`，每个 `TabPane` 首次切到时才懒挂载，之后未选中只隐藏不卸载），平板上是首页加顶栏（`pages/main/TabletHome.tsx`）；详情、播放等页面压在上面。平板的“我的”（`pages/Settings.tsx`）是左右分栏，右栏是第二个导航栈（`paneStack`）。页面只调 `nav.push / pop / replace`：“我的”在根栈顶上时属于它的页面进右栏，其余压在根栈上铺满整屏；平板上从别处打开左栏的项（下载钮、“继续观看 → 全部”）时打开“我的”并选中它；`pop` 退用户正看着的那一页所在的栈。Android 返回键由 nsh 交给最里层还能退的栈（右栏只剩一页时退根栈）。路由到页面的表在 `pages/routes.tsx`，两个栈共用。
+- **导航**（`nav.ts`）与**形态**（`ui/layout.ts`）：用 `FORM: "phone" | "tablet" | "desktop"` 取代旧布尔平板判断（`ui/layout.ts` 统一管理页边距、`wideLayout()` 与列数；桌面紧凑尺寸变体只放在 `ui/` 内）。一个根导航栈（`rootStack`，`App.tsx`），根页面在手机上是四个 Tab（`pages/Main.tsx` + `ui/tab-layout.tsx`，每个 `TabPane` 首次切到时才懒挂载，之后未选中只隐藏不卸载），平板上是首页加浮动顶栏（`pages/main/TabletHome.tsx`），桌面端是常驻 220 点左侧栏壳层（`pages/main/DesktopShell.tsx`，44 点隐藏式可拖拽标题栏、顶栏搜索浮层、`<Window>` 窗口位置记忆、文件拖拽、全局 `keymap` 快捷键与原生 `Menu.setApplicationMenu`）。平板的“我的”（`pages/Settings.tsx`）与整个桌面壳层共用内层导航栈（`paneStack`）：桌面端详情与子页面推入 `paneStack` 保留左侧栏，播放页推入 `rootStack` 铺满整个窗口。页面只调 `nav.push / pop / replace`，路由表 `pages/routes.tsx` 两个栈共用。平台能力（下载、投屏、光盘、应用更新）的可见性统一由 `store/capabilities.ts` 管理。
 
 ## 扩展点
 
@@ -136,6 +136,7 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `torrent.ts` | `ntv.torrent-settings.v1` | P2P BitTorrent 与外部 Stremio Streaming Server 偏好设置（`mode`、`cacheMaxMb`、`maxUploadKbps`、`dhtEnabled`、`utpEnabled`、`externalServerUrl`）、`Torrent.configure` 同步（`applyTorrentConfig`）与活跃流句柄 + 1 Hz `TorrentStats` 轮询 |
 | `imdb-cache.ts` | `ntv.imdb-bridge.v1` | 有界持久化 LRU 缓存（最多 500 条，命中 30 天 / 未命中 24 小时），支撑豆瓣→IMDb 桥接 |
 | `sync.ts` | `ntv.sync.v1` | 仅存本机的 WebDAV 同步配置（`enabled`、`autoSync`、`url`、`username`、`password`、`path`、`includeCredentials`、`encrypted`、`lastSyncAt`、`lastEtag`、`lastError`）与 5 分钟自动同步节流；永不进入备份载荷 |
+| `capabilities.ts` | — | 平台能力统一选择器（`canDownloadMedia`、`canCast`、`canPlayDisc`、`canUpdate`），由原生 `Downloads.available()` / `Cast.available()` 与 `canUpdateApp()` 驱动，在不支持的平台上直接隐藏入口而非显示禁用占位 |
 
 存储键带版本号；结构变了就换新键，旧键不再读，存的数据坏了就丢弃回默认值，不做迁移。
 
@@ -167,12 +168,13 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 | `stremio-match.ts`、`stremio-catalog.ts`、`stremio-meta.ts`、`stremio-playback.ts`、`stremio-subtitles.ts` | Stremio 领域与编排（[stremio.md](stremio.md)）：资源/`idPrefixes` 路由与 `stremio://` / `/manifest.json` 识别；目录分页与并行搜索扇出；跨插件回退详情解析；双管线目标解析、并发选流、直链/P2P/YouTube/外链调度与 `bingeGroup` 自动连播；运行时字幕扇出与 `onVideoHash` `addSubtitles` 加载器 |
 | `direct-torrent.ts` | 直链磁力与 `.torrent` 播放领域：多文件季包自然顺序排序、有界 LRU 元数据注册表（`ntv-torrent://<infoHash>/<fileIdx>`）、`Player` 路由构建及供 `lib/playability.ts` 调用的流解析器 |
 | `backup-envelope.ts`、`backup-merge.ts`、`backup.ts` | 备份与 WebDAV 同步领域：带版本封装与密钥剥离（`stripBackupSecrets`），保留 `LibraryRoot.scrape` 并对 `ntv.catalog.v1` 的 `pinned[]` 做交换律/幂等合并（`mergeCatalogConfig`），确定性合并（历史按剧最新、收藏并集 + 90 天删除墓碑、按键合并跳过/绑定/手动匹配、插件/实例/Stremio 插件并集、标量偏好 LWW）、平台导出路由（Android `BackupExport` → 桌面 `Backup.exportLocalFile` → 剪贴板）、带单次 412 冲突重试的 WebDAV 拉取-合并-推送，以及接入 `App.tsx` 的节流 `maybeAutoSync` |
+| `open-external.ts`、`desktop-commands.ts`、`native-flush.ts` | 桌面端壳层辅助：`open-external.ts` 对不可信命令行参数、单实例二次拉起与文件拖拽路径做分类（`stremio://`、`magnet:`、`.torrent`、本地媒体文件、`file://` URI）并构造本地视频播放路由；`desktop-commands.ts` 注册共享桌面 `keymap` 快捷键并构建响应式原生应用菜单（`Menu.setApplicationMenu`）；`native-flush.ts` 在关窗与退出时冲刷原生后台写盘队列（`LibraryFiles.flushAll()`） |
 
 ### 页面
 
 | 页面 | 内容 |
 |---|---|
-| `Main.tsx` | 手机：四个 Tab（首页、片库、搜索、我的）；平板：`main/TabletHome.tsx`（首页铺满，顶上浮着搜索框、片库、下载与“我的”；搜索框原地展开、首页淡出，结果在下面，取消或返回键收回）。首页来源、配置项与订阅都读完后才加载首页与搜索（换来源或改配置项时整页重建）；后台检查订阅更新；套用当前主题 |
+| `Main.tsx` | 手机：四个 Tab（首页、片库、搜索、我的）；平板：`main/TabletHome.tsx`（首页铺满，顶上浮着搜索框、片库、下载与“我的”；搜索框原地展开、首页淡出，结果在下面，取消或返回键收回）；桌面端：`main/DesktopShell.tsx`（常驻 220 点左侧栏复用 `SidebarItem`/`mineGroups`、44 点隐藏式可拖拽标题栏、内容区搜索浮层、`paneStack` 导航、全局快捷键与原生应用菜单）。首页来源、配置项与订阅都读完后才加载首页与搜索（换来源或改配置项时整页重建）；后台检查订阅更新；套用当前主题 |
 | `Home.tsx`、`CatalogBrowse.tsx` | `Home.tsx` 按 `catalog.home()` 绘制区块（`components/sections/`）、「继续观看」、「猜你喜欢」（`lib/recommend.ts`）、次级 NTV JS 目录频道快捷芯片、首页固定 NTV JS 目录块（`components/PinnedCatalogBlock.tsx`）与 Stremio 固定目录行；`CatalogBrowse.tsx`（`catalog-browse` 路由）是任意已安装 NTV JS 目录插件的独立频道浏览页。下拉时绕过缓存，更新区块与各榜单第一页；桌面端和开启读屏时保留顶栏刷新按钮 |
 | `MediaList.tsx` | 一个榜单的海报网格（`components/PosterGrid.tsx`：手机 3 列，平板按网格宽度约 3～8 列），分页加载 |
 | `Search.tsx` | 搜索 Tab（手机）：统一并行搜索扇出（`components/SearchResults.tsx`），同时搜索主 NTV JS 目录、已配置的次级 NTV JS 目录与支持搜索的 Stremio 目录，带按来源分页与 `AbortController`/`Plugins.cancel` 取消，平板首页搜索框共用 |
@@ -224,15 +226,15 @@ NTV 是一个**框架 + 插件**的应用：框架只负责导航、设计系统
 - 选集交给播放器前经 `playUrlOf`，得到这一集的 `PlayMedia`（地址、请求头、文件标识 `key`、连接数、能否续期）：可直接播放的原样用（带选集的 `headers`）；否则交给第一个匹配的 `resolver`，请求头合并（解析结果优先），解析出的能续期；解析失败与播放出错一样显示在错误层，可重试（重新解析）。播放器报 `expired`（分段传输的直链过期）时再解析一次（`resource.refetch`），新地址交回同一个 `key`，播放器原处接着拉、不重新加载（见 [transfer.md](transfer.md)）。
 - 播放页的组件在 `components/player/`：
   - `session.ts` “正在播放”的状态与规则（不画界面，与详情页的 `components/playback/controller.ts` 同一种分工）：当前线路与选集、解析出的地址与请求头（对已下载完成的 HLS 选集优先直接使用下载时存下的 `PlayMedia`，确保离线播放与投屏命中本地 `SimpleCache` 键，并在在线解析失败时回退到它）、进度与时长、缓冲与加载圈、错误与重试、续播与跳过片头片尾、记历史、播完换下一集、换线路停在同一集；原生播放器的事件（`onLoad`、`onProgress`、`onBuffer`、`onError`、`onEnd`、`onTracks`）与投屏时电视的进度（`castProgress`、结束投屏后的 `resumeAt`）都交给它。`Player.tsx` 只管版式、控制层的显示与各部分的接线。
-  - `PlayerControls.tsx`、`TimeBar.tsx` 控制层：上下渐变遮罩；返回、片名与“播放源名 · 集名”（资源站的线路名多是 lzm3u8 这类代号，只在几条能播的线路时才加上）、下一集、选集（全屏时）、播放设置；左侧居中锁屏（全屏时）；后退 10 秒、播放/暂停（缓冲时为加载圈）、前进 10 秒；`TimeBar` 含带章节刻度的 `SeekBar`、当前章节胶囊、上/下一章切换、OP/ED 章节在未设手动跳过时弹出的一键跳过片头/片尾胶囊、剩余时间，最右是全屏 / 退出全屏。3 秒无操作自动隐藏；拖动、暂停、出错、面板打开时保持显示；隐藏时保持挂载并门控进度更新、时间文案按整秒量化。锁屏后只剩解锁钮。
-  - `PlayerGestures.tsx` 手势层（`PanResponder`，铺在视频上、控制层之下，控制层是 `box-none`，空白处的触摸落到它）：轻点显示/隐藏控制层；双击播放/暂停；长按 0.5 秒临时加速（不到 2 倍时 2 倍，否则 3 倍），松手恢复；移动超过 12 点后按方向锁定：横滑拖进度（整屏宽 = 本集时长与 3 分钟中较短的），左半屏竖滑亮度、右半屏竖滑音量（整屏高 = 0～1）。锁屏时只认轻点。
+  - `PlayerControls.tsx`、`TimeBar.tsx` 控制层：上下渐变遮罩；返回、片名与“播放源名 · 集名”（资源站的线路名多是 lzm3u8 这类代号，只在几条能播的线路时才加上）、下一集、选集（全屏时）、播放设置；左侧居中锁屏（仅手机/平板全屏，桌面端隐藏）；后退 10 秒、播放/暂停（缓冲时为加载圈）、前进 10 秒（手机/平板居中，桌面端放在底栏内联并配静音与音量 `SeekBar`，让视频画面保持可单击/双击）；`TimeBar` 含带章节刻度的 `SeekBar`、当前章节胶囊、上/下一章切换、OP/ED 章节在未设手动跳过时弹出的一键跳过片头/片尾胶囊、剩余时间，最右是全屏 / 退出全屏。3 秒无操作自动隐藏；拖动、暂停、桌面端悬停控制条、出错、面板打开时保持显示；隐藏时保持挂载并门控进度更新、时间文案按整秒量化。锁屏后只剩解锁钮。
+  - `PlayerGestures.tsx` / `PlayerPointer.tsx` 触控手势与桌面指针层：手机/平板使用 `PlayerGestures`（`PanResponder`，铺在视频上、控制层之下，控制层是 `box-none`，空白处的触摸落到它），支持轻点、双击、0.5 秒长按加速、横滑进度与左右半屏竖滑亮度/音量（锁屏仅认轻点）。桌面端替换为 `PlayerPointer`：单击暂停（250 ms 双击消歧）、双击真实窗口全屏（`Window.setMode("fullScreen")` 与 `"modeChange"` 双向同步）、滚轮调音量（`wheelVolumeDelta`）、鼠标移动唤醒控制层与全屏空闲隐藏光标（`cursor: "none"`）。
   - `gesture-state.ts` 把相对变化换成目标值（起点在手势开始时取一次），对拖动进度与亮度/音量做量化以减少 HUD 重绘和原生 IPC，并驱动 `GestureHud.tsx`（进度“目标 / 时长”与增量、亮度 / 音量条、加速倍数）；手势中控制层收起，只留提示，松手后提示再留 0.6 秒。
   - `PlayerSettings.tsx` 播放设置：倍速（0.5～3）、清晰度（片源有几档时：“自动”后面写正在播的那一档，其余按档名列出，`components/player/quality.ts`）、画面（适应 / 填充 / 16:9 / 4:3）、解码（自动 / 软解）、跳过片头片尾（“设为当前”取当前位置，片尾取剩余时长）、章节列表（含内嵌章节时）、音轨（多于一条时）、音频夜间模式（`dynaudnorm`）、默认音轨语言与音频延迟、主字幕与纯文本副字幕（`secondary-sid`，含冲突/关闭联动）、主/副字幕语言偏好、字幕大小（小 / 标准 / 大 / 特大）、字幕底色（描边 / 半透明底）与字幕延迟，最后是“信息”（`components/player/stream-info.ts`：画面尺寸与帧率，视频编码、动态范围、位深、码率，视频解码器，音频编码、声道、采样率，音频解码器，丢帧，屏幕支持的 HDR）。
   - `EpisodePanel.tsx` 线路与选集：非全屏时在视频下方（`variant="page"`，页面的分区标题），全屏时在右侧面板里（`variant="panel"`，面板的小标题）。
   - `NowPlaying.tsx` 视频下方的影视封面（海报）、片名、“播放源名 · 集名”与资料行（有详情时年份、地区、类型、评分）；`AmbientBackdrop` 是铺在页面后面的氛围背景（剧照模糊 40、半透明，往下渐隐到底色；`Artwork` 的 `blur`）。
   - `DownloadPanel.tsx` 下载（播放页与详情页共用）：当前线路的选集芯片写下载状态，点按加入（失败的重新下载），分区标题右侧“全部下载”。
   - `CastPanel.tsx` 投屏：“设备”分区右侧搜索中为加载圈、搜完为重新搜索钮，设备是整宽行。
-  - `player-keys.ts` 实体键盘（`keymap.bind`）：空格 / K 播放暂停、← / → 进退 10 秒与 ↑ / ↓ 音量（按住连续）、`[` / `]` 上/下一章节、F 全屏；只在没有面板、没在投屏、没出错时绑定，面板里的方向键与空格留给面板。
+  - `player-keys.ts` 实体键盘（`keymap.bind`）：空格 / K 播放暂停、← / → 进退 10 秒（桌面端另含 J / L）、↑ / ↓ 音量（按住连续）、M 静音、N / Shift+N 下一集、`0`–`9` 百分比跳转、`[` / `]` 上/下一章节、F 全屏（`F11` 由 nsh 原生处理）；只在没有面板且没出错时绑定（投屏中安全路由到电视），面板里的方向键与空格留给面板。
   - `media-actions.ts` 通知栏、锁屏、耳机按键上的操作（播放器的 `media` 事件）：播放页按是否在投屏给出对象（本地播放器或电视），这里换成对它的调用，跳转限定在本集范围内。
   - 面板用 `ui/sheet.tsx` 的 `Panel`：全屏时与平板上从右侧滑出（不挡视频），手机竖屏时从底部（顶端拖动条，可下滑关闭）；点背景、返回键关闭，不放关闭钮。
 - 字幕延迟与音频延迟（`components/player/delay.ts` → `ext/ntv-player/src/mpv/engine/`）：直接映射到 `libmpv` 原生的 `sub-delay` 与 `audio-delay` 属性，对文字、位图与 ASS 字幕统一生效，无需额外的渲染器包装或原地跳转。按 0.1 / 0.5 秒调、±10 秒；只在播放页里保留（换集后保持，离开清零），不记住：字幕不同步多是那一份片源的问题。
