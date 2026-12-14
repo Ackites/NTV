@@ -225,7 +225,7 @@ function libmpvNativeEntries(meta, platformLabel) {
   const add = (key, name, url, files, note) => {
     const info = c[key];
     if (!info) return;
-    entries.push({ name, version: info.version, license: info.license, url, files, note });
+    entries.push({ platform: platformLabel, name, version: info.version, license: info.license, url, files, note });
   };
   add("mpv", "mpv (libmpv)", "https://github.com/mpv-player/mpv", ["mpv-Copyright.txt", "ffmpeg-COPYING.LGPLv2.1.txt"], `Configured with -Dgpl=false (LGPL-2.1-or-later). ${originNote}`);
   if (c.ffmpeg) {
@@ -245,34 +245,58 @@ function libmpvNativeEntries(meta, platformLabel) {
   add("mbedtls", "Mbed TLS", "https://github.com/Mbed-TLS/mbedtls", ["spdx-Apache-2.0.txt"], originNote);
   add("uchardet", "uchardet", "https://gitlab.freedesktop.org/uchardet/uchardet", ["uchardet-COPYING.txt"], originNote);
   add("libiconv", "GNU libiconv", "https://www.gnu.org/software/libiconv/", ["ffmpeg-COPYING.LGPLv2.1.txt"], originNote);
-  add("zlib", "zlib", "https://zlib.net", ["spdx-Zlib.txt"], originNote);
+  add("zlib", "zlib", "https://zlib.net", ["zlib-LICENSE.txt"], originNote);
   add("spirv-cross", "SPIRV-Cross", "https://github.com/KhronosGroup/SPIRV-Cross", ["spdx-Apache-2.0.txt"], originNote);
   add("shaderc", "shaderc", "https://github.com/google/shaderc", ["spdx-Apache-2.0.txt"], originNote);
-  add("glslang", "glslang", "https://github.com/KhronosGroup/glslang", ["spdx-BSD-3-Clause.txt", "spdx-Apache-2.0.txt"], originNote);
-  add("spirv-headers", "SPIRV-Headers", "https://github.com/KhronosGroup/SPIRV-Headers", ["spdx-MIT.txt"], originNote);
+  add("glslang", "glslang", "https://github.com/KhronosGroup/glslang", ["glslang-LICENSE.txt"], originNote);
+  add("spirv-headers", "SPIRV-Headers", "https://github.com/KhronosGroup/SPIRV-Headers", ["spirv-headers-LICENSE.txt"], originNote);
   add("spirv-tools", "SPIRV-Tools", "https://github.com/KhronosGroup/SPIRV-Tools", ["spdx-Apache-2.0.txt"], originNote);
   return entries;
 }
 
-/** Merges native entries with identical `(name, version, license)` across Android and Windows. */
+/** Merges native entries by component name across Android and Windows so every library appears once. */
 function mergeNativeEntries(entries) {
-  const byKey = new Map();
+  const byName = new Map();
   for (const entry of entries) {
-    const key = `${entry.name}\0${entry.version}\0${entry.license}`;
-    const existing = byKey.get(key);
+    const existing = byName.get(entry.name);
     if (!existing) {
-      byKey.set(key, { ...entry, files: [...entry.files], notes: entry.note ? [entry.note] : [] });
+      byName.set(entry.name, {
+        name: entry.name,
+        url: entry.url,
+        versions: [{ platform: entry.platform, version: entry.version }],
+        licenses: [entry.license],
+        files: [...entry.files],
+        notes: entry.note ? [entry.note] : [],
+      });
       continue;
+    }
+    if (!existing.versions.some((v) => v.platform === entry.platform && v.version === entry.version)) {
+      existing.versions.push({ platform: entry.platform, version: entry.version });
+    }
+    if (!existing.licenses.includes(entry.license)) existing.licenses.push(entry.license);
+    if (existing.url !== entry.url && entry.name === "FFmpeg") {
+      existing.url = "https://github.com/FFmpeg/FFmpeg";
     }
     for (const file of entry.files) {
       if (!existing.files.includes(file)) existing.files.push(file);
     }
     if (entry.note && !existing.notes.includes(entry.note)) existing.notes.push(entry.note);
   }
-  return [...byKey.values()].map(({ notes, ...rest }) => ({
-    ...rest,
-    note: notes.length ? notes.join(" ") : undefined,
-  }));
+  return [...byName.values()].map(({ name, url, versions, licenses, files, notes }) => {
+    const distinctVersions = [...new Set(versions.map((v) => v.version))];
+    const version =
+      distinctVersions.length === 1
+        ? distinctVersions[0]
+        : versions.map((v) => (v.platform ? `${v.platform} ${v.version}` : v.version)).join(" / ");
+    return {
+      name,
+      version,
+      license: licenses.join(" / "),
+      url,
+      files,
+      note: notes.length ? notes.join(" ") : undefined,
+    };
+  });
 }
 
 /** Non-Rust native libraries shipped in the Android and Windows apps. */
@@ -339,7 +363,7 @@ function markdown({ components }) {
     "",
     "## Notes",
     "",
-    ...components.filter((c) => c.note).map((c) => `- **${c.name} (${c.version})**: ${c.note}`),
+    ...components.filter((c) => c.note).map((c) => `- **${c.name}**: ${c.note}`),
     "",
     table("native", "Native libraries"),
     table("android", "Android libraries"),

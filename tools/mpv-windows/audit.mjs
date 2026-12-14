@@ -32,6 +32,7 @@ const ALLOWED_SYSTEM_DLLS = new Set([
   "comctl32.dll",
   "comdlg32.dll",
   "crypt32.dll",
+  "d2d1.dll",
   "d3d11.dll",
   "d3d9.dll",
   "d3dcompiler_47.dll",
@@ -54,9 +55,11 @@ const ALLOWED_SYSTEM_DLLS = new Set([
   "opengl32.dll",
   "powrprof.dll",
   "propsys.dll",
+  "psapi.dll",
   "rpcrt4.dll",
   "secur32.dll",
   "setupapi.dll",
+  "shcore.dll",
   "shell32.dll",
   "shlwapi.dll",
   "ucrtbase.dll",
@@ -74,6 +77,8 @@ export const REQUIRED_SYMBOLS = [
   "mpv_client_api_version",
   "mpv_create",
   "mpv_initialize",
+  "mpv_error_string",
+  "mpv_request_log_messages",
   "mpv_set_option_string",
   "mpv_set_property",
   "mpv_set_property_async",
@@ -83,6 +88,7 @@ export const REQUIRED_SYMBOLS = [
   "mpv_observe_property",
   "mpv_command",
   "mpv_command_async",
+  "mpv_command_string",
   "mpv_wait_event",
   "mpv_wakeup",
   "mpv_stream_cb_add_ro",
@@ -96,7 +102,13 @@ export const REQUIRED_SYMBOLS = [
 
 function isAllowedSystemDll(name) {
   const lower = name.toLowerCase();
-  return ALLOWED_SYSTEM_DLLS.has(lower) || lower.startsWith("api-ms-win-crt-") || lower.startsWith("api-ms-win-core-");
+  return (
+    ALLOWED_SYSTEM_DLLS.has(lower) ||
+    lower.startsWith("api-ms-win-crt-") ||
+    lower.startsWith("api-ms-win-core-") ||
+    lower.startsWith("api-ms-win-shcore-") ||
+    lower.startsWith("api-ms-win-security-")
+  );
 }
 
 function readCString(buf, offset) {
@@ -150,9 +162,9 @@ export function parsePe64(buf) {
   const rvaToOffset = (rva) => {
     if (rva === 0) return -1;
     for (const sec of sections) {
-      const span = Math.max(sec.virtualSize, sec.rawSize);
-      if (rva >= sec.virtualAddress && rva < sec.virtualAddress + span) {
-        const off = sec.rawAddress + (rva - sec.virtualAddress);
+      const delta = rva - sec.virtualAddress;
+      if (delta >= 0 && delta < sec.rawSize) {
+        const off = sec.rawAddress + delta;
         return off < buf.length ? off : -1;
       }
     }
@@ -172,6 +184,7 @@ export function parsePe64(buf) {
         const namesOff = rvaToOffset(namesRva);
         if (namesOff >= 0) {
           for (let i = 0; i < numNames; i++) {
+            if (namesOff + i * 4 + 4 > buf.length) break;
             const nameRva = buf.readUInt32LE(namesOff + i * 4);
             const nameOff = rvaToOffset(nameRva);
             if (nameOff >= 0) exports.push(readCString(buf, nameOff));

@@ -348,6 +348,8 @@ rm -rf "${WORK_DIR}/build-shaderc"
     -DCMAKE_TOOLCHAIN_FILE="${CMAKE_TOOLCHAIN}" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="${PREFIX}" \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_INSTALL_INCLUDEDIR=include \
     -DBUILD_SHARED_LIBS=OFF \
     -DSHADERC_SKIP_TESTS=ON \
     -DSHADERC_SKIP_SPVC=ON \
@@ -360,7 +362,7 @@ rm -rf "${WORK_DIR}/build-shaderc"
     -DSPIRV_TOOLS_BUILD_STATIC=ON \
     -DSPIRV_TOOLS_LIBRARY_TYPE=STATIC \
     -DCMAKE_CXX_FLAGS="-I${PREFIX}/include -O2 -std=c++17"
-"${CMAKE_BIN}" --build "${WORK_DIR}/build-shaderc" --target shaderc_combined -j "${JOBS}"
+"${CMAKE_BIN}" --build "${WORK_DIR}/build-shaderc" --target shaderc_combined shaderc_combined-pkg-config -j "${JOBS}"
 mkdir -p "${PREFIX}/include/shaderc"
 cp -R "${SRC_DIR}/shaderc/libshaderc/include/shaderc/." "${PREFIX}/include/shaderc/"
 cp "${WORK_DIR}/build-shaderc/libshaderc/libshaderc_combined.a" "${PREFIX}/lib/libshaderc_combined.a"

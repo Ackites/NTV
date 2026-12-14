@@ -132,8 +132,12 @@ export async function ensureWindowsLibmpv({
     if (!url && !expectedHash) {
       const sumsUrl = `https://github.com/${githubRepo}/releases/download/${tag}/SHA256SUMS`;
       const sumsRes = await fetch(sumsUrl, { headers: { "User-Agent": "NTV-mpv-windows-fetch" } });
-      if (sumsRes.ok) {
-        expectedHash = parseSha256Sums(await sumsRes.text(), WINDOWS_MPV_ARCHIVE);
+      if (!sumsRes.ok) {
+        throw new Error(`failed to fetch checksum manifest ${sumsUrl}: HTTP ${sumsRes.status}`);
+      }
+      expectedHash = parseSha256Sums(await sumsRes.text(), WINDOWS_MPV_ARCHIVE);
+      if (!expectedHash) {
+        throw new Error(`${sumsUrl} does not contain a SHA-256 entry for ${WINDOWS_MPV_ARCHIVE}`);
       }
     }
     console.log(`==> downloading ${archiveUrl}`);
