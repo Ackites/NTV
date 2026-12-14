@@ -5,6 +5,7 @@
 // runtime Stremio subtitle injection on start & `onVideoHash`, `bingeGroup` auto-next episode switching, and in-player StreamPicker switching).
 import { batch, cleanup, computed, effect, type NativeComponentRef, resource, Scroll, type ScrollRef, signal, Text, untracked, View, windowSize } from "nsh";
 import { NavPage } from "nsh/base";
+import { currentWindow, titleBar, type WindowMode } from "nsh/desktop";
 import { type MediaDetail, type PlayLine, Stremio, type StremioStream } from "ntv-native";
 import type { PlayMedia } from "ntv-player";
 import { Torrent } from "ntv-torrent";
@@ -17,6 +18,7 @@ import { GestureHud } from "../components/player/GestureHud";
 import { AmbientBackdrop, NowPlaying } from "../components/player/NowPlaying";
 import { PlayerControls } from "../components/player/PlayerControls";
 import { PlayerGestures } from "../components/player/PlayerGestures";
+import { PlayerPointer } from "../components/player/PlayerPointer";
 import { PlayerSettings } from "../components/player/PlayerSettings";
 import { ChapterSkipPill, chapterSkipPrompt } from "../components/player/TimeBar";
 import {
@@ -79,7 +81,7 @@ import { imageReferer, pluginById } from "../store/plugins";
 import type { MediaSnapshot } from "../store/snapshot";
 import { addonByInstanceId, enabledStremioAddons } from "../store/stremio";
 import { activeTorrentHandle, stopActiveTorrent } from "../store/torrent";
-import { Button, Chip, createFeedback, createSelector, Feedback, FORM, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, PanelSection, SectionHeader, Spinner, wideLayout } from "../ui";
+import { Button, Chip, createFeedback, createSelector, DESKTOP_TITLE_BAR_HEIGHT, Feedback, FORM, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, PanelSection, SectionHeader, Spinner, wideLayout } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
@@ -119,7 +121,8 @@ interface NextStremioEpisode {
 function windowedVideo(): { width: number; height: number } {
   const { width, height } = windowSize();
   const w = width - 2 * GUTTER;
-  return { width: w, height: Math.min(Math.round((w * 9) / 16), height - 64) };
+  const chrome = FORM === "desktop" ? (titleBar().height || DESKTOP_TITLE_BAR_HEIGHT) + 40 : 64;
+  return { width: w, height: Math.min(Math.round((w * 9) / 16), Math.max(240, height - chrome)) };
 }
 
 function initialStremioStreamKey(
@@ -276,17 +279,53 @@ export function Player(props: {
     return curUrl && clearedErrorUrl() === curUrl ? null : err;
   });
 
+  const desktop = FORM === "desktop";
+  const desktopWin = desktop ? currentWindow() : null;
+  let preFullscreenMode: WindowMode = "normal";
+  const desktopBarHeight = computed(() => {
+    const h = titleBar().height;
+    return h > 0 ? h : DESKTOP_TITLE_BAR_HEIGHT;
+  });
+
   const fullscreen = signal(false);
-  /** A landscape window: a sideways tablet not full screen (the page scrolls and the video with it). */
+  /** A landscape window: a sideways tablet or wide desktop window not full screen (the page scrolls and the video with it). */
   const landscape = computed(() => !fullscreen() && wideLayout());
-  /** A portrait window: a phone or an upright tablet not full screen (the video stays at the top while the content below scrolls). */
+  /** A portrait window: a phone, upright tablet, or narrow desktop window not full screen. */
   const portrait = computed(() => !fullscreen() && !wideLayout());
   /** Which side the panel comes from: the right in full screen, on a tablet, or on desktop (covering no video) and the bottom on an upright phone. */
   const panelSide = computed<"right" | "bottom">(() => (fullscreen() || FORM !== "phone" ? "right" : "bottom"));
   const controls = signal(true);
+  const controlsHovered = signal(false);
+  const muted = signal(false);
   const locked = signal(false);
   const panel = signal<"settings" | "episodes" | "download" | "cast" | "streams" | null>(null);
   const levels = signal({ brightness: 0.5, volume: 0.5 });
+
+  // Synchronize desktop fullscreen state bidirectionally with the native Window mode.
+  if (desktopWin) {
+    effect(() => {
+      const wantFull = fullscreen();
+      const state = untracked(() => desktopWin.state());
+      if (!state) return;
+      if (wantFull && state.mode !== "fullScreen") {
+        preFullscreenMode = state.mode === "maximized" ? "maximized" : "normal";
+        desktopWin.setMode("fullScreen");
+      } else if (!wantFull && state.mode === "fullScreen") {
+        desktopWin.setMode(preFullscreenMode);
+      }
+    });
+    cleanup(
+      desktopWin.on("modeChange", ({ mode }) => {
+        const isFull = mode === "fullScreen";
+        if (untracked(fullscreen) !== isFull) fullscreen.set(isFull);
+      }),
+    );
+    cleanup(() => {
+      if (desktopWin.state()?.mode === "fullScreen") {
+        desktopWin.setMode(preFullscreenMode);
+      }
+    });
+  }
   /** The video information (the "info" in the playback settings), reported empty first on an episode change and updated once the formats and decoders come in. */
   const streamInfo = signal<StreamInfo | null>(null);
   /** The subtitle and audio delay (seconds), kept only within this playback page (components/player/delay.ts). */
@@ -788,15 +827,41 @@ export function Player(props: {
     }
   });
 
-  /** Shows the controls and times their hiding while playing (they stay up while paused, on an error, during a drag and with a panel open, while a pause after locking still hides them). */
+  /** Shows the controls and times their hiding while playing (stays up while paused, hovered, on error, during a drag, or with a panel open). */
   const poke = () => {
     controls.set(true);
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if ((!session.paused() || locked()) && !activeError() && !session.scrubbing() && panel() === null) controls.set(false);
+      if (
+        (!session.paused() || locked()) &&
+        !controlsHovered() &&
+        !activeError() &&
+        !session.scrubbing() &&
+        panel() === null
+      ) {
+        controls.set(false);
+      }
     }, CONTROLS_TIMEOUT);
   };
   poke();
+
+  const setDesktopVolume = (value: number) => {
+    const clamped = Math.round(Math.min(1, Math.max(0, value)) * 100) / 100;
+    levels.update((prev) => ({ ...prev, volume: clamped }));
+    if (clamped > 0 && untracked(muted)) {
+      muted.set(false);
+      player?.command("mute", false);
+    }
+    player?.command("volume", clamped);
+    poke();
+  };
+
+  const toggleMute = () => {
+    const next = !untracked(muted);
+    muted.set(next);
+    player?.command("mute", next);
+    poke();
+  };
 
   const back = () => {
     if (fullscreen()) fullscreen.set(false);
@@ -811,6 +876,7 @@ export function Player(props: {
   const openPanel = (which: "settings" | "episodes" | "download" | "cast" | "streams") => {
     if (which === "cast" && !canCast()) return;
     if (which === "download" && !canDownloadMedia()) return;
+    controlsHovered.set(false);
     panel.set(which);
     controls.set(true);
     clearTimeout(hideTimer);
@@ -981,6 +1047,7 @@ export function Player(props: {
   bindPlayerKeys({
     enabled: () => panel() === null && !activeError(),
     chaptersEnabled: () => casting.castingTo() === null && !isLive() && session.chapters().length > 1,
+    seekPercentEnabled: () => casting.castingTo() === null && !isLive() && session.duration() > 0,
     togglePaused: () => {
       if (untracked(casting.castingTo)) {
         if (untracked(castStatus).state === "playing") castPause();
@@ -988,6 +1055,7 @@ export function Player(props: {
       } else {
         session.togglePaused();
       }
+      if (desktop) poke();
     },
     skip: (delta) => {
       if (untracked(casting.castingTo)) {
@@ -996,19 +1064,41 @@ export function Player(props: {
       } else {
         session.skipBy(delta);
       }
+      if (desktop) poke();
     },
     volume: (delta) => {
       if (untracked(casting.castingTo)) {
         const v = untracked(castStatus).volume;
         if (v >= 0) castVolume(Math.min(100, Math.max(0, Math.round(v + (delta > 0 ? 5 : -5)))));
       } else {
+        if (desktop && delta > 0 && untracked(muted)) {
+          muted.set(false);
+          player?.command("mute", false);
+        }
         gestures.nudge("volume", delta);
       }
     },
+    toggleMute: desktop ? toggleMute : undefined,
     toggleFullscreen,
+    nextEpisode: desktop
+      ? () => {
+          if (untracked(effectiveHasNext)) handleNext();
+        }
+      : undefined,
+    seekPercent: desktop
+      ? (fraction) => {
+          const d = untracked(session.duration);
+          if (d > 0) session.seekTo(Math.round(d * fraction));
+          poke();
+        }
+      : undefined,
     prevChapter: session.prevChapter,
     nextChapter: session.nextChapter,
   });
+
+  const hideDesktopCursor = computed(
+    () => desktop && fullscreen() && !showLocalControls() && !activeError() && panel() === null,
+  );
 
   /** The video's size: filling the screen in full screen, fixed in a landscape window and full width at 16:9 in portrait. */
   const videoStyle = computed(() => {
@@ -1115,14 +1205,34 @@ export function Player(props: {
         <If when={!fullscreen()}>
           <AmbientBackdrop media={displayMedia()} />
         </If>
-        {/* Only a sideways tablet scrolls the whole page; grow: the content is at least as tall as the viewport, so upright the scroll view below the video fills the rest */}
-        <Scroll ref={(node) => (scroll = node)} class="flex-1" contentClass="grow" scrollable={landscape()} scrollbar={false}>
-          {/* The video: the whole screen in full screen; at the top and full width upright; on a sideways tablet a large rounded block inside the page margins, scrolling with the page */}
+        {/* Desktop windowed title bar: keeps the window draggable and clear of Windows caption buttons */}
+        <If when={desktop && !fullscreen()}>
           <View
-            classList={{ "pt-[env(safe-area-inset-top)]": !fullscreen(), "bg-player": portrait(), [GUTTER_X]: landscape() }}
+            testID="desktop-player-titlebar"
+            desktop={{ windowDrag: true }}
+            class="flex-row items-center gap-2 border-b border-border/40 bg-background/70"
+            style={{
+              height: desktopBarHeight(),
+              paddingLeft: Math.max(12, titleBar().left + 12),
+              paddingRight: Math.max(12, titleBar().right + 12),
+            }}
+          >
+            <View desktop={{ windowDrag: false }} class="flex-row items-center gap-2">
+              <IconButton icon="back" label={t("common.back")} variant="ghost" size="sm" onPress={back} />
+            </View>
+            <Text class="min-w-0 flex-1 text-[14px] font-semibold text-foreground line-clamp-1">
+              {props.media.title}
+            </Text>
+          </View>
+        </If>
+        {/* Only a sideways tablet or wide desktop window scrolls the whole page; grow fills the rest when upright */}
+        <Scroll ref={(node) => (scroll = node)} class="flex-1" contentClass="grow" scrollable={landscape()} scrollbar={desktop && !fullscreen()}>
+          {/* The video: full screen, full width upright, or a large rounded block inside page margins on landscape tablet/desktop */}
+          <View
+            classList={{ "pt-[env(safe-area-inset-top)]": !fullscreen() && !desktop, "bg-player": portrait(), [GUTTER_X]: landscape() }}
             style={fullscreenBoxStyle()}
           >
-            {/* Sideways tablet: a little space between the rounded block and the status bar */}
+            {/* Sideways tablet / desktop windowed: breathing room above the rounded video frame */}
             <If when={landscape()}>
               <View class="h-4" />
             </If>
@@ -1136,6 +1246,7 @@ export function Player(props: {
                   player = node;
                   subtitleLoader.flush(node);
                 }}
+                class={landscape() ? "rounded-(--radius) overflow-hidden" : undefined}
                 media={videoMedia()}
                 paused={session.paused() || casting.castingTo() !== null}
                 rate={isLive() ? 1 : session.rate()}
@@ -1170,31 +1281,54 @@ export function Player(props: {
                 }}
                 onCoverCaptured={coverCapture.onCoverCaptured}
               />
-              <PlayerGestures
-                locked={locked()}
-                duration={activeError() || isLive() ? 0 : session.duration()}
-                pageScroll={landscape()}
-                onTap={() => {
-                  if (untracked(controls)) controls.set(false);
-                  else poke();
-                }}
-                onDoubleTap={session.togglePaused}
-                onBoost={(on) => {
-                  session.boost(on);
-                  if (on && untracked(controls)) controls.set(false);
-                  gestures.boost(on && !untracked(isLive) ? boostOf(playbackRate()) : null);
-                }}
-                onSeek={(delta, done) => {
-                  if (untracked(isLive)) return;
-                  // During a gesture only the hint stays (the target time and the duration) and the controls fold away rather than overlapping it
-                  if (untracked(controls)) controls.set(false);
-                  gestures.seek(delta, done);
-                }}
-                onLevel={(kind, delta, done) => {
-                  if (untracked(controls)) controls.set(false);
-                  gestures.level(kind, delta, done);
-                }}
-              />
+              <If
+                when={desktop}
+                else={
+                  <PlayerGestures
+                    locked={locked()}
+                    duration={activeError() || isLive() ? 0 : session.duration()}
+                    pageScroll={landscape()}
+                    onTap={() => {
+                      if (untracked(controls)) controls.set(false);
+                      else poke();
+                    }}
+                    onDoubleTap={session.togglePaused}
+                    onBoost={(on) => {
+                      session.boost(on);
+                      if (on && untracked(controls)) controls.set(false);
+                      gestures.boost(on && !untracked(isLive) ? boostOf(playbackRate()) : null);
+                    }}
+                    onSeek={(delta, done) => {
+                      if (untracked(isLive)) return;
+                      // During a gesture only the hint stays (the target time and the duration) and the controls fold away rather than overlapping it
+                      if (untracked(controls)) controls.set(false);
+                      gestures.seek(delta, done);
+                    }}
+                    onLevel={(kind, delta, done) => {
+                      if (untracked(controls)) controls.set(false);
+                      gestures.level(kind, delta, done);
+                    }}
+                  />
+                }
+              >
+                <PlayerPointer
+                  hideCursor={hideDesktopCursor()}
+                  disabled={!!activeError()}
+                  onTogglePaused={() => {
+                    session.togglePaused();
+                    poke();
+                  }}
+                  onToggleFullscreen={toggleFullscreen}
+                  onVolume={(delta) => {
+                    if (delta > 0 && untracked(muted)) {
+                      muted.set(false);
+                      player?.command("mute", false);
+                    }
+                    gestures.nudge("volume", delta);
+                  }}
+                  onActivity={poke}
+                />
+              </If>
               {/* Compact live P2P BitTorrent HUD pill when playing a Stremio or direct torrent stream */}
               <If when={showTorrentHud()}>
                 <View class={`absolute right-3 ${controls() ? "top-14" : "top-3"}`} style={POINTER_NONE}>
@@ -1235,6 +1369,24 @@ export function Player(props: {
                   hasNext={effectiveHasNext()}
                   fullscreen={fullscreen()}
                   locked={locked()}
+                  desktop={desktop}
+                  volume={desktop ? levels().volume : undefined}
+                  muted={desktop ? muted() : undefined}
+                  onToggleMute={desktop ? toggleMute : undefined}
+                  onVolumeChange={desktop ? setDesktopVolume : undefined}
+                  onControlsHoverChange={
+                    desktop
+                      ? (hovered) => {
+                          controlsHovered.set(hovered);
+                          if (hovered) {
+                            controls.set(true);
+                            clearTimeout(hideTimer);
+                          } else {
+                            poke();
+                          }
+                        }
+                      : undefined
+                  }
                   onToggleLock={() => {
                     locked.update((l) => !l);
                     poke();
@@ -1259,7 +1411,7 @@ export function Player(props: {
                     </>
                   }
                   onBack={back}
-                  back={fullscreen() || FORM === "phone" ? "button" : "slot"}
+                  back={desktop ? (fullscreen() ? "button" : "none") : fullscreen() || FORM === "phone" ? "button" : "slot"}
                   onTogglePaused={session.togglePaused}
                   onSkip={session.skipBy}
                   onNext={handleNext}
@@ -1300,8 +1452,8 @@ export function Player(props: {
                   onToggleFullscreen={toggleFullscreen}
                 />
               </If>
-              {/* On tablet and desktop outside full screen: a back button always shown, pinned to the video's top left (the controls leave room for it); on a phone it is only in the controls */}
-              <If when={FORM !== "phone" && !fullscreen()}>
+              {/* Tablet outside full screen: a back button always shown, pinned to the video's top left (desktop uses its windowed top bar) */}
+              <If when={FORM === "tablet" && !fullscreen()}>
                 <View class="absolute left-3 top-2">
                   <IconButton icon="back" label={t("common.back")} variant="video" size="sm" onPress={back} />
                 </View>

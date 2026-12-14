@@ -96,6 +96,18 @@
     "en": "Volume %{percent}%",
     "zh": "音量 %{percent}%"
   },
+  "player.volume": {
+    "en": "Volume",
+    "zh": "音量"
+  },
+  "player.mute": {
+    "en": "Mute",
+    "zh": "静音"
+  },
+  "player.unmute": {
+    "en": "Unmute",
+    "zh": "取消静音"
+  },
   "player.speed": {
     "en": "Speed",
     "zh": "倍速"

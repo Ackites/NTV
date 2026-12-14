@@ -28,6 +28,7 @@ export function SeekBar(props: {
   markers?: readonly number[];
   onSeeking: (seconds: number) => void;
   onSeek: (seconds: number) => void;
+  accessibilityLabel?: string;
   class?: string;
 }) {
   const ticks = computed(() => markerPercentages(props.markers, props.max));
@@ -38,7 +39,7 @@ export function SeekBar(props: {
         min={0}
         max={Math.max(props.max, 0.001)}
         step={0}
-        accessibilityLabel={t("player.progress")}
+        accessibilityLabel={props.accessibilityLabel ?? t("player.progress")}
         onChange={({ value }) => props.onSeeking(single(value))}
         onChangeEnd={({ value }) => props.onSeek(single(value))}
         class="justify-center px-2"

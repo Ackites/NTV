@@ -1,7 +1,7 @@
 // Desktop application menu and keyboard shortcuts (`keymap` + `Menu.setApplicationMenu`).
 // Every shortcut and menu command calls the same handler so labels, enabled states, and keybindings never diverge.
 import { appInfo, effect, keymap, untracked } from "nsh";
-import { Menu, type MenuItem, Window } from "nsh/desktop";
+import { Menu, type MenuItem } from "nsh/desktop";
 import { t, uiLanguage } from "./i18n";
 import { nav, paneStack, rootStack, selectPane } from "../nav";
 import { canDownloadMedia } from "../store/capabilities";
@@ -13,14 +13,6 @@ export interface DesktopCommandActions {
   collapseSearch: () => void;
   /** Reactive accessor reporting whether the search overlay is currently open. */
   isSearching: () => boolean;
-}
-
-/** Toggles the main desktop window between full-screen and normal modes. */
-export function toggleMainWindowFullscreen() {
-  const win = Window.get("main");
-  const state = win?.state();
-  if (!win || !state) return;
-  win.setMode(state.mode === "fullScreen" ? "normal" : "fullScreen");
 }
 
 /** Reports whether the desktop workspace currently has a back destination (root or pane stack). */
@@ -156,7 +148,7 @@ export function bindDesktopCommands(actions: DesktopCommandActions) {
         submenu: [
           { label: t("main.search"), shortcut: "mod+f", disabled: playerOpen, onSelect: actions.focusSearch },
           { type: "separator" },
-          { label: t("player.fullscreen"), shortcut: "f11", onSelect: toggleMainWindowFullscreen },
+          { role: "toggleFullScreen" },
         ],
       },
       {
