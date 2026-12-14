@@ -68,3 +68,9 @@ libc = "0.2.191"
 # The Windows backend: dynamically loads `libmpv-2.dll` with restricted DLL search flags.
 [target.'cfg(target_os = "windows")'.dependencies]
 libloading = "0.8.9"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+getrandom = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time"] }

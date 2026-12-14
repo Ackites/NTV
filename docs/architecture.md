@@ -378,6 +378,30 @@ Resource sites often insert a fixed ad into the HLS video-on-demand playlist (me
 - Known limitation: an ad in the same directory, with the same name pattern and frame rate, without numbering (a hashed name) and at the beginning or end of the playlist is still not recognized.
 - Ad stripping runs synchronously on the player thread and is a performance-sensitive path, so it is not exposed to plugins.
 
+### Desktop loopback media gateway (`ext/ntv-player/src/gateway/`)
+
+Compiled under `cfg(not(target_os = "android"))` (keeping Android `ntv-player` free of Tokio/reqwest), the desktop gateway replaces Android's Java `LocalMediaProxy` and `SmbDataSource` with a pure-Rust loopback HTTP/1.1 server (`127.0.0.1:0`) that `libmpv` opens instead of the origin URL. Its 2-thread Tokio runtime (`ntv-gateway`) and shared `reqwest::Client` (`rustls` + `ring` provider + `rustls-platform-verifier`) initialize lazily on the first valid session, and the `127.0.0.1:0` listener shuts down automatically when the last `GatewaySession` drops or closes.
+
+| File | Responsibility |
+|---|---|
+| `mod.rs` | Public facade (`needs_gateway`, `probe_transport`, `open`, `fetch_subtitle`, `GatewaySession`, `GatewayError`, `SessionKind`), offline media/SMB validation, 128-bit session token generation (`getrandom`), and lazy runtime/listener lifecycle |
+| `range.rs` | Pure RFC 9110 §14.1.2 single byte-range parser (`bytes=first-last`, `bytes=first-`, `bytes=-suffix`, 18-digit overflow guard), clamping/416 validation, and upstream `Content-Range` parsing |
+| `dash.rs` | DASH loopback route parsing (`/{token}/d/{scheme}/{authority}/{path}?{query}`), IPv6-safe authority canonicalization, and XML `<BaseURL>` rewriting (preserving relative bases and comments while escaping entities) |
+| `http_proto.rs` | Bounded HTTP/1.1 request head reader (16 KiB cap, 30 s idle timeout, origin/absolute-form targets, `GET`/`HEAD`), strict `%XX` query decoding (preserving literal `+`), response header sanitization/overrides, and extension-based MIME detection |
+| `error.rs` | `GatewayError` / `UpstreamError` classification into the JSON payload consumed by `mpv/errors.rs` (`ERROR_CODE_IO_BAD_HTTP_STATUS`, `ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT`, `ERROR_CODE_IO_NETWORK_CONNECTION_FAILED`, `ERROR_CODE_PARSING_MANIFEST_MALFORMED`, and `ERROR_CODE_IO_UNSPECIFIED` with localized SMB `reason`) |
+| `upstream.rs` | Upstream HTTP(S) (`ReqwestUpstream`: 15 s connect/read timeouts, `.referer(false)` preserving episode `Referer` across redirects while `reqwest` strips `Authorization`/`Cookie`/`Proxy-Authorization` across origins, `MAX_MANIFEST_BYTES = 8 MiB` bounded read + optional `flate2` gzip decode) and SMB (`NtvSmbOpener` wrapping `ntv_smb::SmbFile` via `spawn_blocking`) ports |
+| `prefetch.rs` | Bounded per-session VOD HLS ahead-prefetcher (`PREFETCH_AHEAD = 2`, 4 MiB/segment, 8 MiB/session cap with furthest-entry eviction, in-flight coalescing, non-consuming `HEAD` hits, immediate abort/eviction on consume, seek-miss, variant switch, or close; skips live, master, `#EXT-X-BYTERANGE`, 0-byte, and oversized segments) |
+| `session.rs` | Per-session allowlists (capped at 50,000 entries), VOD playlist cache (up to 16 entries), `watch` cancellation broadcast, atomic `take_last_error`, and single-flight lazy SMB file handle |
+| `server.rs` | Loopback `TcpListener` accept loop (`TCP_NODELAY`), HTTP/1.1 keep-alive connection loop, route dispatch (`m`/`s`/`d`/`smb`/`f`), retry-cancel sleep, and non-consuming client-EOF detection |
+| `manifest.rs` | HLS playlist (BOM strip, `cast::rewrite` + `ads::strip`, allowlist updates, VOD cache/prefetch registration) and DASH manifest (`<BaseURL>` rewrite, `302 Found` redirect propagation) handlers with pre-header transient retries |
+| `relay.rs` | HTTP(S) segment and progressive byte-range relay: RFC 9110 Range planning/emulation, VOD prefetch integration, pre-header retries (250 ms / 750 ms), `Content-Range: .../*` keep-alive disabling, and mid-body failure isolation (never injecting `502` after headers) |
+| `smb_handler.rs` | SMB2/3 HTTP Range handler: single-flight lazy `SmbFile` open, pre-header single reconnect retry on network drops, 256 KiB chunked `spawn_blocking` streaming, and mid-body failure isolation |
+
+- **HLS** (`/{token}/m.m3u8?u=...`, `/{token}/s.<ext>?u=...`): strips UTF-8 BOM, delegates ad stripping (`ads::strip`) and RFC 3986 URI rewriting to `cast::rewrite::rewrite` using the post-redirect effective URL, enforces per-session allowlists (`403` for unlisted targets, `404` for revoked/unknown tokens), and caches rewritten VOD playlists (`#EXT-X-ENDLIST` and `!live`).
+- **DASH** (`/{token}/d/{scheme}/{authority}/{path}?{query}`): propagates upstream manifest redirects as `302 Found` so FFmpeg resolves relative `<SegmentTemplate>` paths against the redirected host/path, rewrites absolute `<BaseURL>` elements into the loopback namespace, and gates every segment host against the session's authority allowlist.
+- **SMB** (`/{token}/smb/{safe_name}`): validates `SmbAddress` and `Authorization: Basic` credentials (guest fallback) synchronously on `open()`, lazily opens one `Arc<dyn PositionalFile>` (`ntv_smb::SmbFile`) per session on `spawn_blocking`, streams 256 KiB chunks with full RFC 9110 Range support, retries a single reconnect before headers on transient network drops, and releases the SMB handle immediately when the session closes.
+- **Transport probing & external subtitles**: `probe_transport` sniffs up to 512 leading bytes + `Content-Type` via `media::sniff_stream_transport` for extensionless HTTP(S) URLs; `fetch_subtitle` fetches HTTP(S) or SMB2/3 subtitles capped strictly at `max_bytes` using the same transport stack.
+
 ## Languages
 
 The app shows English or Simplified Chinese: the system's language by default, or the one picked under "Mine → Language".

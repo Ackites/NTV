@@ -11,6 +11,8 @@ mod backup_export;
 mod cast;
 mod covers;
 mod downloads;
+#[cfg(not(target_os = "android"))]
+mod gateway;
 mod i18n;
 mod media;
 /// Unified LGPL `libmpv` playback engine (domain/subtitle/tracks modules on all targets; FFI/stream/engine on Android).

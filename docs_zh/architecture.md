@@ -373,6 +373,30 @@ DLNA / UPnP（国内电视与盒子基本都支持；Chromecast 依赖 Google Pl
 - 已知局限：与正片同目录、同名格式、同帧率、无编号（哈希名）且在片头或片尾的广告，仍识别不出。
 - 去广告在播放器线程上同步执行，属于性能敏感路径，不开放给插件。
 
+### 桌面端回环媒体网关（`ext/ntv-player/src/gateway/`）
+
+桌面端回环媒体网关仅在 `cfg(not(target_os = "android"))` 下编译（保持 Android 侧 `ntv-player` 不引入 Tokio / reqwest 依赖），以纯 Rust 回环 HTTP/1.1 服务（`127.0.0.1:0`）替代 Android 侧 Java `LocalMediaProxy` 与 `SmbDataSource`，由 `libmpv` 直接打开回环地址。2 线程 Tokio 运行时（`ntv-gateway`）与共享 `reqwest::Client`（`rustls` + `ring` 提供者 + `rustls-platform-verifier`）在首个合法会话打开时懒初始化；最后一个 `GatewaySession` 关闭或释放时自动停止回环监听。
+
+| 文件 | 职责 |
+|---|---|
+| `mod.rs` | 对外门面（`needs_gateway`、`probe_transport`、`open`、`fetch_subtitle`、`GatewaySession`、`GatewayError`、`SessionKind`）、离线地址/SMB 凭据校验、128 位随机会话令牌（`getrandom`）与懒启动/停服生命周期 |
+| `range.rs` | 纯领域 RFC 9110 §14.1.2 单字节范围解析（`bytes=first-last`、`bytes=first-`、`bytes=-suffix`，18 位数字防溢出）、夹紧与 `416` 判定，以及上游 `Content-Range` 解析 |
+| `dash.rs` | DASH 回环路由解析（`/{token}/d/{scheme}/{authority}/{path}?{query}`）、IPv6 安全的权威部分规范化与 XML `<BaseURL>` 改写（保留相对地址与注释，正确处理 XML 实体转义） |
+| `http_proto.rs` | 有界 HTTP/1.1 请求头读取器（16 KiB 上限、30 秒空闲超时、兼容 origin/absolute-form 请求目标与 `GET`/`HEAD`）、严格 `%XX` 查询参数解码（保留字面 `+`）、响应头防注入清洗/覆写与按扩展名推导 MIME |
+| `error.rs` | 将 `GatewayError` / `UpstreamError` 归类为 `mpv/errors.rs` 消费的结构化 JSON（`ERROR_CODE_IO_BAD_HTTP_STATUS`、`ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT`、`ERROR_CODE_IO_NETWORK_CONNECTION_FAILED`、`ERROR_CODE_PARSING_MANIFEST_MALFORMED`，以及带本地化 SMB `reason` 的 `ERROR_CODE_IO_UNSPECIFIED`） |
+| `upstream.rs` | 上游 HTTP(S)（`ReqwestUpstream`：15 秒连接/读超时，关闭自动 `Referer` 覆盖以在重定向链中保留选集 `Referer`，并由 `reqwest` 在跨源重定向时剥离 `Authorization`/`Cookie`/`Proxy-Authorization`，`8 MiB` 清单上限与可选 `flate2` gzip 解压）与 SMB（`NtvSmbOpener` 经 `spawn_blocking` 封装 `ntv_smb::SmbFile`）端口与适配器 |
+| `prefetch.rs` | 每会话有界点播 HLS 预取器（`PREFETCH_AHEAD = 2`、单片 4 MiB / 单会话 8 MiB 上限并优先淘汰最远分片、在途请求合并、`HEAD` 只读不消费、消费/跳转/切码率/关会话立即中止任务并释放内存；自动跳过直播、主列表、`#EXT-X-BYTERANGE`、0 字节与超大分片） |
+| `session.rs` | 会话白名单（上限 50,000 条）、点播列表缓存（最多 16 份）、`watch` 取消广播、原子 `take_last_error` 与单飞懒打开 SMB 文件句柄 |
+| `server.rs` | 回环 `TcpListener` 接收循环（`TCP_NODELAY`）、HTTP/1.1 keep-alive 连接循环、路由分发（`m`/`s`/`d`/`smb`/`f`）、可取消重试休眠与不消费预读字节的客户端断连检测 |
+| `manifest.rs` | HLS 播放列表（去 BOM、`cast::rewrite` + `ads::strip`、白名单登记与点播缓存/预取注册）与 DASH 清单（`<BaseURL>` 改写、`302 Found` 重定向透传）处理器及发头前瞬时重试 |
+| `relay.rs` | HTTP(S) 分片与渐进式字节范围中转：RFC 9110 Range 规划与非 Range 上游模拟、点播预取衔接、发头前重试（250 ms / 750 ms）、`Content-Range: .../*` 禁用 keep-alive 及发头后中断静默关连接（绝不向正文注入 `502`） |
+| `smb_handler.rs` | SMB2/3 HTTP Range 处理器：单飞懒打开 `SmbFile`、发头前遇瞬时断网单次重连、256 KiB 分块 `spawn_blocking` 流式读取及发头后中断隔离 |
+
+- **HLS**（`/{token}/m.m3u8?u=...`、`/{token}/s.<ext>?u=...`）：剥离 UTF-8 BOM，以重定向后的有效地址调用 `cast::rewrite::rewrite` 完成去广告（`ads::strip`）与 RFC 3986 改写，按会话白名单放行（未登记目标报 `403`、未知或已关令牌报 `404`），并缓存点播改写列表（含 `#EXT-X-ENDLIST` 且非直播）。
+- **DASH**（`/{token}/d/{scheme}/{authority}/{path}?{query}`）：将上游清单重定向以 `302 Found` 传回 FFmpeg 以便相对 `<SegmentTemplate>` 按终址解析，把绝对 `<BaseURL>` 改写进回环路径，并按会话主机白名单校验所有分片请求。
+- **SMB**（`/{token}/smb/{safe_name}`）：`open()` 同步校验 `SmbAddress` 与 `Authorization: Basic`（缺省为访客），首次请求时在 `spawn_blocking` 中单飞打开一份 `ntv_smb::SmbFile` 并跨跳转 Range 复用，以 256 KiB 分块流式输出完整 RFC 9110 Range，发头前遇瞬时网络断开自动重连一次，会话关闭时立即释放句柄。
+- **传输嗅探与外挂字幕**：`probe_transport` 对无扩展名 HTTP(S) 读取前 512 字节与 `Content-Type` 交 `media::sniff_stream_transport` 判别；`fetch_subtitle` 复用同一 HTTP 与 SMB 传输层按 `max_bytes` 上限拉取桌面端外挂字幕。
+
 ## 语言
 
 应用显示英文或简体中文：默认跟随系统语言，也可以在「我的 → 语言」里选。

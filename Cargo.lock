@@ -4607,6 +4607,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "form_urlencoded",
+ "getrandom 0.4.4",
  "libc",
  "libloading",
  "log",
@@ -4614,9 +4615,12 @@ dependencies = [
  "nsh-platform-android",
  "ntv-i18n",
  "ntv-smb",
+ "reqwest",
  "roxmltree 0.21.2",
+ "rustls",
  "serde",
  "serde_json",
+ "tokio",
  "url",
 ]
 
