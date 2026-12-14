@@ -29,12 +29,20 @@ export const DESKTOP_MIN: OpenOptions = {
 export const openApp = (options: OpenOptions = {}) => {
   const covers = fakeCovers();
   const pageMeta = fakePageMeta();
+  const isDesktopTarget =
+    options.platform === "windows" || options.platform === "macos" || options.platform === "linux";
+  // On desktop hosts `ntv-player` compiles `Downloads.available()` / `Cast.available()` as false;
+  // phone and tablet headless tests emulate Android availability unless explicitly overridden.
+  const mobileCapabilities: Record<string, boolean> = isDesktopTarget
+    ? {}
+    : { "Downloads.available": true, "Cast.available": true };
   return open(APP, {
     locale: "zh-CN",
     ...options,
     modules: {
       ...options.modules,
       "ntv-player": {
+        ...mobileCapabilities,
         ...covers.module,
         ...(options.modules?.["ntv-player"] ?? {}),
       },

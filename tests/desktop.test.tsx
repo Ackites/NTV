@@ -145,16 +145,25 @@ test("Desktop lifecycle: embedded torrent keeps running when window minimizes/ba
   expect(pausedCalls).toBe(0);
 });
 
-test("Desktop window close: pressing close closes the main window cleanly without errors", async () => {
+test("Desktop window close: pressing close flushes LibraryFiles.flushAll and closes the main window cleanly", async () => {
+  let flushCount = 0;
   const app = await openApp({
     ...DESKTOP,
     network: DOUBAN_NETWORK,
+    modules: {
+      "ntv-native": {
+        "LibraryFiles.flushAll": () => {
+          flushCount += 1;
+        },
+      },
+    },
   });
   await app.waitFor("label:搜索片名");
   expect(app.window("main").state()?.visible).toBe(true);
   await app.window("main").pressClose();
   await app.waitUntil(() => app.window("main").state() === null);
   expect(app.window("main").state()).toBeNull();
+  expect(flushCount).toBeGreaterThanOrEqual(1);
 });
 
 test("External arg & path classification: handles stremio://, magnet:, .torrent, local media, relative cwd, and ignores flags/invalid input", () => {

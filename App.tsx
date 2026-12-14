@@ -272,7 +272,7 @@ function AppWindow() {
       restoreBounds
       titleBar={FORM === "desktop" ? { style: "hidden", height: DESKTOP_TITLE_BAR_HEIGHT } : undefined}
       onClosePress={() => {
-        void flushPendingNativeWrites();
+        flushPendingNativeWrites();
       }}
     >
       <App />

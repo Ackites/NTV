@@ -1,25 +1,12 @@
-// Single capability store fed by native module availability probes and platform support.
+// Single capability store fed directly by native module availability probes and platform support.
 // UI components read from here to hide unsupported commands (Downloads, DLNA Cast, Disc, Update)
 // instead of scattering `platform.os` checks across pages.
 import { platform } from "nsh";
 import { Cast, Downloads } from "ntv-player";
 import { canUpdateApp } from "./app-update";
 
-interface AvailabilityModule {
-  available?: () => boolean;
-}
-
-/**
- * Probes an optional native `available()` export on a Rust module.
- * Falls back to `!platform.desktop` until `ext/ntv-player` exposes explicit availability probes.
- */
-function probeNativeAvailability(mod: AvailabilityModule): boolean {
-  if (typeof mod.available === "function") return Boolean(mod.available());
-  return !platform.desktop;
-}
-
-const downloadsSupported = probeNativeAvailability(Downloads as AvailabilityModule);
-const castSupported = probeNativeAvailability(Cast as AvailabilityModule);
+const downloadsSupported = Downloads.available();
+const castSupported = Cast.available();
 const discSupported = !platform.desktop;
 
 /** Whether offline episode downloads are supported on this build (Media3 on Android; hidden on desktop v1). */
