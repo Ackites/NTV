@@ -189,17 +189,25 @@ test("应用更新页：长更新日志在手机与平板宽度下可正常滚�
   expect((headerLayout?.width ?? 0)).toBeLessThanOrEqual(720);
 });
 
-test("桌面应用更新：经 nsh/updater 检查、渲染双语更新日志、下载进度、退出安装与重启安装", async () => {
+test("桌面应用更新：启动同步 ARP 版本、渲染双语更新日志，点击更新后一键下载、落盘并自动安装重启", async () => {
   const checkedLocales: string[] = [];
-  let restarted = 0;
-  let scheduledOnQuit = 0;
-  let downloads = 0;
+  const synced: Array<{ id: string; version: string }> = [];
+  const events: string[] = [];
   const app = await openApp({
     ...DESKTOP,
     locale: "en-US",
     modules: {
       "ntv-player": {
         "Update.abi": "",
+      },
+      "ntv-native": {
+        "DesktopInstall.syncDisplayVersion": (id: string, version: string) => {
+          synced.push({ id, version });
+          return true;
+        },
+        "LibraryFiles.flushAll": () => {
+          events.push("flush");
+        },
       },
       "nsh/updater": {
         shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.9.0", packages: false },
@@ -215,13 +223,10 @@ test("桌面应用更新：经 nsh/updater 检查、渲染双语更新日志、�
           };
         },
         downloadUpdate: async () => {
-          downloads += 1;
+          events.push("download");
         },
         installAndRestart: async () => {
-          restarted += 1;
-        },
-        installOnQuit: async () => {
-          scheduledOnQuit += 1;
+          events.push("installAndRestart");
         },
       },
     },
@@ -230,6 +235,8 @@ test("桌面应用更新：经 nsh/updater 检查、渲染双语更新日志、�
 
   await openMine(app, "About");
   await app.waitFor("1.3.0");
+  expect(synced.length).toBe(1);
+  expect(synced[0]?.id).toBe("com.ntv.app");
   await app.press("App update");
   await app.waitFor("New version 1.3.0");
   await app.waitFor("Windows desktop");
@@ -244,28 +251,25 @@ test("桌面应用更新：经 nsh/updater 检查、渲染双语更新日志、�
   await app.waitFor("Windows 桌面版");
   expect(checkedLocales).toContain("zh");
 
-  // Download update -> transitions to ready with Restart to install + Install on quit
+  // One click downloads, flushes native writes, and invokes installAndRestart automatically without a second click
   await app.press("role:button[更新]");
-  await app.waitFor("重启并安装");
-  expect(downloads).toBe(1);
-
-  await app.press("role:button[退出时安装]");
-  await app.waitFor("将在退出时安装");
-  expect(scheduledOnQuit).toBe(1);
-
-  await app.press("role:button[重启并安装]");
-  await app.waitUntil(() => restarted === 1);
-  expect(restarted).toBe(1);
+  await app.waitFor("正在安装...");
+  await app.waitUntil(() => events.includes("installAndRestart"));
+  expect(events).toEqual(["download", "flush", "installAndRestart"]);
+  expect(app.count("role:button[取消]")).toBe(0);
+  expect(app.enabled("role:button[跳过此版本]")).toBe(false);
 });
 
-test("桌面应用更新：只读目录无法就地覆盖时打开下载页，且支持跳过版本与失败重试", async () => {
-  let attempts = 0;
+test("桌面应用更新：只读目录打开下载页、跳过版本、下载或安装失败后均可重试完成更新", async () => {
+  let downloadAttempts = 0;
+  let installAttempts = 0;
   const url = "https://github.com/Ackites/NTV/releases/download/v1.4.0/NTV-1.4.0-windows-x86_64.zip";
   const readonlyApp = await openApp({
     ...DESKTOP,
     locale: "en-US",
     modules: {
       "ntv-player": { "Update.abi": "" },
+      "ntv-native": { "DesktopInstall.syncDisplayVersion": () => false },
       "nsh/updater": {
         shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.9.0", packages: false },
         checkForUpdate: async () => ({
@@ -292,12 +296,16 @@ test("桌面应用更新：只读目录无法就地覆盖时打开下载页，�
   await readonlyApp.waitFor("About");
   expect(readonlyApp.shows("1.4.0")).toBe(false);
 
-  // Download failure offers Retry and succeeds on the second try
+  // First attempt fails during download, second fails during install, third succeeds cleanly
   const retryApp = await openApp({
     ...DESKTOP,
     locale: "en-US",
     modules: {
       "ntv-player": { "Update.abi": "" },
+      "ntv-native": {
+        "DesktopInstall.syncDisplayVersion": () => false,
+        "LibraryFiles.flushAll": () => {},
+      },
       "nsh/updater": {
         shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.9.0", packages: false },
         checkForUpdate: async () => ({
@@ -308,11 +316,13 @@ test("桌面应用更新：只读目录无法就地覆盖时打开下载页，�
           shell: false,
         }),
         downloadUpdate: async () => {
-          attempts += 1;
-          if (attempts === 1) throw new Error("network timeout");
+          downloadAttempts += 1;
+          if (downloadAttempts === 1) throw new Error("network timeout");
         },
-        installAndRestart: async () => {},
-        installOnQuit: async () => {},
+        installAndRestart: async () => {
+          installAttempts += 1;
+          if (installAttempts === 1) throw new Error("file locked");
+        },
       },
     },
     network: DOUBAN_NETWORK,
@@ -323,9 +333,14 @@ test("桌面应用更新：只读目录无法就地覆盖时打开下载页，�
   await retryApp.press("App update");
   await retryApp.press("role:button[Update]");
   await retryApp.waitFor("Download failed: network timeout");
+
   await retryApp.press("role:button[Retry]");
-  await retryApp.waitFor("Restart to install");
-  expect(attempts).toBe(2);
+  await retryApp.waitFor("Update failed: file locked");
+
+  await retryApp.press("role:button[Retry]");
+  await retryApp.waitUntil(() => installAttempts === 2);
+  expect(downloadAttempts).toBe(3);
+  expect(installAttempts).toBe(2);
 });
 
 test("桌面开发模式（shellInfo 无 version）：关于页隐藏应用更新入口", async () => {

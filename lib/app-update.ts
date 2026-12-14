@@ -10,10 +10,10 @@ import {
   checkForUpdate as nshCheckForUpdate,
   downloadUpdate as nshDownloadUpdate,
   installAndRestart as nshInstallAndRestart,
-  installOnQuit as nshInstallOnQuit,
   shellInfo as nshShellInfo,
   type UpdateProgress,
 } from "nsh/updater";
+import { DesktopInstall } from "ntv-native";
 import { errorMessage } from "./error";
 import { t, type UiLanguage } from "./i18n";
 import { fetchLimited, TooLargeBody } from "./read-limit";
@@ -119,8 +119,22 @@ export const downloadDesktopUpdate = (
 /** Replaces the desktop app with the downloaded update and restarts it. */
 export const installDesktopUpdateAndRestart = (): Promise<void> => nshInstallAndRestart();
 
-/** Stages the downloaded desktop update to swap in when the app quits. */
-export const installDesktopUpdateOnQuit = (): Promise<void> => nshInstallOnQuit();
+/**
+ * Syncs the Windows per-user Add/Remove Programs `DisplayVersion` with this running build.
+ * Safe to invoke on every desktop startup: no-op outside Windows, in portable runs, or when current.
+ */
+export function syncDesktopInstalledVersion(): boolean {
+  if (!platform.desktop) return false;
+  const info = appInfo();
+  const id = info.id?.trim() ?? "";
+  const version = info.version?.trim() ?? "";
+  if (!id || !version) return false;
+  try {
+    return DesktopInstall.syncDisplayVersion(id, version);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The newer Android app the manifest describes, or null when it is not newer than `build`. Throws when the manifest is not one

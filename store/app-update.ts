@@ -4,8 +4,8 @@
 // - Android (`Update.abi() !== ""`): reads `update.json` (`lib/app-update`), downloads the ABI APK via ntv-player's `Update`
 //   and hands it to the system installer; skipped updates are tracked by `build` number.
 // - Desktop (`hasDesktopUpdater()`): delegates to `nsh/updater` (`latest.json` + optional signature + localized notes),
-//   downloading with progress and replacing in place (`installAndRestart` / `installOnQuit`) or opening the download URL;
-//   skipped updates are tracked by semver `version`.
+//   downloading with progress and immediately flushing native writes + replacing in place + restarting (`installAndRestart`),
+//   or opening the download URL when the install directory is read-only; skipped updates are tracked by semver `version`.
 import { computed, signal, untracked } from "nsh";
 import { Update, type UpdateState } from "ntv-player";
 import {
@@ -19,15 +19,27 @@ import {
   downloadDesktopUpdate,
   hasDesktopUpdater,
   installDesktopUpdateAndRestart,
-  installDesktopUpdateOnQuit,
+  syncDesktopInstalledVersion,
   type UpdateApk,
 } from "../lib/app-update";
 import { errorMessage } from "../lib/error";
 import { t, type UiLanguage, uiLanguage } from "../lib/i18n";
+import { flushPendingNativeWrites } from "../lib/native-flush";
 import { persisted } from "./persist";
 
 /** Unified update record offered to the UI on Android and desktop. */
 export type OfferedUpdate = ({ kind: "android" } & AppUpdate) | ({ kind: "desktop" } & DesktopUpdate);
+
+/** Download/install lifecycle state shared by Android (`ready` triggers manual APK install) and desktop (`installing` auto-restarts). */
+export type AppUpdatePhase = UpdateState | "installing";
+
+export interface AppUpdateDownloadState {
+  state: AppUpdatePhase;
+  percent: number;
+  error: string | null;
+  /** True when `error` happened while applying a downloaded desktop update rather than downloading it. */
+  installError?: boolean;
+}
 
 interface Kept {
   /** The Android build number the user chose to skip; 0 for none. */
@@ -38,16 +50,14 @@ interface Kept {
 
 /** How often Android download progress is read while one runs (ms). */
 const POLL_INTERVAL = 500;
-const IDLE_DOWNLOAD: { state: UpdateState; percent: number; error: string | null } = { state: "idle", percent: 0, error: null };
+const IDLE_DOWNLOAD: AppUpdateDownloadState = { state: "idle", percent: 0, error: null };
 
 const state = persisted<Kept>("ntv.update.v1", { skippedBuild: 0, skippedVersion: "" }, parseKept);
 /** The newer release found, or null while none is known (not stored: every start checks again). */
 const found = signal<OfferedUpdate | null>(null);
 const checking = signal(false);
 const checkError = signal<string | null>(null);
-const download = signal(IDLE_DOWNLOAD);
-/** True once the user chose "Install on quit" for a downloaded desktop update. */
-const scheduledOnQuit = signal(false);
+const download = signal<AppUpdateDownloadState>(IDLE_DOWNLOAD);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** Whether Android's system install confirmation is up, so polling continues through `ready` until answered. */
@@ -67,7 +77,6 @@ export const canUpdateApp = () => isAndroidUpdater() || isDesktopUpdater();
 export const appUpdateChecking = () => checking();
 export const appUpdateError = () => checkError();
 export const appUpdateDownload = () => download();
-export const appUpdateScheduledOnQuit = () => scheduledOnQuit();
 
 /** Whether a previously fetched desktop update's notes were loaded in a different language than active now. */
 export const desktopUpdateNeedsLocaleRefresh = (): boolean => {
@@ -117,8 +126,9 @@ export async function checkAppUpdate(quiet = false): Promise<OfferedUpdate | nul
   }
 }
 
-/** Called once after start-up: checks quietly for a newer release where the app can update itself. */
+/** Called once after start-up: syncs Windows ARP DisplayVersion and checks quietly for a newer release. */
 export async function autoCheckAppUpdate() {
+  if (isDesktopUpdater()) syncDesktopInstalledVersion();
   if (canUpdateApp()) await checkAppUpdate(true);
 }
 
@@ -132,7 +142,8 @@ export function skipAppUpdate(update: OfferedUpdate) {
   }
 }
 
-const failDownload = (error: string) => download.set({ state: "failed", percent: 0, error });
+const failDownload = (error: string, installError = false) =>
+  download.set({ state: "failed", percent: 0, error, installError });
 
 function isAbortError(err: unknown): boolean {
   if (typeof err !== "object" || err === null) return false;
@@ -160,38 +171,86 @@ export function startAppUpdateDownload(update: OfferedUpdate) {
   poll();
 }
 
+/**
+ * Runs the 1-click desktop update lifecycle: download with progress -> flush native persistence ->
+ * replace in place and restart. Cancelling via `signal` (or superseding via `isCurrent`) aborts
+ * cleanly without flushing, restarting, or reporting an error.
+ */
+export async function runDesktopUpdatePipeline(ops: {
+  download: (onProgress: (progress: { received: number; total?: number | null }) => void, signal: AbortSignal) => Promise<void>;
+  flush: () => void;
+  installAndRestart: () => Promise<void>;
+  signal: AbortSignal;
+  isCurrent: () => boolean;
+  onProgress: (percent: number) => void;
+  onInstalling: () => void;
+  onAborted: () => void;
+  onError: (reason: string, installError: boolean) => void;
+}): Promise<void> {
+  try {
+    await ops.download(({ received, total }) => {
+      if (!ops.isCurrent() || ops.signal.aborted) return;
+      const percent = total && total > 0 ? Math.min(100, Math.max(0, (received / total) * 100)) : 0;
+      ops.onProgress(percent);
+    }, ops.signal);
+  } catch (e) {
+    if (isAbortError(e) || ops.signal.aborted || !ops.isCurrent()) {
+      ops.onAborted();
+      return;
+    }
+    ops.onError(errorMessage(e), false);
+    return;
+  }
+  // Never proceed into file replacement if the user cancelled right as the download resolved.
+  if (!ops.isCurrent() || ops.signal.aborted) {
+    ops.onAborted();
+    return;
+  }
+  ops.onInstalling();
+  ops.flush();
+  try {
+    await ops.installAndRestart();
+  } catch (e) {
+    ops.onError(errorMessage(e), true);
+  }
+}
+
 async function startDesktopDownload() {
   desktopAbort?.abort();
   const controller = new AbortController();
   desktopAbort = controller;
-  scheduledOnQuit.set(false);
   download.set({ state: "downloading", percent: 0, error: null });
-  try {
-    await downloadDesktopUpdate(({ received, total }) => {
-      if (desktopAbort !== controller) return;
-      const percent = total && total > 0 ? Math.min(100, Math.max(0, (received / total) * 100)) : 0;
+  await runDesktopUpdatePipeline({
+    download: (onProgress, signal) => downloadDesktopUpdate(onProgress, signal),
+    flush: flushPendingNativeWrites,
+    installAndRestart: installDesktopUpdateAndRestart,
+    signal: controller.signal,
+    isCurrent: () => desktopAbort === controller,
+    onProgress: (percent) => {
       const prev = untracked(download);
       if (prev.state !== "downloading" || Math.round(prev.percent) !== Math.round(percent)) {
         download.set({ state: "downloading", percent, error: null });
       }
-    }, controller.signal);
-    if (desktopAbort === controller) {
-      desktopAbort = null;
-      download.set({ state: "ready", percent: 100, error: null });
-    }
-  } catch (e) {
-    if (desktopAbort === controller) desktopAbort = null;
-    if (isAbortError(e)) return;
-    failDownload(errorMessage(e));
-  }
+    },
+    onInstalling: () => {
+      if (desktopAbort === controller) desktopAbort = null;
+      download.set({ state: "installing", percent: 100, error: null });
+    },
+    onAborted: () => {
+      if (desktopAbort === controller) {
+        desktopAbort = null;
+        download.set(IDLE_DOWNLOAD);
+      }
+    },
+    onError: (reason, installError) => {
+      if (desktopAbort === controller) desktopAbort = null;
+      failDownload(reason, installError);
+    },
+  });
 }
 
-/** Installs a ready update (Android system installer, or desktop replace-and-restart via `nsh/updater`). */
+/** Hands a downloaded Android APK update to the system installer. */
 export function installAppUpdate() {
-  if (isDesktopUpdater()) {
-    void installDesktopUpdateAndRestart().catch((e) => failDownload(errorMessage(e)));
-    return;
-  }
   try {
     Update.install();
     // The system's confirmation and its outcome arrive on the native side; poll so a refusal shows here (a success replaces the app)
@@ -202,23 +261,11 @@ export function installAppUpdate() {
   }
 }
 
-/** Stages a ready desktop update to install automatically when the app exits. */
-export async function installAppUpdateOnQuit(): Promise<void> {
-  if (!isDesktopUpdater()) return;
-  try {
-    await installDesktopUpdateOnQuit();
-    scheduledOnQuit.set(true);
-  } catch (e) {
-    failDownload(errorMessage(e));
-  }
-}
-
 /** Forgets an in-flight or failed download so the update can be downloaded again. */
 export function resetAppUpdateDownload() {
   clearTimeout(timer);
   timer = undefined;
   awaitingInstall = false;
-  scheduledOnQuit.set(false);
   if (desktopAbort) {
     desktopAbort.abort();
     desktopAbort = null;

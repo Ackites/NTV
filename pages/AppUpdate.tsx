@@ -9,12 +9,10 @@ import {
   appUpdateChecking,
   appUpdateDownload,
   appUpdateError,
-  appUpdateScheduledOnQuit,
   appUpdateToOffer,
   checkAppUpdate,
   desktopUpdateNeedsLocaleRefresh,
   installAppUpdate,
-  installAppUpdateOnQuit,
   type OfferedUpdate,
   resetAppUpdateDownload,
   skipAppUpdate,
@@ -78,7 +76,8 @@ function Available(props: { update: OfferedUpdate }) {
     if (props.update.kind === "desktop" && !props.update.canInstall) return t("update.open_download");
     const d = download();
     if (d.state === "downloading") return t("update.downloading", { percent: Math.round(d.percent) });
-    if (d.state === "ready") return isDesktop() ? t("update.restart_install") : t("update.install");
+    if (d.state === "installing") return t("update.installing");
+    if (d.state === "ready") return t("update.install");
     if (d.state === "failed") return t("update.retry");
     return t("update.download");
   };
@@ -111,31 +110,37 @@ function Available(props: { update: OfferedUpdate }) {
       </If>
       <View class="gap-3">
         <If when={download().error}>
-          {(reason) => <Text class="text-[14px] text-destructive">{t("update.download_failed", { reason: reason() })}</Text>}
+          {(reason) => (
+            <Text class="text-[14px] text-destructive">
+              {t(download().installError ? "update.update_failed" : "update.download_failed", { reason: reason() })}
+            </Text>
+          )}
         </If>
         <If when={props.update.kind === "android" && !canSelfInstall()}>
           <Text class="text-[14px] text-destructive">{t("update.no_apk")}</Text>
         </If>
         <Button
           label={label()}
-          icon={download().state === "failed" || (isDesktop() && canSelfInstall() && download().state === "ready") ? "refresh" : "download"}
+          icon={download().state === "failed" ? "refresh" : "download"}
           progress={download().state === "downloading" ? download().percent / 100 : undefined}
-          disabled={(props.update.kind === "android" && !canSelfInstall()) || download().state === "downloading"}
+          busy={download().state === "installing"}
+          busyLabel={t("update.installing")}
+          disabled={
+            (props.update.kind === "android" && !canSelfInstall()) ||
+            download().state === "downloading" ||
+            download().state === "installing"
+          }
           onPress={press}
         />
-        <If when={isDesktop() && canSelfInstall() && download().state === "ready"}>
-          <Button
-            label={appUpdateScheduledOnQuit() ? t("update.scheduled_on_quit") : t("update.install_on_quit")}
-            icon={appUpdateScheduledOnQuit() ? "check" : undefined}
-            variant="secondary"
-            disabled={appUpdateScheduledOnQuit()}
-            onPress={() => void installAppUpdateOnQuit()}
-          />
+        <If when={isDesktop() && canSelfInstall() && download().state === "downloading"}>
+          <Button label={t("common.cancel")} variant="secondary" onPress={resetAppUpdateDownload} />
         </If>
         <Button
           label={t("update.skip")}
           variant="ghost"
+          disabled={download().state === "installing"}
           onPress={() => {
+            if (untracked(download).state === "downloading") resetAppUpdateDownload();
             skipAppUpdate(props.update);
             nav.pop();
           }}
