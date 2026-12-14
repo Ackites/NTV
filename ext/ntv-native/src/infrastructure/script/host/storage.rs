@@ -14,7 +14,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -82,6 +82,23 @@ impl Inner {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn take_dirty_entries(&self, dir: &Path) -> Vec<(PathBuf, Option<String>)> {
+        let mut state = self.lock();
+        let dirty: Vec<String> = state.dirty.drain().collect();
+        dirty
+            .into_iter()
+            .map(|plugin| {
+                let text = state
+                    .buckets
+                    .get(&plugin)
+                    .filter(|b| !b.entries.is_empty())
+                    .map(|b| serde_json::to_string(&b.entries).unwrap_or_default());
+                // Manifest validation limits plugin ids to `[a-z0-9._-]` (no Windows device names).
+                (dir.join(format!("{plugin}.json")), text)
+            })
+            .collect()
+    }
+
     /// Enqueues all dirty plugin buckets to the shared background writer; waits for disk commit if `sync`.
     fn flush_dirty(&self, sync: bool) {
         let Some(dir) = &self.dir else {
@@ -95,28 +112,25 @@ impl Inner {
             // Hold `writer` while snapshotting and enqueueing: a concurrent `flush_async()` that
             // already drained `state.dirty` must finish enqueueing before `sync` calls `flush_dir`.
             let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-            let pending: Vec<(PathBuf, Option<String>)> = {
-                let mut state = self.lock();
-                let dirty: Vec<String> = state.dirty.drain().collect();
-                dirty
-                    .into_iter()
-                    .map(|plugin| {
-                        let text = state
-                            .buckets
-                            .get(&plugin)
-                            .filter(|b| !b.entries.is_empty())
-                            .map(|b| serde_json::to_string(&b.entries).unwrap_or_default());
-                        // Manifest validation limits plugin ids to `[a-z0-9._-]`, safe as a filename.
-                        (dir.join(format!("{plugin}.json")), text)
-                    })
-                    .collect()
-            };
-            for (path, text) in pending {
+            for (path, text) in self.take_dirty_entries(dir) {
                 BackgroundWriter::global().enqueue(path, text);
             }
         }
         if sync {
-            BackgroundWriter::global().flush_dir(dir);
+            BackgroundWriter::flush_dir_if_started(dir);
+        }
+    }
+
+    /// Serializes with any in-flight `flush_async()` under `writer` and enqueues remaining dirty
+    /// buckets without spawning `BackgroundWriter` when nothing is dirty.
+    fn drain_dirty_for_shutdown(&self) {
+        let Some(dir) = &self.dir else {
+            self.lock().dirty.clear();
+            return;
+        };
+        let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        for (path, text) in self.take_dirty_entries(dir) {
+            BackgroundWriter::global().enqueue(path, text);
         }
     }
 }
@@ -180,6 +194,12 @@ impl PluginStorage {
     /// Enqueues dirty buckets onto the background writer without blocking the caller.
     pub fn flush_async(&self) {
         self.0.flush_dirty(false);
+    }
+
+    /// Serializes with any concurrent [`Self::flush_async`] and enqueues remaining dirty buckets
+    /// so a subsequent [`BackgroundWriter::flush_all_if_started`] waits for every write.
+    pub fn drain_dirty_for_shutdown(&self) {
+        self.0.drain_dirty_for_shutdown();
     }
 
     fn with<T>(&self, plugin: &str, f: impl FnOnce(&mut Bucket, &mut bool) -> T) -> T {
@@ -332,5 +352,35 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"k":"v"}"#);
         drop(storage);
         assert_eq!(weak.strong_count(), 0, "Inner leaked after drop");
+    }
+
+    #[test]
+    fn drain_dirty_for_shutdown_waits_for_concurrent_flush_before_background_flush() {
+        let dir = ScratchDir::empty("storage-shutdown-race");
+        let storage = PluginStorage::new(Some(dir.0.clone()));
+        let file = dir.path().join("plugin-storage").join("p.json");
+
+        // Simulate a worker thread mid-`flush_async()`: holding `writer`, already drained `dirty`,
+        // about to enqueue onto `BackgroundWriter`.
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let worker_storage = storage.clone();
+        let worker_file = file.clone();
+        let worker = std::thread::spawn(move || {
+            let _guard = worker_storage.0.writer.lock().unwrap();
+            locked_tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            BackgroundWriter::global().enqueue(worker_file, Some(r#"{"from":"worker"}"#.into()));
+        });
+
+        locked_rx.recv().unwrap();
+        // `dirty` is empty here, yet `drain_dirty_for_shutdown` must serialize on `writer` so
+        // `flush_all_if_started` cannot return before the worker's write is enqueued and committed.
+        storage.drain_dirty_for_shutdown();
+        BackgroundWriter::flush_all_if_started();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            r#"{"from":"worker"}"#
+        );
+        worker.join().unwrap();
     }
 }

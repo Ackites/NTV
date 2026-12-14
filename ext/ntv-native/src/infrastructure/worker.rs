@@ -268,10 +268,11 @@ pub fn clear_storage(id: &str) {
     }
 }
 
-/// Enqueues any dirty plugin storage buckets onto [`super::atomic_io::BackgroundWriter`].
+/// Serializes with any in-flight worker `flush_async()` and enqueues remaining dirty plugin
+/// storage buckets onto [`super::atomic_io::BackgroundWriter`].
 pub fn flush_storage() {
     if let Some(pool) = POOL.get() {
-        pool.storage.flush_async();
+        pool.storage.drain_dirty_for_shutdown();
     }
 }
 

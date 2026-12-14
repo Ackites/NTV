@@ -47,7 +47,7 @@ impl StorageFactory for SanitizingStorageFactory {
         Ok(SanitizingStorage {
             inner: Box::new(inner),
             sanitized_paths,
-            removed_dirs: Mutex::new(HashSet::new()),
+            attempted_dirs: Mutex::new(HashSet::new()),
         })
     }
 
@@ -65,7 +65,14 @@ impl StorageFactory for SanitizingStorageFactory {
 pub struct SanitizingStorage {
     inner: Box<dyn TorrentStorage>,
     sanitized_paths: Vec<PathBuf>,
-    removed_dirs: Mutex<HashSet<PathBuf>>,
+    /// Sanitized directories that have previously succeeded in `remove_directory_if_empty`.
+    ///
+    /// `FilesystemStorage::remove_directory_if_empty` returns `Ok(())` both when removing an empty
+    /// directory and when skipping a still-non-empty directory. Always delegating ensures a
+    /// collapsed directory (e.g. `Dir:1` and `Dir?1` -> `Dir_1`) is removed once its last file is
+    /// gone, while suppressing the redundant "is not a directory" error on subsequent collapsed
+    /// aliases after an earlier call already deleted it.
+    attempted_dirs: Mutex<HashSet<PathBuf>>,
 }
 
 impl TorrentStorage for SanitizingStorage {
@@ -126,22 +133,27 @@ impl TorrentStorage for SanitizingStorage {
             return self.inner.remove_directory_if_empty(path);
         }
         let mapped = sanitize_relative_path(path, false);
-        // Two distinct raw subdirectories (e.g. `Dir:1` and `Dir?1`) may collapse to one sanitized
-        // directory; skip duplicate removals after the first succeeds.
-        if self
-            .removed_dirs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&mapped)
-        {
-            return Ok(());
+        match self.inner.remove_directory_if_empty(&mapped) {
+            Ok(()) => {
+                self.attempted_dirs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(mapped);
+                Ok(())
+            }
+            Err(err) => {
+                let already_seen = self
+                    .attempted_dirs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(&mapped);
+                if already_seen && err.to_string().contains("is not a directory") {
+                    Ok(())
+                } else {
+                    Err(err)
+                }
+            }
         }
-        self.inner.remove_directory_if_empty(&mapped)?;
-        self.removed_dirs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(mapped);
-        Ok(())
     }
 
     fn ensure_file_length(&self, file_id: usize, length: u64) -> anyhow::Result<()> {
@@ -152,7 +164,7 @@ impl TorrentStorage for SanitizingStorage {
         Ok(Box::new(Self {
             inner: self.inner.take()?,
             sanitized_paths: self.sanitized_paths.clone(),
-            removed_dirs: Mutex::new(HashSet::new()),
+            attempted_dirs: Mutex::new(HashSet::new()),
         }))
     }
 }
@@ -431,5 +443,106 @@ mod tests {
         let factory = SanitizingStorageFactory::default().boxed();
         assert!(factory.is_type_id(TypeId::of::<FilesystemStorageFactory>()));
         assert!(factory.is_type_id(TypeId::of::<SanitizingStorageFactory>()));
+    }
+
+    #[test]
+    fn sequential_and_batch_removal_of_collapsed_subdirs_cleans_up_empty_dir() {
+        use std::fs;
+
+        // Minimal TorrentStorage mirroring librqbit's FilesystemStorage::remove_directory_if_empty.
+        struct LocalDirStorage {
+            root: PathBuf,
+        }
+
+        impl TorrentStorage for LocalDirStorage {
+            fn init(
+                &mut self,
+                _: &ManagedTorrentShared,
+                _: &TorrentMetadata,
+            ) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn pread_exact(&self, _: usize, _: u64, _: &mut [u8]) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn pwrite_all(&self, _: usize, _: u64, _: &[u8]) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn remove_file(&self, _: usize, filename: &Path) -> anyhow::Result<()> {
+                fs::remove_file(self.root.join(filename))?;
+                Ok(())
+            }
+            fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()> {
+                let full = self.root.join(path);
+                if !full.is_dir() {
+                    anyhow::bail!("cannot remove dir: {full:?} is not a directory");
+                }
+                if fs::read_dir(&full)?.count() == 0 {
+                    fs::remove_dir(&full)?;
+                }
+                Ok(())
+            }
+            fn ensure_file_length(&self, _: usize, _: u64) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
+                Ok(Box::new(Self {
+                    root: self.root.clone(),
+                }))
+            }
+        }
+
+        let mut rnd = [0u8; 8];
+        getrandom::fill(&mut rnd).unwrap();
+        let suffix: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+        let root = std::env::temp_dir().join(format!("ntv-torrent-collapse-{suffix}"));
+        let collapsed = root.join("Dir_1");
+        fs::create_dir_all(&collapsed).unwrap();
+        fs::write(collapsed.join("a.mkv"), b"1").unwrap();
+        fs::write(collapsed.join("b.mkv"), b"2").unwrap();
+
+        let infos = vec![
+            file_info("Dir:1/a.mkv", false),
+            file_info("Dir?1/b.mkv", false),
+        ];
+        let storage = SanitizingStorage {
+            inner: Box::new(LocalDirStorage { root: root.clone() }),
+            sanitized_paths: sanitize_file_paths(&infos),
+            attempted_dirs: Mutex::new(HashSet::new()),
+        };
+
+        // Never-seen missing directory still errors out.
+        assert!(
+            storage
+                .remove_directory_if_empty(Path::new("Missing:Dir"))
+                .is_err()
+        );
+
+        // Sequential removal: removing Dir:1 while b.mkv still resides in Dir_1 succeeds as a
+        // non-empty no-op, and removing Dir?1 after b.mkv is deleted must actually delete Dir_1.
+        storage.remove_file(0, Path::new("Dir:1/a.mkv")).unwrap();
+        storage
+            .remove_directory_if_empty(Path::new("Dir:1"))
+            .unwrap();
+        assert!(
+            collapsed.exists(),
+            "non-empty collapsed dir must stay until last file goes"
+        );
+
+        storage.remove_file(1, Path::new("Dir?1/b.mkv")).unwrap();
+        storage
+            .remove_directory_if_empty(Path::new("Dir?1"))
+            .unwrap();
+        assert!(
+            !collapsed.exists(),
+            "empty collapsed dir must be removed after last file goes"
+        );
+
+        // A third collapsed alias after Dir_1 was already removed succeeds idempotently.
+        storage
+            .remove_directory_if_empty(Path::new("Dir*1"))
+            .unwrap();
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

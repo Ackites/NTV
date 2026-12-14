@@ -124,6 +124,14 @@ impl BackgroundWriter {
         }
     }
 
+    /// Waits until all queued and in-flight writes under `dir` finish on disk without spawning
+    /// the writer thread if no writes have ever been enqueued.
+    pub fn flush_dir_if_started(dir: &Path) {
+        if let Some(writer) = WRITER.get() {
+            writer.flush_dir(dir);
+        }
+    }
+
     fn run() {
         let writer = Self::global();
         loop {
