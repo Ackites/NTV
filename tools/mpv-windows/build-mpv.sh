@@ -53,6 +53,11 @@ mkdir -p "${PREFIX}/lib/pkgconfig" "${PREFIX}/include" "${OUT_DIR}"
 export PKG_CONFIG_LIBDIR="${PREFIX}/lib/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR=""
 unset PKG_CONFIG_PATH
+# Let clang `--print-search-dirs` include `${PREFIX}/lib` so Meson's `--prefer-static`
+# `find_library('iconv')` discovers our static `libiconv.a`.
+export LIBRARY_PATH="${PREFIX}/lib"
+export CPATH="${PREFIX}/include"
+TOOLCHAIN_LIB="${TOOLCHAIN_DIR}/${TRIPLE}/lib"
 
 # Applies the static-linking patch to SPIRV-Cross idempotently so libmpv-2.dll has no external spirv-cross DLL.
 patch_spirv_cross() {
@@ -140,7 +145,7 @@ build_cmake_static() {
 append_pc_libcxx() {
     local pc="$1"
     if [ -f "${pc}" ]; then
-        sed -i '/^Libs:/ s|$| -l:libc++.a -l:libunwind.a -l:libwinpthread.a|' "${pc}"
+        sed -i "/^Libs:/ s|$| ${TOOLCHAIN_LIB}/libc++.a ${TOOLCHAIN_LIB}/libunwind.a ${TOOLCHAIN_LIB}/libwinpthread.a|" "${pc}"
     fi
 }
 
@@ -219,9 +224,22 @@ mkdir -p "${WORK_DIR}/build-libiconv"
         --prefix="${PREFIX}" \
         --enable-static \
         --disable-shared \
-        --disable-nls
+        --disable-nls \
+        --enable-extra-encodings
     make -j "${JOBS}"
     make install
+    cat > "${PREFIX}/lib/pkgconfig/iconv.pc" <<EOF
+prefix=${PREFIX}
+exec_prefix=\${prefix}
+libdir=\${exec_prefix}/lib
+includedir=\${prefix}/include
+
+Name: iconv
+Description: GNU libiconv
+Version: 1.18
+Libs: -L\${libdir} -liconv
+Cflags: -I\${includedir}
+EOF
 )
 
 # 5. uchardet (MPL-1.1 / LGPL-2.1+: CJK subtitle charset auto-detection)
@@ -455,7 +473,7 @@ mkdir -p "${WORK_DIR}/build-ffmpeg"
 # 16. libmpv v0.41.0 (strict `-Dgpl=false` LGPL-2.1-or-later, single self-contained `libmpv-2.dll`)
 echo "  -> mpv (windows-x86_64)"
 MPV_CROSS="${WORK_DIR}/crossfile-mpv.txt"
-MPV_LD=", '-static-libgcc', '-static-libstdc++', '-Wl,-Bstatic', '-lc++', '-lunwind', '-lwinpthread', '-Wl,-Bdynamic'"
+MPV_LD=", '${TOOLCHAIN_LIB}/libc++.a', '${TOOLCHAIN_LIB}/libunwind.a', '${TOOLCHAIN_LIB}/libwinpthread.a'"
 write_meson_crossfile "${MPV_CROSS}" ", '-Wno-error=int-conversion'" "${MPV_LD}"
 
 meson setup "${WORK_DIR}/build-mpv" "${SRC_DIR}/mpv" \
@@ -483,7 +501,10 @@ meson setup "${WORK_DIR}/build-mpv" "${SRC_DIR}/mpv" \
     -Dwin32-smtc=disabled \
     -Dmanpage-build=disabled \
     -Dhtml-build=disabled \
-    -Dpdf-build=disabled
+    -Dpdf-build=disabled || {
+        tail -n 80 "${WORK_DIR}/build-mpv/meson-logs/meson-log.txt" >&2
+        exit 1
+    }
 "${NINJA_BIN}" -C "${WORK_DIR}/build-mpv" -j "${JOBS}"
 "${NINJA_BIN}" -C "${WORK_DIR}/build-mpv" install
 
