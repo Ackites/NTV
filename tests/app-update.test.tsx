@@ -188,3 +188,163 @@ test("应用更新页：长更新日志在手机与平板宽度下可正常滚�
   expect(headerLayout).not.toBeNull();
   expect((headerLayout?.width ?? 0)).toBeLessThanOrEqual(720);
 });
+
+test("桌面应用更新：经 nsh/updater 检查、渲染双语更新日志、下载进度、退出安装与重启安装", async () => {
+  const checkedLocales: string[] = [];
+  let restarted = 0;
+  let scheduledOnQuit = 0;
+  let downloads = 0;
+  const app = await openApp({
+    platform: "windows",
+    locale: "en-US",
+    modules: {
+      "ntv-player": {
+        "Update.abi": "",
+      },
+      "nsh/updater": {
+        shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.9.0", packages: false },
+        checkForUpdate: async (opts?: { locale?: string | null }) => {
+          const loc = opts?.locale ?? "en";
+          checkedLocales.push(loc);
+          return {
+            version: "1.3.0",
+            notes: loc === "zh" ? "### 新增\n\n- **Windows 桌面版**" : "### Added\n\n- **Windows desktop**",
+            url: "https://github.com/Ackites/NTV/releases/download/v1.3.0/NTV-1.3.0-windows-x86_64.zip",
+            canInstall: true,
+            shell: false,
+          };
+        },
+        downloadUpdate: async () => {
+          downloads += 1;
+        },
+        installAndRestart: async () => {
+          restarted += 1;
+        },
+        installOnQuit: async () => {
+          scheduledOnQuit += 1;
+        },
+      },
+    },
+    network: DOUBAN_NETWORK,
+  });
+
+  await openMine(app, "About");
+  await app.waitFor("1.3.0");
+  await app.press("App update");
+  await app.waitFor("New version 1.3.0");
+  await app.waitFor("Windows desktop");
+  expect(checkedLocales).toContain("en");
+
+  // Switch app language to Chinese and revisit App update: triggers localized desktop check
+  await app.back();
+  await app.back();
+  await app.press("Language");
+  await app.press("简体中文");
+  await app.waitFor("语言");
+  await app.back();
+  await app.press("关于");
+  await app.press("应用更新");
+  await app.waitFor("Windows 桌面版");
+  expect(checkedLocales).toContain("zh");
+
+  // Download update -> transitions to ready with Restart to install + Install on quit
+  await app.press("role:button[更新]");
+  await app.waitFor("重启并安装");
+  expect(downloads).toBe(1);
+
+  await app.press("role:button[退出时安装]");
+  await app.waitFor("将在退出时安装");
+  expect(scheduledOnQuit).toBe(1);
+
+  await app.press("role:button[重启并安装]");
+  await app.waitUntil(() => restarted === 1);
+  expect(restarted).toBe(1);
+});
+
+test("桌面应用更新：只读目录无法就地覆盖时打开下载页，且支持跳过版本与失败重试", async () => {
+  let attempts = 0;
+  const url = "https://github.com/Ackites/NTV/releases/download/v1.4.0/NTV-1.4.0-windows-x86_64.zip";
+  const readonlyApp = await openApp({
+    platform: "windows",
+    locale: "en-US",
+    modules: {
+      "ntv-player": { "Update.abi": "" },
+      "nsh/updater": {
+        shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.9.0", packages: false },
+        checkForUpdate: async () => ({
+          version: "1.4.0",
+          notes: "- Portable build",
+          url,
+          canInstall: false,
+          shell: false,
+        }),
+      },
+    },
+    network: DOUBAN_NETWORK,
+  });
+
+  await openMine(readonlyApp, "About");
+  await readonlyApp.waitFor("1.4.0");
+  await readonlyApp.press("App update");
+  await readonlyApp.waitFor("Open download page");
+  await readonlyApp.press("role:button[Open download page]");
+  await readonlyApp.waitUntil(() => readonlyApp.openedUrls().includes(url));
+
+  // Skip hides the offered version badge in About
+  await readonlyApp.press("role:button[Skip this version]");
+  await readonlyApp.waitFor("About");
+  expect(readonlyApp.shows("1.4.0")).toBe(false);
+
+  // Download failure offers Retry and succeeds on the second try
+  const retryApp = await openApp({
+    platform: "windows",
+    locale: "en-US",
+    modules: {
+      "ntv-player": { "Update.abi": "" },
+      "nsh/updater": {
+        shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.9.0", packages: false },
+        checkForUpdate: async () => ({
+          version: "1.4.0",
+          notes: "",
+          url,
+          canInstall: true,
+          shell: false,
+        }),
+        downloadUpdate: async () => {
+          attempts += 1;
+          if (attempts === 1) throw new Error("network timeout");
+        },
+        installAndRestart: async () => {},
+        installOnQuit: async () => {},
+      },
+    },
+    network: DOUBAN_NETWORK,
+  });
+
+  await openMine(retryApp, "About");
+  await retryApp.waitFor("1.4.0");
+  await retryApp.press("App update");
+  await retryApp.press("role:button[Update]");
+  await retryApp.waitFor("Download failed: network timeout");
+  await retryApp.press("role:button[Retry]");
+  await retryApp.waitFor("Restart to install");
+  expect(attempts).toBe(2);
+});
+
+test("桌面开发模式（shellInfo 无 version）：关于页隐藏应用更新入口", async () => {
+  const app = await openApp({
+    platform: "windows",
+    locale: "en-US",
+    modules: {
+      "ntv-player": { "Update.abi": "" },
+      "nsh/updater": {
+        shellInfo: { version: null, build: null, nshVersion: "0.9.0", packages: false },
+      },
+    },
+    network: DOUBAN_NETWORK,
+  });
+
+  await openMine(app, "About");
+  await app.waitFor("Open source licenses");
+  expect(app.shows("App update")).toBe(false);
+});

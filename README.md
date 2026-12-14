@@ -7,6 +7,7 @@
   <a href="https://github.com/Ackites/NTV/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Ackites/NTV/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white">
+  <img alt="Windows 10+" src="https://img.shields.io/badge/Windows-10%2B-0078d4?style=flat-square&logo=windows&logoColor=white">
   <img alt="nsh 0.9.0" src="https://img.shields.io/badge/nsh-0.9.0-5ee37e?style=flat-square">
 </p>
 
@@ -20,7 +21,10 @@ Built on [Native Shell (NSH)](https://github.com/longbridge/nsh) **0.9.0 stable*
 
 ## Download
 
-The APKs are on the [Releases](../../releases) page: `arm64-v8a` fits almost every phone and tablet, `armeabi-v7a` old 32-bit phones and `x86_64` emulators; `SHA256SUMS` lists their checksums. Android 8.0 or newer.
+Packages are on the [Releases](../../releases) page, with combined checksums in `SHA256SUMS`:
+
+- **Android** (8.0+): `arm64-v8a` fits almost every phone and tablet, `armeabi-v7a` old 32-bit phones, and `x86_64` emulators.
+- **Windows** (Windows 10 1809+, 64-bit): portable archive `NTV-<version>-windows-x86_64.zip` — extract and run `NTV\NTV.exe` (includes LGPL `libmpv-2.dll` and supports in-app updates via `nsh/updater`).
 
 ## Screens
 
@@ -53,18 +57,23 @@ NTV is a player and a plugin framework: it ships no video and points to no sourc
 
 ## Quick start
 
-Windows, macOS and Linux work alike; the whole environment (Rust, the Android SDK, JDK 17, Node 22+) is described in [docs/development.md](docs/development.md).
+Windows, macOS and Linux work alike; the whole environment (Rust, MSVC tools on Windows, Android SDK + JDK 17 for Android, Node 22+) is described in [docs/development.md](docs/development.md).
 
 ```sh
 curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh   # nsh 0.9.0 on macOS and Linux (Windows: docs/development.md)
-nsh component add android                                       # its Android runtime
+nsh component add android                                       # its Android runtime (when targeting Android)
 
+node tools/rust-lock.mjs                 # pin .nsh/ build workspaces to Cargo.lock
 nsh check                                # type check (cargo check + tsc)
 nsh test                                 # cargo test + headless UI tests
-nsh package --target android --run       # debug-signed package, launched on the device or emulator
+nsh package --target android --run       # Android: debug-signed package, launched on device or emulator
+
+# Windows desktop (on Windows):
+node tools/mpv-windows/fetch.mjs         # fetch audited LGPL libmpv-2.dll into .nsh/mpv-windows/
+nsh run                                  # launch desktop dev host with hot reload
 ```
 
-Release packages are built and signed by GitHub Actions ([docs/release.md](docs/release.md)).
+Release packages (signed Android APKs and the Windows x86_64 portable archive + update manifests) are built by GitHub Actions ([docs/release.md](docs/release.md)).
 
 ## Layout
 
@@ -84,9 +93,9 @@ NTV/
 ├── ui/                      # the app's own design system: buttons, icons, inputs, the tab bar, the glass material; pages take controls only from here
 ├── store/                   # persisted state: plugin subscriptions and config items, playback source instances, home source, theme, plugin repositories, bindings, history, favorites
 ├── lib/                     # logic that is not persisted (only runtime state such as caches and counters): plugin download / install / repositories, playability and web resolution, playback source matching and aggregated search, applying themes, title parsing and matching scores, paging, image loading, playback error messages
-├── assets/                  # the adaptive icon (SVG sources and PNGs), the splash screen
-├── tools/                   # Node scripts that run on any OS: release, third-party notices, the patched nsh runtime, the app's Rust lock, locale checks, plugin type checks
-├── .github/                 # CI, release and libmpv Android AAR workflows
+├── assets/                  # Android adaptive icon (SVGs + PNGs), Windows 1024×1024 icon, splash screen
+├── tools/                   # Node scripts (any OS): Android & Windows release, Windows LGPL libmpv build/audit/fetch, third-party notices, patched Android runtime, Rust lock sync, locale & plugin checks
+├── .github/                 # CI (Linux + Windows), multi-platform release, and LGPL libmpv (Android AAR + Windows DLL) workflows
 ├── rust-toolchain.toml      # the Rust toolchain, the same on every machine and in CI
 ├── LICENSE                  # Apache License 2.0
 ├── CHANGELOG.md             # the release notes of each version, which the release workflow puts into the GitHub release

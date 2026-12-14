@@ -1,7 +1,7 @@
-// App self-update page ("我的 -> 关于 -> 应用更新"): opening checks for an update if none is known yet,
-// displays release notes in the active language, downloads the device ABI APK and hands it to the system installer.
-import { appInfo, computed, Text, untracked, View } from "nsh";
-import { type AppUpdate as Release, updateNotes } from "../lib/app-update";
+// App self-update page (Mine -> About -> App update): checks on open if needed, renders release notes
+// in the active language, and downloads/installs via Android's APK updater or desktop `nsh/updater`.
+import { appInfo, computed, openUrl, Text, untracked, View } from "nsh";
+import { updateNotes } from "../lib/app-update";
 import { t, uiLanguage } from "../lib/i18n";
 import { nav } from "../nav";
 import {
@@ -9,9 +9,13 @@ import {
   appUpdateChecking,
   appUpdateDownload,
   appUpdateError,
+  appUpdateScheduledOnQuit,
   appUpdateToOffer,
   checkAppUpdate,
+  desktopUpdateNeedsLocaleRefresh,
   installAppUpdate,
+  installAppUpdateOnQuit,
+  type OfferedUpdate,
   resetAppUpdateDownload,
   skipAppUpdate,
   startAppUpdateDownload,
@@ -19,9 +23,11 @@ import {
 import { Button, Card, Empty, hasMarkdownContent, Markdown, Page, PageBody, Spinner } from "../ui";
 
 export function AppUpdate() {
-  // Check immediately on open unless an update is already known or a check is already running
+  // Check immediately on open unless an up-to-date offer is already loaded or a check is running
   untracked(() => {
-    if (!appUpdateToOffer() && !appUpdateChecking()) void checkAppUpdate();
+    if ((!appUpdateToOffer() || desktopUpdateNeedsLocaleRefresh()) && !appUpdateChecking()) {
+      void checkAppUpdate();
+    }
   });
   return (
     <Page title={t("update.title")} onBack={() => nav.pop()}>
@@ -57,22 +63,31 @@ function NoUpdate() {
   );
 }
 
-function Available(props: { update: Release }) {
+function Available(props: { update: OfferedUpdate }) {
   const notes = computed(() => {
-    const text = updateNotes(props.update, uiLanguage());
+    const u = props.update;
+    const text = u.kind === "android" ? updateNotes(u, uiLanguage()) : u.notes;
     return hasMarkdownContent(text) ? text : "";
   });
   const installed = appInfo().version;
   const download = () => appUpdateDownload();
-  const fits = () => apkForDevice(props.update) !== null;
+  const isDesktop = () => props.update.kind === "desktop";
+  const canSelfInstall = () => (props.update.kind === "desktop" ? props.update.canInstall : apkForDevice(props.update) !== null);
+
   const label = () => {
+    if (props.update.kind === "desktop" && !props.update.canInstall) return t("update.open_download");
     const d = download();
     if (d.state === "downloading") return t("update.downloading", { percent: Math.round(d.percent) });
-    if (d.state === "ready") return t("update.install");
+    if (d.state === "ready") return isDesktop() ? t("update.restart_install") : t("update.install");
     if (d.state === "failed") return t("update.retry");
     return t("update.download");
   };
+
   const press = () => {
+    if (props.update.kind === "desktop" && !props.update.canInstall) {
+      void openUrl(props.update.url);
+      return;
+    }
     const state = untracked(download).state;
     if (state === "ready") return installAppUpdate();
     if (state === "failed") resetAppUpdateDownload();
@@ -98,21 +113,30 @@ function Available(props: { update: Release }) {
         <If when={download().error}>
           {(reason) => <Text class="text-[14px] text-destructive">{t("update.download_failed", { reason: reason() })}</Text>}
         </If>
-        <If when={!fits()}>
+        <If when={props.update.kind === "android" && !canSelfInstall()}>
           <Text class="text-[14px] text-destructive">{t("update.no_apk")}</Text>
         </If>
         <Button
           label={label()}
-          icon={download().state === "failed" ? "refresh" : "download"}
+          icon={download().state === "failed" || (isDesktop() && canSelfInstall() && download().state === "ready") ? "refresh" : "download"}
           progress={download().state === "downloading" ? download().percent / 100 : undefined}
-          disabled={!fits() || download().state === "downloading"}
+          disabled={(props.update.kind === "android" && !canSelfInstall()) || download().state === "downloading"}
           onPress={press}
         />
+        <If when={isDesktop() && canSelfInstall() && download().state === "ready"}>
+          <Button
+            label={appUpdateScheduledOnQuit() ? t("update.scheduled_on_quit") : t("update.install_on_quit")}
+            icon={appUpdateScheduledOnQuit() ? "check" : undefined}
+            variant="secondary"
+            disabled={appUpdateScheduledOnQuit()}
+            onPress={() => void installAppUpdateOnQuit()}
+          />
+        </If>
         <Button
           label={t("update.skip")}
           variant="ghost"
           onPress={() => {
-            skipAppUpdate(props.update.build);
+            skipAppUpdate(props.update);
             nav.pop();
           }}
         />

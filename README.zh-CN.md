@@ -7,6 +7,7 @@
   <a href="https://github.com/Ackites/NTV/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Ackites/NTV/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white">
+  <img alt="Windows 10+" src="https://img.shields.io/badge/Windows-10%2B-0078d4?style=flat-square&logo=windows&logoColor=white">
   <img alt="nsh 0.9.0" src="https://img.shields.io/badge/nsh-0.9.0-5ee37e?style=flat-square">
 </p>
 
@@ -20,7 +21,10 @@
 
 ## 下载
 
-APK 在 [Releases](../../releases) 页：`arm64-v8a` 适合几乎所有手机和平板，`armeabi-v7a` 给老的 32 位手机，`x86_64` 给模拟器；`SHA256SUMS` 是它们的校验和。需要 Android 8.0 及以上。
+安装包都在 [Releases](../../releases) 页，合并校验和在 `SHA256SUMS`：
+
+- **Android**（8.0 及以上）：`arm64-v8a` 适合几乎所有手机和平板，`armeabi-v7a` 给老的 32 位手机，`x86_64` 给模拟器。
+- **Windows**（Windows 10 1809+，64 位）：便携压缩包 `NTV-<版本>-windows-x86_64.zip`，解压后直接运行 `NTV\NTV.exe`（内置 LGPL `libmpv-2.dll`，支持经 `nsh/updater` 应用内更新）。
 
 ## 界面
 
@@ -53,18 +57,23 @@ NTV 是播放器和插件框架：本身不带任何影视内容，也不指向�
 
 ## 快速开始
 
-Windows、macOS、Linux 都可以开发；完整的环境（Rust、Android SDK、JDK 17、Node 22+）见 [docs_zh/development.md](docs_zh/development.md)。
+Windows、macOS、Linux 都可以开发；完整的环境（Rust、Windows 上的 MSVC 生成工具、Android 构建所需的 Android SDK 与 JDK 17、Node 22+）见 [docs_zh/development.md](docs_zh/development.md)。
 
 ```sh
 curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh   # 在 macOS、Linux 上安装 nsh 0.9.0（Windows 见 docs_zh/development.md）
-nsh component add android                                       # 它的 Android 运行时
+nsh component add android                                       # 它的 Android 运行时（构建 Android 时需要）
 
+node tools/rust-lock.mjs                 # 将 .nsh/ 构建工作区锁定到 Cargo.lock
 nsh check                                # 类型检查（cargo check + tsc）
 nsh test                                 # cargo test + 无头 UI 测试
-nsh package --target android --run       # 调试签名打包并在设备/模拟器上启动
+nsh package --target android --run       # Android：调试签名打包并在设备/模拟器上启动
+
+# Windows 桌面端（在 Windows 上）：
+node tools/mpv-windows/fetch.mjs         # 拉取已审计的 LGPL libmpv-2.dll 到 .nsh/mpv-windows/
+nsh run                                  # 启动桌面开发宿主（支持热更新）
 ```
 
-正式包由 GitHub Actions 构建并签名（[docs_zh/release.md](docs_zh/release.md)）。
+正式包（签名的 Android APK 与 Windows x86_64 便携包及更新清单）由 GitHub Actions 构建（[docs_zh/release.md](docs_zh/release.md)）。
 
 ## 目录
 
@@ -84,10 +93,10 @@ NTV/
 ├── ui/                      # 应用自己的设计系统：按钮、图标、输入框、底栏、玻璃材质等；页面只从这里取控件
 ├── store/                   # 持久化状态：插件订阅与配置项、播放源实例、首页来源、主题、插件仓库、绑定、历史、收藏
 ├── lib/                     # 不持久化的逻辑（只有缓存与计数这类运行时状态）：插件下载/安装/仓库、能否播放与网页解析、播放源匹配与聚合搜索、套用主题、片名解析与匹配打分、分页、图片加载、播放错误文案
-├── assets/                  # 自适应图标（SVG 源文件与 PNG）、启动画面
+├── assets/                  # Android 自适应图标（SVG 与 PNG）、Windows 1024×1024 图标、启动画面
 ├── plugin-sdk/              # 插件作者用的东西：SDK（ntvp：脚手架、TypeScript 打包、检查、真沙箱测试、开发服务）、类型定义（ntv-plugin.d.ts）与示例插件（examples/quark/src/index.js）
-├── tools/                   # Node 脚本，各系统通用：发布、第三方声明、打补丁的 nsh 运行时、应用的 Rust 锁文件、语言文案检查、插件类型检查
-├── .github/                 # CI、发布与 libmpv Android AAR 的工作流
+├── tools/                   # Node 脚本，各系统通用：Android 与 Windows 发布、Windows LGPL libmpv 编译/审计/拉取、第三方声明、打补丁的 Android 运行时、Rust 锁同步、文案与插件检查
+├── .github/                 # CI（Linux + Windows）、多平台发布与 LGPL libmpv（Android AAR + Windows DLL）工作流
 ├── rust-toolchain.toml      # Rust 工具链，各台机器与 CI 一致
 ├── LICENSE                  # Apache License 2.0
 ├── CHANGELOG.md             # 各版本的发布说明，发布工作流会把它写进 GitHub Release

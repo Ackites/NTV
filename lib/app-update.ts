@@ -1,26 +1,33 @@
-// Checking for a newer app: the release that `tools/update-manifest.mjs` publishes beside the APKs is read, its manifest validated and its
-// build number compared with this build's. It holds no state (store/app-update keeps what was checked and skipped) and installs nothing
-// (the download and the system installer are ntv-player's `Update`).
+// Checking for a newer app on Android and desktop:
+// - Android reads `update.json` from the release assets (`tools/update-manifest.mjs`), validates its
+//   manifest and compares its build number against this build's; download and install live in ntv-player's `Update`.
+// - Desktop delegates to `nsh/updater` (`latest.json` + optional `latest.json.sig` + localized `notes.<lang>.md`
+//   from `nsh update-manifest`), which checks, verifies, downloads, replaces the app directory, and restarts.
 //
-// The manifest (`update.json`) and the APKs are assets of the same GitHub release, so every URL is relative to RELEASE and a fork only
-// changes that one line. `latest/download/` always serves the newest published release (drafts and prereleases are skipped), so the
-// manifest and the APK it describes come from the same release; when a newer one appears between the check and the download, the APK no
-// longer matches the manifest's hash and the download fails rather than installing something that was not checked.
-import { appInfo } from "nsh";
+// This module holds no UI state (`store/app-update.ts` owns check/skip/download signals).
+import { appInfo, platform } from "nsh";
+import {
+  checkForUpdate as nshCheckForUpdate,
+  downloadUpdate as nshDownloadUpdate,
+  installAndRestart as nshInstallAndRestart,
+  installOnQuit as nshInstallOnQuit,
+  shellInfo as nshShellInfo,
+  type UpdateProgress,
+} from "nsh/updater";
 import { errorMessage } from "./error";
 import { t, type UiLanguage } from "./i18n";
 import { fetchLimited, TooLargeBody } from "./read-limit";
 
-/** Where the manifest and the APKs live (a fork publishing its own builds changes this). */
+/** Where the Android manifest and APKs live (a fork publishing its own builds changes this). */
 const RELEASE = "https://github.com/Ackites/NTV/releases/latest/download/";
-/** The manifest's name among the release's assets. */
+/** The Android manifest's name among the release's assets. */
 const MANIFEST = "update.json";
-/** The size limit of the manifest (bytes): it is a few KB of version, notes and three APK entries. */
+/** The size limit of the Android manifest (bytes): a few KB of version, notes and three APK entries. */
 const MAX_MANIFEST = 64 * 1024;
-/** The timeout of the check (ms). */
+/** The timeout of the Android manifest check (ms). */
 const TIMEOUT = 20_000;
 
-/** The ABIs the app is packaged for, as `nsh package --abi` and Android's `Build.SUPPORTED_ABIS` name them. */
+/** The ABIs the Android app is packaged for, as `nsh package --abi` and Android's `Build.SUPPORTED_ABIS` name them. */
 export type Abi = "arm64-v8a" | "armeabi-v7a" | "x86_64";
 
 /** The APK of one ABI. */
@@ -33,7 +40,7 @@ export interface UpdateApk {
   size: number;
 }
 
-/** A newer app, as the manifest describes it. */
+/** A newer Android release, as `update.json` describes it. */
 export interface AppUpdate {
   /** The version users see (`nsh.json` `"version"`). */
   version: string;
@@ -45,14 +52,79 @@ export interface AppUpdate {
   apks: Partial<Record<Abi, UpdateApk>>;
 }
 
+/** A newer desktop release reported by `nsh/updater` (`latest.json`). */
+export interface DesktopUpdate {
+  /** The version users see (semver). */
+  version: string;
+  /** Release notes in the requested locale (LF-normalized; empty when absent). */
+  notes: string;
+  /** Download archive or release page URL (for `openUrl` when `canInstall` is false). */
+  url: string;
+  /** True when the desktop app can replace itself in place; false in read-only install directories. */
+  canInstall: boolean;
+}
+
 const ABIS: readonly Abi[] = ["arm64-v8a", "armeabi-v7a", "x86_64"];
 
 /** This build's number (0 where the build gives none, so nothing counts as newer). */
 export const currentBuild = () => appInfo().build ?? 0;
 
+/** This build's display version (empty when unavailable). */
+export const currentVersion = () => appInfo().version ?? "";
+
+/** Normalizes CRLF/CR line endings and trims surrounding whitespace. */
+function normalizeNotesText(text: unknown): string {
+  return typeof text === "string" ? text.replace(/\r\n?/g, "\n").trim() : "";
+}
+
 /**
- * The newer app the manifest describes, or null when it is not newer than `build`. Throws when the manifest is not one (a damaged or
- * truncated file, or a host answering with something else): the reason names what is wrong.
+ * Whether this run is a packaged desktop build configured with `nsh/updater`.
+ * Development hosts (`nsh run`) and web runs report `shellInfo().version == null`.
+ */
+export function hasDesktopUpdater(): boolean {
+  if (!platform.desktop) return false;
+  try {
+    const info = nshShellInfo();
+    return typeof info?.version === "string" && info.version.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks for a newer desktop release through `nsh/updater` in `locale`.
+ * Resolves with null when up to date, and throws a user-readable error on failure.
+ */
+export async function checkForDesktopUpdate(locale: UiLanguage): Promise<DesktopUpdate | null> {
+  try {
+    const found = await nshCheckForUpdate({ locale });
+    if (!found) return null;
+    return {
+      version: found.version.trim(),
+      notes: normalizeNotesText(found.notes),
+      url: found.url,
+      canInstall: found.canInstall,
+    };
+  } catch (e) {
+    throw new Error(t("update.check_failed", { reason: errorMessage(e) }));
+  }
+}
+
+/** Downloads the last desktop update found by `checkForDesktopUpdate`, forwarding progress and abort signal. */
+export const downloadDesktopUpdate = (
+  onProgress?: ((progress: UpdateProgress) => void) | null,
+  signal?: AbortSignal | null,
+): Promise<void> => nshDownloadUpdate(onProgress, signal ? { signal } : undefined);
+
+/** Replaces the desktop app with the downloaded update and restarts it. */
+export const installDesktopUpdateAndRestart = (): Promise<void> => nshInstallAndRestart();
+
+/** Stages the downloaded desktop update to swap in when the app quits. */
+export const installDesktopUpdateOnQuit = (): Promise<void> => nshInstallOnQuit();
+
+/**
+ * The newer Android app the manifest describes, or null when it is not newer than `build`. Throws when the manifest is not one
+ * (a damaged or truncated file, or a host answering with something else): the reason names what is wrong.
  */
 export function parseManifest(text: string, build: number): AppUpdate | null {
   let raw: unknown;
@@ -104,8 +176,7 @@ function assetUrl(name: string): string | null {
 function parseNotes(raw: unknown): Partial<Record<UiLanguage, string>> {
   const notes: Partial<Record<UiLanguage, string>> = {};
   const add = (language: UiLanguage, text: unknown) => {
-    if (typeof text !== "string") return;
-    const normalized = text.replace(/\r\n?/g, "\n").trim();
+    const normalized = normalizeNotesText(text);
     if (normalized) notes[language] = normalized;
   };
   if (typeof raw === "string") add("en", raw);
@@ -117,13 +188,13 @@ function parseNotes(raw: unknown): Partial<Record<UiLanguage, string>> {
   return notes;
 }
 
-/** An update's notes in `language`, falling back to English then any available language; empty when it has none. */
+/** An Android update's notes in `language`, falling back to English then any available language; empty when it has none. */
 export const updateNotes = (update: AppUpdate, language: UiLanguage) =>
   update.notes[language] ?? update.notes.en ?? update.notes.zh ?? "";
 
 /**
- * Asks the release for a newer app: the manifest is downloaded (at most MAX_MANIFEST bytes) and compared with this build. Resolves with
- * null when the app is up to date, and throws a reason the user can read when the release cannot be reached or does not describe one.
+ * Asks the release for a newer Android app: the manifest is downloaded (at most MAX_MANIFEST bytes) and compared with this build.
+ * Resolves with null when the app is up to date, and throws a reason the user can read when the release cannot be reached or is invalid.
  */
 export async function checkForUpdate(): Promise<AppUpdate | null> {
   let body: Blob;

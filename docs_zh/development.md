@@ -6,14 +6,16 @@ Windows、macOS、Linux 都可以开发，命令相同。文档里的命令按 P
 
 | 工具 | 版本 | 说明 |
 |---|---|---|
-| nsh | 严格 0.9.0 | CLI、它的 Android 运行时与 nsh 的 crate 版本必须一致（见下） |
-| Rust | 由 `rust-toolchain.toml` 锁定 | 装好 [rustup](https://rustup.rs) 即可：在仓库里第一次运行 cargo 时会自动装上这个工具链，连同 rustfmt、clippy 和三个 Android 目标 |
-| Android SDK | `platforms;android-36`、`build-tools;36.0.0`、`platform-tools`、`ndk;27.1.12297006` | `ANDROID_HOME` 指向 SDK（装在 Android Studio 默认位置时可不设）；NDK 与发布构建用的一致 |
-| JDK | 17 | `JAVA_HOME`，或 PATH 上有 `java` 与 `javac`：编译播放器的 Java 胶水、签名 |
-| libclang | | QuickJS 的 bindgen 需要（nsh 的界面运行时与插件运行时共用这份 QuickJS，Android 目标没有预生成的绑定）。Linux：`libclang-dev`（Debian、Ubuntu）或 `clang-devel`（Fedora）；macOS：Xcode 命令行工具自带；Windows：LLVM（`winget install LLVM.LLVM`），bindgen 找不到时把 `LIBCLANG_PATH` 设成它的 `bin` |
-| Node | 22 及以上 | 运行 `tools/*.mjs` 与 Java 构建脚本，不用 npm 包；应用本身没有 npm 依赖。插件 SDK（`plugin-sdk/`）是独立的包，有自己的依赖（esbuild、TypeScript），可用 Node 或 Bun 运行 |
+| nsh | 严格 0.9.0 | CLI、它的运行时（`android` 组件、自带的 Windows 宿主）与 nsh 的 crate 版本必须一致（见下） |
+| Rust | 由 `rust-toolchain.toml` 锁定 | 装好 [rustup](https://rustup.rs) 即可：在仓库里第一次运行 cargo 时会自动装上这个工具链，连同 rustfmt、clippy 和三个 Android 目标（Windows 上同时使用本机 MSVC 目标） |
+| MSVC 生成工具 | Visual Studio 2022 C++ 工具集 | Windows 上编译本地桌面宿主与运行器（`x86_64-pc-windows-msvc`）时需要 |
+| WebView2 运行时 | Windows 10/11 预装 | Windows 上 NSH 网页视图（如 Stremio 扩展配置页）使用 |
+| Android SDK | `platforms;android-36`、`build-tools;36.0.0`、`platform-tools`、`ndk;27.1.12297006` | 仅 Android 构建需要；`ANDROID_HOME` 指向 SDK（装在 Android Studio 默认位置时可不设）；NDK 与发布构建用的一致 |
+| JDK | 17 | 仅 Android 构建需要；`JAVA_HOME`，或 PATH 上有 `java` 与 `javac`：编译播放器的 Java 胶水、签名 |
+| libclang | | QuickJS 的 bindgen 需要（nsh 的界面运行时与插件运行时共用这份 QuickJS）。Linux：`libclang-dev`（Debian、Ubuntu）或 `clang-devel`（Fedora）；macOS：Xcode 命令行工具自带；Windows：LLVM（`winget install LLVM.LLVM`），bindgen 找不到时把 `LIBCLANG_PATH` 设成它的 `bin` |
+| Node | 22 及以上 | 运行 `tools/*.mjs` 与 Java/mpv 构建脚本，不用 npm 包；应用本身没有 npm 依赖。插件 SDK（`plugin-sdk/`）是独立的包，有自己的依赖（esbuild、TypeScript），可用 Node 或 Bun 运行 |
 | nsh-maven | | 仅更换 Android 依赖时需要：`cargo install nsh-maven` |
-| Meson、Ninja、CMake、NASM、autotools、bash | | 仅从源码自编 LGPL `libmpv` Android AAR 时需要，在 Linux 或 macOS 上（Windows 用 WSL），CMake 用 SDK 的 `cmake;3.22.1`（或手动触发 Ubuntu 24.04 上的 [`.github/workflows/mpv.yml`](../.github/workflows/mpv.yml)） |
+| Meson、Ninja、CMake、NASM、autotools、bash | | 仅在 Linux/macOS/WSL 从源码自编 LGPL `libmpv` 时需要：Android AAR（`ext/ntv-player/android/mpv/build.mjs`、`.github/workflows/mpv.yml`）或 Windows `libmpv-2.dll`（`tools/mpv-windows/build.mjs`、`.github/workflows/mpv-windows.yml`，会自动拉取 `llvm-mingw`） |
 
 安装 nsh 0.9.0 与它的 Android 运行时（Linux 上预编译的 CLI 需要 glibc 2.39，即 Ubuntu 24.04 及以上）：
 
@@ -35,10 +37,13 @@ node tools/check-plugins.mjs            # 内置插件与夸克示例按 plugin-
 node plugin-sdk/tools/packed-smoke.mjs  # 打包后的 SDK 装到仓库外，引擎来自平台包
 node tools/locales.mjs                  # 改了 locales/ 之后：检查翻译（nsh check 按它们给 t() 加类型）
 cargo run --manifest-path ext/ntv-native/Cargo.toml --features cli --bin ntv-plugin -- <插件.js> <调用> [参数...]   # 在电脑上跑插件（docs_zh/plugins/debugging.md）
-nsh package --target android --run      # 调试签名打包、安装、启动
+nsh package --target android --run      # Android：调试签名打包、安装、启动
+node tools/mpv-windows/fetch.mjs        # Windows：拉取已审计的 LGPL libmpv-2.dll 到 .nsh/mpv-windows/
+nsh run                                 # Windows：启动桌面开发宿主（支持热更新）
+nsh package --target windows            # Windows：打桌面运行器与 bundle（正式包用 tools/release-windows.mjs 附带 libmpv-2.dll）
 ```
 
-CI（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）在每次推送和每个 PR 上把这些都跑一遍，另外还跑各 crate（`ntv-i18n`、`ntv-smb`、`ntv-native`、`ntv-player`、`ntv-torrent`）的 `cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings`、`ntv-i18n` / `ntv-smb` / `ntv-torrent` 的测试、`build-glue.mjs --check` 和两组桌面 JVM 测试（`test-disc.mjs` 含 `LocalMediaProxyTest`，以及 `test-transfer.mjs`）；PR 要先通过这些再审。
+CI（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）在每次推送和每个 PR 上把这些都跑一遍：在 `ubuntu-24.04` 上跑各 crate 的 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、crate 测试、`nsh check`、`nsh test`、翻译/插件/SDK 检查、`build-glue.mjs --check` 与 JVM 测试；在 `windows-latest` 上跑 `node tools/rust-lock.mjs`、`nsh check`、`nsh test`、`node tools/rust-lock.mjs --check` 与 `ntv-i18n` / `ntv-smb` 的 Rust 测试；PR 要先通过这些再审。
 
 `nsh check` 与 `nsh build` 互补，两个都要过。`.nsh/` 是生成目录，可随时删除重建；删了之后，先跑 `node tools/rust-lock.mjs` 再跑 nsh 的命令（见「应用的 Rust 锁文件」）。
 
@@ -88,12 +93,15 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
   - **已审计 LGPL 预编包**（`node ext/ntv-player/android/mpv/pack-aar.mjs --prebuilt`）：拉取校验过 SHA-256 的 `media-kit/libmpv-android-video-build` `v1.1.11` `full` 变体（`mpv` API 2.2 LGPL-2.1+、`FFmpeg n6.0` 经 `--disable-gpl --disable-nonfree --enable-version3` 为 LGPL-3.0+、`dav1d`、`libass`、`libxml2`、`mbedTLS`；剔除 `libmediakitandroidhelper.so`），用于立即可用的本地打包与模拟器测试。走 `vo=gpu` OpenGL ES + BT.2390 色调映射，外挂字幕 CJK 转 UTF-8 由 Rust 侧负责。
   - **可复现 CI / 源码自编**（`node ext/ntv-player/android/mpv/build.mjs`，在 Linux/macOS/WSL 上调用 `build-mpv.sh` 与 `patches/mpv-export-jni-vm.patch`，或在 GitHub Actions 手动触发 Ubuntu 24.04 + NDK `27.1.12297006` 的 [`.github/workflows/mpv.yml`](../.github/workflows/mpv.yml)；源码缓存在 `.nsh/mpv/src/`）：编译 `mpv v0.40.0`（API 2.5，`-Dgpl=false`）、`FFmpeg n7.1.6`（`--disable-gpl --disable-nonfree`，新增 VVC/H.266 与 Enhanced-FLV）、`libplacebo v7.351.0`（`vo=gpu-next` + 杜比视界 P5/P7/P8 IPT-PQ 重塑）、`dav1d 1.5.5`、`libass 0.17.5`（含 FreeType、FriBidi、HarfBuzz、libunibreak、libpng）、`uchardet 0.0.8` + `GNU libiconv 1.18`、`libxml2 2.13.9` 及可选的 `mbedTLS 3.6.8`（传 `--no-mbedtls` 或取消勾选 `enable_mbedtls` 可得严格 LGPL-2.1-or-later）。
   - **许可与重新链接**：`libmpv.so` 静态链接了 LGPL 库（`mpv`、`FFmpeg`、`FriBidi`，自编版还含 `libplacebo`、`uchardet`、`GNU libiconv`），不含任何 GPL 组件，与 NTV 的 Apache-2.0 许可兼容；对外分发时附上 `tools/licenses.mjs` 生成的许可声明，并提供 `ext/ntv-player/android/mpv/` 编译脚本以支持从上游源码重编并重新链接。C ABI、`SurfaceView` `wid` 与 `mpv_stream_cb_add_ro` 契约见 [`ext/ntv-player/android/mpv/ABI.md`](../ext/ntv-player/android/mpv/ABI.md)。
+- **Windows LGPL `libmpv-2.dll`**（`tools/mpv-windows/`）：在 Ubuntu 24.04 上用锁定版本的 `llvm-mingw` UCRT 交叉编译（[`.github/workflows/mpv-windows.yml`](../.github/workflows/mpv-windows.yml) / `node tools/mpv-windows/build.mjs`），将 `mpv v0.41.0`（`-Dgpl=false`，含 D3D11 DirectComposition swapchain 输出模式）、`FFmpeg n7.1.6`（`--disable-gpl --disable-nonfree --enable-schannel --enable-d3d11va --enable-dxva2`，走 Windows 原生 Schannel TLS，严格 LGPL-2.1-or-later）、`libplacebo v7.351.0`（`-Dd3d11=enabled`）、`dav1d`、`libass`（启用 DirectWrite 系统字体）、`FreeType`、`FriBidi`、`HarfBuzz`、`libunibreak`、`libpng`、`libxml2`、`uchardet`、`GNU libiconv`、`zlib`、静态化补丁后的 `SPIRV-Cross` 与 `shaderc`（含 `glslang`、`SPIRV-Headers`、`SPIRV-Tools`）全部静态编入单个自包含 DLL，仅导入 Windows 系统 DLL。
+  - **审计**：`node tools/mpv-windows/audit.mjs <libmpv-2.dll | archive.zip>` 使用纯 Node 解析 PE32+ 镜像（Windows 与 Linux 通用，无需外部工具），校验 x86_64 DLL 头、系统 DLL 独占导入（不含 MinGW 运行时 DLL）、必需的 C API 导出与零 GPL 标记。
+  - **拉取与定位**：`libmpv-2.dll` 不提交进 Git。运行 `node tools/mpv-windows/fetch.mjs`（或 `--file <本地 zip 或 dll>`）将已审计的 DLL 放到 `.nsh/mpv-windows/libmpv-2.dll`（同时同步到已编出的开发宿主目录）。开发时 `ntv-player` 依次查找 `NTV_LIBMPV_PATH`、`<exe 目录>\libmpv-2.dll`、`<工作目录>\.nsh\mpv-windows\libmpv-2.dll`（仅 debug 构建）；正式打包（`tools/release-windows.mjs`）直接把 `libmpv-2.dll` 放在 `NTV.exe` 同级。
 - Media3 1.11.1 要求 compileSdk ≥ 36，所以 `nsh.json` 的 `android.targetSdk` 为 36。
 - 资源站接口与 CDN 多为 http，`android.usesCleartextTraffic` 已开启。
 
 ## 第三方声明
 
-- `THIRD_PARTY_NOTICES.md`（清单）与 `assets/licenses.json`（清单连同所有许可证全文，显示在「我的 → 关于 → 开源许可」）由 `node tools/licenses.mjs` 按应用实际分发的内容生成：nsh 在 `.nsh/rust-describe` 写出的 Android 运行器工作区里的 Rust crate（所以要在 `nsh check` 之后跑）、`android/maven/maven.json` 的 Maven 依赖，以及从 `ext/ntv-player/android/mpv/ntv-libmpv.aar` 内嵌的 `META-INF/ntv-mpv-metadata.json` 读出的原生库（`mpv`、`FFmpeg`、`dav1d`、`libass`、`FreeType`、`FriBidi`、`HarfBuzz`、`libxml2`、`Mbed TLS`，自编版还含 `libplacebo`、`libunibreak`、`libpng`、`uchardet`、`GNU libiconv`）加 Rust 标准库。
+- `THIRD_PARTY_NOTICES.md`（清单）与 `assets/licenses.json`（清单连同所有许可证全文，显示在「我的 → 关于 → 开源许可」）由 `node tools/licenses.mjs` 按 Android 与 Windows 实际分发的内容生成：`.nsh/rust-describe` 中 `android`（`aarch64-linux-android`）与 `windows-app`（`x86_64-pc-windows-msvc`）两个运行器的 Rust crate（需在 `nsh check` 之后跑）、`android/maven/maven.json` 的 Maven 依赖、`ext/ntv-player/android/mpv/ntv-libmpv.aar` 里的 Android 原生库、Windows `libmpv-2.dll` 依赖栈（优先读 `.nsh/mpv-windows/ntv-mpv-metadata.json`，否则用 `tools/mpv-windows/deps.mjs`）加 Rust 标准库。
 - 改了依赖或重编 `ntv-libmpv.aar` 就跑一次并提交这两个文件；发布构建会再跑一次，所以 APK 里列的总是它构建时的依赖（运行器工作区的锁文件由 nsh 自己解析，不同机器上可能略有出入）。
 - 遇到脚本不认识的 Maven 组会停下：查清那个库的许可证后加进 `MAVEN`。没有许可证文件的 crate 用 `tools/licenses/spdx-*.txt` 里的标准文本（SPDX license-list-data v3.29.0）；原生库的上游许可证文件也放在那里，标准文本会把版权人留空的 Maven 组（`checker-qual`）自己的许可证文本也是（`MAVEN` 的第四列）。
 
@@ -108,7 +116,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 ## 主题与图标
 
 - 颜色只写在 `theme.json`（`light` / `dark` 两套，色值相同、只有深色；额外 token：`highlight`（唯一强调色）、`success`、`warning`、`scrim`、`scrim-foreground`、`glass`、`glass-border`、`glass-active`（玻璃上的选中块）、`player`、分类方块的 `tile-*`），格式为 `#rrggbb` / `#rrggbbaa`。主题插件在它之上覆盖颜色（`lib/theme.ts`），新增 token 时同步更新 [plugins/theme.md](plugins/theme.md) 的 token 表。
-- 应用图标是 Android 自适应图标（绿色渐变底，前面是一枚左下角翻起的白色圆角播放键，后面斜开一叠绿色卡片）。设计源文件是 `assets/icon/` 下的三个 SVG（108×108dp 画布，主体在中心半径 33dp 的安全圆内）：`foreground.svg`、`background.svg`、`monochrome.svg`（Android 13+ 主题图标，只取透明度），同目录下是 `nsh.json` 引用的同名 864×864 PNG。启动画面的 logo `assets/launch/logo@3x.png`（288×288）由应用的启动遮罩 `ui/launch-cover.tsx` 显示（系统启动屏只有底色，改了底色要同时改 `nsh.json` 的 `android.launchScreen.background` 与 `theme.json` 的 `background`）。图标配色独立于应用主题，不读 `theme.json`。
+- 应用图标包含 Android 自适应图标（绿色渐变底，前面是一枚左下角翻起的白色圆角播放键，后面斜开一叠绿色卡片）与 Windows 桌面用的 1024×1024 RGBA 扁平圆角图标（`assets/icon/windows.png`，由 `docs/images/logo.svg` 渲染生成，在 `nsh.json` 的 `icon.windows` 引用）。Android 设计源文件是 `assets/icon/` 下的三个 SVG（108×108dp 画布，主体在中心半径 33dp 的安全圆内）：`foreground.svg`、`background.svg`、`monochrome.svg`（Android 13+ 主题图标，只取透明度），同目录下是 `nsh.json` 引用的同名 864×864 PNG。启动画面的 logo `assets/launch/logo@3x.png`（288×288）由应用的启动遮罩 `ui/launch-cover.tsx` 显示（系统启动屏只有底色，改了底色要同时改 `nsh.json` 的 `android.launchScreen.background` 与 `theme.json` 的 `background`）。图标配色独立于应用主题，不读 `theme.json`。
 
 ## README 配图
 

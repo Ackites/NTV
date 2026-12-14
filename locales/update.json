@@ -32,6 +32,22 @@
     "en": "Install",
     "zh": "安装"
   },
+  "update.restart_install": {
+    "en": "Restart to install",
+    "zh": "重启并安装"
+  },
+  "update.install_on_quit": {
+    "en": "Install on quit",
+    "zh": "退出时安装"
+  },
+  "update.scheduled_on_quit": {
+    "en": "Will install on quit",
+    "zh": "将在退出时安装"
+  },
+  "update.open_download": {
+    "en": "Open download page",
+    "zh": "前往下载"
+  },
   "update.skip": {
     "en": "Skip this version",
     "zh": "跳过此版本"

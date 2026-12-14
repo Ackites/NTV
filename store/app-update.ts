@@ -1,65 +1,111 @@
-// The app's own update: what the daily check found, what the user skipped, and the download handed to the system installer.
+// The app's own update state: what the start-up or manual check found, what the user skipped, and download/install progress.
 //
-// The check is lib/app-update's (it reads the release's manifest); the download and the install are ntv-player's `Update`, whose progress
-// is polled while a download runs. Every start checks once in the background (the manifest is a few KB, and `releases/latest/download`
-// is not GitHub's rate-limited API); only the build the user skipped is stored. The update found is kept in memory, so a release withdrawn
-// between two starts is simply not offered again, and the downloaded APK lives in the cache the native side owns.
+// Two platform backends share one reactive store:
+// - Android (`Update.abi() !== ""`): reads `update.json` (`lib/app-update`), downloads the ABI APK via ntv-player's `Update`
+//   and hands it to the system installer; skipped updates are tracked by `build` number.
+// - Desktop (`hasDesktopUpdater()`): delegates to `nsh/updater` (`latest.json` + optional signature + localized notes),
+//   downloading with progress and replacing in place (`installAndRestart` / `installOnQuit`) or opening the download URL;
+//   skipped updates are tracked by semver `version`.
 import { computed, signal, untracked } from "nsh";
 import { Update, type UpdateState } from "ntv-player";
-import { type Abi, type AppUpdate, checkForUpdate, currentBuild, type UpdateApk } from "../lib/app-update";
+import {
+  type Abi,
+  type AppUpdate,
+  checkForDesktopUpdate,
+  checkForUpdate,
+  currentBuild,
+  currentVersion,
+  type DesktopUpdate,
+  downloadDesktopUpdate,
+  hasDesktopUpdater,
+  installDesktopUpdateAndRestart,
+  installDesktopUpdateOnQuit,
+  type UpdateApk,
+} from "../lib/app-update";
 import { errorMessage } from "../lib/error";
-import { t } from "../lib/i18n";
+import { t, type UiLanguage, uiLanguage } from "../lib/i18n";
 import { persisted } from "./persist";
 
+/** Unified update record offered to the UI on Android and desktop. */
+export type OfferedUpdate = ({ kind: "android" } & AppUpdate) | ({ kind: "desktop" } & DesktopUpdate);
+
 interface Kept {
-  /** The build number the user chose to skip; 0 for none. */
+  /** The Android build number the user chose to skip; 0 for none. */
   skippedBuild: number;
+  /** The desktop version string the user chose to skip; empty for none. */
+  skippedVersion: string;
 }
 
-/** How often the download's progress is read while one runs (ms). */
+/** How often Android download progress is read while one runs (ms). */
 const POLL_INTERVAL = 500;
 const IDLE_DOWNLOAD: { state: UpdateState; percent: number; error: string | null } = { state: "idle", percent: 0, error: null };
 
-const state = persisted<Kept>("ntv.update.v1", { skippedBuild: 0 }, parseKept);
+const state = persisted<Kept>("ntv.update.v1", { skippedBuild: 0, skippedVersion: "" }, parseKept);
 /** The newer release found, or null while none is known (not stored: every start checks again). */
-const found = signal<AppUpdate | null>(null);
+const found = signal<OfferedUpdate | null>(null);
 const checking = signal(false);
 const checkError = signal<string | null>(null);
 const download = signal(IDLE_DOWNLOAD);
+/** True once the user chose "Install on quit" for a downloaded desktop update. */
+const scheduledOnQuit = signal(false);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
-/** Whether the system install confirmation is up, so polling continues through the `ready` state until the user's answer. */
+/** Whether Android's system install confirmation is up, so polling continues through `ready` until answered. */
 let awaitingInstall = false;
+/** AbortController for an in-flight desktop update download. */
+let desktopAbort: AbortController | null = null;
+/** The locale used by the last desktop update check (so language switches re-fetch localized notes). */
+let checkedDesktopLocale: UiLanguage | null = null;
 
-/**
- * Whether the app can update itself here: only an Android build downloads and installs an APK (`abi` is empty everywhere else). Read once,
- * since neither the platform nor the device's ABI changes while the app runs.
- */
+/** Android ABI reported by ntv-player (empty on desktop/other platforms). */
 const deviceAbi = Update.abi();
-export const canUpdateApp = () => deviceAbi !== "";
+const isAndroidUpdater = () => deviceAbi !== "";
+const isDesktopUpdater = () => !isAndroidUpdater() && hasDesktopUpdater();
+
+/** Whether this build can check for and apply app updates (Android APK or packaged desktop `nsh/updater`). */
+export const canUpdateApp = () => isAndroidUpdater() || isDesktopUpdater();
 export const appUpdateChecking = () => checking();
 export const appUpdateError = () => checkError();
 export const appUpdateDownload = () => download();
+export const appUpdateScheduledOnQuit = () => scheduledOnQuit();
 
-/** The update to tell the user about: the one found, unless they skipped that build (subscribed where read). */
-export const appUpdateToOffer = computed<AppUpdate | null>(() => {
+/** Whether a previously fetched desktop update's notes were loaded in a different language than active now. */
+export const desktopUpdateNeedsLocaleRefresh = (): boolean => {
+  const current = untracked(found);
+  return current?.kind === "desktop" && checkedDesktopLocale !== untracked(uiLanguage);
+};
+
+/** The update to tell the user about: the one found, unless the user skipped it (subscribed where read). */
+export const appUpdateToOffer = computed<OfferedUpdate | null>(() => {
   const update = found();
-  return update && update.build !== state.get().skippedBuild ? update : null;
+  if (!update) return null;
+  const kept = state.get();
+  if (update.kind === "android") return update.build !== kept.skippedBuild ? update : null;
+  return update.version !== kept.skippedVersion ? update : null;
 });
 
-/** The APK of this device's ABI, or null when the release carries none for it. */
+/** The APK of this Android device's ABI, or null when the release carries none for it. */
 export const apkForDevice = (update: AppUpdate): UpdateApk | null => update.apks[deviceAbi as Abi] ?? null;
 
 /**
- * Checks for a newer release. `quiet` is the automatic check: it keeps silent about a failure, where a check the user asked for records the
- * reason. Resolves with what was found (null when up to date or the check failed).
+ * Checks for a newer release. `quiet` is the automatic start-up check: it keeps silent about a failure,
+ * whereas a check the user asked for records the reason. Resolves with what was found (null when up to date or failed).
  */
-export async function checkAppUpdate(quiet = false): Promise<AppUpdate | null> {
+export async function checkAppUpdate(quiet = false): Promise<OfferedUpdate | null> {
   if (untracked(checking)) return untracked(found);
   checking.set(true);
   checkError.set(null);
   try {
-    const update = await checkForUpdate();
+    let update: OfferedUpdate | null = null;
+    if (isAndroidUpdater()) {
+      const android = await checkForUpdate();
+      update = android ? { kind: "android", ...android } : null;
+    } else if (isDesktopUpdater()) {
+      const locale = untracked(uiLanguage);
+      const desktop = await checkForDesktopUpdate(locale);
+      checkedDesktopLocale = locale;
+      update = desktop ? { kind: "desktop", ...desktop } : null;
+    }
     found.set(update);
     return update;
   } catch (e) {
@@ -71,21 +117,38 @@ export async function checkAppUpdate(quiet = false): Promise<AppUpdate | null> {
   }
 }
 
-/** Called once after start-up: checks quietly for a newer release where the app can install one. */
+/** Called once after start-up: checks quietly for a newer release where the app can update itself. */
 export async function autoCheckAppUpdate() {
   if (canUpdateApp()) await checkAppUpdate(true);
 }
 
-/** Never offers this build again (the next, higher one is offered as usual). */
-export const skipAppUpdate = (build: number) => state.set({ skippedBuild: build });
+/** Never offers this release again (the next newer release is offered as usual). */
+export function skipAppUpdate(update: OfferedUpdate) {
+  const kept = state.get();
+  if (update.kind === "android") {
+    state.set({ ...kept, skippedBuild: update.build });
+  } else {
+    state.set({ ...kept, skippedVersion: update.version });
+  }
+}
 
 const failDownload = (error: string) => download.set({ state: "failed", percent: 0, error });
 
+function isAbortError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const e = err as { name?: unknown; code?: unknown };
+  return e.name === "AbortError" || e.code === "ABORT_ERR";
+}
+
 /**
- * Downloads the update's APK for this device and reports progress through `appUpdateDownload`. A release without an APK for this ABI
- * fails at once with a reason, as does a download the native side refuses to start.
+ * Downloads the update (ABI APK on Android, release archive via `nsh/updater` on desktop)
+ * and reports progress through `appUpdateDownload`.
  */
-export function startAppUpdateDownload(update: AppUpdate) {
+export function startAppUpdateDownload(update: OfferedUpdate) {
+  if (update.kind === "desktop") {
+    void startDesktopDownload();
+    return;
+  }
   const apk = apkForDevice(update);
   if (!apk) return failDownload(t("update.no_apk"));
   download.set({ state: "downloading", percent: 0, error: null });
@@ -97,8 +160,38 @@ export function startAppUpdateDownload(update: AppUpdate) {
   poll();
 }
 
-/** Hands the downloaded APK to the system installer; the reason is recorded when it refuses. */
+async function startDesktopDownload() {
+  desktopAbort?.abort();
+  const controller = new AbortController();
+  desktopAbort = controller;
+  scheduledOnQuit.set(false);
+  download.set({ state: "downloading", percent: 0, error: null });
+  try {
+    await downloadDesktopUpdate(({ received, total }) => {
+      if (desktopAbort !== controller) return;
+      const percent = total && total > 0 ? Math.min(100, Math.max(0, (received / total) * 100)) : 0;
+      const prev = untracked(download);
+      if (prev.state !== "downloading" || Math.round(prev.percent) !== Math.round(percent)) {
+        download.set({ state: "downloading", percent, error: null });
+      }
+    }, controller.signal);
+    if (desktopAbort === controller) {
+      desktopAbort = null;
+      download.set({ state: "ready", percent: 100, error: null });
+    }
+  } catch (e) {
+    if (desktopAbort === controller) desktopAbort = null;
+    if (isAbortError(e)) return;
+    failDownload(errorMessage(e));
+  }
+}
+
+/** Installs a ready update (Android system installer, or desktop replace-and-restart via `nsh/updater`). */
 export function installAppUpdate() {
+  if (isDesktopUpdater()) {
+    void installDesktopUpdateAndRestart().catch((e) => failDownload(errorMessage(e)));
+    return;
+  }
   try {
     Update.install();
     // The system's confirmation and its outcome arrive on the native side; poll so a refusal shows here (a success replaces the app)
@@ -109,20 +202,38 @@ export function installAppUpdate() {
   }
 }
 
-/** Forgets a download (its file too) and its failure, so the update can be downloaded again. */
+/** Stages a ready desktop update to install automatically when the app exits. */
+export async function installAppUpdateOnQuit(): Promise<void> {
+  if (!isDesktopUpdater()) return;
+  try {
+    await installDesktopUpdateOnQuit();
+    scheduledOnQuit.set(true);
+  } catch (e) {
+    failDownload(errorMessage(e));
+  }
+}
+
+/** Forgets an in-flight or failed download so the update can be downloaded again. */
 export function resetAppUpdateDownload() {
   clearTimeout(timer);
   timer = undefined;
   awaitingInstall = false;
+  scheduledOnQuit.set(false);
+  if (desktopAbort) {
+    desktopAbort.abort();
+    desktopAbort = null;
+  }
   download.set(IDLE_DOWNLOAD);
-  try {
-    Update.cancel();
-  } catch (e) {
-    console.warn("forgetting the downloaded update failed", e);
+  if (isAndroidUpdater()) {
+    try {
+      Update.cancel();
+    } catch (e) {
+      console.warn("forgetting the downloaded update failed", e);
+    }
   }
 }
 
-/** Reads the native progress; keeps polling while a download runs, or while an install confirmation is awaiting the user's answer. */
+/** Reads Android native progress; keeps polling while downloading or awaiting the install prompt. */
 function poll() {
   clearTimeout(timer);
   timer = undefined;
@@ -138,11 +249,15 @@ function poll() {
   }
 }
 
-/** Validates the stored data; anything damaged falls back to nothing skipped. */
+/** Validates stored skip state; anything damaged falls back to nothing skipped. */
 function parseKept(raw: unknown): Kept | null {
   if (typeof raw !== "object" || raw === null) return null;
   const v = raw as Record<string, unknown>;
-  const skipped = typeof v.skippedBuild === "number" && Number.isSafeInteger(v.skippedBuild) ? v.skippedBuild : 0;
-  // A build at or below this one is no update any more (it was installed, or passed): nothing is skipped then
-  return { skippedBuild: skipped > currentBuild() ? skipped : 0 };
+  const skippedBuild = typeof v.skippedBuild === "number" && Number.isSafeInteger(v.skippedBuild) ? v.skippedBuild : 0;
+  const rawVersion = typeof v.skippedVersion === "string" ? v.skippedVersion.trim() : "";
+  // A build or version already installed is no longer skipped
+  return {
+    skippedBuild: skippedBuild > currentBuild() ? skippedBuild : 0,
+    skippedVersion: rawVersion && rawVersion !== currentVersion() ? rawVersion : "",
+  };
 }
