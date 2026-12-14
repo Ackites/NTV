@@ -24,7 +24,7 @@ Built on [Native Shell (NSH)](https://github.com/longbridge/nsh) **0.9.0 stable*
 Packages are on the [Releases](../../releases) page, with combined checksums in `SHA256SUMS`:
 
 - **Android** (8.0+): `arm64-v8a` fits almost every phone and tablet, `armeabi-v7a` old 32-bit phones, and `x86_64` emulators.
-- **Windows** (Windows 10 1809+, 64-bit): portable archive `NTV-<version>-windows-x86_64.zip` — extract and run `NTV\NTV.exe` (includes LGPL `libmpv-2.dll` and supports in-app updates via `nsh/updater`).
+- **Windows** (Windows 10 1809+, 64-bit): per-user installer `NTV-<version>-windows-x86_64-setup.exe` (zero UAC, Start Menu / optional Desktop shortcut, clean uninstall) or portable archive `NTV-<version>-windows-x86_64.zip` (extract and run `NTV\NTV.exe`); both bundle LGPL `libmpv-2.dll` and support 1-click in-app auto-update and restart via `nsh/updater`.
 
 ## Screens
 
@@ -73,7 +73,7 @@ node tools/mpv-windows/fetch.mjs         # fetch audited LGPL libmpv-2.dll into 
 nsh run                                  # launch desktop dev host with hot reload
 ```
 
-Release packages (signed Android APKs and the Windows x86_64 portable archive + update manifests) are built by GitHub Actions ([docs/release.md](docs/release.md)).
+Release packages (signed Android APKs and Windows x86_64 installer + portable archive + update manifests) are built by GitHub Actions ([docs/release.md](docs/release.md)).
 
 ## Layout
 

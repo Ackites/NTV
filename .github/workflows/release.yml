@@ -1,7 +1,7 @@
-# Builds the Android release APKs (signed with the release key) and the Windows x86_64 portable archive
-# (bundled with NTV's audited LGPL libmpv-2.dll and nsh/updater manifest), and drafts a GitHub release for
-# a version tag (v1.2.3). The draft is published by hand after reading it over. A manual run (workflow_dispatch)
-# builds the same way and only keeps the packages as workflow artifacts.
+# Builds the Android release APKs (signed with the release key) and the Windows x86_64 portable archive +
+# Inno Setup 6 installer (bundled with NTV's audited LGPL libmpv-2.dll and nsh/updater manifest), and drafts a
+# GitHub release for a version tag (v1.2.3). The draft is published by hand after reading it over. A manual run
+# (workflow_dispatch) builds the same way and only keeps the packages as workflow artifacts.
 #
 # Signing jobs run in the `release` environment, whose secrets only they can read and which should require approval (docs/release.md):
 #   secrets.ANDROID_KEYSTORE_BASE64     the PKCS12 keystore, Base64 encoded
@@ -92,7 +92,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Build Windows x86_64 portable archive
+    name: Build Windows x86_64 portable archive and installer
     runs-on: windows-latest
     environment: release
     steps:
@@ -122,6 +122,24 @@ jobs:
           if (-not $env:LIBCLANG_PATH -and (Test-Path "$llvm\libclang.dll")) {
             "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           }
+      - name: Verify Inno Setup 6 compiler
+        shell: pwsh
+        run: |
+          $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          $candidates = @(
+            $(if ($cmd) { $cmd.Source }),
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          $iscc = $candidates | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Error "::error::Inno Setup 6 (ISCC.exe) is required on windows-latest to build the Windows installer"
+            exit 1
+          }
+          $ver = (Get-Item $iscc).VersionInfo.ProductVersion
+          Write-Host "Using Inno Setup $ver ($iscc)"
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: The Rust dependency versions of Cargo.lock
         run: node tools/rust-lock.mjs
       - name: Type check (it also writes the runner workspace the third-party notices are read from)
@@ -137,13 +155,13 @@ jobs:
             node tools/mpv-windows/fetch.mjs --repo "$env:GITHUB_REPOSITORY" --no-sync-dev --force
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package Windows portable archive and updater manifest
+      - name: Package Windows portable archive, installer, and updater manifest
         shell: pwsh
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           NSH_UPDATER_KEY: ${{ secrets.NSH_UPDATER_KEY }}
         run: |
-          node tools/release-windows.mjs
+          node tools/release-windows.mjs --installer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

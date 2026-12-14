@@ -24,7 +24,7 @@
 安装包都在 [Releases](../../releases) 页，合并校验和在 `SHA256SUMS`：
 
 - **Android**（8.0 及以上）：`arm64-v8a` 适合几乎所有手机和平板，`armeabi-v7a` 给老的 32 位手机，`x86_64` 给模拟器。
-- **Windows**（Windows 10 1809+，64 位）：便携压缩包 `NTV-<版本>-windows-x86_64.zip`，解压后直接运行 `NTV\NTV.exe`（内置 LGPL `libmpv-2.dll`，支持经 `nsh/updater` 应用内更新）。
+- **Windows**（Windows 10 1809+，64 位）：当前用户安装程序 `NTV-<版本>-windows-x86_64-setup.exe`（免 UAC、开始菜单与可选桌面快捷方式、彻底干净卸载）或便携压缩包 `NTV-<版本>-windows-x86_64.zip`（解压后直接运行 `NTV\NTV.exe`）；两者均内置 LGPL `libmpv-2.dll`，支持经 `nsh/updater` 一键自动更新并重启。
 
 ## 界面
 
@@ -73,7 +73,7 @@ node tools/mpv-windows/fetch.mjs         # 拉取已审计的 LGPL libmpv-2.dll 
 nsh run                                  # 启动桌面开发宿主（支持热更新）
 ```
 
-正式包（签名的 Android APK 与 Windows x86_64 便携包及更新清单）由 GitHub Actions 构建（[docs_zh/release.md](docs_zh/release.md)）。
+正式包（签名的 Android APK 与 Windows x86_64 安装程序、便携包及更新清单）由 GitHub Actions 构建（[docs_zh/release.md](docs_zh/release.md)）。
 
 ## 目录
 

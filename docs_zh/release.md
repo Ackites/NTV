@@ -1,6 +1,6 @@
 # 发布
 
-正式版在 GitHub Actions 上构建（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）：推送版本标签后，在 `ubuntu-24.04` 上按 ABI 打出签名的 Android APK，在 `windows-latest` 上打出附带自编 LGPL `libmpv-2.dll` 的 Windows x86_64 便携压缩包，生成各平台更新清单与合并后的 `SHA256SUMS`，再建一个草稿 Release，说明取自 [`CHANGELOG.md`](../CHANGELOG.md) 里该版本的段落。草稿看过之后手动发布。
+正式版在 GitHub Actions 上构建（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）：推送版本标签后，在 `ubuntu-24.04` 上按 ABI 打出签名的 Android APK，在 `windows-latest` 上同时打出附带自编 LGPL `libmpv-2.dll` 的 Windows x86_64 Inno Setup 6 安装程序与便携压缩包，生成各平台更新清单与合并后的 `SHA256SUMS`，再建一个草稿 Release，说明取自 [`CHANGELOG.md`](../CHANGELOG.md) 里该版本的段落。草稿看过之后手动发布。
 
 ## 版本号
 
@@ -24,15 +24,16 @@
    ```
 
 5. `release` 环境要求审批时批准这次运行（见下文）。
-6. 在 Releases 里打开草稿：看一遍说明，装上与设备 ABI 相符的 Android APK 并解压试跑 Windows x86_64 便携包，走一遍 [testing.md](testing.md) 的回归清单，然后发布。草稿的说明要改，用 `gh release edit v1.2.0 --notes-file <文件>` 覆盖。
+6. 在 Releases 里打开草稿：看一遍说明，装上与设备 ABI 相符的 Android APK 并验证 Windows x86_64 安装程序（`-setup.exe`）或便携包，走一遍 [testing.md](testing.md) 的回归清单，然后发布。草稿的说明要改，用 `gh release edit v1.2.0 --notes-file <文件>` 覆盖。
 
 | 文件 | 用途 |
 |---|---|
 | `NTV-<版本>-arm64-v8a.apk` | 几乎所有 Android 手机和平板 |
 | `NTV-<版本>-armeabi-v7a.apk` | 老的 32 位 Android 手机 |
 | `NTV-<版本>-x86_64.apk` | Android 模拟器 |
+| `NTV-<版本>-windows-x86_64-setup.exe` | Windows 10 1809+（64 位）当前用户安装程序（`%LOCALAPPDATA%\Programs\NTV`，免 UAC，支持彻底卸载） |
 | `NTV-<版本>-windows-x86_64.zip` | Windows 10 1809+（64 位）便携版（内含 `NTV\NTV.exe` 与 `libmpv-2.dll`） |
-| `SHA256SUMS` | 全部 APK 与 Windows 压缩包的合并校验和（`sha256sum -c SHA256SUMS`） |
+| `SHA256SUMS` | 全部 APK 与 Windows 安装包/压缩包的合并校验和（`sha256sum -c SHA256SUMS`） |
 | `update.json` | Android 应用内更新清单（见下） |
 | `latest.json`、`latest.json.sig`、`notes.zh.md` | Windows `nsh/updater` 清单、可选 Ed25519 签名与中文更新说明（见下） |
 
@@ -54,8 +55,9 @@
 
 打包后的 Windows 桌面端使用 NSH 内置的 `nsh/updater`（`nsh.json` 里 `"updater": { "github": "Ackites/NTV" }`），读取 `releases/latest/download/latest.json`（配置了 `updater.publicKey` 时同时校验 `latest.json.sig`，中文界面自动拉取 `notes.zh.md`）。
 
-- `tools/release-windows.mjs` 调用 `nsh update-manifest --base-url https://github.com/Ackites/NTV/releases/download/v<版本>` 生成 `latest.json`（及从 `CHANGELOG.md` 拆出的 `notes.zh.md`、签名时的 `latest.json.sig`），把归档与说明链接固定到该版本标签，避免后续新版本覆盖正在进行的下载。
-- `nsh/updater` 会校验清单签名（配置了 `updater.publicKey` 时）以及压缩包的 SHA-256 与字节大小，在安装目录旁解压校验 `NTV/` 后就地替换目录内的全部文件（含 `NTV.exe` 与 `libmpv-2.dll`），支持「重启并安装」和「退出时安装」。若应用放在普通用户无写入权限的只读目录，`canInstall` 为 false，更新页会提供「前往下载」用浏览器打开下载链接。
+- `tools/release-windows.mjs` 调用 `nsh update-manifest --base-url https://github.com/Ackites/NTV/releases/download/v<版本>` 生成 `latest.json`（及从 `CHANGELOG.md` 拆出的 `notes.zh.md`、签名时的 `latest.json.sig`），统一指向 `NTV-<版本>-windows-x86_64.zip`，使便携版与安装版共用同一套就地更新流程（保留 Inno Setup 的 `unins000.*` 卸载器文件）。
+- 点击**更新**后立即显示下载进度（下载中可取消），校验清单签名（配置了 `updater.publicKey` 时）以及压缩包的 SHA-256 与字节大小，同步落盘原生持久化数据（`LibraryFiles.flushAll()`），在安装目录旁解压校验 `NTV/` 后就地替换目录内的全部文件（含 `NTV.exe` 与 `libmpv-2.dll`）并立即自动重启，无需二次点击。每次启动时由 `DesktopInstall.syncDisplayVersion` 在 `InstallLocation` 匹配当前可执行目录时同步更新系统「应用与功能」里的 `DisplayVersion`。若应用放在普通用户无写入权限的只读目录，`canInstall` 为 false，更新页会提供「前往下载」用浏览器打开下载链接。
+- Inno Setup 6 安装程序（`tools/windows/installer.iss`，内置英文与 `tools/windows/ChineseSimplified.isl` 简体中文界面）以当前用户权限安装至 `%LOCALAPPDATA%\Programs\NTV`（`PrivilegesRequired=lowest`，无需 UAC 提权，确保 `canInstall` 为 true）。卸载时会执行 `NTV.exe --nsh-unregister`，清除整个安装目录（含后续 `.zip` 自动更新新增的文件）、更新器残留、快捷方式、系统应用列表条目、NTV 独占的 `.torrent` ProgID（`com.ntv.app.1`）、带路径守卫的 `stremio`/`magnet` 协议及开机自启 `Run\com.ntv.app`（仅当仍指向 `{app}\NTV.exe` 时才删除）以及 `%LOCALAPPDATA%\com.ntv.app` 全部缓存，随后调用 `SHChangeNotify` 刷新资源管理器。漫游用户数据（`%APPDATA%\com.ntv.app`）在卸载对话框中默认勾选删除（交互卸载取消勾选或静默卸载传 `/KEEPDATA` 即可保留）；`%USERPROFILE%\Downloads\NTV` 中的用户备份导出绝不触碰。
 - 由于 `latest` 自动跳过草稿与预发布，`mpv-windows` 预发布不会干扰应用更新。
 - 开发模式（`nsh run`）下 `shellInfo().version` 为空，关于页不显示应用更新入口。
 
@@ -128,10 +130,11 @@ node tools/release-android.mjs --install --serial <id> # adb 连着多台设备�
 
 ### Windows
 
-`tools/release-windows.mjs` 需在 Windows（本机 x86_64 或 `windows-latest` CI）上运行：它在打包前后核对 `Cargo.lock`，通过 `tools/mpv-windows/audit.mjs` 严格审计 LGPL `libmpv-2.dll`（拒绝 GPL 构建），重新生成第三方声明（`tools/licenses.mjs`），运行 `nsh package --target windows`，把 `libmpv-2.dll` 放到 `NTV.exe` 同级并确定性打包为带单一顶层 `NTV/` 目录的 `build/NTV-<版本>-windows-x86_64.zip`（满足 `nsh/updater` 替换要求），写出 `build/SHA256SUMS`，并调用 `nsh update-manifest` 生成 `build/latest.json`（及 `notes.zh.md` 与签名时的 `latest.json.sig`）。
+`tools/release-windows.mjs` 需在 Windows（本机 x86_64 或 `windows-latest` CI）上运行：它在打包前后核对 `Cargo.lock`，通过 `tools/mpv-windows/audit.mjs` 严格审计 LGPL `libmpv-2.dll`（拒绝 GPL 构建），重新生成第三方声明（`tools/licenses.mjs`），运行 `nsh package --target windows`，把 `libmpv-2.dll` 放到 `NTV.exe` 同级并确定性打包为带单一顶层 `NTV/` 目录的 `build/NTV-<版本>-windows-x86_64.zip`（满足 `nsh/updater` 替换要求），使用 Inno Setup 6（`ISCC.exe`）编译 `tools/windows/installer.iss` 生成 `build/NTV-<版本>-windows-x86_64-setup.exe`，写出覆盖两份产物的 `build/SHA256SUMS`，并调用 `nsh update-manifest` 生成 `build/latest.json`（及 `notes.zh.md` 与签名时的 `latest.json.sig`）。
 
 ```sh
 node tools/mpv-windows/fetch.mjs                       # 拉取已审计的 LGPL libmpv-2.dll 到 .nsh/mpv-windows/
-node tools/release-windows.mjs                         # 打包 build/NTV-<版本>-windows-x86_64.zip + latest.json + SHA256SUMS
+node tools/release-windows.mjs --installer             # 打包 .zip + -setup.exe（要求 Inno Setup 6 ISCC.exe）+ latest.json + SHA256SUMS
+node tools/release-windows.mjs --no-installer          # 本地仅打便携 .zip，跳过安装程序
 node tools/release-windows.mjs --mpv path/to/ntv-libmpv-windows-x86_64.zip  # 指定本地 LGPL DLL 或归档
 ```

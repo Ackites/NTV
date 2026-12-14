@@ -10,6 +10,7 @@ Windows, macOS and Linux all work and run the same commands. The commands in the
 | Rust | Pinned in `rust-toolchain.toml` | Install [rustup](https://rustup.rs): the first cargo command in the repository installs the toolchain with rustfmt, clippy and the three Android targets (plus the native MSVC target on Windows) |
 | MSVC Build Tools | Visual Studio 2022 C++ tools | Required on Windows for building the native desktop host and runner (`x86_64-pc-windows-msvc`) |
 | WebView2 Runtime | Preinstalled on Windows 10/11 | Used by NSH web views (e.g. Stremio add-on configuration) on Windows |
+| Inno Setup | 6.6+ (`ISCC.exe`) | Only when building the Windows `.exe` installer locally (`tools/release-windows.mjs --installer`, `winget install -e --id JRSoftware.InnoSetup`; preinstalled on GitHub Actions `windows-latest`) |
 | Android SDK | `platforms;android-36`, `build-tools;36.0.0`, `platform-tools`, `ndk;27.1.12297006` | Needed for Android builds; `ANDROID_HOME` pointing at the SDK (Android Studio's default place is found without it); the NDK is the one the release builds use |
 | JDK | 17 | Needed for Android builds; `JAVA_HOME`, or `java` and `javac` on the PATH: builds the player's Java glue and signs |
 | libclang | | For QuickJS's bindgen (nsh's UI runtime and the plugin runtime share this QuickJS). Linux: `libclang-dev` (Debian, Ubuntu) or `clang-devel` (Fedora); macOS: Xcode's command line tools; Windows: LLVM (`winget install LLVM.LLVM`), with `LIBCLANG_PATH` set to its `bin` when bindgen does not find it |

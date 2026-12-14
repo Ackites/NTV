@@ -10,6 +10,7 @@ Windows、macOS、Linux 都可以开发，命令相同。文档里的命令按 P
 | Rust | 由 `rust-toolchain.toml` 锁定 | 装好 [rustup](https://rustup.rs) 即可：在仓库里第一次运行 cargo 时会自动装上这个工具链，连同 rustfmt、clippy 和三个 Android 目标（Windows 上同时使用本机 MSVC 目标） |
 | MSVC 生成工具 | Visual Studio 2022 C++ 工具集 | Windows 上编译本地桌面宿主与运行器（`x86_64-pc-windows-msvc`）时需要 |
 | WebView2 运行时 | Windows 10/11 预装 | Windows 上 NSH 网页视图（如 Stremio 扩展配置页）使用 |
+| Inno Setup | 6.6+（`ISCC.exe`） | 仅本地构建 Windows `.exe` 安装程序时需要（`tools/release-windows.mjs --installer`，`winget install -e --id JRSoftware.InnoSetup`；GitHub Actions `windows-latest` 已预装） |
 | Android SDK | `platforms;android-36`、`build-tools;36.0.0`、`platform-tools`、`ndk;27.1.12297006` | 仅 Android 构建需要；`ANDROID_HOME` 指向 SDK（装在 Android Studio 默认位置时可不设）；NDK 与发布构建用的一致 |
 | JDK | 17 | 仅 Android 构建需要；`JAVA_HOME`，或 PATH 上有 `java` 与 `javac`：编译播放器的 Java 胶水、签名 |
 | libclang | | QuickJS 的 bindgen 需要（nsh 的界面运行时与插件运行时共用这份 QuickJS）。Linux：`libclang-dev`（Debian、Ubuntu）或 `clang-devel`（Fedora）；macOS：Xcode 命令行工具自带；Windows：LLVM（`winget install LLVM.LLVM`），bindgen 找不到时把 `LIBCLANG_PATH` 设成它的 `bin` |

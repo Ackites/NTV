@@ -1,6 +1,7 @@
-// Builds the Windows x86_64 portable release archive (`build/NTV-<version>-windows-x86_64.zip`),
-// bundles the audited LGPL `libmpv-2.dll` beside `<name>.exe`, generates `SHA256SUMS`, and writes
-// the `nsh/updater` manifest (`latest.json`, optional `latest.json.sig`, and `notes.zh.md`).
+// Builds the Windows x86_64 portable release archive (`build/NTV-<version>-windows-x86_64.zip`)
+// and Inno Setup 6 per-user installer (`build/NTV-<version>-windows-x86_64-setup.exe`), bundles the
+// audited LGPL `libmpv-2.dll` beside `<name>.exe`, generates `SHA256SUMS`, and writes the
+// `nsh/updater` manifest (`latest.json`, optional `latest.json.sig`, and `notes.zh.md`).
 //
 // `build/` is emptied first and `.nsh/release/windows` staging is removed in finally (Rust caches stay).
 // Release builds NEVER allow a GPL `libmpv-2.dll`: `auditWindowsLibmpv` runs strictly before packing.
@@ -8,7 +9,8 @@
 // `NSH_UPDATER_KEY` (secret contents, written to a temp file and removed on exit), or `keys/ntv-updater.secret`.
 //
 // Usage: node tools/release-windows.mjs [--mpv <dll-or-zip>] [--fetch-mpv] [--tag <vX.Y.Z>]
-//                                       [--updater-key <secret-file>] [--out <dir>] [--skip-notices]
+//                                       [--installer | --no-installer] [--updater-key <secret-file>]
+//                                       [--out <dir>] [--skip-notices]
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -31,6 +33,75 @@ import { auditWindowsLibmpv, readDllOrArchive } from "./mpv-windows/audit.mjs";
 import { ensureWindowsLibmpv, WINDOWS_MPV_CACHE_DLL } from "./mpv-windows/fetch.mjs";
 import { splitReleaseNotes } from "./release-notes.mjs";
 import { checkLock } from "./rust-lock.mjs";
+
+const INSTALLER_SCRIPT = path.join(repo, "tools", "windows", "installer.iss");
+
+/** Locates Inno Setup 6's `ISCC.exe` from `ISCC`, `PATH`, or standard install directories. */
+function findIscc() {
+  const candidates = [];
+  if (process.env.ISCC) candidates.push(process.env.ISCC);
+  for (const dir of (process.env.PATH || "").split(path.delimiter).filter(Boolean)) {
+    candidates.push(path.join(dir, "ISCC.exe"));
+  }
+  const programFilesX86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+  const programFiles = process.env.ProgramFiles || "C:\\Program Files";
+  const localAppData = process.env.LOCALAPPDATA || "";
+  candidates.push(
+    path.join(programFilesX86, "Inno Setup 6", "ISCC.exe"),
+    path.join(programFiles, "Inno Setup 6", "ISCC.exe"),
+  );
+  if (localAppData) {
+    candidates.push(path.join(localAppData, "Programs", "Inno Setup 6", "ISCC.exe"));
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return path.resolve(candidate);
+  }
+  return null;
+}
+
+/** Converts a semver string (e.g. `1.2.0-rc.1`) to a 4-part numeric Windows VersionInfo string (`1.2.0.0`). */
+function toNumericWindowsVersion(version) {
+  const core = String(version).split("-")[0].split("+")[0];
+  const parts = core
+    .split(".")
+    .slice(0, 4)
+    .map((p) => (/^\d+$/.test(p) ? Number(p) : 0));
+  while (parts.length < 4) parts.push(0);
+  return parts.join(".");
+}
+
+/** Compiles `tools/windows/installer.iss` against the staged `NTV/` directory containing `libmpv-2.dll`. */
+function buildWindowsInstaller({ iscc, app, packagedDir, buildDir, env }) {
+  if (!existsSync(INSTALLER_SCRIPT)) {
+    throw new Error(`Inno Setup script not found: ${path.relative(repo, INSTALLER_SCRIPT)}`);
+  }
+  const iconPath = path.join(packagedDir, "nsh", "icon.ico");
+  if (!existsSync(iconPath)) {
+    throw new Error(`Staged installer icon missing: ${path.relative(repo, iconPath)}`);
+  }
+  const setupBaseName = `${app.name}-${app.version}-windows-x86_64-setup`;
+  const setupPath = path.join(buildDir, `${setupBaseName}.exe`);
+  run(
+    iscc,
+    [
+      "/Qp",
+      `/DAppName=${app.name}`,
+      `/DAppId=${app.id}`,
+      `/DAppVersion=${app.version}`,
+      `/DAppNumericVersion=${toNumericWindowsVersion(app.version)}`,
+      `/DSourceDir=${packagedDir}`,
+      `/DOutputDir=${buildDir}`,
+      `/DOutputBaseFilename=${setupBaseName}`,
+      `/DAppIcon=${iconPath}`,
+      INSTALLER_SCRIPT,
+    ],
+    { cwd: repo, env },
+  );
+  if (!existsSync(setupPath) || statSync(setupPath).size === 0) {
+    throw new Error(`ISCC.exe did not produce ${path.basename(setupPath)}`);
+  }
+  return setupPath;
+}
 
 /** Recursively collects `{ name, data, deflate }` entries under `rootDir` prefixed by `prefix/`. */
 function collectZipEntries(rootDir, prefix) {
@@ -154,14 +225,32 @@ main(async () => {
       mpv: { type: "string" },
       "fetch-mpv": { type: "boolean", default: false },
       tag: { type: "string" },
+      installer: { type: "boolean", default: false },
+      "no-installer": { type: "boolean", default: false },
       "updater-key": { type: "string", default: path.join(repo, "keys", "ntv-updater.secret") },
       out: { type: "string", default: path.join(repo, "build") },
       "skip-notices": { type: "boolean", default: false },
     },
   });
+  if (values.installer && values["no-installer"]) {
+    throw new Error("cannot pass both --installer and --no-installer");
+  }
 
   const app = JSON.parse(readFileSync(path.join(repo, "nsh.json"), "utf8"));
-  if (!app.name || !app.version) throw new Error("nsh.json needs name and version");
+  if (!app.id || !app.name || !app.version) throw new Error("nsh.json needs id, name and version");
+
+  const requireInstaller = values.installer || (Boolean(process.env.CI) && !values["no-installer"]);
+  const iscc = values["no-installer"] ? null : findIscc();
+  if (requireInstaller && !iscc) {
+    throw new Error(
+      "Inno Setup 6 (ISCC.exe) not found: install via `winget install -e --id JRSoftware.InnoSetup` " +
+        "or set ISCC=<path-to-ISCC.exe> (pass --no-installer for a zip-only local build)",
+    );
+  }
+  if (!values["no-installer"] && !iscc) {
+    console.warn("warning: Inno Setup 6 (ISCC.exe) not found; skipping .exe installer (pass --installer to require it)");
+  }
+
   const cli = nsh();
   const env = { ...process.env };
   // Default LLVM path on Windows for QuickJS's bindgen when not already set
@@ -186,6 +275,7 @@ main(async () => {
 
   const archiveName = `${app.name}-${app.version}-windows-x86_64.zip`;
   const archivePath = path.join(buildDir, archiveName);
+  let setupPath = null;
   try {
     run(cli.bin, ["package", "--target", "windows", "--out", staging], { cwd: repo, env });
 
@@ -195,7 +285,8 @@ main(async () => {
       throw new Error(`nsh package --target windows did not produce ${path.relative(repo, exePath)}`);
     }
 
-    // Place the audited LGPL libmpv-2.dll directly beside <name>.exe and re-zip deterministically.
+    // Place the audited LGPL libmpv-2.dll directly beside <name>.exe, pack the portable zip,
+    // and compile our custom Inno Setup 6 installer from the exact same staged directory.
     const bundledDll = path.join(packagedDir, "libmpv-2.dll");
     writeFileSync(bundledDll, mpv.dll);
     const entries = collectZipEntries(packagedDir, app.name);
@@ -203,15 +294,28 @@ main(async () => {
 
     const entryCount = verifyPortableArchive(archivePath, app.name, Boolean(app.updater?.github || app.updater?.url));
     console.log(`packed ${archiveName} (${entryCount} files, libmpv-2.dll beside ${app.name}.exe)`);
+
+    if (iscc) {
+      setupPath = buildWindowsInstaller({ iscc, app, packagedDir, buildDir, env });
+      console.log(`built ${path.basename(setupPath)} via ${iscc}`);
+    }
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
 
   checkLock();
 
-  const sha = createHash("sha256").update(readFileSync(archivePath)).digest("hex");
-  writeFileSync(path.join(buildDir, "SHA256SUMS"), `${sha}  ${archiveName}\n`);
+  const artifacts = [archivePath, ...(setupPath ? [setupPath] : [])].sort((a, b) =>
+    path.basename(a).localeCompare(path.basename(b), "en"),
+  );
+  const checksumLines = artifacts.map((filePath) => {
+    const sha = createHash("sha256").update(readFileSync(filePath)).digest("hex");
+    return `${sha}  ${path.basename(filePath)}`;
+  });
+  writeFileSync(path.join(buildDir, "SHA256SUMS"), `${checksumLines.join("\n")}\n`);
 
+  // Keep `latest.json` pointing to the portable `.zip` so both portable and installed users
+  // share identical in-place `nsh/updater` updates without touching `unins000.*`.
   const manifestFiles = writeDesktopUpdaterManifest({
     cli,
     app,
@@ -223,7 +327,9 @@ main(async () => {
   });
 
   console.log("windows release packages:");
-  console.log(`  ${path.relative(repo, archivePath) || archivePath} (${(statSync(archivePath).size / 1024 / 1024).toFixed(1)} MB)`);
+  for (const filePath of artifacts) {
+    console.log(`  ${path.relative(repo, filePath) || filePath} (${(statSync(filePath).size / 1024 / 1024).toFixed(1)} MB)`);
+  }
   console.log(`  ${path.relative(repo, path.join(buildDir, "SHA256SUMS")) || "SHA256SUMS"}`);
   for (const file of manifestFiles) {
     console.log(`  ${path.relative(repo, path.join(buildDir, file)) || file}`);
