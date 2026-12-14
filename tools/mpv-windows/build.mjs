@@ -75,15 +75,40 @@ function clonePinned(name, dep, srcDir) {
   run("git", ["-C", dest, "-c", "core.autocrlf=false", "checkout", "--quiet", "FETCH_HEAD"]);
 }
 
-/** Downloads and unpacks GNU libiconv tarball into `srcDir/libiconv`. */
+/** Pinned SHA-256 of GNU libiconv 1.18 tarball (verified against mirrors.kernel.org). */
+const LIBICONV_SHA256 = "3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8";
+
+/** Downloads, SHA-256-verifies, and unpacks GNU libiconv tarball into `srcDir/libiconv`. */
 async function fetchLibiconv(srcDir) {
   const dest = path.join(srcDir, "libiconv");
   if (existsSync(dest)) return;
   console.log(`==> downloading libiconv ${LIBICONV.version}`);
   const tarball = path.join(srcDir, `libiconv-${LIBICONV.version}.tar.gz`);
-  const response = await fetch(LIBICONV.url);
-  if (!response.ok) throw new Error(`failed to download ${LIBICONV.url}: HTTP ${response.status}`);
-  writeFileSync(tarball, Buffer.from(await response.arrayBuffer()));
+  const urls = [
+    `https://mirrors.kernel.org/gnu/libiconv/libiconv-${LIBICONV.version}.tar.gz`,
+    `https://ftpmirror.gnu.org/libiconv/libiconv-${LIBICONV.version}.tar.gz`,
+    LIBICONV.url,
+  ];
+  let bytes = null;
+  let lastError = null;
+  for (const url of urls) {
+    try {
+      const response = await fetch(url, { headers: { "User-Agent": "NTV-mpv-windows-builder" } });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const candidate = Buffer.from(await response.arrayBuffer());
+      const actual = sha256Hex(candidate);
+      if (actual !== LIBICONV_SHA256) {
+        throw new Error(`SHA-256 mismatch: expected ${LIBICONV_SHA256}, got ${actual}`);
+      }
+      bytes = candidate;
+      break;
+    } catch (e) {
+      lastError = `${url}: ${e instanceof Error ? e.message : String(e)}`;
+      console.warn(`  mirror failed (${lastError})`);
+    }
+  }
+  if (!bytes) throw new Error(`failed to download libiconv ${LIBICONV.version}: ${lastError}`);
+  writeFileSync(tarball, bytes);
   mkdirSync(dest, { recursive: true });
   run("tar", ["-xzf", tarball, "-C", dest, "--strip-components=1"]);
   rmSync(tarball, { force: true });
