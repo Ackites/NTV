@@ -104,6 +104,8 @@ ar = '${AR}'
 nm = '${NM}'
 strip = '${STRIP}'
 windres = '${WINDRES}'
+dlltool = '${TOOLCHAIN_BIN}/${TRIPLE}-dlltool'
+nasm = 'nasm'
 pkg-config = 'pkg-config'
 
 [host_machine]
