@@ -143,6 +143,42 @@ export const DOUBAN_NETWORK = {
       },
     };
   },
+  [`${DOUBAN}/movie/recommend*`]: (request: { url: string }) => {
+    const tags = new URL(request.url).searchParams.get("tags") ?? "movie";
+    return {
+      body: {
+        total: 1,
+        items: [
+          {
+            id: `rec-movie-${tags}`,
+            type: "movie",
+            title: `片-${tags}`,
+            card_subtitle: "2024 / 美国 / 动作",
+            rating: { count: 100, value: 8.5 },
+            pic: { large: "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p1.jpg" },
+          },
+        ],
+      },
+    };
+  },
+  [`${DOUBAN}/tv/recommend*`]: (request: { url: string }) => {
+    const tags = new URL(request.url).searchParams.get("tags") ?? "tv";
+    return {
+      body: {
+        total: 1,
+        items: [
+          {
+            id: `rec-tv-${tags}`,
+            type: "tv",
+            title: `剧-${tags}`,
+            card_subtitle: "2024 / 中国大陆 / 剧情",
+            rating: { count: 100, value: 8.5 },
+            pic: { large: "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p1.jpg" },
+          },
+        ],
+      },
+    };
+  },
   [`${DOUBAN}/movie/1292052`]: { body: shawshank() },
   [`${DOUBAN}/movie/1292052/recommendations`]: {
     body: [

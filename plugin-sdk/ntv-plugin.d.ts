@@ -151,7 +151,7 @@ declare namespace NTV {
   type IconName =
     | "home" | "search" | "user" | "play" | "pause" | "star" | "history" | "refresh" | "grid" | "list"
     | "server" | "gear" | "alert" | "more" | "tv" | "film" | "clapper" | "sparkles" | "mic" | "heart"
-    | "sun" | "bolt" | "rocket" | "smile" | "ghost" | "globe";
+    | "sun" | "bolt" | "rocket" | "smile" | "ghost" | "globe" | "lock";
 
   // ---------- The playback source: source ----------
 

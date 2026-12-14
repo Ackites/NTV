@@ -72,10 +72,10 @@ Normalization: a section without `id` or `title` or without content (a media lay
 
 ### Icon names
 
-`home` `search` `user` `play` `pause` `star` `history` `refresh` `grid` `list` `server` `gear` `alert` `more`
+`home` `search` `user` `play` `pause` `star` `history` `refresh` `grid` `list` `server` `gear` `alert` `more` `lock`
 `tv` `film` `clapper` `sparkles` `mic` `heart` `sun` `bolt` `rocket` `smile` `ghost` `globe`
 
-Common for categories: `tv` (series), `film` / `clapper` (movies), `sparkles` (animation), `mic` (variety), `heart` (romance, K-drama), `sun` (J-drama), `bolt` (action), `rocket` (sci-fi), `smile` (comedy), `ghost` (horror), `globe` (documentary, regions).
+Common for categories: `tv` (series), `film` / `clapper` (movies), `sparkles` (animation), `mic` (variety), `heart` (romance, K-drama), `sun` (J-drama), `bolt` (action), `rocket` (sci-fi), `smile` (comedy), `search` (mystery), `lock` (crime), `ghost` (horror), `globe` (documentary, regions).
 
 ## Entries `Media`
 

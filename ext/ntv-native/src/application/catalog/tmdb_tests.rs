@@ -20,6 +20,61 @@ const COLLECTION: &str = r#"{"id":10,"name":"示例系列","parts":[
     {"id":1,"title":"第一部","release_date":"1999-03-31","poster_path":"/a.jpg","vote_average":8.7,"vote_count":100},
     {"id":3,"title":"未定档","release_date":"","poster_path":null,"vote_average":0,"vote_count":0}
 ]}"#;
+const TV_AGGREGATE: &str = r#"{
+    "id": 9001,
+    "name": "示例剧集",
+    "original_name": "Sample Series",
+    "first_air_date": "2020-01-01",
+    "status": "Returning Series",
+    "type": "Miniseries",
+    "original_language": "en",
+    "number_of_seasons": 2,
+    "number_of_episodes": 16,
+    "vote_average": 8.4,
+    "vote_count": 1500,
+    "episode_run_time": [],
+    "last_episode_to_air": { "season_number": 2, "episode_number": 4, "name": "风暴", "air_date": "2025-10-01", "runtime": 52 },
+    "next_episode_to_air": { "season_number": 2, "episode_number": 5, "name": "黎明", "air_date": "2025-10-08", "runtime": 55 },
+    "created_by": [],
+    "genres": [{ "id": 10765, "name": "Sci-Fi & Fantasy" }],
+    "content_ratings": { "results": [{ "iso_3166_1": "US", "rating": "TV-MA" }] },
+    "aggregate_credits": {
+        "cast": [
+            { "name": "甲演员", "profile_path": "/p1.jpg", "roles": [{ "character": "主角", "episode_count": 16 }] },
+            { "name": "乙演员", "profile_path": "/p2.jpg", "roles": [{ "character": "配角", "episode_count": 8 }] }
+        ],
+        "crew": [
+            { "id": 10, "name": "丙导演", "profile_path": "/d1.jpg", "jobs": [{ "job": "Director" }] },
+            { "id": 10, "name": "丙导演", "profile_path": "/d1.jpg", "jobs": [{ "job": "Executive Producer" }] },
+            { "id": 11, "name": "丁监制", "profile_path": "/d2.jpg", "jobs": [{ "job": "Executive Producer" }] }
+        ]
+    }
+}"#;
+const MOVIE_CERT_FALLBACK: &str = r#"{
+    "id": 9002,
+    "title": "示例电影",
+    "original_title": "Sample Movie",
+    "release_date": "2024-06-01",
+    "status": "Released",
+    "original_language": "en",
+    "runtime": 115,
+    "vote_average": 7.8,
+    "vote_count": 2500,
+    "genres": [{ "id": 878, "name": "科幻" }],
+    "release_dates": {
+        "results": [
+            { "iso_3166_1": "DE", "release_dates": [{ "certification": "16", "type": 3 }] },
+            { "iso_3166_1": "US", "release_dates": [{ "certification": "R", "type": 3 }] }
+        ]
+    },
+    "images": {
+        "backdrops": [
+            { "file_path": "/en1.jpg", "iso_639_1": "en" },
+            { "file_path": "/zh1.jpg", "iso_639_1": "zh" }
+        ],
+        "logos": []
+    }
+}"#;
 
 #[derive(Default)]
 struct Fixtures {
@@ -61,6 +116,11 @@ impl Fetcher for Fixtures {
                 ..Default::default()
             },
             (None, None) if path == "/collection/10" => Reply::text(COLLECTION),
+            (None, None) if path == "/tv/9001" => Reply::text(TV_AGGREGATE),
+            (None, None) if path == "/movie/9002" => Reply::text(MOVIE_CERT_FALLBACK),
+            (None, None) if path == "/discover/movie" || path == "/discover/tv" => {
+                Reply::text(fixture("tmdb/movie-popular.json"))
+            }
             (None, Some(name)) => Reply::text(fixture(&format!("tmdb/{name}.json"))),
             (None, None) => Reply {
                 status: 404,
@@ -98,22 +158,73 @@ fn manifest_declares_token_setting() {
 fn home_sections_are_listed() {
     let (_, s) = services();
     let sections = block_on(home(&tmdb(), s)).unwrap();
+    assert_eq!(sections.len(), 12);
     assert_eq!(
         (sections[0].id.as_str(), sections[0].layout),
         ("trending_day", SectionLayout::Hero)
     );
-    let tiles = &sections[1];
-    assert_eq!((tiles.layout, tiles.tiles.len()), (SectionLayout::Tiles, 6));
-    assert!(
-        tiles
-            .tiles
-            .iter()
-            .all(|t| t.icon.is_some() && t.list.starts_with("genre_"))
+    let movie_tiles = &sections[1];
+    assert_eq!(
+        (
+            movie_tiles.title.as_str(),
+            movie_tiles.layout,
+            movie_tiles.tiles.len()
+        ),
+        ("电影分类", SectionLayout::Tiles, 9)
     );
     assert!(
-        sections[2..]
+        movie_tiles
+            .tiles
             .iter()
+            .all(|t| t.icon.is_some() && t.list.starts_with("genre_movie_"))
+    );
+    let tv_tiles = &sections[4];
+    assert_eq!(
+        (
+            tv_tiles.title.as_str(),
+            tv_tiles.layout,
+            tv_tiles.tiles.len()
+        ),
+        ("剧集分类", SectionLayout::Tiles, 8)
+    );
+    assert_eq!(
+        (
+            tv_tiles.tiles[0].title.as_str(),
+            tv_tiles.tiles[0].list.as_str()
+        ),
+        ("国产剧", "tv_region_cn")
+    );
+    assert!(
+        sections[2..4]
+            .iter()
+            .chain(sections[5..].iter())
             .all(|s| s.layout == SectionLayout::Posters && s.list.is_some())
+    );
+}
+
+#[test]
+fn dynamic_genre_and_tv_region_lists_hit_discover() {
+    let (f, s) = services();
+    let movies = block_on(list(&tmdb(), s.clone(), "genre_movie_18", 1)).unwrap();
+    assert_eq!(movies.items.len(), 20);
+    assert!(movies.items.iter().all(|m| m.kind == MediaKind::Movie));
+    assert!(
+        f.requests.borrow()[0]
+            .contains("/discover/movie?with_genres=18&sort_by=popularity.desc&page=1")
+    );
+
+    let shows = block_on(list(&tmdb(), s.clone(), "genre_tv_10765", 2)).unwrap();
+    assert!(shows.items.iter().all(|m| m.kind == MediaKind::Tv));
+    assert!(
+        f.requests.borrow()[1]
+            .contains("/discover/tv?with_genres=10765&sort_by=popularity.desc&page=2")
+    );
+
+    let kr = block_on(list(&tmdb(), s, "tv_region_kr", 1)).unwrap();
+    assert!(kr.items.iter().all(|m| m.kind == MediaKind::Tv));
+    assert!(
+        f.requests.borrow()[2]
+            .contains("/discover/tv?with_origin_country=KR&sort_by=popularity.desc&page=1")
     );
 }
 
@@ -170,6 +281,7 @@ fn movie_detail() {
         (d.directors[0].name.as_str(), d.directors[0].role.as_deref()),
         ("弗兰克·德拉邦特", Some("导演"))
     );
+    assert_eq!(d.cast.len(), 24);
     assert_eq!(d.cast[0].role.as_deref(), Some("Andy Dufresne"));
     assert_eq!(
         (
@@ -185,15 +297,19 @@ fn movie_detail() {
             .as_deref()
             .is_some_and(|l| l.contains("/w500/"))
     );
-    assert!(!d.backdrops.is_empty() && d.backdrops.len() <= 12);
+    assert_eq!(d.backdrops.len(), 20);
     assert_eq!(d.media.backdrop.as_deref(), Some(d.backdrops[0].as_str()));
     assert_eq!(
         d.sections.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
-        ["overview", "people", "facts", "stills", "related"]
+        ["overview", "people", "facts", "genres", "stills", "related"]
     );
     assert_eq!(
         facts_of(&d.sections[2]),
         [
+            ("原名", "The Shawshank Redemption"),
+            ("宣传语", "恐惧会将你囚禁，希望则能让你获得自由。"),
+            ("评价热度", "3.2 万人评分"),
+            ("编剧", "弗兰克·德拉邦特"),
             ("上映日期", "1994-09-23"),
             ("状态", "已上映"),
             ("原始语言", "英语"),
@@ -201,6 +317,25 @@ fn movie_detail() {
             ("预算", "2500 万美元"),
             ("票房", "2834 万美元"),
         ]
+    );
+    let genres = &d.sections[3];
+    assert_eq!(
+        (genres.title.as_str(), genres.layout, genres.tiles.len()),
+        ("所属类型", SectionLayout::Tiles, 2)
+    );
+    assert_eq!(
+        (
+            genres.tiles[0].title.as_str(),
+            genres.tiles[0].list.as_str()
+        ),
+        ("剧情", "genre_movie_18")
+    );
+    assert_eq!(
+        (
+            genres.tiles[1].title.as_str(),
+            genres.tiles[1].list.as_str()
+        ),
+        ("犯罪", "genre_movie_80")
     );
 }
 
@@ -217,8 +352,12 @@ fn english_asks_tmdb_in_english_and_labels_in_it() {
         )
     });
     assert_eq!(
-        (sections[0].title.as_str(), sections[1].title.as_str()),
-        ("Trending today", "Categories")
+        (
+            sections[0].title.as_str(),
+            sections[1].title.as_str(),
+            sections[4].title.as_str()
+        ),
+        ("Trending today", "Movie categories", "Series categories")
     );
     assert!(
         f.requests
@@ -235,6 +374,10 @@ fn english_asks_tmdb_in_english_and_labels_in_it() {
     assert_eq!(
         facts_of(&d.sections[2]),
         [
+            ("Original title", "The Shawshank Redemption"),
+            ("Tagline", "恐惧会将你囚禁，希望则能让你获得自由。"),
+            ("Ratings", "31.9K ratings"),
+            ("Writers", "弗兰克·德拉邦特"),
             ("Release date", "1994-09-23"),
             ("Status", "Released"),
             ("Original language", "English"),
@@ -243,6 +386,7 @@ fn english_asks_tmdb_in_english_and_labels_in_it() {
             ("Box office", "$28.3 million"),
         ]
     );
+    assert_eq!(d.sections[3].title, "Explore genres");
 }
 
 #[test]
@@ -254,9 +398,10 @@ fn tv_detail() {
             d.media.kind,
             d.media.title.as_str(),
             d.episode_count,
+            d.runtime.as_deref(),
             d.seasons.len()
         ),
-        (MediaKind::Tv, "权力的游戏", Some(73), 8)
+        (MediaKind::Tv, "权力的游戏", Some(73), Some("80分钟"), 8)
     );
     let s2 = &d.seasons[1];
     assert_eq!(
@@ -279,13 +424,74 @@ fn tv_detail() {
     assert_eq!(
         facts_of(&d.sections[2]),
         [
+            ("原名", "Game of Thrones"),
+            ("宣传语", "凛冬将至。"),
+            ("评价热度", "2.8 万人评分"),
+            ("剧集形态", "剧情剧"),
             ("首播", "2011-04-17"),
             ("状态", "已完结"),
-            ("原始语言", "英语"),
+            ("最近更新", "S8E6 · 铁王座 (2019-05-19)"),
             ("季数", "8 季"),
+            ("单集片长", "80分钟"),
+            ("原始语言", "英语"),
             ("电视网", "HBO"),
+            (
+                "出品公司",
+                "Television 360 / Generator Entertainment / Bighead Littlehead"
+            ),
         ]
     );
+    let genres = &d.sections[3];
+    assert_eq!(
+        (genres.id.as_str(), genres.tiles[0].list.as_str()),
+        ("genres", "genre_tv_10765")
+    );
+}
+
+#[test]
+fn tv_detail_uses_aggregate_credits_content_ratings_and_crew_fallback() {
+    let (f, s) = services();
+    let d = block_on(detail(&tmdb(), s, "tv/9001")).unwrap().unwrap();
+    assert!(f.requests.borrow()[0].contains("append_to_response=aggregate_credits,credits,images,translations,external_ids,content_ratings"));
+    assert_eq!(
+        d.directors
+            .iter()
+            .map(|p| (p.name.as_str(), p.role.as_deref()))
+            .collect::<Vec<_>>(),
+        [("丙导演", Some("导演")), ("丁监制", Some("监制"))]
+    );
+    assert_eq!(
+        d.cast
+            .iter()
+            .map(|p| (p.name.as_str(), p.role.as_deref()))
+            .collect::<Vec<_>>(),
+        [("甲演员", Some("主角")), ("乙演员", Some("配角"))]
+    );
+    let facts = facts_of(&d.sections[2]);
+    assert!(facts.contains(&("内容分级", "TV-MA")));
+    assert!(facts.contains(&("剧集形态", "迷你剧")));
+    assert!(facts.contains(&("最近更新", "S2E4 · 风暴 (2025-10-01)")));
+    assert!(facts.contains(&("下集播出", "S2E5 · 黎明 (2025-10-08)")));
+    assert!(facts.contains(&("单集片长", "52分钟")));
+}
+
+#[test]
+fn movie_detail_extracts_certification_and_falls_back_to_localized_backdrops() {
+    let (f, s) = services();
+    let d = block_on(detail(&tmdb(), s, "movie/9002")).unwrap().unwrap();
+    assert!(
+        f.requests.borrow()[0]
+            .contains("append_to_response=credits,images,translations,external_ids,release_dates")
+    );
+    assert_eq!(
+        d.backdrops,
+        [
+            "https://image.tmdb.org/t/p/w1280/en1.jpg",
+            "https://image.tmdb.org/t/p/w1280/zh1.jpg"
+        ]
+    );
+    let facts = facts_of(&d.sections[2]);
+    assert!(facts.contains(&("内容分级", "R")));
 }
 
 #[test]

@@ -35,9 +35,15 @@ impl Fetcher for Fixtures {
             "/subject_collection/tv_hot/items" => Some("collection-tv_hot"),
             "/subject_collection/movie_showing/items" => Some("collection-movie_showing"),
             "/movie/1292052" => Some("movie-1292052"),
-            "/movie/1292052/credits" => Some("movie-1292052-credits"),
+            "/movie/1292052/celebrities" => Some("movie-1292052-celebrities"),
             "/movie/1292052/photos" => Some("movie-1292052-photos"),
+            "/movie/1292052/rating" => Some("movie-1292052-rating"),
+            "/movie/1292052/awards" => Some("movie-1889243-awards"),
+            "/movie/1292052/interests" => Some("movie-1292052-interests"),
             "/tv/35235320" => Some("tv-35235320"),
+            "/tv/35235320/seasons" => Some("tv-25853071-seasons"),
+            "/movie/recommend" => Some("recommend-movie-scifi"),
+            "/tv/recommend" => Some("recommend-tv-domestic"),
             "/search/movie" => Some("search-movie"),
             "/movie/1292052/recommendations" => Some("movie-1292052-recommendations"),
             "/tv/35235320/recommendations" => Some("tv-35235320-recommendations"),
@@ -80,7 +86,7 @@ fn builtin_douban_manifest() {
 fn home_sections_are_listed() {
     let (_, s) = services();
     let sections = block_on(home(&douban(), s)).unwrap();
-    assert_eq!(sections.len(), 10);
+    assert_eq!(sections.len(), 17);
     assert_eq!(
         (
             sections[0].id.as_str(),
@@ -93,24 +99,69 @@ fn home_sections_are_listed() {
             Some("movie_real_time_hotest")
         )
     );
-    let tiles = &sections[1];
+    let movie_tiles = &sections[1];
     assert_eq!(
-        (tiles.title.as_str(), tiles.layout, tiles.tiles.len()),
-        ("分类", SectionLayout::Tiles, 6)
+        (
+            movie_tiles.title.as_str(),
+            movie_tiles.layout,
+            movie_tiles.tiles.len()
+        ),
+        ("电影分类", SectionLayout::Tiles, 8)
     );
     assert_eq!(
         (
-            tiles.tiles[0].title.as_str(),
-            tiles.tiles[0].icon.as_deref(),
-            tiles.tiles[0].list.as_str()
+            movie_tiles.tiles[0].title.as_str(),
+            movie_tiles.tiles[0].icon.as_deref(),
+            movie_tiles.tiles[0].list.as_str()
         ),
-        ("国产剧", Some("tv"), "tv_domestic")
+        ("动作", Some("bolt"), "rec:movie:action")
+    );
+    let tv_tiles = &sections[4];
+    assert_eq!(
+        (
+            tv_tiles.title.as_str(),
+            tv_tiles.layout,
+            tv_tiles.tiles.len()
+        ),
+        ("剧集分类", SectionLayout::Tiles, 8)
+    );
+    assert_eq!(
+        (
+            tv_tiles.tiles[0].title.as_str(),
+            tv_tiles.tiles[0].icon.as_deref(),
+            tv_tiles.tiles[0].list.as_str()
+        ),
+        ("国产剧", Some("tv"), "rec:tv:domestic")
     );
     assert!(
-        sections[2..]
+        sections[2..4]
             .iter()
+            .chain(sections[5..].iter())
             .all(|s| s.layout == SectionLayout::Posters && s.list.is_some())
     );
+}
+
+#[test]
+fn recommend_category_list_filters_charts_and_paginates() {
+    let (f, s) = services();
+    let movies = block_on(list(&douban(), s.clone(), "rec:movie:scifi", 1)).unwrap();
+    // Fixture has 5 items: index 0 is a `"chart"` banner and items 1..5 are real movies.
+    assert_eq!((movies.items.len(), movies.has_more), (4, true));
+    assert!(movies.items.iter().all(|m| m.kind == MediaKind::Movie));
+    assert_eq!(movies.items[0].title, "流浪地球");
+    assert!(
+        movies.items[0]
+            .overview
+            .as_deref()
+            .is_some_and(|o| !o.is_empty())
+    );
+    assert!(f.0.borrow()[0].contains("/movie/recommend?"));
+
+    let shows = block_on(list(&douban(), s, "rec:tv:domestic", 2)).unwrap();
+    assert_eq!((shows.items.len(), shows.has_more), (5, true));
+    assert!(shows.items.iter().all(|m| m.kind == MediaKind::Tv));
+    assert!(f.0.borrow()[1].contains("/tv/recommend?"));
+    assert!(f.0.borrow()[1].contains("start=20&count=20"));
 }
 
 #[test]
@@ -232,6 +283,7 @@ fn movie_detail() {
         ]
     );
     assert_eq!(d.ids.get("douban").map(String::as_str), Some("1292052"));
+    assert_eq!(d.cast.len(), 10);
     assert_eq!(
         (
             d.cast[0].name.as_str(),
@@ -258,6 +310,9 @@ fn movie_detail() {
             ("overview", Some(BuiltinSection::Overview)),
             ("people", Some(BuiltinSection::People)),
             ("facts", None),
+            ("awards", None),
+            ("collections", None),
+            ("comments", None),
             ("stills", Some(BuiltinSection::Stills)),
             ("related", Some(BuiltinSection::Related)),
         ]
@@ -265,15 +320,54 @@ fn movie_detail() {
     assert_eq!(
         facts_of(&d.sections[2]),
         [
-            ("又名", "月黑高飞(港) / 刺激1995(台) / 地狱诺言"),
+            ("原名", "The Shawshank Redemption"),
+            ("评价热度", "336.8 万人评分 · 581.1 万看过 · 52.4 万想看"),
+            ("口碑排名", "好于 99% 剧情片 / 好于 99% 犯罪片"),
+            ("榜单荣誉", "豆瓣电影Top250 第1名"),
             ("上映日期", "2026-08-28(中国大陆)"),
             ("语言", "英语"),
+            (
+                "又名",
+                "月黑高飞(港) / 刺激1995(台) / 地狱诺言 / 铁窗岁月 / 消香克的救赎"
+            ),
+            ("标签", "犯罪 / 越狱 / 励志 / 信念"),
         ]
     );
+    let awards = &d.sections[3];
+    assert_eq!(
+        (awards.title.as_str(), awards.layout, awards.facts.len()),
+        ("获奖记录", SectionLayout::Facts, 3)
+    );
+    assert_eq!(awards.facts[0].label, "第87届奥斯卡金像奖");
+    assert!(awards.facts[0].value.starts_with("最佳视觉效果（获奖）"));
+
+    let collections = &d.sections[4];
+    assert_eq!(
+        (
+            collections.title.as_str(),
+            collections.layout,
+            collections.tiles.len()
+        ),
+        ("所属榜单", SectionLayout::Tiles, 4)
+    );
+    assert_eq!(collections.tiles[0].list, "movie_top250");
+    assert_eq!(collections.tiles[1].list, "film_genre_46");
+
+    let comments = &d.sections[5];
+    assert_eq!(
+        (
+            comments.title.as_str(),
+            comments.layout,
+            comments.facts.len()
+        ),
+        ("热门短评", SectionLayout::Facts, 3)
+    );
+    assert_eq!(comments.facts[0].label, "如小果\n★★★★★");
+    assert!(comments.facts[0].value.contains("希望让你重获自由"));
 }
 
 #[test]
-fn tv_detail_survives_failed_credits_and_photos() {
+fn tv_detail_survives_failed_optional_endpoints_and_includes_seasons() {
     let (_, s) = services();
     let d = block_on(detail(&douban(), s, "tv/35235320"))
         .unwrap()
@@ -282,8 +376,33 @@ fn tv_detail_survives_failed_credits_and_photos() {
         (d.media.kind, d.media.title.as_str(), d.episode_count),
         (MediaKind::Tv, "两京十五日", Some(26))
     );
-    assert!(d.cast.is_empty() && d.backdrops.is_empty());
-    assert_eq!(d.sections[2].facts[1].label, "首播");
+    // Falls back to inline subject directors/actors when `/celebrities` returns 404.
+    assert_eq!(d.directors.len(), 1);
+    assert_eq!(d.directors[0].name, "张黎");
+    assert_eq!(d.cast.len(), 10);
+    assert_eq!(d.cast[0].name, "成毅");
+    assert!(d.backdrops.is_empty());
+
+    let seasons = d.sections.iter().find(|s| s.id == "seasons").unwrap();
+    assert_eq!(
+        (seasons.title.as_str(), seasons.layout, seasons.media.len()),
+        ("其他季", SectionLayout::Posters, 2)
+    );
+    assert_eq!(seasons.media[0].id, "tv/34937650");
+
+    let facts = d.sections.iter().find(|s| s.id == "facts").unwrap();
+    assert_eq!(
+        facts_of(facts),
+        [
+            ("评价热度", "暂无评分"),
+            ("榜单荣誉", "豆瓣2026最值得期待剧集 第8名 / 热门电视 第2名"),
+            ("播出进度", "更新至12集"),
+            ("单集片长", "45分钟"),
+            ("首播", "2026-11-20(中国大陆)"),
+            ("语言", "汉语普通话"),
+            ("又名", "River of No Return"),
+        ]
+    );
 }
 
 #[test]

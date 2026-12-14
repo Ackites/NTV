@@ -72,10 +72,10 @@ export const catalog = { home, list, detail, search, related };
 
 ### 图标名
 
-`home` `search` `user` `play` `pause` `star` `history` `refresh` `grid` `list` `server` `gear` `alert` `more`
+`home` `search` `user` `play` `pause` `star` `history` `refresh` `grid` `list` `server` `gear` `alert` `more` `lock`
 `tv` `film` `clapper` `sparkles` `mic` `heart` `sun` `bolt` `rocket` `smile` `ghost` `globe`
 
-分类常用：`tv`（电视剧）、`film` / `clapper`（电影）、`sparkles`（动画）、`mic`（综艺）、`heart`（爱情、韩剧）、`sun`（日剧）、`bolt`（动作）、`rocket`（科幻）、`smile`（喜剧）、`ghost`（恐怖）、`globe`（纪录片、地区）。
+分类常用：`tv`（电视剧）、`film` / `clapper`（电影）、`sparkles`（动画）、`mic`（综艺）、`heart`（爱情、韩剧）、`sun`（日剧）、`bolt`（动作）、`rocket`（科幻）、`smile`（喜剧）、`search`（悬疑）、`lock`（犯罪）、`ghost`（恐怖）、`globe`（纪录片、地区）。
 
 ## 条目 `Media`
 
