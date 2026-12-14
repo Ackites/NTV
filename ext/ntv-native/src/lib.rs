@@ -155,7 +155,7 @@ impl Plugins {
     /// Deletes a plugin's persisted storage (called on uninstall).
     pub async fn clear_storage(id: String) {
         worker::start(nsh_core::data_dir());
-        worker::post(move |storage| storage.clear(&id));
+        worker::clear_storage(&id);
     }
 }
 

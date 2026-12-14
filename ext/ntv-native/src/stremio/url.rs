@@ -4,8 +4,10 @@
 //! Security invariants:
 //! - Only `http://`, `https://`, and `stremio://` (normalized to `https://`) are accepted for
 //!   addon transport URLs; embedded credentials (`user:pass@host`) are rejected.
-//! - Loopback, link-local / cloud metadata, unspecified, multicast, broadcast, and private LAN
-//!   IPs/domains are blocked by default on both initial requests and redirect hops.
+//! - Link-local / cloud metadata, unspecified, multicast, broadcast, and private LAN IPs/domains
+//!   are always blocked on both initial requests and redirect hops. Loopback (`127.0.0.1`, `[::1]`,
+//!   `localhost`) is permitted on desktop builds for local Stremio addons and blocked on Android
+//!   ([`DEFAULT_ALLOW_LOOPBACK`]); remote addons may never redirect onto loopback.
 //! - [`redact_url`] masks all non-static config path segments and every query value, and
 //!   [`sanitize_error_text`] scrubs embedded raw URLs and secret segments from error strings so
 //!   debrid API keys and addon config tokens never appear in UI, logs, or error messages.
@@ -22,6 +24,10 @@ use crate::i18n::tr;
 
 /// Placeholder used in place of redacted path segments and query token values.
 pub const REDACTED: &str = "[redacted]";
+
+/// Platform default for Stremio loopback addon allowance: enabled on desktop so users can connect
+/// to locally hosted Stremio addons / streaming servers, kept blocked on Android.
+pub const DEFAULT_ALLOW_LOOPBACK: bool = !cfg!(target_os = "android");
 
 /// Benign, non-secret static path prefixes that may appear before `/manifest.json` or a resource.
 const SAFE_STATIC_PREFIXES: &[&str] =
@@ -173,7 +179,7 @@ pub fn build_configured_url(
     manifest_url: &str,
     values: &BTreeMap<String, String>,
 ) -> Result<String, UrlError> {
-    let normalized = normalize_manifest_url(manifest_url, false)?;
+    let normalized = normalize_manifest_url(manifest_url, DEFAULT_ALLOW_LOOPBACK)?;
     let parsed = Url::parse(&normalized.transport_url).map_err(|_| UrlError::Invalid)?;
     let origin = origin_string(&parsed);
 
@@ -459,6 +465,22 @@ fn origin_string(url: &Url) -> String {
     }
 }
 
+/// Reports whether `url` targets a loopback host (`127.0.0.0/8`, `[::1]`, IPv4-mapped loopback,
+/// `localhost`, or `*.localhost`).
+pub fn is_loopback_url(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Ipv4(v4)) => v4.is_loopback(),
+        Some(Host::Ipv6(v6)) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+        Some(Host::Domain(domain)) => {
+            let clean = domain.trim_end_matches('.').to_ascii_lowercase();
+            clean == "localhost" || clean.ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
 fn validate_host(url: &Url, allow_loopback: bool) -> Result<(), UrlError> {
     let Some(host) = url.host() else {
         return Err(UrlError::Invalid);
@@ -738,10 +760,54 @@ mod tests {
                 "expected BlockedHost for {blocked}"
             );
         }
-        // Test-only loopback opt-in still blocks cloud metadata and private networks.
+        // Loopback opt-in still blocks cloud metadata and private networks.
         assert!(normalize_manifest_url("http://127.0.0.1:9000/manifest.json", true).is_ok());
+        assert!(normalize_manifest_url("http://localhost:11470/manifest.json", true).is_ok());
+        assert!(normalize_manifest_url("http://[::1]:7000/manifest.json", true).is_ok());
         assert!(matches!(
             normalize_manifest_url("http://169.254.169.254/manifest.json", true),
+            Err(UrlError::BlockedHost(_))
+        ));
+        assert!(matches!(
+            normalize_manifest_url("http://192.168.1.10/manifest.json", true),
+            Err(UrlError::BlockedHost(_))
+        ));
+    }
+
+    #[test]
+    fn desktop_default_allows_loopback_while_android_blocks_it() {
+        assert_eq!(DEFAULT_ALLOW_LOOPBACK, !cfg!(target_os = "android"));
+        assert!(is_loopback_url(
+            &Url::parse("http://127.0.0.1:11470/manifest.json").unwrap()
+        ));
+        assert!(is_loopback_url(
+            &Url::parse("http://[::1]:7000/manifest.json").unwrap()
+        ));
+        assert!(is_loopback_url(
+            &Url::parse("http://[::ffff:127.0.0.1]/manifest.json").unwrap()
+        ));
+        assert!(is_loopback_url(
+            &Url::parse("http://sub.localhost:8080/manifest.json").unwrap()
+        ));
+        assert!(!is_loopback_url(
+            &Url::parse("https://v3-cinemeta.strem.io/manifest.json").unwrap()
+        ));
+
+        let local_res = build_configured_url(
+            "http://127.0.0.1:7000/manifest.json",
+            &BTreeMap::from([("k".to_owned(), "v".to_owned())]),
+        );
+        #[cfg(not(target_os = "android"))]
+        assert_eq!(
+            local_res.unwrap(),
+            "http://127.0.0.1:7000/%7B%22k%22%3A%22v%22%7D/manifest.json"
+        );
+        #[cfg(target_os = "android")]
+        assert!(matches!(local_res, Err(UrlError::BlockedHost(_))));
+
+        // Non-loopback private/metadata hosts remain blocked on every platform.
+        assert!(matches!(
+            build_configured_url("http://169.254.169.254/manifest.json", &BTreeMap::new()),
             Err(UrlError::BlockedHost(_))
         ));
     }

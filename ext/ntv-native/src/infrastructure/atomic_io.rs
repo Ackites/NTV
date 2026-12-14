@@ -9,7 +9,49 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, OnceLock},
     thread,
+    time::Duration,
 };
+
+/// Backoff schedule for transient Windows rename/delete collisions (antivirus / search indexer).
+const RETRY_DELAYS_MS: [u64; 3] = [10, 30, 80];
+
+fn is_retryable_fs_error(err: &io::Error) -> bool {
+    if err.kind() == io::ErrorKind::PermissionDenied {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33)
+        matches!(err.raw_os_error(), Some(5 | 32 | 33))
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn retry_transient<F>(mut op: F) -> io::Result<()>
+where
+    F: FnMut() -> io::Result<()>,
+{
+    let mut attempt = 0usize;
+    loop {
+        match op() {
+            Ok(()) => return Ok(()),
+            Err(err) if attempt < RETRY_DELAYS_MS.len() && is_retryable_fs_error(&err) => {
+                thread::sleep(Duration::from_millis(RETRY_DELAYS_MS[attempt]));
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// Atomically renames `from` over `to`, retrying up to 3 times on transient Windows access-denied
+/// or sharing-violation errors.
+pub fn rename_atomic(from: &Path, to: &Path) -> io::Result<()> {
+    retry_transient(|| fs::rename(from, to))
+}
 
 /// Writes `text` via a sibling `.tmp` file and atomically renames it into place.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
@@ -18,19 +60,25 @@ pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     }
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, text)?;
-    fs::rename(&tmp, path)
+    if let Err(err) = rename_atomic(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// Atomically writes `Some(text)` or removes the file for `None` (ignoring `NotFound`).
 pub fn write_or_remove(path: &Path, text: Option<&str>) -> io::Result<()> {
     match text {
         Some(text) => write_atomic(path, text),
-        None => fs::remove_file(path).or_else(|e| {
-            if e.kind() == io::ErrorKind::NotFound {
-                Ok(())
-            } else {
-                Err(e)
-            }
+        None => retry_transient(|| {
+            fs::remove_file(path).or_else(|e| {
+                if e.kind() == io::ErrorKind::NotFound {
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            })
         }),
     }
 }
@@ -51,9 +99,10 @@ pub struct BackgroundWriter {
     started: bool,
 }
 
+static WRITER: OnceLock<BackgroundWriter> = OnceLock::new();
+
 impl BackgroundWriter {
     pub fn global() -> &'static Self {
-        static WRITER: OnceLock<BackgroundWriter> = OnceLock::new();
         WRITER.get_or_init(|| {
             let started = thread::Builder::new()
                 .name("ntv-file-io".into())
@@ -65,6 +114,14 @@ impl BackgroundWriter {
                 started,
             }
         })
+    }
+
+    /// Waits until all queued and in-flight writes finish on disk without spawning the writer
+    /// thread if no writes have ever been enqueued.
+    pub fn flush_all_if_started() {
+        if let Some(writer) = WRITER.get() {
+            writer.flush_all();
+        }
     }
 
     fn run() {
@@ -127,11 +184,58 @@ impl BackgroundWriter {
         }
     }
 
-    #[cfg(test)]
+    /// Waits until all queued and in-flight operations across all directories finish on disk.
     pub fn flush_all(&self) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         while !state.pending.is_empty() || !state.writing.is_empty() {
             state = self.cv.wait(state).unwrap_or_else(|e| e.into_inner());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_transient_retries_up_to_three_times_and_stops_on_non_retryable() {
+        let mut calls = 0usize;
+        retry_transient(|| {
+            calls += 1;
+            if calls <= 3 {
+                Err(io::Error::new(io::ErrorKind::PermissionDenied, "busy"))
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, 4);
+
+        let mut exhausted = 0usize;
+        let err = retry_transient(|| {
+            exhausted += 1;
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "locked"))
+        })
+        .unwrap_err();
+        assert_eq!(exhausted, 4);
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+
+        let mut immediate = 0usize;
+        let err = retry_transient(|| {
+            immediate += 1;
+            Err(io::Error::new(io::ErrorKind::NotFound, "missing"))
+        })
+        .unwrap_err();
+        assert_eq!(immediate, 1);
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_sharing_and_lock_violations_are_retryable() {
+        assert!(is_retryable_fs_error(&io::Error::from_raw_os_error(5)));
+        assert!(is_retryable_fs_error(&io::Error::from_raw_os_error(32)));
+        assert!(is_retryable_fs_error(&io::Error::from_raw_os_error(33)));
+        assert!(!is_retryable_fs_error(&io::Error::from_raw_os_error(2)));
     }
 }

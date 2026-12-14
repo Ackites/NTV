@@ -32,8 +32,10 @@ use url::Url;
 
 use super::crypto::{MAX_ENVELOPE_BYTES, MAX_ENVELOPE_MIB};
 use crate::{
+    domain::is_windows_reserved_name,
     i18n::tr,
     infrastructure::{
+        atomic_io::rename_atomic,
         http::{HttpError, Reply, Request},
         script::{Fetcher, cancel::CancelToken},
     },
@@ -751,12 +753,21 @@ pub fn sanitize_export_filename(raw: &str) -> Result<String, BackupExportError> 
     }
 }
 
-/// Resolves the desktop OS `Downloads/NTV` directory (falling back to `<app data dir>/exports`).
-pub fn resolve_export_dir() -> Result<PathBuf, BackupExportError> {
-    if let Some(downloads) = os_downloads_dir() {
+/// Resolves the desktop OS `Downloads/NTV` directory (falling back to `<data_dir>/exports`).
+///
+/// `data_dir` must be captured on the NSH engine thread before offloading onto a worker pool.
+pub fn resolve_export_dir(data_dir: Option<PathBuf>) -> Result<PathBuf, BackupExportError> {
+    resolve_export_dir_with(os_downloads_dir(), data_dir)
+}
+
+fn resolve_export_dir_with(
+    downloads_dir: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+) -> Result<PathBuf, BackupExportError> {
+    if let Some(downloads) = downloads_dir.filter(|p| !p.as_os_str().is_empty()) {
         return Ok(downloads.join("NTV"));
     }
-    if let Some(data_dir) = nsh_core::data_dir().filter(|p| !p.as_os_str().is_empty()) {
+    if let Some(data_dir) = data_dir.filter(|p| !p.as_os_str().is_empty()) {
         return Ok(data_dir.join("exports"));
     }
     Err(BackupExportError::NoExportDir)
@@ -793,7 +804,7 @@ pub fn export_local_file_in_dir(
         return Err(BackupExportError::Io(err.to_string()));
     }
 
-    if let Err(err) = fs::rename(&tmp_path, &target) {
+    if let Err(err) = rename_atomic(&tmp_path, &target) {
         let _ = fs::remove_file(&tmp_path);
         return Err(BackupExportError::Io(err.to_string()));
     }
@@ -808,27 +819,47 @@ pub fn export_local_file_in_dir(
 pub fn export_local_file(
     filename: &str,
     content: &str,
+    data_dir: Option<PathBuf>,
 ) -> Result<ExportFileResult, BackupExportError> {
-    let dir = resolve_export_dir()?;
+    let dir = resolve_export_dir(data_dir)?;
     export_local_file_in_dir(&dir, filename, content)
 }
 
 #[cfg(target_os = "windows")]
 fn os_downloads_dir() -> Option<PathBuf> {
-    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(profile).join("Downloads"));
+    known_folder_path(&windows_sys::Win32::UI::Shell::FOLDERID_Downloads, 0)
+}
+
+#[cfg(target_os = "windows")]
+fn known_folder_path(folder_id: &windows_sys::core::GUID, flags: u32) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::SHGetKnownFolderPath};
+
+    let mut raw: *mut u16 = std::ptr::null_mut();
+    // SAFETY: `folder_id` is a valid GUID reference, `raw` is a valid out-pointer, and any
+    // non-null allocation returned by `SHGetKnownFolderPath` is released with `CoTaskMemFree`.
+    let hr = unsafe { SHGetKnownFolderPath(folder_id, flags, std::ptr::null_mut(), &mut raw) };
+    if raw.is_null() {
+        return None;
     }
-    match (
-        std::env::var_os("HOMEDRIVE").filter(|v| !v.is_empty()),
-        std::env::var_os("HOMEPATH").filter(|v| !v.is_empty()),
-    ) {
-        (Some(drive), Some(path)) => {
-            let mut home = PathBuf::from(drive);
-            home.push(path);
-            Some(home.join("Downloads"))
-        }
-        _ => None,
-    }
+    let path = if hr >= 0 {
+        // SAFETY: On success (`hr >= 0`), `raw` points to a NUL-terminated UTF-16 path string.
+        let wide = unsafe {
+            let mut len = 0usize;
+            while *raw.add(len) != 0 {
+                len += 1;
+            }
+            std::slice::from_raw_parts(raw, len)
+        };
+        let resolved = PathBuf::from(OsString::from_wide(wide));
+        (!resolved.as_os_str().is_empty()).then_some(resolved)
+    } else {
+        None
+    };
+    // SAFETY: `raw` is non-null and was allocated by `SHGetKnownFolderPath`.
+    unsafe { CoTaskMemFree(raw.cast()) };
+    path
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -842,35 +873,6 @@ fn os_downloads_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(|home| PathBuf::from(home).join("Downloads"))
-}
-
-fn is_windows_reserved_name(stem: &str) -> bool {
-    let upper = stem.to_ascii_uppercase();
-    matches!(
-        upper.as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
 }
 
 fn check_mkcol_status(status: u16) -> Result<(), WebdavError> {
@@ -1895,5 +1897,48 @@ mod tests {
             export_local_file_in_dir(dir.path(), "big.json", &oversized),
             Err(BackupExportError::PayloadTooLarge)
         );
+    }
+
+    #[test]
+    fn resolve_export_dir_falls_back_to_captured_data_dir_and_uses_known_folder_on_windows() {
+        assert_eq!(
+            resolve_export_dir_with(
+                Some(PathBuf::from("D:/Downloads")),
+                Some(PathBuf::from("C:/AppData"))
+            ),
+            Ok(PathBuf::from("D:/Downloads").join("NTV"))
+        );
+        assert_eq!(
+            resolve_export_dir_with(None, Some(PathBuf::from("C:/AppData"))),
+            Ok(PathBuf::from("C:/AppData").join("exports"))
+        );
+        assert_eq!(
+            resolve_export_dir_with(None, Some(PathBuf::new())),
+            Err(BackupExportError::NoExportDir)
+        );
+        assert_eq!(
+            resolve_export_dir_with(None, None),
+            Err(BackupExportError::NoExportDir)
+        );
+
+        #[cfg(target_os = "windows")]
+        {
+            // Exercise the Win32 SHGetKnownFolderPath + UTF-16 + CoTaskMemFree path with
+            // KF_FLAG_DONT_VERIFY so hosts whose Downloads folder points to an unmounted drive
+            // still verify the FFI wrapper; production os_downloads_dir() verifies reachability
+            // (flags = 0) and gracefully falls back to data_dir/exports when unreachable.
+            let configured = known_folder_path(
+                &windows_sys::Win32::UI::Shell::FOLDERID_Downloads,
+                windows_sys::Win32::UI::Shell::KF_FLAG_DONT_VERIFY as u32,
+            )
+            .expect("SHGetKnownFolderPath(FOLDERID_Downloads, KF_FLAG_DONT_VERIFY)");
+            assert!(
+                configured.is_absolute(),
+                "expected absolute path: {configured:?}"
+            );
+            if let Some(verified) = os_downloads_dir() {
+                assert_eq!(verified, configured);
+            }
+        }
     }
 }

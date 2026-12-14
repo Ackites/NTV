@@ -8,7 +8,7 @@ use std::{fs, io, path::PathBuf, sync::Mutex};
 use nsh_core::prelude::*;
 
 use crate::i18n::tr;
-use crate::infrastructure::atomic_io::BackgroundWriter;
+use crate::infrastructure::{atomic_io::BackgroundWriter, worker};
 
 const MAX_BYTES: usize = 32 << 20;
 
@@ -71,6 +71,15 @@ impl LibraryFiles {
     pub fn save(text: String) -> Result<(), String> {
         save_to(nsh_core::data_dir(), text)
     }
+
+    /// Synchronously flushes all queued library index and plugin storage writes to disk.
+    ///
+    /// Intended for desktop window-close and quit hooks so coalesced background writes never drop
+    /// when the process exits.
+    pub fn flush_all() {
+        worker::flush_storage();
+        BackgroundWriter::flush_all_if_started();
+    }
 }
 
 #[cfg(test)]
@@ -98,5 +107,40 @@ mod tests {
     fn falls_back_to_memory_without_data_dir() {
         save_to(Some(PathBuf::new()), "x".into()).unwrap();
         assert_eq!(load_from(None).unwrap().as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn flush_all_persists_queued_library_and_plugin_storage_and_exports_method() {
+        let reg = crate::registry();
+        let module = reg
+            .module_specs()
+            .into_iter()
+            .find(|m| m.name == "LibraryFiles")
+            .expect("LibraryFiles must be registered");
+        let names: Vec<(&str, bool)> = module
+            .functions
+            .iter()
+            .map(|f| (f.name, f.promises()))
+            .collect();
+        assert_eq!(
+            names,
+            vec![("load", false), ("save", false), ("flushAll", false)]
+        );
+
+        let dir = crate::test_support::ScratchDir::empty("library-flush-all");
+        let storage = crate::infrastructure::script::PluginStorage::new(Some(dir.0.clone()));
+        save_to(Some(dir.0.clone()), "{\"flushed\":true}".into()).unwrap();
+        storage.set("demo", "k", "v");
+        storage.flush_async();
+        LibraryFiles::flush_all();
+
+        assert_eq!(
+            fs::read_to_string(dir.path().join("library").join("index.json")).unwrap(),
+            "{\"flushed\":true}"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("plugin-storage").join("demo.json")).unwrap(),
+            r#"{"k":"v"}"#
+        );
     }
 }

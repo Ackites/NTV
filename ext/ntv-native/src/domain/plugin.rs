@@ -321,10 +321,17 @@ impl Draft {
     }
 
     fn finish(mut self) -> Result<(PluginManifest, BTreeMap<String, Translation>), ManifestError> {
+        // Plugin ids map directly to `<data_dir>/plugin-storage/<id>.json`, so reject Windows
+        // reserved DOS device names (bare or dotted stem) and leading/trailing/consecutive dots.
+        let id_stem = self.id.split('.').next().unwrap_or(&self.id);
         let id_ok = !self.id.is_empty()
             && self.id.bytes().all(|b| {
                 b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
-            });
+            })
+            && !self.id.starts_with('.')
+            && !self.id.ends_with('.')
+            && !self.id.contains("..")
+            && !is_windows_reserved_name(id_stem);
         if !id_ok {
             return Err(ManifestError(tr!("manifest.id")));
         }
@@ -455,6 +462,35 @@ impl Draft {
         };
         Ok((manifest, self.translations))
     }
+}
+
+/// Reports whether `stem` matches a reserved Windows DOS device name (case-insensitive).
+pub(crate) fn is_windows_reserved_name(stem: &str) -> bool {
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
 }
 
 #[cfg(test)]
@@ -685,5 +721,46 @@ mod tests {
         check("// @api 3\n", "请更新应用");
         check("// @api 1\n", "请更新插件");
         check("// @api 0\n", "@api 应为正整数");
+    }
+
+    #[test]
+    fn rejects_windows_reserved_and_unsafe_dot_plugin_ids() {
+        let manifest_with_id = |id: &str| {
+            format!(
+                "// ==NTVPlugin==\n// @id {id}\n// @name n\n// @version 1\n// @api 2\n// @provides catalog\n// ==/NTVPlugin==\n"
+            )
+        };
+        for bad in [
+            "con",
+            "prn",
+            "aux",
+            "nul",
+            "com1",
+            "com9",
+            "lpt1",
+            "lpt9",
+            "con.plugin",
+            "nul.v2",
+            "com3.helper",
+            ".hidden",
+            "trailing.",
+            "a..b",
+            "..",
+        ] {
+            let err = PluginManifest::parse(&manifest_with_id(bad))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("@id"),
+                "expected @id rejection for {bad}: {err}"
+            );
+        }
+        // Valid reverse-DNS / dotted and non-reserved ids remain accepted.
+        for good in ["com.example.demo", "console", "nullify", "com10", "lpt0"] {
+            assert!(
+                PluginManifest::parse(&manifest_with_id(good)).is_ok(),
+                "expected valid id {good}"
+            );
+        }
     }
 }

@@ -90,6 +90,7 @@ struct Worker {
 struct Pool {
     workers: Vec<Worker>,
     next: AtomicUsize,
+    storage: PluginStorage,
 }
 
 static POOL: OnceLock<Pool> = OnceLock::new();
@@ -112,11 +113,13 @@ pub fn start(data_dir: Option<PathBuf>) {
 
 impl Pool {
     fn new(count: usize, shared: Shared) -> Self {
+        let storage = shared.storage.clone();
         let workers = (0..count).map(|i| spawn(i, shared.clone())).collect();
         log::info!("ntv.plugin: {count} plugin threads");
         Self {
             workers,
             next: AtomicUsize::new(0),
+            storage,
         }
     }
 
@@ -257,13 +260,18 @@ fn report(label: &str, waited: Duration, busy: Duration, total: Duration) {
     );
 }
 
-pub fn post(job: impl FnOnce(&PluginStorage) + Send + 'static) {
-    let job: Job = Box::new(move |shared| {
-        job(&shared.storage);
-        Box::pin(async {})
-    });
-    if let Err(e) = submit(job) {
-        log::warn!("ntv.plugin: {e}");
+/// Clears a plugin's persisted storage bucket and immediately queues its disk removal.
+pub fn clear_storage(id: &str) {
+    if let Some(pool) = POOL.get() {
+        pool.storage.clear(id);
+        pool.storage.flush_async();
+    }
+}
+
+/// Enqueues any dirty plugin storage buckets onto [`super::atomic_io::BackgroundWriter`].
+pub fn flush_storage() {
+    if let Some(pool) = POOL.get() {
+        pool.storage.flush_async();
     }
 }
 

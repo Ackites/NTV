@@ -28,8 +28,9 @@ use super::{
         StremioStream, StremioStreamRequest, StremioSubtitle, StremioSubtitleRequest,
     },
     url::{
-        UrlError, build_resource_url, derive_configure_url, normalize_manifest_url, redact_url,
-        sanitize_error_text, validate_fetch_url,
+        DEFAULT_ALLOW_LOOPBACK, UrlError, build_resource_url, derive_configure_url,
+        is_loopback_url, normalize_manifest_url, redact_url, sanitize_error_text,
+        validate_fetch_url,
     },
 };
 use crate::{
@@ -250,12 +251,13 @@ pub struct StremioClient {
 }
 
 impl StremioClient {
-    /// Production client using the shared Stremio cache with strict SSRF host blocking.
+    /// Production client using the shared Stremio cache with platform SSRF rules (loopback allowed
+    /// on desktop for local addons, blocked on Android).
     pub fn new(fetcher: Rc<dyn Fetcher>) -> Self {
         Self {
             fetcher,
             cache: StremioHttpCache::global().clone(),
-            allow_loopback: false,
+            allow_loopback: DEFAULT_ALLOW_LOOPBACK,
         }
     }
 
@@ -703,7 +705,10 @@ impl StremioClient {
             let joined = current
                 .join(location)
                 .map_err(|_| ClientError::BadRedirect(redact_url(&request.url)))?;
-            let validated_next = validate_fetch_url(joined.as_str(), self.allow_loopback).map_err(
+            // Only permit redirecting to loopback when the current hop is already loopback, so
+            // remote internet addons cannot pivot onto localhost services on desktop builds.
+            let hop_allow_loopback = self.allow_loopback && is_loopback_url(&current);
+            let validated_next = validate_fetch_url(joined.as_str(), hop_allow_loopback).map_err(
                 |err| match err {
                     UrlError::BlockedHost(_) | UrlError::Scheme | UrlError::Userinfo => {
                         ClientError::Url(err)
@@ -1325,5 +1330,82 @@ mod tests {
 
         server.join().unwrap();
         assert_eq!(served.load(Ordering::SeqCst), 6);
+    }
+
+    #[test]
+    fn desktop_client_allows_loopback_addons_but_blocks_remote_to_loopback_redirect_pivot() {
+        let cancel = CancelToken::default();
+
+        // 1. Direct loopback manifest fetch succeeds on desktop (blocked on Android).
+        let local_fetcher = MockFetcher::new(|req| {
+            let url = req.url;
+            Box::pin(async move {
+                if url == "http://127.0.0.1:7000/manifest.json" {
+                    Ok(Reply::text(
+                        r#"{"id":"local.addon","version":"1.0.0","name":"Local","resources":["catalog"],"types":["movie"],"catalogs":[]}"#,
+                    ))
+                } else {
+                    Err(HttpError::Network("unexpected url".to_owned()))
+                }
+            })
+        });
+        let prod_client = StremioClient::new(local_fetcher);
+        let local_res = block_on(prod_client.fetch_manifest("http://127.0.0.1:7000/", &cancel));
+        #[cfg(not(target_os = "android"))]
+        assert_eq!(local_res.unwrap().manifest.id, "local.addon");
+        #[cfg(target_os = "android")]
+        assert!(matches!(
+            local_res,
+            Err(ClientError::Url(UrlError::BlockedHost(_)))
+        ));
+
+        // 2. Even with allow_loopback=true, a remote addon redirecting onto loopback is blocked.
+        let pivot_fetcher = MockFetcher::new(|_| {
+            Box::pin(async {
+                Ok(Reply {
+                    status: 302,
+                    headers: vec![(
+                        "location".to_owned(),
+                        "http://127.0.0.1:11470/manifest.json".to_owned(),
+                    )],
+                    body: Vec::new(),
+                })
+            })
+        });
+        let pivot_client = StremioClient::for_test(pivot_fetcher, true);
+        let pivot_err =
+            block_on(pivot_client.fetch_manifest("https://evil.example/manifest.json", &cancel))
+                .unwrap_err();
+        assert!(
+            matches!(pivot_err, ClientError::Url(UrlError::BlockedHost(_))),
+            "remote->loopback redirect must be blocked: {pivot_err:?}"
+        );
+
+        // 3. Loopback->loopback redirect succeeds when allow_loopback=true.
+        let local_redir = MockFetcher::new(|req| {
+            let url = req.url;
+            Box::pin(async move {
+                if url == "http://127.0.0.1:7000/manifest.json" {
+                    Ok(Reply {
+                        status: 302,
+                        headers: vec![(
+                            "location".to_owned(),
+                            "http://localhost:7000/v1/manifest.json".to_owned(),
+                        )],
+                        body: Vec::new(),
+                    })
+                } else {
+                    Ok(Reply::text(
+                        r#"{"id":"local.redir","version":"1.0.0","name":"Local","resources":["catalog"],"types":["movie"],"catalogs":[]}"#,
+                    ))
+                }
+            })
+        });
+        let local_redir_client = StremioClient::for_test(local_redir, true);
+        let redir_res = block_on(
+            local_redir_client.fetch_manifest("http://127.0.0.1:7000/manifest.json", &cancel),
+        )
+        .unwrap();
+        assert_eq!(redir_res.manifest.id, "local.redir");
     }
 }

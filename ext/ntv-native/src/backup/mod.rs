@@ -199,8 +199,11 @@ impl Backup {
         filename: String,
         content: String,
     ) -> Result<ExportFileResult, String> {
+        // Capture thread-local `nsh_core::data_dir()` on the engine thread before offloading
+        // filesystem work onto the background worker pool.
+        let data_dir = nsh_core::data_dir();
         invoke_blocking("backup.export_local", move || {
-            webdav::export_local_file(&filename, &content).map_err(|e| e.to_string())
+            webdav::export_local_file(&filename, &content, data_dir).map_err(|e| e.to_string())
         })
         .await
     }

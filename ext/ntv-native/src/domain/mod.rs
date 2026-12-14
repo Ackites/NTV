@@ -14,6 +14,7 @@ mod theme;
 pub use config::{ConfigField, ConfigOption, FieldKind};
 pub use login::{ConfigLevel, LoginKind, LoginPoll, LoginSpec, LoginStatus, QrLogin, QrMatrix};
 pub use media::{Media, MediaDetail, MediaKind, MediaPage, Person, Season};
+pub(crate) use plugin::is_windows_reserved_name;
 pub use plugin::{Capability, ManifestError, PluginManifest};
 pub use resolve::Resolved;
 pub use section::{
