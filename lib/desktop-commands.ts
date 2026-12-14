@@ -1,6 +1,6 @@
 // Desktop application menu and keyboard shortcuts (`keymap` + `Menu.setApplicationMenu`).
 // Every shortcut and menu command calls the same handler so labels, enabled states, and keybindings never diverge.
-import { appInfo, effect, keymap, untracked } from "nsh";
+import { appInfo, effect, keymap, platform, untracked } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { t, uiLanguage } from "./i18n";
 import { nav, paneStack, rootStack, selectPane } from "../nav";
@@ -114,10 +114,9 @@ export function bindDesktopCommands(actions: DesktopCommandActions) {
         submenu: [
           { label: t("mine.about"), onSelect: goAbout },
           { label: t("mine.plugins"), shortcut: "mod+,", onSelect: goPlugins },
-          { type: "separator" },
-          { role: "hide" },
-          { role: "hideOthers" },
-          { role: "showAll" },
+          ...(platform.os === "macos"
+            ? ([{ type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "showAll" }] as MenuItem[])
+            : []),
           { type: "separator" },
           { role: "quit" },
         ],
