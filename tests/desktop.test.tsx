@@ -423,6 +423,13 @@ test("Desktop overflowing horizontal row measures initial layout, shows pager bu
   expect(app.enabled("role:button[向右滚动]")).toBe(true);
   expect(app.enabled("role:button[向左滚动]")).toBe(false);
 
+  // Desktop navigable heading ("十部精选 >") hugs the left title well clear of trailing "< >" row pagers.
+  const headingBox = app.layout("role:button[查看全部，十部精选]");
+  const prevBox = app.layout("role:button[向左滚动]");
+  expect(headingBox).not.toBeNull();
+  expect(prevBox).not.toBeNull();
+  expect(headingBox!.x + headingBox!.width).toBeLessThan(prevBox!.x - 200);
+
   // Clicking Next scrolls horizontally and enables Prev.
   await app.press("role:button[向右滚动]");
   await app.waitUntil(() => app.enabled("role:button[向左滚动]"));

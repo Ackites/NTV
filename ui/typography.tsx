@@ -3,7 +3,7 @@
 import { type JSX, Text, type TextStyle, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "./icon";
-import { GUTTER_X } from "./layout";
+import { FORM, GUTTER_X } from "./layout";
 import { PRESS_TRANSITION, touchSlop } from "./interaction";
 import { t } from "../lib/i18n";
 
@@ -30,6 +30,7 @@ export function SectionHeader(props: {
       {props.title}
     </Text>
   );
+  const desktop = FORM === "desktop";
   const heading = () => (
     <If when={props.onAction} else={title()}>
       {(onAction) => (
@@ -37,7 +38,11 @@ export function SectionHeader(props: {
           onPress={() => onAction()()}
           accessibilityLabel={t("common.label_value", { label: props.action ?? t("common.see_all"), value: props.title })}
           hitSlop={touchSlop(36)}
-          class="min-h-9 flex-1 flex-row items-center justify-between gap-2 rounded-(--radius) hover:opacity-80 active:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
+          class={
+            desktop
+              ? "min-h-9 max-w-full flex-row items-center gap-1.5 rounded-(--radius) pr-1 hover:opacity-80 active:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
+              : "min-h-9 flex-1 flex-row items-center justify-between gap-2 rounded-(--radius) hover:opacity-80 active:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
+          }
           style={PRESS_TRANSITION}
         >
           {title()}
