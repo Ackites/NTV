@@ -3,7 +3,7 @@
 import { expect, test } from "nsh/test";
 import { nextHorizontalWheelOffset } from "../components/MediaRow";
 import { buildLocalMediaPlayRoute, classifyExternalArg, normalizeLocalPath, resolveExternalPath } from "../lib/open-external";
-import { cmsWith, DESKTOP, DESKTOP_MIN, DOUBAN, DOUBAN_NETWORK, HISTORY, makePlugin, openApp } from "./fixtures";
+import { cmsWith, DESKTOP, DESKTOP_MIN, DOUBAN, DOUBAN_NETWORK, HISTORY, makePlugin, openApp, subscribed } from "./fixtures";
 
 test("Desktop shell: persistent left sidebar, top search bar, no phone tabs, and v1 hides Downloads/Cast", async () => {
   const app = await openApp({ ...DESKTOP, network: DOUBAN_NETWORK });
@@ -297,7 +297,7 @@ test("Desktop drag-and-drop: dropping a .torrent or local video file routes dire
             totalSize: 1024,
             isPrivate: false,
             sources: [],
-            files: [{ index: 0, name: "ep1.mkv", path: "ep1.mkv", length: 1024, isVideo: true }],
+            files: [{ idx: 0, name: "ep1.mkv", path: "ep1.mkv", length: 1024, isVideo: true }],
           };
         },
       },
@@ -312,10 +312,16 @@ test("Desktop drag-and-drop: dropping a .torrent or local video file routes dire
   await app.back();
   await app.waitFor("label:搜索片名");
 
-  // Drop a .torrent file -> routes to TorrentOpen and inspects the local path.
+  // Drop a single-video .torrent file -> routes through TorrentOpen -> nav.replace(player) -> Back returns cleanly to DesktopShell.
   await app.dropFiles("label:搜索片名", ["file:///C:/Downloads/season.torrent"]);
   await app.waitUntil(() => inspectedPaths.length === 1);
   expect(inspectedPaths[0]).toBe("C:/Downloads/season.torrent");
+  await app.waitFor("id:desktop-player-titlebar");
+  await app.waitFor("DroppedPack");
+  expect(app.shows("首页来源")).toBe(false);
+  await app.back();
+  await app.waitFor("label:搜索片名");
+  expect(app.shows("首页来源")).toBe(true);
 });
 
 test("Desktop density and anchored SelectRow: controls use compact desktop heights and SelectRow changes value cleanly", async () => {
@@ -356,4 +362,68 @@ test("Desktop horizontal row wheel helper: translates horizontal delta and Shift
   expect(nextHorizontalWheelOffset(20, 600, { x: -80, y: 0 }, "points", false)).toBe(0);
   // Zero overflow never scrolls.
   expect(nextHorizontalWheelOffset(0, 0, { x: 50, y: 0 }, "points", false)).toBeNull();
+});
+
+test("Desktop search tracks Home Catalog switches reactively instead of keeping initial fallback plugin", async () => {
+  const altCatalog = makePlugin({
+    id: "alt-catalog",
+    name: "备用片库",
+    provides: "catalog",
+    body: [
+      "export const catalog = {",
+      '  home() { return [{ id: "h", title: "备用热播", layout: "posters", list: "h" }]; },',
+      '  list() { return { items: [{ id: "a1", kind: "movie", title: "备用首页片" }], hasMore: false }; },',
+      "  detail() { return null; },",
+      '  search(kw) { return { items: [{ id: "s1", kind: "movie", title: "备用命中-" + kw }], hasMore: false }; },',
+      "};",
+    ],
+  });
+
+  const app = await openApp({
+    ...DESKTOP,
+    storage: subscribed(altCatalog),
+    network: DOUBAN_NETWORK,
+  });
+
+  await app.waitFor("label:搜索片名");
+  // Switch Home Catalog from Douban to the installed alternative catalog.
+  await app.press("首页来源");
+  await app.waitFor("备用片库 >> nth=0");
+  await app.press("备用片库 >> nth=0");
+  await app.waitUntil(() => JSON.parse(app.storage()["ntv.catalog.v1"] ?? "{}").primary === "alt-catalog");
+
+  // Search from the persistent desktop top bar -> must hit alt-catalog, not stale Douban.
+  await app.type("label:搜索片名", "星际");
+  await app.waitFor("label:备用命中-星际");
+});
+
+test("Desktop overflowing horizontal row measures initial layout, shows pager buttons immediately, and scrolls", async () => {
+  const manyRowCatalog = makePlugin({
+    id: "many-row",
+    name: "长行片库",
+    provides: "catalog",
+    body: [
+      "export const catalog = {",
+      '  home() { return [{ id: "row", title: "十部精选", layout: "posters", list: "row" }]; },',
+      '  list() { return { items: Array.from({ length: 12 }, (_, i) => ({ id: "m" + i, kind: "movie", title: "精选影片" + (i + 1) })), hasMore: false }; },',
+      "  detail() { return null; },",
+      "  search() { return { items: [], hasMore: false }; },",
+      "};",
+    ],
+  });
+
+  const app = await openApp({
+    ...DESKTOP,
+    storage: subscribed(manyRowCatalog, { "ntv.catalog.v1": JSON.stringify({ primary: "many-row", pinned: [] }) }),
+  });
+
+  await app.waitFor("label:精选影片1");
+  // Without any prior scroll gesture, initial onLayout measurement reveals the desktop pager buttons.
+  await app.waitFor("role:button[向右滚动]");
+  expect(app.enabled("role:button[向右滚动]")).toBe(true);
+  expect(app.enabled("role:button[向左滚动]")).toBe(false);
+
+  // Clicking Next scrolls horizontally and enables Prev.
+  await app.press("role:button[向右滚动]");
+  await app.waitUntil(() => app.enabled("role:button[向左滚动]"));
 });

@@ -243,7 +243,17 @@ export const nav = {
   replace(route: Route) {
     if (FORM === "desktop") {
       onDesktopNavigate?.();
-      if (rootStack.routes().length > 1 || route.name === "player") {
+      if (route.name === "player") {
+        if (rootStack.routes().length > 1) {
+          rootStack.replace(route);
+        } else {
+          // Replacing an in-pane route (e.g. TorrentOpen auto-playing a single-file drop/deep link)
+          // must keep `{ name: "main" }` (DesktopShell) on rootStack: pop any transient pane route
+          // deeper than root so Back returns cleanly to the prior workspace page, then push Player.
+          if (paneStack.routes().length > 1) paneStack.pop();
+          rootStack.push(route);
+        }
+      } else if (rootStack.routes().length > 1) {
         rootStack.replace(route);
       } else if (paneStack.routes().length > 1) {
         paneStack.replace(route);

@@ -6,6 +6,7 @@ import {
   appInfo,
   cleanup,
   computed,
+  effect,
   Image,
   type InputRef,
   type JSX,
@@ -18,13 +19,14 @@ import {
 import { NavStack } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import logo from "../../assets/launch/logo@3x.png";
-import { createUnifiedSearch, SearchResults } from "../../components/SearchResults";
+import { createUnifiedSearch, SearchResults, type UnifiedSearch } from "../../components/SearchResults";
 import { bindDesktopCommands } from "../../lib/desktop-commands";
-import { t } from "../../lib/i18n";
+import { t, uiLanguage } from "../../lib/i18n";
 import { paneStack, type Route, selectPane, setDesktopNavigateHook } from "../../nav";
 import { canDownloadMedia } from "../../store/capabilities";
-import { primaryCatalog } from "../../store/catalog";
+import { catalogReady, primaryCatalog, primaryKey } from "../../store/catalog";
 import { watchDownloads } from "../../store/downloads";
+import { languageLoaded } from "../../store/language";
 import {
   Button,
   DESKTOP_TITLE_BAR_HEIGHT,
@@ -42,10 +44,32 @@ export function DesktopShell(props: {
   /** Route-to-page renderer (`pages/routes`), injected to avoid circular module imports. */
   render: (route: Route) => JSX.Element;
 }) {
-  const plugin = primaryCatalog();
-  const search = createUnifiedSearch(plugin);
   const searching = signal(false);
+  const pendingDraft = signal("");
+  const searchState = signal<{ key: string; search: UnifiedSearch } | null>(null);
   let searchInput: InputRef | undefined;
+
+  // Rebuild desktop search reactively whenever catalog hydration, primary catalog, or UI language changes
+  // (matching Phone/Tablet rebuild semantics in pages/Main.tsx without remounting the sidebar or paneStack).
+  effect(() => {
+    if (!catalogReady() || !languageLoaded()) {
+      searchState.set(null);
+      return;
+    }
+    const key = `${primaryKey()} ${uiLanguage()}`;
+    const next = untracked(() => createUnifiedSearch(primaryCatalog()));
+    const carry = untracked(() => searchState()?.search.draft() || pendingDraft());
+    if (carry && untracked(searching)) {
+      untracked(() => {
+        pendingDraft.set("");
+        next.change(carry);
+      });
+    }
+    searchState.set({ key, search: next });
+    return () => {
+      next.clear();
+    };
+  });
 
   if (canDownloadMedia()) {
     cleanup(watchDownloads());
@@ -58,12 +82,25 @@ export function DesktopShell(props: {
   };
   const changeSearch = (value: string) => {
     if (!untracked(searching)) expandSearch();
-    search.change(value);
+    const active = untracked(searchState);
+    if (active) active.search.change(value);
+    else pendingDraft.set(value);
+  };
+  const submitSearch = () => {
+    untracked(searchState)?.search.submit();
   };
   const collapseSearch = () => {
-    search.clear();
+    pendingDraft.set("");
+    untracked(searchState)?.search.clear();
     searching.set(false);
   };
+
+  const activeDraft = computed(() => searchState()?.search.draft() ?? pendingDraft());
+  const activeSearchOverlay = computed(() => {
+    if (!searching()) return [];
+    const active = searchState();
+    return active && active.search.keyword() ? [active] : [];
+  });
 
   bindDesktopCommands({
     focusSearch,
@@ -106,11 +143,11 @@ export function DesktopShell(props: {
         <DesktopTitleBar
           height={barMetrics().height}
           rightInset={barMetrics().right}
-          draft={search.draft()}
+          draft={activeDraft()}
           searching={searching()}
           inputRef={(node) => (searchInput = node)}
           onChange={changeSearch}
-          onSubmit={search.submit}
+          onSubmit={submitSearch}
           onExpand={expandSearch}
           onCancel={collapseSearch}
         />
@@ -124,9 +161,9 @@ export function DesktopShell(props: {
           </View>
           <If when={searching()}>
             <View class="absolute inset-0 bg-background">
-              <If when={search.keyword()}>
-                <SearchResults search={search} />
-              </If>
+              <Each of={activeSearchOverlay()} key={(e) => e.key}>
+                {(entry) => <SearchResults search={entry().search} />}
+              </Each>
             </View>
           </If>
         </View>

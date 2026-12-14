@@ -65,6 +65,7 @@ export function ScrollRow(props: {
 
   const syncBounds = () => {
     const maxX = Math.max(0, contentWidth - viewportWidth);
+    if (offsetX > maxX) offsetX = maxX;
     const prev = offsetX > 4;
     const next = maxX > 4 && offsetX < maxX - 4;
     if (canPrev() !== prev) canPrev.set(prev);
@@ -142,11 +143,31 @@ export function ScrollRow(props: {
           ref={desktop ? (node) => (scrollRef = node) : undefined}
           horizontal
           scrollbar={false}
+          onLayout={
+            desktop
+              ? (e) => {
+                  viewportWidth = e.bounds.size.width;
+                  syncBounds();
+                }
+              : undefined
+          }
           onScroll={desktop ? onScroll : undefined}
           onWheel={desktop ? onWheel : undefined}
-          contentClass={`flex-row ${props.gap ?? "gap-3"} ${GUTTER_X}`}
+          contentClass={desktop ? "flex-row" : `flex-row ${props.gap ?? "gap-3"} ${GUTTER_X}`}
         >
-          {props.children}
+          {desktop ? (
+            <View
+              class={`flex-row shrink-0 ${props.gap ?? "gap-3"} ${GUTTER_X}`}
+              onLayout={(e) => {
+                contentWidth = e.bounds.size.width;
+                syncBounds();
+              }}
+            >
+              {props.children}
+            </View>
+          ) : (
+            props.children
+          )}
         </Scroll>
       </If>
     </View>
