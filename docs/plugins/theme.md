@@ -70,9 +70,9 @@ Token name → color. Write only what you want to change; the rest follows the p
 | `secondary` / `secondary-foreground` | Secondary buttons |
 | `muted` / `muted-foreground` | Skeletons / captions |
 | `accent` / `accent-foreground` | Pressed states and the selected block |
-| `highlight` / `highlight-foreground` | **The only accent color**: "See all", progress, the current Tab, favorited |
+| `highlight` / `highlight-foreground` | **The only accent color**: links, text carets, selected checkmarks, progress rings, undo actions, favorited state |
 | `ring` | The focus ring |
-| `destructive`, `success`, `warning` | Delete / success / warning |
+| `destructive`, `success`, `warning` | Delete / enabled switches and positive status badges / warning |
 | `border`, `input` | Separators / input background |
 | `scrim` / `scrim-foreground` | The overlay over the picture (the playback error layer) and the text on it |
 | `glass` / `glass-border` | The translucent base color of the glass / its thin bright edge |

@@ -154,7 +154,7 @@ export function CategoryTile(props: { title: string; look: TileLook; onPress: ()
   return (
     <Pressable onPress={() => props.onPress()} accessibilityLabel={props.title} class={`gap-1.5 ${props.class ?? ""}`}>
       <View class={`${CATEGORY_HEIGHT} items-center justify-center rounded-(--radius) ${props.look.gradient}`}>
-        <Icon name={props.look.icon} size="xl" />
+        <Icon name={props.look.icon} size="xl" tone="on-scrim" />
       </View>
       <Text class="text-[15px] text-foreground line-clamp-1">{props.title}</Text>
     </Pressable>

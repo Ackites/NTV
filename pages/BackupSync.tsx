@@ -38,6 +38,7 @@ import {
   PageBody,
   pageSignal,
   Panel,
+  SegmentedControl,
   Separator,
   TABULAR,
   TextField,
@@ -61,9 +62,12 @@ function formatSyncTimestamp(ts: number | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+type BackupTab = "local" | "webdav";
+
 export function BackupSync() {
   const cfg = () => syncConfig();
   const sig = pageSignal();
+  const tab = signal<BackupTab>("local");
 
   // Local backup state (kept ephemeral in page signals; never persisted).
   const localIncludeCreds = signal(false);
@@ -412,7 +416,7 @@ export function BackupSync() {
       return { label: t("backup.passphraseRequired"), variant: "warning" as const };
     }
     if (localPassphrase().trim()) {
-      return { label: t("backup.encrypted"), variant: "highlight" as const };
+      return { label: t("backup.encrypted"), variant: "success" as const };
     }
     return { label: t("backup.plain"), variant: "neutral" as const };
   };
@@ -422,7 +426,7 @@ export function BackupSync() {
       return { label: t("backup.passphraseRequired"), variant: "warning" as const };
     }
     if (webdavPassphrase().trim()) {
-      return { label: t("backup.encrypted"), variant: "highlight" as const };
+      return { label: t("backup.encrypted"), variant: "success" as const };
     }
     return { label: t("backup.plain"), variant: "neutral" as const };
   };
@@ -431,73 +435,291 @@ export function BackupSync() {
 
   return (
     <Page title={t("backup.title")} onBack={() => nav.pop()}>
-      <PageBody keyboardDismiss>
-        <ListSection title={t("backup.localBackup")}>
-          <ListItem
-            title={t("backup.includeCredentials")}
-            trailing={
-              <Toggle
-                checked={localIncludeCreds()}
-                onChange={(checked) => {
-                  localIncludeCreds.set(checked);
-                  localError.set(null);
-                }}
-                label={`${t("backup.localBackup")} · ${t("backup.includeCredentials")}`}
-                disabled={exporting() || importing()}
-              />
-            }
+      <PageBody class="gap-5" keyboardDismiss>
+        <View class="flex-row">
+          <SegmentedControl
+            label={t("backup.title")}
+            items={[
+              { id: "local", label: t("backup.localBackup") },
+              { id: "webdav", label: t("backup.webdavSync") },
+            ]}
+            selected={tab()}
+            onSelect={(next) => {
+              if (tab() === "webdav" && next !== "webdav") flushWebdavDraft();
+              tab.set(next);
+            }}
           />
-          <Separator />
-          <View class="gap-3 p-4">
-            <View class="gap-1.5">
-              <View class="flex-row items-center justify-between px-1">
-                <Text class="text-[13px] text-muted-foreground">{t("backup.passphrase")}</Text>
-                <Badge label={localPassBadge().label} variant={localPassBadge().variant} />
-              </View>
-              <TextField
-                value={localPassphrase()}
-                onChange={(next) => {
-                  localPassphrase.set(next);
-                  localError.set(null);
-                }}
-                placeholder={t("backup.passphrasePlaceholder")}
-                accessibilityLabel={`${t("backup.localBackup")} · ${t("backup.passphrase")}`}
-                masked
-                clearable
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="next"
-                invalid={localIncludeCreds() && !localPassphrase().trim() && !!localError()}
-                readonly={exporting() || importing()}
-              />
-            </View>
+        </View>
 
-            <If when={localIncludeCreds() || localPassphrase().length > 0}>
-              <Field
-                label={t("backup.confirmPassphrase")}
-                error={localPassphraseMismatch() ? t("backup.passphraseMismatch") : null}
-              >
+        <If
+          when={tab() === "local"}
+          else={
+            <View class="gap-5">
+              <ListSection>
+                <ListItem
+                  title={t("backup.lastSync")}
+                  subtitle={formatSyncTimestamp(cfg().lastSyncAt)}
+                  trailing={
+                    <If
+                      when={cfg().lastError}
+                      else={
+                        <If when={cfg().lastSyncAt !== null}>
+                          <Badge label={t("backup.synced")} variant="success" />
+                        </If>
+                      }
+                    >
+                      <Badge label={t("common.failed")} variant="danger" />
+                    </If>
+                  }
+                />
+                <If when={cfg().lastError}>
+                  {(err) => (
+                    <>
+                      <Separator />
+                      <View class="px-4 py-2.5">
+                        <Text class="text-[13px] text-destructive" style={TABULAR}>
+                          {t("backup.syncFailed", { reason: err() })}
+                        </Text>
+                      </View>
+                    </>
+                  )}
+                </If>
+              </ListSection>
+
+              <View class="gap-4">
+                <Field label={t("backup.serverUrl")}>
+                  <TextField
+                    value={urlDraft()}
+                    onChange={(next) => {
+                      urlDraft.set(next);
+                      testError.set(null);
+                      feedback.clear();
+                      clearSyncError();
+                    }}
+                    onSubmit={flushWebdavDraft}
+                    placeholder={t("backup.serverUrlPlaceholder")}
+                    accessibilityLabel={t("backup.serverUrl")}
+                    keyboardType="url"
+                    returnKeyType="next"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    clearable
+                    readonly={isSyncBusy()}
+                  />
+                </Field>
+
+                <Field label={t("backup.username")}>
+                  <TextField
+                    value={usernameDraft()}
+                    onChange={(next) => {
+                      usernameDraft.set(next);
+                      testError.set(null);
+                      feedback.clear();
+                      clearSyncError();
+                    }}
+                    onSubmit={flushWebdavDraft}
+                    placeholder={t("backup.usernamePlaceholder")}
+                    accessibilityLabel={t("backup.username")}
+                    returnKeyType="next"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    clearable
+                    readonly={isSyncBusy()}
+                  />
+                </Field>
+
+                <Field label={t("backup.password")}>
+                  <TextField
+                    value={passwordDraft()}
+                    onChange={(next) => {
+                      passwordDraft.set(next);
+                      testError.set(null);
+                      feedback.clear();
+                      clearSyncError();
+                    }}
+                    onSubmit={flushWebdavDraft}
+                    placeholder={t("backup.passwordPlaceholder")}
+                    accessibilityLabel={t("backup.password")}
+                    masked
+                    returnKeyType="next"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    clearable
+                    readonly={isSyncBusy()}
+                  />
+                </Field>
+
+                <Field label={t("backup.remotePath")}>
+                  <TextField
+                    value={pathDraft()}
+                    onChange={(next) => {
+                      pathDraft.set(next);
+                      clearSyncError();
+                    }}
+                    onSubmit={flushWebdavDraft}
+                    placeholder={t("backup.remotePathPlaceholder")}
+                    accessibilityLabel={t("backup.remotePath")}
+                    returnKeyType="done"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    clearable
+                    readonly={isSyncBusy()}
+                  />
+                </Field>
+              </View>
+
+              <ListSection>
+                <ListItem
+                  title={t("backup.autoSync")}
+                  trailing={
+                    <Toggle
+                      checked={cfg().autoSync}
+                      onChange={toggleAutoSync}
+                      label={t("backup.autoSync")}
+                      disabled={isSyncBusy()}
+                    />
+                  }
+                />
+                <Separator />
+                <ListItem
+                  title={t("backup.includeCredentials")}
+                  trailing={
+                    <Toggle
+                      checked={cfg().includeCredentials}
+                      onChange={toggleWebdavCredentials}
+                      label={`${t("backup.webdavSync")} · ${t("backup.includeCredentials")}`}
+                      disabled={isSyncBusy()}
+                    />
+                  }
+                />
+              </ListSection>
+
+              <View class="gap-1.5">
+                <View class="flex-row items-center justify-between px-1">
+                  <Text class="text-[13px] text-muted-foreground">{t("backup.passphrase")}</Text>
+                  <Badge label={webdavPassBadge().label} variant={webdavPassBadge().variant} />
+                </View>
                 <TextField
-                  value={localConfirm()}
-                  onChange={(next) => {
-                    localConfirm.set(next);
-                    localError.set(null);
-                  }}
-                  onSubmit={() => void handleLocalExport()}
-                  placeholder={t("backup.confirmPassphrasePlaceholder")}
-                  accessibilityLabel={`${t("backup.localBackup")} · ${t("backup.confirmPassphrase")}`}
+                  value={webdavPassphrase()}
+                  onChange={onWebdavPassphraseChange}
+                  placeholder={t("backup.passphrasePlaceholder")}
+                  accessibilityLabel={`${t("backup.webdavSync")} · ${t("backup.passphrase")}`}
                   masked
                   clearable
                   autoCapitalize="none"
                   autoCorrect={false}
                   returnKeyType="done"
-                  invalid={localPassphraseMismatch()}
+                  invalid={(cfg().includeCredentials || cfg().encrypted) && !webdavPassphrase().trim() && !!cfg().lastError}
+                  readonly={isSyncBusy()}
+                />
+              </View>
+
+              <View class="gap-2">
+                <View class="flex-row gap-3">
+                  <Button
+                    label={t("backup.test")}
+                    busyLabel={t("backup.testing")}
+                    accessibilityLabel={t("backup.test")}
+                    variant="secondary"
+                    size="sm"
+                    class="flex-[2]"
+                    busy={syncStatus() === "testing"}
+                    disabled={syncStatus() === "syncing" || !urlDraft().trim()}
+                    onPress={() => void handleTestWebdav()}
+                  />
+                  <Button
+                    label={t("backup.syncNow")}
+                    busyLabel={t("backup.syncing")}
+                    accessibilityLabel={t("backup.syncNow")}
+                    icon="refresh"
+                    variant="primary"
+                    size="sm"
+                    class="flex-[3]"
+                    busy={syncStatus() === "syncing"}
+                    disabled={syncStatus() === "testing" || !urlDraft().trim()}
+                    onPress={() => void handleSyncWebdav()}
+                  />
+                </View>
+                <If when={testError()}>
+                  {(message) => <Text class="px-1 text-[13px] text-destructive">{message()}</Text>}
+                </If>
+              </View>
+            </View>
+          }
+        >
+          <View class="gap-5">
+            <ListSection>
+              <ListItem
+                title={t("backup.includeCredentials")}
+                trailing={
+                  <Toggle
+                    checked={localIncludeCreds()}
+                    onChange={(checked) => {
+                      localIncludeCreds.set(checked);
+                      localError.set(null);
+                    }}
+                    label={`${t("backup.localBackup")} · ${t("backup.includeCredentials")}`}
+                    disabled={exporting() || importing()}
+                  />
+                }
+              />
+            </ListSection>
+
+            <View class="gap-4">
+              <View class="gap-1.5">
+                <View class="flex-row items-center justify-between px-1">
+                  <Text class="text-[13px] text-muted-foreground">{t("backup.passphrase")}</Text>
+                  <Badge label={localPassBadge().label} variant={localPassBadge().variant} />
+                </View>
+                <TextField
+                  value={localPassphrase()}
+                  onChange={(next) => {
+                    localPassphrase.set(next);
+                    localError.set(null);
+                  }}
+                  placeholder={t("backup.passphrasePlaceholder")}
+                  accessibilityLabel={`${t("backup.localBackup")} · ${t("backup.passphrase")}`}
+                  masked
+                  clearable
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="next"
+                  invalid={localIncludeCreds() && !localPassphrase().trim() && !!localError()}
                   readonly={exporting() || importing()}
                 />
-              </Field>
+              </View>
+
+              <If when={localIncludeCreds() || localPassphrase().length > 0}>
+                <Field
+                  label={t("backup.confirmPassphrase")}
+                  error={localPassphraseMismatch() ? t("backup.passphraseMismatch") : null}
+                >
+                  <TextField
+                    value={localConfirm()}
+                    onChange={(next) => {
+                      localConfirm.set(next);
+                      localError.set(null);
+                    }}
+                    onSubmit={() => void handleLocalExport()}
+                    placeholder={t("backup.confirmPassphrasePlaceholder")}
+                    accessibilityLabel={`${t("backup.localBackup")} · ${t("backup.confirmPassphrase")}`}
+                    masked
+                    clearable
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="done"
+                    invalid={localPassphraseMismatch()}
+                    readonly={exporting() || importing()}
+                  />
+                </Field>
+              </If>
+            </View>
+
+            <If when={localError()}>
+              {(err) => <Text class="px-1 text-[13px] text-destructive">{err()}</Text>}
             </If>
 
-            <View class="flex-row gap-3 pt-1">
+            <View class="flex-row gap-3">
               <Button
                 label={exportButtonLabel()}
                 busyLabel={t("backup.exporting")}
@@ -524,208 +746,7 @@ export function BackupSync() {
               />
             </View>
           </View>
-
-          <If when={localError()}>
-            {(err) => (
-              <>
-                <Separator />
-                <View class="px-4 py-2.5">
-                  <Text class="text-[13px] text-destructive">{err()}</Text>
-                </View>
-              </>
-            )}
-          </If>
-        </ListSection>
-
-        <ListSection title={t("backup.webdavSync")}>
-          <View class="gap-3 p-4">
-            <Field label={t("backup.serverUrl")}>
-              <TextField
-                value={urlDraft()}
-                onChange={(next) => {
-                  urlDraft.set(next);
-                  testError.set(null);
-                  feedback.clear();
-                  clearSyncError();
-                }}
-                onSubmit={flushWebdavDraft}
-                placeholder={t("backup.serverUrlPlaceholder")}
-                accessibilityLabel={t("backup.serverUrl")}
-                keyboardType="url"
-                returnKeyType="next"
-                autoCapitalize="none"
-                autoCorrect={false}
-                clearable
-                readonly={isSyncBusy()}
-              />
-            </Field>
-
-            <Field label={t("backup.username")}>
-              <TextField
-                value={usernameDraft()}
-                onChange={(next) => {
-                  usernameDraft.set(next);
-                  testError.set(null);
-                  feedback.clear();
-                  clearSyncError();
-                }}
-                onSubmit={flushWebdavDraft}
-                placeholder={t("backup.usernamePlaceholder")}
-                accessibilityLabel={t("backup.username")}
-                returnKeyType="next"
-                autoCapitalize="none"
-                autoCorrect={false}
-                clearable
-                readonly={isSyncBusy()}
-              />
-            </Field>
-
-            <Field label={t("backup.password")}>
-              <TextField
-                value={passwordDraft()}
-                onChange={(next) => {
-                  passwordDraft.set(next);
-                  testError.set(null);
-                  feedback.clear();
-                  clearSyncError();
-                }}
-                onSubmit={flushWebdavDraft}
-                placeholder={t("backup.passwordPlaceholder")}
-                accessibilityLabel={t("backup.password")}
-                masked
-                returnKeyType="next"
-                autoCapitalize="none"
-                autoCorrect={false}
-                clearable
-                readonly={isSyncBusy()}
-              />
-            </Field>
-
-            <Field label={t("backup.remotePath")}>
-              <TextField
-                value={pathDraft()}
-                onChange={(next) => {
-                  pathDraft.set(next);
-                  clearSyncError();
-                }}
-                onSubmit={flushWebdavDraft}
-                placeholder={t("backup.remotePathPlaceholder")}
-                accessibilityLabel={t("backup.remotePath")}
-                returnKeyType="done"
-                autoCapitalize="none"
-                autoCorrect={false}
-                clearable
-                readonly={isSyncBusy()}
-              />
-            </Field>
-          </View>
-
-          <Separator />
-          <ListItem
-            title={t("backup.includeCredentials")}
-            trailing={
-              <Toggle
-                checked={cfg().includeCredentials}
-                onChange={toggleWebdavCredentials}
-                label={`${t("backup.webdavSync")} · ${t("backup.includeCredentials")}`}
-                disabled={isSyncBusy()}
-              />
-            }
-          />
-
-          <Separator />
-          <View class="gap-1.5 p-4">
-            <View class="flex-row items-center justify-between px-1">
-              <Text class="text-[13px] text-muted-foreground">{t("backup.passphrase")}</Text>
-              <Badge label={webdavPassBadge().label} variant={webdavPassBadge().variant} />
-            </View>
-            <TextField
-              value={webdavPassphrase()}
-              onChange={onWebdavPassphraseChange}
-              placeholder={t("backup.passphrasePlaceholder")}
-              accessibilityLabel={`${t("backup.webdavSync")} · ${t("backup.passphrase")}`}
-              masked
-              clearable
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="done"
-              invalid={(cfg().includeCredentials || cfg().encrypted) && !webdavPassphrase().trim() && !!cfg().lastError}
-              readonly={isSyncBusy()}
-            />
-          </View>
-
-          <Separator />
-          <ListItem
-            title={t("backup.autoSync")}
-            trailing={
-              <Toggle
-                checked={cfg().autoSync}
-                onChange={toggleAutoSync}
-                label={t("backup.autoSync")}
-                disabled={isSyncBusy()}
-              />
-            }
-          />
-
-          <Separator />
-          <View class="flex-row gap-3 p-4">
-            <Button
-              label={t("backup.test")}
-              busyLabel={t("backup.testing")}
-              accessibilityLabel={t("backup.test")}
-              variant="secondary"
-              size="sm"
-              class="flex-[2]"
-              busy={syncStatus() === "testing"}
-              disabled={syncStatus() === "syncing" || !urlDraft().trim()}
-              onPress={() => void handleTestWebdav()}
-            />
-            <Button
-              label={t("backup.syncNow")}
-              busyLabel={t("backup.syncing")}
-              accessibilityLabel={t("backup.syncNow")}
-              icon="refresh"
-              variant="primary"
-              size="sm"
-              class="flex-[3]"
-              busy={syncStatus() === "syncing"}
-              disabled={syncStatus() === "testing" || !urlDraft().trim()}
-              onPress={() => void handleSyncWebdav()}
-            />
-          </View>
-
-          <Separator />
-          <ListItem
-            title={t("backup.lastSync")}
-            subtitle={formatSyncTimestamp(cfg().lastSyncAt)}
-            trailing={
-              <If when={cfg().lastSyncAt !== null && !cfg().lastError}>
-                <Badge label={t("backup.synced")} variant="highlight" />
-              </If>
-            }
-          />
-
-          <If when={testError()}>
-            {(message) => (
-              <>
-                <Separator />
-                <Text class="px-4 py-2.5 text-[13px] text-destructive">{message()}</Text>
-              </>
-            )}
-          </If>
-          <If when={cfg().lastError}>
-            {(err) => (
-              <>
-                <Separator />
-                <View class="px-4 py-2.5">
-                  <Text class="text-[13px] text-destructive" style={TABULAR}>
-                    {t("backup.syncFailed", { reason: err() })}
-                  </Text>
-                </View>
-              </>
-            )}
-          </If>
-        </ListSection>
+        </If>
       </PageBody>
       <Feedback state={feedback} />
 
@@ -742,7 +763,7 @@ export function BackupSync() {
                 <Text class="flex-1 text-[15px] text-foreground line-clamp-1">{item().name}</Text>
                 <Badge
                   label={item().encrypted ? t("backup.encrypted") : t("backup.plain")}
-                  variant={item().encrypted ? "highlight" : "neutral"}
+                  variant={item().encrypted ? "success" : "neutral"}
                 />
               </View>
 

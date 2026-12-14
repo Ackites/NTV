@@ -32,7 +32,7 @@ export function SectionHeader(props: { title: string; action?: string; onAction?
             onPress={() => onAction()()}
             accessibilityLabel={t("common.label_value", { label: props.action ?? t("common.see_all"), value: props.title })}
             hitSlop={touchSlop(36)}
-            class="min-h-9 flex-row items-center gap-1 rounded-(--radius) hover:opacity-80 active:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-9 flex-row items-center justify-between gap-2 rounded-(--radius) hover:opacity-80 active:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
             style={PRESS_TRANSITION}
           >
             {title()}

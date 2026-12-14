@@ -13,12 +13,12 @@ import { TABULAR } from "./typography";
 /**
  * primary is the screen's single main action (play, continue playing) and secondary an ordinary one;
  * glass is an action over a picture and video one over the video (looking like glass without sampling behind it, see GlassTint);
- * ghost is a quiet inline action, toolbar a tinted navigation command and danger a destructive one.
+ * ghost is a quiet neutral inline or top-bar command and danger a destructive one.
  */
-export type ButtonVariant = "primary" | "secondary" | "glass" | "video" | "ghost" | "toolbar" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "glass" | "video" | "ghost" | "danger";
 
-/** glass is a round button over a picture (back), video one over the video (the player controls, see GlassTint), scrim one over a dark full-screen scrim, secondary has a dark grey background and ghost a transparent one. */
-export type IconButtonVariant = "glass" | "video" | "scrim" | "secondary" | "ghost" | "toolbar";
+/** glass is a round button over a picture (back), video one over the video (the player controls, see GlassTint), scrim one over a dark full-screen scrim, secondary has a dark grey background and ghost a neutral transparent one (for top bars and inline actions). */
+export type IconButtonVariant = "glass" | "video" | "scrim" | "secondary" | "ghost";
 
 /** The heights: sm 36, md 44 and lg 50 points, with every tappable area at least 48 points. */
 export type ButtonSize = "sm" | "md" | "lg";
@@ -29,7 +29,6 @@ const SURFACE_FRAME = {
   // Pressing brightens it (translucent white) rather than using accent, which is an opaque dark grey in a dark theme and would look like a black flash over the video
   video: "active:bg-scrim-foreground/20",
   ghost: "hover:bg-secondary/60 active:bg-secondary",
-  toolbar: "hover:bg-highlight/10 active:bg-highlight/15 active:opacity-70",
 } as const;
 
 const FRAME: Record<ButtonVariant, string> = {
@@ -52,7 +51,6 @@ interface VariantTokens {
 const DEFAULT_TOKENS: VariantTokens = { label: "text-foreground", icon: "foreground", spinner: "foreground" };
 const VARIANT_TOKENS: Partial<Record<ButtonVariant, VariantTokens>> = {
   primary: { label: "text-primary-foreground", icon: "on-primary", spinner: "on-primary" },
-  toolbar: { label: "text-highlight", icon: "highlight", spinner: "foreground" },
   danger: { label: "text-destructive", icon: "destructive", spinner: "muted" },
 };
 const tokensOf = (v: ButtonVariant): VariantTokens => VARIANT_TOKENS[v] ?? DEFAULT_TOKENS;
@@ -117,7 +115,7 @@ export function Button(props: ButtonProps) {
   const look = () => tokensOf(variant());
   const size = () => SIZE[props.size ?? "md"];
   const progress = () => Math.min(1, Math.max(0, props.progress ?? 0));
-  const labelClass = () => `min-w-0 shrink line-clamp-1 ${variant() === "toolbar" ? "font-medium" : "font-semibold"} ${look().label} ${size().label}`;
+  const labelClass = () => `min-w-0 shrink line-clamp-1 font-semibold ${look().label} ${size().label}`;
   return (
     <BaseButton
       disabled={props.disabled}
@@ -192,8 +190,8 @@ export function IconButton(props: {
       <If when={!showBusy()} else={<Spinner size="sm" />}>
         <Icon
           name={props.icon}
-          size={variant() === "toolbar" ? "lg" : size().icon}
-          tone={props.tone ?? (variant() === "toolbar" ? "highlight" : "foreground")}
+          size={size().icon}
+          tone={props.tone ?? "foreground"}
         />
       </If>
     </BaseButton>

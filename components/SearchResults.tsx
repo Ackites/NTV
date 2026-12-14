@@ -352,7 +352,6 @@ function SearchSourceRow(props: {
   title: string;
   badge?: string;
   count?: number;
-  highlightCount?: boolean;
   action?: string;
   onMore?: () => void;
   error?: unknown;
@@ -368,7 +367,7 @@ function SearchSourceRow(props: {
           </Text>
           <If when={props.badge}>{(label) => <Badge label={label()} variant="neutral" />}</If>
           <If when={props.count !== undefined && props.count > 0}>
-            <Badge label={String(props.count)} variant={props.highlightCount ? "highlight" : "neutral"} />
+            <Badge label={String(props.count)} variant="neutral" />
           </If>
         </View>
         <If when={props.onMore}>
@@ -458,7 +457,6 @@ export function SearchResults(props: { search: UnifiedSearch; tabBar?: boolean }
               <SearchSourceRow
                 title={s.plugin.manifest.name}
                 count={s.feed.items().length}
-                highlightCount
                 action={s.feed.hasMore() ? t("stremio.loadMore") : undefined}
                 onMore={s.feed.hasMore() ? s.feed.loadMore : undefined}
                 error={!hasPrimaryItems() ? s.feed.error() : undefined}

@@ -769,14 +769,14 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
           <If when={canMatchMetadata()}>
             <Button
               label={t("library.correct")}
-              variant="toolbar"
+              variant="secondary"
               size="sm"
               onPress={openMatchMetadata}
             />
           </If>
           <Button
             label={t("library.custom_cover")}
-            variant="toolbar"
+            variant="secondary"
             size="sm"
             busy={coverBusy()}
             disabled={coverBusy()}
@@ -785,7 +785,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
           <If when={customCoverExists()}>
             <Button
               label={t("library.reset_cover")}
-              variant="toolbar"
+              variant="secondary"
               size="sm"
               disabled={coverBusy()}
               onPress={() => void handleResetCover()}
@@ -880,10 +880,15 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
                   when={detail()}
                   else={
                     <If when={detailRes.loading()}>
-                      <View class={`gap-2 ${GUTTER_X}`}>
-                        <Skeleton class="h-4 w-full" />
-                        <Skeleton class="h-4 w-11/12" />
-                        <Skeleton class="h-4 w-2/3" />
+                      <View class={`gap-3 ${GUTTER_X}`}>
+                        <If when={!wideLayout()}>
+                          <Skeleton class="h-6 w-20" round />
+                        </If>
+                        <View class="gap-2">
+                          <Skeleton class="h-4 w-full" />
+                          <Skeleton class="h-4 w-11/12" />
+                          <Skeleton class="h-4 w-2/3" />
+                        </View>
                       </View>
                     </If>
                   }
@@ -997,7 +1002,7 @@ function HeroHeading(props: HeroProps & { align: "center" | "start" }) {
       <If when={props.nonCatalogMeta?.()}>
         {(nc) => (
           <View class={`flex-row flex-wrap items-center gap-x-2 gap-y-1 ${start() ? "" : "justify-center"}`}>
-            <If when={nc().badge}>{(label) => <Badge label={label()} variant="highlight" />}</If>
+            <If when={nc().badge}>{(label) => <Badge label={label()} variant="neutral" />}</If>
             <If when={nc().secondaryBadge}>{(label) => <Badge label={label()} variant="outline" />}</If>
             <If when={nc().warningBadge}>{(label) => <Badge label={label()} variant="warning" />}</If>
             <If when={nc().facts}>
@@ -1028,7 +1033,7 @@ function DetailSection(props: { plugin?: Plugin; id: string; detail: Detail; ref
     case "overview":
       return (
         <If when={props.overview ? d.media.overview : null}>
-          {(text) => <TextBlock title={props.section.title || undefined} text={text()} />}
+          {(text) => <TextBlock title={title(t("sections.overview"))} text={text()} />}
         </If>
       );
     case "people":

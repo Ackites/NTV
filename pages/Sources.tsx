@@ -14,7 +14,7 @@ export function Sources() {
       title={t("mine.sources")}
       actions={
         <If when={allInstances().length > 0}>
-          <IconButton icon="plus" variant="toolbar" label={t("playback.add_source")} onPress={add} />
+          <IconButton icon="plus" variant="ghost" label={t("playback.add_source")} onPress={add} />
         </If>
       }
       sectionTitle={t("sources.added_count", { count: allInstances().length })}

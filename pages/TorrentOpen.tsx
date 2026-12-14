@@ -425,6 +425,9 @@ export function TorrentOpen(props: TorrentOpenProps) {
   }
 
   const title = () => props.title?.trim() || t("torrent.openLink");
+  /** Demote the inspect commit once a playable result is visible so the screen keeps a single primary action. */
+  const hasPlayableResult = () =>
+    !loading() && (linkResult() !== null || (inspection() !== null && videos().length > 0));
 
   return (
     <Page title={title()} onBack={() => nav.pop()}>
@@ -471,8 +474,8 @@ export function TorrentOpen(props: TorrentOpenProps) {
               label={t("torrent.pickFile")}
               icon="folder"
               variant="secondary"
-              size="md"
-              class="flex-1"
+              size="sm"
+              class="flex-[3]"
               disabled={loading()}
               onPress={() => void pickTorrentFile()}
             />
@@ -481,11 +484,11 @@ export function TorrentOpen(props: TorrentOpenProps) {
               busyLabel={t("torrent.inspecting")}
               accessibilityLabel={t("torrent.inspect")}
               icon="search"
-              variant="primary"
-              size="md"
+              variant={hasPlayableResult() ? "secondary" : "primary"}
+              size="sm"
               busy={loading()}
               disabled={!linkInput().trim()}
-              class="flex-1"
+              class="flex-[2]"
               onPress={() => void inspectSource()}
             />
           </View>
@@ -518,7 +521,7 @@ export function TorrentOpen(props: TorrentOpenProps) {
                     <View class="flex-row flex-wrap items-center gap-1.5">
                       <Badge
                         label={result().kind === "direct" ? t("torrent.linkDirect") : t("torrent.linkWeb")}
-                        variant="highlight"
+                        variant="neutral"
                       />
                       <If when={result().resolverName}>
                         {(name) => <Badge label={name()} variant="outline" />}
@@ -608,7 +611,7 @@ export function TorrentOpen(props: TorrentOpenProps) {
                     </View>
 
                     <View class="flex-row flex-wrap items-center gap-1.5">
-                      <Badge label={tn("torrent.videoCount", videos().length)} variant="highlight" />
+                      <Badge label={tn("torrent.videoCount", videos().length)} variant="neutral" />
                       <If when={result().files.length > videos().length}>
                         <Badge label={tn("torrent.fileCount", result().files.length)} variant="neutral" />
                       </If>

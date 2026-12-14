@@ -133,13 +133,14 @@ export function ListSection(props: { title?: string; children: JSX.Element; clas
   );
 }
 
-/** neutral is ordinary information, outline a label such as a rating or a quality ("TV-14"), highlight an emphasis and the rest the state colors. */
-export type BadgeVariant = "neutral" | "outline" | "highlight" | "warning" | "danger";
+/** neutral is ordinary information, outline a label such as a rating or a quality ("TV-14"), highlight a scarce informational emphasis, and success/warning/danger the semantic state colors. */
+export type BadgeVariant = "neutral" | "outline" | "highlight" | "success" | "warning" | "danger";
 
 const BADGE: Record<BadgeVariant, { frame: string; label: string }> = {
   neutral: { frame: "bg-secondary", label: "text-muted-foreground" },
   outline: { frame: "border border-muted-foreground", label: "text-muted-foreground" },
   highlight: { frame: "bg-highlight/20", label: "text-highlight" },
+  success: { frame: "bg-success/20", label: "text-success" },
   warning: { frame: "bg-warning/20", label: "text-warning" },
   danger: { frame: "bg-destructive/20", label: "text-destructive" },
 };

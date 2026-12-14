@@ -356,7 +356,7 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
                         redacted().includes("[redacted]")
                       }
                     >
-                      <Badge label={t("stremio.configured")} variant="highlight" />
+                      <Badge label={t("stremio.configured")} variant="success" />
                     </If>
                     <If when={manifest().behaviorHints.p2p}>
                       <Badge label={t("stremio.p2pBadge")} variant="warning" />
@@ -365,7 +365,7 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
                       <Badge label={t("stremio.adultBadge")} variant="danger" />
                     </If>
                     <If when={alreadyInstalled()}>
-                      <Badge label={t("stremio.installed")} variant="neutral" />
+                      <Badge label={t("stremio.installed")} variant="success" />
                     </If>
                   </View>
 

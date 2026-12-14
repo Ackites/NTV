@@ -5,6 +5,7 @@
 // Then the subdirectory still scans itself, the upper one skips it while scanning (lib/library/walk) and records that it lies within it (`within`):
 // deleting the subdirectory hands its films to the upper one (keeping the added time and the match picked by hand) which then rescans.
 // A directory's path is in the plugin's own notation (a folder id on Quark) and does not reveal the hierarchy, so nesting is only found while scanning.
+import { computed } from "nsh";
 import { updateLibraryEntries } from "./library-index";
 import { persisted } from "./persist";
 
@@ -31,7 +32,8 @@ interface LibraryState {
 const state = persisted<LibraryState>("ntv.library.v1", { roots: [], scannedAt: null }, parseState);
 
 export const libraryLoaded = () => state.loaded();
-export const libraryRoots = () => state.get().roots;
+/** Memoized root list so metadata-only writes such as `markScanned` do not re-notify directory lists. */
+export const libraryRoots = computed(() => state.get().roots);
 export const lastScanAt = () => state.get().scannedAt;
 
 export const sameRoot = (a: Pick<LibraryRoot, "instance" | "path">, b: Pick<LibraryRoot, "instance" | "path">) =>

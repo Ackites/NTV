@@ -306,7 +306,7 @@ function AddonDetailBody(props: { instanceId: string; feedback: ReturnType<typeo
                   <Badge label={t("stremio.needsSetup")} variant="warning" />
                 </If>
                 <If when={configured()}>
-                  <Badge label={t("stremio.configured")} variant="highlight" />
+                  <Badge label={t("stremio.configured")} variant="success" />
                 </If>
                 <If when={manifest().behaviorHints.p2p}>
                   <Badge label={t("stremio.p2pBadge")} variant="warning" />
@@ -358,8 +358,9 @@ function AddonDetailBody(props: { instanceId: string; feedback: ReturnType<typeo
               <Button
                 label={t("stremio.refresh")}
                 busyLabel={t("stremio.updating")}
-                variant="toolbar"
-                size="sm"
+                icon="refresh"
+                variant="secondary"
+                size="md"
                 busy={refreshing()}
                 disabled={savingConfig()}
                 class="self-stretch"

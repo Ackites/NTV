@@ -147,14 +147,14 @@ export function StremioAddons() {
         <>
           <IconButton
             icon="grid"
-            variant="toolbar"
+            variant="ghost"
             label={t("stremio.addonDirectory")}
             onPress={() => nav.push({ name: "stremio-addon-catalog" })}
           />
           <If when={addons().length > 0}>
             <IconButton
               icon="plus"
-              variant="toolbar"
+              variant="ghost"
               label={t("stremio.installTitle")}
               onPress={() => nav.push({ name: "stremio-install" })}
             />
@@ -221,7 +221,7 @@ export function StremioAddons() {
                         />
                       }
                     >
-                      <Badge label={t("stremio.installed")} variant="highlight" />
+                      <Badge label={t("stremio.installed")} variant="success" />
                     </If>
                   }
                   onPress={() => {
@@ -295,7 +295,7 @@ function AddonListRow(props: {
                 <Badge label={t("stremio.needsSetup")} variant="warning" />
               </If>
               <If when={configured()}>
-                <Badge label={t("stremio.configured")} variant="highlight" />
+                <Badge label={t("stremio.configured")} variant="success" />
               </If>
               <If when={manifest().behaviorHints.p2p}>
                 <Badge label={t("stremio.p2pBadge")} variant="warning" />

@@ -34,6 +34,7 @@ export function touchSlop(height: number): number {
 export function Pressable(props: {
   onPress: () => void;
   accessibilityLabel?: string;
+  hitSlop?: number;
   children: JSX.Element;
   /** Only for the layout. */
   class?: string;
@@ -41,6 +42,7 @@ export function Pressable(props: {
   return (
     <BaseButton
       accessibilityLabel={props.accessibilityLabel}
+      hitSlop={props.hitSlop}
       onPress={() => {
         dismissKeyboard();
         props.onPress();

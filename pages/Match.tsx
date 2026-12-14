@@ -73,8 +73,7 @@ export function Match(props: { media: MediaKey; target: MatchTarget }) {
                   <Button
                     label={t("match.auto")}
                     size="sm"
-                    variant="toolbar"
-                    class="px-1"
+                    variant="secondary"
                     onPress={() => {
                       removeBinding(key);
                       nav.pop();

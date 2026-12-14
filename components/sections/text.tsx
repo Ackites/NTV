@@ -2,7 +2,7 @@
 // Like the horizontal rows they fill the page width and leave the page margins themselves; on a tablet the line width is capped (720 points at most) so a long passage does not stretch across the whole screen.
 import { signal, Text, View } from "nsh";
 import type { Fact } from "ntv-native";
-import { Card, DividedList, GUTTER_MX, GUTTER_X, SectionHeader, TABLET } from "../../ui";
+import { Card, DividedList, GUTTER_MX, GUTTER_X, Pressable, SectionHeader, TABLET } from "../../ui";
 import { t } from "../../lib/i18n";
 
 /** Only beyond this many characters is the text collapsed with "更多" showing. */
@@ -12,7 +12,7 @@ const FOLD_LENGTH = 90;
 const MEASURE = TABLET ? "max-w-[720px]" : "";
 
 /**
- * A passage of text; an empty `title` leaves the heading out (the detail page's synopsis).
+ * A passage of text; an empty `title` leaves the heading out (such as the tablet side hero's compact summary).
  * `flush` leaves out the page margins and the line width cap (for a column that already has margins, such as the side column of a tablet detail page) and `lines` is the line count when collapsed (4 by default).
  */
 export function TextBlock(props: { title?: string; text: string; flush?: boolean; lines?: number }) {
@@ -30,9 +30,16 @@ export function TextBlock(props: { title?: string; text: string; flush?: boolean
           {props.text}
         </Text>
         <If when={props.text.length > FOLD_LENGTH}>
-          <Text class="text-[15px] font-semibold text-muted-foreground" onPress={toggle}>
-            {expanded() ? t("common.less") : t("common.more")}
-          </Text>
+          <Pressable
+            onPress={toggle}
+            hitSlop={10}
+            accessibilityLabel={expanded() ? t("common.less") : t("common.more")}
+            class="self-start rounded-(--radius) py-1 hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Text class="text-[15px] font-semibold text-muted-foreground">
+              {expanded() ? t("common.less") : t("common.more")}
+            </Text>
+          </Pressable>
         </If>
       </View>
     </View>

@@ -33,7 +33,7 @@ function streamBadgeOf(stream: StremioStream, live: boolean): { label: string; v
     case "url":
       return live
         ? { label: t("stremio.stream.live"), variant: "danger" }
-        : { label: t("stremio.stream.direct"), variant: "highlight" };
+        : { label: t("stremio.stream.direct"), variant: "success" };
     case "torrent":
       return { label: t("stremio.stream.p2p"), variant: "warning" };
     case "external":

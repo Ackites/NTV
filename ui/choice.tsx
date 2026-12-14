@@ -8,7 +8,7 @@ import { createSelector } from "./selector";
 import { BOTTOM_LIST, SHEET_BACKDROP } from "./sheet";
 import { TABULAR } from "./typography";
 
-/** A switch of 51×31 points whose track turns accent colored when on. `label` is what the screen reader says is being switched. */
+/** A switch of 51×31 points whose track turns green (success) when on. `label` is what the screen reader says is being switched. */
 export function Toggle(props: { checked: boolean; onChange: (checked: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <Switch
@@ -18,8 +18,8 @@ export function Toggle(props: { checked: boolean; onChange: (checked: boolean) =
       accessibilityLabel={props.label}
       hitSlop={8}
       class="disabled:opacity-40"
-      trackClass="h-[31px] w-[51px] justify-center rounded-full bg-secondary checked:bg-highlight transition-colors"
-      thumbClass="size-[27px] translate-x-0.5 rounded-full bg-highlight-foreground checked:translate-x-[22px] transition-transform"
+      trackClass="h-[31px] w-[51px] justify-center rounded-full bg-secondary checked:bg-success transition-colors"
+      thumbClass="size-[27px] translate-x-0.5 rounded-full bg-scrim-foreground checked:translate-x-[22px] transition-transform"
     />
   );
 }

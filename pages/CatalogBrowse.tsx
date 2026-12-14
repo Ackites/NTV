@@ -77,7 +77,7 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
       onBack={() => nav.pop()}
       actions={
         <If when={!canPullToRefresh() && populated()}>
-          <IconButton icon="refresh" label={t("common.refresh")} variant="toolbar" busy={sections.loading()} onPress={reload} />
+          <IconButton icon="refresh" label={t("common.refresh")} variant="ghost" busy={sections.loading()} onPress={reload} />
         </If>
       }
     >
@@ -130,7 +130,7 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
                     else={
                       <Centered>
                         <Empty icon="film" title={t("media.list_empty")}>
-                          <Button label={t("common.retry")} variant="toolbar" busy={sections.loading()} onPress={reload} />
+                          <Button label={t("common.retry")} variant="secondary" busy={sections.loading()} onPress={reload} />
                         </Empty>
                       </Centered>
                     }

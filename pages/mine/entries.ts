@@ -119,15 +119,15 @@ function backupCaption(): string | undefined {
   return cfg.lastSyncAt !== null ? t("backup.synced") : t("backup.webdavSync");
 }
 
-/** Other: backup & sync, language, about, and direct link opener. */
+/** Other: backup & sync, language, direct link opener, and about at the end. */
 const OTHERS: MineGroup = {
   id: "others",
   title: () => t("mine.group.others"),
   entries: [
+    { route: { name: "torrent-open" }, title: () => t("torrent.openLink"), icon: "play", color: "indigo", caption: () => undefined },
     { route: { name: "backup-sync" }, title: () => t("backup.title"), icon: "refresh", color: "indigo", caption: backupCaption },
     { route: { name: "language" }, title: () => t("mine.language"), icon: "globe", color: "blue", caption: () => languageName(languageChoice()) },
     { route: { name: "about" }, title: () => t("mine.about"), icon: "info", color: "gray", caption: aboutCaption },
-    { route: { name: "torrent-open" }, title: () => t("torrent.openLink"), icon: "play", color: "indigo", caption: () => undefined },
   ],
 };
 

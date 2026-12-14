@@ -48,7 +48,7 @@ export function TabPane(props: { active: boolean; children: JSX.Element }) {
   );
 }
 
-/** The bottom navigation: a glass capsule centered over the bottom of the page with icons only, the selected one in the accent color over a sliding background block (glass-active, following the theme). */
+/** The bottom navigation: a glass capsule centered over the bottom of the page with icons only, the selected one at full foreground contrast over a sliding background block (glass-active, following the theme) and unselected ones muted. */
 function BottomBar<T extends string>(props: NavProps<T>) {
   const isSelected = createSelector(() => props.selected);
   return (
@@ -75,7 +75,7 @@ function BottomBar<T extends string>(props: NavProps<T>) {
                 onPress={() => props.onSelect(item().id)}
                 class="h-12 w-16 items-center justify-center rounded-full hover:bg-foreground/5 active:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Icon name={item().icon} size="lg" tone={isSelected(item().id) ? "highlight" : "foreground"} />
+                <Icon name={item().icon} size="lg" tone={isSelected(item().id) ? "foreground" : "muted"} />
               </Tab>
             )}
           </Each>

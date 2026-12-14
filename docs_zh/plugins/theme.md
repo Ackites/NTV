@@ -70,9 +70,9 @@ token 名 → 颜色。只写要改的，其余沿用 `appearance` 对应的那�
 | `secondary` / `secondary-foreground` | 次要按钮 |
 | `muted` / `muted-foreground` | 骨架屏 / 说明文字 |
 | `accent` / `accent-foreground` | 按下状态、选中底块 |
-| `highlight` / `highlight-foreground` | **唯一的强调色**：“查看全部”、进度、当前 Tab、已收藏 |
+| `highlight` / `highlight-foreground` | **唯一的强调色**：超链接、输入光标、选中勾、进度环、撤销动作、已收藏态 |
 | `ring` | 焦点环 |
-| `destructive`、`success`、`warning` | 删除 / 成功 / 警告 |
+| `destructive`、`success`、`warning` | 删除 / 开启的开关与正向状态徽章 / 警告 |
 | `border`、`input` | 分隔线 / 输入框底色 |
 | `scrim` / `scrim-foreground` | 画面上的遮罩（播放出错层）与上面的字 |
 | `glass` / `glass-border` | 玻璃的半透明底色 / 一圈细亮边 |

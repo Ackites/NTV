@@ -2,7 +2,7 @@
 
 Artwork and titles come first. Keep a single prominent commit per decision (play, install, add). An empty state owns its action instead of repeating a toolbar button. Show retries next to the error. Browsing must not start a costly scan or update a manifest implicitly.
 
-Use the system font, the shared 22/17/15/13 title/body/item/caption scale, theme colors and radii, and the phone/tablet gutters in ui/layout.ts. Use plain tinted controls on a solid page and glass over moving content. Keep 48-point touch targets including hit slop. Keep the phone tab bar icon-only; use the tablet's existing floating controls and settings split view. Label icon buttons, expose selection and retain a non-gesture path for refresh.
+Use the system font, the shared 22/17/15/13 title/body/item/caption scale, theme colors and radii, and the phone/tablet gutters in ui/layout.ts. Use neutral monochrome ghost commands in solid top bars, secondary capsules for body actions, and glass only over artwork or moving content. Reserve highlight for scarce accents (links, carets, focus, active selection, progress, undo) and use success for enabled switches and positive state badges. Keep 48-point touch targets including hit slop. Keep the phone tab bar icon-only with monochrome active/muted contrast; use the tablet's existing floating controls and settings split view. Label icon buttons, expose selection and retain a non-gesture path for refresh.
 
 ## Motion inventory
 

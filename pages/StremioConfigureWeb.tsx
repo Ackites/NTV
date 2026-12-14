@@ -195,7 +195,7 @@ export function StremioConfigureWeb(props: { url: string; instanceId?: string; t
         <If when={webAvailable() && !webError()}>
           <IconButton
             icon="globe"
-            variant="toolbar"
+            variant="ghost"
             label={t("stremio.openInBrowser")}
             onPress={() => void openInBrowser()}
           />
@@ -226,7 +226,7 @@ export function StremioConfigureWeb(props: { url: string; instanceId?: string; t
                     <Button label={t("stremio.retry")} onPress={retry} />
                     <Button
                       label={t("stremio.openInBrowser")}
-                      variant="toolbar"
+                      variant="secondary"
                       onPress={() => void openInBrowser()}
                     />
                   </View>

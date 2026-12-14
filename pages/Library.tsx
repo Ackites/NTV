@@ -282,7 +282,7 @@ function LibraryWall(props: { active: boolean }) {
           <View class="min-w-0 flex-1 max-w-md flex-row">
             <SegmentedControl label={t("main.library")} items={kinds()} selected={kind()} onSelect={(id) => kind.set(id)} />
           </View>
-          <IconButton icon="folder" label={t("library.folders")} variant="toolbar" onPress={() => nav.push({ name: "library-folders" })} />
+          <IconButton icon="folder" label={t("library.folders")} variant="ghost" onPress={() => nav.push({ name: "library-folders" })} />
         </View>
       </If>
       <PosterGrid

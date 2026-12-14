@@ -501,6 +501,7 @@ test("BackupSync UI (WebDAV): tests connection, enforces passphrase with credent
   });
 
   await app.waitFor("WebDAV Sync");
+  await app.press("role:tab[WebDAV Sync]");
   await app.waitFor("Never");
 
   // Fill WebDAV endpoint & credentials.
@@ -632,6 +633,7 @@ test("BackupSync UI (WebDAV plain & conflict): strips outbound secrets while pre
   });
 
   await app.waitFor("WebDAV Sync");
+  await app.press("role:tab[WebDAV Sync]");
   await app.press("role:button[Sync now]");
   await app.waitFor("Synced");
 
@@ -665,6 +667,9 @@ test("BackupSync UI (zh-CN): renders localized labels with zero explanatory pros
   await app.waitFor("WebDAV 同步");
   await app.waitFor("role:button[导出并分享]");
   await app.waitFor("role:button[导入]");
+  assertNoExplanatoryCopy(app.texts());
+
+  await app.press("role:tab[WebDAV 同步]");
   await app.waitFor("role:button[测试]");
   await app.waitFor("role:button[立即同步]");
   await app.waitFor("从未同步");
@@ -772,6 +777,7 @@ test("BackupSync UI (restart regression): preserves encrypted: true with include
 
   // After restart with empty session passphrase, WebDAV passphrase badge MUST show Passphrase required (not Plain).
   await app.waitFor("WebDAV Sync");
+  await app.press("role:tab[WebDAV Sync]");
   await app.waitFor("Passphrase required");
   assertNoExplanatoryCopy(app.texts());
 
@@ -825,6 +831,7 @@ test("BackupSync UI (restart regression): preserves encrypted: true with include
   });
 
   await freshApp.waitFor("WebDAV Sync");
+  await freshApp.press("role:tab[WebDAV Sync]");
   // Pre-sync: typing passphrase upgrades default path to ntv-sync.ntvbak; clearing before any sync reverts cleanly.
   await freshApp.type("label:WebDAV Sync · Passphrase", "temp-pass");
   await freshApp.waitUntil(() => {

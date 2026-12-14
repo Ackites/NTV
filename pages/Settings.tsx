@@ -45,7 +45,7 @@ function Sidebar() {
     <View class="border-r border-border bg-card pt-[env(safe-area-inset-top)]" style={{ width: sidebarWidth() }}>
       <Scroll class="flex-1" scrollbar={false} keyboardShouldPersistTaps={TAP_THROUGH}>
         <View class={`gap-7 px-4 pt-2 ${PAGE_END}`}>
-          <IconButton icon="back" label={t("common.back")} variant="secondary" onPress={closeSettings} />
+          <IconButton icon="back" label={t("common.back")} variant="ghost" onPress={closeSettings} />
           <Each of={mineGroups()} key={(g) => g.id}>
             {(group) => (
               <SidebarSection title={group().title()}>

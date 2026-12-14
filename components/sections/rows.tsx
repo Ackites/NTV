@@ -90,7 +90,7 @@ export function PeopleRow(props: { title: string; people: readonly Person[]; ref
           <Each of={props.people} key={(p, i) => `${p.name}-${i}`}>
             {(person, i) => (
               <View testID={`people-avatar-${i()}`} class={`${AVATAR} items-center gap-1.5`}>
-                <Artwork src={person().avatar} referer={props.referer} ratio={1} class={`${AVATAR} rounded-full`} />
+                <Artwork src={person().avatar} referer={props.referer} ratio={1} class={`${AVATAR} rounded-full border border-border`} />
                 <Text class="text-[13px] text-foreground text-center line-clamp-1">{person().name}</Text>
                 <Text class="text-[11px] text-muted-foreground text-center line-clamp-1">{person().role ?? " "}</Text>
               </View>

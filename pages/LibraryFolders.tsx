@@ -7,7 +7,7 @@ import { nav } from "../nav";
 import { instanceById } from "../store/instances";
 import { isLibraryRootScrapeEnabled, type LibraryRoot, libraryRoots, setLibraryRootScrape } from "../store/library";
 import { rootEntryCount } from "../store/library-index";
-import { Badge, Button, Centered, confirm, DividedList, Empty, IconButton, IconTile, ListItem, ListSection, Page, PageBody, Spinner, Toggle } from "../ui";
+import { Badge, Button, Centered, confirm, DividedList, Empty, IconButton, IconTile, ListItem, ListSection, Page, PageBody, pending, Spinner, Toggle } from "../ui";
 
 export function LibraryFolders() {
   const add = () => nav.push({ name: "library-pick" });
@@ -31,7 +31,7 @@ export function LibraryFolders() {
       onBack={() => nav.pop()}
       actions={
         <If when={groups().length > 0}>
-          <IconButton icon="plus" label={t("library.add_folder")} variant="toolbar" onPress={add} />
+          <IconButton icon="plus" label={t("library.add_folder")} variant="ghost" onPress={add} />
         </If>
       }
     >
@@ -56,39 +56,7 @@ export function LibraryFolders() {
               return (
                 <ListSection title={title()}>
                   <DividedList each={group().roots} key={(r) => r.path} inset>
-                    {(root) => (
-                      <View>
-                        <ListItem
-                          title={root().name}
-                          subtitle={scanFailure(root()) ?? undefined}
-                          leading={<IconTile icon="folder" color="blue" />}
-                          trailing={
-                            <View class="flex-row items-center gap-2">
-                              <If when={!scanningRoot(root())} else={<Spinner size="sm" />}>
-                                <Badge label={tn("mine.titles", rootEntryCount(root()))} />
-                              </If>
-                              <IconButton
-                                icon="trash"
-                                label={t("common.remove_label", { name: root().name })}
-                                size="sm"
-                                onPress={() => void remove(root())}
-                              />
-                            </View>
-                          }
-                        />
-                        <View class="flex-row items-center justify-between gap-3 pb-3 pl-[60px] pr-4">
-                          <Text class="text-[15px] text-muted-foreground">{t("library.scrape")}</Text>
-                          <Toggle
-                            checked={isLibraryRootScrapeEnabled(root())}
-                            onChange={(next) => {
-                              setLibraryRootScrape(root().instance, root().path, next);
-                              if (next) scrapePending();
-                            }}
-                            label={`${t("library.scrape")} · ${root().name}`}
-                          />
-                        </View>
-                      </View>
-                    )}
+                    {(root) => <FolderRow root={root()} onRemove={() => void remove(root())} />}
                   </DividedList>
                 </ListSection>
               );
@@ -96,7 +64,10 @@ export function LibraryFolders() {
           </Each>
           <Button
             label={t("library.rescan")}
-            variant="toolbar"
+            icon="refresh"
+            variant="secondary"
+            size="lg"
+            class="self-stretch"
             busy={scanning()}
             disabled={!groups().some((group) => instanceById(group.instance)?.enabled)}
             onPress={() => void scanLibrary()}
@@ -104,5 +75,50 @@ export function LibraryFolders() {
         </PageBody>
       </If>
     </Page>
+  );
+}
+
+/** One library directory row: delays its scan spinner and overlays it within the count badge's footprint so fast rescans never blink or shift layout. */
+function FolderRow(props: { root: LibraryRoot; onRemove: () => void }) {
+  const showScanning = pending(() => scanningRoot(props.root));
+  return (
+    <View>
+      <ListItem
+        title={props.root.name}
+        subtitle={scanFailure(props.root) ?? undefined}
+        leading={<IconTile icon="folder" color="blue" />}
+        trailing={
+          <View class="flex-row items-center gap-2">
+            <View class="relative items-center justify-center">
+              <View classList={{ "opacity-0": showScanning() }} accessibilityElementsHidden={showScanning()}>
+                <Badge label={tn("mine.titles", rootEntryCount(props.root))} />
+              </View>
+              <If when={showScanning()}>
+                <View class="absolute inset-0 items-center justify-center" style={{ pointerEvents: "none" }}>
+                  <Spinner size="sm" />
+                </View>
+              </If>
+            </View>
+            <IconButton
+              icon="trash"
+              label={t("common.remove_label", { name: props.root.name })}
+              size="sm"
+              onPress={props.onRemove}
+            />
+          </View>
+        }
+      />
+      <View class="flex-row items-center justify-between gap-3 pb-3 pl-[60px] pr-4">
+        <Text class="text-[15px] text-muted-foreground">{t("library.scrape")}</Text>
+        <Toggle
+          checked={isLibraryRootScrapeEnabled(props.root)}
+          onChange={(next) => {
+            setLibraryRootScrape(props.root.instance, props.root.path, next);
+            if (next) scrapePending();
+          }}
+          label={`${t("library.scrape")} · ${props.root.name}`}
+        />
+      </View>
+    </View>
   );
 }

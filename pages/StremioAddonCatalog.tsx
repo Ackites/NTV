@@ -456,7 +456,7 @@ export function StremioAddonCatalog(props: {
         <If when={activeEntry()}>
           <IconButton
             icon="plus"
-            variant="toolbar"
+            variant="ghost"
             label={t("stremio.installTitle")}
             onPress={() => nav.push({ name: "stremio-install" })}
           />
@@ -583,7 +583,7 @@ function DirectoryAddonRow(props: { entry: StremioAddonDescriptor }) {
             <Badge label={t("stremio.adultBadge")} variant="danger" />
           </If>
           <If when={installed()}>
-            <Badge label={t("stremio.installed")} variant="highlight" />
+            <Badge label={t("stremio.installed")} variant="success" />
           </If>
         </View>
       }

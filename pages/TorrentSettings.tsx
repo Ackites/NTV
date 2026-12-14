@@ -229,7 +229,7 @@ export function TorrentSettings() {
           />
         </ListSection>
 
-        <ListSection title={t("torrent.mode")}>
+        <ListSection>
           <SelectRow
             label={t("torrent.mode")}
             value={settings().mode}

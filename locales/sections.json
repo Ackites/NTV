@@ -4,6 +4,10 @@
     "en": "This row failed to load",
     "zh": "这一排加载失败"
   },
+  "sections.overview": {
+    "en": "Overview",
+    "zh": "简介"
+  },
   "sections.director": {
     "en": "Director",
     "zh": "导演"

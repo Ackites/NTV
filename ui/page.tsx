@@ -1,4 +1,4 @@
-// Transparent top bar: plain commands on solid pages, glass only when controls overlap artwork.
+// Transparent top bar: neutral commands on solid pages, glass only when controls overlap artwork.
 // Every navigation stack page uses it rather than NavPage directly. List and form pages put their body in PageBody (centered into a readable width column on a tablet).
 // The pages of a tablet's "我的" side column use PaneLevel: the column's first page has nothing to go back to and shows no back button.
 import { type Accessor, context, type JSX, Scroll, Text, untracked, View } from "nsh";
@@ -90,7 +90,7 @@ function TopBar(props: { overlay?: boolean; title?: string; onBack?: () => void;
     <View class={`min-h-14 flex-row items-center gap-2 ${props.overlay ? "px-4" : "px-2"}`} style={{ pointerEvents: "box-none" }}>
       <View class="min-w-11 flex-none flex-row items-center" style={{ pointerEvents: "box-none" }}>
         <If when={props.onBack}>
-          {(onBack) => <IconButton icon="back" label={t("common.back")} variant={props.overlay ? "glass" : "toolbar"} onPress={() => onBack()()} />}
+          {(onBack) => <IconButton icon="back" label={t("common.back")} variant={props.overlay ? "glass" : "ghost"} onPress={() => onBack()()} />}
         </If>
       </View>
       <View class="min-w-0 flex-1 items-center justify-center" style={{ pointerEvents: "none" }}>
