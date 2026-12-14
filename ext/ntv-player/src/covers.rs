@@ -151,13 +151,15 @@ impl Covers {
     /// over auto-cached covers; returns `null` when absent.
     pub async fn get(key: String) -> Result<Option<String>, String> {
         sanitize_key(&key)?;
-        run_blocking(move || resolve_store()?.get(&key)).await
+        let store = StoreHandle::capture();
+        run_blocking(move || store.resolve()?.get(&key)).await
     }
 
     /// Reports whether `key` exists on disk and whether a persistent custom cover overrides it.
     pub async fn has(key: String) -> Result<CoverHas, String> {
         sanitize_key(&key)?;
-        run_blocking(move || resolve_store()?.has(&key)).await
+        let store = StoreHandle::capture();
+        run_blocking(move || store.resolve()?.has(&key)).await
     }
 
     /// Validates and persists a user-supplied custom cover image (base64 JPEG/PNG/WebP) into the
@@ -192,7 +194,8 @@ impl Covers {
         }
         #[cfg(not(target_os = "android"))]
         {
-            run_blocking(move || resolve_store()?.save_custom_base64(&key, &image_base64)).await
+            let store = StoreHandle::capture();
+            run_blocking(move || store.resolve()?.save_custom_base64(&key, &image_base64)).await
         }
     }
 
@@ -200,7 +203,8 @@ impl Covers {
     /// fallback to resume cleanly.
     pub async fn remove_custom(key: String) -> Result<(), String> {
         sanitize_key(&key)?;
-        run_blocking(move || resolve_store()?.remove_custom(&key)).await
+        let store = StoreHandle::capture();
+        run_blocking(move || store.resolve()?.remove_custom(&key)).await
     }
 
     /// Layer 1: fetches a remote sidecar cover image (`http(s)://` or `smb://`), downscales to
@@ -250,7 +254,7 @@ impl Covers {
                 };
                 let parsed = parse_fetch_result(&json);
                 if parsed.ok
-                    && let Ok(store) = resolve_store()
+                    && let Ok(store) = resolve_android_store()
                     && let Err(err) = store.evict_cache_lru()
                 {
                     log::warn!("ntv.covers: auto-cache LRU eviction failed: {err}");
@@ -321,7 +325,7 @@ impl Covers {
                 };
                 let parsed = parse_extract_result(&json);
                 if parsed.ok
-                    && let Ok(store) = resolve_store()
+                    && let Ok(store) = resolve_android_store()
                     && let Err(err) = store.evict_cache_lru()
                 {
                     log::warn!("ntv.covers: auto-cache LRU eviction failed: {err}");
@@ -344,7 +348,8 @@ impl Covers {
 
     /// Clears the auto-cached covers directory only, preserving all persistent Layer 4 custom covers.
     pub async fn clear_cache() -> Result<(), String> {
-        run_blocking(|| resolve_store()?.clear_cache()).await
+        let store = StoreHandle::capture();
+        run_blocking(move || store.resolve()?.clear_cache()).await
     }
 }
 
@@ -642,43 +647,78 @@ fn write_atomically(dir: &Path, target: &Path, bytes: &[u8]) -> Result<(), Strin
     Ok(())
 }
 
-/// Resolves the active two-tier [`CoverStore`] for the current platform.
-fn resolve_store() -> Result<CoverStore, String> {
+/// Captures engine-thread directory context before dispatching work to [`WorkerPool`].
+///
+/// On Android, directories are fetched once via JNI (`CoverExtractor.dirs()`) on the worker pool.
+/// On desktop/host, `nsh_core::cache_dir()` and `nsh_core::data_dir()` are thread-local to the
+/// engine thread and return `None` on worker threads, so they must be captured synchronously here.
+enum StoreHandle {
     #[cfg(target_os = "android")]
-    {
-        static DIRS: OnceLock<Result<(PathBuf, PathBuf), String>> = OnceLock::new();
-        let dirs = DIRS.get_or_init(|| {
-            let json =
-                crate::jvm::call_static(EXTRACTOR_CLASS, "dirs", "()Ljava/lang/String;", &[])?
-                    .ok_or_else(|| "CoverExtractor.dirs returned null".to_owned())?;
-            parse_dirs_json(&json)
-        });
-        let (cache_dir, custom_dir) = dirs.as_ref().map_err(Clone::clone)?;
-        Ok(CoverStore::new(
-            cache_dir.clone(),
-            custom_dir.clone(),
-            MAX_CACHE_BYTES,
-        ))
+    Android,
+    #[cfg(not(target_os = "android"))]
+    Host(CoverStore),
+}
+
+impl StoreHandle {
+    fn capture() -> Self {
+        #[cfg(target_os = "android")]
+        {
+            Self::Android
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            Self::Host(host_store_from_dirs(
+                nsh_core::cache_dir(),
+                nsh_core::data_dir(),
+            ))
+        }
     }
 
-    #[cfg(not(target_os = "android"))]
-    {
-        let base = nsh_core::data_dir()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| {
-                static FALLBACK: OnceLock<PathBuf> = OnceLock::new();
-                FALLBACK
-                    .get_or_init(|| {
-                        std::env::temp_dir().join(format!("ntv-covers-host-{}", std::process::id()))
-                    })
-                    .clone()
-            });
-        Ok(CoverStore::new(
-            base.join("cache").join(COVERS_SUBDIR),
-            base.join("files").join(COVERS_SUBDIR),
-            MAX_CACHE_BYTES,
-        ))
+    fn resolve(self) -> Result<CoverStore, String> {
+        match self {
+            #[cfg(target_os = "android")]
+            Self::Android => resolve_android_store(),
+            #[cfg(not(target_os = "android"))]
+            Self::Host(store) => Ok(store),
+        }
     }
+}
+
+#[cfg(target_os = "android")]
+fn resolve_android_store() -> Result<CoverStore, String> {
+    static DIRS: OnceLock<Result<(PathBuf, PathBuf), String>> = OnceLock::new();
+    let dirs = DIRS.get_or_init(|| {
+        let json = crate::jvm::call_static(EXTRACTOR_CLASS, "dirs", "()Ljava/lang/String;", &[])?
+            .ok_or_else(|| "CoverExtractor.dirs returned null".to_owned())?;
+        parse_dirs_json(&json)
+    });
+    let (cache_dir, custom_dir) = dirs.as_ref().map_err(Clone::clone)?;
+    Ok(CoverStore::new(
+        cache_dir.clone(),
+        custom_dir.clone(),
+        MAX_CACHE_BYTES,
+    ))
+}
+
+#[cfg(not(target_os = "android"))]
+fn host_store_from_dirs(cache_dir: Option<PathBuf>, data_dir: Option<PathBuf>) -> CoverStore {
+    let fallback = || {
+        static FALLBACK: OnceLock<PathBuf> = OnceLock::new();
+        FALLBACK
+            .get_or_init(|| {
+                std::env::temp_dir().join(format!("ntv-covers-host-{}", std::process::id()))
+            })
+            .clone()
+    };
+    let data_root = data_dir
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(fallback);
+    let cache_path = cache_dir
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.join(COVERS_SUBDIR))
+        .unwrap_or_else(|| data_root.join("cache").join(COVERS_SUBDIR));
+    let custom_path = data_root.join("files").join(COVERS_SUBDIR);
+    CoverStore::new(cache_path, custom_path, MAX_CACHE_BYTES)
 }
 
 #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
@@ -1451,5 +1491,118 @@ mod tests {
                 Poll::Pending => thread::yield_now(),
             }
         }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn block_on_fut<F: Future>(fut: F) -> F::Output {
+        fn noop_clone(p: *const ()) -> RawWaker {
+            RawWaker::new(p, &VTABLE)
+        }
+        fn noop(_: *const ()) {}
+        static VTABLE: RawWakerVTable = RawWakerVTable::new(noop_clone, noop, noop, noop);
+
+        let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
+        let mut cx = Context::from_waker(&waker);
+        let mut fut = Box::pin(fut);
+        loop {
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(val) => return val,
+                Poll::Pending => thread::yield_now(),
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn host_store_resolves_engine_thread_dirs_before_dispatching_to_worker_pool() {
+        use nsh_core::element::{AppDirs, EngineContext};
+
+        // Pure precedence check: cache_dir separates auto cache from roaming data_dir.
+        let split = host_store_from_dirs(
+            Some(PathBuf::from("local-cache")),
+            Some(PathBuf::from("roaming-data")),
+        );
+        assert_eq!(
+            split.cache_dir,
+            PathBuf::from("local-cache").join(COVERS_SUBDIR)
+        );
+        assert_eq!(
+            split.custom_dir,
+            PathBuf::from("roaming-data")
+                .join("files")
+                .join(COVERS_SUBDIR)
+        );
+
+        let data_only = host_store_from_dirs(None, Some(PathBuf::from("roaming-data")));
+        assert_eq!(
+            data_only.cache_dir,
+            PathBuf::from("roaming-data")
+                .join("cache")
+                .join(COVERS_SUBDIR)
+        );
+
+        // End-to-end async check: Covers::* captures EngineContext dirs on the calling thread so
+        // WorkerPool threads persist into the configured data_dir rather than %TEMP%.
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("ntv-covers-ctx-{}-{seq}", std::process::id()));
+        let cache_root = root.join("local-cache");
+        let data_root = root.join("roaming-data");
+
+        let mut dirs = AppDirs::default();
+        dirs.cache_dir = Some(cache_root.clone());
+        dirs.data_dir = Some(data_root.clone());
+        let _guard = EngineContext::default().with(dirs).enter();
+
+        let saved = block_on_fut(Covers::save_custom(
+            "ctx_key".to_owned(),
+            encode_base64(TINY_JPEG),
+        ))
+        .unwrap();
+        assert!(saved.ok);
+        assert!(
+            data_root
+                .join("files")
+                .join(COVERS_SUBDIR)
+                .join("ctx_key.jpg")
+                .exists(),
+            "custom cover must persist under engine data_dir, not %TEMP%"
+        );
+
+        let has = block_on_fut(Covers::has("ctx_key".to_owned())).unwrap();
+        assert_eq!(
+            has,
+            CoverHas {
+                exists: true,
+                custom: true
+            }
+        );
+        assert_eq!(
+            block_on_fut(Covers::get("ctx_key".to_owned()))
+                .unwrap()
+                .as_deref(),
+            Some(encode_base64(TINY_JPEG).as_str())
+        );
+
+        // Auto cache lives under cache_dir and clear_cache preserves custom covers.
+        let auto_file = cache_root.join(COVERS_SUBDIR).join("auto_key.jpg");
+        fs::create_dir_all(auto_file.parent().unwrap()).unwrap();
+        fs::write(&auto_file, TINY_JPEG).unwrap();
+        block_on_fut(Covers::clear_cache()).unwrap();
+        assert!(!auto_file.exists());
+        assert!(
+            block_on_fut(Covers::has("ctx_key".to_owned()))
+                .unwrap()
+                .custom
+        );
+
+        block_on_fut(Covers::remove_custom("ctx_key".to_owned())).unwrap();
+        assert!(
+            !block_on_fut(Covers::has("ctx_key".to_owned()))
+                .unwrap()
+                .exists
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
