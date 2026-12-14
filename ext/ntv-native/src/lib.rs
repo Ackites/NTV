@@ -18,6 +18,7 @@ mod library_files;
 mod stremio;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod windows_install;
 
 pub use backup::{
     Backup, ExportFileResult, WebdavConfig, WebdavFileRequest, WebdavPullResult, WebdavPushRequest,
@@ -33,6 +34,7 @@ pub use stremio::{
     StremioStreamRequest, StremioSubtitle, StremioSubtitleFormat, StremioSubtitleRequest,
     StremioTrailer, StremioUnsupportedReason, StremioVideo,
 };
+pub use windows_install::DesktopInstall;
 
 use std::{collections::BTreeMap, future::Future};
 
@@ -67,6 +69,7 @@ fn native(registry: &mut Registry) {
     registry.module::<LibraryFiles>();
     registry.module::<Stremio>();
     registry.module::<Backup>();
+    registry.module::<DesktopInstall>();
 }
 
 /// Executes a plugin call on a worker thread in `plugin.language` with cancellation tracking.
