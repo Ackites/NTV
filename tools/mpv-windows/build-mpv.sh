@@ -287,7 +287,7 @@ meson setup "${WORK_DIR}/build-harfbuzz" "${SRC_DIR}/harfbuzz" \
 # 10. libunibreak (Zlib)
 echo "  -> libunibreak (windows-x86_64)"
 if [ ! -f "${SRC_DIR}/libunibreak/configure" ]; then
-    (cd "${SRC_DIR}/libunibreak" && ./autogen.sh)
+    (cd "${SRC_DIR}/libunibreak" && autoreconf -fi)
 fi
 mkdir -p "${WORK_DIR}/build-libunibreak"
 (
