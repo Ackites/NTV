@@ -4614,6 +4614,7 @@ dependencies = [
  "log",
  "nsh-core",
  "nsh-platform-android",
+ "nsh-platform-windows",
  "ntv-i18n",
  "ntv-smb",
  "reqwest",

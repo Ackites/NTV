@@ -389,6 +389,6 @@ impl AndroidEngine {
     }
 
     pub(super) fn destroy(self) {
-        self.engine.destroy();
+        self.engine.shutdown();
     }
 }

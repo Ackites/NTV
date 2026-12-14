@@ -1,9 +1,11 @@
-//! The NTV player nshm: it registers the native component `ntv.player` (unified LGPL `libmpv`) on Android and exports the offline download and casting modules.
+//! The NTV player nshm: registers the native component `ntv.player` (unified LGPL `libmpv` on
+//! Android and Windows) and exports the offline download, casting, cover, backup-export, text, and
+//! update modules.
 //!
-//! TSX declares the player with `nativeComponent("ntv.player")` (an empty view on other platforms)
-//! and uses casting and downloads through `import { Cast, Downloads } from "ntv-player"`; `Update` downloads a new release and hands it to
-//! the system installer; `Texts` sets the language of the texts the
-//! Rust crates and the player's Java side make.
+//! TSX declares the player with `nativeComponent("ntv.player")` (an empty view on platforms without
+//! a backend) and uses casting and downloads through `import { Cast, Downloads } from "ntv-player"`;
+//! `Update` downloads a new release and hands it to the system installer; `Texts` sets the language
+//! of the texts the Rust crates and the player's Java side make.
 
 use nsh_core::prelude::*;
 
@@ -15,8 +17,11 @@ mod downloads;
 mod gateway;
 mod i18n;
 mod media;
-/// Unified LGPL `libmpv` playback engine (domain/subtitle/tracks modules on all targets; FFI/stream/engine on Android).
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+/// Unified LGPL `libmpv` playback engine (platform-neutral core + per-platform FFI loader).
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "windows")),
+    allow(dead_code)
+)]
 mod mpv;
 /// Reads files in an SMB share: over JNI to Java's `SmbDataSource` on Android (playback, downloads and the casting relay).
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -53,6 +58,9 @@ mod jvm;
 #[cfg(target_os = "android")]
 mod android;
 
+#[cfg(target_os = "windows")]
+mod windows;
+
 /// The ad stripping rules (pure text processing): over JNI on Android for the player, downloads and the casting proxy.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod ads;
@@ -61,4 +69,10 @@ mod ads;
 #[native_components(android)]
 fn components(components: &nsh::Components) {
     android::register(components);
+}
+
+/// The native components on Windows: the host NSH builds for the app registers them on every view.
+#[native_components(windows)]
+fn windows_components(components: &nsh_platform_windows::Components) {
+    windows::register(components);
 }

@@ -13,6 +13,8 @@ impl Texts {
     /// disc and decoder failures) and keeps them for processes started without the UI.
     pub fn set_language(language: String) {
         ntv_i18n::set_language(ntv_i18n::Language::from_tag(&language));
+        #[cfg(target_os = "windows")]
+        crate::windows::record_engine_dirs(nsh_core::cache_dir(), nsh_core::data_dir());
         #[cfg(target_os = "android")]
         hand_over();
     }

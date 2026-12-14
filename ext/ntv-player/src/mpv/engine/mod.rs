@@ -36,7 +36,7 @@ use crate::{
         host::{LoadRequest, PlayerHost},
         state::{
             self, DecoderMode, ExternalSub, QualityPref, ResizeMode, SubtitleStyle, TrackPrefs,
-            clamp_delay, clamp_rate, subtitle_margin_y,
+            clamp_delay, clamp_rate,
         },
         tracks,
     },
@@ -45,8 +45,8 @@ use crate::{
 /// Active `libmpv` player instance backed by a platform [`PlayerHost`] adapter.
 pub(crate) struct MpvEngine {
     shared: Arc<Shared>,
-    event_thread: Option<JoinHandle<()>>,
-    destroyed: bool,
+    event_thread: Mutex<Option<JoinHandle<()>>>,
+    destroyed: AtomicBool,
 }
 
 impl MpvEngine {
@@ -82,7 +82,7 @@ impl MpvEngine {
             return Err(err);
         }
 
-        register_observers(api, raw_handle);
+        register_observers(api, raw_handle, host.observe_video_output());
 
         let sub_cache_dir = cache_dir.join("ntv-subs");
         let _ = fs::create_dir_all(&sub_cache_dir);
@@ -121,15 +121,15 @@ impl MpvEngine {
 
         Ok(Self {
             shared,
-            event_thread: Some(event_thread),
-            destroyed: false,
+            event_thread: Mutex::new(Some(event_thread)),
+            destroyed: AtomicBool::new(false),
         })
     }
 
     /// Runs `f` with direct access to the live `(MpvApi, *mut mpv_handle)` unless shutdown has started.
     ///
-    /// Used by platform adapters for OS-specific video target binding (e.g. Android `Surface` attach
-    /// or Windows D3D11 swapchain / composition queries).
+    /// Used by platform adapters for OS-specific video target binding (e.g. Android `Surface` attach).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub(crate) fn with_raw_mpv<R>(
         &self,
         f: impl FnOnce(&MpvApi, *mut mpv_handle) -> R,
@@ -138,6 +138,25 @@ impl MpvEngine {
             return None;
         }
         Some(f(self.shared.api, self.shared.handle.0))
+    }
+
+    /// Seeds the initial viewport height (physical pixels) without issuing a redundant resize
+    /// command, so `subtitleInset` calculations lift subtitles immediately before any window resize.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn set_view_height_px(&self, height: i32) {
+        if self.shared.shutting_down.load(Ordering::Acquire) || height <= 0 {
+            return;
+        }
+        let changed_margin = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.view_height_px = height;
+            st.recompute_sub_margin_y()
+        };
+        if let Some(margin) = changed_margin {
+            self.shared
+                .api
+                .set_prop_i64_async(self.shared.handle.0, "sub-margin-y", margin);
+        }
     }
 
     /// Updates viewport dimensions (physical pixels), notifies the host, and refreshes `sub-margin-y`.
@@ -149,15 +168,20 @@ impl MpvEngine {
         self.shared
             .host
             .on_view_resize(self.shared.api, ctx, width, height);
-        let margin = {
+        let changed_margin = {
             let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
             st.view_height_px = height;
-            subtitle_margin_y(st.subtitle_inset_px, st.view_height_px)
+            st.recompute_sub_margin_y()
         };
-        self.shared.api.set_prop_i64(ctx, "sub-margin-y", margin);
+        if let Some(margin) = changed_margin {
+            self.shared
+                .api
+                .set_prop_i64_async(ctx, "sub-margin-y", margin);
+        }
     }
 
     /// Synchronously detaches the host video output target (`vo=null` / surface release on Android).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub(crate) fn detach_video_output(&self) {
         self.shared
             .host
@@ -239,46 +263,53 @@ impl MpvEngine {
             )
         };
 
-        let ctx = self.shared.handle.0;
-        if reset_vo {
-            self.shared.host.reset_video_output(self.shared.api, ctx);
+        {
+            let Some(_mpv_guard) = self.shared.try_enter_mpv_call() else {
+                return;
+            };
+            let ctx = self.shared.handle.0;
+            if reset_vo {
+                self.shared.host.reset_video_output(self.shared.api, ctx);
+            }
+            // Apply or clear direct-stream headers before `loadfile` so credentials never leak across episodes.
+            apply_direct_headers(
+                self.shared.api,
+                ctx,
+                if is_direct_playback_url(req.playback_url) {
+                    req.headers_json
+                } else {
+                    ""
+                },
+            );
+            self.shared.api.set_prop_flag_async(ctx, "pause", paused);
+            self.shared.api.set_prop_f64_async(ctx, "speed", rate);
+            self.shared.api.set_prop_str_async(
+                ctx,
+                "hwdec",
+                decoder_mode.mpv_hwdec_for(self.shared.host.auto_hwdec()),
+            );
+            self.shared.api.set_prop_str_async(
+                ctx,
+                "af",
+                state::audio_night_mode_af(audio_night_mode),
+            );
+            self.shared
+                .api
+                .set_prop_f64_async(ctx, "sub-delay", sub_delay);
+            self.shared
+                .api
+                .set_prop_f64_async(ctx, "audio-delay", audio_delay);
+            // Reset track selections before loading so each episode starts cleanly before preferences apply.
+            self.shared.api.set_prop_str_async(ctx, "vid", "auto");
+            self.shared.api.set_prop_str_async(ctx, "aid", "auto");
+            self.shared.api.set_prop_str_async(ctx, "sid", "auto");
+            self.shared
+                .api
+                .set_prop_str_async(ctx, "secondary-sid", "no");
+            self.shared
+                .api
+                .command_async_args(ctx, &["loadfile", req.playback_url, "replace"]);
         }
-        // Apply or clear direct-stream headers before `loadfile` so credentials never leak across episodes.
-        apply_direct_headers(
-            self.shared.api,
-            ctx,
-            if is_direct_playback_url(req.playback_url) {
-                req.headers_json
-            } else {
-                ""
-            },
-        );
-        self.shared.api.set_prop_flag_async(ctx, "pause", paused);
-        self.shared.api.set_prop_f64_async(ctx, "speed", rate);
-        self.shared.api.set_prop_str_async(
-            ctx,
-            "hwdec",
-            decoder_mode.mpv_hwdec_for(self.shared.host.auto_hwdec()),
-        );
-        self.shared
-            .api
-            .set_prop_str_async(ctx, "af", state::audio_night_mode_af(audio_night_mode));
-        self.shared
-            .api
-            .set_prop_f64_async(ctx, "sub-delay", sub_delay);
-        self.shared
-            .api
-            .set_prop_f64_async(ctx, "audio-delay", audio_delay);
-        // Reset track selections before loading so each episode starts cleanly before preferences apply.
-        self.shared.api.set_prop_str_async(ctx, "vid", "auto");
-        self.shared.api.set_prop_str_async(ctx, "aid", "auto");
-        self.shared.api.set_prop_str_async(ctx, "sid", "auto");
-        self.shared
-            .api
-            .set_prop_str_async(ctx, "secondary-sid", "no");
-        self.shared
-            .api
-            .command_async_args(ctx, &["loadfile", req.playback_url, "replace"]);
 
         emit_to_host(&self.shared, "info", &initial_info);
         emit_to_host(&self.shared, "tracks", &initial_tracks);
@@ -369,12 +400,19 @@ impl MpvEngine {
             let ch = tracks::build_chapters_event(&st.chapters).to_string();
             (had_media, ch)
         };
-        let ctx = self.shared.handle.0;
+        {
+            let Some(_mpv_guard) = self.shared.try_enter_mpv_call() else {
+                return;
+            };
+            let ctx = self.shared.handle.0;
+            if prev_has_media {
+                self.shared.host.reset_video_output(self.shared.api, ctx);
+            }
+            self.shared.api.command_async_args(ctx, &["stop"]);
+        }
         if prev_has_media {
-            self.shared.host.reset_video_output(self.shared.api, ctx);
             emit_to_host(&self.shared, "chapters", &empty_chapters);
         }
-        self.shared.api.command_async_args(ctx, &["stop"]);
         notify_host_state(&self.shared);
     }
 
@@ -393,6 +431,7 @@ impl MpvEngine {
     }
 
     /// Temporarily pauses/resumes for transient OS audio-focus loss without mutating TSX's `paused` state.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub(crate) fn set_transient_paused(&self, transient: bool) {
         let effective = {
             let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -405,11 +444,44 @@ impl MpvEngine {
     }
 
     /// Ducks or restores mpv software audio gain (`volume`) during transient duckable audio focus loss.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub(crate) fn set_ducked(&self, ducked: bool) {
-        let vol = if ducked { 20.0 } else { 100.0 };
+        let vol = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.ducked = ducked;
+            st.effective_volume_pct()
+        };
         self.shared
             .api
             .set_prop_f64_async(self.shared.handle.0, "volume", vol);
+    }
+
+    /// Sets software audio volume (`0.0..=1.0`, mapped to mpv `volume` `0..=100`).
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub(crate) fn set_volume(&self, volume: f64) {
+        if !volume.is_finite() {
+            return;
+        }
+        let vol = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.volume = volume.clamp(0.0, 1.0);
+            st.effective_volume_pct()
+        };
+        self.shared
+            .api
+            .set_prop_f64_async(self.shared.handle.0, "volume", vol);
+    }
+
+    /// Toggles mpv software mute without altering the stored volume level.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub(crate) fn set_mute(&self, muted: bool) {
+        {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.muted = muted;
+        }
+        self.shared
+            .api
+            .set_prop_flag_async(self.shared.handle.0, "mute", muted);
     }
 
     pub(crate) fn set_rate(&self, rate: f64) {
@@ -480,14 +552,16 @@ impl MpvEngine {
     }
 
     pub(crate) fn set_subtitle_inset_px(&self, inset_px: f64) {
-        let margin = {
+        let changed_margin = {
             let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
             st.subtitle_inset_px = inset_px.max(0.0);
-            subtitle_margin_y(st.subtitle_inset_px, st.view_height_px)
+            st.recompute_sub_margin_y()
         };
-        self.shared
-            .api
-            .set_prop_i64(self.shared.handle.0, "sub-margin-y", margin);
+        if let Some(margin) = changed_margin {
+            self.shared
+                .api
+                .set_prop_i64_async(self.shared.handle.0, "sub-margin-y", margin);
+        }
     }
 
     pub(crate) fn set_subtitle_delay(&self, seconds: f64) {
@@ -639,21 +713,15 @@ impl MpvEngine {
         cover::start_capture(&self.shared, key, tmp_path);
     }
 
-    /// Gracefully shuts down the event thread, destroys `mpv_handle`, and frees all host resources.
-    pub(crate) fn destroy(mut self) {
-        self.shutdown();
-    }
-
-    /// Deterministic idempotent shutdown:
-    /// 1. Detach host video output synchronously (e.g. `vo=null`, `wid=0`, release `Surface` `GlobalRef`).
+    /// Deterministic idempotent shutdown safe to invoke via `Arc<MpvEngine>` before dropping:
+    /// 1. Detach host video output synchronously (e.g. `vo=null`, `wid=0`, release `Surface` `GlobalRef` or swapchain ref).
     /// 2. Set `shutting_down`, close background command gate, cancel host streams, send `quit` + `mpv_wakeup`.
-    /// 3. Join the event loop thread and drain in-flight background `mpv_command` calls.
+    /// 3. Join the event loop thread and drain in-flight background `mpv_command` / `load_media` calls.
     /// 4. Call `mpv_terminate_destroy`, invoke `host.after_destroy()`, and clean cached subtitles.
-    fn shutdown(&mut self) {
-        if self.destroyed {
+    pub(crate) fn shutdown(&self) {
+        if self.destroyed.swap(true, Ordering::AcqRel) {
             return;
         }
-        self.destroyed = true;
         let ctx = self.shared.handle.0;
         self.shared.host.detach_video_output(self.shared.api, ctx);
         self.shared.shutting_down.store(true, Ordering::Release);
@@ -661,7 +729,12 @@ impl MpvEngine {
         self.shared.host.cancel_streams();
         let _ = self.shared.api.command_async_args(ctx, &["quit"]);
         unsafe { (self.shared.api.wakeup)(ctx) };
-        if let Some(handle) = self.event_thread.take() {
+        let thread_handle = self
+            .event_thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(handle) = thread_handle {
             let _ = handle.join();
         }
         self.shared.wait_mpv_calls_drained();

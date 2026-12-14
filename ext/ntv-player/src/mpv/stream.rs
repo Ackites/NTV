@@ -17,15 +17,15 @@
 use std::io::{self, Read, Seek, SeekFrom};
 
 /// Byte count read from both the start and the end of a media file for the OpenSubtitles 64-bit hash.
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) const OPENSUBTITLES_CHUNK_SIZE: usize = 65_536;
 
 /// Minimum media length (128 KiB) eligible for OpenSubtitles hash computation.
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) const OPENSUBTITLES_MIN_SIZE: u64 = 131_072;
 
 /// Computed OpenSubtitles media fingerprint (`{ hash, size }`), formatted as 16-char lowercase hex.
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct VideoHash {
     pub(crate) hash: String,
@@ -36,7 +36,7 @@ pub(crate) struct VideoHash {
 /// and the last 64 KiB (`tail`) as little-endian `u64` wrapping sums.
 ///
 /// Returns `None` if `file_size < OPENSUBTITLES_MIN_SIZE` or either chunk is not exactly 64 KiB.
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn opensubtitles_hash_from_chunks(
     file_size: u64,
     head: &[u8],
@@ -66,7 +66,7 @@ pub(crate) fn opensubtitles_hash_from_chunks(
 /// Computes the standard OpenSubtitles 64-bit hash from any seekable reader (`Read + Seek`).
 ///
 /// Returns `Ok(None)` when the stream is smaller than 128 KiB (`OPENSUBTITLES_MIN_SIZE`).
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn compute_opensubtitles_hash<R: Read + Seek>(
     reader: &mut R,
 ) -> io::Result<Option<VideoHash>> {
@@ -87,6 +87,7 @@ pub(crate) fn compute_opensubtitles_hash<R: Read + Seek>(
 
 /// Unpacks Java `StreamBridge.fetchSubtitle`'s binary envelope:
 /// `[u32 BE content_type_len][content_type UTF-8][raw subtitle payload bytes]`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn unpack_fetched_subtitle(packed: &[u8]) -> Option<(Option<String>, Vec<u8>)> {
     if packed.len() < 4 {
         return None;

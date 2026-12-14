@@ -3,7 +3,7 @@
 //! All core modules (`engine`, `host`, `ffi`, `state`, `subtitle`, `tracks`, `errors`, and `ntv://`
 //! URI parsing + OpenSubtitles hashing in `stream`) are platform-neutral and compile/unit-test on
 //! every target. Platform adapters implement [`host::PlayerHost`] (Android JNI in `crate::android::host`,
-//! Windows desktop in Phase 2).
+//! Windows desktop DirectComposition in `crate::windows::host`).
 
 pub(crate) mod engine;
 pub(crate) mod errors;
@@ -15,6 +15,7 @@ pub(crate) mod subtitle;
 pub(crate) mod tracks;
 
 /// Extracts the positive integer stream ID from a custom `ntv://<id>[/<hint>]` URI.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn parse_stream_id(uri: &str) -> Option<i64> {
     let rest = uri
         .strip_prefix("ntv://")

@@ -13,11 +13,12 @@ use crate::media::{MediaSubtitle, MediaSubtitleFormat};
 /// Default Android `hwdec` chain: zero-copy `mediacodec` via Android NDK `AImageReader` +
 /// `AHardwareBuffer` EGL interop first, frame-copy `mediacodec-copy` fallback, and automatic
 /// FFmpeg/`dav1d` CPU software decode via `vd-lavc-software-fallback=yes`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const ANDROID_AUTO_HWDEC: &str = "mediacodec,mediacodec-copy";
 
 /// Default Windows `hwdec` chain: safe hardware acceleration (`d3d11va` zero-copy, `d3d11va-copy` /
 /// `dxva2` fallback) with automatic FFmpeg/`dav1d` CPU software fallback.
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) const WINDOWS_AUTO_HWDEC: &str = "auto-safe";
 
 /// Video decoding mode matching `store/player-prefs.ts`.

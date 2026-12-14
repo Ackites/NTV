@@ -20,6 +20,12 @@ use crate::mpv::{
 };
 
 pub(super) fn execute_track_actions(shared: &Arc<Shared>, actions: Vec<TrackAction>) {
+    // Hold the mpv call gate across async property mutations and already-loaded subtitle switches
+    // so `MpvEngine::shutdown()` waits for background callers (`ntv-media-load`, `ntv-sub-fetch`)
+    // before invoking `mpv_terminate_destroy`.
+    let Some(_mpv_guard) = shared.try_enter_mpv_call() else {
+        return;
+    };
     let ctx = shared.handle.0;
     for action in actions {
         match action {

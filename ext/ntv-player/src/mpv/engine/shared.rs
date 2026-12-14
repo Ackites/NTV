@@ -18,7 +18,10 @@ use crate::mpv::{
         mpv_node_u,
     },
     host::{PlaybackSnapshot, PlayerHost},
-    state::{self, DecoderMode, ExternalSub, QualityPref, ResizeMode, SubtitleStyle, TrackPrefs},
+    state::{
+        self, DecoderMode, ExternalSub, QualityPref, ResizeMode, SubtitleStyle, TrackPrefs,
+        subtitle_margin_y,
+    },
     tracks::{AutoTrackState, Chapter, InfoEmitter, MpvTrack},
 };
 
@@ -51,6 +54,8 @@ pub(super) const OBS_SPEED: u64 = 20;
 pub(super) const OBS_SID: u64 = 21;
 pub(super) const OBS_SECONDARY_SID: u64 = 22;
 pub(super) const OBS_CHAPTER_LIST: u64 = 23;
+pub(super) const OBS_DISPLAY_SWAPCHAIN: u64 = 24;
+pub(super) const OBS_VO_CONFIGURED: u64 = 25;
 
 // Async set_property reply_userdata tags (dispatched on MPV_EVENT_SET_PROPERTY_REPLY).
 pub(super) const REPLY_SET_HWDEC: u64 = 101;
@@ -67,6 +72,9 @@ unsafe impl Sync for SendHandle {}
 pub(super) struct EngineState {
     pub(super) user_paused: bool,
     pub(super) transient_paused: bool,
+    pub(super) volume: f64,
+    pub(super) ducked: bool,
+    pub(super) muted: bool,
     pub(super) rate: f64,
     pub(super) decoder_mode: DecoderMode,
     pub(super) resize_mode: ResizeMode,
@@ -78,6 +86,7 @@ pub(super) struct EngineState {
     pub(super) audio_delay: f64,
     pub(super) subtitle_inset_px: f64,
     pub(super) view_height_px: i32,
+    pub(super) last_sub_margin_y: i64,
     pub(super) has_media: bool,
     pub(super) load_reported: bool,
     pub(super) ended_reported: bool,
@@ -119,6 +128,9 @@ impl EngineState {
         Self {
             user_paused: false,
             transient_paused: false,
+            volume: 1.0,
+            ducked: false,
+            muted: false,
             rate: 1.0,
             decoder_mode: DecoderMode::Auto,
             resize_mode: ResizeMode::Fit,
@@ -130,6 +142,7 @@ impl EngineState {
             audio_delay: 0.0,
             subtitle_inset_px: 0.0,
             view_height_px: 0,
+            last_sub_margin_y: 22,
             has_media: false,
             load_reported: false,
             ended_reported: false,
@@ -165,6 +178,29 @@ impl EngineState {
 
     pub(super) fn effective_paused(&self) -> bool {
         self.user_paused || self.transient_paused
+    }
+
+    /// Computes mpv's software `volume` property (0..=100), combining user volume and ducking.
+    pub(super) fn effective_volume_pct(&self) -> f64 {
+        let base = if self.volume.is_finite() {
+            self.volume.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let scale = if self.ducked { 0.2 } else { 1.0 };
+        base * 100.0 * scale
+    }
+
+    /// Recomputes `sub-margin-y` from `subtitle_inset_px` and `view_height_px`, returning
+    /// `Some(margin)` only when the resulting value changed.
+    pub(super) fn recompute_sub_margin_y(&mut self) -> Option<i64> {
+        let margin = subtitle_margin_y(self.subtitle_inset_px, self.view_height_px);
+        if margin != self.last_sub_margin_y {
+            self.last_sub_margin_y = margin;
+            Some(margin)
+        } else {
+            None
+        }
     }
 
     pub(super) fn is_playing(&self) -> bool {
@@ -280,6 +316,7 @@ pub(super) fn configure_initial_options(api: &MpvApi, ctx: *mut mpv_handle, host
             "seg_max_retry=3,reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_on_http_error=5xx,reconnect_delay_max=5",
         ),
         ("ytdl", "no"),
+        ("load-scripts", "no"),
         ("osc", "no"),
         ("osd-level", "0"),
         ("audio-client-name", "NTV"),
@@ -305,7 +342,7 @@ pub(super) fn configure_initial_options(api: &MpvApi, ctx: *mut mpv_handle, host
     }
 }
 
-pub(super) fn register_observers(api: &MpvApi, ctx: *mut mpv_handle) {
+pub(super) fn register_observers(api: &MpvApi, ctx: *mut mpv_handle, observe_vo: bool) {
     api.observe(ctx, OBS_DURATION, "duration", MPV_FORMAT_DOUBLE);
     api.observe(ctx, OBS_TIME_POS, "time-pos", MPV_FORMAT_DOUBLE);
     api.observe(
@@ -349,6 +386,15 @@ pub(super) fn register_observers(api: &MpvApi, ctx: *mut mpv_handle) {
     api.observe(ctx, OBS_SID, "sid", MPV_FORMAT_STRING);
     api.observe(ctx, OBS_SECONDARY_SID, "secondary-sid", MPV_FORMAT_STRING);
     api.observe(ctx, OBS_CHAPTER_LIST, "chapter-list", MPV_FORMAT_NODE);
+    if observe_vo {
+        api.observe(
+            ctx,
+            OBS_DISPLAY_SWAPCHAIN,
+            "display-swapchain",
+            MPV_FORMAT_INT64,
+        );
+        api.observe(ctx, OBS_VO_CONFIGURED, "vo-configured", MPV_FORMAT_FLAG);
+    }
 }
 
 pub(super) fn apply_video_quality(api: &MpvApi, ctx: *mut mpv_handle, chosen: Option<i64>) {
@@ -523,5 +569,44 @@ mod tests {
         assert!(!is_direct_playback_url("http://127.0.0.1:42000/s/m.m3u8"));
         assert!(is_direct_playback_url("https://cdn.example/video.mp4"));
         assert!(is_direct_playback_url("rtsp://cam.local/live"));
+    }
+
+    #[test]
+    fn effective_volume_combines_clamping_and_ducking() {
+        let mut st = EngineState::new(Vec::new());
+        assert_eq!(st.effective_volume_pct(), 100.0);
+        st.ducked = true;
+        assert_eq!(st.effective_volume_pct(), 20.0);
+        st.ducked = false;
+        st.volume = 0.5;
+        assert_eq!(st.effective_volume_pct(), 50.0);
+        st.ducked = true;
+        assert_eq!(st.effective_volume_pct(), 10.0);
+        st.ducked = false;
+        st.volume = 2.5;
+        assert_eq!(st.effective_volume_pct(), 100.0);
+        st.volume = -0.5;
+        assert_eq!(st.effective_volume_pct(), 0.0);
+        st.volume = f64::NAN;
+        assert_eq!(st.effective_volume_pct(), 100.0);
+    }
+
+    #[test]
+    fn recompute_sub_margin_y_tracks_initial_view_height_and_deduplicates() {
+        let mut st = EngineState::new(Vec::new());
+        // With uninitialized height (0), inset stays at baseline 22 (no change).
+        st.subtitle_inset_px = 180.0;
+        assert_eq!(st.recompute_sub_margin_y(), None);
+
+        // Once initial view height is seeded, inset immediately computes a lifted margin.
+        st.view_height_px = 1080;
+        let lifted = st.recompute_sub_margin_y().expect("margin should lift");
+        assert!(lifted > 22);
+        // Repeat with unchanged inputs is deduplicated.
+        assert_eq!(st.recompute_sub_margin_y(), None);
+
+        // Clearing inset returns back to baseline 22.
+        st.subtitle_inset_px = 0.0;
+        assert_eq!(st.recompute_sub_margin_y(), Some(22));
     }
 }

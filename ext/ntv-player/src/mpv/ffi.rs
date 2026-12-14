@@ -620,6 +620,26 @@ impl MpvApi {
         }
     }
 
+    pub(crate) fn set_prop_i64_async(
+        &self,
+        ctx: *mut mpv_handle,
+        name: &str,
+        mut value: i64,
+    ) -> c_int {
+        let Ok(n) = cstr(name) else {
+            return MPV_ERROR_GENERIC;
+        };
+        unsafe {
+            (self.set_property_async)(
+                ctx,
+                0,
+                n.as_ptr(),
+                MPV_FORMAT_INT64,
+                (&mut value as *mut i64).cast(),
+            )
+        }
+    }
+
     pub(crate) fn set_prop_f64_async(
         &self,
         ctx: *mut mpv_handle,

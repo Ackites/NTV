@@ -12,12 +12,12 @@ use super::{
     shared::{
         DROPPED_NOTIFY_INTERVAL, EngineState, OBS_AUDIO_BITRATE, OBS_AUDIO_CODEC,
         OBS_AUDIO_CODEC_NAME, OBS_AUDIO_PARAMS, OBS_CHAPTER_LIST, OBS_CONTAINER_FPS, OBS_CORE_IDLE,
-        OBS_DECODER_DROPPED, OBS_DURATION, OBS_EOF_REACHED, OBS_ESTIMATED_VF_FPS,
-        OBS_HWDEC_CURRENT, OBS_PAUSE, OBS_PAUSED_FOR_CACHE, OBS_SECONDARY_SID, OBS_SID, OBS_SPEED,
-        OBS_TIME_POS, OBS_TRACK_LIST, OBS_VIDEO_BITRATE, OBS_VIDEO_CODEC, OBS_VIDEO_PARAMS,
-        OBS_VO_DROPPED, PROGRESS_INTERVAL, REPLY_RELOAD_VIDEO, REPLY_SET_HWDEC, Shared,
-        apply_video_quality, emit_progress_to_host, emit_to_host, ensure_disc_track_languages,
-        notify_host_state,
+        OBS_DECODER_DROPPED, OBS_DISPLAY_SWAPCHAIN, OBS_DURATION, OBS_EOF_REACHED,
+        OBS_ESTIMATED_VF_FPS, OBS_HWDEC_CURRENT, OBS_PAUSE, OBS_PAUSED_FOR_CACHE,
+        OBS_SECONDARY_SID, OBS_SID, OBS_SPEED, OBS_TIME_POS, OBS_TRACK_LIST, OBS_VIDEO_BITRATE,
+        OBS_VIDEO_CODEC, OBS_VIDEO_PARAMS, OBS_VO_CONFIGURED, OBS_VO_DROPPED, PROGRESS_INTERVAL,
+        REPLY_RELOAD_VIDEO, REPLY_SET_HWDEC, Shared, apply_video_quality, emit_progress_to_host,
+        emit_to_host, ensure_disc_track_languages, notify_host_state,
     },
     subtitles::execute_track_actions,
 };
@@ -51,9 +51,24 @@ pub(super) fn event_loop(shared: Arc<Shared>) {
             MPV_EVENT_LOG_MESSAGE => handle_log(&shared, ev.data),
             MPV_EVENT_SET_PROPERTY_REPLY => handle_set_property_reply(&shared, ev.reply_userdata),
             MPV_EVENT_START_FILE => handle_start_file(&shared),
-            MPV_EVENT_FILE_LOADED => handle_file_loaded(&shared),
-            MPV_EVENT_VIDEO_RECONFIG => refresh_video_decoder_info(&shared),
-            MPV_EVENT_PLAYBACK_RESTART => handle_playback_restart(&shared),
+            MPV_EVENT_FILE_LOADED => {
+                if shared.host.observe_video_output() {
+                    shared.host.on_video_output_change(api, ctx, None);
+                }
+                handle_file_loaded(&shared);
+            }
+            MPV_EVENT_VIDEO_RECONFIG => {
+                if shared.host.observe_video_output() {
+                    shared.host.on_video_output_change(api, ctx, None);
+                }
+                refresh_video_decoder_info(&shared);
+            }
+            MPV_EVENT_PLAYBACK_RESTART => {
+                if shared.host.observe_video_output() {
+                    shared.host.on_video_output_change(api, ctx, None);
+                }
+                handle_playback_restart(&shared);
+            }
             MPV_EVENT_END_FILE => handle_end_file(&shared, ev.data),
             MPV_EVENT_PROPERTY_CHANGE => {
                 handle_property_change(&shared, ev.reply_userdata, ev.data)
@@ -326,14 +341,20 @@ fn handle_end_file(shared: &Arc<Shared>, data: *mut c_void) {
     }
 
     if end.reason == MPV_END_FILE_REASON_ERROR {
-        let (stream_id, proxy_session, last_log) = {
+        let Some((stream_id, proxy_session, last_log)) = ({
             let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.buffering = false;
-            (
-                st.active_stream_id,
-                st.active_proxy_session.clone(),
-                st.last_error_log.take(),
-            )
+            if !st.has_media {
+                None
+            } else {
+                st.buffering = false;
+                Some((
+                    st.active_stream_id,
+                    st.active_proxy_session.clone(),
+                    st.last_error_log.take(),
+                ))
+            }
+        }) else {
+            return;
         };
         let source_err = shared.host.take_source_error(stream_id, &proxy_session);
         let mpv_msg = shared.api.error_text(end.error);
@@ -748,6 +769,23 @@ fn handle_property_change(shared: &Arc<Shared>, obs_id: u64, data: *mut c_void) 
                 }
                 notify_host_state(shared);
             }
+        }
+        OBS_DISPLAY_SWAPCHAIN => {
+            let ptr = if prop.format == MPV_FORMAT_INT64 && !prop.data.is_null() {
+                unsafe { *(prop.data as *const i64) as usize }
+            } else {
+                0
+            };
+            shared
+                .host
+                .on_video_output_change(shared.api, shared.handle.0, Some(ptr));
+        }
+        OBS_VO_CONFIGURED if prop.format == MPV_FORMAT_FLAG && !prop.data.is_null() => {
+            let configured = unsafe { *(prop.data as *const i32) } != 0;
+            let update = if configured { None } else { Some(0) };
+            shared
+                .host
+                .on_video_output_change(shared.api, shared.handle.0, update);
         }
         _ => {}
     }

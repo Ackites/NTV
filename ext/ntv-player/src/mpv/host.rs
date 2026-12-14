@@ -56,6 +56,26 @@ pub(crate) trait PlayerHost: Send + Sync {
     /// Reclaims host resources that must outlive `mpv_terminate_destroy` (e.g. `stream_cb` user data).
     fn after_destroy(&self) {}
 
+    /// Whether the engine should observe `display-swapchain` and `vo-configured` and invoke
+    /// [`Self::on_video_output_change`] on video-output lifecycle transitions (Windows DComp composition).
+    fn observe_video_output(&self) -> bool {
+        false
+    }
+
+    /// Invoked on the mpv event thread when video output or swapchain state may have changed.
+    ///
+    /// `swapchain_update` is `Some(ptr)` when driven by an observed `display-swapchain` update
+    /// (`Some(0)` on `MPV_FORMAT_NONE` or `vo-configured=false`), or `None` on lifecycle events
+    /// (`FILE_LOADED`, `VIDEO_RECONFIG`, `PLAYBACK_RESTART`, `vo-configured=true`) so the host can
+    /// query `display-swapchain` directly.
+    fn on_video_output_change(
+        &self,
+        _api: &MpvApi,
+        _ctx: *mut mpv_handle,
+        _swapchain_update: Option<usize>,
+    ) {
+    }
+
     /// Whether a video output target is currently attached and eligible for frame capture.
     fn has_video_output(&self) -> bool;
 
