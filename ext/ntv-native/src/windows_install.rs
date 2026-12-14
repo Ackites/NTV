@@ -7,6 +7,7 @@
 //! registered `InstallLocation` matches the running executable's directory (so portable copies
 //! never modify an installed instance's entry).
 
+#[cfg(any(windows, test))]
 use std::path::Path;
 
 use nsh_core::prelude::*;
@@ -27,6 +28,7 @@ impl DesktopInstall {
 }
 
 /// Validates and trims a registry-safe Inno Setup `AppId` key segment.
+#[cfg(any(windows, test))]
 fn validate_app_id(app_id: &str) -> Option<&str> {
     if app_id
         .chars()
@@ -42,6 +44,7 @@ fn validate_app_id(app_id: &str) -> Option<&str> {
 }
 
 /// Validates and trims a version string suitable for ARP `DisplayVersion`.
+#[cfg(any(windows, test))]
 fn validate_version(version: &str) -> Option<&str> {
     if version.chars().any(char::is_control) {
         return None;
@@ -54,6 +57,7 @@ fn validate_version(version: &str) -> Option<&str> {
 }
 
 /// Normalizes a Windows directory path for case- and separator-insensitive comparison.
+#[cfg(any(windows, test))]
 fn normalize_windows_dir(raw: &str) -> Option<String> {
     let cleaned = raw.trim().trim_end_matches('\0').trim();
     let unquoted = cleaned
@@ -66,7 +70,10 @@ fn normalize_windows_dir(raw: &str) -> Option<String> {
     }
 
     let mut normalized = unquoted.replace('/', "\\");
-    if normalized.len() >= 8 && normalized[..8].eq_ignore_ascii_case(r"\\?\UNC\") {
+    if normalized
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"\\?\UNC\"))
+    {
         normalized = format!(r"\\{}", &normalized[8..]);
     } else if let Some(rest) = normalized.strip_prefix(r"\\?\") {
         normalized = rest.to_owned();
@@ -82,6 +89,7 @@ fn normalize_windows_dir(raw: &str) -> Option<String> {
     Some(normalized.to_lowercase())
 }
 
+#[cfg(any(windows, test))]
 fn is_root_dir(path: &str) -> bool {
     let bytes = path.as_bytes();
     (bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\')
@@ -89,6 +97,7 @@ fn is_root_dir(path: &str) -> bool {
 }
 
 /// Returns `true` when `install_location` points to the same directory as `exe_dir`.
+#[cfg(any(windows, test))]
 pub(crate) fn paths_match(install_location: &str, exe_dir: &Path) -> bool {
     let Some(lhs) = normalize_windows_dir(install_location) else {
         return false;
@@ -302,6 +311,15 @@ mod tests {
         assert!(paths_match(
             r"\\?\UNC\server\share\NTV\",
             &PathBuf::from(r"\\SERVER\Share\ntv")
+        ));
+        // Multibyte UTF-8 paths (byte index 8 mid-character) must never panic when checking prefixes.
+        assert!(paths_match(
+            r"中文路径\NTV\",
+            &PathBuf::from(r"中文路径/ntv")
+        ));
+        assert!(paths_match(
+            r"C:\Users\测试用户\AppData\Local\Programs\NTV\",
+            &PathBuf::from(r"c:\users\测试用户\appdata\local\programs\ntv")
         ));
     }
 
