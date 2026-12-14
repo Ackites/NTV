@@ -1,0 +1,83 @@
+# Builds NTV's self-compiled non-GPL (LGPL-2.1-or-later) Windows x86_64 `libmpv-2.dll` on Ubuntu 24.04
+# using llvm-mingw (UCRT), matching the pinned mpv/FFmpeg/libplacebo/dav1d/libass/uchardet stack of mpv.yml.
+#
+# By default (`publish: false`), the audited `ntv-libmpv-windows-x86_64.zip` + `SHA256SUMS` are uploaded as
+# a workflow artifact. Set `publish: true` to update the rolling `mpv-windows` prerelease (marked prerelease
+# so it never takes the `releases/latest` pointer away from NTV app releases) consumed by release.yml and
+# `tools/mpv-windows/fetch.mjs`.
+name: libmpv Windows DLL
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the audited archive to the rolling `mpv-windows` prerelease tag (never updates releases/latest)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build LGPL libmpv-2.dll (windows-x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install native cross-compilation tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            autoconf automake libtool pkg-config nasm gperf cmake \
+            meson ninja-build python3-jinja2 python3-glad xz-utils
+      - name: Build LGPL libmpv-2.dll (windows-x86_64)
+        run: node tools/mpv-windows/build.mjs --out build/mpv-windows
+      - name: Verify PE imports, required C API exports, and non-GPL compliance
+        run: node tools/mpv-windows/audit.mjs build/mpv-windows/ntv-libmpv-windows-x86_64.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ntv-libmpv-windows-x86_64
+          path: |
+            build/mpv-windows/ntv-libmpv-windows-x86_64.zip
+            build/mpv-windows/ntv-mpv-metadata.json
+            build/mpv-windows/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    name: Publish rolling mpv-windows prerelease
+    if: inputs.publish == true
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ntv-libmpv-windows-x86_64
+          path: build/mpv-windows
+      - name: Create or update the mpv-windows prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view mpv-windows --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload mpv-windows \
+              build/mpv-windows/ntv-libmpv-windows-x86_64.zip \
+              build/mpv-windows/ntv-mpv-metadata.json \
+              build/mpv-windows/SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create mpv-windows \
+              build/mpv-windows/ntv-libmpv-windows-x86_64.zip \
+              build/mpv-windows/ntv-mpv-metadata.json \
+              build/mpv-windows/SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" \
+              --prerelease \
+              --title "libmpv Windows LGPL (x86_64)" \
+              --notes "Self-compiled LGPL-2.1-or-later Windows x86_64 libmpv-2.dll built by .github/workflows/mpv-windows.yml."
+          fi

@@ -11,3 +11,6 @@ keys/
 *.jks
 *.keystore
 *.p12
+*.secret
+# Windows libmpv DLLs are fetched on demand or built in CI, never committed
+libmpv-2.dll
