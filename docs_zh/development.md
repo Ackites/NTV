@@ -121,7 +121,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 
 ## README 配图
 
-README 的图片在 `docs/images/`：`logo.svg`（应用标志：把自适应图标压平成一个独立的圆角方块；改了 `assets/icon/` 要同步改这里）、`banner.png` / `banner.zh-CN.png`（两个 README 的头图）、`showcase.png`（由 `docs/images/screens/` 里的 `home`、`detail`、`player`、`plugins` 四张截图拼成的一排四台手机）。
+README 的图片在 `docs/images/`：`logo.svg`（应用标志：把自适应图标压平成一个独立的圆角方块；改了 `assets/icon/` 要同步改这里）、`banner.png` / `banner.zh-CN.png`（两个 README 的多端头图）、`showcase-desktop.png` / `showcase-desktop.zh-CN.png`（由 `docs/images/screens/desktop-{home,detail,player,settings}.jpg` 拼成的 2×2 Windows 桌面端展示图）与 `showcase.png`（由 `docs/images/screens/` 里的 `home`、`detail`、`player`、`plugins` 四张截图拼成的一排四台手机）。
 
 更新截图时，在手机形态的真机或模拟器上用英文界面（我的 → 语言），清空播放历史和收藏，让首页第一行是大剧照卡片，截图后缩到 720 像素宽：`ffmpeg -i shot.png -vf scale=720:-1 -q:v 3 docs/images/screens/home.jpg`。播放页截图播放一部开放许可的影片（如 Sintel 预告片），并像 README 那样在 showcase 下方注明出处。模拟器上 `screencap` 有时截不到视频层（SurfaceView），画面是黑的；点一下画面调出控件再截一次。
 

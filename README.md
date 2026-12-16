@@ -7,6 +7,7 @@
   <a href="https://github.com/Ackites/NTV/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Ackites/NTV/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white">
+  <img alt="Android TV" src="https://img.shields.io/badge/Android_TV-Leanback-0f9d58?style=flat-square&logo=android&logoColor=white">
   <img alt="Windows 10+" src="https://img.shields.io/badge/Windows-10%2B-0078d4?style=flat-square&logo=windows&logoColor=white">
   <img alt="nsh 0.9.0" src="https://img.shields.io/badge/nsh-0.9.0-5ee37e?style=flat-square">
 </p>
@@ -15,21 +16,29 @@
   English · <a href="README.zh-CN.md">中文</a>
 </p>
 
-A video-on-demand aggregator for Android phones and tablets. The app itself is a **minimal framework** (navigation, the player, playback history and favorites, its own design system, the plugin runtime) and **the media library, playback sources, web play page resolution and UI themes are all provided by plugins**: the built-in Douban and TMDB (media library), Apple CMS, WebDAV and SMB shares (playback sources) and Liquid Glass (theme) are scripts just like third-party ones, and third-party plugins or plugin repositories can be subscribed by URL (or a script can be pasted directly) without changing the app.
+A cross-platform media player and video-on-demand aggregator for **Android phones, tablets, Android TV / set-top boxes, and Windows desktop**. The app itself is a **minimal framework** (adaptive shells, the player, playback history and favorites, its own design system, the plugin runtime) and **the media library, playback sources, web play page resolution and UI themes are all provided by plugins**: the built-in Douban and TMDB (media library), Apple CMS, WebDAV and SMB shares (playback sources) and Liquid Glass (theme) are scripts just like third-party ones, alongside Stremio v3 addons and direct BitTorrent / link playback — subscribe by URL or paste a script without changing the app.
 
-Built on [Native Shell (NSH)](https://github.com/longbridge/nsh) **0.9.0 stable** in TSX + nshm (mixed) mode: the UI in TSX, the plugin runtime and the player in Rust nshm. Plugins are JavaScript files executed in a QuickJS sandbox (the same engine nsh runs the UI with).
+Built on [Native Shell (NSH)](https://github.com/longbridge/nsh) **0.9.0 stable** in TSX + nshm (mixed) mode: the UI in TSX, the plugin runtime, SMB client, BitTorrent engine and unified LGPL `libmpv` player in Rust nshm. Plugins are JavaScript files executed in a QuickJS sandbox (the same engine nsh runs the UI with).
 
 ## Download
 
 Packages are on the [Releases](../../releases) page, with combined checksums in `SHA256SUMS`:
 
-- **Android** (8.0+): `arm64-v8a` fits almost every phone and tablet, `armeabi-v7a` old 32-bit phones, and `x86_64` emulators.
-- **Windows** (Windows 10 1809+, 64-bit): per-user installer `NTV-<version>-windows-x86_64-setup.exe` (zero UAC, Start Menu / optional Desktop shortcut, clean uninstall) or portable archive `NTV-<version>-windows-x86_64.zip` (extract and run `NTV\NTV.exe`); both bundle LGPL `libmpv-2.dll` and support 1-click in-app auto-update and restart via `nsh/updater`.
+- **Android & Android TV** (8.0+): one APK adapts to phones, tablets, and Android TV / boxes (ships a `LEANBACK_LAUNCHER` entry with TV banner, D-pad 10-foot UI, and a manual **TV Mode** switch under Settings → Theme). `arm64-v8a` fits almost every modern phone, tablet and TV box, `armeabi-v7a` legacy 32-bit devices, and `x86_64` emulators.
+- **Windows** (Windows 10 1809+, 64-bit): per-user installer `NTV-<version>-windows-x86_64-setup.exe` (zero UAC, Start Menu / optional Desktop shortcut, clean uninstall) or portable archive `NTV-<version>-windows-x86_64.zip` (extract and run `NTV\NTV.exe`); both bundle audited LGPL `libmpv-2.dll` and support 1-click in-app auto-update and restart via `nsh/updater`.
 
 ## Screens
 
+### Windows Desktop
+
 <p align="center">
-  <img src="docs/images/showcase.png" alt="Home, media detail, player, plugins" width="900">
+  <img src="docs/images/showcase-desktop.png" alt="Windows Desktop: Home, media detail, player with chapters and audio passthrough, settings and plugins" width="900">
+</p>
+
+### Android
+
+<p align="center">
+  <img src="docs/images/showcase.png" alt="Android: Home, media detail, player, plugins" width="900">
 </p>
 
 Media information from [Douban](https://movie.douban.com); the clip playing is [Sintel](https://durian.blender.org) (CC BY 3.0, Blender Foundation).
@@ -38,14 +47,13 @@ Media information from [Douban](https://movie.douban.com); the clip playing is [
 
 | | |
 |---|---|
-| **Plugins for everything** | The media library, playback sources, web page resolution and themes are plugins; subscribe by URL or paste a script, and a plugin repository offers several at once. Six are built in |
-| **Plays what players usually refuse** | Unified LGPL `libmpv` engine (full FFmpeg + `dav1d` software decoding with hardware-first auto fallback and a manual software-decode toggle): 22 video containers, Blu-ray discs (M2TS, BDMV, `.mpls` multi-clip ISOs) & unencrypted DVD discs (`VIDEO_TS`, UDF / ISO-9660 ISOs), HDR10 / HLG / Dolby Vision through a SurfaceView, TrueHD / DTS-HD / E-AC-3 / RealAudio / WMA audio, built-in `libass` & PGS / VobSub / DVB plus 9 external subtitle formats with CJK charset auto-detection |
-| **Your own storage** | WebDAV directories and SMB shares (pure Rust, read straight over JNI) as playback sources: several NAS boxes and accounts at once, with subtitles paired automatically |
-| **One library out of everything** | Scans the directories of cloud drives, WebDAV and SMB, scrapes posters and facts by title and assembles one poster wall; a wrong match is corrected by long press |
-| **Downloads and casting** | Resumable background downloads (ads stripped too) and DLNA casting that keeps the position, the episode order and the history, both working with the screen off |
-| **No ads in the stream** | Ads a resource site inserts into an HLS playlist are recognized by directory, host, name pattern, numbering, frame rate fingerprint and SCTE-35 markers, and removed before playback and before casting |
-| **Phone and tablet** | Tabs on phones; on tablets a full-screen home with a floating glass search field and an iPad-settings-style two-pane "Mine". Rotating at any time loses no state |
-| **Two languages** | English and Simplified Chinese, the system's by default; plugins follow with `@name:en` and `i18n.pick`. Film information follows the language with TMDB (Douban's API is Chinese only) |
+| **Plugins & Stremio** | The media library, playback sources, web page resolution and themes are plugins; subscribe by URL, plugin repository or paste a script (6 built in), plus native Stremio v3 addons (catalog, meta, stream, subtitle, and WebView configuration) |
+| **Unified `libmpv` & HDMI passthrough** | Cross-platform LGPL `libmpv` + `libplacebo` engine (hardware-first decode with `dav1d`/FFmpeg fallback and manual software toggle): 22 video containers, Blu-ray (`BDMV`, `.mpls` multi-clip ISOs) & unencrypted DVD ISOs, HDR10 / HLG / Dolby Vision, interactive chapter bar, dual subtitles (`libass`, PGS / VobSub / DVB, 9 external formats with CJK charset detection), and **HDMI / WASAPI audio passthrough** (`AC-3`, `E-AC-3`, `DTS`, `DTS-HD`, `TrueHD`) with hot-plug probing and automatic PCM fallback when speed ≠ 1× |
+| **BitTorrent & Open Link** | Play local files (drag & drop or picker), HTTP / HLS / DASH URLs, `.torrent` files and `magnet:` links directly via the embedded Rust BitTorrent engine or an external TorrServer |
+| **Your own storage & unified wall** | WebDAV directories and pure-Rust SMB shares as playback sources (multiple NAS boxes and accounts at once, automatic subtitle pairing), scraped into one unified poster wall across cloud drives, WebDAV and SMB; long-press fixes a wrong match |
+| **Downloads, casting & ad stripping** | Resumable background downloads and DLNA casting on Android (keeping position, episode order and history with the screen off), plus automatic HLS ad-segment removal before playback, download and casting |
+| **Four form factors** | Bottom tabs on phones; full-screen home with floating glass search and two-pane Settings on tablets; **Android TV 10-foot landscape UI** (D-pad focus navigation, 5% overscan gutters, remote fullscreen player, manual TV Mode toggle); and **native Windows desktop** (borderless sidebar shell, hidden title bar, keyboard shortcuts, drag & drop) |
+| **Sync, backup & two languages** | Encrypted local backup and automatic WebDAV multi-device sync (keeping device-local settings such as TV Mode local); English and Simplified Chinese throughout the app and plugins (`@name:en` / `i18n.pick`, TMDB metadata follows app language) |
 
 The full feature list is in [docs/features.md](docs/features.md).
 
@@ -83,12 +91,13 @@ NTV/
 ├── nsh.json / nsh.lock      # app configuration (package com.ntv.app, icon, rust crates, Android options)
 ├── Cargo.lock               # the version of every Rust dependency the app ships (tools/rust-lock.mjs puts it in nsh's build workspace)
 ├── theme.json               # theme tokens (a dark and a light palette plus radii; shadcn cssVars format), which theme plugins override
-├── App.tsx                  # entry: the root navigation stack and the startup overlay
-├── tests/                   # headless flow tests: one file per feature (phone form) and tablet.test.tsx (tablet form), shared fixtures in fixtures.ts
-├── nav.ts                   # navigation: the root stack, the tablet "Mine" right pane's stack, the nav dispatching by route and the route types
-├── pages/                   # pages: routes (route to page), Main (three Tabs on phones / main/TabletHome on tablets), Home, Search, Mine, Settings (the tablet "Mine" panes),
-│                            #        mine/entries (the "Mine" entry list), MediaList, MediaDetail, Match, Player, History, Favorites, Downloads, DownloadDetail,
-│                            #        Plugins, PluginDetail, PluginAdd, PluginIndex, Catalogs, Themes, Resolvers, Sources, SourceAdd, SourceEdit, About, AppUpdate, Licenses
+├── DESIGN.md                # UI design system tokens, spacing scale, form-factor specs (phone, tablet, Android TV, Windows desktop)
+├── App.tsx                  # entry: the root navigation stack, reactive form-factor shell remount, and startup overlay
+├── tests/                   # headless flow tests: feature tests (phone), tablet.test.tsx, desktop*.test.tsx, tv.test.tsx, audio-passthrough.test.tsx, shared fixtures in fixtures.ts
+├── nav.ts                   # navigation: root stack, tablet/desktop/TV Settings right pane stack, route dispatcher and route types
+├── pages/                   # pages: routes, Main (phone Tabs / main/TabletHome / main/TvShell / main/DesktopShell), Home, Search, Mine, Settings,
+│                            #        MediaList, MediaDetail, Match, Player, OpenLink, TorrentOpen, History, Favorites, Downloads, DownloadDetail,
+│                            #        Plugins, PluginDetail, PluginAdd, PluginIndex, Stremio*, Catalogs, Themes, Resolvers, Sources, SourceAdd, SourceEdit, BackupSync, About, AppUpdate, Licenses
 ├── components/              # components that know business data: media cards and poster grids, home and detail sections (sections/), the detail playback area, player controls, playback source result groups, config item forms, VideoPlayer
 ├── ui/                      # the app's own design system: buttons, icons, inputs, the tab bar, the glass material; pages take controls only from here
 ├── store/                   # persisted state: plugin subscriptions and config items, playback source instances, home source, theme, plugin repositories, bindings, history, favorites
@@ -107,7 +116,8 @@ NTV/
     ├── ntv-i18n/            # the Rust crates' texts in the language the app shows (the language setting and a locales/ reader)
     ├── ntv-smb/             # the SMB client (pure Rust smb2): the connection pool shared by plugin directory listings and player file reads
     ├── ntv-native/          # the plugin runtime nshm: manifests, extension points, the QuickJS sandbox and host capabilities; plugins/ holds the built-in plugins (Douban, TMDB, Liquid Glass, Apple CMS, WebDAV, SMB)
-    └── ntv-player/          # the player nshm: the Android native component `ntv.player` (unified LGPL libmpv engine in src/mpv/ and android/mpv/, Media3 retained for offline downloads, cache and DataSource plumbing), ad stripping, background playback (media session and foreground service), offline downloads, casting (DLNA and the proxy), the parallel ranged transfer (transfer/)
+    ├── ntv-torrent/         # embedded Rust BitTorrent streaming engine (local HTTP byte-range server for .torrent / magnet: playback)
+    └── ntv-player/          # cross-platform player nshm (`ntv.player`): unified LGPL libmpv engine (Android SurfaceView + Windows D3D11 DirectComposition), HDMI / WASAPI audio passthrough, Android TV Leanback manifest & banner, ad stripping, background playback, Media3 offline downloads & cache, DLNA casting, parallel ranged transfer (transfer/)
 ```
 
 ## Documentation

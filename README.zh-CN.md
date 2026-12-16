@@ -7,6 +7,7 @@
   <a href="https://github.com/Ackites/NTV/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Ackites/NTV/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white">
+  <img alt="Android TV" src="https://img.shields.io/badge/Android_TV-Leanback-0f9d58?style=flat-square&logo=android&logoColor=white">
   <img alt="Windows 10+" src="https://img.shields.io/badge/Windows-10%2B-0078d4?style=flat-square&logo=windows&logoColor=white">
   <img alt="nsh 0.9.0" src="https://img.shields.io/badge/nsh-0.9.0-5ee37e?style=flat-square">
 </p>
@@ -15,21 +16,29 @@
   中文 · <a href="README.md">English</a>
 </p>
 
-适配 Android 手机与平板的影视点播聚合 App。应用本身是一个**极简的框架**（导航、播放器、播放历史与收藏、自有的设计系统、插件运行时），**媒体库、播放源、播放网页解析、界面主题都由插件提供**：内置豆瓣、TMDB（媒体库）、苹果 CMS、WebDAV、SMB 共享（播放源）与液态玻璃（主题），和第三方插件一样都是脚本，也可以按地址订阅第三方插件或插件仓库（也可以直接粘贴脚本），不用改应用。
+适配 **Android 手机、平板、电视/盒子与 Windows 桌面端**的跨平台影视点播聚合与媒体播放器。应用本身是一个**极简框架**（多形态导航壳、播放器、播放历史与收藏、自有的设计系统、插件运行时），**媒体库、播放源、播放网页解析、界面主题都由插件提供**：内置豆瓣、TMDB（媒体库）、苹果 CMS、WebDAV、SMB 共享（播放源）与液态玻璃（主题），和第三方插件一样都是脚本，同时支持 Stremio v3 插件以及种子/磁力/直链直接播放；按地址订阅第三方插件或插件仓库（或直接粘贴脚本）即可扩展，无需改应用。
 
-基于 [Native Shell（NSH）](https://github.com/longbridge/nsh) **0.9.0 正式版**的 TSX + nshm（mixed）模式：界面用 TSX，插件运行时与播放器用 Rust nshm。插件是 JavaScript 文件，在 QuickJS 沙箱里执行（与 nsh 运行界面的是同一份引擎）。
+基于 [Native Shell（NSH）](https://github.com/longbridge/nsh) **0.9.0 正式版**的 TSX + nshm（mixed）模式：界面用 TSX，插件运行时、SMB 客户端、BitTorrent 引擎与统一 LGPL `libmpv` 播放器用 Rust nshm。插件是 JavaScript 文件，在 QuickJS 沙箱里执行（与 nsh 运行界面的是同一份引擎）。
 
 ## 下载
 
 安装包都在 [Releases](../../releases) 页，合并校验和在 `SHA256SUMS`：
 
-- **Android**（8.0 及以上）：`arm64-v8a` 适合几乎所有手机和平板，`armeabi-v7a` 给老的 32 位手机，`x86_64` 给模拟器。
-- **Windows**（Windows 10 1809+，64 位）：当前用户安装程序 `NTV-<版本>-windows-x86_64-setup.exe`（免 UAC、开始菜单与可选桌面快捷方式、彻底干净卸载）或便携压缩包 `NTV-<版本>-windows-x86_64.zip`（解压后直接运行 `NTV\NTV.exe`）；两者均内置 LGPL `libmpv-2.dll`，支持经 `nsh/updater` 一键自动更新并重启。
+- **Android 与 Android TV**（8.0 及以上）：同一份 APK 同时适配手机、平板与电视/盒子（内置 `LEANBACK_LAUNCHER` 入口与 TV 桌面横幅、遥控器 10 英尺界面，并在“设置 → 主题”提供手动 **TV 模式**开关）。`arm64-v8a` 适合绝大多数手机、平板和电视盒子，`armeabi-v7a` 给老旧 32 位设备，`x86_64` 给模拟器。
+- **Windows**（Windows 10 1809+，64 位）：当前用户安装程序 `NTV-<版本>-windows-x86_64-setup.exe`（免 UAC、开始菜单与可选桌面快捷方式、彻底干净卸载）或便携压缩包 `NTV-<版本>-windows-x86_64.zip`（解压后直接运行 `NTV\NTV.exe`）；两者均内置经审计的 LGPL `libmpv-2.dll`，支持经 `nsh/updater` 一键自动更新并重启。
 
 ## 界面
 
+### Windows 桌面端
+
 <p align="center">
-  <img src="docs/images/showcase.png" alt="首页、影视详情、播放、插件" width="900">
+  <img src="docs/images/showcase-desktop.zh-CN.png" alt="Windows 桌面端：首页、影视详情、带章节与音频直通设置的播放器、设置与插件" width="900">
+</p>
+
+### Android 端
+
+<p align="center">
+  <img src="docs/images/showcase.png" alt="Android 端：首页、影视详情、播放、插件" width="900">
 </p>
 
 影视资料来自[豆瓣](https://movie.douban.com)；正在播放的是 [Sintel](https://durian.blender.org)（CC BY 3.0，Blender 基金会）。
@@ -38,14 +47,13 @@
 
 | | |
 |---|---|
-| **一切皆插件** | 媒体库、播放源、网页解析、主题都是插件；按地址订阅或直接粘贴脚本，一个插件仓库可以一次提供多个。内置 6 个 |
-| **别的播放器不放的它也能放** | 统一 LGPL `libmpv` 引擎（完整 FFmpeg + `dav1d` 软解，硬解优先并自动回退软解，支持手动切换纯软解）：22 种视频容器、蓝光原盘（M2TS、BDMV、多片段 `.mpls` ISO）与未加密 DVD 原盘（`VIDEO_TS`、UDF / ISO-9660 ISO）、经 SurfaceView 输出的 HDR10 / HLG / 杜比视界、TrueHD / DTS-HD / E-AC-3 / RealAudio / WMA 音频、内置 `libass` 与 PGS / VobSub / DVB 及 9 种外挂字幕格式（支持中日韩编码自动识别） |
-| **自己的存储** | WebDAV 目录和 SMB 共享（纯 Rust，经 JNI 直读）都能当播放源：多台 NAS、多个账号同时用，字幕自动配对 |
-| **一个片库装下所有** | 扫描网盘、WebDAV、SMB 的目录，按片名刮削海报与资料，拼成一面海报墙；匹配错了长按就能改 |
-| **下载与投屏** | 可续传的后台下载（同样去广告），DLNA 投屏延续进度、自动连播、记入历史，锁屏后都照常工作 |
-| **片中无广告** | 资源站插进 HLS 播放列表的广告，按目录、主机、文件名规律、编号、帧率指纹与 SCTE-35 标记识别，在播放和投屏前去掉 |
-| **手机与平板** | 手机是 Tab；平板是全屏首页加悬浮的玻璃搜索框，“我的”是 iPad 设置式的左右双栏。随时旋转都不丢状态 |
-| **中英双语** | 英文与简体中文，默认跟随系统；插件用 `@name:en` 与 `i18n.pick` 跟着切换。影视资料用 TMDB 时随语言变化（豆瓣接口只有中文） |
+| **插件与 Stremio** | 媒体库、播放源、网页解析、主题都是插件；按地址订阅插件/仓库或直接粘贴脚本（内置 6 个），并原生支持 Stremio v3 插件（片库、详情、流、字幕及原生 WebView 配置页） |
+| **统一 `libmpv` 与 HDMI 源码直通** | 跨 Android 与 Windows 的统一 LGPL `libmpv` + `libplacebo` 引擎（硬解优先并自动回退 `dav1d`/FFmpeg 软解，支持手动纯软解）：22 种视频容器、蓝光原盘（`BDMV`、多片段 `.mpls` ISO）与未加密 DVD 原盘、HDR10 / HLG / 杜比视界、交互式章节条、双语字幕（`libass`、PGS / VobSub / DVB 及 9 种外挂格式，支持中日韩编码自动识别），以及 **HDMI / WASAPI 音频源码直通**（`AC-3`、`E-AC-3`、`DTS`、`DTS-HD`、`TrueHD`），支持热插拔探测与非 1× 倍速自动回退 PCM |
+| **BitTorrent 与打开链接** | 支持本地文件（拖放或选择）、HTTP / HLS / DASH 直链、`.torrent` 种子与 `magnet:` 磁力链直接播放，由内置 Rust BitTorrent 引擎或外部 TorrServer 驱动 |
+| **自有存储与统一海报墙** | WebDAV 目录与纯 Rust SMB 共享直接作为播放源（支持多台 NAS、多账号并行与字幕自动配对），并可将网盘、WebDAV、SMB 目录刮削拼成一面统一海报墙；匹配有误长按即可纠正 |
+| **下载、投屏与片中去广告** | Android 端支持可续传后台下载与 DLNA 投屏（延续进度、自动连播、记录历史，锁屏照常工作），并在播放、下载与投屏前自动剔除资源站插入的 HLS 广告分片 |
+| **四种设备形态** | 手机底部标签栏；平板全屏首页、悬浮玻璃搜索框与双栏设置；**Android TV 10 英尺大屏横屏界面**（遥控器方向键焦点导航、5% 安全边距、遥控器全屏播放器、手动 TV 模式开关）；**原生 Windows 桌面端**（无框侧边栏布局、隐藏标题栏、键盘快捷键与文件拖放） |
+| **加密备份、WebDAV 同步与双语** | 支持加密本地备份与 WebDAV 多设备自动同步（TV 模式等本机选项保持本地独立）；内置中英双语，插件通过 `@name:en` 与 `i18n.pick` 跟随切换 |
 
 完整功能列表见 [docs_zh/features.md](docs_zh/features.md)。
 
@@ -83,12 +91,13 @@ NTV/
 ├── nsh.json / nsh.lock      # 应用配置（包名 com.ntv.app、图标、rust crate、Android 选项）
 ├── Cargo.lock               # 应用打包进去的每个 Rust 依赖的版本（tools/rust-lock.mjs 把它放进 nsh 的构建工作区）
 ├── theme.json               # 主题 token（深浅两套色板与圆角；shadcn cssVars 格式），主题插件在它之上覆盖
-├── App.tsx                  # 入口：根导航栈与启动遮罩
-├── tests/                   # 无头流程测试：按功能分文件（手机形态）与 tablet.test.tsx（平板形态），共用的假数据在 fixtures.ts
-├── nav.ts                   # 导航：根导航栈、平板“我的”右栏的导航栈、按路由分流的 nav 与路由类型
-├── pages/                   # 页面：routes（路由到页面）、Main（手机三个 Tab / 平板 main/TabletHome）、Home、Search、Mine、Settings（平板“我的”分栏）、
-│                            #       mine/entries（“我的”的入口清单）、MediaList、MediaDetail、Match、Player、History、Favorites、Downloads、DownloadDetail、
-│                            #       Plugins、PluginDetail、PluginAdd、PluginIndex、Catalogs、Themes、Resolvers、Sources、SourceAdd、SourceEdit、About、AppUpdate、Licenses
+├── DESIGN.md                # UI 设计系统规范、间距体系与多形态布局规格（手机、平板、Android TV、Windows 桌面）
+├── App.tsx                  # 入口：根导航栈、响应式形态切换重挂与启动遮罩
+├── tests/                   # 无头流程测试：按功能分文件（手机形态）、tablet.test.tsx、desktop*.test.tsx、tv.test.tsx、audio-passthrough.test.tsx，共用夹具在 fixtures.ts
+├── nav.ts                   # 导航：根导航栈、平板/桌面/TV 设置右栏导航栈、按路由分流的 nav 与路由类型
+├── pages/                   # 页面：routes、Main（手机三 Tab / main/TabletHome / main/TvShell / main/DesktopShell）、Home、Search、Mine、Settings、
+│                            #       MediaList、MediaDetail、Match、Player、OpenLink、TorrentOpen、History、Favorites、Downloads、DownloadDetail、
+│                            #       Plugins、PluginDetail、PluginAdd、PluginIndex、Stremio*、Catalogs、Themes、Resolvers、Sources、SourceAdd、SourceEdit、BackupSync、About、AppUpdate、Licenses
 ├── components/              # 懂业务数据的组件：影视卡片与海报网格、首页与详情页的区块（sections/）、详情页播放区、播放器控制层、播放源结果分组、配置项表单、VideoPlayer
 ├── ui/                      # 应用自己的设计系统：按钮、图标、输入框、底栏、玻璃材质等；页面只从这里取控件
 ├── store/                   # 持久化状态：插件订阅与配置项、播放源实例、首页来源、主题、插件仓库、绑定、历史、收藏
@@ -107,7 +116,8 @@ NTV/
     ├── ntv-i18n/            # Rust crate 的文字，按应用显示的语言（语言设置与 locales/ 读取）
     ├── ntv-smb/             # SMB 客户端（纯 Rust 的 smb2）：插件列目录与播放器读文件共用的连接池
     ├── ntv-native/          # 插件运行时 nshm：清单、各扩展点、QuickJS 沙箱与宿主能力；plugins/ 是内置插件（豆瓣、TMDB、液态玻璃、苹果 CMS、WebDAV、SMB）
-    └── ntv-player/          # 播放器 nshm：Android 原生组件 `ntv.player`（统一 LGPL libmpv 引擎在 src/mpv/ 与 android/mpv/，Media3 仅保留用于离线下载、缓存与数据源管道）、去广告、后台播放（媒体会话与前台服务）、离线下载、投屏（DLNA 与代理）、分段并发传输（transfer/）
+    ├── ntv-torrent/         # 内置 Rust BitTorrent 边下边播引擎（为 .torrent / magnet: 提供本地 HTTP Range 服务）
+    └── ntv-player/          # 跨平台播放器 nshm（`ntv.player`）：统一 LGPL libmpv 引擎（Android SurfaceView 与 Windows D3D11 DirectComposition）、HDMI / WASAPI 音频直通、Android TV Leanback 清单与横幅、去广告、后台播放、Media3 离线下载与缓存、DLNA 投屏、分段并发传输（transfer/）
 ```
 
 ## 文档

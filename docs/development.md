@@ -121,7 +121,7 @@ The Java part of nsh's Android runtime is a precompiled `classes.dex` in `runtim
 
 ## README artwork
 
-The README's images live in `docs/images/`: `logo.svg` (the app mark, the adaptive icon flattened into one self-contained rounded square; mirror any change to `assets/icon/` here), `banner.png` / `banner.zh-CN.png` (the header of each README) and `showcase.png` (one row of four phones composed from the screenshots in `docs/images/screens/`: `home`, `detail`, `player`, `plugins`).
+The README's images live in `docs/images/`: `logo.svg` (the app mark, the adaptive icon flattened into one self-contained rounded square; mirror any change to `assets/icon/` here), `banner.png` / `banner.zh-CN.png` (the multi-device header of each README), `showcase-desktop.png` / `showcase-desktop.zh-CN.png` (a 2×2 Windows Desktop showcase composed from `docs/images/screens/desktop-{home,detail,player,settings}.jpg`), and `showcase.png` (one row of four phones composed from `docs/images/screens/{home,detail,player,plugins}.jpg`).
 
 When refreshing screenshots, take them on a phone-form device or emulator in English (Mine → Language), with no history and favorites, so the home page opens on the large still cards, and scale them to 720 pixels wide: `ffmpeg -i shot.png -vf scale=720:-1 -q:v 3 docs/images/screens/home.jpg`. For the player shot, play an openly licensed film (such as the Sintel trailer) and credit it under the showcase as the README does. On an emulator, `screencap` sometimes misses the video layer (the SurfaceView) and leaves the picture black; tap the video to bring up the controls and take it again.
 
