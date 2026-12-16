@@ -6,7 +6,7 @@ import { t } from "../lib/i18n";
 import { nav } from "../nav";
 import { appUpdateToOffer } from "../store/app-update";
 import { canUpdate } from "../store/capabilities";
-import { Badge, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
+import { Badge, FORM, IconTile, ListItem, ListSection, Page, PageBody, Separator } from "../ui";
 
 /** The version for humans, "Version 1.0.0" (the build number only tells the system which is newer and is not shown); empty when the build gives no version. */
 export function versionLabel(): string {
@@ -16,14 +16,28 @@ export function versionLabel(): string {
 
 export function About() {
   const name = appInfo().name ?? "NTV";
+  const desktop = FORM === "desktop";
   return (
     <Page title={t("about.title")} onBack={() => nav.pop()}>
-      <PageBody class="gap-8">
-        <View class="items-center gap-3 pt-8">
-          <Image src={logo} fadeDuration={0} class="h-24 w-24" accessibilityLabel={t("about.icon", { name })} />
-          <Text class="text-[22px] font-bold text-foreground">{name}</Text>
-          <If when={versionLabel()}>{(label) => <Text class="text-[15px] text-muted-foreground">{label()}</Text>}</If>
-        </View>
+      <PageBody class={desktop ? "gap-6" : "gap-8"}>
+        <If
+          when={desktop}
+          else={
+            <View class="items-center gap-3 pt-8">
+              <Image src={logo} fadeDuration={0} class="h-24 w-24" accessibilityLabel={t("about.icon", { name })} />
+              <Text class="text-[22px] font-bold text-foreground">{name}</Text>
+              <If when={versionLabel()}>{(label) => <Text class="text-[15px] text-muted-foreground">{label()}</Text>}</If>
+            </View>
+          }
+        >
+          <View class="flex-row items-center gap-4 pt-2">
+            <Image src={logo} fadeDuration={0} class="size-16" accessibilityLabel={t("about.icon", { name })} />
+            <View class="gap-1">
+              <Text class="text-[20px] font-bold text-foreground">{name}</Text>
+              <If when={versionLabel()}>{(label) => <Text class="text-[14px] text-muted-foreground">{label()}</Text>}</If>
+            </View>
+          </View>
+        </If>
         <ListSection>
           <If when={canUpdate()}>
             <ListItem

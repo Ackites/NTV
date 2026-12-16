@@ -45,11 +45,11 @@ function useHomeKeys() {
   return { ready, keys };
 }
 
-/** Desktop content-pane root page for Home (mounted inside `DesktopShell`'s `paneStack`). */
+/** Desktop content-pane root page for Home (mounted inside `DesktopShell`'s retained root switcher). */
 export function DesktopHomePage() {
   const { keys } = useHomeKeys();
   return (
-    <Page title={t("main.home")} bar="none">
+    <Page title={t("main.home")} bar="standard">
       <Each of={keys()} key={(k) => k}>
         {() => <Home onReady={hideLaunchCover} />}
       </Each>

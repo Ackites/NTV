@@ -7,7 +7,7 @@ import { nav } from "../nav";
 import { fetchHome } from "../store/catalog";
 import { type Plugin, pluginById, pluginIdentity, provides } from "../store/plugins";
 import { isConfigured, pluginKey } from "../store/settings";
-import { Button, Empty, GUTTER_MX, GUTTER_X, PosterSkeleton, SectionHeader } from "../ui";
+import { Button, Empty, FORM, GUTTER_MX, GUTTER_X, PosterSkeleton, SectionHeader } from "../ui";
 import { POSTER_TILE } from "./MediaRow";
 import { SectionBlock } from "./sections/SectionBlock";
 
@@ -53,7 +53,9 @@ export function PinnedCatalogBlock(props: PinnedCatalogBlockProps) {
     <If when={plugin()}>
       {(p) => (
         <View class="gap-4">
-          <View class={`h-px bg-border ${GUTTER_MX}`} />
+          <If when={FORM !== "desktop"}>
+            <View class={`h-px bg-border ${GUTTER_MX}`} />
+          </If>
           <SectionHeader
             title={p().manifest.name}
             action={t("media.browse_catalog")}

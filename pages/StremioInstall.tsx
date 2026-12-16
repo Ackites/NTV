@@ -20,16 +20,21 @@ import {
   Artwork,
   Badge,
   Button,
+  ButtonRow,
   Card,
   Chip,
   Field,
+  FORM,
+  GAP,
   type IconName,
   IconTile,
+  LAYOUT_SPACE,
   Page,
   PageBody,
   pageSignal,
   TABULAR,
   TextField,
+  touchFill,
 } from "../ui";
 
 const RESOURCE_ORDER = ["catalog", "meta", "stream", "subtitles", "addon_catalog"] as const;
@@ -228,7 +233,7 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
 
   return (
     <Page title={title()} onBack={() => nav.pop()}>
-      <PageBody class="gap-5" keyboardDismiss>
+      <PageBody keyboardDismiss>
         <View class="gap-3">
           <Field label={t("stremio.url")} error={error()}>
             <TextField
@@ -252,29 +257,48 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
             />
           </Field>
 
-          <View class="flex-row gap-3">
-            <Button
-              label={t("common.paste")}
-              icon="paste"
-              variant="secondary"
-              size="md"
-              class="flex-1"
-              disabled={loading() || installing()}
-              onPress={() => void pasteUrl()}
-            />
-            <Button
-              label={t("stremio.fetchManifest")}
-              busyLabel={t("stremio.loading")}
-              accessibilityLabel={t("stremio.fetchManifest")}
-              icon="refresh"
-              variant="secondary"
-              size="md"
-              busy={loading()}
-              disabled={!rawUrl().trim() || installing()}
-              class="flex-[2]"
-              onPress={() => void loadManifest()}
-            />
-          </View>
+          {(() => {
+            const pasteBtn = () => (
+              <Button
+                label={t("common.paste")}
+                icon="paste"
+                variant="secondary"
+                size="md"
+                class={touchFill("flex-1")}
+                disabled={loading() || installing()}
+                onPress={() => void pasteUrl()}
+              />
+            );
+            const loadBtn = () => (
+              <Button
+                label={t("stremio.fetchManifest")}
+                busyLabel={t("stremio.loading")}
+                accessibilityLabel={t("stremio.fetchManifest")}
+                icon="refresh"
+                variant="secondary"
+                size="md"
+                busy={loading()}
+                disabled={!rawUrl().trim() || installing()}
+                class={touchFill("flex-[2]")}
+                onPress={() => void loadManifest()}
+              />
+            );
+            return (
+              <ButtonRow align="start" touchClass="flex-row gap-3">
+                {FORM === "desktop" ? (
+                  <>
+                    {loadBtn()}
+                    {pasteBtn()}
+                  </>
+                ) : (
+                  <>
+                    {pasteBtn()}
+                    {loadBtn()}
+                  </>
+                )}
+              </ButtonRow>
+            );
+          })()}
         </View>
 
         <If when={showPresets()}>
@@ -316,6 +340,46 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
             const primaryBusyLabel = () =>
               props.instanceId ? t("stremio.updating") : t("stremio.installing");
 
+            const hasNativeConfig = () => manifest().config.length > 0;
+            const showWebConfigure = () => configurable() && !!result().configureUrl;
+            const configureIsPrimary = () => manifest().behaviorHints.configurationRequired && !hasNativeConfig();
+
+            const renderConfigureButton = () => (
+              <If when={showWebConfigure()}>
+                <Button
+                  label={t("stremio.configure")}
+                  icon="gear"
+                  variant={configureIsPrimary() ? "primary" : "secondary"}
+                  size="lg"
+                  disabled={installing()}
+                  class={touchFill("self-stretch")}
+                  onPress={() =>
+                    nav.push({
+                      name: "stremio-configure",
+                      url: result().configureUrl!,
+                      instanceId: props.instanceId,
+                      title: manifest().name,
+                    })
+                  }
+                />
+              </If>
+            );
+
+            const renderInstallButton = () => (
+              <Button
+                label={primaryLabel()}
+                busyLabel={primaryBusyLabel()}
+                accessibilityLabel={primaryLabel()}
+                icon="plus"
+                variant={manifest().behaviorHints.configurationRequired ? "secondary" : "primary"}
+                size="lg"
+                busy={installing()}
+                disabled={loading()}
+                class={touchFill("self-stretch")}
+                onPress={() => void commitInstall(result())}
+              />
+            );
+
             return (
               <View class="gap-4">
                 <Card padded class="gap-4">
@@ -331,7 +395,7 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
                         class="size-11 rounded-[10px] bg-secondary"
                       />
                     </If>
-                    <View class="min-w-0 flex-1 gap-0.5">
+                    <View class={`min-w-0 flex-1 ${LAYOUT_SPACE.titleLockup}`}>
                       <Text class="text-[20px] font-bold text-foreground line-clamp-1">
                         {manifest().name}
                       </Text>
@@ -346,7 +410,7 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
                     </View>
                   </View>
 
-                  <View class="flex-row flex-wrap items-center gap-1.5">
+                  <View class={`flex-row flex-wrap items-center ${GAP.compact}`}>
                     <If when={manifest().behaviorHints.configurationRequired}>
                       <Badge label={t("stremio.needsSetup")} variant="warning" />
                     </If>
@@ -370,9 +434,9 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
                   </View>
 
                   <If when={resources().length > 0}>
-                    <View class="gap-1.5">
+                    <View class={LAYOUT_SPACE.labelToBody}>
                       <Text class="text-[13px] text-muted-foreground">{t("stremio.resources")}</Text>
-                      <View class="flex-row flex-wrap gap-1.5">
+                      <View class={`flex-row flex-wrap ${GAP.tight}`}>
                         <Each of={resources()} key={(r) => r}>
                           {(res) => <Badge label={resourceLabel(res())} variant="neutral" />}
                         </Each>
@@ -381,9 +445,9 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
                   </If>
 
                   <If when={manifest().types.length > 0}>
-                    <View class="gap-1.5">
+                    <View class={LAYOUT_SPACE.labelToBody}>
                       <Text class="text-[13px] text-muted-foreground">{t("stremio.types")}</Text>
-                      <View class="flex-row flex-wrap gap-1.5">
+                      <View class={`flex-row flex-wrap ${GAP.tight}`}>
                         <Each of={manifest().types} key={(tp) => tp}>
                           {(tp) => <Badge label={formatStremioType(tp())} variant="outline" />}
                         </Each>
@@ -397,7 +461,7 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
                   </View>
                 </Card>
 
-                <If when={manifest().config.length > 0}>
+                <If when={hasNativeConfig()}>
                   <View class="gap-2">
                     <Text role="header" class="px-1 text-[15px] text-muted-foreground">
                       {t("stremio.configuration")}
@@ -408,50 +472,40 @@ export function StremioInstall(props: { url?: string; instanceId?: string }) {
                       submitLabel={primaryLabel()}
                       busyLabel={primaryBusyLabel()}
                       busy={installing()}
+                      trailingAction={FORM === "desktop" ? renderConfigureButton() : undefined}
                       onSubmit={submitNativeConfig}
                     />
                   </View>
                 </If>
 
-                <View class="gap-3">
-                  <If when={configurable() && result().configureUrl}>
-                    <Button
-                      label={t("stremio.configure")}
-                      icon="gear"
-                      variant={
-                        manifest().behaviorHints.configurationRequired && manifest().config.length === 0
-                          ? "primary"
-                          : "secondary"
-                      }
-                      size="lg"
-                      disabled={installing()}
-                      class="self-stretch"
-                      onPress={() =>
-                        nav.push({
-                          name: "stremio-configure",
-                          url: result().configureUrl!,
-                          instanceId: props.instanceId,
-                          title: manifest().name,
-                        })
-                      }
-                    />
+                {/* Desktop keeps one left-aligned row on the content spine with the primary action first (when native config fields exist,
+                    StremioConfigForm owns that unified row); touch keeps its vertical Configure-over-Install stack. */}
+                <If
+                  when={FORM === "desktop"}
+                  else={
+                    <View class="gap-3">
+                      {renderConfigureButton()}
+                      <If when={!hasNativeConfig()}>{renderInstallButton()}</If>
+                    </View>
+                  }
+                >
+                  <If when={!hasNativeConfig()}>
+                    <ButtonRow align="start">
+                      <If
+                        when={configureIsPrimary()}
+                        else={
+                          <>
+                            {renderInstallButton()}
+                            {renderConfigureButton()}
+                          </>
+                        }
+                      >
+                        {renderConfigureButton()}
+                        {renderInstallButton()}
+                      </If>
+                    </ButtonRow>
                   </If>
-
-                  <If when={manifest().config.length === 0}>
-                    <Button
-                      label={primaryLabel()}
-                      busyLabel={primaryBusyLabel()}
-                      accessibilityLabel={primaryLabel()}
-                      icon="plus"
-                      variant={manifest().behaviorHints.configurationRequired ? "secondary" : "primary"}
-                      size="lg"
-                      busy={installing()}
-                      disabled={loading()}
-                      class="self-stretch"
-                      onPress={() => void commitInstall(result())}
-                    />
-                  </If>
-                </View>
+                </If>
               </View>
             );
           }}

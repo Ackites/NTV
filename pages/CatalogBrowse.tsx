@@ -10,7 +10,7 @@ import { nav } from "../nav";
 import { fetchHome } from "../store/catalog";
 import { type Plugin, pluginById, pluginIdentity, provides } from "../store/plugins";
 import { isConfigured, pluginKey } from "../store/settings";
-import { Button, canPullToRefresh, Centered, createFeedback, Empty, Feedback, IconButton, Page, PAGE_END } from "../ui";
+import { Button, canPullToRefresh, Centered, createFeedback, Empty, Feedback, GAP, IconButton, Page, PAGE_END } from "../ui";
 
 export interface CatalogBrowseProps {
   /** Installed NTV JS catalog plugin ID. */
@@ -136,7 +136,7 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
                     }
                   >
                     <Scroll class="flex-1" scrollbar={false} onRefresh={reload} refreshing={sections.loading()}>
-                      <View class={`gap-7 pt-3 ${PAGE_END}`}>
+                      <View class={`${GAP.section} pt-3 ${PAGE_END}`}>
                         <Each of={loaded().rows} key={(row) => row.key}>
                           {(row) => (
                             <SectionBlock

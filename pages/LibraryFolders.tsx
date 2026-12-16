@@ -7,7 +7,7 @@ import { nav } from "../nav";
 import { instanceById } from "../store/instances";
 import { isLibraryRootScrapeEnabled, type LibraryRoot, libraryRoots, setLibraryRootScrape } from "../store/library";
 import { rootEntryCount } from "../store/library-index";
-import { Badge, Button, Centered, confirm, DividedList, Empty, IconButton, IconTile, ListItem, ListSection, Page, PageBody, pending, Spinner, Toggle } from "../ui";
+import { Badge, Button, ButtonRow, Centered, confirm, DividedList, Empty, FORM, IconButton, IconTile, LAYOUT_SPACE, ListItem, ListSection, Page, PageBody, pending, Spinner, Toggle, touchFill } from "../ui";
 
 export function LibraryFolders() {
   const add = () => nav.push({ name: "library-pick" });
@@ -62,16 +62,18 @@ export function LibraryFolders() {
               );
             }}
           </Each>
-          <Button
-            label={t("library.rescan")}
-            icon="refresh"
-            variant="secondary"
-            size="lg"
-            class="self-stretch"
-            busy={scanning()}
-            disabled={!groups().some((group) => instanceById(group.instance)?.enabled)}
-            onPress={() => void scanLibrary()}
-          />
+          <ButtonRow align="start">
+            <Button
+              label={t("library.rescan")}
+              icon="refresh"
+              variant="secondary"
+              size="lg"
+              class={touchFill("self-stretch")}
+              busy={scanning()}
+              disabled={!groups().some((group) => instanceById(group.instance)?.enabled)}
+              onPress={() => void scanLibrary()}
+            />
+          </ButtonRow>
         </PageBody>
       </If>
     </Page>
@@ -108,8 +110,10 @@ function FolderRow(props: { root: LibraryRoot; onRemove: () => void }) {
           </View>
         }
       />
-      <View class="flex-row items-center justify-between gap-3 pb-3 pl-[60px] pr-4">
-        <Text class="text-[15px] text-muted-foreground">{t("library.scrape")}</Text>
+      <View
+        class={`flex-row items-center justify-between gap-3 ${FORM === "desktop" ? `pb-2 ${LAYOUT_SPACE.desktopRowTextIndent} pr-4` : "pb-3 pl-[60px] pr-4"}`}
+      >
+        <Text class={`${FORM === "desktop" ? "text-[13px]" : "text-[15px]"} text-muted-foreground`}>{t("library.scrape")}</Text>
         <Toggle
           checked={isLibraryRootScrapeEnabled(props.root)}
           onChange={(next) => {

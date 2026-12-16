@@ -6,7 +6,7 @@ import { computed, Text, View } from "nsh";
 import type { TorrentStats } from "ntv-torrent";
 import { t } from "../../lib/i18n";
 import { activeTorrentHandle, activeTorrentStats } from "../../store/torrent";
-import { Icon, Spinner, TABULAR } from "../../ui";
+import { GAP, Icon, PAD_X, PAD_Y, Spinner, TABULAR } from "../../ui";
 
 const POINTER_NONE = { pointerEvents: "none" } as const;
 const MB = 1024 * 1024;
@@ -54,7 +54,7 @@ export function TorrentHud(props: { class?: string }) {
   return (
     <If when={visible()}>
       <View
-        class={`flex-row items-center gap-1.5 rounded-full border border-glass-border bg-scrim px-2.5 py-1 ${props.class ?? ""}`}
+        class={`flex-row items-center ${GAP.compact} rounded-full border border-glass-border bg-scrim ${PAD_X.element} ${PAD_Y.tight} ${props.class ?? ""}`}
         style={POINTER_NONE}
         accessibilityLabel={label()}
       >

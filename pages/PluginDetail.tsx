@@ -20,7 +20,7 @@ import { isConfigured, loginAt, needsLogin, refOf, setSetting, settingsOf } from
 import { checkUpdate, replaceSource, subscriptionById } from "../store/subscriptions";
 import { isActiveTheme } from "../store/theme";
 import { uninstall } from "../store/uninstall";
-import { Button, Card, Centered, confirm, createFeedback, DividedList, Empty, Feedback, IconTile, ListItem, ListSection, Page, PageBody, pageSignal } from "../ui";
+import { Button, ButtonRow, Card, Centered, confirm, createFeedback, DividedList, Empty, Feedback, FORM, IconTile, ListItem, ListSection, Page, PageBody, pageSignal, touchFill } from "../ui";
 
 /** How long (ms) the button reads "已保存" after a successful save. */
 const SAVED_MS = 2000;
@@ -128,23 +128,42 @@ function SettingsSection(props: { plugin: Plugin }) {
           saved.set(false);
         }}
       />
-      <View class="flex-row gap-3">
-        <If when={loginAt(props.plugin, "plugin")}>
-          {/* Not dimmed while saving (avoids flicker), and taps are ignored while busy so QR sign-in cannot race with a save */}
-          <Button label={t("login.qr_title")} icon="scan" size="lg" variant="secondary" class="flex-1" onPress={() => !busy() && scanning.set(true)} />
-        </If>
-        <Button
-          label={saved() ? t("common.saved") : t("common.save")}
-          busyLabel={t("common.saving")}
-          accessibilityLabel={t("common.save")}
-          icon="check"
-          size="lg"
-          variant="secondary"
-          busy={busy()}
-          class="flex-1"
-          onPress={save}
-        />
-      </View>
+      {(() => {
+        const qrBtn = () => (
+          <If when={loginAt(props.plugin, "plugin")}>
+            {/* Not dimmed while saving (avoids flicker), and taps are ignored while busy so QR sign-in cannot race with a save */}
+            <Button label={t("login.qr_title")} icon="scan" size="lg" variant="secondary" class={touchFill("flex-1")} onPress={() => !busy() && scanning.set(true)} />
+          </If>
+        );
+        const saveBtn = () => (
+          <Button
+            label={saved() ? t("common.saved") : t("common.save")}
+            busyLabel={t("common.saving")}
+            accessibilityLabel={t("common.save")}
+            icon="check"
+            size="lg"
+            variant="secondary"
+            busy={busy()}
+            class={touchFill("flex-1")}
+            onPress={save}
+          />
+        );
+        return (
+          <ButtonRow align="start" touchClass="flex-row gap-3">
+            {FORM === "desktop" ? (
+              <>
+                {saveBtn()}
+                {qrBtn()}
+              </>
+            ) : (
+              <>
+                {qrBtn()}
+                {saveBtn()}
+              </>
+            )}
+          </ButtonRow>
+        );
+      })()}
       <If when={error()}>{(message) => <Text class="px-1 text-[15px] text-destructive">{message()}</Text>}</If>
       <If when={loginAt(props.plugin, "plugin")}>
         <QrLoginPanel
@@ -283,10 +302,7 @@ function InstalledSection(props: { plugin: Plugin; feedback: ReturnType<typeof c
 
   return (
     <View class="gap-3">
-      <If
-        when={props.plugin.url}
-        else={<Button label={t("plugins.paste_update")} icon="paste" variant="secondary" size="lg" class="self-stretch" onPress={pasteUpdate} />}
-      >
+      <If when={props.plugin.url}>
         {(url) => (
           <>
             <Card padded class="gap-1">
@@ -296,21 +312,29 @@ function InstalledSection(props: { plugin: Plugin; feedback: ReturnType<typeof c
             <If when={pending()}>
               {(v) => <Text class="px-1 text-[13px] text-muted-foreground">{t("plugins.pending", { version: v() })}</Text>}
             </If>
-            <Button
-              label={pending() !== null ? t("plugins.update_to", { version: pending() ?? "" }) : t("plugins.check_update")}
-              busyLabel={t("plugins.checking")}
-              accessibilityLabel={pending() !== null ? t("plugins.update_plugin") : t("plugins.check_update")}
-              icon="refresh"
-              variant="secondary"
-              size="lg"
-              busy={busy()}
-              class="self-stretch"
-              onPress={check}
-            />
           </>
         )}
       </If>
-      <Button label={t("plugins.delete")} icon="trash" variant="danger" size="lg" class="self-stretch" onPress={remove} />
+      {/* Management commands: stacked full width on touch, one leading row on desktop */}
+      <ButtonRow align="start">
+        <If
+          when={props.plugin.url}
+          else={<Button label={t("plugins.paste_update")} icon="paste" variant="secondary" size="lg" class={touchFill("self-stretch")} onPress={pasteUpdate} />}
+        >
+          <Button
+            label={pending() !== null ? t("plugins.update_to", { version: pending() ?? "" }) : t("plugins.check_update")}
+            busyLabel={t("plugins.checking")}
+            accessibilityLabel={pending() !== null ? t("plugins.update_plugin") : t("plugins.check_update")}
+            icon="refresh"
+            variant="secondary"
+            size="lg"
+            busy={busy()}
+            class={touchFill("self-stretch")}
+            onPress={check}
+          />
+        </If>
+        <Button label={t("plugins.delete")} icon="trash" variant="danger" size="lg" class={touchFill("self-stretch")} onPress={remove} />
+      </ButtonRow>
     </View>
   );
 }

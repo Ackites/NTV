@@ -27,6 +27,7 @@ import {
   Artwork,
   Badge,
   Button,
+  ButtonRow,
   Card,
   Centered,
   confirm,
@@ -34,8 +35,10 @@ import {
   Feedback,
   DividedList,
   Empty,
+  GAP,
   type IconName,
   IconTile,
+  LAYOUT_SPACE,
   ListItem,
   ListSection,
   Page,
@@ -43,6 +46,7 @@ import {
   pageSignal,
   TABULAR,
   Toggle,
+  touchFill,
 } from "../ui";
 
 const RESOURCE_ORDER = ["catalog", "meta", "stream", "subtitles", "addon_catalog"] as const;
@@ -285,7 +289,7 @@ function AddonDetailBody(props: { instanceId: string; feedback: ReturnType<typeo
                     class="size-11 rounded-[10px] bg-secondary"
                   />
                 </If>
-                <View class="min-w-0 flex-1 gap-0.5">
+                <View class={`min-w-0 flex-1 ${LAYOUT_SPACE.titleLockup}`}>
                   <Text class="text-[22px] font-bold text-foreground line-clamp-1">
                     {manifest().name}
                   </Text>
@@ -298,7 +302,7 @@ function AddonDetailBody(props: { instanceId: string; feedback: ReturnType<typeo
                 </View>
               </View>
 
-              <View class="flex-row flex-wrap items-center gap-1.5">
+              <View class={`flex-row flex-wrap items-center ${GAP.compact}`}>
                 <Each of={resources()} key={(r) => r}>
                   {(res) => <Badge label={resourceLabel(res())} variant="neutral" />}
                 </Each>
@@ -335,24 +339,25 @@ function AddonDetailBody(props: { instanceId: string; feedback: ReturnType<typeo
               />
             </ListSection>
 
-            <View class="gap-3">
+            {/* Addon commands: stacked on touch, one leading row on desktop */}
+            <ButtonRow align="start" touchClass="gap-3">
               <If when={current().configureUrl}>
-                <View class="flex-row gap-3">
+                <ButtonRow align="start" touchClass="flex-row gap-3">
                   <Button
                     label={t("stremio.configure")}
                     variant={needsSetup() ? "primary" : "secondary"}
-                    class="flex-1"
+                    class={touchFill("flex-1")}
                     disabled={refreshing() || savingConfig()}
                     onPress={openConfigureInApp}
                   />
                   <Button
                     label={t("stremio.openInBrowser")}
                     variant="secondary"
-                    class="flex-1"
+                    class={touchFill("flex-1")}
                     disabled={refreshing() || savingConfig()}
                     onPress={() => void openConfigureInBrowser()}
                   />
-                </View>
+                </ButtonRow>
               </If>
 
               <Button
@@ -363,10 +368,10 @@ function AddonDetailBody(props: { instanceId: string; feedback: ReturnType<typeo
                 size="md"
                 busy={refreshing()}
                 disabled={savingConfig()}
-                class="self-stretch"
+                class={touchFill("self-stretch")}
                 onPress={() => void refresh()}
               />
-            </View>
+            </ButtonRow>
 
             <If when={manifest().config.length > 0}>
               <View class="gap-2">
@@ -421,14 +426,16 @@ function AddonDetailBody(props: { instanceId: string; feedback: ReturnType<typeo
               </ListSection>
             </If>
 
-            <Button
-              label={t("stremio.remove")}
-              icon="trash"
-              variant="danger"
-              size="lg"
-              class="self-stretch"
-              onPress={() => void remove()}
-            />
+            <ButtonRow align="start">
+              <Button
+                label={t("stremio.remove")}
+                icon="trash"
+                variant="danger"
+                size="lg"
+                class={touchFill("self-stretch")}
+                onPress={() => void remove()}
+              />
+            </ButtonRow>
           </PageBody>
         );
       }}

@@ -31,5 +31,9 @@
   "desktop.scroll_next": {
     "en": "Scroll right",
     "zh": "向右滚动"
+  },
+  "desktop.settings": {
+    "en": "Settings",
+    "zh": "设置"
   }
 }

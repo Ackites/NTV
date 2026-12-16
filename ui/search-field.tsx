@@ -1,11 +1,12 @@
-// Expandable search box shared by TabletHome (floating frosted-glass capsule) and DesktopShell
-// (compact title-bar input supporting programmatic focus via `inputRef` for Ctrl+F / Ctrl+K).
+// Search input shared by TabletHome (expandable frosted-glass capsule) and DesktopTitleBar
+// (borderless title-bar input with instant inline clear button and Ctrl+F / Ctrl+K focus; focus shows as a fill tone shift, never a ring).
 import { effect, type InputRef, reduceMotion, untracked, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "../lib/i18n";
 import { IconButton } from "./button";
 import { GlassBackdrop } from "./glass";
 import { Icon } from "./icon";
+import { pressTransition } from "./interaction";
 import { FORM } from "./layout";
 import { SPRING } from "./motion";
 
@@ -16,13 +17,17 @@ export function SearchField(props: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
-  /** Expanded it fills the rest of its row and collapsed it is a capsule of fixed width. */
+  /** Optional inline clear handler (defaults to `onChange("")`); on desktop also exits active Search cleanly. */
+  onClear?: () => void;
+  /** Tablet only: expanded fills the rest of its row and collapsed is a compact capsule. */
   expanded: boolean;
-  /** The user focused or tapped the collapsed field. */
+  /** The user focused or tapped the field. */
   onExpand: () => void;
-  /** The text on the capsule while collapsed. */
+  /** Optional blur notification (used by desktop Escape handling). */
+  onBlur?: () => void;
+  /** The text on the capsule while collapsed (tablet). */
   label: string;
-  /** The placeholder once expanded. */
+  /** The placeholder text. */
   placeholder: string;
   accessibilityLabel?: string;
   /** Optional ref receiving the underlying `InputRef` (used by desktop Ctrl+F / Ctrl+K shortcuts). */
@@ -33,31 +38,36 @@ export function SearchField(props: {
   let input: InputRef | undefined;
   let first = true;
 
-  effect(() => {
-    const expanded = props.expanded;
-    if (first) {
-      first = false;
-      return;
-    }
-    untracked(() => {
-      if (!desktop && !reduceMotion()) frame?.animateLayout(EXPAND);
-      if (!expanded) input?.blur();
+  if (!desktop) {
+    effect(() => {
+      const expanded = props.expanded;
+      if (first) {
+        first = false;
+        return;
+      }
+      untracked(() => {
+        if (!reduceMotion()) frame?.animateLayout(EXPAND);
+        if (!expanded) input?.blur();
+      });
     });
-  });
+  }
+
+  const showClear = () => (desktop ? !!props.value : props.expanded && !!props.value);
 
   return (
     <View
       ref={(node) => (frame = node)}
       class={
         desktop
-          ? "h-8 justify-center rounded-full border border-border bg-input/80 hover:bg-input focus-within:border-ring"
+          ? // Borderless 36pt capsule (4pt vertical breathing room inside 44pt top bar): rest, hover and focus are smooth fill steps.
+            "h-9 w-full justify-center rounded-full bg-input/80 hover:bg-input focus-within:bg-accent"
           : "h-11 justify-center rounded-full"
       }
       classList={{
-        "w-64": desktop && !props.expanded,
         "w-36": !desktop && !props.expanded,
-        "flex-1": props.expanded,
+        "flex-1": !desktop && props.expanded,
       }}
+      style={desktop ? pressTransition() : undefined}
     >
       <If when={!desktop}>
         <GlassBackdrop />
@@ -71,30 +81,36 @@ export function SearchField(props: {
         onChange={({ value }) => props.onChange(value)}
         onSubmit={() => props.onSubmit()}
         onFocus={() => {
-          if (!props.expanded) props.onExpand();
+          if (desktop || !props.expanded) props.onExpand();
         }}
-        placeholder={props.expanded ? props.placeholder : props.label}
+        onBlur={() => props.onBlur?.()}
+        placeholder={desktop || props.expanded ? props.placeholder : props.label}
         accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
         returnKeyType="search"
         autoCorrect={false}
         class={
           desktop
-            ? "h-8 rounded-full bg-transparent pl-9 text-[14px] text-foreground caret-highlight placeholder:text-muted-foreground"
+            ? "h-9 rounded-full bg-transparent pl-10 text-[14px] text-foreground caret-highlight placeholder:text-muted-foreground"
             : "h-11 rounded-full bg-transparent pl-11 text-[17px] text-foreground caret-highlight placeholder:text-muted-foreground"
         }
         classList={{
-          "pr-9": desktop && props.expanded && !!props.value,
-          "pr-3": desktop && !(props.expanded && !!props.value),
-          "pr-11": !desktop && props.expanded && !!props.value,
-          "pr-4": !desktop && !(props.expanded && !!props.value),
+          "pr-10": desktop && showClear(),
+          "pr-3": desktop && !showClear(),
+          "pr-11": !desktop && showClear(),
+          "pr-4": !desktop && !showClear(),
         }}
       />
       <View class={`absolute inset-y-0 ${desktop ? "left-3" : "left-4"} justify-center`} style={{ pointerEvents: "none" }}>
         <Icon name="search" size="sm" tone="muted" />
       </View>
-      <If when={props.expanded && props.value}>
-        <View class="absolute inset-y-0 right-1 justify-center">
-          <IconButton icon="close" label={t("common.clear")} size="sm" onPress={() => props.onChange("")} />
+      <If when={showClear()}>
+        <View class="absolute inset-y-0 right-0.5 justify-center">
+          <IconButton
+            icon="close"
+            label={t("common.clear")}
+            size="sm"
+            onPress={() => (props.onClear ? props.onClear() : props.onChange(""))}
+          />
         </View>
       </If>
     </View>

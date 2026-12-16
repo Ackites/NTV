@@ -2,22 +2,17 @@
 // Every shortcut and menu command calls the same handler so labels, enabled states, and keybindings never diverge.
 import { appInfo, effect, keymap, platform, untracked } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
-import { t, uiLanguage } from "./i18n";
-import { nav, paneStack, rootStack, selectPane } from "../nav";
+import { canDesktopGoBack, nav, openSettings, rootStack, selectPane } from "../nav";
 import { canDownloadMedia } from "../store/capabilities";
+import { t, uiLanguage } from "./i18n";
 
 export interface DesktopCommandActions {
-  /** Focuses and expands the top search bar. */
+  /** Focuses the top bar search field. */
   focusSearch: () => void;
-  /** Collapses and clears the search overlay when active. */
-  collapseSearch: () => void;
-  /** Reactive accessor reporting whether the search overlay is currently open. */
-  isSearching: () => boolean;
-}
-
-/** Reports whether the desktop workspace currently has a back destination (root or pane stack). */
-function canNavigateBack(isSearching: () => boolean): boolean {
-  return isSearching() || rootStack.routes().length > 1 || paneStack.routes().length > 1;
+  /** Clears and exits search when focused or viewing the Search route. */
+  exitSearch: () => void;
+  /** Reactive accessor reporting whether Escape should dismiss/blur desktop search. */
+  canEscapeSearch: () => boolean;
 }
 
 /**
@@ -33,23 +28,17 @@ export function bindDesktopCommands(actions: DesktopCommandActions) {
   const goHistory = () => selectPane({ name: "history" });
   const goFavorites = () => selectPane({ name: "favorites" });
   const goDownloads = () => selectPane({ name: "downloads" });
-  const goSources = () => selectPane({ name: "sources" });
-  const goPlugins = () => selectPane({ name: "plugins" });
-  const goStremio = () => selectPane({ name: "stremio-addons" });
-  const goTorrentSettings = () => selectPane({ name: "torrent-settings" });
   const goOpenLink = () => selectPane({ name: "torrent-open" });
-  const goBackup = () => selectPane({ name: "backup-sync" });
-  const goAbout = () => selectPane({ name: "about" });
+  const goSettings = () => openSettings();
+  const goSources = () => openSettings({ name: "sources" });
+  const goPlugins = () => openSettings({ name: "plugins" });
+  const goStremio = () => openSettings({ name: "stremio-addons" });
+  const goTorrentSettings = () => openSettings({ name: "torrent-settings" });
+  const goBackup = () => openSettings({ name: "backup-sync" });
+  const goAbout = () => openSettings({ name: "about" });
+  const goBack = () => nav.pop();
 
-  const goBack = () => {
-    if (untracked(actions.isSearching)) {
-      actions.collapseSearch();
-      return;
-    }
-    nav.pop();
-  };
-
-  // Global desktop workspace shortcuts (suppressed when full-window Player owns playback keys, except Escape search collapse).
+  // Global desktop workspace shortcuts (suppressed while full-window Player owns playback keys).
   effect(() => {
     const unbindWorkspace = keymap.bind(
       {
@@ -75,7 +64,7 @@ export function bindDesktopCommands(actions: DesktopCommandActions) {
           if (!isPlayerActive()) goOpenLink();
         },
         "mod+,": () => {
-          if (!isPlayerActive()) goPlugins();
+          if (!isPlayerActive()) goSettings();
         },
         "mod+[": () => {
           if (!isPlayerActive()) goBack();
@@ -84,11 +73,11 @@ export function bindDesktopCommands(actions: DesktopCommandActions) {
       { when: "always" },
     );
 
-    const unbindSearchEscape = actions.isSearching()
+    const unbindSearchEscape = actions.canEscapeSearch()
       ? keymap.bind(
           {
             escape: () => {
-              if (untracked(actions.isSearching)) actions.collapseSearch();
+              if (!isPlayerActive() && untracked(actions.canEscapeSearch)) actions.exitSearch();
             },
           },
           { when: "always" },
@@ -104,7 +93,7 @@ export function bindDesktopCommands(actions: DesktopCommandActions) {
   // Synchronize the native application menu bar with locale and navigation state.
   effect(() => {
     uiLanguage();
-    const canBack = canNavigateBack(actions.isSearching);
+    const canBack = canDesktopGoBack();
     const playerOpen = rootStack.routes().some((r) => r.name === "player");
     const appName = appInfo().name ?? "NTV";
 
@@ -113,7 +102,7 @@ export function bindDesktopCommands(actions: DesktopCommandActions) {
         label: appName,
         submenu: [
           { label: t("mine.about"), onSelect: goAbout },
-          { label: t("mine.plugins"), shortcut: "mod+,", onSelect: goPlugins },
+          { label: t("desktop.settings"), shortcut: "mod+,", disabled: playerOpen, onSelect: goSettings },
           ...(platform.os === "macos"
             ? ([{ type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "showAll" }] as MenuItem[])
             : []),
@@ -164,6 +153,7 @@ export function bindDesktopCommands(actions: DesktopCommandActions) {
             : []),
           { type: "separator" },
           { label: t("mine.sources"), disabled: playerOpen, onSelect: goSources },
+          { label: t("mine.plugins"), disabled: playerOpen, onSelect: goPlugins },
           { label: t("stremio.addons"), disabled: playerOpen, onSelect: goStremio },
           { label: t("torrent.title"), disabled: playerOpen, onSelect: goTorrentSettings },
         ],

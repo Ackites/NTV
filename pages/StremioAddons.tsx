@@ -23,6 +23,7 @@ import {
   Button,
   DividedList,
   Empty,
+  FORM,
   HoldMenu,
   IconButton,
   type IconName,
@@ -33,6 +34,7 @@ import {
   PageBody,
   pageSignal,
   Pressable,
+  pressTransition,
   ReorderButtons,
   TABULAR,
   Toggle,
@@ -254,9 +256,14 @@ function AddonListRow(props: {
   const menuActions = () =>
     movesAt(props.index, props.total).map((move) => ({ id: move, label: moveLabel(move) }));
 
+  const desktop = FORM === "desktop";
+
   return (
     <HoldMenu actions={menuActions()} onSelect={(id) => props.onMove(id as Move)}>
-      <View class="min-h-[60px] flex-row items-center gap-2 px-4 py-3">
+      <View
+        class={`${desktop ? "min-h-12 px-4 py-2 hover:bg-foreground/4 active:bg-foreground/8" : "min-h-[60px] px-4 py-3"} flex-row items-center gap-2`}
+        style={desktop ? pressTransition() : undefined}
+      >
         <Pressable
           accessibilityLabel={manifest().name}
           onPress={() => nav.push({ name: "stremio-addon", instanceId: props.addon.instanceId })}
@@ -281,7 +288,7 @@ function AddonListRow(props: {
 
           <View class="min-w-0 flex-1 gap-1">
             <View class="flex-row items-center gap-2">
-              <Text class="shrink text-[17px] text-foreground line-clamp-1">{manifest().name}</Text>
+              <Text class={`shrink ${desktop ? "text-[14px]" : "text-[17px]"} text-foreground line-clamp-1`}>{manifest().name}</Text>
               <Text class="text-[12px] text-muted-foreground" style={TABULAR}>
                 {t("stremio.versionValue", { version: manifest().version })}
               </Text>

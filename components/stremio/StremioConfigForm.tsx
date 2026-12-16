@@ -1,10 +1,10 @@
 // Native Stremio Protocol v3 manifest.config[] form supporting text, number, password, checkbox, and select fields.
 // Validates required and numeric inputs locally and encodes accepted values into a configured manifest URL via Stremio.buildConfiguredUrl.
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, type JSX, signal, Text, untracked, View } from "nsh";
 import { Stremio, type StremioConfigField } from "ntv-native";
 import { errorMessage } from "../../lib/error";
 import { t } from "../../lib/i18n";
-import { Button, Card, DividedList, Field, ListItem, SelectRow, TextField, Toggle } from "../../ui";
+import { Button, ButtonRow, Card, DividedList, Field, FORM, ListItem, PAD_X, SelectRow, TextField, Toggle, touchFill } from "../../ui";
 
 const NUMBER_PATTERN = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 
@@ -151,6 +151,8 @@ export interface StremioConfigFormProps {
   busy?: boolean;
   /** External submission failure message shown below the submit button. */
   error?: string | null;
+  /** Optional secondary action rendered directly after the primary submit inside desktop's unified left-aligned `ButtonRow`. */
+  trailingAction?: JSX.Element;
 }
 
 export function StremioConfigForm(props: StremioConfigFormProps) {
@@ -248,17 +250,20 @@ export function StremioConfigForm(props: StremioConfigFormProps) {
         </Card>
       </If>
 
-      <Button
-        label={props.submitLabel ?? t("stremio.save")}
-        busyLabel={props.busyLabel ?? t("stremio.updating")}
-        accessibilityLabel={props.submitLabel ?? t("stremio.save")}
-        icon="check"
-        size="lg"
-        variant="primary"
-        busy={props.busy}
-        class="self-stretch"
-        onPress={() => void handleSubmit()}
-      />
+      <ButtonRow align="start">
+        <Button
+          label={props.submitLabel ?? t("stremio.save")}
+          busyLabel={props.busyLabel ?? t("stremio.updating")}
+          accessibilityLabel={props.submitLabel ?? t("stremio.save")}
+          icon="check"
+          size="lg"
+          variant="primary"
+          busy={props.busy}
+          class={touchFill("self-stretch")}
+          onPress={() => void handleSubmit()}
+        />
+        {FORM === "desktop" ? props.trailingAction : undefined}
+      </ButtonRow>
 
       <If when={activeError()}>
         {(err) => <Text class="px-1 text-[13px] text-destructive">{err()}</Text>}
@@ -304,7 +309,7 @@ function ChoiceFieldRow(props: {
         />
       </If>
       <If when={props.error}>
-        {(err) => <Text class="px-4 pb-2.5 text-[13px] text-destructive">{err()}</Text>}
+        {(err) => <Text class={`${FORM === "desktop" ? PAD_X.element : PAD_X.container} pb-2 text-[13px] text-destructive`}>{err()}</Text>}
       </If>
     </View>
   );

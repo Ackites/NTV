@@ -4,7 +4,7 @@
 import type { ConfigField } from "ntv-native";
 import { View } from "nsh";
 import { isTextual, valueOf } from "../lib/config-fields";
-import { Card, DividedList, Field, ListItem, SelectRow, TextField, Toggle } from "../ui";
+import { Card, DividedList, Field, GAP, ListItem, SelectRow, TextField, Toggle } from "../ui";
 
 export function ConfigForm(props: {
   fields: readonly ConfigField[];
@@ -16,7 +16,7 @@ export function ConfigForm(props: {
   const texts = () => props.fields.filter(isTextual);
   const choices = () => props.fields.filter((f) => !isTextual(f));
   return (
-    <View class="gap-5">
+    <View class={GAP.container}>
       <Each of={texts()} key={(f) => f.name}>
         {(field) => (
           <Field label={field().label}>

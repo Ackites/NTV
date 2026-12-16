@@ -4,7 +4,7 @@
 // Also exports TransportRow, TimeBar and fullscreen safe-area inset helpers shared with CastOverlay.
 import { computed, type JSX, Text, View } from "nsh";
 import { t } from "../../lib/i18n";
-import { IconButton, SeekBar, Spinner } from "../../ui";
+import { GAP, IconButton, LAYOUT_SPACE, PAD_X, PAD_Y, SeekBar, Spinner } from "../../ui";
 import type { Chapter } from "../VideoPlayer";
 import { ChapterBar, chapterMarkers, TimeBar } from "./TimeBar";
 
@@ -40,7 +40,7 @@ export function TransportRow(props: {
 }) {
   const showSkip = () => props.seekable !== false;
   return (
-    <View class={`flex-row items-center ${props.gap ?? "gap-10"}`} style={BOX_NONE}>
+    <View class={`flex-row items-center ${props.gap ?? GAP.region}`} style={BOX_NONE}>
       <If when={showSkip()}>
         <IconButton icon="skip-back" label={t("player.skip_back")} variant="video" onPress={() => props.onSkip(-10)} />
       </If>
@@ -111,10 +111,11 @@ export function PlayerControls(props: {
   onToggleFullscreen: () => void;
   onSeeking: (seconds: number) => void;
   onSeek: (seconds: number) => void;
-  /** Optional container chapters rendered as seek-bar markers and a compact chapter navigation bar. */
+  /** Optional container chapters rendered as seek-bar markers and an interactive chapter navigation bar. */
   chapters?: readonly Chapter[];
   onPrevChapter?: () => void;
   onNextChapter?: () => void;
+  onOpenChapters?: () => void;
 }) {
   const isLive = computed(() => props.live === true || (props.live !== false && props.duration <= 0 && props.time > 0));
   const seekable = computed(() => !isLive() && props.duration > 0);
@@ -142,10 +143,13 @@ export function PlayerControls(props: {
             <If when={props.back === "slot"}>
               <View class="size-9" />
             </If>
-            <View class="flex-1 gap-0.5" style={POINTER_NONE}>
-              <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
-              <Text class="text-[13px] text-scrim-foreground/70 line-clamp-1">{props.subtitle}</Text>
-            </View>
+            {/* Windowed desktop renders title/subtitle in the seamless window top bar; suppress duplicate inside the video frame. */}
+            <If when={!props.desktop || props.fullscreen} else={<View class="flex-1" style={POINTER_NONE} />}>
+              <View testID="player-overlay-title" class={`flex-1 ${LAYOUT_SPACE.titleLockup}`} style={POINTER_NONE}>
+                <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
+                <Text class="text-[13px] text-scrim-foreground/70 line-clamp-1">{props.subtitle}</Text>
+              </View>
+            </If>
             {/* Mobile/tablet fullscreen shows next episode in top bar; desktop places transport inline in the bottom bar. */}
             <If when={!props.desktop && props.hasNext && props.fullscreen && !isLive()}>
               <IconButton icon="forward" label={t("player.next_episode")} variant="video" size="sm" onPress={props.onNext} />
@@ -198,23 +202,24 @@ export function PlayerControls(props: {
                 time={props.time}
                 onPrevChapter={() => props.onPrevChapter?.()}
                 onNextChapter={() => props.onNextChapter?.()}
+                onOpenChapters={props.onOpenChapters}
               />
             </If>
             <View class={`flex-row items-center justify-end ${props.desktop ? "gap-2" : "gap-3"}`} style={BOX_NONE}>
               <If when={props.desktop && !props.error}>
-                <View class="flex-row items-center gap-0.5" style={BOX_NONE}>
+                <View class={`flex-row items-center ${GAP.tight}`} style={BOX_NONE}>
                   <IconButton
                     icon={props.paused ? "play" : "pause"}
                     label={props.paused ? t("playback.play") : t("player.pause")}
-                    size="sm"
+                    size="md"
                     onPress={props.onTogglePaused}
                   />
                   <If when={seekable()}>
-                    <IconButton icon="skip-back" label={t("player.skip_back")} size="sm" onPress={() => props.onSkip(-10)} />
-                    <IconButton icon="skip-forward" label={t("player.skip_forward")} size="sm" onPress={() => props.onSkip(10)} />
+                    <IconButton icon="skip-back" label={t("player.skip_back")} size="md" onPress={() => props.onSkip(-10)} />
+                    <IconButton icon="skip-forward" label={t("player.skip_forward")} size="md" onPress={() => props.onSkip(10)} />
                   </If>
                   <If when={props.hasNext && !isLive()}>
-                    <IconButton icon="forward" label={t("player.next_episode")} size="sm" onPress={props.onNext} />
+                    <IconButton icon="forward" label={t("player.next_episode")} size="md" onPress={props.onNext} />
                   </If>
                 </View>
               </If>
@@ -222,7 +227,7 @@ export function PlayerControls(props: {
                 when={!isLive()}
                 else={
                   <View class="flex-1 flex-row items-center" style={POINTER_NONE}>
-                    <View class="flex-row items-center gap-1.5 rounded-[5px] bg-destructive px-2 py-0.5">
+                    <View class={`flex-row items-center ${GAP.tight} rounded-[5px] bg-destructive ${PAD_X.compact} ${PAD_Y.micro}`}>
                       <View class="size-1.5 rounded-full bg-scrim-foreground" />
                       <Text class="text-[12px] font-semibold text-scrim-foreground">LIVE</Text>
                     </View>
@@ -248,7 +253,7 @@ export function PlayerControls(props: {
                     <IconButton
                       icon={props.muted || (props.volume ?? 0.5) <= 0.001 ? "volume-mute" : "volume"}
                       label={props.muted ? t("player.unmute") : t("player.mute")}
-                      size="sm"
+                      size="md"
                       onPress={() => props.onToggleMute?.()}
                     />
                     <SeekBar
@@ -265,7 +270,7 @@ export function PlayerControls(props: {
               <IconButton
                 icon={props.fullscreen ? "fullscreen-exit" : "fullscreen"}
                 label={props.fullscreen ? t("player.exit_fullscreen") : t("player.fullscreen")}
-                size="sm"
+                size={props.desktop ? "md" : "sm"}
                 onPress={props.onToggleFullscreen}
               />
             </View>

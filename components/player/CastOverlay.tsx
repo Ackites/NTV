@@ -4,7 +4,7 @@ import { signal, Text, View } from "nsh";
 import type { CastState } from "ntv-player";
 import { t } from "../../lib/i18n";
 import { castPause, castPlay, castSeek, castStatus, castVolume } from "../../store/cast";
-import { Button, Icon, IconButton, TABULAR } from "../../ui";
+import { Button, GAP, Icon, IconButton, LAYOUT_SPACE, TABULAR } from "../../ui";
 import { bottomBarInsets, TimeBar, topBarInsets, TransportRow } from "./PlayerControls";
 
 /** State label (casting view only shows while casting; idle appears only for the instant before a cast starts). */
@@ -48,9 +48,9 @@ export function CastOverlay(props: {
         <If when={(props.back ?? "button") === "button"} else={<View class="size-9" />}>
           <IconButton icon="back" label={t("common.back")} variant="video" size="sm" onPress={props.onBack} />
         </If>
-        <View class="flex-1 gap-0.5">
+        <View class={`flex-1 ${LAYOUT_SPACE.titleLockup}`}>
           <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
-          <View class="flex-row items-center gap-1.5">
+          <View class={`flex-row items-center ${GAP.tight}`}>
             <Icon name="cast" size="sm" tone="on-scrim" />
             <Text class="flex-1 text-[13px] text-scrim-foreground/70 line-clamp-1">{statusLine()}</Text>
           </View>
@@ -83,7 +83,7 @@ export function CastOverlay(props: {
               variant="video"
               onPress={() => castVolume(Math.max(0, s().volume - VOLUME_STEP))}
             />
-            <View class="flex-row items-center gap-1.5" style={{ pointerEvents: "none" }}>
+            <View class={`flex-row items-center ${GAP.tight}`} style={{ pointerEvents: "none" }}>
               <Icon name="volume" size="sm" tone="on-scrim" />
               <Text class="min-w-8 text-[13px] text-scrim-foreground" style={TABULAR}>
                 {String(Math.round(s().volume))}

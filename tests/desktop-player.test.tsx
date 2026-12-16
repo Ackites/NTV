@@ -2,7 +2,8 @@
 // desktop pointer interaction (click-to-pause, double-click fullscreen, mouse-move activity, controls auto-hide),
 // extended keyboard shortcuts (Space/K/J/L/M/N/0-9), inline mute & volume slider,
 // hidden lock/brightness/Downloads/Cast controls, and windowed desktop title bar.
-import { expect, test } from "nsh/test";
+import { expect, open, test } from "nsh/test";
+import type { Chapter } from "../components/VideoPlayer";
 import { wheelVolumeDelta } from "../components/player/PlayerPointer";
 import { cmsWith, DESKTOP, openApp } from "./fixtures";
 
@@ -133,4 +134,63 @@ test("Desktop player controls hover pauses auto-hide and wheelVolumeDelta maps w
   await app.hover("id:player-pointer");
   await app.wait(3200);
   await app.waitUntil(() => !app.shows("role:button[全屏]"));
+});
+
+test("Desktop player polish: seamless transparent top bar, suppressed windowed overlay title, 36pt/32pt sizing, and floating right Settings inspector", async () => {
+  const app = await openDesktopPlayer();
+
+  // Seamless transparent windowed top bar (no opaque fill) and suppressed redundant overlay title.
+  const topBar = app.layout("id:desktop-player-titlebar")!;
+  const topBarStyle = app.viewStyle("id:desktop-player-titlebar");
+  expect(topBar.height).toBe(44);
+  expect(topBarStyle?.backgroundColor ?? null).toBeNull();
+  expect(app.count("id:player-overlay-title")).toBe(0);
+
+  // Comfortable 4pt desktop transport (36pt) and Chip (32pt) sizing.
+  expect(app.layout("role:button[暂停]")!.height).toBe(36);
+  expect(app.layout("role:button[静音]")!.height).toBe(36);
+  expect(app.layout("role:button[全屏]")!.height).toBe(36);
+  expect(app.layout("role:button[第01集]")!.height).toBe(32);
+
+  // Entering fullscreen reveals the overlay title inside the video canvas.
+  await app.keyboard.press("f");
+  await app.waitUntil(() => app.window("main").state()?.mode === "fullScreen");
+  expect(app.count("id:player-overlay-title")).toBe(1);
+  await app.back();
+  await app.waitUntil(() => app.window("main").state()?.mode === "normal");
+  expect(app.count("id:player-overlay-title")).toBe(0);
+
+  // Opening Player Settings shows a floating right inspector card aligned cleanly below the top caption band.
+  await app.press("role:button[播放设置]");
+  await app.waitFor("id:desktop-right-panel-card");
+  const card = app.layout("id:desktop-right-panel-card")!;
+  expect(card.width).toBe(380);
+  expect(card.x + card.width).toBeLessThanOrEqual(1280);
+  await app.press("role:button[关闭]");
+  await app.waitFor("id:desktop-right-panel-card", { state: "gone" });
+});
+
+test("Desktop clickable chapter pill opens ChapterPanel and seeks to selected chapter", async () => {
+  const chapters: Chapter[] = [
+    { time: 0, title: "Opening", kind: "intro" },
+    { time: 90, title: "Part 1" },
+    { time: 600 },
+    { time: 1080, title: "Ending", kind: "outro" },
+  ];
+  const app = await open("./player-batch1-harness.tsx", {
+    ...DESKTOP,
+    locale: "zh-CN",
+    host: { params: { mode: "chapters", chapters, duration: 1200, time: 10 } },
+  });
+
+  await app.waitFor("id:active-chapter-pill");
+  await app.press("id:active-chapter-pill");
+  await app.waitFor("id:chapter-panel-list");
+  expect(app.shows("Opening")).toBe(true);
+  expect(app.shows("Part 1")).toBe(true);
+  expect(app.shows("01:30")).toBe(true);
+
+  await app.press("Part 1");
+  await app.waitFor("id:chapter-panel-list", { state: "gone" });
+  await app.waitFor("text:time:90");
 });

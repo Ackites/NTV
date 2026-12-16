@@ -32,6 +32,7 @@ export function SeekBar(props: {
   class?: string;
 }) {
   const ticks = computed(() => markerPercentages(props.markers, props.max));
+
   return (
     <View class={`relative justify-center ${props.class ?? ""}`}>
       <Slider

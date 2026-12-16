@@ -15,7 +15,7 @@ import { openMedia } from "../nav";
 import { fetchSearch, secondaryCatalogs } from "../store/catalog";
 import { imageReferer, type Plugin, pluginIdentity } from "../store/plugins";
 import { pluginKey } from "../store/settings";
-import { Badge, Button, Centered, Empty, GUTTER_X, PAGE_END, PosterSkeleton, TabBarSpacer, TAP_THROUGH } from "../ui";
+import { Badge, Button, Centered, Empty, GAP, GUTTER_X, PAGE_END, PosterSkeleton, TabBarSpacer, TAP_THROUGH } from "../ui";
 import { MediaGrid } from "./MediaGrid";
 import { POSTER_TILE } from "./MediaRow";
 import { PosterTile } from "./MediaTiles";
@@ -452,7 +452,7 @@ export function SearchResults(props: { search: UnifiedSearch; tabBar?: boolean }
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps={TAP_THROUGH}
         >
-          <View class={`gap-7 pt-1 ${props.tabBar ? "" : PAGE_END}`}>
+          <View class={`${GAP.section} pt-1 ${props.tabBar ? "" : PAGE_END}`}>
             <If when={showPrimaryRow()}>
               <SearchSourceRow
                 title={s.plugin.manifest.name}

@@ -5,7 +5,7 @@ import { openUrl, signal, View, WebView, type WebViewRef } from "nsh";
 import { errorMessage } from "../lib/error";
 import { t } from "../lib/i18n";
 import { nav } from "../nav";
-import { Button, Centered, Empty, IconButton, Page, pageSignal, pending, Spinner } from "../ui";
+import { Button, ButtonRow, Centered, Empty, IconButton, Page, pageSignal, pending, Spinner } from "../ui";
 
 /** Reports whether `rawUrl` is an absolute `http://` or `https://` URL with a non-empty hostname. */
 function isHttpUrl(rawUrl: string | null | undefined): boolean {
@@ -222,14 +222,14 @@ export function StremioConfigureWeb(props: { url: string; instanceId?: string; t
             else={
               <Centered>
                 <Empty icon="alert" title={t("common.load_failed")} description={webError() ?? undefined}>
-                  <View class="items-center gap-2">
+                  <ButtonRow align="center" touchClass="items-center gap-2">
                     <Button label={t("stremio.retry")} onPress={retry} />
                     <Button
                       label={t("stremio.openInBrowser")}
                       variant="secondary"
                       onPress={() => void openInBrowser()}
                     />
-                  </View>
+                  </ButtonRow>
                 </Empty>
               </Centered>
             }

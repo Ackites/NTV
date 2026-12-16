@@ -1,14 +1,19 @@
-// The app's navigation: one root navigation stack plus a content/settings pane stack shared by
-// the tablet's "我的" split view and the desktop's persistent left-sidebar workspace.
-// Pages navigate strictly through `nav` (and `openSettings`/`closeSettings`/`selectPane`) without touching stacks directly.
+// The app's navigation: one root navigation stack plus a content pane stack (`paneStack`) and, on desktop,
+// a dedicated Settings detail stack (`settingsStack`) inside the two-column Settings hub.
+// Pages navigate strictly through `nav` (and `openSettings`/`closeSettings`/`selectPane`/`selectSettingsCategory`)
+// without touching stacks directly.
 //
 // - Phone (`FORM === "phone"`): `rootStack` holds `{ name: "main" }` (four bottom tabs) with detail, settings, and playback pages pushed over it.
 // - Tablet (`FORM === "tablet"`): `rootStack` holds `{ name: "main" }` (TabletHome), `{ name: "settings" }` (two-column Settings with `paneStack`),
 //   and full-screen detail/playback pages; `PANE_ROUTES` push inside `paneStack` while Settings is on top.
-// - Desktop (`FORM === "desktop"`): `rootStack` holds `{ name: "main" }` (DesktopShell, whose content area renders `paneStack`, rooted at `{ name: "home" }`)
+// - Desktop (`FORM === "desktop"`): `rootStack` holds `{ name: "main" }` (DesktopShell, whose content area renders `paneStack`)
 //   and `{ name: "player" }` (which takes the full window over the sidebar and title bar).
-//   Every detail, library, catalog, and settings page pushes inside `paneStack` so the persistent sidebar stays visible;
-//   selecting a top-level sidebar route resets `paneStack` to that single root route.
+//   Index 0 of desktop `paneStack` stays pinned to one immutable root sentinel (`DesktopRootPanes`) while `desktopRoot()`
+//   switches between lazy-mounted, retained sidebar roots (`home`, `library`, `history`, `favorites`, `torrent-open`,
+//   `downloads`, `settings`) with zero unmount/remount flash; `{ name: "search" }`, detail pages, and non-settings
+//   sub-pages push above index 0 on `paneStack`; when `desktopRoot() === "settings"` at depth 1, category pages and
+//   settings sub-routes push/pop inside `settingsStack` while keeping the top-bar Back button in sync.
+import { signal } from "nsh";
 import { createNavStack, type NavStackState } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import type { MatchTarget } from "./lib/match/target";
@@ -36,7 +41,9 @@ export type Route =
   | { name: "main" }
   /** Desktop content-pane root for the Home view. */
   | { name: "home" }
-  /** A tablet's "我的": the left column of grouped lists with the picked page in the right one (`paneStack`). */
+  /** Desktop content-pane search results route pushed from the top bar search field. */
+  | { name: "search" }
+  /** Tablet "我的" split page or desktop two-column Settings hub. */
   | { name: "settings" }
   /** Playback source instances, adding one, and editing one. */
   | { name: "sources" }
@@ -108,10 +115,7 @@ export type Route =
 /** The routes a tablet's "我的" column may hold. */
 export type PaneRoute = Extract<Route, { name: (typeof PANE_ROUTE_NAMES)[number] }>;
 
-const SIDEBAR_ROUTE_NAMES = [
-  "history",
-  "favorites",
-  "downloads",
+const DESKTOP_SETTINGS_CATEGORY_NAMES = [
   "catalogs",
   "sources",
   "resolvers",
@@ -124,9 +128,17 @@ const SIDEBAR_ROUTE_NAMES = [
   "about",
 ] as const;
 
-const PANE_ROUTE_NAMES = [
-  ...SIDEBAR_ROUTE_NAMES,
-  "download-detail",
+/** Top-level category routes displayed in the desktop two-column Settings hub. */
+export type DesktopSettingsCategory = Extract<Route, { name: (typeof DESKTOP_SETTINGS_CATEGORY_NAMES)[number] }>;
+
+const SIDEBAR_ROUTE_NAMES = [
+  "history",
+  "favorites",
+  "downloads",
+  ...DESKTOP_SETTINGS_CATEGORY_NAMES,
+] as const;
+
+const SETTINGS_DETAIL_ROUTE_NAMES = [
   "source-add",
   "source-edit",
   "plugin",
@@ -136,10 +148,16 @@ const PANE_ROUTE_NAMES = [
   "stremio-addon",
   "stremio-configure",
   "stremio-addon-catalog",
-  "torrent-open",
   "app-update",
   "licenses",
   "license",
+] as const;
+
+const PANE_ROUTE_NAMES = [
+  ...SIDEBAR_ROUTE_NAMES,
+  "download-detail",
+  ...SETTINGS_DETAIL_ROUTE_NAMES,
+  "torrent-open",
 ] as const;
 
 const PANE_ROUTES: ReadonlySet<string> = new Set(PANE_ROUTE_NAMES);
@@ -148,17 +166,41 @@ const isPaneRoute = (route: Route): route is PaneRoute => PANE_ROUTES.has(route.
 /** The items of a tablet's "我的" left column, which are the only ones the column's first page can be. */
 const SIDEBAR_ROUTES: ReadonlySet<string> = new Set(SIDEBAR_ROUTE_NAMES);
 
-/** Top-level destinations represented directly in the desktop persistent sidebar. */
-const DESKTOP_ROOT_ROUTES: ReadonlySet<string> = new Set([
+/** Top-level sidebar root destinations retained inside desktop `DesktopShell`. */
+export type DesktopRootName = "home" | "library" | "history" | "favorites" | "torrent-open" | "downloads" | "settings";
+
+/** Core browse destinations represented directly in the desktop persistent sidebar. */
+const DESKTOP_BROWSE_ROOTS: ReadonlySet<string> = new Set([
   "home",
   "library",
-  ...SIDEBAR_ROUTE_NAMES,
+  "history",
+  "favorites",
+  "downloads",
 ]);
 
-/** Reports whether `route` is a plain desktop sidebar root (excluding parameterized `torrent-open` deep links). */
-function isDesktopSidebarRoot(route: Route): boolean {
+/** Settings categories shown in the desktop two-column Settings hub. */
+const DESKTOP_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(DESKTOP_SETTINGS_CATEGORY_NAMES);
+
+/** Routes owned by the desktop Settings right-column stack (`settingsStack`) when Settings is active. */
+const DESKTOP_SETTINGS_ROUTES: ReadonlySet<string> = new Set([
+  ...DESKTOP_SETTINGS_CATEGORY_NAMES,
+  ...SETTINGS_DETAIL_ROUTE_NAMES,
+]);
+
+/** Reports whether `route` is a plain desktop browse sidebar root (excluding parameterized `torrent-open` deep links). */
+function isDesktopBrowseRoot(route: Route): boolean {
   if (route.name === "torrent-open") return !route.uri && !route.filePath;
-  return DESKTOP_ROOT_ROUTES.has(route.name);
+  return DESKTOP_BROWSE_ROOTS.has(route.name);
+}
+
+/** Single immutable sentinel kept at index 0 of desktop `paneStack` so sidebar root switches never remount `DesktopRootPanes`. */
+const DESKTOP_ROOT_ROUTE: Route = { name: "home" };
+
+const activeDesktopRoot = signal<DesktopRootName>("home");
+
+/** Currently active top-level desktop sidebar destination (reactive). */
+export function desktopRoot(): DesktopRootName {
+  return activeDesktopRoot();
 }
 
 /** The root navigation stack (rendered by App.tsx). */
@@ -166,10 +208,13 @@ export const rootStack = createNavStack<Route>([{ name: "main" }]);
 
 /**
  * The pane navigation stack:
- * - On desktop: the persistent content workspace inside `DesktopShell`, rooted at `{ name: "home" }`.
+ * - On desktop: index 0 stays pinned to `DESKTOP_ROOT_ROUTE` (hosting retained sidebar root panes); pushed search/detail/sub-pages sit at index >= 1.
  * - On tablet: the right column of `Settings`, rooted at the selected sidebar item (`{ name: "history" }` by default).
  */
-export const paneStack = createNavStack<Route>(FORM === "desktop" ? [{ name: "home" }] : [{ name: "history" }]);
+export const paneStack = createNavStack<Route>(FORM === "desktop" ? [DESKTOP_ROOT_ROUTE] : [{ name: "history" }]);
+
+/** Desktop two-column Settings detail stack (right column of `DesktopSettings`), rooted at the active category. */
+export const settingsStack = createNavStack<Route>([{ name: "catalogs" }]);
 
 /** Whether the tablet Settings split page is on top of the root stack. */
 function tabletPaneShown(): boolean {
@@ -184,43 +229,67 @@ function desktopShellShown(): boolean {
   return routes[routes.length - 1]?.name === "main";
 }
 
-/** The stack holding the page the user is currently looking at. */
+/** Whether the desktop two-column Settings hub is currently visible at the top of `DesktopShell`. */
+export function desktopSettingsShown(): boolean {
+  if (!desktopShellShown()) return false;
+  return paneStack.routes().length === 1 && activeDesktopRoot() === "settings";
+}
+
+/** Reports whether the desktop workspace currently has a back destination across root, pane, or settings stacks. */
+export function canDesktopGoBack(): boolean {
+  if (FORM !== "desktop") return false;
+  if (rootStack.routes().length > 1) return true;
+  if (paneStack.routes().length > 1) return true;
+  return desktopSettingsShown() && settingsStack.routes().length > 1;
+}
+
+/** The stack holding the page the user is currently looking at (phone/tablet). */
 function currentStack(): NavStackState<Route> {
-  if (desktopShellShown()) return paneStack;
   return tabletPaneShown() && paneStack.routes().length > 1 ? paneStack : rootStack;
 }
 
-/** Optional hook registered by `DesktopShell` to dismiss its search overlay on sidebar or content navigation. */
-let onDesktopNavigate: (() => void) | null = null;
+/** Optional hook registered by `DesktopShell` to clear search input when switching top-level sidebar destinations. */
+let onDesktopSearchClear: (() => void) | null = null;
 
-/** Registers a callback invoked whenever navigation changes inside the desktop workspace. */
-export function setDesktopNavigateHook(hook: (() => void) | null) {
-  onDesktopNavigate = hook;
+/** Registers a callback invoked when desktop navigation resets to a sidebar root or opens Settings. */
+export function setDesktopSearchClearHook(hook: (() => void) | null) {
+  onDesktopSearchClear = hook;
 }
 
 export const nav = {
-  /** Opens a page using form-factor routing rules (desktop pushes into content pane except full-window player). */
+  /** Opens a page using form-factor routing rules (desktop routes Settings sub-pages into `settingsStack` and others into `paneStack`). */
   push(route: Route) {
     if (FORM === "desktop") {
-      onDesktopNavigate?.();
       if (route.name === "player") {
         rootStack.push(route);
         return;
       }
       if (route.name === "settings") {
-        selectPane({ name: "history" });
+        openSettings();
         return;
       }
-      if (desktopShellShown()) {
-        if (isDesktopSidebarRoot(route)) {
-          paneStack.setRoutes([route]);
+      if (!desktopShellShown()) {
+        // A full-window route (e.g. player) is covering the shell: push over rootStack so deep links remain visible.
+        rootStack.push(route);
+        return;
+      }
+      if (desktopSettingsShown()) {
+        if (DESKTOP_SETTINGS_ROUTES.has(route.name)) {
+          settingsStack.push(route);
         } else {
           paneStack.push(route);
         }
         return;
       }
-      // A full-window route (e.g. player) is currently covering the shell: push over rootStack so deep links remain visible.
-      rootStack.push(route);
+      if (DESKTOP_SETTINGS_CATEGORIES.has(route.name)) {
+        openSettings(route as DesktopSettingsCategory);
+        return;
+      }
+      if (isDesktopBrowseRoot(route)) {
+        selectPane(route);
+        return;
+      }
+      paneStack.push(route);
       return;
     }
     if (tabletPaneShown() && isPaneRoute(route)) paneStack.push(route);
@@ -232,6 +301,8 @@ export const nav = {
     if (FORM === "desktop") {
       if (rootStack.routes().length > 1) {
         rootStack.pop();
+      } else if (desktopSettingsShown() && settingsStack.routes().length > 1) {
+        settingsStack.pop();
       } else if (paneStack.routes().length > 1) {
         paneStack.pop();
       }
@@ -242,7 +313,6 @@ export const nav = {
   /** Replaces the current page with another in whichever stack holds it. */
   replace(route: Route) {
     if (FORM === "desktop") {
-      onDesktopNavigate?.();
       if (route.name === "player") {
         if (rootStack.routes().length > 1) {
           rootStack.replace(route);
@@ -255,10 +325,15 @@ export const nav = {
         }
       } else if (rootStack.routes().length > 1) {
         rootStack.replace(route);
+      } else if (desktopSettingsShown() && DESKTOP_SETTINGS_ROUTES.has(route.name)) {
+        if (settingsStack.routes().length > 1) settingsStack.replace(route);
+        else settingsStack.setRoutes([route]);
       } else if (paneStack.routes().length > 1) {
         paneStack.replace(route);
+      } else if (isDesktopBrowseRoot(route) || route.name === "settings") {
+        selectPane(route);
       } else {
-        paneStack.setRoutes([route]);
+        paneStack.push(route);
       }
       return;
     }
@@ -269,12 +344,18 @@ export const nav = {
   },
 };
 
-/** Opens "我的" (a tablet) with the column on `select`, or switches the desktop sidebar to `select`. */
+/** Opens "我的" (tablet) or the two-column Settings hub (desktop), optionally selecting a category. */
 export function openSettings(select?: PaneRoute) {
   if (FORM === "desktop") {
-    onDesktopNavigate?.();
+    onDesktopSearchClear?.();
     if (rootStack.routes().length > 1) rootStack.setRoutes([{ name: "main" }]);
-    paneStack.setRoutes([select ?? { name: "history" }]);
+    const target =
+      select && DESKTOP_SETTINGS_CATEGORIES.has(select.name)
+        ? select
+        : (settingsStack.routes()[0] ?? { name: "catalogs" });
+    settingsStack.setRoutes([target]);
+    activeDesktopRoot.set("settings");
+    if (paneStack.routes().length > 1) paneStack.setRoutes([DESKTOP_ROOT_ROUTE]);
     return;
   }
   const first = select ?? paneStack.routes()[0];
@@ -288,11 +369,30 @@ export function closeSettings() {
   if (routes[routes.length - 1]?.name === "settings") rootStack.pop();
 }
 
-/** Picks an item in the left sidebar (tablet Settings or desktop shell), resetting the content pane to it. */
+/** Switches the active category in the desktop Settings hub, resetting any pushed sub-routes in the detail pane. */
+export function selectSettingsCategory(route: DesktopSettingsCategory) {
+  settingsStack.setRoutes([route]);
+}
+
+/** Picks a top-level item in the left sidebar (tablet Settings or desktop shell), resetting the content pane to it. */
 export function selectPane(route: Route) {
   if (FORM === "desktop") {
-    onDesktopNavigate?.();
+    onDesktopSearchClear?.();
     if (rootStack.routes().length > 1) rootStack.setRoutes([{ name: "main" }]);
+    if (route.name === "settings") {
+      openSettings();
+      return;
+    }
+    if (DESKTOP_SETTINGS_CATEGORIES.has(route.name)) {
+      openSettings(route as DesktopSettingsCategory);
+      return;
+    }
+    if (isDesktopBrowseRoot(route)) {
+      if (settingsStack.routes().length > 1) settingsStack.popToRoot();
+      activeDesktopRoot.set(route.name as DesktopRootName);
+      if (paneStack.routes().length > 1) paneStack.setRoutes([DESKTOP_ROOT_ROUTE]);
+      return;
+    }
   }
   paneStack.setRoutes([route]);
 }

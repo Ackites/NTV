@@ -38,7 +38,7 @@ import {
   subtitleLang,
   subtitleSize,
 } from "../../store/player-prefs";
-import { Button, Chip, createSelector, ListItem, PanelSection, SelectRow, Separator, TABULAR, Toggle } from "../../ui";
+import { Button, Chip, createSelector, FORM, GAP, ListItem, PAD_Y, PanelSection, SelectRow, Separator, TABULAR, Toggle } from "../../ui";
 import type { StreamInfo, Track } from "../VideoPlayer";
 import { DELAY_STEPS, formatDelay, stepDelay } from "./delay";
 import { preferenceFor, tierLabel, tierOf } from "./quality";
@@ -100,6 +100,7 @@ export function PlayerSettings(props: {
   /** Captures the active local video frame as this item's persistent cover (hidden when absent or casting). */
   onCaptureCover?: () => void;
 }) {
+  const desktop = FORM === "desktop";
   const isCasting = computed(() => props.casting === true);
   const isLive = computed(() => props.live === true || (props.live !== false && props.duration <= 0 && props.time > 0));
   const tier = computed(() => tierOf(quality(), props.heights));
@@ -177,20 +178,22 @@ export function PlayerSettings(props: {
         />
       </If>
       <If when={!isLive()}>
-        <SkipRow
-          title={t("player.skip_intro")}
-          value={props.skip.intro}
-          disabled={props.duration <= 0}
-          onSet={() => props.onSkip({ intro: Math.round(props.time) })}
-          onClear={() => props.onSkip({ intro: 0 })}
-        />
-        <SkipRow
-          title={t("player.skip_outro")}
-          value={props.skip.outro}
-          disabled={props.duration <= 0}
-          onSet={() => props.onSkip({ outro: Math.round(Math.max(0, props.duration - props.time)) })}
-          onClear={() => props.onSkip({ outro: 0 })}
-        />
+        <View class={desktop ? GAP.tight : GAP.section}>
+          <SkipRow
+            title={t("player.skip_intro")}
+            value={props.skip.intro}
+            disabled={props.duration <= 0}
+            onSet={() => props.onSkip({ intro: Math.round(props.time) })}
+            onClear={() => props.onSkip({ intro: 0 })}
+          />
+          <SkipRow
+            title={t("player.skip_outro")}
+            value={props.skip.outro}
+            disabled={props.duration <= 0}
+            onSet={() => props.onSkip({ outro: Math.round(Math.max(0, props.duration - props.time)) })}
+            onClear={() => props.onSkip({ outro: 0 })}
+          />
+        </View>
       </If>
       <If when={!isCasting() && props.audio.length > 1}>
         <Row title={t("player.audio_track")}>
@@ -292,9 +295,9 @@ export function PlayerSettings(props: {
           <View class="px-4">
             <Each of={facts()} key={(f) => f.label}>
               {(f) => (
-                <View class="flex-row gap-3 py-1.5">
-                  <Text class="w-20 text-[15px] text-muted-foreground">{f().label}</Text>
-                  <Text class="flex-1 text-[15px] text-foreground">{f().value}</Text>
+                <View class={`flex-row ${GAP.element} ${PAD_Y.compact}`}>
+                  <Text class={`w-20 ${desktop ? "text-[13px]" : "text-[15px]"} text-muted-foreground`}>{f().label}</Text>
+                  <Text class={`flex-1 ${desktop ? "text-[13px]" : "text-[15px]"} text-foreground`}>{f().value}</Text>
                 </View>
               )}
             </Each>
@@ -343,6 +346,7 @@ function ChipRow<T, K = T>(props: {
 
 /** The delay: −0.5, −0.1, the current value, +0.1 and +0.5, with a reset to zero when it is not 0. */
 function DelayRow(props: { title: string; value: number; onChange: (seconds: number) => void }) {
+  const desktop = FORM === "desktop";
   const step = (delta: number) => (
     <Button
       label={`${delta > 0 ? "+" : "−"}${Math.abs(delta)}`}
@@ -360,7 +364,7 @@ function DelayRow(props: { title: string; value: number; onChange: (seconds: num
     <Row title={props.title} center>
       {step(-DELAY_STEPS[1])}
       {step(-DELAY_STEPS[0])}
-      <Text class="min-w-20 text-center text-[17px] text-foreground" style={TABULAR}>
+      <Text class={`${desktop ? "min-w-14 text-[14px]" : "min-w-20 text-[17px]"} text-center text-foreground`} style={TABULAR}>
         {formatDelay(props.value)}
       </Text>
       {step(DELAY_STEPS[0])}
@@ -378,8 +382,35 @@ function DelayRow(props: { title: string; value: number; onChange: (seconds: num
   );
 }
 
-/** The intro and end credits: the set duration shows (unless off), "设为当前" takes the current/remaining position and "清除" turns it off. */
+/** The intro and end credits: compact single horizontal row on desktop (`[label] [value] [设为当前] [清除?]`), stacked `Row` on mobile/tablet. */
 function SkipRow(props: { title: string; value: number; disabled: boolean; onSet: () => void; onClear: () => void }) {
+  if (FORM === "desktop") {
+    return (
+      <View class={`min-h-10 flex-row items-center ${GAP.compact} px-4`}>
+        <Text class="min-w-0 flex-1 text-[14px] text-foreground line-clamp-1">{props.title}</Text>
+        <Text class="text-[13px] text-muted-foreground" style={TABULAR}>
+          {props.value > 0 ? formatDuration(props.value) : t("player.skip_off")}
+        </Text>
+        <Button
+          label={t("player.set_current")}
+          accessibilityLabel={t("player.set_current_label", { title: props.title })}
+          size="sm"
+          variant="secondary"
+          disabled={props.disabled}
+          onPress={props.onSet}
+        />
+        <If when={props.value > 0}>
+          <Button
+            label={t("common.clear")}
+            accessibilityLabel={t("player.clear_label", { title: props.title })}
+            size="sm"
+            variant="ghost"
+            onPress={props.onClear}
+          />
+        </If>
+      </View>
+    );
+  }
   return (
     <Row title={props.title} center>
       <Text class="min-w-16 text-[17px] text-foreground" style={TABULAR}>

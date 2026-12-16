@@ -6,7 +6,7 @@ import { computed, Text, View } from "nsh";
 import type { StremioStream } from "ntv-native";
 import { t, tn } from "../../lib/i18n";
 import { type AddonStreamGroup, stremioStreamIdentity } from "../../lib/stremio-playback";
-import { Badge, Button, Card, DividedList, Empty, Icon, ListItem, PanelSection, Spinner } from "../../ui";
+import { Badge, Button, Card, DividedList, Empty, FORM, GAP, Icon, ListItem, PAD_X, PAD_Y, PanelSection, Spinner } from "../../ui";
 import type { BadgeVariant } from "../../ui/surface";
 
 export interface StreamPickerProps {
@@ -88,10 +88,10 @@ export function StreamPicker(props: StreamPickerProps) {
   const visibleGroups = computed(() => props.groups.filter((g) => g.streams.length > 0 || !!g.error));
 
   return (
-    <View class="gap-5">
+    <View class={GAP.section}>
       <If when={props.error}>
         {(err) => (
-          <View class="mx-4 flex-row items-center gap-3 rounded-(--radius) bg-destructive/15 px-3.5 py-2.5">
+          <View class={`mx-4 flex-row items-center ${GAP.element} rounded-(--radius) bg-destructive/15 ${PAD_X.container} ${PAD_Y.element}`}>
             <Icon name="alert" size="sm" tone="destructive" />
             <Text class="flex-1 text-[13px] text-destructive line-clamp-2">{err()}</Text>
             <If when={props.onRetry}>
@@ -104,7 +104,7 @@ export function StreamPicker(props: StreamPickerProps) {
       </If>
 
       <If when={props.loading}>
-        <View class="flex-row items-center gap-2.5 px-4 py-1">
+        <View class={`flex-row items-center ${GAP.compact} ${PAD_X.container} ${PAD_Y.tight}`}>
           <Spinner size="sm" />
           <Text class="text-[14px] text-muted-foreground">{t("stremio.loadingStreams")}</Text>
         </View>
@@ -160,7 +160,7 @@ export function StreamPicker(props: StreamPickerProps) {
                       const external = computed(() => stream().kind === "external" || stream().kind === "youtube");
 
                       return (
-                        <View classList={{ "bg-accent/50": active() }}>
+                        <View class={FORM === "desktop" ? "rounded-[8px]" : undefined} classList={{ "bg-accent/50": active() }}>
                           <ListItem
                             title={primary()}
                             subtitle={secondary()}
@@ -174,7 +174,7 @@ export function StreamPicker(props: StreamPickerProps) {
                               ) : undefined
                             }
                             trailing={
-                              <View class="flex-row items-center gap-1.5">
+                              <View class={`flex-row items-center ${GAP.tight}`}>
                                 <If when={quality()}>
                                   {(q) => <Badge label={q()} variant="outline" />}
                                 </If>

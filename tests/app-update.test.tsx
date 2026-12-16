@@ -233,6 +233,10 @@ test("桌面应用更新：启动同步 ARP 版本、渲染双语更新日志，
     network: DOUBAN_NETWORK,
   });
 
+  // Startup update check surfaces the version badge directly on the pinned bottom Settings item before entering Settings
+  await app.waitFor("1.3.0");
+  expect(app.shows("role:tab[Settings, 1.3.0]")).toBe(true);
+
   await openMine(app, "About");
   await app.waitFor("1.3.0");
   expect(synced.length).toBe(1);
@@ -242,7 +246,7 @@ test("桌面应用更新：启动同步 ARP 版本、渲染双语更新日志，
   await app.waitFor("Windows desktop");
   expect(checkedLocales).toContain("en");
 
-  // Switch app language to Chinese via the persistent desktop sidebar and revisit App update: triggers localized desktop check
+  // Switch app language to Chinese via the two-column desktop Settings rail and revisit App update: triggers localized desktop check
   await app.press("Language");
   await app.press("简体中文");
   await app.waitFor("关于");

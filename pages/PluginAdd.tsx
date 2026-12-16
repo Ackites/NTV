@@ -10,7 +10,7 @@ import { isStremioAddonUrl } from "../lib/stremio-match";
 import { nav } from "../nav";
 import { saveIndex } from "../store/indexes";
 import { subscriptionByUrl } from "../store/subscriptions";
-import { Button, Field, Page, PageBody, pageSignal, TextField } from "../ui";
+import { Button, ButtonRow, Field, FORM, Page, PageBody, pageSignal, TextField, touchFill } from "../ui";
 
 export function PluginAdd() {
   const input = signal("");
@@ -87,7 +87,7 @@ export function PluginAdd() {
 
   return (
     <Page title={t("plugins.add")} onBack={() => nav.pop()}>
-      <PageBody class="gap-5" keyboardDismiss>
+      <PageBody keyboardDismiss>
         <Field label={t("plugins.url_or_script")} error={error()}>
           <TextField
             value={input()}
@@ -104,20 +104,39 @@ export function PluginAdd() {
             readonly={busy()}
           />
         </Field>
-        <View class="flex-row gap-3">
-          <Button label={t("common.paste")} icon="paste" variant="secondary" size="lg" class="flex-1" onPress={paste} />
-          <Button
-            label={script() ? t("plugins.add_script") : t("plugins.download_add")}
-            busyLabel={t("plugins.downloading")}
-            accessibilityLabel={script() ? t("plugins.add_script") : t("plugins.download_add")}
-            icon="plus"
-            size="lg"
-            busy={busy()}
-            disabled={!input().trim()}
-            class="flex-[2]"
-            onPress={add}
-          />
-        </View>
+        {(() => {
+          const pasteBtn = () => (
+            <Button label={t("common.paste")} icon="paste" variant="secondary" size="lg" class={touchFill("flex-1")} onPress={paste} />
+          );
+          const addBtn = () => (
+            <Button
+              label={script() ? t("plugins.add_script") : t("plugins.download_add")}
+              busyLabel={t("plugins.downloading")}
+              accessibilityLabel={script() ? t("plugins.add_script") : t("plugins.download_add")}
+              icon="plus"
+              size="lg"
+              busy={busy()}
+              disabled={!input().trim()}
+              class={touchFill("flex-[2]")}
+              onPress={add}
+            />
+          );
+          return (
+            <ButtonRow align="start" touchClass="flex-row gap-3">
+              {FORM === "desktop" ? (
+                <>
+                  {addBtn()}
+                  {pasteBtn()}
+                </>
+              ) : (
+                <>
+                  {pasteBtn()}
+                  {addBtn()}
+                </>
+              )}
+            </ButtonRow>
+          );
+        })()}
       </PageBody>
     </Page>
   );

@@ -10,15 +10,15 @@
 // instead of hitting the bottom and bouncing. The row height is estimated from the real cell width (EST_EXTRA), so unmeasured rows differ little and the total height does not jump while scrolling.
 // With the keyboard up a poster tap still opens it (ui's TAP_THROUGH) without a first tap to dismiss the keyboard.
 import { computed, type JSX, List, signal, View, windowSize } from "nsh";
-import { Centered, compactGrid, FORM, GUTTER, PosterSkeleton, posterColumns, Skeleton, TabBarSpacer, TAP_THROUGH } from "../ui";
+import { Centered, compactGrid, FORM, GAP, GUTTER, PAD, PAD_X, PosterSkeleton, posterColumns, Skeleton, TabBarSpacer, TAP_THROUGH } from "../ui";
 
 /** Grid card aspect ratio: portrait 2:3 (`"poster"`, default) or horizontal 16:9 (`"landscape"`). */
 export type GridAspect = "poster" | "landscape";
 
-/** The horizontal padding of the list content and of a cell, adding up to the page margin (10 + 6 = 16 compact, 24 + 8 = 32 desktop, 40 + 8 = 48 tablet). */
-const COMPACT_SPACING = { content: "px-2.5", cell: "p-1.5" } as const;
-const DESKTOP_SPACING = { content: "px-6", cell: "p-2" } as const;
-const TABLET_SPACING = { content: "px-10", cell: "p-2" } as const;
+/** The horizontal padding of the list content and of a cell, adding up to the page margin (8 + 8 = 16 compact, 24 + 8 = 32 desktop, 40 + 8 = 48 tablet; 16pt inter-card gap). */
+const COMPACT_SPACING = { content: PAD_X.compact, cell: PAD.compact } as const;
+const DESKTOP_SPACING = { content: PAD_X.section, cell: PAD.compact } as const;
+const TABLET_SPACING = { content: "px-10", cell: PAD.compact } as const;
 const spacing = (width: number) => (compactGrid(width) ? COMPACT_SPACING : FORM === "desktop" ? DESKTOP_SPACING : TABLET_SPACING);
 
 /** How many screens from the end the next page loads (nsh defaults to 1, where a fast flick reaches the bottom and only carries on after the bounce). */
@@ -41,9 +41,9 @@ function landscapeColumns(width: number): number {
 /** The estimated height of a row: the artwork (2:3 or 16:9) plus EST_EXTRA, with `width` the grid's width (the screen's on a phone). */
 function estimatedRow(width: number, columns: number, landscape: boolean): number {
   const compact = compactGrid(width);
-  const padX = compact ? 20 : FORM === "desktop" ? 48 : 80;
+  const padX = compact ? 16 : FORM === "desktop" ? 48 : 80;
   const inner = width - padX;
-  const cell = inner / columns - (compact ? 12 : 16);
+  const cell = inner / columns - 16;
   const ratio = landscape ? 9 / 16 : 1.5;
   return Math.max(landscape ? 96 : 120, Math.round(cell * ratio + EST_EXTRA));
 }
@@ -54,7 +54,7 @@ const SKELETON_ROW_INDICES = Array.from({ length: SKELETON_ROWS }, (_, i) => i);
 
 function LandscapeSkeleton() {
   return (
-    <View class="gap-1.5" accessibilityElementsHidden>
+    <View class={GAP.compact} accessibilityElementsHidden>
       <Skeleton class="rounded-(--radius)" style={LANDSCAPE_RATIO} />
       <View class="h-5 justify-center">
         <Skeleton class="h-3 w-3/4" round />

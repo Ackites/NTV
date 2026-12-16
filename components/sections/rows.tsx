@@ -2,7 +2,7 @@
 import { computed, Text, View } from "nsh";
 import type { MediaDetail, Person, Tile } from "ntv-native";
 import { t } from "../../lib/i18n";
-import { Artwork, createLightboxPrefix, FORM, GUTTER_X, ICON_NAMES, type IconName, LightboxImage, SectionHeader } from "../../ui";
+import { Artwork, createLightboxPrefix, FORM, GAP, GUTTER_X, ICON_NAMES, type IconName, LAYOUT_SPACE, LightboxImage, PAD_X, PAD_Y, SectionHeader } from "../../ui";
 import { ScrollRow } from "../MediaRow";
 import { CategoryTile, type TileLook } from "../MediaTiles";
 
@@ -70,7 +70,7 @@ export function PeopleRow(props: { title: string; people: readonly Person[]; ref
               {(person, i) => (
                 <View
                   testID={`people-chip-${i()}`}
-                  class="max-w-full flex-row items-center gap-1 rounded-full bg-secondary px-3 py-1.5"
+                  class={`max-w-full flex-row items-center ${GAP.tight} rounded-full bg-secondary ${PAD_X.element} ${PAD_Y.tight}`}
                 >
                   <Text class="shrink text-[13px] font-medium text-foreground line-clamp-1">{person().name}</Text>
                   <If when={person().role?.trim()}>
@@ -89,10 +89,12 @@ export function PeopleRow(props: { title: string; people: readonly Person[]; ref
         <ScrollRow title={props.title} gap="gap-4">
           <Each of={props.people} key={(p, i) => `${p.name}-${i}`}>
             {(person, i) => (
-              <View testID={`people-avatar-${i()}`} class={`${AVATAR} items-center gap-1.5`}>
+              <View testID={`people-avatar-${i()}`} class={`${AVATAR} items-center ${GAP.compact}`}>
                 <Artwork src={person().avatar} referer={props.referer} ratio={1} class={`${AVATAR} rounded-full border border-border`} />
-                <Text class="text-[13px] text-foreground text-center line-clamp-1">{person().name}</Text>
-                <Text class="text-[11px] text-muted-foreground text-center line-clamp-1">{person().role ?? " "}</Text>
+                <View class={`w-full items-center ${LAYOUT_SPACE.titleLockup}`}>
+                  <Text class="text-[13px] text-foreground text-center line-clamp-1">{person().name}</Text>
+                  <Text class="text-[11px] text-muted-foreground text-center line-clamp-1">{person().role ?? " "}</Text>
+                </View>
               </View>
             )}
           </Each>

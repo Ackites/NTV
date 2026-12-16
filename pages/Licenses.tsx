@@ -4,7 +4,7 @@ import { errorMessage } from "../lib/error";
 import { t } from "../lib/i18n";
 import { type Component, type ComponentGroup, loadNotices } from "../lib/licenses";
 import { nav } from "../nav";
-import { Card, Centered, Empty, ListItem, Page, PAGE_END, PageBody, pending, READABLE, Separator, Spinner, TAP_THROUGH } from "../ui";
+import { Card, Centered, DesktopChrome, Empty, FORM, GAP, GUTTER_X, ListItem, Page, PAGE_END, PageBody, pending, READABLE, Separator, Spinner, TAP_THROUGH } from "../ui";
 
 const GROUP_TITLE: Record<ComponentGroup, () => string> = {
   native: () => t("licenses.group.native"),
@@ -44,17 +44,20 @@ function NoticesGate<T>(props: { title: string; error: unknown; ready: T | undef
 export function Licenses() {
   const notices = resource(() => true, () => loadNotices());
   const rows = computed(() => rowsOf(notices()?.components ?? []));
+  const desktop = FORM === "desktop";
+  const chrome = desktop ? DesktopChrome() : null;
+  const padClass = desktop ? `${chrome?.inSettings ? "px-6" : GUTTER_X} pt-2` : "px-4 pt-4";
   return (
     <NoticesGate title={t("licenses.title")} error={notices.error()} ready={notices()}>
       {() => (
         <List
-          scrollbar={false}
+          scrollbar={desktop}
           each={rows()}
           keyExtractor={(row) => row.key}
-          estimatedItemSize={60}
+          estimatedItemSize={desktop ? 48 : 60}
           keyboardShouldPersistTaps={TAP_THROUGH}
           class="flex-1"
-          contentClass={`px-4 pt-4 ${PAGE_END}`}
+          contentClass={`${padClass} ${PAGE_END}`}
         >
           {(row) => <LicenseRow row={row()} />}
         </List>
@@ -65,14 +68,22 @@ export function Licenses() {
 
 function LicenseRow(props: { row: Row }) {
   const row = props.row;
+  const desktop = FORM === "desktop";
   if (!("component" in row)) {
-    return <Text class={`${READABLE} px-1 pb-1.5 pt-4 text-[15px] text-muted-foreground`}>{GROUP_TITLE[row.group]()}</Text>;
+    return (
+      <Text class={`${READABLE} px-1 pb-2 pt-4 ${desktop ? "text-[13px] font-medium" : "text-[15px]"} text-muted-foreground`}>
+        {GROUP_TITLE[row.group]()}
+      </Text>
+    );
   }
   const { component } = row;
   return (
     <View
       class={`${READABLE} overflow-hidden bg-card`}
-      classList={{ "rounded-t-(--radius)": row.first, "rounded-b-(--radius)": row.last }}
+      classList={{
+        "rounded-t-(--radius)": row.first,
+        "rounded-b-(--radius)": row.last,
+      }}
     >
       <ListItem
         title={component.name}
@@ -92,8 +103,8 @@ export function LicenseDetail(props: { index: number }) {
   return (
     <NoticesGate title={component()?.name ?? t("licenses.title")} error={notices.error()} ready={component()}>
       {(c) => (
-        <PageBody class="gap-4">
-          <Card padded class="gap-1.5">
+        <PageBody class={GAP.container}>
+          <Card padded class={GAP.compact}>
             <Text class="text-[22px] font-bold text-foreground">{c().name}</Text>
             <Text class="text-[15px] text-muted-foreground">{`${c().version} · ${c().license}`}</Text>
             <Text class="select-text text-[13px] text-muted-foreground">{c().url}</Text>

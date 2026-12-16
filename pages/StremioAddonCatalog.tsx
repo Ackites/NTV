@@ -16,6 +16,7 @@ import {
   Chip,
   DividedList,
   Empty,
+  GAP,
   IconButton,
   type IconName,
   IconTile,
@@ -575,7 +576,7 @@ function DirectoryAddonRow(props: { entry: StremioAddonDescriptor }) {
         </If>
       }
       trailing={
-        <View class="flex-row items-center gap-1.5">
+        <View class={`flex-row items-center ${GAP.tight}`}>
           <If when={manifest().behaviorHints.p2p}>
             <Badge label={t("stremio.p2pBadge")} variant="warning" />
           </If>

@@ -39,6 +39,7 @@ import { Artwork } from "./artwork";
 import { IconButton } from "./button";
 import { Icon } from "./icon";
 import { Pressable } from "./interaction";
+import { FORM } from "./layout";
 import {
   clampIndex,
   clampSpringVelocity,
@@ -56,6 +57,7 @@ import {
 import { ENTER, EXIT, SPRING } from "./motion";
 import { pending } from "./pending";
 import { createSelector } from "./selector";
+import { PAD_X, PAD_Y } from "./spacing";
 import { Spinner } from "./spinner";
 import { TABULAR } from "./typography";
 
@@ -169,13 +171,15 @@ export function LightboxImage(props: {
     openingKey = key();
     openLightbox({ images: props.images, index: props.index, referer: props.referer, sharedPrefix: props.prefix, ratio: ratio() });
   };
+  const desktop = FORM === "desktop";
+  const radiusCls = () => RADIUS_CLASS[props.radius ?? "artwork"];
   return (
     <View ref={(node) => (slotRef = node)} class={props.class} style={{ aspectRatio: ratio() }}>
       <If when={!active()}>
         <View
-          sharedBounds={lightboxOpen() ? undefined : key()}
-          sharedTransition={SHARED_TRANSITION}
-          class={`size-full overflow-hidden ${RADIUS_CLASS[props.radius ?? "artwork"]}`}
+          sharedBounds={desktop || lightboxOpen() ? undefined : key()}
+          sharedTransition={desktop ? undefined : SHARED_TRANSITION}
+          class={`size-full overflow-hidden ${radiusCls()}`}
         >
           <Pressable accessibilityLabel={props.accessibilityLabel} class="size-full" onPress={open}>
             <Artwork src={src()} referer={props.referer} fade={!seen} onLoad={(size) => recordRatio(src(), size)} class="size-full" />
@@ -228,8 +232,8 @@ function LightboxSlide(props: {
   return (
     <View class="absolute inset-0 items-center justify-center" style={layerStyle()}>
       <View
-        sharedBounds={props.active ? props.sharedKey : undefined}
-        sharedTransition={SHARED_TRANSITION}
+        sharedBounds={FORM !== "desktop" && props.active ? props.sharedKey : undefined}
+        sharedTransition={FORM === "desktop" ? undefined : SHARED_TRANSITION}
         class="overflow-hidden rounded-none"
         style={frameStyle()}
       >
@@ -272,7 +276,8 @@ function LightboxSlide(props: {
 
 /** The interactive lightbox overlay mounted only while a session is active. */
 function LightboxOverlay() {
-  const chrome = createMotion({ enter: { keyframes: { opacity: [0, 1] }, ...ENTER } });
+  const desktop = FORM === "desktop";
+  const chrome = desktop ? null : createMotion({ enter: { keyframes: { opacity: [0, 1] }, ...ENTER } });
   const initialSession = untracked(session);
   const initialIndex = initialSession?.index ?? 0;
 
@@ -326,7 +331,7 @@ function LightboxOverlay() {
       session.set({ ...s, index: next });
     }
 
-    if (untracked(reduceMotion)) {
+    if (desktop || untracked(reduceMotion)) {
       trackX.set(targetX);
       settledIndex.set(next);
       return;
@@ -500,7 +505,7 @@ function LightboxOverlay() {
     wheel.handle({ deltaX: e.delta.x, deltaY: e.delta.y, deltaMode: e.deltaMode });
   };
 
-  const chromeBarStyle = { ...chrome.style, pointerEvents: "box-none" } as const;
+  const chromeBarStyle = chrome ? ({ ...chrome.style, pointerEvents: "box-none" } as const) : POINTER_BOX_NONE;
 
   return (
     <Overlay class="inset-0" onCancel={closeLightbox}>
@@ -537,13 +542,15 @@ function LightboxOverlay() {
         </Each>
       </View>
 
-      {/* Top bar: close button, clear of the status bar and display cutouts */}
-      <View
-        class="absolute inset-x-0 top-0 flex-row items-center justify-end pt-[calc(env(safe-area-inset-top)+8px)] pl-[calc(env(safe-area-inset-left)+16px)] pr-[calc(env(safe-area-inset-right)+16px)]"
-        style={chromeBarStyle}
-      >
-        <IconButton icon="close" label={t("common.close")} variant="scrim" tone="on-scrim" onPress={closeLightbox} />
-      </View>
+      {/* Close button on touch devices (top-right, clear of status bar and cutouts); desktop closes via Esc or backdrop click with no button. */}
+      <If when={!desktop}>
+        <View
+          class="absolute inset-x-0 top-0 flex-row items-center justify-end pt-[calc(env(safe-area-inset-top)+8px)] pl-[calc(env(safe-area-inset-left)+16px)] pr-[calc(env(safe-area-inset-right)+16px)]"
+          style={chromeBarStyle}
+        >
+          <IconButton icon="close" label={t("common.close")} variant="scrim" tone="on-scrim" onPress={closeLightbox} />
+        </View>
+      </If>
 
       {/* Bottom pager (only when there are several images): prev, tabular index counter, next */}
       <If when={total() > 1}>
@@ -561,7 +568,7 @@ function LightboxOverlay() {
           />
           <View
             accessibilityLiveRegion="polite"
-            class="min-w-16 items-center justify-center rounded-full border border-scrim-foreground/15 bg-scrim px-3 py-1.5"
+            class={`min-w-16 items-center justify-center rounded-full border border-scrim-foreground/15 bg-scrim ${PAD_X.element} ${FORM === "desktop" ? `min-h-8 ${PAD_Y.tight}` : PAD_Y.compact}`}
             style={POINTER_NONE}
           >
             <Text class="text-[15px] font-medium text-scrim-foreground" style={TABULAR}>
@@ -584,7 +591,8 @@ function LightboxOverlay() {
 
 /** Placed once at the app's root (App.tsx), after NavStack and before ToastHost. */
 export function LightboxHost() {
-  const scrim = createMotion({ initial: { opacity: 0 } });
+  const desktop = FORM === "desktop";
+  const scrim = desktop ? null : createMotion({ initial: { opacity: 0 } });
   const scrimVisible = signal(false);
   let gen = 0;
 
@@ -592,6 +600,10 @@ export function LightboxHost() {
     const open = lightboxOpen();
     untracked(() => {
       const id = ++gen;
+      if (desktop || !scrim) {
+        scrimVisible.set(open);
+        return;
+      }
       if (open) {
         const wasVisible = scrimVisible();
         scrimVisible.set(true);
@@ -615,7 +627,7 @@ export function LightboxHost() {
       <If when={scrimVisible()}>
         <View
           class="absolute inset-0 bg-player"
-          style={{ ...scrim.style, pointerEvents: "none" }}
+          style={scrim ? { ...scrim.style, pointerEvents: "none" } : POINTER_NONE}
           accessibilityElementsHidden
         />
       </If>

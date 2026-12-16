@@ -10,7 +10,7 @@ import { downloadPlugin, downloadText } from "../lib/plugin-source";
 import { nav } from "../nav";
 import { indexByUrl, removeIndex, saveIndex } from "../store/indexes";
 import { subscriptionByUrl } from "../store/subscriptions";
-import { Badge, Button, Card, confirm, DividedList, Empty, ListItem, ListSection, ListSkeleton, Page, PageBody, pageSignal } from "../ui";
+import { Badge, Button, ButtonRow, Card, confirm, DividedList, Empty, ListItem, ListSection, ListSkeleton, Page, PageBody, pageSignal, touchFill } from "../ui";
 
 export function PluginIndexPage(props: { url: string }) {
   const index = resource(
@@ -73,7 +73,9 @@ export function PluginIndexPage(props: { url: string }) {
           <Text class="text-[13px] text-muted-foreground">{t("plugins.index.url")}</Text>
           <Text class="text-[15px] text-foreground line-clamp-3">{props.url}</Text>
         </Card>
-        <Button label={t("plugins.index.delete")} icon="trash" variant="danger" size="lg" class="self-stretch" onPress={remove} />
+        <ButtonRow align="start">
+          <Button label={t("plugins.index.delete")} icon="trash" variant="danger" size="lg" class={touchFill("self-stretch")} onPress={remove} />
+        </ButtonRow>
       </PageBody>
     </Page>
   );

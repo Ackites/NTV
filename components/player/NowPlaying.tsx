@@ -5,7 +5,7 @@ import { Text, View } from "nsh";
 import type { MediaDetail } from "ntv-native";
 import { refererFor } from "../../store/plugins";
 import type { MediaSnapshot } from "../../store/snapshot";
-import { Artwork, FORM, GUTTER_X } from "../../ui";
+import { Artwork, FORM, GAP, GUTTER_X } from "../../ui";
 import { mediaCaption } from "../MediaTiles";
 
 /** The poster width: w-20 on a phone and w-24 on tablet and desktop. */
@@ -41,7 +41,7 @@ export function NowPlaying(props: {
           class="w-full rounded-(--radius-artwork) border border-border"
         />
       </View>
-      <View class="flex-1 gap-1.5">
+      <View class={`flex-1 ${GAP.compact}`}>
         <Text role="header" class="text-[22px] leading-7 font-bold text-foreground line-clamp-2">
           {props.media.title}
         </Text>

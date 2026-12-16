@@ -81,6 +81,11 @@ export function PlayerPointer(props: {
     props.onVolume(delta);
   };
 
+  const handleMouseLeave = () => {
+    lastX = Number.NaN;
+    lastY = Number.NaN;
+  };
+
   return (
     <View
       testID="player-pointer"
@@ -89,6 +94,7 @@ export function PlayerPointer(props: {
       style={{ cursor: props.hideCursor ? "none" : "default" }}
       onPress={handlePress}
       onMouseMove={handleMouseMove}
+      onMouseLeave={handleMouseLeave}
       onWheel={handleWheel}
     />
   );

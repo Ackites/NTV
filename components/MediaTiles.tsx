@@ -2,7 +2,7 @@
 // The corner radii come from the theme: radius-artwork for a poster and radius for a landscape card and a category tile.
 import { Text, View } from "nsh";
 import type { Media } from "ntv-native";
-import { Artwork, FORM, GlassBackdrop, Icon, type IconName, Pressable, ProgressRing, TABULAR } from "../ui";
+import { Artwork, FORM, GAP, GlassBackdrop, Icon, type IconName, LAYOUT_SPACE, Pressable, ProgressRing, TABULAR } from "../ui";
 import { t } from "../lib/i18n";
 
 /** The fields a card needs, satisfied both by a media library plugin's item (Media) and by a snapshot in the history or the favorites. */
@@ -54,11 +54,12 @@ export function PosterTile(props: {
   const isLandscape = () => props.aspect === "landscape";
   const label = () => (props.selected ? t("common.selected_item", { name: props.media.title }) : props.media.title);
   return (
-    <Pressable onPress={() => props.onPress()} accessibilityLabel={label()} class={`gap-1.5 ${props.class ?? ""}`}>
+    <Pressable onPress={() => props.onPress()} accessibilityLabel={label()} class={`group/card ${GAP.compact} ${props.class ?? ""}`}>
       <Artwork
         src={props.media.poster}
         referer={props.referer}
         ratio={isLandscape() ? 16 / 9 : 2 / 3}
+        hoverZoom
         class={`${isLandscape() ? "rounded-(--radius)" : "rounded-(--radius-artwork)"} border border-border`}
       >
         {/* No poster (a cloud drive video with only a file name): the title is drawn where the artwork would be */}
@@ -72,20 +73,20 @@ export function PosterTile(props: {
           </View>
         </If>
         <If when={(props.progress ?? 0) > 0}>
-          <View class="absolute right-1.5 bottom-1.5" style={POINTER_NONE}>
+          <View class="absolute right-2 bottom-2" style={POINTER_NONE}>
             <PlayBadge progress={props.progress} class="size-8" icon="sm" stroke={2.5} />
           </View>
         </If>
         <If when={props.selected}>
           <View
-            class="absolute top-1.5 right-1.5 size-6 items-center justify-center rounded-full border-[1.5px] border-player/40 bg-highlight"
+            class="absolute top-2 right-2 size-6 items-center justify-center rounded-full border-[1.5px] border-player/40 bg-highlight"
             style={POINTER_NONE}
           >
             <Icon name="check" size="sm" tone="on-highlight" />
           </View>
         </If>
       </Artwork>
-      <View class="gap-0.5">
+      <View class={LAYOUT_SPACE.titleLockup}>
         <Text class="text-[15px] text-foreground line-clamp-1">{props.media.title}</Text>
         <If when={props.caption}>
           {/* The caption carries the year and rating, or the remaining time while watching, so its digits are equal width */}
@@ -119,18 +120,19 @@ export function BackdropTile(props: {
   class?: string;
 }) {
   return (
-    <Pressable onPress={() => props.onPress()} accessibilityLabel={props.media.title} class={`gap-2 ${props.class ?? ""}`}>
+    <Pressable onPress={() => props.onPress()} accessibilityLabel={props.media.title} class={`group/card gap-2 ${props.class ?? ""}`}>
       <Artwork
         src={props.media.backdrop ?? props.media.poster}
         referer={props.referer}
         ratio={16 / 9}
+        hoverZoom
         class="rounded-(--radius)"
       >
         <View class="absolute inset-0 items-center justify-center" style={POINTER_NONE}>
           <PlayBadge progress={props.progress} class="size-14" icon="lg" stroke={3} />
         </View>
       </Artwork>
-      <View class="gap-0.5">
+      <View class={LAYOUT_SPACE.titleLockup}>
         <Text class="text-[15px] text-foreground line-clamp-1">{props.media.title}</Text>
         <Text class="text-[13px] text-muted-foreground line-clamp-1" style={TABULAR}>
           {props.caption ?? (props.media.subtitle && props.media.subtitle.length <= 12 ? props.media.subtitle : mediaCaption(props.media) || " ")}
@@ -152,7 +154,7 @@ const CATEGORY_HEIGHT = FORM === "phone" ? "h-[86px]" : "h-24";
 /** A category tile: a colored gradient rounded block with a white icon and its name below (the "收藏" row). */
 export function CategoryTile(props: { title: string; look: TileLook; onPress: () => void; class?: string }) {
   return (
-    <Pressable onPress={() => props.onPress()} accessibilityLabel={props.title} class={`gap-1.5 ${props.class ?? ""}`}>
+    <Pressable onPress={() => props.onPress()} accessibilityLabel={props.title} class={`${GAP.compact} ${props.class ?? ""}`}>
       <View class={`${CATEGORY_HEIGHT} items-center justify-center rounded-(--radius) ${props.look.gradient}`}>
         <Icon name={props.look.icon} size="xl" tone="on-scrim" />
       </View>

@@ -9,7 +9,7 @@ import { Torrent, type TorrentInspection } from "ntv-torrent";
 import { MediaRow } from "../components/MediaRow";
 import { createPlaybackController, type DirectPlaybackSource } from "../components/playback/controller";
 import { EpisodeRows } from "../components/playback/EpisodeRows";
-import { PlayActions } from "../components/playback/PlayActions";
+import { FavoriteButton, PlayActions } from "../components/playback/PlayActions";
 import { creditsOf, ImageRow, PeopleRow } from "../components/sections/rows";
 import { SectionBlock } from "../components/sections/SectionBlock";
 import { TextBlock } from "../components/sections/text";
@@ -47,7 +47,7 @@ import { imageReferer, type Plugin, pluginById } from "../store/plugins";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
 import { subscriptionsLoaded } from "../store/subscriptions";
 import { torrentSettings } from "../store/torrent";
-import { Artwork, Badge, Button, createFeedback, Empty, Feedback, FORM, GUTTER_X, IconButton, Page, PAGE_END, pageSignal, Skeleton, wideLayout } from "../ui";
+import { Artwork, Badge, Button, createFeedback, Empty, Feedback, FORM, GAP, GUTTER_X, IconButton, Page, PAGE_END, pageSignal, Skeleton, wideLayout } from "../ui";
 
 /** The most stills shown. */
 const MAX_STILLS = 12;
@@ -737,6 +737,18 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
     });
   };
 
+  const toggleCurrentFavorite = () => {
+    const m = media();
+    if (m) {
+      toggleFavorite(snapshotOf(props.catalog, m));
+      return;
+    }
+    if (isNonCat) {
+      const snap = snapshot();
+      toggleFavorite({ ...snap, season: null });
+    }
+  };
+
   const Favorite = () => {
     const favorite = () => isFavorite(show);
     const canFavorite = () => isNonCat || !!media();
@@ -747,20 +759,46 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
         variant="glass"
         tone={favorite() ? "highlight" : "foreground"}
         disabled={!canFavorite()}
-        onPress={() => {
-          const m = media();
-          if (m) {
-            toggleFavorite(snapshotOf(props.catalog, m));
-            return;
-          }
-          if (isNonCat) {
-            const snap = snapshot();
-            toggleFavorite({ ...snap, season: null });
-          }
-        }}
+        onPress={toggleCurrentFavorite}
       />
     );
   };
+
+  const DesktopFavorite = () => {
+    const favorite = () => isFavorite(show);
+    const canFavorite = () => isNonCat || !!media();
+    return <FavoriteButton favorite={favorite()} disabled={!canFavorite()} onPress={toggleCurrentFavorite} />;
+  };
+
+  const DesktopNonCatalogActions = () => (
+    <If when={isNonCat}>
+      <If when={canMatchMetadata()}>
+        <Button
+          label={t("library.correct")}
+          variant="secondary"
+          size="lg"
+          onPress={openMatchMetadata}
+        />
+      </If>
+      <Button
+        label={t("library.custom_cover")}
+        variant="secondary"
+        size="lg"
+        busy={coverBusy()}
+        disabled={coverBusy()}
+        onPress={() => void pickCustomCover()}
+      />
+      <If when={customCoverExists()}>
+        <Button
+          label={t("library.reset_cover")}
+          variant="secondary"
+          size="lg"
+          disabled={coverBusy()}
+          onPress={() => void handleResetCover()}
+        />
+      </If>
+    </If>
+  );
 
   const NonCatalogActions = (actionsProps: { align: "center" | "start" }) => (
     <If when={isNonCat}>
@@ -799,34 +837,54 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
   const sourceName = computed(() => plugin?.manifest.name ?? stremioMeta()?.addonName ?? "");
   const hero: HeroProps = { title, backdrop, referer, detail: () => detail(), sourceName, nonCatalogMeta: nonCatalogHeroMeta };
 
+  const desktop = FORM === "desktop";
+
   return (
-    <Page title={title()} bar="overlay" onBack={() => nav.pop()} actions={<Favorite />}>
-      <Scroll class="flex-1" scrollbar={false}>
+    <Page title={title()} bar="overlay" onBack={() => nav.pop()} actions={desktop ? undefined : <Favorite />}>
+      <Scroll class="flex-1" scrollbar={desktop}>
         <View>
           <If
-            when={wideLayout()}
+            when={desktop}
             else={
-              <>
-                <Artwork src={backdrop()} referer={referer} ratio={FORM === "phone" ? 4 / 5 : 1} class="w-full">
-                  <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={POINTER_NONE} />
-                  <View class="absolute inset-x-0 bottom-0 items-center gap-1.5 px-6 pb-3">
-                    <HeroHeading {...hero} align="center" />
-                  </View>
-                </Artwork>
-                <View class={`pt-3 ${GUTTER_X}`}>
-                  <PlayActions playback={playback} align="center" />
-                  <NonCatalogActions align="center" />
-                </View>
-              </>
+              <If
+                when={wideLayout()}
+                else={
+                  <>
+                    <Artwork src={backdrop()} referer={referer} ratio={FORM === "phone" ? 4 / 5 : 1} class="w-full">
+                      <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={POINTER_NONE} />
+                      <View class={`absolute inset-x-0 bottom-0 items-center ${GAP.compact} px-6 pb-3`}>
+                        <HeroHeading {...hero} align="center" />
+                      </View>
+                    </Artwork>
+                    <View class={`pt-3 ${GUTTER_X}`}>
+                      <PlayActions playback={playback} align="center" />
+                      <NonCatalogActions align="center" />
+                    </View>
+                  </>
+                }
+              >
+                <SideHero {...hero}>
+                  <PlayActions playback={playback} align="start" />
+                  <NonCatalogActions align="start" />
+                </SideHero>
+              </If>
             }
           >
-            <SideHero {...hero}>
-              <PlayActions playback={playback} align="start" />
-              <NonCatalogActions align="start" />
-            </SideHero>
+            <DesktopHero {...hero}>
+              <PlayActions
+                playback={playback}
+                align="start"
+                trailing={
+                  <>
+                    <DesktopFavorite />
+                    <DesktopNonCatalogActions />
+                  </>
+                }
+              />
+            </DesktopHero>
           </If>
 
-          <View class={`gap-7 pt-7 ${PAGE_END}`}>
+          <View class={`${GAP.section} pt-6 ${PAGE_END}`}>
             <EpisodeRows
               playback={playback}
               seasons={seasons()}
@@ -894,7 +952,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
                   }
                 >
                   {(d) => (
-                    <View class="gap-7">
+                    <View class={GAP.section}>
                       <Each of={d().sections} key={(s) => s.id}>
                         {(section) => (
                           <DetailSection
@@ -933,6 +991,40 @@ interface HeroProps {
   nonCatalogMeta?: () => NonCatalogHeroMeta | null;
 }
 
+function DesktopHero(props: HeroProps & { children: JSX.Element }) {
+  const overview = () => props.detail()?.media.overview ?? null;
+  const heroHeight = () => Math.max(420, Math.min(600, Math.round(windowSize().height * 0.68)));
+  const backdropHeight = () => Math.max(heroHeight() + 96, Math.round(windowSize().height * 0.8));
+  return (
+    <>
+      <View
+        testID="desktop-media-backdrop"
+        class="absolute inset-x-0 top-0"
+        style={{ height: backdropHeight(), pointerEvents: "none" }}
+      >
+        <Artwork src={props.backdrop()} referer={props.referer} class="size-full" />
+        <View class="absolute inset-y-0 left-0 w-4/5 bg-linear-to-r from-background from-15% via-background/75 to-transparent" />
+        <View class="absolute inset-0 bg-linear-to-b from-transparent from-45% to-background" />
+      </View>
+      <View class="justify-end" style={{ minHeight: heroHeight() }}>
+        <View class={`w-full max-w-[740px] gap-4 pt-16 pb-2 ${GUTTER_X}`}>
+          <View class="max-w-[580px] gap-2">
+            <HeroHeading {...props} align="start" />
+          </View>
+          <If when={overview()}>
+            {(text) => (
+              <View class="max-w-[580px]">
+                <TextBlock text={text()} lines={3} flush />
+              </View>
+            )}
+          </If>
+          {props.children}
+        </View>
+      </View>
+    </>
+  );
+}
+
 function SideHero(props: HeroProps & { children: JSX.Element }) {
   const overview = () => props.detail()?.media.overview ?? null;
   return (
@@ -943,7 +1035,7 @@ function SideHero(props: HeroProps & { children: JSX.Element }) {
         <View class="absolute inset-0 bg-linear-to-b from-transparent from-55% to-background" />
       </View>
       <View class="justify-end pt-[env(safe-area-inset-top)]" style={{ minHeight: Math.round(windowSize().height * SIDE_HERO_HEIGHT) }}>
-        <View class={`w-1/2 max-w-[560px] gap-5 pt-20 ${GUTTER_X}`}>
+        <View class={`w-1/2 max-w-[560px] ${GAP.container} pt-20 ${GUTTER_X}`}>
           <View class="gap-2">
             <HeroHeading {...props} align="start" />
           </View>

@@ -28,12 +28,18 @@ import {
 import {
   Badge,
   Button,
+  ButtonRow,
   Chip,
   createFeedback,
   Feedback,
   Field,
+  FORM,
+  GAP,
+  LAYOUT_SPACE,
   ListItem,
   ListSection,
+  PAD_X,
+  PAD_Y,
   Page,
   PageBody,
   pageSignal,
@@ -43,6 +49,7 @@ import {
   TABULAR,
   TextField,
   Toggle,
+  touchFill,
 } from "../ui";
 
 const MAX_BACKUP_MIB = MAX_BACKUP_JSON_BYTES / (1024 * 1024);
@@ -435,7 +442,7 @@ export function BackupSync() {
 
   return (
     <Page title={t("backup.title")} onBack={() => nav.pop()}>
-      <PageBody class="gap-5" keyboardDismiss>
+      <PageBody keyboardDismiss>
         <View class="flex-row">
           <SegmentedControl
             label={t("backup.title")}
@@ -454,7 +461,7 @@ export function BackupSync() {
         <If
           when={tab() === "local"}
           else={
-            <View class="gap-5">
+            <View class={GAP.section}>
               <ListSection>
                 <ListItem
                   title={t("backup.lastSync")}
@@ -476,7 +483,7 @@ export function BackupSync() {
                   {(err) => (
                     <>
                       <Separator />
-                      <View class="px-4 py-2.5">
+                      <View class={`${FORM === "desktop" ? PAD_X.element : PAD_X.container} ${PAD_Y.compact}`}>
                         <Text class="text-[13px] text-destructive" style={TABULAR}>
                           {t("backup.syncFailed", { reason: err() })}
                         </Text>
@@ -594,7 +601,7 @@ export function BackupSync() {
                 />
               </ListSection>
 
-              <View class="gap-1.5">
+              <View class={LAYOUT_SPACE.labelToBody}>
                 <View class="flex-row items-center justify-between px-1">
                   <Text class="text-[13px] text-muted-foreground">{t("backup.passphrase")}</Text>
                   <Badge label={webdavPassBadge().label} variant={webdavPassBadge().variant} />
@@ -615,31 +622,50 @@ export function BackupSync() {
               </View>
 
               <View class="gap-2">
-                <View class="flex-row gap-3">
-                  <Button
-                    label={t("backup.test")}
-                    busyLabel={t("backup.testing")}
-                    accessibilityLabel={t("backup.test")}
-                    variant="secondary"
-                    size="sm"
-                    class="flex-[2]"
-                    busy={syncStatus() === "testing"}
-                    disabled={syncStatus() === "syncing" || !urlDraft().trim()}
-                    onPress={() => void handleTestWebdav()}
-                  />
-                  <Button
-                    label={t("backup.syncNow")}
-                    busyLabel={t("backup.syncing")}
-                    accessibilityLabel={t("backup.syncNow")}
-                    icon="refresh"
-                    variant="primary"
-                    size="sm"
-                    class="flex-[3]"
-                    busy={syncStatus() === "syncing"}
-                    disabled={syncStatus() === "testing" || !urlDraft().trim()}
-                    onPress={() => void handleSyncWebdav()}
-                  />
-                </View>
+                {(() => {
+                  const testBtn = () => (
+                    <Button
+                      label={t("backup.test")}
+                      busyLabel={t("backup.testing")}
+                      accessibilityLabel={t("backup.test")}
+                      variant="secondary"
+                      size="sm"
+                      class={touchFill("flex-[2]")}
+                      busy={syncStatus() === "testing"}
+                      disabled={syncStatus() === "syncing" || !urlDraft().trim()}
+                      onPress={() => void handleTestWebdav()}
+                    />
+                  );
+                  const syncBtn = () => (
+                    <Button
+                      label={t("backup.syncNow")}
+                      busyLabel={t("backup.syncing")}
+                      accessibilityLabel={t("backup.syncNow")}
+                      icon="refresh"
+                      variant="primary"
+                      size="sm"
+                      class={touchFill("flex-[3]")}
+                      busy={syncStatus() === "syncing"}
+                      disabled={syncStatus() === "testing" || !urlDraft().trim()}
+                      onPress={() => void handleSyncWebdav()}
+                    />
+                  );
+                  return (
+                    <ButtonRow align="start" touchClass="flex-row gap-3">
+                      {FORM === "desktop" ? (
+                        <>
+                          {syncBtn()}
+                          {testBtn()}
+                        </>
+                      ) : (
+                        <>
+                          {testBtn()}
+                          {syncBtn()}
+                        </>
+                      )}
+                    </ButtonRow>
+                  );
+                })()}
                 <If when={testError()}>
                   {(message) => <Text class="px-1 text-[13px] text-destructive">{message()}</Text>}
                 </If>
@@ -647,7 +673,7 @@ export function BackupSync() {
             </View>
           }
         >
-          <View class="gap-5">
+          <View class={GAP.section}>
             <ListSection>
               <ListItem
                 title={t("backup.includeCredentials")}
@@ -665,8 +691,8 @@ export function BackupSync() {
               />
             </ListSection>
 
-            <View class="gap-4">
-              <View class="gap-1.5">
+            <View class={GAP.container}>
+              <View class={LAYOUT_SPACE.labelToBody}>
                 <View class="flex-row items-center justify-between px-1">
                   <Text class="text-[13px] text-muted-foreground">{t("backup.passphrase")}</Text>
                   <Badge label={localPassBadge().label} variant={localPassBadge().variant} />
@@ -719,7 +745,7 @@ export function BackupSync() {
               {(err) => <Text class="px-1 text-[13px] text-destructive">{err()}</Text>}
             </If>
 
-            <View class="flex-row gap-3">
+            <ButtonRow align="start" touchClass="flex-row gap-3">
               <Button
                 label={exportButtonLabel()}
                 busyLabel={t("backup.exporting")}
@@ -727,7 +753,7 @@ export function BackupSync() {
                 icon="download"
                 variant="primary"
                 size="sm"
-                class="flex-[3]"
+                class={touchFill("flex-[3]")}
                 busy={exporting()}
                 disabled={importing()}
                 onPress={() => void handleLocalExport()}
@@ -739,12 +765,12 @@ export function BackupSync() {
                 icon="folder"
                 variant="secondary"
                 size="sm"
-                class="flex-[2]"
+                class={touchFill("flex-[2]")}
                 busy={importing()}
                 disabled={exporting()}
                 onPress={() => void handlePickImportFile()}
               />
-            </View>
+            </ButtonRow>
           </View>
         </If>
       </PageBody>
@@ -813,13 +839,13 @@ export function BackupSync() {
                 {(err) => <Text class="text-[13px] text-destructive">{err()}</Text>}
               </If>
 
-              <View class="flex-row gap-3 pt-1">
+              <ButtonRow align="end" touchClass="flex-row gap-3 pt-1">
                 <Button
                   label={t("backup.cancel")}
                   accessibilityLabel={t("backup.cancel")}
                   variant="secondary"
                   size="md"
-                  class="flex-1"
+                  class={touchFill("flex-1")}
                   disabled={importing()}
                   onPress={closeImportPanel}
                 />
@@ -829,11 +855,11 @@ export function BackupSync() {
                   accessibilityLabel={t("backup.confirm")}
                   variant={importMode() === "replace" ? "danger" : "primary"}
                   size="md"
-                  class="flex-1"
+                  class={touchFill("flex-1")}
                   busy={importing()}
                   onPress={() => void confirmImport()}
                 />
-              </View>
+              </ButtonRow>
             </View>
           )}
         </If>

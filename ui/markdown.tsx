@@ -7,6 +7,7 @@ import {
   type TextViewClasses,
   type TextViewLinkPressEvent,
 } from "nsh/base";
+import { GAP } from "./spacing";
 
 /** CommonMark + GFM options suited for release notes and documentation: no LaTeX math parsing so literal `$` stays untouched. */
 export const MARKDOWN_OPTIONS: MarkdownOptions = {
@@ -33,7 +34,7 @@ const MARKDOWN_CLASSES: TextViewClasses = {
   heading5: "text-[14px] leading-5 font-semibold text-muted-foreground",
   heading6: "text-[13px] leading-5 font-semibold text-muted-foreground",
   strong: "font-semibold text-foreground",
-  list: "gap-1.5",
+  list: GAP.compact,
   listItemContent: "min-w-0",
   code: "rounded-[4px] bg-secondary text-[13px] text-secondary-foreground font-mono",
   keyboard: "rounded-[4px] border border-border bg-secondary text-[12px] text-secondary-foreground font-mono",

@@ -2,7 +2,7 @@
 // It sits over the video on a GlassTint base rather than glass, since sampling for glass would make the video picture shift (see GlassTint in ui/glass).
 import { computed, Text, View } from "nsh";
 import { formatDuration } from "../../lib/time";
-import { GlassTint, Icon, TABULAR } from "../../ui";
+import { GAP, GlassTint, Icon, PAD_X, PAD_Y, TABULAR } from "../../ui";
 import { t } from "../../lib/i18n";
 
 export type Hud =
@@ -30,7 +30,7 @@ export function GestureHud(props: { hud: Hud }) {
       </If>
       <If when={seekHud()}>
         {(hud) => (
-          <View class="items-center gap-1 overflow-hidden rounded-[14px] px-5 py-3">
+          <View class={`items-center ${GAP.tight} overflow-hidden rounded-[14px] ${PAD_X.container} ${PAD_Y.element}`}>
             <GlassTint class="rounded-[14px]" />
             <Text class="text-[22px] font-semibold text-scrim-foreground" style={TABULAR}>
               {`${formatDuration(hud().target)} / ${formatDuration(hud().duration)}`}

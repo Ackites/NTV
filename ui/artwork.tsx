@@ -3,12 +3,14 @@
 // The box always takes its final size before the image arrives (`ratio` or the caller's `class`), so a poster wall never reflows as pictures land, and the picture
 // itself fades in over the placeholder (the platform's own fade, at the app's entrance duration) instead of snapping in: with a screen full of posters,
 // snapping reads as the page flickering while they trickle in. The fade is native, so hundreds of images cost no JS.
-import { computed, effect, Image, type JSX, reduceMotion, resource, View } from "nsh";
+import { computed, effect, Image, type JSX, reduceMotion, resource, View, type ViewStyle } from "nsh";
 import { cachedImageSource, imageSource } from "../lib/remote-image";
-import { DURATION } from "./motion";
+import { FORM } from "./layout";
+import { DURATION, transition } from "./motion";
 
 const STYLE_COVER = { objectFit: "cover" } as const;
 const STYLE_CONTAIN = { objectFit: "contain" } as const;
+const HOVER_ZOOM_TRANSITION: ViewStyle = transition("transform", "enter");
 const RATIO_POSTER = { aspectRatio: 2 / 3 } as const;
 const RATIO_WIDE = { aspectRatio: 16 / 9 } as const;
 const RATIO_SQUARE = { aspectRatio: 1 } as const;
@@ -41,6 +43,8 @@ export function Artwork(props: {
   onError?: () => void;
   /** Called once the image finishes decoding or fails to load (used by the lightbox loading indicator). */
   onLoadEnd?: () => void;
+  /** Desktop only: subtle cover zoom on enclosing `group/card` hover inside the clipped artwork frame (disabled under `reduceMotion()`). */
+  hoverZoom?: boolean;
   children?: JSX.Element;
   /** Only for the layout and the corner radius (such as `w-28 rounded-(--radius)`). */
   class?: string;
@@ -69,11 +73,16 @@ export function Artwork(props: {
       }
     });
   }
-  const fadeDuration = computed(() => (props.fade === false || reduceMotion() ? 0 : DURATION.enter));
+  const fadeDuration = computed(() => (FORM === "desktop" || props.fade === false || reduceMotion() ? 0 : DURATION.enter));
+  const desktopZoom = computed(() => FORM === "desktop" && !!props.hoverZoom && !reduceMotion());
   const imageStyle = computed(() => {
     const fit = props.fit ?? "cover";
-    if (!props.position) return fit === "contain" ? STYLE_CONTAIN : STYLE_COVER;
-    return { objectFit: fit, objectPosition: props.position };
+    const base = !props.position
+      ? fit === "contain"
+        ? STYLE_CONTAIN
+        : STYLE_COVER
+      : { objectFit: fit, objectPosition: props.position };
+    return desktopZoom() ? [base, HOVER_ZOOM_TRANSITION] : base;
   });
   return (
     <View
@@ -89,7 +98,7 @@ export function Artwork(props: {
             onLoad={props.onLoad ? (e) => props.onLoad?.(e.size) : undefined}
             onError={props.onError ? () => props.onError?.() : undefined}
             onLoadEnd={props.onLoadEnd}
-            class="absolute inset-0 size-full"
+            class={desktopZoom() ? "absolute inset-0 size-full group-hover/card:scale-[1.03]" : "absolute inset-0 size-full"}
             style={imageStyle()}
           />
         )}

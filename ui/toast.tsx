@@ -3,14 +3,21 @@
 // - The action has already happened (no "are you sure?" dialog in front of it); the toast offers to take it back for 5 seconds with a bar running down so the deadline is visible.
 //   Irreversible actions (clearing everything, deleting a plugin) keep their confirmation dialog (ui/sheet).
 // - Managed as a pure reactive signal queue (no Rust JSON round-trip or 100ms polling loop); `nsh/base`'s `ToastStack` and `Toast` handle stacking, swipe-to-dismiss, Escape and screen-reader announcements.
+// - Exports `TOAST_CARD_CLASS` and `TOAST_SHADOW` so `ui/feedback.tsx` shares the exact same borderless shadowed floating surface.
 // - The host is mounted once at the app's root after the navigation stack (App.tsx), so it draws over every page.
-import { cleanup, reduceMotion, safeArea, signal, Text, untracked, View } from "nsh";
+import { cleanup, reduceMotion, safeArea, signal, Text, untracked, View, type ViewStyle } from "nsh";
 import { Button as BaseButton, Toast, ToastStack, type ToastTransitionStatus } from "nsh/base";
 import { t } from "../lib/i18n";
 import { Icon } from "./icon";
-import { PRESS_TRANSITION, pressSink, touchSlop } from "./interaction";
+import { pressSink, pressTransition, touchSlop } from "./interaction";
 import { FORM } from "./layout";
 import { DURATION } from "./motion";
+
+/** Shared floating toast surface shared by Undo toasts (`ToastHost`) and page notices (`Feedback`). */
+export const TOAST_CARD_CLASS = "min-h-12 flex-row items-center gap-3 overflow-hidden rounded-(--radius) bg-popover";
+
+/** Soft floating elevation shadow shared by Undo toasts and `Feedback` notices. */
+export const TOAST_SHADOW: ViewStyle = { boxShadow: [{ x: 0, y: 8, blur: 24, color: "#00000059" }] };
 
 /** How long an undo toast stays (ms): time to notice the slip and reach the button. */
 const UNDO_TIMEOUT = 5000;
@@ -70,10 +77,11 @@ function dismiss(id: number): boolean {
     state.startedAt = undefined;
   }
   patch(id, "ending");
+  const exitDelay = untracked(reduceMotion) ? 0 : DURATION.exit;
   const exit = setTimeout(() => {
     clearTimers(id);
     entries.set(untracked(entries).filter((e) => e.id !== id));
-  }, DURATION.exit);
+  }, exitDelay);
   if (state) state.exit = exit;
   else timers.set(id, { remaining: 0, exit });
   return true;
@@ -107,7 +115,8 @@ function setHeld(paused: boolean) {
  */
 export function showUndoToast(message: string, undo: () => void) {
   const id = ++nextId;
-  const item: UndoToast = { id, message, undo, status: "starting" };
+  const instant = untracked(reduceMotion);
+  const item: UndoToast = { id, message, undo, status: instant ? "present" : "starting" };
   const state: ToastTimers = { remaining: UNDO_TIMEOUT };
   const current = untracked(entries);
   const keep = current.length >= VISIBLE ? current.slice(current.length - VISIBLE + 1) : current;
@@ -116,6 +125,10 @@ export function showUndoToast(message: string, undo: () => void) {
   }
   timers.set(id, state);
   entries.set([...keep, item]);
+  if (instant) {
+    if (!held) armExpiry(id, state);
+    return;
+  }
   // Move from "starting" to "present" on the next frame regardless of held so startingClass animates in, then arm expiry if not held
   state.enter = setTimeout(() => {
     state.enter = undefined;
@@ -141,7 +154,7 @@ export function ToastHost() {
     >
       <ToastStack
         placement="bottomCenter"
-        motion={{ duration: DURATION.enter, exitDuration: DURATION.exit }}
+        motion={reduceMotion() ? { duration: 0, exitDuration: 0 } : { duration: DURATION.enter, exitDuration: DURATION.exit }}
         onExpandedChange={(e) => setHeld(e.expanded)}
         onCancel={() => {
           const list = untracked(entries);
@@ -161,14 +174,11 @@ export function ToastHost() {
               accessibilityLabel={entry().message}
               swipeDirection="down"
               onDismissRequest={() => dismiss(entry().id)}
-              class="transition duration-200 ease-out"
-              startingClass={reduceMotion() ? "opacity-0" : "opacity-0 translate-y-3"}
-              endingClass="opacity-0 ease-in"
+              class={reduceMotion() ? undefined : "transition duration-200 ease-out"}
+              startingClass={reduceMotion() ? undefined : "opacity-0 translate-y-3"}
+              endingClass={reduceMotion() ? undefined : "opacity-0 ease-in"}
             >
-              <View
-                class="min-h-12 flex-row items-center gap-3 overflow-hidden rounded-(--radius) bg-popover pl-4 pr-2"
-                style={{ boxShadow: [{ x: 0, y: 8, blur: 24, color: "#00000059" }] }}
-              >
+              <View class={`${TOAST_CARD_CLASS} pl-4 pr-2`} style={TOAST_SHADOW}>
                 <Icon name="check" size="sm" tone="muted" />
                 <Text class="flex-1 py-3 text-[15px] text-popover-foreground line-clamp-2">{entry().message}</Text>
                 <BaseButton
@@ -179,7 +189,7 @@ export function ToastHost() {
                     if (dismiss(id)) undo();
                   }}
                   class="h-9 justify-center rounded-full px-3 active:bg-secondary"
-                  style={PRESS_TRANSITION}
+                  style={pressTransition()}
                   activeStyle={pressSink()}
                 >
                   <Text class="text-[15px] font-semibold text-highlight">{t("common.undo")}</Text>

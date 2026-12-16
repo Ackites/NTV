@@ -5,7 +5,7 @@ import { computed, Text, View } from "nsh";
 import { t } from "../../lib/i18n";
 import { formatDuration } from "../../lib/time";
 import type { Skip } from "../../store/player-prefs";
-import { Button, IconButton, SeekBar, TABULAR } from "../../ui";
+import { Button, GAP, Icon, IconButton, LAYOUT_SPACE, PAD_X, PAD_Y, Pressable, SeekBar, TABULAR } from "../../ui";
 import type { Chapter, ChapterKind } from "../VideoPlayer";
 
 const BOX_NONE = { pointerEvents: "box-none" } as const;
@@ -152,6 +152,8 @@ export function ChapterBar(props: {
   time: number;
   onPrevChapter: () => void;
   onNextChapter: () => void;
+  /** Opens the full interactive chapter list when the active chapter pill is pressed. */
+  onOpenChapters?: () => void;
 }) {
   const activeIdx = computed(() => activeChapterIndex(props.chapters, props.time));
   const label = computed(() => {
@@ -160,11 +162,38 @@ export function ChapterBar(props: {
   });
   const canPrev = computed(() => prevChapterTarget(props.chapters, props.time) !== null);
   const canNext = computed(() => nextChapterTarget(props.chapters, props.time) !== null);
+  const prevTooltip = computed(() => {
+    const idx = activeIdx();
+    if (idx < 0 || !canPrev()) return t("player.prev_chapter");
+    const targetIdx = props.time - props.chapters[idx].time > PREV_CHAPTER_RESTART_SECONDS ? idx : idx - 1;
+    if (targetIdx < 0) return t("player.prev_chapter");
+    const target = props.chapters[targetIdx];
+    return `${t("player.prev_chapter")} · ${chapterTitle(target, targetIdx)} · ${formatDuration(Math.floor(Math.max(0, target.time)))}`;
+  });
+  const nextTooltip = computed(() => {
+    const idx = activeIdx();
+    const targetIdx = idx < 0 ? 0 : idx + 1;
+    if (targetIdx >= props.chapters.length) return t("player.next_chapter");
+    const target = props.chapters[targetIdx];
+    return `${t("player.next_chapter")} · ${chapterTitle(target, targetIdx)} · ${formatDuration(Math.floor(Math.max(0, target.time)))}`;
+  });
+  const pillContent = (title: () => string) => (
+    <>
+      <Text class="min-w-0 shrink text-[12px] font-semibold text-scrim-foreground line-clamp-1">{title()}</Text>
+      <Text class="flex-none text-[12px] text-scrim-foreground/70" style={TABULAR}>
+        {`${activeIdx() + 1}/${props.chapters.length}`}
+      </Text>
+      <If when={props.onOpenChapters}>
+        <Icon name="chevron-up" size="sm" tone="on-scrim" />
+      </If>
+    </>
+  );
   return (
     <View class="flex-row items-center gap-2" style={BOX_NONE}>
       <IconButton
         icon="back"
         label={t("player.prev_chapter")}
+        tooltipText={prevTooltip()}
         variant="video"
         size="sm"
         disabled={!canPrev()}
@@ -172,18 +201,35 @@ export function ChapterBar(props: {
       />
       <If when={label()}>
         {(title) => (
-          <View
-            testID="active-chapter-pill"
-            class="max-w-60 shrink flex-row items-center rounded-full border border-glass-border bg-scrim px-2.5 py-1"
-            style={POINTER_NONE}
+          <If
+            when={props.onOpenChapters}
+            else={
+              <View
+                testID="active-chapter-pill"
+                class={`max-w-72 shrink flex-row items-center ${GAP.compact} rounded-full border border-glass-border bg-scrim ${PAD_X.element} ${PAD_Y.tight}`}
+                style={POINTER_NONE}
+              >
+                {pillContent(title)}
+              </View>
+            }
           >
-            <Text class="text-[12px] font-semibold text-scrim-foreground line-clamp-1">{title()}</Text>
-          </View>
+            {(openChapters) => (
+              <Pressable
+                testID="active-chapter-pill"
+                accessibilityLabel={`${t("player.chapters")} · ${title()} · ${activeIdx() + 1}/${props.chapters.length}`}
+                onPress={() => openChapters()()}
+                class={`max-w-72 shrink flex-row items-center ${GAP.compact} rounded-full border border-glass-border bg-scrim ${PAD_X.element} ${PAD_Y.tight} hover:bg-scrim-foreground/20 active:bg-scrim-foreground/25`}
+              >
+                {pillContent(title)}
+              </Pressable>
+            )}
+          </If>
         )}
       </If>
       <IconButton
         icon="forward"
         label={t("player.next_chapter")}
+        tooltipText={nextTooltip()}
         variant="video"
         size="sm"
         disabled={!canNext()}
@@ -205,7 +251,7 @@ export function ChapterSkipPill(props: {
   return (
     <View
       testID="chapter-skip-pill"
-      class="absolute right-0 bottom-0 flex-row items-center gap-1.5"
+      class={`absolute right-0 bottom-0 flex-row items-center ${LAYOUT_SPACE.actionRow}`}
       classList={{
         "pr-[calc(env(safe-area-inset-right)+16px)]": props.fullscreen,
         "pr-4": !props.fullscreen,

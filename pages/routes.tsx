@@ -17,6 +17,7 @@ import { Language } from "./Language";
 import { LibraryPick } from "./LibraryPick";
 import { LicenseDetail, Licenses } from "./Licenses";
 import { DesktopHomePage, Main } from "./Main";
+import { DesktopSearchPage } from "./main/DesktopSearch";
 import { Match } from "./Match";
 import { MediaDetail } from "./MediaDetail";
 import { MediaList } from "./MediaList";
@@ -46,6 +47,8 @@ export function renderRoute(route: Route): JSX.Element {
       return <Main render={renderRoute} />;
     case "home":
       return <DesktopHomePage />;
+    case "search":
+      return <DesktopSearchPage />;
     case "settings":
       return <Settings render={renderRoute} />;
     case "sources":

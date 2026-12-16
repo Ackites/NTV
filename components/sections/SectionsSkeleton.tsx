@@ -3,7 +3,7 @@
 // The home page used to show a lone spinner in an empty screen here; the sections then arrived all at once and pushed it away. With the skeleton the page has its shape
 // from the first frame and the rows fill in where they already are.
 import { View } from "nsh";
-import { BackdropSkeleton, GUTTER_X, PosterSkeleton, Skeleton } from "../../ui";
+import { BackdropSkeleton, GAP, GUTTER_X, PosterSkeleton, Skeleton } from "../../ui";
 import { POSTER_TILE, wideWidth } from "../MediaRow";
 
 /** A section title's placeholder: the 36 point tall header row with a bar where the 22 point title would be. */
@@ -18,7 +18,7 @@ function HeaderSkeleton() {
 /** The first screen of the home page as placeholders: no taps, hidden from the screen reader (the page itself is announced as loading). */
 export function SectionsSkeleton(props: { hero: boolean }) {
   return (
-    <View class="gap-7" accessibilityElementsHidden style={{ pointerEvents: "none" }}>
+    <View class={GAP.section} accessibilityElementsHidden style={{ pointerEvents: "none" }}>
       <If when={props.hero}>
         <View class="gap-3">
           <HeaderSkeleton />

@@ -21,7 +21,7 @@ import { isConfigured } from "../store/settings";
 import { mediaKeyOf } from "../store/snapshot";
 import { addonByInstanceId } from "../store/stremio";
 import { enabledPinnedStremioCatalogs } from "../store/stremio-catalogs";
-import { Button, Chip, Empty, GUTTER_X, TabBarSpacer } from "../ui";
+import { Button, Chip, Empty, FORM, GAP, GUTTER_X, TabBarSpacer } from "../ui";
 import { t } from "../lib/i18n";
 
 /**
@@ -59,8 +59,8 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
   const containerStyle = computed(() => ({ paddingTop: props.topInset ?? 12 }));
 
   return (
-    <Scroll class="flex-1" scrollbar={false}>
-      <View class="gap-7" style={containerStyle()}>
+    <Scroll class="flex-1" scrollbar={FORM === "desktop"}>
+      <View class={GAP.section} style={containerStyle()}>
         <If when={hasSecondaryCatalogs() || hasDiscoverableStremio()}>
           <If
             when={hasSecondaryCatalogs()}

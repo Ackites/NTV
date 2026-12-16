@@ -12,7 +12,7 @@ import { nav } from "../nav";
 import { instanceById, removeInstance, updateInstance } from "../store/instances";
 import { pluginById } from "../store/plugins";
 import { loginAt, refOf } from "../store/settings";
-import { Button, Centered, confirm, Empty, Field, Page, PageBody, pageSignal, TextField } from "../ui";
+import { Button, ButtonRow, Centered, confirm, Empty, Field, FORM, Page, PageBody, pageSignal, TextField, touchFill } from "../ui";
 
 export function SourceEdit(props: { id: string }) {
   const instance = instanceById(props.id);
@@ -77,7 +77,7 @@ export function SourceEdit(props: { id: string }) {
     <Page title={t("sources.edit")} onBack={() => nav.pop()}>
       <If when={instance} else={<Centered><Empty icon="server" title={t("sources.deleted")} /></Centered>}>
         {(i) => (
-          <PageBody class="gap-5">
+          <PageBody>
             <Field label={t("sources.name")}>
               <TextField
                 value={name()}
@@ -101,27 +101,48 @@ export function SourceEdit(props: { id: string }) {
               values={config()}
               onChange={(field, value) => config.update((c) => ({ ...c, [field]: value }))}
             />
-            <View class="flex-row gap-3">
-              <If when={login()}>
-                <Button
-                  label={t("login.qr_title")}
-                  busyLabel={t("sources.testing")}
-                  accessibilityLabel={t("login.qr_title")}
-                  icon="scan"
-                  size="lg"
-                  variant="secondary"
-                  busy={busy()}
-                  class="flex-1"
-                  onPress={() => scanning.set(true)}
-                />
-              </If>
-              <Button label={t("common.save")} icon="check" size="lg" disabled={!name().trim()} class="flex-1" onPress={save} />
-            </View>
+            {(() => {
+              const qrBtn = () => (
+                <If when={login()}>
+                  <Button
+                    label={t("login.qr_title")}
+                    busyLabel={t("sources.testing")}
+                    accessibilityLabel={t("login.qr_title")}
+                    icon="scan"
+                    size="lg"
+                    variant="secondary"
+                    busy={busy()}
+                    class={touchFill("flex-1")}
+                    onPress={() => scanning.set(true)}
+                  />
+                </If>
+              );
+              const saveBtn = () => (
+                <Button label={t("common.save")} icon="check" size="lg" disabled={!name().trim()} class={touchFill("flex-1")} onPress={save} />
+              );
+              return (
+                <ButtonRow align="start" touchClass="flex-row gap-3">
+                  {FORM === "desktop" ? (
+                    <>
+                      {saveBtn()}
+                      {qrBtn()}
+                    </>
+                  ) : (
+                    <>
+                      {qrBtn()}
+                      {saveBtn()}
+                    </>
+                  )}
+                </ButtonRow>
+              );
+            })()}
             <If when={error()}>{(e) => <Text class="px-1 text-[15px] text-destructive">{e()}</Text>}</If>
             <If when={login() ? plugin() : undefined}>
               {(p) => <QrLoginPanel plugin={p()} config={merged()} open={scanning()} onClose={() => scanning.set(false)} onDone={(v) => void loggedIn(v)} />}
             </If>
-            <Button label={t("sources.delete")} icon="trash" variant="danger" class="self-stretch" onPress={remove} />
+            <ButtonRow align="start">
+              <Button label={t("sources.delete")} icon="trash" variant="danger" class={touchFill("self-stretch")} onPress={remove} />
+            </ButtonRow>
           </PageBody>
         )}
       </If>

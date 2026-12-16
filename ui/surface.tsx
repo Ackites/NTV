@@ -2,33 +2,50 @@
 import { type JSX, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "./icon";
+import { pressTransition } from "./interaction";
 import { FORM, innerRadius } from "./layout";
-import { PRESS_TRANSITION } from "./interaction";
+import { GAP, LAYOUT_SPACE, PAD, PAD_X, PAD_Y, SPACE } from "./spacing";
 import { TabBarSpacer } from "./tab-layout";
 import { TABULAR } from "./typography";
 
-/** A card: a dark grey background and the theme's radii, with `padded` adding padding. */
-export function Card(props: { children: JSX.Element; padded?: boolean; class?: string }) {
+/** A card: a dark grey background and the theme's radii, with `padded` adding container padding (16pt). */
+export function Card(props: { children: JSX.Element; padded?: boolean; class?: string; testID?: string }) {
   return (
-    <View class={`overflow-hidden rounded-(--radius) bg-card ${props.padded ? "p-4" : ""} ${props.class ?? ""}`}>
+    <View
+      testID={props.testID}
+      class={`overflow-hidden rounded-(--radius) bg-card ${props.padded ? LAYOUT_SPACE.cardPadding : ""} ${props.class ?? ""}`}
+    >
       {props.children}
     </View>
   );
 }
 
-/** A thin divider: its right end lines up with the row's content (not reaching the card's edge) and `inset` starts its left end at the row's text (for rows with an icon tile). */
+/**
+ * A row separator:
+ * - Phone/tablet: 1px hairline whose right end lines up with row content (`inset` starts under text past `IconTile`).
+ * - Desktop: omitted so grouped card rows sit flush edge-to-edge without hairline noise or inner moats.
+ */
 export function Separator(props: { inset?: boolean }) {
-  const insetClass = FORM === "desktop" ? "ml-[48px]" : "ml-[60px]";
-  return <View class={`mr-4 h-px bg-border ${props.inset ? insetClass : "ml-4"}`} />;
+  if (FORM === "desktop") return null;
+  return <View class={`mr-4 h-px bg-border ${props.inset ? "ml-[60px]" : "ml-4"}`} />;
 }
 
-/** Renders `each` inside a card or list with a `Separator` between consecutive rows. */
+/** Renders `each` inside a card or list: flush full-bleed rows on desktop (no hairlines or inner gap moat), `Separator` hairlines on phone/tablet. */
 export function DividedList<T>(props: {
   each: readonly T[];
   key?: "index" | ((item: T, index: number) => unknown);
   inset?: boolean;
   children: (item: () => T, index: () => number) => JSX.Element;
 }) {
+  if (FORM === "desktop") {
+    return (
+      <View>
+        <Each of={props.each} key={props.key}>
+          {(item, index) => <View>{props.children(item, index)}</View>}
+        </Each>
+      </View>
+    );
+  }
   return (
     <Each of={props.each} key={props.key}>
       {(item, index) => (
@@ -46,7 +63,8 @@ export function DividedList<T>(props: {
 /** The icon tile's color. */
 export type TileColor = "orange" | "red" | "pink" | "purple" | "indigo" | "blue" | "teal" | "green" | "gray";
 
-const TILE_BG: Record<TileColor, string> = {
+/** Semantic tile background classes shared by `IconTile` and desktop Settings category badges. */
+export const TILE_BG: Record<TileColor, string> = {
   orange: "bg-tile-orange",
   red: "bg-tile-red",
   pink: "bg-tile-pink",
@@ -58,11 +76,28 @@ const TILE_BG: Record<TileColor, string> = {
   gray: "bg-tile-gray",
 };
 
-/** A colored rounded tile with a white icon before a list row (the SMB / FTP icons of the settings page). */
+/**
+ * Leading icon badge for list rows:
+ * - Desktop: macOS/iOS-style semantic colored concentric tile (`TILE_BG[color]` + crisp white `on-scrim` glyph) when active,
+ *   and quiet monochrome `bg-secondary` + muted glyph when `color === "gray"` so unconfigured/inactive items stay calm.
+ * - Phone/tablet: colored rounded tile with white icon (iOS Settings idiom).
+ */
 export function IconTile(props: { icon: IconName; color: TileColor }) {
+  if (FORM === "desktop") {
+    const inactive = () => props.color === "gray";
+    return (
+      <View
+        testID="desktop-icon-tile"
+        class={`size-7 items-center justify-center ${inactive() ? "bg-secondary" : TILE_BG[props.color]}`}
+        style={{ borderRadius: innerRadius("radius", SPACE.tight) }}
+      >
+        <Icon name={props.icon} size="sm" tone={inactive() ? "muted" : "on-scrim"} />
+      </View>
+    );
+  }
   return (
     // Inner radius = card's --radius minus the row's inset (nested corners stay concentric)
-    <View class={`${FORM === "desktop" ? "size-6" : "size-7"} items-center justify-center ${TILE_BG[props.color]}`} style={{ borderRadius: innerRadius("radius", 4) }}>
+    <View class={`size-7 items-center justify-center ${TILE_BG[props.color]}`} style={{ borderRadius: innerRadius("radius", SPACE.tight) }}>
       <Icon name={props.icon} size="sm" tone="on-scrim" />
     </View>
   );
@@ -82,17 +117,21 @@ export interface ListItemProps {
   onPress?: () => void;
   /** Shows an arrow at the right when tappable (the default). */
   chevron?: boolean;
+  selected?: boolean;
   disabled?: boolean;
 }
 
-/** One row of a grouped list: 52pt minimum on touch devices, 40pt compact on desktop. */
+/** One row of a grouped list: 52pt minimum on touch devices, full-bleed 44pt row on desktop with translucent hover wash (suppressing disclosure chevrons unless explicitly requested). */
 export function ListItem(props: ListItemProps) {
   const desktop = FORM === "desktop";
-  const row = desktop ? "min-h-10 flex-row items-center gap-2.5 px-3.5 py-1.5" : "min-h-[52px] flex-row items-center gap-3 px-4 py-2.5";
+  const row = desktop
+    ? `min-h-11 flex-row items-center ${LAYOUT_SPACE.rowColumns} ${PAD_X.container} ${PAD_Y.compact}`
+    : `min-h-[52px] flex-row items-center ${LAYOUT_SPACE.rowColumns} ${PAD_X.container} ${PAD_Y.compact}`;
+  const showChevron = () => !!props.onPress && (desktop ? props.chevron === true : props.chevron !== false);
   const body = () => (
     <>
       {props.leading}
-      <View class="min-w-0 flex-1 gap-0.5">
+      <View class={`min-w-0 flex-1 ${LAYOUT_SPACE.titleLockup}`}>
         <Text class={`${desktop ? "text-[14px]" : "text-[17px]"} text-foreground`} classList={{ "line-clamp-1": !props.value, "line-clamp-2": !!props.value }}>{props.title}</Text>
         <If when={props.subtitle}>
           {/* A row's caption is where the counts, sizes and states live, so its digits are equal width (ui/typography's TABULAR) */}
@@ -105,7 +144,7 @@ export function ListItem(props: ListItemProps) {
         )}
       </If>
       {props.trailing}
-      <If when={props.onPress && props.chevron !== false}>
+      <If when={showChevron()}>
         <Icon name="forward" size="sm" tone="muted" />
       </If>
     </>
@@ -114,21 +153,33 @@ export function ListItem(props: ListItemProps) {
   if (!onPress) return <View class={row}>{body()}</View>;
   return (
     <BaseButton
+      selected={props.selected}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       onPress={() => onPress()}
-      class={`${row} hover:bg-secondary/60 active:bg-accent focus-visible:bg-highlight/15 disabled:opacity-40`}
-      style={PRESS_TRANSITION}
+      class={`${row} ${desktop ? "focus-visible:ring-2 focus-visible:ring-ring" : "focus-visible:bg-highlight/15"} disabled:opacity-40`}
+      classList={
+        desktop
+          ? {
+              "bg-foreground/8": !!props.selected,
+              "hover:bg-foreground/4 active:bg-foreground/8": !props.selected,
+            }
+          : {
+              "bg-accent/80": !!props.selected,
+              "hover:bg-secondary/60 active:bg-accent": !props.selected,
+            }
+      }
+      style={pressTransition()}
     >
       {body()}
     </BaseButton>
   );
 }
 
-/** A group: a grey header (aligned with the card's left edge without indenting, leaving 4 points of padding like a form field's label) over a dark grey rounded card, with the caller placing a `Separator` between rows. */
+/** A group: muted header aligned with the card's left edge over a full-bleed rounded `bg-card` container. */
 export function ListSection(props: { title?: string; children: JSX.Element; class?: string }) {
   return (
-    <View class={`gap-1.5 ${props.class ?? ""}`}>
+    <View class={`${LAYOUT_SPACE.labelToBody} ${props.class ?? ""}`}>
       <If when={props.title}>{(title) => <Text role="header" class="px-1 text-[13px] font-medium text-muted-foreground">{title()}</Text>}</If>
       <Card>{props.children}</Card>
     </View>
@@ -151,7 +202,8 @@ const BADGE: Record<BadgeVariant, { frame: string; label: string }> = {
 export function Badge(props: { label: string; variant?: BadgeVariant; class?: string }) {
   const look = () => BADGE[props.variant ?? "neutral"];
   return (
-    <View class={`rounded-[5px] px-1.5 py-px ${look().frame} ${props.class ?? ""}`}>
+    // Vertical 2pt (`PAD_Y.micro`) is a documented optical exception for compact 12pt status badges.
+    <View class={`rounded-[5px] ${PAD_X.compact} ${PAD_Y.micro} ${look().frame} ${props.class ?? ""}`}>
       {/* Badges mostly carry numbers (a rating, an episode count, a title count) and sit in a column: equal-width digits keep them from jittering as they update */}
       <Text class={`text-[12px] font-semibold line-clamp-1 ${look().label}`} style={TABULAR}>
         {props.label}
@@ -173,14 +225,14 @@ export function Empty(props: {
   title: string;
   /** Information only (an error reason, say), without instructions or feature descriptions. Only shown in the default size. */
   description?: string;
-  /** A button or two: in the default size they stack below the title; in mini they sit at the row's right. */
+  /** A button or two: in the default size they sit below the title (one centered row on desktop, stacked on touch); in mini they sit at the row's right. */
   children?: JSX.Element;
   /** Compact single-row layout for tight spaces. */
   mini?: boolean;
 }) {
   if (props.mini) {
     return (
-      <View class="flex-row items-center gap-3 px-4 py-3">
+      <View class={`flex-row items-center ${GAP.element} ${PAD_X.container} ${PAD_Y.element}`}>
         <View class="size-9 items-center justify-center rounded-full bg-secondary">
           <Icon name={props.icon} size="sm" tone="muted" />
         </View>
@@ -190,14 +242,21 @@ export function Empty(props: {
     );
   }
   return (
-    <View class="items-center justify-center gap-3 p-8">
+    <View class={`items-center justify-center ${GAP.element} ${PAD.region}`}>
       <Icon name={props.icon} size="xl" tone="muted" />
       <Text class="text-[20px] font-semibold text-foreground text-center">{props.title}</Text>
       <If when={props.description}>
         {(description) => <Text class="text-[15px] text-muted-foreground text-center">{description()}</Text>}
       </If>
-      {/* No empty block without actions: an empty block would take a gap too and push everything up */}
-      <If when={props.children}>{(children) => <View class="pt-2">{children()}</View>}</If>
+      {/* No empty block without actions: an empty block would take a gap too and push everything up.
+          Desktop actions hug their labels in one centered row; touch layouts stack them at the widest one's width. */}
+      <If when={props.children}>
+        {(children) => (
+          <View class={FORM === "desktop" ? `flex-row flex-wrap items-center justify-center ${LAYOUT_SPACE.actionRow} pt-2` : "pt-2"}>
+            {children()}
+          </View>
+        )}
+      </If>
     </View>
   );
 }

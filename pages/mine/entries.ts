@@ -122,7 +122,7 @@ function backupCaption(): string | undefined {
   return cfg.lastSyncAt !== null ? t("backup.synced") : t("backup.webdavSync");
 }
 
-/** Other: backup & sync, language, direct link opener, and about at the end. */
+/** Other (phone/tablet "我的"): direct link opener, backup & sync, language, and about at the end. */
 const OTHERS: MineGroup = {
   id: "others",
   title: () => t("mine.group.others"),
@@ -134,4 +134,14 @@ const OTHERS: MineGroup = {
   ],
 };
 
+/** Other (desktop Settings hub): excludes `torrent-open`, which lives in the main desktop browse sidebar. */
+const DESKTOP_SETTINGS_OTHERS: MineGroup = {
+  id: "others",
+  title: () => t("mine.group.others"),
+  entries: OTHERS.entries.filter((entry) => entry.route.name !== "torrent-open"),
+};
+
 export const mineGroups = (): MineGroup[] => [contentGroup(), featureGroup(), OTHERS];
+
+/** Grouped categories displayed in the desktop two-column Settings hub. */
+export const desktopSettingsGroups = (): MineGroup[] => [featureGroup(), DESKTOP_SETTINGS_OTHERS];

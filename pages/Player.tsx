@@ -12,6 +12,7 @@ import { Torrent } from "ntv-torrent";
 import { type CoverCapturedEvent, type StreamInfo, type Track, VideoPlayer } from "../components/VideoPlayer";
 import { CastOverlay } from "../components/player/CastOverlay";
 import { CastPanel } from "../components/player/CastPanel";
+import { ChapterPanel } from "../components/player/ChapterPanel";
 import { DownloadPanel } from "../components/player/DownloadPanel";
 import { EpisodePanel } from "../components/player/EpisodePanel";
 import { GestureHud } from "../components/player/GestureHud";
@@ -81,7 +82,7 @@ import { imageReferer, pluginById } from "../store/plugins";
 import type { MediaSnapshot } from "../store/snapshot";
 import { addonByInstanceId, enabledStremioAddons } from "../store/stremio";
 import { activeTorrentHandle, stopActiveTorrent } from "../store/torrent";
-import { Button, Chip, createFeedback, createSelector, DESKTOP_TITLE_BAR_HEIGHT, Feedback, FORM, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, PanelSection, SectionHeader, Spinner, wideLayout } from "../ui";
+import { Button, Chip, createFeedback, createSelector, DESKTOP_TITLE_BAR_HEIGHT, Feedback, FORM, GAP, GUTTER, GUTTER_X, IconButton, PAGE_END, Panel, PanelSection, SectionHeader, Spinner, wideLayout } from "../ui";
 
 /** The delay (ms) before the controls hide by themselves. */
 const CONTROLS_TIMEOUT = 3000;
@@ -298,7 +299,7 @@ export function Player(props: {
   const controlsHovered = signal(false);
   const muted = signal(false);
   const locked = signal(false);
-  const panel = signal<"settings" | "episodes" | "download" | "cast" | "streams" | null>(null);
+  const panel = signal<"settings" | "episodes" | "chapters" | "download" | "cast" | "streams" | null>(null);
   const levels = signal({ brightness: 0.5, volume: 0.5 });
 
   // Synchronize desktop fullscreen state bidirectionally with the native Window mode.
@@ -873,7 +874,7 @@ export function Player(props: {
     poke();
   };
 
-  const openPanel = (which: "settings" | "episodes" | "download" | "cast" | "streams") => {
+  const openPanel = (which: "settings" | "episodes" | "chapters" | "download" | "cast" | "streams") => {
     if (which === "cast" && !canCast()) return;
     if (which === "download" && !canDownloadMedia()) return;
     controlsHovered.set(false);
@@ -1178,7 +1179,7 @@ export function Player(props: {
 
   /** The content below the video (in its own scroll view in portrait and right after the video in landscape; the two never appear together). */
   const below = () => (
-    <View class={`gap-7 pt-6 ${PAGE_END}`}>
+    <View class={`${GAP.section} pt-6 ${PAGE_END}`}>
       <NowPlaying media={displayMedia()} subtitle={subtitle()} detail={detail()} />
       <If when={detail()?.media.overview}>{(text) => <TextBlock text={text()} lines={3} />}</If>
       {episodeList("page")}
@@ -1193,6 +1194,7 @@ export function Player(props: {
     <NavPage
       title={props.media.title}
       headerVisible={false}
+      animation={desktop ? "none" : undefined}
       popOnBack={!fullscreen()}
       onBackPress={() => {
         if (fullscreen()) fullscreen.set(false);
@@ -1205,24 +1207,33 @@ export function Player(props: {
         <If when={!fullscreen()}>
           <AmbientBackdrop media={displayMedia()} />
         </If>
-        {/* Desktop windowed title bar: keeps the window draggable and clear of Windows caption buttons */}
+        {/* Seamless borderless desktop windowed title bar: transparent over AmbientBackdrop, aligned to the 32pt video gutter */}
         <If when={desktop && !fullscreen()}>
           <View
             testID="desktop-player-titlebar"
             desktop={{ windowDrag: true }}
-            class="flex-row items-center gap-2 border-b border-border/40 bg-background/70"
+            class={`flex-row items-center ${GAP.element}`}
             style={{
               height: desktopBarHeight(),
-              paddingLeft: Math.max(12, titleBar().left + 12),
-              paddingRight: Math.max(12, titleBar().right + 12),
+              paddingLeft: Math.max(32, titleBar().left + 12),
+              paddingRight: Math.max(16, titleBar().right + 12),
             }}
           >
-            <View desktop={{ windowDrag: false }} class="flex-row items-center gap-2">
+            <View desktop={{ windowDrag: false }} class="flex-none">
               <IconButton icon="back" label={t("common.back")} variant="ghost" size="sm" onPress={back} />
             </View>
-            <Text class="min-w-0 flex-1 text-[14px] font-semibold text-foreground line-clamp-1">
-              {props.media.title}
-            </Text>
+            <View class={`min-w-0 flex-1 flex-row items-baseline ${GAP.compact}`}>
+              <Text class="shrink text-[16px] font-semibold text-foreground line-clamp-1">
+                {props.media.title}
+              </Text>
+              <If when={subtitle()}>
+                {(sub) => (
+                  <Text class="min-w-0 flex-1 text-[13px] text-muted-foreground line-clamp-1">
+                    {sub()}
+                  </Text>
+                )}
+              </If>
+            </View>
           </View>
         </If>
         {/* Only a sideways tablet or wide desktop window scrolls the whole page; grow fills the rest when upright */}
@@ -1352,6 +1363,7 @@ export function Player(props: {
               <If when={gestures.hud()}>{(hud) => <GestureHud hud={hud()} />}</If>
               {/* Keep PlayerControls mounted to avoid native view teardown/recreation on toggles, while gating time/buffering and accessibility when hidden or casting. */}
               <View
+                testID={desktop ? "desktop-player-controls" : undefined}
                 class="absolute inset-0"
                 classList={{ hidden: !showLocalControls() }}
                 style={showLocalControls() ? BOX_NONE : POINTER_NONE}
@@ -1425,6 +1437,7 @@ export function Player(props: {
                   chapters={session.chapters()}
                   onPrevChapter={session.prevChapter}
                   onNextChapter={session.nextChapter}
+                  onOpenChapters={() => openPanel("chapters")}
                 />
               </View>
               {/* Transient one-tap OP/ED skip pill for container chapters when no manual skip is configured */}
@@ -1517,6 +1530,16 @@ export function Player(props: {
       </Panel>
       <Panel open={panel() === "episodes"} side="right" title={t("player.episodes")} onClose={closePanel}>
         {episodeList("panel")}
+      </Panel>
+      <Panel open={panel() === "chapters"} side={panelSide()} title={t("player.chapters")} onClose={closePanel}>
+        <ChapterPanel
+          chapters={session.chapters()}
+          time={session.time()}
+          onSelect={(time) => {
+            session.seekTo(time);
+            closePanel();
+          }}
+        />
       </Panel>
       <Panel open={panel() === "streams"} side={panelSide()} title={t("stremio.switchStream")} onClose={closePanel}>
         <StreamPicker

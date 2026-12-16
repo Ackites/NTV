@@ -1,32 +1,64 @@
-// Transparent top bar: neutral commands on solid pages, glass only when controls overlap artwork.
-// Every navigation stack page uses it rather than NavPage directly. List and form pages put their body in PageBody (centered into a readable width column on a tablet).
-// The pages of a tablet's "我的" side column use PaneLevel: the column's first page has nothing to go back to and shows no back button.
-import { type Accessor, context, type JSX, Scroll, Text, untracked, View } from "nsh";
+// Page shell shared across all form factors:
+// - Phone & tablet: neutral centered TopBar on standard pages, floating glass TopBar + scrim on overlay pages (`MediaDetail`),
+//   centered 720pt `PageBody` on tablet, and `PaneLevel` suppressing the tablet right-column root back button.
+// - Desktop: never draws mobile centered `TopBar`s and uses `animation="none"` everywhere for crisp instant switching.
+//   `DesktopShell` hosts one unified borderless 44pt `DesktopTitleBar`: standard pages outside Settings publish their
+//   `title` and `actions` straight into `DesktopTitleBar` via `DesktopChrome` with zero duplicate header row below it;
+//   `bar="overlay"` pages (`MediaDetail`) bleed full-height behind the transparent top bar (only `[Back]`);
+//   inside `DesktopSettings`'s right column (`inSettings: true`), category pages keep their local `DesktopPageHeader`.
+import { type Accessor, cleanup, context, type JSX, Scroll, Text, untracked, View } from "nsh";
 import { NavPage } from "nsh/base";
+import { t } from "../lib/i18n";
 import { IconButton } from "./button";
 import { TAP_THROUGH } from "./interaction";
-import { FORM, PAGE_END, READABLE } from "./layout";
-import { t } from "../lib/i18n";
+import { FORM, GUTTER_X, PAGE_END, READABLE } from "./layout";
+import { GAP, LAYOUT_SPACE, PAD_X } from "./spacing";
 
-/** Provided outside a tablet's right-column NavStack (NavStack requires each route's outermost element to be a NavPage) so `Page` suppresses the back button on depth 1. */
+/** Provided outside a split pane's `NavStack` so `Page` suppresses transitions and tablet back buttons at depth 1. */
 export interface PaneLevel {
   depth: Accessor<number>;
 }
 
 export const PaneLevel = context<PaneLevel | null>(null);
 
+/** Reactive header metadata registered by a desktop page outside Settings for `DesktopTitleBar`. */
+export interface DesktopHeaderEntry {
+  readonly id: symbol;
+  readonly active: Accessor<boolean>;
+  readonly overlay: Accessor<boolean>;
+  readonly title: Accessor<string>;
+  readonly hasActions: boolean;
+  readonly renderActions: () => JSX.Element;
+}
+
+/** Provided by `DesktopShell` (and overridden inside `DesktopSettings`) to coordinate title-bar clearance, headers, and gutters. */
+export interface DesktopChromeMetrics {
+  /** Clearance (points) below the floating `DesktopTitleBar` for non-overlay pages (0 inside `DesktopSettings`'s right pane). */
+  topInset: Accessor<number>;
+  /** True inside `DesktopSettings`'s right detail column (renders its category header locally and uses a 24pt leading gutter). */
+  inSettings: boolean;
+  /** True when mounted inside a retained desktop root `TabPane` (already hosted inside `paneStack`'s root `NavPage`). */
+  inTabPane?: boolean;
+  /** Whether this page is currently the topmost active page outside Settings. */
+  active?: Accessor<boolean>;
+  /** Registers a desktop page's title and trailing actions with `DesktopTitleBar`, returning a cleanup disposer. */
+  registerHeader?: (entry: DesktopHeaderEntry) => () => void;
+}
+
+export const DesktopChrome = context<DesktopChromeMetrics | null>(null);
+
 export interface PageProps {
-  /** The page title, shown in the top bar between the back button and the actions, and used as the name in the screen reader and the system's task switcher. */
+  /** The page title, shown in the top bar (desktop `DesktopTitleBar`, Settings right header, or mobile `TopBar`) and used for accessibility. */
   title: string;
-  /** A back button is shown; usually `() => nav.pop()`. */
+  /** A back button is shown on phone/tablet; usually `() => nav.pop()`. Desktop uses the single `DesktopTitleBar` Back button. */
   onBack?: () => void;
-  /** Trailing navigation commands. */
+  /** Trailing navigation commands (rendered on the right of `DesktopTitleBar`, Settings right header, or mobile `TopBar`). */
   actions?: JSX.Element;
   /**
-   * standard: the top bar takes its space and the content starts below it;
-   * overlay: the content fills the page (reaching under the status bar) with the top bar floating over it and showing no title (the detail page's large backdrop);
-   * none: no top bar and the content starts below the status bar (a tab root page without a title);
-   * bare: no top bar with the content filling the page and keeping clear of the status bar itself (the tablet's "我的" split page, whose column pages are navigation stack pages keeping clear of it on their own).
+   * standard: standard header (mobile centered TopBar; desktop `DesktopTitleBar` title+actions, or right-pane category header in Settings);
+   * overlay: full-bleed content reaching the very top behind floating chrome (`MediaDetail`);
+   * none: no page header, clearing status bar / desktop title bar;
+   * bare: no page header and zero top clearance (shells managing their own top bar).
    */
   bar?: "standard" | "overlay" | "none" | "bare";
   /** What the Android back key does (see NavPage's popOnBack / onBackPress). */
@@ -38,9 +70,58 @@ export interface PageProps {
 export function Page(props: PageProps) {
   const bar = () => props.bar ?? "standard";
   const pane = PaneLevel();
-  /** The column's first page (the item picked on the left): there is no page to go back to and switching items replaces it without a transition (which would flash the column). It is the only page when created. */
+  /** The column's first page (the item picked on the left): switching items replaces it without a transition (which would flash the column). */
   const paneRoot = pane !== null && untracked(pane.depth) === 1;
-  /** The back button, which the column's first page does not have. */
+
+  if (FORM === "desktop") {
+    const chrome = DesktopChrome();
+    const topInset = () => (bar() === "overlay" || bar() === "bare" ? 0 : (chrome?.topInset() ?? 0));
+    const inSettings = !!chrome?.inSettings;
+    const inTabPane = !!chrome?.inTabPane;
+
+    // Publish title & trailing actions to the unified `DesktopTitleBar` when outside Settings.
+    if (!inSettings && chrome?.registerHeader) {
+      const isActive = chrome.active;
+      const entry: DesktopHeaderEntry = {
+        id: Symbol("desktop-header"),
+        active: () => (isActive ? isActive() : true),
+        overlay: () => bar() === "overlay" || bar() === "bare",
+        title: () => (bar() === "standard" ? props.title : ""),
+        hasActions: "actions" in props,
+        renderActions: () => props.actions,
+      };
+      cleanup(chrome.registerHeader(entry));
+    }
+
+    const content = (
+      <View class="flex-1 bg-background">
+        <If when={bar() !== "bare" && bar() !== "overlay"} else={props.children}>
+          <View class="flex-1" style={{ paddingTop: topInset() }}>
+            <If when={inSettings && bar() === "standard"}>
+              <DesktopPageHeader title={props.title} actions={props.actions} />
+            </If>
+            <View class="min-h-0 flex-1">{props.children}</View>
+          </View>
+        </If>
+      </View>
+    );
+
+    if (inTabPane) return content;
+
+    return (
+      <NavPage
+        title={props.title}
+        headerVisible={false}
+        animation="none"
+        popOnBack={props.popOnBack}
+        onBackPress={props.onBackPress}
+      >
+        {content}
+      </NavPage>
+    );
+  }
+
+  /** The back button on phone/tablet, omitted on a tablet Settings column's depth-1 root page. */
   const onBack = () => (paneRoot ? undefined : props.onBack);
   return (
     <NavPage
@@ -79,27 +160,37 @@ export function Page(props: PageProps) {
   );
 }
 
+/** Category header inside `DesktopSettings`'s right detail pane: bold 22pt title aligned to the 24pt column gutter with trailing actions (min-h-14 = 12 + 36 + 8 keeps zero vertical jump whether a 36pt action button is present or not). */
+function DesktopPageHeader(props: { title: string; actions?: JSX.Element }) {
+  return (
+    <View class={`min-h-14 flex-row items-center justify-between ${GAP.element} pt-3 pb-2 ${PAD_X.section}`}>
+      <Text role="header" class="min-w-0 flex-1 text-[22px] leading-7 font-bold text-foreground line-clamp-1">
+        {props.title}
+      </Text>
+      <If when={props.actions}>
+        {(actions) => <View class={`flex-none flex-row items-center ${LAYOUT_SPACE.actionRow}`}>{actions()}</View>}
+      </If>
+    </View>
+  );
+}
+
 /**
- * The top bar: 56 points tall, the back button on the left, the actions on the right and the title between them.
- * Both sides are at least one round button wide (44 points), so the title stays exactly centered on the usual pages
- * (a back button and at most one action) and, when the actions are wider than that, moves aside and clips rather
- * than ending up underneath them.
+ * Phone/tablet top bar: 56 points tall, the back button on the left, the actions on the right and the title centered between them.
  */
 function TopBar(props: { overlay?: boolean; title?: string; onBack?: () => void; actions?: JSX.Element }) {
-  const desktop = FORM === "desktop";
   return (
-    <View class={`${desktop ? "min-h-11" : "min-h-14"} flex-row items-center gap-2 ${props.overlay ? "px-4" : "px-2"}`} style={{ pointerEvents: "box-none" }}>
-      <View class={`${desktop ? "min-w-8" : "min-w-11"} flex-none flex-row items-center`} style={{ pointerEvents: "box-none" }}>
+    <View class={`min-h-14 flex-row items-center gap-2 ${props.overlay ? "px-4" : "px-2"}`} style={{ pointerEvents: "box-none" }}>
+      <View class="min-w-11 flex-none flex-row items-center" style={{ pointerEvents: "box-none" }}>
         <If when={props.onBack}>
           {(onBack) => <IconButton icon="back" label={t("common.back")} variant={props.overlay ? "glass" : "ghost"} onPress={() => onBack()()} />}
         </If>
       </View>
       <View class="min-w-0 flex-1 items-center justify-center" style={{ pointerEvents: "none" }}>
         <If when={props.title}>
-          {(title) => <Text role="header" class={`${desktop ? "text-[15px]" : "text-[17px]"} font-semibold text-foreground line-clamp-1`}>{title()}</Text>}
+          {(title) => <Text role="header" class="text-[17px] font-semibold text-foreground line-clamp-1">{title()}</Text>}
         </If>
       </View>
-      <View class={`${desktop ? "min-w-8" : "min-w-11"} flex-none flex-row items-center justify-end gap-1`} style={{ pointerEvents: "box-none" }}>
+      <View class="min-w-11 flex-none flex-row items-center justify-end gap-1" style={{ pointerEvents: "box-none" }}>
         {props.actions}
       </View>
     </View>
@@ -107,17 +198,22 @@ function TopBar(props: { overlay?: boolean; title?: string; onBack?: () => void;
 }
 
 /**
- * The body of list, form and explanatory pages: scrollable, 16 points around the content with PAGE_END after it and, on a tablet/desktop, centered into a column of 720 points at most.
+ * Scrollable body for list and form pages:
+ * - Desktop: left-aligned (`max-w-[760px]`) sharing the exact content gutter spine (`px-6 pt-2` inside Settings, `GUTTER_X pt-3` otherwise).
+ * - Phone/tablet: 16pt horizontal padding centered into at most 720pt on tablet.
  */
 export function PageBody(props: { children: JSX.Element; class?: string; keyboardDismiss?: boolean }) {
+  const desktop = FORM === "desktop";
+  const chrome = desktop ? DesktopChrome() : null;
+  const padClass = desktop ? (chrome?.inSettings ? `${PAD_X.section} pt-2` : `${GUTTER_X} pt-3`) : `${PAD_X.container} pt-4`;
   return (
     <Scroll
       class="flex-1"
-      scrollbar={FORM === "desktop"}
+      scrollbar={desktop}
       keyboardShouldPersistTaps={TAP_THROUGH}
       keyboardDismissMode={props.keyboardDismiss ? "on-drag" : undefined}
     >
-      <View class={`${READABLE} px-4 pt-4 ${PAGE_END} ${props.class ?? "gap-6"}`}>{props.children}</View>
+      <View class={`${READABLE} ${padClass} ${PAGE_END} ${props.class ?? LAYOUT_SPACE.pageSections}`}>{props.children}</View>
     </Scroll>
   );
 }

@@ -18,7 +18,7 @@ import {
   skipAppUpdate,
   startAppUpdateDownload,
 } from "../store/app-update";
-import { Button, Card, Empty, hasMarkdownContent, Markdown, Page, PageBody, Spinner } from "../ui";
+import { Button, ButtonRow, Card, Empty, hasMarkdownContent, Markdown, Page, PageBody, Spinner } from "../ui";
 
 export function AppUpdate() {
   // Check immediately on open unless an up-to-date offer is already loaded or a check is running
@@ -119,32 +119,35 @@ function Available(props: { update: OfferedUpdate }) {
         <If when={props.update.kind === "android" && !canSelfInstall()}>
           <Text class="text-[14px] text-destructive">{t("update.no_apk")}</Text>
         </If>
-        <Button
-          label={label()}
-          icon={download().state === "failed" ? "refresh" : "download"}
-          progress={download().state === "downloading" ? download().percent / 100 : undefined}
-          busy={download().state === "installing"}
-          busyLabel={t("update.installing")}
-          disabled={
-            (props.update.kind === "android" && !canSelfInstall()) ||
-            download().state === "downloading" ||
-            download().state === "installing"
-          }
-          onPress={press}
-        />
-        <If when={isDesktop() && canSelfInstall() && download().state === "downloading"}>
-          <Button label={t("common.cancel")} variant="secondary" onPress={resetAppUpdateDownload} />
-        </If>
-        <Button
-          label={t("update.skip")}
-          variant="ghost"
-          disabled={download().state === "installing"}
-          onPress={() => {
-            if (untracked(download).state === "downloading") resetAppUpdateDownload();
-            skipAppUpdate(props.update);
-            nav.pop();
-          }}
-        />
+        {/* In-content commands: stacked full width on touch, one leading row (download first) on desktop */}
+        <ButtonRow align="start">
+          <Button
+            label={label()}
+            icon={download().state === "failed" ? "refresh" : "download"}
+            progress={download().state === "downloading" ? download().percent / 100 : undefined}
+            busy={download().state === "installing"}
+            busyLabel={t("update.installing")}
+            disabled={
+              (props.update.kind === "android" && !canSelfInstall()) ||
+              download().state === "downloading" ||
+              download().state === "installing"
+            }
+            onPress={press}
+          />
+          <If when={isDesktop() && canSelfInstall() && download().state === "downloading"}>
+            <Button label={t("common.cancel")} variant="secondary" onPress={resetAppUpdateDownload} />
+          </If>
+          <Button
+            label={t("update.skip")}
+            variant="ghost"
+            disabled={download().state === "installing"}
+            onPress={() => {
+              if (untracked(download).state === "downloading") resetAppUpdateDownload();
+              skipAppUpdate(props.update);
+              nav.pop();
+            }}
+          />
+        </ButtonRow>
       </View>
     </>
   );

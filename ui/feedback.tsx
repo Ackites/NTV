@@ -1,9 +1,12 @@
 // One transient result per page. Mount Feedback next to the scroll owner, never in its content.
 // Replacements reuse the same toast; only the current result can expire or finish an exit.
+// Shares the borderless shadowed floating surface (`TOAST_CARD_CLASS` / `TOAST_SHADOW`) and gentle ENTER / EXIT rise+fade
+// motion with Undo toasts (`ui/toast.tsx`), snapping instantaneously under `reduceMotion()`.
 import { cleanup, keyboardFrame, reduceMotion, safeArea, signal, Text, untracked, View } from "nsh";
 import { Toast, ToastStack, type ToastTransitionStatus } from "nsh/base";
 import { Icon } from "./icon";
 import { DURATION, transition } from "./motion";
+import { TOAST_CARD_CLASS, TOAST_SHADOW } from "./toast";
 
 interface Notice {
   message: string;
@@ -34,7 +37,7 @@ export function createFeedback() {
     if (!untracked(current) || untracked(phase) === "ending") return;
     clearTimeout(timer);
     phase.set("ending");
-    timer = setTimeout(clear, reduceMotion() ? 0 : DURATION.exit);
+    timer = setTimeout(clear, untracked(reduceMotion) ? 0 : DURATION.exit);
   }
 
   function present() {
@@ -48,7 +51,7 @@ export function createFeedback() {
   function show(message: string, tone: Notice["tone"] = "ok", detail?: string, badge?: string) {
     if (disposed) return;
     clearTimeout(timer);
-    const entering = !untracked(current) && !reduceMotion();
+    const entering = !untracked(current) && !untracked(reduceMotion);
     remaining = detail || tone === "error" ? LONG : SHORT;
     if (entering) phase.set("starting");
     current.set({ message, tone, detail, badge });
@@ -84,7 +87,7 @@ export function Feedback(props: { state: ReturnType<typeof createFeedback>; tabB
         >
           <ToastStack
             placement="bottomCenter"
-            motion={{ duration: DURATION.enter, exitDuration: DURATION.exit }}
+            motion={reduceMotion() ? { duration: 0, exitDuration: 0 } : { duration: DURATION.enter, exitDuration: DURATION.exit }}
             onExpandedChange={(e) => state.hold(e.expanded)}
             onCancel={state.dismiss}
             class="w-full max-w-[420px]"
@@ -95,10 +98,10 @@ export function Feedback(props: { state: ReturnType<typeof createFeedback>; tabB
               swipeDirection="down"
               onDismissRequest={state.dismiss}
               style={reduceMotion() ? {} : transition("opacity, transform", state.phase() === "ending" ? "exit" : "enter")}
-              startingClass="opacity-0 translate-y-3"
-              endingClass="opacity-0"
+              startingClass={reduceMotion() ? undefined : "opacity-0 translate-y-3"}
+              endingClass={reduceMotion() ? undefined : "opacity-0"}
             >
-              <View class="min-h-12 flex-row items-center gap-3 rounded-(--radius) border border-border bg-popover px-4 py-3">
+              <View testID="feedback-toast-card" class={`${TOAST_CARD_CLASS} px-4 py-3`} style={TOAST_SHADOW}>
                 <Icon name={notice().tone === "error" ? "alert" : "check"} size="sm" tone={notice().tone === "error" ? "destructive" : "muted"} />
                 <View class="min-w-0 flex-1 gap-1">
                   <View class="flex-row items-center gap-2">

@@ -40,6 +40,10 @@
     "en": "Theme",
     "zh": "主题"
   },
+  "plugins.capability.filter": {
+    "en": "Filter by capability",
+    "zh": "按功能筛选"
+  },
   "plugins.missing": {
     "en": "The plugin does not exist",
     "zh": "插件不存在"

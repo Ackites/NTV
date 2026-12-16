@@ -3,7 +3,9 @@ import { type JSX, Text, View } from "nsh";
 import { Input, type InputProps } from "nsh/base";
 import { IconButton } from "./button";
 import { Icon, type IconName } from "./icon";
+import { pressTransition } from "./interaction";
 import { FORM } from "./layout";
+import { LAYOUT_SPACE, PAD_X } from "./spacing";
 import { t } from "../lib/i18n";
 
 export interface TextFieldProps {
@@ -35,7 +37,10 @@ export interface TextFieldProps {
   class?: string;
 }
 
-/** A text field 44 points tall on one line: a dark grey rounded background with no border (a search box) and a red outline on an error. */
+/**
+ * A single-line text field (44pt on touch, 36pt on desktop matching `Button md`): a dark grey rounded background with no border and a red outline on an error.
+ * Touch layouts outline the focused field; desktop shows focus as a smooth fill tone shift instead (rest `input`, focus `accent`).
+ */
 export function TextField(props: TextFieldProps) {
   const desktop = FORM === "desktop";
   return (
@@ -55,21 +60,22 @@ export function TextField(props: TextFieldProps) {
         autoCapitalize={props.autoCapitalize}
         autoCorrect={props.autoCorrect}
         accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
-        class={`border bg-input px-3 ${desktop ? "text-[14px]" : "text-[17px]"} text-foreground caret-highlight placeholder:text-muted-foreground focus:border-ring`}
+        class={`border bg-input ${PAD_X.element} ${desktop ? "text-[14px]" : "text-[17px]"} text-foreground caret-highlight placeholder:text-muted-foreground ${desktop ? "focus:bg-accent" : "focus:border-ring"}`}
         classList={{
           "rounded-full": props.icon === "search",
           "rounded-(--radius)": props.icon !== "search",
-          "h-8": desktop && !props.multiline,
+          "h-9": desktop && !props.multiline,
           "h-11": !desktop && !props.multiline,
-          "h-40 py-2.5 text-[13px]": !!props.multiline,
+          "h-40 py-3 text-[13px]": !!props.multiline,
           "border-destructive": !!props.invalid,
           "border-transparent": !props.invalid,
-          "pl-9": desktop && !!props.icon,
-          "pl-10": !desktop && !!props.icon,
-          "pr-9": desktop && !!props.clearable,
+          // Leading/trailing icon & clear-button clearance (exact 4pt multiples: 40/40/40/44pt).
+          "pl-10": !!props.icon,
+          "pr-10": desktop && !!props.clearable,
           "pr-11": !desktop && !!props.clearable,
           "opacity-60": !!props.disabled,
         }}
+        style={desktop ? pressTransition() : undefined}
       />
       <If when={props.icon}>
         {(name) => (
@@ -79,7 +85,7 @@ export function TextField(props: TextFieldProps) {
         )}
       </If>
       <If when={props.clearable && !props.disabled && props.value}>
-        <View class="absolute inset-y-0 right-1 justify-center">
+        <View class={`absolute inset-y-0 ${desktop ? "right-0.5" : "right-1"} justify-center`}>
           <IconButton icon="close" label={t("common.clear")} size="sm" onPress={() => !props.readonly && props.onChange("")} />
         </View>
       </If>
@@ -95,7 +101,7 @@ export function Field(props: {
   class?: string;
 }) {
   return (
-    <View class={`gap-1.5 ${props.class ?? ""}`}>
+    <View class={`${LAYOUT_SPACE.labelToBody} ${props.class ?? ""}`}>
       <Text class="px-1 text-[13px] text-muted-foreground">{props.label}</Text>
       {props.children}
       <If when={props.error}>{(error) => <Text class="px-1 text-[13px] text-destructive">{error()}</Text>}</If>

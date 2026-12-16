@@ -5,6 +5,8 @@
 // Spinner and ProgressRing draw arcs on a Canvas (Android borders colored per side cannot be drawn as a ring).
 import { Canvas, type CanvasRenderingContext2D, reduceMotion, Text, token, View, type ViewStyle } from "nsh";
 import { t } from "../lib/i18n";
+import { FORM } from "./layout";
+import { GAP, LAYOUT_SPACE, PAD_X, PAD_Y } from "./spacing";
 import { DividedList } from "./surface";
 
 export type SpinnerSize = "sm" | "md" | "lg";
@@ -115,9 +117,9 @@ export function Skeleton(props: { class?: string; round?: boolean; inset?: boole
 /** Match BackdropTile's two text lines even at a non-default system font scale. */
 export function BackdropSkeleton() {
   return (
-    <View class="gap-2" accessibilityElementsHidden>
+    <View class={GAP.compact} accessibilityElementsHidden>
       <Skeleton style={{ aspectRatio: 16 / 9 }} />
-      <View class="gap-0.5">
+      <View class={LAYOUT_SPACE.titleLockup}>
         <View class="justify-center">
           <Text class="text-[15px] line-clamp-1">{" "}</Text>
           <Skeleton class="absolute left-0 h-3.5 w-1/2" round />
@@ -134,7 +136,7 @@ export function BackdropSkeleton() {
 /** The skeleton of one poster cell (a 2:3 image and one title line under it) so the grid never reflows. */
 export function PosterSkeleton(props: { class?: string }) {
   return (
-    <View class={`gap-1.5 ${props.class ?? ""}`} accessibilityElementsHidden>
+    <View class={`${GAP.compact} ${props.class ?? ""}`} accessibilityElementsHidden>
       <Skeleton class="rounded-(--radius-artwork)" style={POSTER_RATIO} />
       <View class="h-5 justify-center">
         <Skeleton class="h-3 w-3/4" round />
@@ -149,8 +151,12 @@ export function PosterSkeleton(props: { class?: string }) {
  * Widths vary by row so the block reads as text rather than a grid of bars.
  */
 export function ListSkeleton(props: { rows: number; leading?: boolean; title?: boolean }) {
+  const desktop = FORM === "desktop";
+  const rowClass = desktop
+    ? `min-h-11 flex-row items-center ${LAYOUT_SPACE.rowColumns} ${PAD_X.container} ${PAD_Y.compact}`
+    : `min-h-[52px] flex-row items-center ${LAYOUT_SPACE.rowColumns} ${PAD_X.container} ${PAD_Y.compact}`;
   return (
-    <View class="gap-1.5" accessibilityLabel={t("common.loading")}>
+    <View class={LAYOUT_SPACE.labelToBody} accessibilityLabel={t("common.loading")}>
       <If when={props.title}>
         <View class="h-5 justify-center px-1">
           <Skeleton class="h-3 w-24" round />
@@ -159,11 +165,11 @@ export function ListSkeleton(props: { rows: number; leading?: boolean; title?: b
       <View class="overflow-hidden rounded-(--radius) bg-card">
         <DividedList each={Array.from({ length: props.rows }, (_, i) => i)} inset={props.leading}>
           {(i) => (
-            <View class="min-h-[52px] flex-row items-center gap-3 px-4 py-2.5">
+            <View class={rowClass}>
               <If when={props.leading}>
-                <Skeleton inset class="size-7 rounded-[7px]" />
+                <Skeleton inset class="size-7 rounded-[8px]" />
               </If>
-              <View class="flex-1 gap-2">
+              <View class={`flex-1 ${GAP.compact}`}>
                 <Skeleton inset round class="h-3.5" style={TITLE_WIDTHS[i() % 4]} />
                 <If when={props.leading}>
                   <Skeleton inset round class="h-2.5" style={SUB_WIDTHS[i() % 4]} />

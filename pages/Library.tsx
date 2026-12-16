@@ -73,14 +73,27 @@ export function Library(props: { active?: boolean } = {}) {
   if (FORM === "tablet") {
     return (
       <Page title={t("main.library")} onBack={() => nav.pop()}>
-        <LibraryWall active />
+        <LibraryWall active={props.active ?? true} />
       </Page>
     );
   }
   if (FORM === "desktop") {
     return (
-      <Page title={t("main.library")} bar="none">
-        <LibraryWall active />
+      <Page
+        title={t("main.library")}
+        bar="standard"
+        actions={
+          <If when={libraryRoots().length > 0}>
+            <IconButton
+              icon="folder"
+              label={t("library.folders")}
+              variant="ghost"
+              onPress={() => nav.push({ name: "library-folders" })}
+            />
+          </If>
+        }
+      >
+        <LibraryWall active={props.active ?? true} />
       </Page>
     );
   }
@@ -285,11 +298,13 @@ function LibraryWall(props: { active: boolean }) {
   return (
     <View class="flex-1">
       <If when={hasRoots()}>
-        <View class={`flex-row items-center justify-between gap-2 pt-2 pb-1 ${GUTTER_X}`}>
+        <View class={`flex-row items-center justify-between gap-2 ${FORM === "desktop" ? "pt-3 pb-2" : "pt-2 pb-1"} ${GUTTER_X}`}>
           <View class="min-w-0 flex-1 max-w-md flex-row">
             <SegmentedControl label={t("main.library")} items={kinds()} selected={kind()} onSelect={(id) => kind.set(id)} />
           </View>
-          <IconButton icon="folder" label={t("library.folders")} variant="ghost" onPress={() => nav.push({ name: "library-folders" })} />
+          <If when={FORM !== "desktop"}>
+            <IconButton icon="folder" label={t("library.folders")} variant="ghost" onPress={() => nav.push({ name: "library-folders" })} />
+          </If>
         </View>
       </If>
       <PosterGrid

@@ -4,10 +4,11 @@ import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { GlassBackdrop, GlassTint } from "./glass";
 import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
-import { dismissKeyboard, PRESS_TRANSITION, pressSink, touchSlop } from "./interaction";
+import { dismissKeyboard, pressSink, pressTransition, touchSlop } from "./interaction";
 import { FORM } from "./layout";
 import { DURATION } from "./motion";
 import { pending } from "./pending";
+import { GAP, PAD_X, PAD_Y } from "./spacing";
 import { Spinner, type SpinnerTone } from "./spinner";
 import { TABULAR } from "./typography";
 
@@ -29,7 +30,7 @@ const SURFACE_FRAME = {
   glass: "hover:bg-accent/60 active:bg-accent",
   // Pressing brightens it (translucent white) rather than using accent, which is an opaque dark grey in a dark theme and would look like a black flash over the video
   video: "hover:bg-scrim-foreground/15 active:bg-scrim-foreground/25",
-  ghost: "hover:bg-secondary/60 active:bg-secondary",
+  ghost: FORM === "desktop" ? "hover:bg-foreground/5 active:bg-foreground/9" : "hover:bg-secondary/60 active:bg-secondary",
 } as const;
 
 const FRAME: Record<ButtonVariant, string> = {
@@ -59,21 +60,22 @@ const tokensOf = (v: ButtonVariant): VariantTokens => VARIANT_TOKENS[v] ?? DEFAU
 const SIZE: Record<ButtonSize, { frame: string; label: string; icon: IconSize; height: number }> =
   FORM === "desktop"
     ? {
-        sm: { frame: "h-7 gap-1.5 px-3", label: "text-[13px]", icon: "sm", height: 28 },
-        md: { frame: "h-8 gap-1.5 px-3.5", label: "text-[14px]", icon: "sm", height: 32 },
-        lg: { frame: "h-10 gap-2 px-5", label: "text-[15px]", icon: "md", height: 40 },
+        // Desktop buttons hug their label (see ButtonRow); comfortable 32/36/40pt 4pt-aligned steps with sensible minimum widths.
+        sm: { frame: `h-8 min-w-16 ${GAP.tight} ${PAD_X.element}`, label: "text-[13px]", icon: "sm", height: 32 },
+        md: { frame: `h-9 min-w-20 ${GAP.compact} ${PAD_X.container}`, label: "text-[14px]", icon: "sm", height: 36 },
+        lg: { frame: `h-10 min-w-24 ${GAP.compact} ${PAD_X.section}`, label: "text-[15px]", icon: "md", height: 40 },
       }
     : {
-        sm: { frame: "h-9 gap-1.5 px-4", label: "text-[15px]", icon: "sm", height: 36 },
-        md: { frame: "h-11 gap-2 px-5", label: "text-[17px]", icon: "md", height: 44 },
-        lg: { frame: "h-[50px] gap-2 px-6", label: "text-[17px]", icon: "md", height: 50 },
+        sm: { frame: `h-9 ${GAP.compact} ${PAD_X.container}`, label: "text-[15px]", icon: "sm", height: 36 },
+        md: { frame: `h-11 ${GAP.compact} ${PAD_X.container}`, label: "text-[17px]", icon: "md", height: 44 },
+        lg: { frame: `h-[50px] ${GAP.compact} ${PAD_X.section}`, label: "text-[17px]", icon: "md", height: 50 },
       };
 
 const ICON_BUTTON_SIZE: Record<ButtonSize, { frame: string; icon: IconSize; height: number }> =
   FORM === "desktop"
     ? {
-        sm: { frame: "size-7", icon: "sm", height: 28 },
-        md: { frame: "size-8", icon: "md", height: 32 },
+        sm: { frame: "size-8", icon: "sm", height: 32 },
+        md: { frame: "size-9", icon: "md", height: 36 },
         lg: { frame: "size-14", icon: "xl", height: 56 },
       }
     : {
@@ -89,6 +91,8 @@ export interface ButtonProps {
   size?: ButtonSize;
   /** The icon before the label. */
   icon?: IconName;
+  /** Optional tone override for the leading icon (defaults to the variant's icon token). */
+  iconTone?: IconTone;
   /** 0 to 1: a darker fill along the button's bottom from the left showing the progress ("继续播放 00:12:34"). */
   progress?: number;
   /** Unavailable: dimmed and ignoring taps. */
@@ -131,6 +135,7 @@ export function Button(props: ButtonProps) {
   const size = () => SIZE[props.size ?? "md"];
   const progress = () => Math.min(1, Math.max(0, props.progress ?? 0));
   const labelClass = () => `min-w-0 shrink line-clamp-1 font-semibold ${look().label} ${size().label}`;
+
   return (
     <BaseButton
       disabled={props.disabled}
@@ -143,7 +148,7 @@ export function Button(props: ButtonProps) {
         props.onPress();
       }}
       class={`flex-row items-center justify-center overflow-hidden rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${showBusy() ? "opacity-60" : ""} ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
-      style={PRESS_TRANSITION}
+      style={pressTransition()}
       activeStyle={pressSink()}
     >
       <ButtonChrome variant={variant()} />
@@ -157,7 +162,7 @@ export function Button(props: ButtonProps) {
       <If when={props.icon}>
         {(name) => (
           <View classList={{ "opacity-0": showBusy() }}>
-            <Icon name={name()} size={size().icon} tone={look().icon} />
+            <Icon name={name()} size={size().icon} tone={props.iconTone ?? look().icon} />
           </View>
         )}
       </If>
@@ -165,7 +170,7 @@ export function Button(props: ButtonProps) {
         {props.label}
       </Text>
       <If when={showBusy()}>
-        <View class="absolute inset-0 flex-row items-center justify-center gap-1.5 px-2" style={{ pointerEvents: "none" }}>
+        <View class={`absolute inset-0 flex-row items-center justify-center ${GAP.compact} ${PAD_X.compact}`} style={{ pointerEvents: "none" }}>
           <Spinner size="sm" tone={look().spinner} />
           <If when={props.busyLabel}>{(label) => <Text class={labelClass()}>{label()}</Text>}</If>
         </View>
@@ -178,6 +183,8 @@ export function Button(props: ButtonProps) {
 export function IconButton(props: {
   icon: IconName;
   label: string;
+  /** Optional richer desktop tooltip text (defaults to `label`, keeping `accessibilityLabel` concise). */
+  tooltipText?: string;
   onPress: () => void;
   variant?: IconButtonVariant;
   size?: ButtonSize;
@@ -187,6 +194,7 @@ export function IconButton(props: {
   busy?: boolean;
   class?: string;
 }) {
+  const desktop = FORM === "desktop";
   const showBusy = busyIndicator(props);
   const variant = () => props.variant ?? "ghost";
   const size = () => ICON_BUTTON_SIZE[props.size ?? "md"];
@@ -196,25 +204,21 @@ export function IconButton(props: {
       busy={props.busy}
       accessibilityLabel={props.label}
       tooltip={
-        FORM === "desktop" ? (
+        desktop ? (
           <View class="rounded-md border border-border bg-popover px-2 py-1 shadow-md">
-            <Text class="text-[12px] text-popover-foreground">{props.label}</Text>
+            <Text class="text-[12px] text-popover-foreground">{props.tooltipText ?? props.label}</Text>
           </View>
         ) : undefined
       }
       hitSlop={touchSlop(size().height)}
       onPress={() => !props.busy && props.onPress()}
       class={`items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
-      style={PRESS_TRANSITION}
+      style={pressTransition()}
       activeStyle={pressSink()}
     >
       <ButtonChrome variant={variant()} />
       <If when={!showBusy()} else={<Spinner size="sm" />}>
-        <Icon
-          name={props.icon}
-          size={size().icon}
-          tone={props.tone ?? "foreground"}
-        />
+        <Icon name={props.icon} size={size().icon} tone={props.tone ?? "foreground"} />
       </If>
     </BaseButton>
   );
@@ -248,13 +252,14 @@ export function ActionButton(props: {
   accessibilityLabel?: string;
   disabled?: boolean;
 }) {
+  const desktop = FORM === "desktop";
   return (
     <BaseButton
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       onPress={() => props.onPress()}
-      class={`${FORM === "desktop" ? "min-h-10 min-w-10" : "min-h-12 min-w-12"} max-w-24 flex-1 items-center justify-center gap-1 rounded-(--radius) py-1 hover:bg-secondary/60 active:bg-secondary focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40`}
-      style={PRESS_TRANSITION}
+      class={`${desktop ? "min-h-10 min-w-10 hover:bg-foreground/5 active:bg-foreground/9" : "min-h-12 min-w-12 hover:bg-secondary/60 active:bg-secondary"} max-w-24 flex-1 items-center justify-center gap-1 rounded-(--radius) py-1 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40`}
+      style={pressTransition()}
       activeStyle={pressSink()}
     >
       <Icon name={props.icon} size="lg" />
@@ -279,16 +284,16 @@ export function Chip(props: {
       accessibilityLabel={props.accessibilityLabel}
       hitSlop={CHIP_HIT_SLOP}
       onPress={() => props.onPress()}
-      class={`${FORM === "desktop" ? "min-h-7 min-w-10 px-3 py-1" : "min-h-9 min-w-12 px-3.5 py-1.5"} items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35 ${props.class ?? ""}`}
+      class={`${FORM === "desktop" ? `min-h-8 min-w-12 ${PAD_X.container} ${PAD_Y.tight}` : `min-h-9 min-w-12 ${PAD_X.container} ${PAD_Y.compact}`} items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35 ${props.class ?? ""}`}
       classList={{
         "bg-primary hover:bg-primary/90 active:bg-primary/80": !!props.selected,
         "bg-secondary hover:bg-accent/80 active:bg-accent": !props.selected,
       }}
-      style={PRESS_TRANSITION}
+      style={pressTransition()}
       activeStyle={pressSink()}
     >
       <Text
-        class={`${FORM === "desktop" ? "text-[13px]" : "text-[15px]"} line-clamp-1`}
+        class={`${FORM === "desktop" ? "text-[14px]" : "text-[15px]"} line-clamp-1`}
         style={TABULAR}
         classList={{ "font-semibold text-primary-foreground": !!props.selected, "text-foreground": !props.selected }}
       >

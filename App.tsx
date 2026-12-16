@@ -9,21 +9,31 @@ import { maybeAutoSync } from "./lib/backup";
 import { t } from "./lib/i18n";
 import { flushPendingNativeWrites } from "./lib/native-flush";
 import { buildLocalMediaPlayRoute, classifyExternalArg, type ExternalTarget } from "./lib/open-external";
-import { nav, paneStack, rootStack, type Route } from "./nav";
+import { desktopRoot, nav, paneStack, rootStack, type Route, settingsStack } from "./nav";
 import { renderRoute } from "./pages/routes";
 import { castStatus } from "./store/cast";
 import { followLanguage } from "./store/language";
 import { syncConfigLoaded } from "./store/sync";
 import { activeTorrentHandle, applyTorrentConfig, pauseActiveTorrent, torrentSettingsLoaded } from "./store/torrent";
-import { DESKTOP_TITLE_BAR_HEIGHT, FORM, Icon, LaunchCover, LightboxHost, ToastHost } from "./ui";
+import { ConfirmDialogHost, DESKTOP_TITLE_BAR_HEIGHT, FORM, Icon, LaunchCover, LightboxHost, ToastHost } from "./ui";
 
 const LAUNCH_DEDUPE_MS = 250;
 
-/** Returns the topmost visible route across the root stack and the tablet/desktop pane stack. */
+/** Returns the topmost visible route across the root stack, pane stack, and desktop settings stack. */
 function currentTopRoute(): Route | undefined {
   const root = untracked(rootStack.routes);
   const top = root[root.length - 1];
-  if (top?.name === "settings" || (FORM === "desktop" && top?.name === "main")) {
+  if (FORM === "desktop" && top?.name === "main") {
+    const pane = untracked(paneStack.routes);
+    if (pane.length > 1) return pane[pane.length - 1];
+    const rootName = untracked(desktopRoot);
+    if (rootName === "settings") {
+      const settings = untracked(settingsStack.routes);
+      return settings[settings.length - 1] ?? { name: "settings" };
+    }
+    return { name: rootName } as Route;
+  }
+  if (top?.name === "settings") {
     const pane = untracked(paneStack.routes);
     return pane[pane.length - 1] ?? top;
   }
@@ -255,6 +265,7 @@ function App() {
         </View>
       </If>
       <LightboxHost />
+      <ConfirmDialogHost />
       <ToastHost />
       <LaunchCover />
     </View>

@@ -7,11 +7,13 @@ import { NavPage, NavStack, createNavStack } from "nsh/base";
 import type { PlayLine } from "ntv-native";
 import type { StreamHandle } from "ntv-torrent";
 import type { Chapter, Track } from "../components/VideoPlayer";
+import { ChapterPanel } from "../components/player/ChapterPanel";
 import { PlayerControls } from "../components/player/PlayerControls";
 import { PlayerSettings } from "../components/player/PlayerSettings";
 import { ChapterSkipPill, chapterSkipPrompt } from "../components/player/TimeBar";
 import { bindPlayerKeys } from "../components/player/player-keys";
 import { playerSession } from "../components/player/session";
+import { t } from "../lib/i18n";
 import { Player } from "../pages/Player";
 import { followLanguage } from "../store/language";
 import { setSkip } from "../store/player-prefs";
@@ -162,6 +164,8 @@ function ChaptersHarness() {
   const controls = signal(params.controls ?? true);
   const casting = signal(params.casting === true);
   const panelOpen = signal(false);
+  const chaptersOpen = signal(false);
+  const anyPanel = computed(() => panelOpen() || chaptersOpen());
   const fullscreen = signal(params.fullscreen === true);
   const commandLog = signal<Array<{ name: string; args?: unknown }>>([]);
   const lines: PlayLine[] =
@@ -218,7 +222,7 @@ function ChaptersHarness() {
 
   const hasChapters = computed(() => !session.live() && session.duration() > 0 && session.chapters().length > 1);
   const skipPrompt = computed(() => {
-    if (casting() || session.live() || panelOpen()) return null;
+    if (casting() || session.live() || anyPanel()) return null;
     return chapterSkipPrompt({
       chapters: session.chapters(),
       position: session.position(),
@@ -241,7 +245,7 @@ function ChaptersHarness() {
   };
 
   bindPlayerKeys({
-    enabled: () => !panelOpen(),
+    enabled: () => !anyPanel(),
     chaptersEnabled: () => !casting() && !session.live() && session.chapters().length > 1,
     togglePaused: session.togglePaused,
     skip: session.skipBy,
@@ -278,6 +282,7 @@ function ChaptersHarness() {
             chapters={session.chapters()}
             onPrevChapter={session.prevChapter}
             onNextChapter={session.nextChapter}
+            onOpenChapters={() => chaptersOpen.set(true)}
           />
         </If>
         <If when={skipPrompt()}>
@@ -293,6 +298,16 @@ function ChaptersHarness() {
           )}
         </If>
       </View>
+      <Panel open={chaptersOpen()} side="right" title={t("player.chapters")} onClose={() => chaptersOpen.set(false)}>
+        <ChapterPanel
+          chapters={session.chapters()}
+          time={session.position()}
+          onSelect={(time) => {
+            session.seekTo(time);
+            chaptersOpen.set(false);
+          }}
+        />
+      </Panel>
       <Text testID="harness-time">{`time:${Math.round(session.time())}`}</Text>
       <Text testID="harness-episode">{`ep:${session.episodeIndex()}`}</Text>
       <Text testID="harness-chapters">{`chapters:${session.chapters().length}`}</Text>

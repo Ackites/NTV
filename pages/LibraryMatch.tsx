@@ -11,7 +11,7 @@ import { nav } from "../nav";
 import { fetchSearch, primaryCatalog } from "../store/catalog";
 import { updateLibraryEntries } from "../store/library-index";
 import { imageReferer } from "../store/plugins";
-import { Centered, Empty, GUTTER_X, Page, PAGE_END, TextField } from "../ui";
+import { Centered, Empty, FORM, GUTTER_X, Page, PAGE_END, TextField } from "../ui";
 import { View } from "nsh";
 import { t } from "../lib/i18n";
 
@@ -56,6 +56,7 @@ export function LibraryMatch(props: { title: string; entries: { instance: string
           returnKeyType="search"
           placeholder={plugin.manifest.name}
           accessibilityLabel={t("library.search_titles")}
+          class={FORM === "desktop" ? "w-full max-w-[360px]" : undefined}
         />
       </View>
       <If

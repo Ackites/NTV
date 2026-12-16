@@ -1,4 +1,4 @@
-// Icons: 24 × 24 vector glyphs drawn on a Canvas using cached Path2D SVG paths, colored from theme tokens.
+// Icons: 24 × 24 monochrome vector glyphs drawn on a Canvas using cached Path2D SVG paths across all platforms.
 import { Canvas, type CanvasRenderingContext2D, Path2D, token } from "nsh";
 
 type Glyph = string | readonly [stroke: string | null, fill: string] | ((cx: CanvasRenderingContext2D) => void);
@@ -23,13 +23,20 @@ const rr = (x: number, y: number, w: number, h: number, r: number) =>
   `H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}` +
   `V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
 
-/** Eight evenly spaced radial strokes around (12, 12), used by gear and sun. */
+/** Eight evenly spaced radial strokes around (12, 12), used by sun. */
 const rays = (r1: number, r2: number) =>
   Array.from({ length: 8 }, (_, i) => {
     const a = (i * Math.PI) / 4;
     const [c, s] = [Math.cos(a), Math.sin(a)];
     return `M${(12 + r1 * c).toFixed(2)} ${(12 + r1 * s).toFixed(2)}L${(12 + r2 * c).toFixed(2)} ${(12 + r2 * s).toFixed(2)}`;
   }).join("");
+
+/** Sculpted 6-tooth C1-tangent rounded cog silhouette around (12, 12), average radius 8.5 matching circular icons. */
+const GEAR_OUTER =
+  "M9.67 4.13A2.34 2.34 0 0 1 14.33 4.13A2.34 2.34 0 0 0 17.65 6.05A2.34 2.34 0 0 1 19.98 10.09" +
+  "A2.34 2.34 0 0 0 19.98 13.91A2.34 2.34 0 0 1 17.65 17.95A2.34 2.34 0 0 0 14.33 19.87" +
+  "A2.34 2.34 0 0 1 9.67 19.87A2.34 2.34 0 0 0 6.35 17.95A2.34 2.34 0 0 1 4.02 13.91" +
+  "A2.34 2.34 0 0 0 4.02 10.09A2.34 2.34 0 0 1 6.35 6.05A2.34 2.34 0 0 0 9.67 4.13Z";
 
 /** Five-pointed star (filled version also strokes so outline weight matches hollow star). */
 const STAR =
@@ -67,6 +74,7 @@ const GLYPHS = {
   plus: "M12 5V19M5 12H19",
   close: "M6 6L18 18M18 6L6 18",
   check: "M5 12.5L10 17.5L19 7",
+  edit: "M4 20L5.2 15.4L15.8 4.8A2.4 2.4 0 0 1 19.2 8.2L8.6 18.8ZM13.6 7L17 10.4",
   trash: "M4 7H20M9 7V4.5H15V7M6.5 7L7.5 20H16.5L17.5 7",
   star: STAR,
   "star-filled": [STAR, STAR],
@@ -79,7 +87,7 @@ const GLYPHS = {
   "fullscreen-exit": "M9 4V9H4M15 4V9H20M20 15H15V20M4 15H9V20",
   alert: [`${circle(12, 12, 8.5)}M12 7.5V13`, circle(12, 16.5, 1.1)],
   info: [`${circle(12, 12, 8.5)}M12 11V16.5`, circle(12, 7.8, 1.1)],
-  gear: `${circle(12, 12, 3)}${circle(12, 12, 6)}${rays(6, 8.5)}`,
+  gear: `${GEAR_OUTER}${circle(12, 12, 3)}`,
   tv: `${rr(3, 6, 18, 12, 2.5)}M8 21H16M9 2.5L12 6L15 2.5`,
   sparkles: [null, `M10 3Q11 9 17 10Q11 11 10 17Q9 11 3 10Q9 9 10 3Z${circle(18, 18, 2)}`],
   mic: `${rr(9, 3, 6, 11, 3)}M18.5 11A6.5 6.5 0 0 1 5.5 11M12 17.5V21`,
@@ -106,6 +114,7 @@ const GLYPHS = {
   smile: [`${circle(12, 12, 8.5)}M16.28 14.18A4.8 4.8 0 0 1 7.72 14.18`, `${circle(9, 10, 1.1)}${circle(15, 10, 1.1)}`],
   ghost: ["M5 20V11A7 7 0 0 1 19 11V20L16.7 18L14.3 20L12 18L9.7 20L7.3 18Z", `${circle(9.5, 11, 1.2)}${circle(14.5, 11, 1.2)}`],
   globe: `${circle(12, 12, 8.5)}M3.5 12H20.5M8 12a4 8.5 0 1 0 8 0a4 8.5 0 1 0-8 0`,
+  link: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
 } satisfies Record<string, Glyph>;
 
 export type IconName = keyof typeof GLYPHS;

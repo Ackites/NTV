@@ -115,12 +115,24 @@ export async function playShawshank(app: TestApp, waitFor: string | null = "甲�
   if (waitFor) await app.waitFor(waitFor);
 }
 
-/** Opens a section under "我的" / "Mine": taps the phone tab first when present, or selects directly in the desktop sidebar. */
+/**
+ * Opens a section under "我的" / "Mine":
+ * - Phone: taps the Mine tab first, then selects `item`.
+ * - Desktop: browse roots (History, Favorites, Open Link) live in the main sidebar; Settings categories
+ *   open via the pinned bottom Settings button first when not already visible.
+ */
 export async function openMine(app: TestApp, item?: string) {
   if (app.shows("role:tab[我的]")) {
     await app.press("role:tab[我的]");
   } else if (app.shows("role:tab[Mine]")) {
     await app.press("role:tab[Mine]");
+  } else if (item && !app.shows(item) && !app.shows("id:desktop-settings-nav")) {
+    if (app.shows("设置")) {
+      await app.press("设置");
+    } else if (app.shows("Settings")) {
+      await app.press("Settings");
+    }
+    await app.waitFor("id:desktop-settings-nav");
   }
   if (!item) return;
   try {

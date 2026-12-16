@@ -33,12 +33,15 @@ import {
   Artwork,
   Badge,
   Button,
+  ButtonRow,
   Card,
   Chip,
   createSelector,
   DividedList,
   Empty,
   Field,
+  FORM,
+  GAP,
   Icon,
   IconButton,
   IconTile,
@@ -48,6 +51,7 @@ import {
   PageBody,
   pageSignal,
   TextField,
+  touchFill,
 } from "../ui";
 
 export interface TorrentOpenProps {
@@ -431,7 +435,7 @@ export function TorrentOpen(props: TorrentOpenProps) {
 
   return (
     <Page title={title()} onBack={() => nav.pop()}>
-      <PageBody class="gap-5" keyboardDismiss>
+      <PageBody keyboardDismiss>
         <View class="gap-3">
           <Field label={t("torrent.openLink")} error={error()}>
             <View class="flex-row items-center gap-2">
@@ -469,29 +473,48 @@ export function TorrentOpen(props: TorrentOpenProps) {
             </View>
           </Field>
 
-          <View class="flex-row gap-3">
-            <Button
-              label={t("torrent.pickFile")}
-              icon="folder"
-              variant="secondary"
-              size="sm"
-              class="flex-[3]"
-              disabled={loading()}
-              onPress={() => void pickTorrentFile()}
-            />
-            <Button
-              label={t("torrent.inspect")}
-              busyLabel={t("torrent.inspecting")}
-              accessibilityLabel={t("torrent.inspect")}
-              icon="search"
-              variant={hasPlayableResult() ? "secondary" : "primary"}
-              size="sm"
-              busy={loading()}
-              disabled={!linkInput().trim()}
-              class="flex-[2]"
-              onPress={() => void inspectSource()}
-            />
-          </View>
+          {(() => {
+            const pickBtn = () => (
+              <Button
+                label={t("torrent.pickFile")}
+                icon="folder"
+                variant="secondary"
+                size="sm"
+                class={touchFill("flex-[3]")}
+                disabled={loading()}
+                onPress={() => void pickTorrentFile()}
+              />
+            );
+            const inspectBtn = () => (
+              <Button
+                label={t("torrent.inspect")}
+                busyLabel={t("torrent.inspecting")}
+                accessibilityLabel={t("torrent.inspect")}
+                icon="search"
+                variant={hasPlayableResult() ? "secondary" : "primary"}
+                size="sm"
+                busy={loading()}
+                disabled={!linkInput().trim()}
+                class={touchFill("flex-[2]")}
+                onPress={() => void inspectSource()}
+              />
+            );
+            return (
+              <ButtonRow align="start" touchClass="flex-row gap-3">
+                {FORM === "desktop" ? (
+                  <>
+                    {inspectBtn()}
+                    {pickBtn()}
+                  </>
+                ) : (
+                  <>
+                    {pickBtn()}
+                    {inspectBtn()}
+                  </>
+                )}
+              </ButtonRow>
+            );
+          })()}
         </View>
 
         <If when={!loading() ? linkResult() : null}>
@@ -518,7 +541,7 @@ export function TorrentOpen(props: TorrentOpenProps) {
                     <Text class="text-[17px] font-semibold text-foreground line-clamp-2">
                       {result().title}
                     </Text>
-                    <View class="flex-row flex-wrap items-center gap-1.5">
+                    <View class={`flex-row flex-wrap items-center ${GAP.tight}`}>
                       <Badge
                         label={result().kind === "direct" ? t("torrent.linkDirect") : t("torrent.linkWeb")}
                         variant="neutral"
@@ -551,7 +574,8 @@ export function TorrentOpen(props: TorrentOpenProps) {
                   </View>
                 </If>
 
-                <View class="gap-2">
+                {/* Result commands: Play full width over a split row on touch, one leading row (Play first) on desktop */}
+                <ButtonRow align="start" touchClass="gap-2">
                   <Button
                     label={t("torrent.play")}
                     icon="play"
@@ -560,25 +584,26 @@ export function TorrentOpen(props: TorrentOpenProps) {
                     disabled={result().streams.length === 0}
                     onPress={() => launchDirectLink(result())}
                   />
-                  <View class="flex-row gap-2">
+                  <ButtonRow align="start" touchClass="flex-row gap-2">
                     <Button
                       label={t("library.open_details")}
                       icon="film"
                       variant="secondary"
                       size="md"
-                      class="flex-1"
+                      class={touchFill("flex-1")}
                       onPress={() => openDirectDetails(result())}
                     />
                     <Button
                       label={favorited() ? t("torrent.favorited") : t("torrent.addFavorite")}
                       icon={favorited() ? "star-filled" : "star"}
+                      iconTone={favorited() ? "highlight" : "foreground"}
                       variant="secondary"
                       size="md"
-                      class="flex-1"
+                      class={touchFill("flex-1")}
                       onPress={() => toggleFavorite(result().snapshot)}
                     />
-                  </View>
-                </View>
+                  </ButtonRow>
+                </ButtonRow>
               </Card>
             );
           }}
@@ -610,7 +635,7 @@ export function TorrentOpen(props: TorrentOpenProps) {
                       />
                     </View>
 
-                    <View class="flex-row flex-wrap items-center gap-1.5">
+                    <View class={`flex-row flex-wrap items-center ${GAP.compact}`}>
                       <Badge label={tn("torrent.videoCount", videos().length)} variant="neutral" />
                       <If when={result().files.length > videos().length}>
                         <Badge label={tn("torrent.fileCount", result().files.length)} variant="neutral" />

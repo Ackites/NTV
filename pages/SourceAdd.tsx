@@ -13,7 +13,7 @@ import { nav } from "../nav";
 import { addInstance, canAddInstance, hasInstance } from "../store/instances";
 import { type Plugin, pluginById, pluginsProviding } from "../store/plugins";
 import { isConfigured, loginAt, refOf } from "../store/settings";
-import { Badge, Button, Centered, DividedList, Empty, Field, IconTile, ListItem, ListSection, Page, PageBody, pageSignal, TextField } from "../ui";
+import { Badge, Button, ButtonRow, Centered, DividedList, Empty, Field, FORM, IconTile, ListItem, ListSection, Page, PageBody, pageSignal, TextField, touchFill } from "../ui";
 
 export function SourceAdd(props: { plugin?: string }) {
   const chosen = signal<string | null>(props.plugin ?? null);
@@ -103,7 +103,7 @@ function InstanceForm(props: { plugin: Plugin }) {
         </Centered>
       }
     >
-      <PageBody class="gap-5" keyboardDismiss>
+      <PageBody keyboardDismiss>
         <Text class="px-1 text-[13px] text-muted-foreground">{props.plugin.manifest.description ?? props.plugin.manifest.name}</Text>
         <ConfigForm
           fields={fields()}
@@ -129,22 +129,41 @@ function InstanceForm(props: { plugin: Plugin }) {
             readonly={busy()}
           />
         </Field>
-        <View class="flex-row gap-3">
-          <If when={login()}>
-            <Button label={t("login.qr_title")} icon="scan" size="lg" variant="secondary" class="flex-1" onPress={() => !busy() && scanning.set(true)} />
-          </If>
-          <Button
-            label={t("sources.test_save")}
-            busyLabel={t("sources.testing")}
-            accessibilityLabel={t("sources.test_save")}
-            icon="check"
-            size="lg"
-            busy={busy()}
-            disabled={!complete()}
-            class="flex-1"
-            onPress={save}
-          />
-        </View>
+        {(() => {
+          const qrBtn = () => (
+            <If when={login()}>
+              <Button label={t("login.qr_title")} icon="scan" size="lg" variant="secondary" class={touchFill("flex-1")} onPress={() => !busy() && scanning.set(true)} />
+            </If>
+          );
+          const saveBtn = () => (
+            <Button
+              label={t("sources.test_save")}
+              busyLabel={t("sources.testing")}
+              accessibilityLabel={t("sources.test_save")}
+              icon="check"
+              size="lg"
+              busy={busy()}
+              disabled={!complete()}
+              class={touchFill("flex-1")}
+              onPress={save}
+            />
+          );
+          return (
+            <ButtonRow align="start" touchClass="flex-row gap-3">
+              {FORM === "desktop" ? (
+                <>
+                  {saveBtn()}
+                  {qrBtn()}
+                </>
+              ) : (
+                <>
+                  {qrBtn()}
+                  {saveBtn()}
+                </>
+              )}
+            </ButtonRow>
+          );
+        })()}
         <If when={login()}>
           <QrLoginPanel
             plugin={props.plugin}
