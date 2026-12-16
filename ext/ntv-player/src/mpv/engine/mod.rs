@@ -59,25 +59,10 @@ impl MpvEngine {
         let api = ffi::load()?;
         host.prepare_api(api);
 
-        let raw_handle = unsafe { (api.create)() };
-        if raw_handle.is_null() {
-            return Err("mpv_create returned null".to_owned());
-        }
-
-        configure_initial_options(api, raw_handle, host.as_ref());
-        unsafe {
-            (api.request_log_messages)(raw_handle, c"warn".as_ptr());
-        }
-
-        let init_rc = unsafe { (api.initialize)(raw_handle) };
-        if init_rc != MPV_ERROR_SUCCESS {
-            let msg = api.error_text(init_rc);
-            unsafe { (api.terminate_destroy)(raw_handle) };
-            return Err(format!("mpv_initialize failed: {msg}"));
-        }
+        let raw_handle = create_and_init_handle(api, &host)?;
 
         if let Err(err) = host.register_streams(api, raw_handle) {
-            unsafe { (api.terminate_destroy)(raw_handle) };
+            destroy_handle(api, raw_handle);
             host.after_destroy();
             return Err(err);
         }
@@ -113,7 +98,7 @@ impl MpvEngine {
             Err(err) => {
                 shared.shutting_down.store(true, Ordering::Release);
                 shared.host.cancel_streams();
-                unsafe { (api.terminate_destroy)(raw_handle) };
+                destroy_handle(api, raw_handle);
                 shared.host.after_destroy();
                 return Err(format!("spawn event thread: {err}"));
             }
@@ -738,9 +723,7 @@ impl MpvEngine {
             let _ = handle.join();
         }
         self.shared.wait_mpv_calls_drained();
-        unsafe {
-            (self.shared.api.terminate_destroy)(ctx);
-        }
+        destroy_handle(self.shared.api, ctx);
         self.shared.host.after_destroy();
         clear_sub_cache(&self.shared.sub_cache_dir);
     }
@@ -749,5 +732,110 @@ impl MpvEngine {
 impl Drop for MpvEngine {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// Allocates, configures, and initializes a `libmpv` handle on the current thread.
+fn create_and_init_handle_direct(
+    api: &'static MpvApi,
+    host: &dyn PlayerHost,
+) -> Result<SendHandle, String> {
+    let raw_handle = unsafe { (api.create)() };
+    if raw_handle.is_null() {
+        return Err("mpv_create returned null".to_owned());
+    }
+
+    configure_initial_options(api, raw_handle, host);
+    unsafe {
+        (api.request_log_messages)(raw_handle, c"warn".as_ptr());
+    }
+
+    let init_rc = unsafe { (api.initialize)(raw_handle) };
+    if init_rc != MPV_ERROR_SUCCESS {
+        let msg = api.error_text(init_rc);
+        destroy_handle(api, raw_handle);
+        return Err(format!("mpv_initialize failed: {msg}"));
+    }
+
+    Ok(SendHandle(raw_handle))
+}
+
+/// Runs `mpv_create`, initial option setup, and `mpv_initialize` on a dedicated joined worker
+/// thread on Windows so `libmpv` can never mutate COM/OLE apartment state on NSH's STA UI thread
+/// (`nsh-ui`), preserving the OLE apartment required by WebView2 and drag-and-drop.
+#[cfg(target_os = "windows")]
+fn create_and_init_handle(
+    api: &'static MpvApi,
+    host: &Arc<dyn PlayerHost>,
+) -> Result<*mut mpv_handle, String> {
+    let worker_host = Arc::clone(host);
+    let join_handle = thread::Builder::new()
+        .name("ntv-mpv-init".to_owned())
+        .spawn(move || create_and_init_handle_direct(api, worker_host.as_ref()))
+        .map_err(|err| format!("spawn mpv init thread: {err}"))?;
+    match join_handle.join() {
+        Ok(Ok(handle)) => Ok(handle.0),
+        Ok(Err(err)) => Err(err),
+        Err(_) => Err("mpv init thread panicked".to_owned()),
+    }
+}
+
+/// Runs `mpv_create`, initial option setup, and `mpv_initialize` directly on the caller thread on
+/// non-Windows targets (e.g. Android).
+#[cfg(not(target_os = "windows"))]
+fn create_and_init_handle(
+    api: &'static MpvApi,
+    host: &Arc<dyn PlayerHost>,
+) -> Result<*mut mpv_handle, String> {
+    create_and_init_handle_direct(api, host.as_ref()).map(|handle| handle.0)
+}
+
+/// Runs `mpv_terminate_destroy` synchronously on a dedicated joined worker thread on Windows.
+///
+/// After audio playback with `ao=wasapi`, `libmpv`'s `mpv_terminate_destroy` executes an
+/// unbalanced `CoUninitialize()` on its calling thread. Running teardown directly on NSH's STA UI
+/// thread (`nsh-ui`, initialized once via `OleInitialize`) drops the STA refcount to zero, breaking
+/// every subsequent WebView2 creation (`CO_E_NOTINITIALIZED`) and OLE drag-and-drop
+/// (`RevokeDragDrop` -> `RPC_E_WRONG_THREAD`). Joining a dedicated worker thread preserves exact
+/// synchronous teardown ordering between `VisualTree::detach_and_commit`, `host.clear_swapchain`,
+/// `event_thread.join`, `wait_mpv_calls_drained`, `terminate_destroy`, `host.after_destroy`, and
+/// `clear_sub_cache`.
+#[cfg(target_os = "windows")]
+fn destroy_handle(api: &'static MpvApi, ctx: *mut mpv_handle) {
+    let handle = SendHandle(ctx);
+    match thread::Builder::new()
+        .name("ntv-mpv-destroy".to_owned())
+        .spawn(move || {
+            let moved = handle;
+            // SAFETY: Callers guarantee `moved.0` is exclusively owned (`event_thread` joined and
+            // all background mpv calls drained, or handle failed initialization before sharing).
+            unsafe {
+                (api.terminate_destroy)(moved.0);
+            }
+        }) {
+        Ok(join_handle) => {
+            if join_handle.join().is_err() {
+                log::warn!("ntv.player: mpv destroy thread panicked");
+            }
+        }
+        Err(err) => {
+            log::error!(
+                "ntv.player: failed to spawn mpv destroy thread ({err}); falling back to caller thread"
+            );
+            // SAFETY: Same exclusivity guarantee as above; last-resort fallback avoids leaking the
+            // mpv handle and violating `host.after_destroy()`'s post-teardown invariant.
+            unsafe {
+                (api.terminate_destroy)(ctx);
+            }
+        }
+    }
+}
+
+/// Runs `mpv_terminate_destroy` directly on the caller thread on non-Windows targets (e.g. Android).
+#[cfg(not(target_os = "windows"))]
+fn destroy_handle(api: &'static MpvApi, ctx: *mut mpv_handle) {
+    // SAFETY: Callers guarantee `ctx` is exclusively owned with no concurrent libmpv calls.
+    unsafe {
+        (api.terminate_destroy)(ctx);
     }
 }

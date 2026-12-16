@@ -1,6 +1,8 @@
 //! Windows desktop `ntv.player` native component backed by `libmpv` DirectComposition composition
 //! swapchain (`d3d11-output-mode=composition`), `MpvEngine`, and `crate::gateway`.
 
+#[cfg(test)]
+mod com_tests;
 mod dirs;
 mod host;
 mod protocol;

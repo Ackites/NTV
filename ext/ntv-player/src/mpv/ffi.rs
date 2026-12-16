@@ -369,6 +369,29 @@ pub(crate) fn resolve_windows_dll_candidates(
     out
 }
 
+/// Appends `<repo>/.nsh/mpv-windows/` DLL candidates during `cargo test` when no explicit
+/// `NTV_LIBMPV_PATH` override is set, because Cargo runs crate tests with `cwd = ext/ntv-player`.
+#[cfg(all(test, target_os = "windows"))]
+pub(crate) fn append_test_repo_dll_candidates(
+    mut candidates: Vec<WindowsDllCandidate>,
+    env_override: Option<&str>,
+) -> Vec<WindowsDllCandidate> {
+    if env_override.map(str::trim).is_none_or(str::is_empty)
+        && let Some(repo_root) = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+    {
+        let dev_dir = repo_root.join(".nsh").join("mpv-windows");
+        for name in WINDOWS_DLL_NAMES {
+            candidates.push(WindowsDllCandidate {
+                path: dev_dir.join(name),
+                use_dll_load_dir: true,
+            });
+        }
+    }
+    candidates
+}
+
 #[cfg(target_os = "windows")]
 fn load_inner() -> Result<MpvApi, String> {
     use libloading::os::windows::{
@@ -387,6 +410,8 @@ fn load_inner() -> Result<MpvApi, String> {
         cwd.as_deref(),
         cfg!(debug_assertions),
     );
+    #[cfg(test)]
+    let candidates = append_test_repo_dll_candidates(candidates, env_override.as_deref());
 
     let mut errors = Vec::new();
     let mut loaded: Option<(PathBuf, Library)> = None;
