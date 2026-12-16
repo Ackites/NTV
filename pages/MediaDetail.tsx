@@ -47,7 +47,7 @@ import { imageReferer, type Plugin, pluginById } from "../store/plugins";
 import { type MediaRef, type MediaSnapshot, snapshotOf } from "../store/snapshot";
 import { subscriptionsLoaded } from "../store/subscriptions";
 import { torrentSettings } from "../store/torrent";
-import { Artwork, Badge, Button, createFeedback, Empty, Feedback, FORM, GAP, GUTTER_X, IconButton, Page, PAGE_END, pageSignal, Skeleton, wideLayout } from "../ui";
+import { activeForm, Artwork, Badge, Button, createFeedback, Empty, Feedback, FORM, GAP, gutterX, IconButton, isTv, Page, PAGE_END, pageSignal, Skeleton, wideLayout } from "../ui";
 
 /** The most stills shown. */
 const MAX_STILLS = 12;
@@ -521,6 +521,11 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
       ? nonCatalogPoster()
       : (media()?.backdrop ?? props.backdrop ?? media()?.poster ?? props.poster ?? null),
   );
+  const poster = computed(() =>
+    isNonCat
+      ? nonCatalogPoster()
+      : (media()?.poster ?? props.poster ?? media()?.backdrop ?? props.backdrop ?? null),
+  );
   /** The seasons of a multi-season show (a single season does not count as one). */
   const seasons = computed<Season[]>(() => {
     const list = detail()?.seasons ?? [];
@@ -838,35 +843,54 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
   const hero: HeroProps = { title, backdrop, referer, detail: () => detail(), sourceName, nonCatalogMeta: nonCatalogHeroMeta };
 
   const desktop = FORM === "desktop";
+  const tv = isTv();
 
   return (
-    <Page title={title()} bar="overlay" onBack={() => nav.pop()} actions={desktop ? undefined : <Favorite />}>
+    <Page title={title()} bar="overlay" onBack={() => nav.pop()} actions={desktop || tv ? undefined : <Favorite />}>
       <Scroll class="flex-1" scrollbar={desktop}>
         <View>
           <If
             when={desktop}
             else={
               <If
-                when={wideLayout()}
+                when={tv}
                 else={
-                  <>
-                    <Artwork src={backdrop()} referer={referer} ratio={FORM === "phone" ? 4 / 5 : 1} class="w-full">
-                      <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={POINTER_NONE} />
-                      <View class={`absolute inset-x-0 bottom-0 items-center ${GAP.compact} px-6 pb-3`}>
-                        <HeroHeading {...hero} align="center" />
-                      </View>
-                    </Artwork>
-                    <View class={`pt-3 ${GUTTER_X}`}>
-                      <PlayActions playback={playback} align="center" />
-                      <NonCatalogActions align="center" />
-                    </View>
-                  </>
+                  <If
+                    when={wideLayout()}
+                    else={
+                      <>
+                        <Artwork src={backdrop()} referer={referer} ratio={activeForm() === "phone" ? 4 / 5 : 1} class="w-full">
+                          <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" style={POINTER_NONE} />
+                          <View class={`absolute inset-x-0 bottom-0 items-center ${GAP.compact} px-6 pb-3`}>
+                            <HeroHeading {...hero} align="center" />
+                          </View>
+                        </Artwork>
+                        <View class={`pt-3 ${gutterX()}`}>
+                          <PlayActions playback={playback} align="center" />
+                          <NonCatalogActions align="center" />
+                        </View>
+                      </>
+                    }
+                  >
+                    <SideHero {...hero}>
+                      <PlayActions playback={playback} align="start" />
+                      <NonCatalogActions align="start" />
+                    </SideHero>
+                  </If>
                 }
               >
-                <SideHero {...hero}>
-                  <PlayActions playback={playback} align="start" />
-                  <NonCatalogActions align="start" />
-                </SideHero>
+                <TvHero {...hero} poster={poster}>
+                  <PlayActions
+                    playback={playback}
+                    align="start"
+                    trailing={
+                      <>
+                        <DesktopFavorite />
+                        <DesktopNonCatalogActions />
+                      </>
+                    }
+                  />
+                </TvHero>
               </If>
             }
           >
@@ -921,7 +945,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
                       !!directTorrentRes()?.inspection.isPrivate && torrentSettings().mode === "external"
                     }
                   >
-                    <Text class={`text-[13px] text-destructive ${GUTTER_X}`}>{t("torrent.unsupportedExternalPrivate")}</Text>
+                    <Text class={`text-[13px] text-destructive ${gutterX()}`}>{t("torrent.unsupportedExternalPrivate")}</Text>
                   </If>
                 </>
               }
@@ -938,7 +962,7 @@ export function MediaDetail(props: MediaRef & { prefer?: Binding }) {
                   when={detail()}
                   else={
                     <If when={detailRes.loading()}>
-                      <View class={`gap-3 ${GUTTER_X}`}>
+                      <View class={`gap-3 ${gutterX()}`}>
                         <If when={!wideLayout()}>
                           <Skeleton class="h-6 w-20" round />
                         </If>
@@ -1007,7 +1031,7 @@ function DesktopHero(props: HeroProps & { children: JSX.Element }) {
         <View class="absolute inset-0 bg-linear-to-b from-transparent from-45% to-background" />
       </View>
       <View class="justify-end" style={{ minHeight: heroHeight() }}>
-        <View class={`w-full max-w-[740px] gap-4 pt-16 pb-2 ${GUTTER_X}`}>
+        <View class={`w-full max-w-[740px] gap-4 pt-16 pb-2 ${gutterX()}`}>
           <View class="max-w-[580px] gap-2">
             <HeroHeading {...props} align="start" />
           </View>
@@ -1025,6 +1049,51 @@ function DesktopHero(props: HeroProps & { children: JSX.Element }) {
   );
 }
 
+/** 10-foot landscape TV hero: full-bleed backdrop behind a 2:3 poster card, title + badges + synopsis, and inline Play/Favorite/Source actions. */
+function TvHero(props: HeroProps & { poster: () => string | null; children: JSX.Element }) {
+  const overview = () => props.detail()?.media.overview ?? null;
+  const heroHeight = () => Math.max(320, Math.min(440, Math.round(windowSize().height * 0.62)));
+  const backdropHeight = () => Math.max(heroHeight() + 96, Math.round(windowSize().height * 0.78));
+  return (
+    <>
+      <View
+        testID="tv-media-backdrop"
+        class="absolute inset-x-0 top-0"
+        style={{ height: backdropHeight(), pointerEvents: "none" }}
+      >
+        <Artwork src={props.backdrop()} referer={props.referer} class="size-full" />
+        <View class="absolute inset-y-0 left-0 w-4/5 bg-linear-to-r from-background from-15% via-background/80 to-transparent" />
+        <View class="absolute inset-0 bg-linear-to-b from-transparent from-40% to-background" />
+      </View>
+      <View class="justify-end" style={{ minHeight: heroHeight() }}>
+        <View class={`flex-row items-end gap-6 pt-20 pb-2 ${gutterX()}`}>
+          <View testID="tv-media-poster" class="w-36 shrink-0">
+            <Artwork
+              src={props.poster()}
+              referer={props.referer}
+              ratio={2 / 3}
+              class="w-full rounded-(--radius-artwork) border border-border"
+            />
+          </View>
+          <View class="min-w-0 flex-1 gap-3">
+            <View class="gap-2">
+              <HeroHeading {...props} align="start" tv />
+            </View>
+            <If when={overview()}>
+              {(text) => (
+                <View class="max-w-[600px]">
+                  <TextBlock text={text()} lines={3} flush />
+                </View>
+              )}
+            </If>
+            {props.children}
+          </View>
+        </View>
+      </View>
+    </>
+  );
+}
+
 function SideHero(props: HeroProps & { children: JSX.Element }) {
   const overview = () => props.detail()?.media.overview ?? null;
   return (
@@ -1035,7 +1104,7 @@ function SideHero(props: HeroProps & { children: JSX.Element }) {
         <View class="absolute inset-0 bg-linear-to-b from-transparent from-55% to-background" />
       </View>
       <View class="justify-end pt-[env(safe-area-inset-top)]" style={{ minHeight: Math.round(windowSize().height * SIDE_HERO_HEIGHT) }}>
-        <View class={`w-1/2 max-w-[560px] ${GAP.container} pt-20 ${GUTTER_X}`}>
+        <View class={`w-1/2 max-w-[560px] ${GAP.container} pt-20 ${gutterX()}`}>
           <View class="gap-2">
             <HeroHeading {...props} align="start" />
           </View>
@@ -1047,15 +1116,23 @@ function SideHero(props: HeroProps & { children: JSX.Element }) {
   );
 }
 
-/** Logo (or bold title), facts + rating badge, and genres line shared by stacked and side heroes. */
-function HeroHeading(props: HeroProps & { align: "center" | "start" }) {
+/** Logo (or bold title), facts + rating badge, and genres line shared by stacked, desktop, TV, and side heroes. */
+function HeroHeading(props: HeroProps & { align: "center" | "start"; tv?: boolean }) {
   const start = () => props.align === "start";
   return (
     <>
       <If
         when={props.detail()?.media.logo}
         else={
-          <Text class={`font-bold text-foreground line-clamp-2 ${start() ? "text-[40px] leading-[46px]" : "text-[32px] leading-[38px] text-center"}`}>
+          <Text
+            class={`font-bold text-foreground line-clamp-2 ${
+              props.tv
+                ? "text-[34px] leading-[40px]"
+                : start()
+                  ? "text-[40px] leading-[46px]"
+                  : "text-[32px] leading-[38px] text-center"
+            }`}
+          >
             {props.title()}
           </Text>
         }

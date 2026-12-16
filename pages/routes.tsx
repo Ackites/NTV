@@ -16,7 +16,8 @@ import { LibraryMatch } from "./LibraryMatch";
 import { Language } from "./Language";
 import { LibraryPick } from "./LibraryPick";
 import { LicenseDetail, Licenses } from "./Licenses";
-import { DesktopHomePage, Main } from "./Main";
+import { isTv } from "../ui";
+import { DesktopHomePage, Main, TvHomePage, TvSearchPage } from "./Main";
 import { DesktopSearchPage } from "./main/DesktopSearch";
 import { Match } from "./Match";
 import { MediaDetail } from "./MediaDetail";
@@ -46,9 +47,9 @@ export function renderRoute(route: Route): JSX.Element {
     case "main":
       return <Main render={renderRoute} />;
     case "home":
-      return <DesktopHomePage />;
+      return isTv() ? <TvHomePage /> : <DesktopHomePage />;
     case "search":
-      return <DesktopSearchPage />;
+      return isTv() ? <TvSearchPage /> : <DesktopSearchPage />;
     case "settings":
       return <Settings render={renderRoute} />;
     case "sources":

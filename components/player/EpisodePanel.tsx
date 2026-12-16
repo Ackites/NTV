@@ -3,7 +3,7 @@
 import { computed, type JSX, Scroll, View } from "nsh";
 import type { PlayLine } from "ntv-native";
 import { canPlay, lineCanPlay } from "../../lib/playability";
-import { Chip, createSelector, GUTTER_X, PanelSection, SectionHeader } from "../../ui";
+import { Chip, createSelector, gutterX, isTv, PanelSection, SectionHeader } from "../../ui";
 import { t } from "../../lib/i18n";
 
 export function EpisodePanel(props: {
@@ -21,8 +21,9 @@ export function EpisodePanel(props: {
   const playableLines = computed(() => props.lines.filter(lineCanPlay).length);
   const isLine = createSelector(() => props.line);
   const isEpisode = createSelector(() => props.episode);
+  const tv = isTv();
   /** The horizontal margins of the chip row, aligned with the section title. */
-  const inset = props.variant === "panel" ? "px-4" : GUTTER_X;
+  const inset = props.variant === "panel" ? "px-4" : gutterX();
   const Section = (section: { title: string; children: JSX.Element }) =>
     props.variant === "panel" ? (
       <PanelSection title={section.title}>{section.children}</PanelSection>
@@ -36,7 +37,7 @@ export function EpisodePanel(props: {
     <>
       <If when={playableLines() > 1}>
         <Section title={t("player.lines")}>
-          <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-2 ${inset}`}>
+          <Scroll horizontal scrollbar={false} contentClass={tv ? `flex-row gap-2 ${inset} py-2` : `flex-row gap-2 ${inset}`}>
             <Each of={props.lines} key={(l, i) => `${i}-${l.name}`}>
               {(l, index) => (
                 <If when={lineCanPlay(l())}>
@@ -54,7 +55,7 @@ export function EpisodePanel(props: {
         </Section>
       </If>
       <Section title={t("playback.episodes_count", { count: episodes().length })}>
-        <View class={`flex-row flex-wrap gap-2 ${inset}`}>
+        <View class={tv ? `flex-row flex-wrap gap-2 ${inset} py-1` : `flex-row flex-wrap gap-2 ${inset}`}>
           <Each of={episodes()} key={(e, i) => `${i}-${e.name}`}>
             {(e, index) => (
               <Chip

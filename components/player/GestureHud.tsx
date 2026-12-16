@@ -30,7 +30,7 @@ export function GestureHud(props: { hud: Hud }) {
       </If>
       <If when={seekHud()}>
         {(hud) => (
-          <View class={`items-center ${GAP.tight} overflow-hidden rounded-[14px] ${PAD_X.container} ${PAD_Y.element}`}>
+          <View testID="player-seek-hud" class={`items-center ${GAP.tight} overflow-hidden rounded-[14px] ${PAD_X.container} ${PAD_Y.element}`}>
             <GlassTint class="rounded-[14px]" />
             <Text class="text-[22px] font-semibold text-scrim-foreground" style={TABULAR}>
               {`${formatDuration(hud().target)} / ${formatDuration(hud().duration)}`}

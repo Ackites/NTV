@@ -26,6 +26,7 @@ import {
   FORM,
   GAP,
   IconButton,
+  isTv,
   Page,
   PAGE_END,
   PaneLevel,
@@ -43,6 +44,9 @@ export function Settings(props: {
 }) {
   if (FORM === "desktop") {
     return <DesktopSettings render={props.render} />;
+  }
+  if (isTv()) {
+    return <TvSettings render={props.render} />;
   }
   if (canDownloadMedia()) cleanup(watchDownloads());
   return (
@@ -79,6 +83,63 @@ function DesktopSettings(props: { render: (route: Route) => JSX.Element }) {
               indicatorInset="left-5 right-3"
               accessibilityLabel={t("desktop.settings")}
               class={`${GAP.section} pl-5 pr-3 pt-3 ${PAGE_END}`}
+            >
+              <Each of={desktopSettingsGroups()} key={(g) => g.id}>
+                {(group) => (
+                  <SidebarSection title={group().title()}>
+                    <Each of={group().entries} key={(e) => e.route.name}>
+                      {(entry) => {
+                        const isAbout = () => entry().route.name === "about";
+                        const badge = () => (isAbout() ? update()?.version : undefined);
+                        return (
+                          <SidebarItem
+                            icon={entry().icon}
+                            color={entry().color}
+                            title={entry().title()}
+                            value={badge() ? undefined : entry().caption()}
+                            badge={badge()}
+                            badgeVariant="highlight"
+                            selected={selected(entry())}
+                            onPress={() => selectSettingsCategory(entry().route as DesktopSettingsCategory)}
+                          />
+                        );
+                      }}
+                    </Each>
+                  </SidebarSection>
+                )}
+              </Each>
+            </SidebarRail>
+          </Scroll>
+        </View>
+        <View class="min-w-0 flex-1 overflow-hidden bg-background">
+          <DesktopChrome.Provider value={{ topInset: () => 0, inSettings: true }}>
+            <PaneLevel.Provider value={{ depth: () => settingsStack.routes().length }}>
+              <NavStack state={settingsStack} class="flex-1">
+                {(route) => props.render(route)}
+              </NavStack>
+            </PaneLevel.Provider>
+          </DesktopChrome.Provider>
+        </View>
+      </View>
+    </Page>
+  );
+}
+
+/** Borderless 10-foot two-column TV Settings hub inside `TvShell`'s content area with D-pad category navigation. */
+function TvSettings(props: { render: (route: Route) => JSX.Element }) {
+  const selected = (entry: MineEntry) => settingsStack.routes()[0]?.name === entry.route.name;
+  const update = () => appUpdateToOffer();
+
+  return (
+    <Page title={t("desktop.settings")} bar="bare">
+      <View testID="tv-settings-root" class="min-h-0 flex-1 flex-row bg-background">
+        <View testID="tv-settings-nav" class="bg-background" style={{ width: desktopSettingsWidth() }}>
+          <Scroll class="flex-1" scrollbar={false} keyboardShouldPersistTaps={TAP_THROUGH}>
+            <SidebarRail
+              testID="tv-settings-rail"
+              indicatorInset="left-6 right-3"
+              accessibilityLabel={t("desktop.settings")}
+              class={`${GAP.section} pl-6 pr-3 pt-6 ${PAGE_END}`}
             >
               <Each of={desktopSettingsGroups()} key={(g) => g.id}>
                 {(group) => (

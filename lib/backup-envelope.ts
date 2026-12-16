@@ -79,6 +79,7 @@ export const DEVICE_LOCAL_KEYS = [
   "ntv.imdb-bridge.v1",
   "ntv.update.v1",
   "ntv.sync.v1",
+  "ntv.tv-mode.v1",
 ] as const;
 
 export type SyncableStoreKey = (typeof SYNCABLE_STORE_KEYS)[number];

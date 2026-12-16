@@ -1,0 +1,19 @@
+{
+  "_version": 2,
+  "tv.mode": {
+    "en": "TV Mode",
+    "zh": "电视模式"
+  },
+  "tv.mode_auto": {
+    "en": "Auto",
+    "zh": "自动"
+  },
+  "tv.mode_on": {
+    "en": "On",
+    "zh": "开启"
+  },
+  "tv.mode_off": {
+    "en": "Off",
+    "zh": "关闭"
+  }
+}

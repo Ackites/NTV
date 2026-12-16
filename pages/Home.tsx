@@ -21,7 +21,7 @@ import { isConfigured } from "../store/settings";
 import { mediaKeyOf } from "../store/snapshot";
 import { addonByInstanceId } from "../store/stremio";
 import { enabledPinnedStremioCatalogs } from "../store/stremio-catalogs";
-import { Button, Chip, Empty, FORM, GAP, GUTTER_X, TabBarSpacer } from "../ui";
+import { Button, Chip, Empty, FORM, GAP, gutterX, isTv, TabBarSpacer } from "../ui";
 import { t } from "../lib/i18n";
 
 /**
@@ -57,6 +57,7 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
     return (sections() ?? []).filter((s) => s.id !== h?.id);
   });
   const containerStyle = computed(() => ({ paddingTop: props.topInset ?? 12 }));
+  const tv = isTv();
 
   return (
     <Scroll class="flex-1" scrollbar={FORM === "desktop"}>
@@ -65,7 +66,7 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
           <If
             when={hasSecondaryCatalogs()}
             else={
-              <View class={`flex-row items-center justify-end ${GUTTER_X}`}>
+              <View class={`flex-row items-center justify-end ${gutterX()}`}>
                 <Button
                   label={t("stremio.discover")}
                   icon="globe"
@@ -76,7 +77,11 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
               </View>
             }
           >
-            <Scroll horizontal scrollbar={false} contentClass={`flex-row items-center gap-2 ${GUTTER_X}`}>
+            <Scroll
+              horizontal
+              scrollbar={false}
+              contentClass={tv ? `flex-row items-center gap-2 ${gutterX()} py-2` : `flex-row items-center gap-2 ${gutterX()}`}
+            >
               <Each of={secondaryCatalogs()} key={(p) => p.manifest.id}>
                 {(cat) => (
                   <Chip

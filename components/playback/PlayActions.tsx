@@ -5,7 +5,7 @@
 // - Phone & tablet: wide Play capsule with a row of secondary `ActionButton`s below (`center` in portrait, `start` in tablet landscape).
 import { type JSX, Text, View } from "nsh";
 import { t } from "../../lib/i18n";
-import { ActionButton, Button, FORM, GAP, LAYOUT_SPACE, Panel } from "../../ui";
+import { ActionButton, Button, FORM, GAP, isTv, LAYOUT_SPACE, Panel } from "../../ui";
 import { DownloadPanel } from "../player/DownloadPanel";
 import { StreamPicker } from "../stremio/StreamPicker";
 import type { PlaybackController } from "./controller";
@@ -37,12 +37,13 @@ export function PlayActions(props: {
 }) {
   const p = props.playback;
   const start = () => props.align === "start";
-  const desktop = FORM === "desktop";
+  const tv = isTv();
+  const horizontal = FORM === "desktop" || tv;
 
   return (
-    <View class={desktop ? GAP.compact : GAP.container}>
+    <View class={horizontal ? GAP.compact : GAP.container}>
       <If
-        when={desktop}
+        when={horizontal}
         else={
           <>
             {/* A stable play target regardless of episode title or loading state. */}
@@ -82,7 +83,7 @@ export function PlayActions(props: {
           </>
         }
       >
-        <View testID="desktop-play-actions" class={`flex-row flex-wrap items-center ${LAYOUT_SPACE.actionRow}`}>
+        <View testID="desktop-play-actions" class={`flex-row flex-wrap items-center ${LAYOUT_SPACE.actionRow} ${tv ? "py-1" : ""}`}>
           <Button
             label={p.label()}
             icon={p.searching() ? undefined : p.addingSource() ? "plus" : "play"}
@@ -128,7 +129,7 @@ export function PlayActions(props: {
       </If>
       <If when={p.note()}>
         {(note) => (
-          <Text class={`text-[13px] text-muted-foreground line-clamp-2 ${desktop || start() ? "" : "px-1 text-center"}`}>{note()}</Text>
+          <Text class={`text-[13px] text-muted-foreground line-clamp-2 ${horizontal || start() ? "" : "px-1 text-center"}`}>{note()}</Text>
         )}
       </If>
       <Panel open={p.downloading()} side="bottom" title={t("playback.download")} onClose={p.closeDownload}>

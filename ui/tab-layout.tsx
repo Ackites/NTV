@@ -7,7 +7,7 @@ import { effect, type JSX, signal, untracked, View } from "nsh";
 import { Tab, Tabs } from "nsh/base";
 import { GlassBackdrop } from "./glass";
 import { Icon, type IconName } from "./icon";
-import { FORM } from "./layout";
+import { activeForm } from "./layout";
 import { createSelector } from "./selector";
 import { t } from "../lib/i18n";
 
@@ -85,7 +85,7 @@ function BottomBar<T extends string>(props: NavProps<T>) {
   );
 }
 
-/** Placed at the end of a root page's scrollable content: clears the floating bottom bar on phones and leaves a light margin on tablet and desktop. */
+/** Placed at the end of a root page's scrollable content: clears the floating bottom bar on phones and leaves a light margin on tablet, desktop, and TV. */
 export function TabBarSpacer() {
-  return <View class={`${FORM === "phone" ? "h-20" : "h-6"} mb-[env(safe-area-inset-bottom)]`} />;
+  return <View class={`${activeForm() === "phone" ? "h-20" : "h-6"} mb-[env(safe-area-inset-bottom)]`} />;
 }

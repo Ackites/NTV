@@ -13,7 +13,7 @@ import { nav } from "../nav";
 import { bindingOf, removeBinding, setBinding } from "../store/bindings";
 import { type ActiveInstance, activeInstances, instancesLoaded } from "../store/instances";
 import type { MediaKey } from "../store/snapshot";
-import { Button, Centered, Empty, GAP, GUTTER_X, Page, PAGE_END, SegmentedControl } from "../ui";
+import { Button, Centered, Empty, GAP, gutterX, Page, PAGE_END, SegmentedControl } from "../ui";
 import { t } from "../lib/i18n";
 
 export function Match(props: { media: MediaKey; target: MatchTarget }) {
@@ -57,7 +57,7 @@ export function Match(props: { media: MediaKey; target: MatchTarget }) {
       >
         <Scroll class="flex-1" scrollbar={false}>
           <View class={`${GAP.section} ${PAGE_END}`}>
-            <View class={`gap-3 ${GUTTER_X}`}>
+            <View class={`gap-3 ${gutterX()}`}>
               <Text class="text-[22px] font-bold text-foreground line-clamp-2">
                 {heading()}
               </Text>

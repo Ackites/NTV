@@ -2,8 +2,8 @@
 import { type JSX, Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon, type IconName } from "./icon";
-import { pressTransition } from "./interaction";
-import { FORM, innerRadius } from "./layout";
+import { focusRingClass, pressTransition } from "./interaction";
+import { FORM, innerRadius, isTv } from "./layout";
 import { GAP, LAYOUT_SPACE, PAD, PAD_X, PAD_Y, SPACE } from "./spacing";
 import { TabBarSpacer } from "./tab-layout";
 import { TABULAR } from "./typography";
@@ -26,18 +26,18 @@ export function Card(props: { children: JSX.Element; padded?: boolean; class?: s
  * - Desktop: omitted so grouped card rows sit flush edge-to-edge without hairline noise or inner moats.
  */
 export function Separator(props: { inset?: boolean }) {
-  if (FORM === "desktop") return null;
+  if (FORM === "desktop" || isTv()) return null;
   return <View class={`mr-4 h-px bg-border ${props.inset ? "ml-[60px]" : "ml-4"}`} />;
 }
 
-/** Renders `each` inside a card or list: flush full-bleed rows on desktop (no hairlines or inner gap moat), `Separator` hairlines on phone/tablet. */
+/** Renders `each` inside a card or list: flush full-bleed rows on desktop/TV (no hairlines or inner gap moat), `Separator` hairlines on phone/tablet. */
 export function DividedList<T>(props: {
   each: readonly T[];
   key?: "index" | ((item: T, index: number) => unknown);
   inset?: boolean;
   children: (item: () => T, index: () => number) => JSX.Element;
 }) {
-  if (FORM === "desktop") {
+  if (FORM === "desktop" || isTv()) {
     return (
       <View>
         <Each of={props.each} key={props.key}>
@@ -124,10 +124,11 @@ export interface ListItemProps {
 /** One row of a grouped list: 52pt minimum on touch devices, full-bleed 44pt row on desktop with translucent hover wash (suppressing disclosure chevrons unless explicitly requested). */
 export function ListItem(props: ListItemProps) {
   const desktop = FORM === "desktop";
+  const tv = isTv();
   const row = desktop
     ? `min-h-11 flex-row items-center ${LAYOUT_SPACE.rowColumns} ${PAD_X.container} ${PAD_Y.compact}`
     : `min-h-[52px] flex-row items-center ${LAYOUT_SPACE.rowColumns} ${PAD_X.container} ${PAD_Y.compact}`;
-  const showChevron = () => !!props.onPress && (desktop ? props.chevron === true : props.chevron !== false);
+  const showChevron = () => !!props.onPress && (desktop || tv ? props.chevron === true : props.chevron !== false);
   const body = () => (
     <>
       {props.leading}
@@ -157,9 +158,9 @@ export function ListItem(props: ListItemProps) {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       onPress={() => onPress()}
-      class={`${row} ${desktop ? "focus-visible:ring-2 focus-visible:ring-ring" : "focus-visible:bg-highlight/15"} disabled:opacity-40`}
+      class={`${row} ${desktop ? "focus-visible:ring-2 focus-visible:ring-ring" : tv ? `${focusRingClass()} focus-visible:bg-foreground/10` : "focus-visible:bg-highlight/15"} disabled:opacity-40`}
       classList={
-        desktop
+        desktop || tv
           ? {
               "bg-foreground/8": !!props.selected,
               "hover:bg-foreground/4 active:bg-foreground/8": !props.selected,
@@ -252,7 +253,7 @@ export function Empty(props: {
           Desktop actions hug their labels in one centered row; touch layouts stack them at the widest one's width. */}
       <If when={props.children}>
         {(children) => (
-          <View class={FORM === "desktop" ? `flex-row flex-wrap items-center justify-center ${LAYOUT_SPACE.actionRow} pt-2` : "pt-2"}>
+          <View class={FORM === "desktop" || isTv() ? `flex-row flex-wrap items-center justify-center ${LAYOUT_SPACE.actionRow} pt-2` : "pt-2"}>
             {children()}
           </View>
         )}

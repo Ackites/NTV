@@ -4,7 +4,7 @@ import { errorMessage } from "../lib/error";
 import { t } from "../lib/i18n";
 import { type Component, type ComponentGroup, loadNotices } from "../lib/licenses";
 import { nav } from "../nav";
-import { Card, Centered, DesktopChrome, Empty, FORM, GAP, GUTTER_X, ListItem, Page, PAGE_END, PageBody, pending, READABLE, Separator, Spinner, TAP_THROUGH } from "../ui";
+import { Card, Centered, DesktopChrome, Empty, FORM, GAP, gutterX, isTv, ListItem, Page, PAGE_END, PageBody, pending, readableClass, Separator, Spinner, TAP_THROUGH } from "../ui";
 
 const GROUP_TITLE: Record<ComponentGroup, () => string> = {
   native: () => t("licenses.group.native"),
@@ -45,8 +45,9 @@ export function Licenses() {
   const notices = resource(() => true, () => loadNotices());
   const rows = computed(() => rowsOf(notices()?.components ?? []));
   const desktop = FORM === "desktop";
-  const chrome = desktop ? DesktopChrome() : null;
-  const padClass = desktop ? `${chrome?.inSettings ? "px-6" : GUTTER_X} pt-2` : "px-4 pt-4";
+  const tv = isTv();
+  const chrome = desktop || tv ? DesktopChrome() : null;
+  const padClass = desktop || tv ? `${chrome?.inSettings ? "px-6" : gutterX()} pt-2` : "px-4 pt-4";
   return (
     <NoticesGate title={t("licenses.title")} error={notices.error()} ready={notices()}>
       {() => (
@@ -69,9 +70,10 @@ export function Licenses() {
 function LicenseRow(props: { row: Row }) {
   const row = props.row;
   const desktop = FORM === "desktop";
+  const readable = readableClass();
   if (!("component" in row)) {
     return (
-      <Text class={`${READABLE} px-1 pb-2 pt-4 ${desktop ? "text-[13px] font-medium" : "text-[15px]"} text-muted-foreground`}>
+      <Text class={`${readable} px-1 pb-2 pt-4 ${desktop ? "text-[13px] font-medium" : "text-[15px]"} text-muted-foreground`}>
         {GROUP_TITLE[row.group]()}
       </Text>
     );
@@ -79,7 +81,7 @@ function LicenseRow(props: { row: Row }) {
   const { component } = row;
   return (
     <View
-      class={`${READABLE} overflow-hidden bg-card`}
+      class={`${readable} overflow-hidden bg-card`}
       classList={{
         "rounded-t-(--radius)": row.first,
         "rounded-b-(--radius)": row.last,

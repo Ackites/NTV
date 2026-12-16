@@ -4,8 +4,8 @@
 import { reduceMotion, Text, View, type ViewStyle } from "nsh";
 import { Select, Switch, Tab, Tabs } from "nsh/base";
 import { Icon } from "./icon";
-import { pressTransition, touchSlop } from "./interaction";
-import { FORM } from "./layout";
+import { focusRingClass, pressTransition, touchSlop } from "./interaction";
+import { FORM, isTv } from "./layout";
 import { transition } from "./motion";
 import { createSelector } from "./selector";
 import { BOTTOM_LIST, SHEET_BACKDROP } from "./sheet";
@@ -37,8 +37,8 @@ export function Toggle(props: { checked: boolean; onChange: (checked: boolean) =
       onChange={(e) => props.onChange(e.checked)}
       disabled={props.disabled}
       accessibilityLabel={props.label}
-      hitSlop={desktop ? 0 : 8}
-      class="rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+      hitSlop={desktop || isTv() ? 0 : 8}
+      class={`rounded-full ${focusRingClass()} disabled:opacity-40`}
       trackClass={
         desktop
           ? "h-[22px] w-[38px] justify-center rounded-full bg-secondary checked:bg-success"
@@ -91,7 +91,7 @@ export function SegmentedControl<T extends string>(props: {
             accessibilityLabel={item().label}
             onPress={() => props.onSelect(item().id)}
             hitSlop={hit > 0 ? { top: hit, bottom: hit } : undefined}
-            class={`${desktop ? (hug() ? `min-h-8 ${PAD_X.container} ${PAD_Y.tight}` : `min-h-8 min-w-0 flex-1 ${PAD_Y.tight}`) : `min-h-9 min-w-0 flex-1 ${PAD_Y.compact}`} items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring`}
+            class={`${desktop ? (hug() ? `min-h-8 ${PAD_X.container} ${PAD_Y.tight}` : `min-h-8 min-w-0 flex-1 ${PAD_Y.tight}`) : `min-h-9 min-w-0 flex-1 ${PAD_Y.compact}`} items-center justify-center rounded-full ${focusRingClass()}`}
             classList={{
               "hover:bg-foreground/5 active:bg-foreground/10": !selected(item().id),
             }}
@@ -131,8 +131,10 @@ export function SelectRow(props: {
   disabled?: boolean;
 }) {
   const desktop = FORM === "desktop";
+  const tv = isTv();
+  const popover = desktop || tv;
   const chosen = () => props.options.find((o) => o.value === props.value)?.label ?? "";
-  const animatePopup = () => desktop && !reduceMotion();
+  const animatePopup = () => popover && !reduceMotion();
   return (
     <Select
       items={props.options.map((o) => ({ value: o.value, title: o.label }))}
@@ -142,14 +144,14 @@ export function SelectRow(props: {
       }}
       disabled={props.disabled}
       accessibilityLabel={props.label}
-      placement={desktop ? "bottom" : undefined}
-      align={desktop ? "end" : undefined}
-      offset={desktop ? 4 : undefined}
-      margin={desktop ? 24 : undefined}
-      backdropClass={desktop ? "bg-transparent" : SHEET_BACKDROP}
+      placement={popover ? "bottom" : undefined}
+      align={popover ? "end" : undefined}
+      offset={popover ? 4 : undefined}
+      margin={popover ? 24 : undefined}
+      backdropClass={popover ? "bg-transparent" : SHEET_BACKDROP}
       popupClass={
-        desktop
-          ? `w-44 max-h-[60%] rounded-(--radius) border border-border bg-popover ${PAD.tight} shadow-lg`
+        popover
+          ? `${tv ? "w-52" : "w-44"} max-h-[60%] rounded-(--radius) border border-border bg-popover ${PAD.tight} shadow-lg`
           : `max-h-[70%] ${BOTTOM_LIST}`
       }
       popupStyle={animatePopup() ? POPUP_ENTER_STYLE : undefined}
@@ -158,12 +160,14 @@ export function SelectRow(props: {
       itemClass={
         desktop
           ? `min-h-8 justify-center rounded-[8px] ${PAD_X.element} text-[14px] text-popover-foreground hover:bg-foreground/6 focus:bg-foreground/6 active:bg-foreground/10 selected:text-highlight`
-          : `min-h-[52px] justify-center ${PAD_X.container} text-[17px] text-foreground focus:bg-accent selected:text-highlight`
+          : tv
+            ? `min-h-11 justify-center rounded-[8px] ${PAD_X.element} text-[16px] text-popover-foreground hover:bg-foreground/6 focus:bg-foreground/15 focus-visible:ring-[3px] focus-visible:ring-foreground active:bg-foreground/10 selected:text-highlight`
+            : `min-h-[52px] justify-center ${PAD_X.container} text-[17px] text-foreground focus:bg-accent selected:text-highlight`
       }
-      itemStyle={desktop ? pressTransition() : undefined}
+      itemStyle={popover ? pressTransition() : undefined}
       trigger={
         <View
-          class={`${desktop ? `min-h-11 ${LAYOUT_SPACE.rowColumns} ${PAD_X.container} ${PAD_Y.compact} hover:bg-foreground/4 active:bg-foreground/8 focus-visible:ring-2 focus-visible:ring-ring` : `min-h-[52px] ${LAYOUT_SPACE.rowColumns} ${PAD_X.container} ${PAD_Y.compact} hover:bg-secondary/60 active:bg-accent focus-visible:bg-highlight/15`} flex-row items-center disabled:opacity-40`}
+          class={`${desktop ? `min-h-11 ${LAYOUT_SPACE.rowColumns} ${PAD_X.container} ${PAD_Y.compact} hover:bg-foreground/4 active:bg-foreground/8 focus-visible:ring-2 focus-visible:ring-ring` : tv ? `min-h-[52px] ${LAYOUT_SPACE.rowColumns} ${PAD_X.container} ${PAD_Y.compact} hover:bg-foreground/4 active:bg-foreground/8 ${focusRingClass()} focus-visible:bg-foreground/10` : `min-h-[52px] ${LAYOUT_SPACE.rowColumns} ${PAD_X.container} ${PAD_Y.compact} hover:bg-secondary/60 active:bg-accent focus-visible:bg-highlight/15`} flex-row items-center disabled:opacity-40`}
           style={pressTransition()}
         >
           <Text class={`flex-1 ${desktop ? "text-[14px]" : "text-[17px]"} text-foreground line-clamp-1`}>{props.label}</Text>

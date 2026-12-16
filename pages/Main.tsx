@@ -1,5 +1,5 @@
 // The root page: four bottom tabs on a phone (`PhoneTabs`), a floating top bar over Home on a tablet (`TabletHome`),
-// and a persistent left-sidebar workspace on desktop (`DesktopShell`).
+// a persistent left-sidebar workspace on desktop (`DesktopShell`), and a 10-foot landscape workspace on TV (`TvShell`).
 // Startup effects (theme plugin, plugin subscription updates, app updates, download polling when supported,
 // library auto-scan, and launch-cover dismissal) run once here across all form factors.
 import { appInfo, computed, effect, type JSX, signal, untracked } from "nsh";
@@ -17,11 +17,12 @@ import { libraryLoaded } from "../store/library";
 import { libraryIndexLoaded } from "../store/library-index";
 import { autoCheckUpdates } from "../store/subscriptions";
 import { activeTheme, themeKey, themeLoaded } from "../store/theme";
-import { FORM, hideLaunchCover, Page, type TabItem, TabLayout, TabPane } from "../ui";
+import { activeForm, hideLaunchCover, Page, type TabItem, TabLayout, TabPane } from "../ui";
 import { Home } from "./Home";
 import { Library } from "./Library";
 import { DesktopShell } from "./main/DesktopShell";
 import { TabletHome } from "./main/TabletHome";
+import { TvShell } from "./main/TvShell";
 import { Mine } from "./Mine";
 import { Search } from "./Search";
 
@@ -52,6 +53,30 @@ export function DesktopHomePage() {
     <Page title={t("main.home")} bar="standard">
       <Each of={keys()} key={(k) => k}>
         {() => <Home onReady={hideLaunchCover} />}
+      </Each>
+    </Page>
+  );
+}
+
+/** TV content-pane root page for Home (mounted inside `TvShell`'s retained root switcher; artwork starts cleanly at top). */
+export function TvHomePage() {
+  const { keys } = useHomeKeys();
+  return (
+    <Page title={t("main.home")} bar="none">
+      <Each of={keys()} key={(k) => k}>
+        {() => <Home onReady={hideLaunchCover} topInset={24} />}
+      </Each>
+    </Page>
+  );
+}
+
+/** TV content-pane root page for Search (mounted inside `TvShell`'s retained root switcher). */
+export function TvSearchPage() {
+  const { keys } = useHomeKeys();
+  return (
+    <Page title={t("main.search")} bar="standard">
+      <Each of={keys()} key={(k) => k}>
+        {() => <Search />}
       </Each>
     </Page>
   );
@@ -93,7 +118,9 @@ export function Main(props: {
     untracked(autoScan);
   });
 
-  if (FORM === "desktop") {
+  const form = activeForm();
+
+  if (form === "desktop") {
     return (
       <Page title={appInfo().name ?? "NTV"} bar="bare">
         <DesktopShell render={props.render} />
@@ -101,7 +128,15 @@ export function Main(props: {
     );
   }
 
-  if (FORM === "tablet") {
+  if (form === "tv") {
+    return (
+      <Page title={appInfo().name ?? "NTV"} bar="bare">
+        <TvShell render={props.render} />
+      </Page>
+    );
+  }
+
+  if (form === "tablet") {
     return (
       <Page title={t("main.home")} bar="none">
         <Each of={keys()} key={(k) => k}>

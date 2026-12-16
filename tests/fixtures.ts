@@ -12,6 +12,13 @@ export const TABLET: OpenOptions = {
   modules: { nsh: { "platform.idiom": "pad" } },
 };
 
+/** Shared 10-foot Android TV viewport (1080p @ 2x logical 960x540) and idiom override for headless tests. */
+export const TV: OpenOptions = {
+  width: 960,
+  height: 540,
+  modules: { nsh: { "platform.idiom": "tv" } },
+};
+
 /** Shared Windows desktop viewport fixture (default window size). */
 export const DESKTOP: OpenOptions = {
   platform: "windows",

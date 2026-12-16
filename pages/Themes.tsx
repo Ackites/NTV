@@ -1,5 +1,6 @@
-// Theme picker: default theme plus installed theme plugins, applying before persisting.
-import { signal, Text } from "nsh";
+// Theme picker and device-local TV Mode override (non-desktop builds only):
+// default theme plus installed theme plugins (applying before persisting), and Auto / On / Off TV Mode switch.
+import { platform, signal, Text } from "nsh";
 import { ChoiceMark } from "../components/ChoiceMark";
 import { errorMessage } from "../lib/error";
 import { t } from "../lib/i18n";
@@ -8,7 +9,14 @@ import { nav } from "../nav";
 import { originText, type Plugin, pluginsProviding } from "../store/plugins";
 import { isConfigured } from "../store/settings";
 import { activeTheme, setActiveTheme } from "../store/theme";
-import { DividedList, IconTile, ListItem, ListSection, Page, PageBody, pageSignal, Spinner } from "../ui";
+import { setTvModePref, type TvModePref, tvModePref } from "../store/tv-mode";
+import { DividedList, Icon, IconTile, ListItem, ListSection, Page, PageBody, pageSignal, Spinner } from "../ui";
+
+const TV_MODE_OPTIONS: readonly { value: TvModePref; label: () => string }[] = [
+  { value: "auto", label: () => t("tv.mode_auto") },
+  { value: "on", label: () => t("tv.mode_on") },
+  { value: "off", label: () => t("tv.mode_off") },
+];
 
 export function Themes() {
   const busy = signal<string | null>(null);
@@ -36,7 +44,7 @@ export function Themes() {
 
   return (
     <Page title={t("mine.themes")} onBack={() => nav.pop()}>
-      <PageBody class="gap-3">
+      <PageBody class="gap-6">
         <ListSection>
           <DividedList each={choices()} key={(p) => p?.manifest.id ?? ""} inset>
             {(plugin) => {
@@ -59,6 +67,29 @@ export function Themes() {
             }}
           </DividedList>
         </ListSection>
+        <If when={!platform.desktop}>
+          <ListSection title={t("tv.mode")}>
+            <DividedList each={TV_MODE_OPTIONS} key={(o) => o.value} inset>
+              {(option) => {
+                const selected = () => tvModePref() === option().value;
+                return (
+                  <ListItem
+                    title={option().label()}
+                    leading={<IconTile icon="tv" color={selected() ? "blue" : "gray"} />}
+                    trailing={
+                      <If when={selected()}>
+                        <Icon name="check" tone="highlight" />
+                      </If>
+                    }
+                    selected={selected()}
+                    onPress={() => setTvModePref(option().value)}
+                    chevron={false}
+                  />
+                );
+              }}
+            </DividedList>
+          </ListSection>
+        </If>
         <If when={error()}>{(text) => <Text class="px-1 text-[15px] text-destructive">{text()}</Text>}</If>
       </PageBody>
     </Page>

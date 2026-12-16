@@ -5,11 +5,11 @@ import { Text, View } from "nsh";
 import type { MediaDetail } from "ntv-native";
 import { refererFor } from "../../store/plugins";
 import type { MediaSnapshot } from "../../store/snapshot";
-import { Artwork, FORM, GAP, GUTTER_X } from "../../ui";
+import { activeForm, Artwork, GAP, gutterX } from "../../ui";
 import { mediaCaption } from "../MediaTiles";
 
-/** The poster width: w-20 on a phone and w-24 on tablet and desktop. */
-const POSTER = FORM === "phone" ? "w-20" : "w-24";
+/** The poster width: w-20 on a phone and w-24 on tablet, desktop, and TV. */
+const posterWidthClass = () => (activeForm() === "phone" ? "w-20" : "w-24");
 
 export function NowPlaying(props: {
   media: MediaSnapshot;
@@ -32,8 +32,8 @@ export function NowPlaying(props: {
       .join(" · ");
   };
   return (
-    <View class={`flex-row items-center gap-4 ${GUTTER_X}`}>
-      <View class={POSTER}>
+    <View class={`flex-row items-center gap-4 ${gutterX()}`}>
+      <View class={posterWidthClass()}>
         <Artwork
           src={props.media.poster}
           referer={refererFor(props.media.catalog)}

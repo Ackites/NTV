@@ -11,7 +11,7 @@ import { nav } from "../nav";
 import { fetchSearch, primaryCatalog } from "../store/catalog";
 import { updateLibraryEntries } from "../store/library-index";
 import { imageReferer } from "../store/plugins";
-import { Centered, Empty, FORM, GUTTER_X, Page, PAGE_END, TextField } from "../ui";
+import { Centered, Empty, FORM, gutterX, isTv, Page, PAGE_END, TextField } from "../ui";
 import { View } from "nsh";
 import { t } from "../lib/i18n";
 
@@ -46,7 +46,7 @@ export function LibraryMatch(props: { title: string; entries: { instance: string
 
   return (
     <Page title={t("library.pick_title")} onBack={() => nav.pop()}>
-      <View class={`pt-2 pb-2 ${GUTTER_X}`}>
+      <View class={`pt-2 pb-2 ${gutterX()}`}>
         <TextField
           value={draft()}
           onChange={(v) => draft.set(v)}
@@ -56,7 +56,7 @@ export function LibraryMatch(props: { title: string; entries: { instance: string
           returnKeyType="search"
           placeholder={plugin.manifest.name}
           accessibilityLabel={t("library.search_titles")}
-          class={FORM === "desktop" ? "w-full max-w-[360px]" : undefined}
+          class={FORM === "desktop" || isTv() ? "w-full max-w-[360px]" : undefined}
         />
       </View>
       <If

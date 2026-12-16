@@ -15,9 +15,9 @@ import { openMedia } from "../nav";
 import { fetchSearch, secondaryCatalogs } from "../store/catalog";
 import { imageReferer, type Plugin, pluginIdentity } from "../store/plugins";
 import { pluginKey } from "../store/settings";
-import { Badge, Button, Centered, Empty, GAP, GUTTER_X, PAGE_END, PosterSkeleton, TabBarSpacer, TAP_THROUGH } from "../ui";
+import { Badge, Button, Centered, Empty, GAP, gutterX, isTv, PAGE_END, PosterSkeleton, TabBarSpacer, TAP_THROUGH } from "../ui";
 import { MediaGrid } from "./MediaGrid";
-import { POSTER_TILE } from "./MediaRow";
+import { posterTileClass } from "./MediaRow";
 import { PosterTile } from "./MediaTiles";
 import { createSearchFeed, type SearchFeed } from "./search-feed";
 
@@ -358,9 +358,10 @@ function SearchSourceRow(props: {
   onRetry?: () => void;
   children: JSX.Element;
 }) {
+  const tv = isTv();
   return (
     <View class="gap-3">
-      <View class={`h-9 flex-row items-center gap-2 ${GUTTER_X}`}>
+      <View class={`h-9 flex-row items-center gap-2 ${gutterX()}`}>
         <View class="min-w-0 flex-1 flex-row items-center gap-2">
           <Text role="header" class="shrink text-[22px] leading-7 font-bold text-foreground line-clamp-1">
             {props.title}
@@ -379,14 +380,14 @@ function SearchSourceRow(props: {
       <If
         when={!(props.error && props.onRetry)}
         else={
-          <View class={GUTTER_X}>
+          <View class={gutterX()}>
             <Empty mini icon="alert" title={t("sections.row_failed")}>
               <Button label={t("common.retry")} size="sm" variant="secondary" onPress={() => props.onRetry?.()} />
             </Empty>
           </View>
         }
       >
-        <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-3 ${GUTTER_X}`}>
+        <Scroll horizontal scrollbar={false} contentClass={tv ? `flex-row gap-4 ${gutterX()} py-3` : `flex-row gap-3 ${gutterX()}`}>
           {props.children}
         </Scroll>
       </If>
@@ -400,6 +401,7 @@ function SearchSourceRow(props: {
  * - Multi-catalog mode (primary + secondary NTV JS catalogs + Stremio): grouped horizontal rows per source.
  */
 export function SearchResults(props: { search: UnifiedSearch; tabBar?: boolean }) {
+  const tileClass = posterTileClass();
   const s = props.search;
   const hasPrimaryItems = computed(() => s.feed.items().length > 0);
   const hasSecondaryItems = computed(() => s.secondarySections().some((sec) => sec.items.length > 0));
@@ -464,14 +466,14 @@ export function SearchResults(props: { search: UnifiedSearch; tabBar?: boolean }
               >
                 <If
                   when={hasPrimaryItems()}
-                  else={<Each of={SKELETON_SLOTS}>{() => <PosterSkeleton class={POSTER_TILE} />}</Each>}
+                  else={<Each of={SKELETON_SLOTS}>{() => <PosterSkeleton class={tileClass} />}</Each>}
                 >
                   <Each of={s.feed.items()} key={(m) => m.id}>
                     {(media) => (
                       <PosterTile
                         media={media()}
                         referer={s.referer}
-                        class={POSTER_TILE}
+                        class={tileClass}
                         onPress={() => openMedia(s.plugin.manifest.id, media())}
                       />
                     )}
@@ -491,14 +493,14 @@ export function SearchResults(props: { search: UnifiedSearch; tabBar?: boolean }
                 >
                   <If
                     when={sec().items.length > 0}
-                    else={<Each of={SKELETON_SLOTS}>{() => <PosterSkeleton class={POSTER_TILE} />}</Each>}
+                    else={<Each of={SKELETON_SLOTS}>{() => <PosterSkeleton class={tileClass} />}</Each>}
                   >
                     <Each of={sec().items} key={(m) => m.id}>
                       {(media) => (
                         <PosterTile
                           media={media()}
                           referer={sec().referer}
-                          class={POSTER_TILE}
+                          class={tileClass}
                           onPress={() => openMedia(sec().id, media())}
                         />
                       )}
@@ -509,7 +511,7 @@ export function SearchResults(props: { search: UnifiedSearch; tabBar?: boolean }
             </Each>
             <If when={s.stremioLoading() && !hasStremioItems()}>
               <SearchSourceRow title={t("stremio.searchSection")}>
-                <Each of={SKELETON_SLOTS}>{() => <PosterSkeleton class={POSTER_TILE} />}</Each>
+                <Each of={SKELETON_SLOTS}>{() => <PosterSkeleton class={tileClass} />}</Each>
               </SearchSourceRow>
             </If>
             <Each of={s.stremioSections()} key={(section) => section.key}>
@@ -524,7 +526,7 @@ export function SearchResults(props: { search: UnifiedSearch; tabBar?: boolean }
                       <PosterTile
                         media={media()}
                         referer={null}
-                        class={POSTER_TILE}
+                        class={tileClass}
                         onPress={() => openMedia(section().catalogKey, media())}
                       />
                     )}

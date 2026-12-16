@@ -2,7 +2,7 @@
 import { computed, Text, View } from "nsh";
 import type { MediaDetail, Person, Tile } from "ntv-native";
 import { t } from "../../lib/i18n";
-import { Artwork, createLightboxPrefix, FORM, GAP, GUTTER_X, ICON_NAMES, type IconName, LAYOUT_SPACE, LightboxImage, PAD_X, PAD_Y, SectionHeader } from "../../ui";
+import { activeForm, Artwork, createLightboxPrefix, GAP, gutterX, ICON_NAMES, type IconName, LAYOUT_SPACE, LightboxImage, PAD_X, PAD_Y, SectionHeader } from "../../ui";
 import { ScrollRow } from "../MediaRow";
 import { CategoryTile, type TileLook } from "../MediaTiles";
 
@@ -15,9 +15,9 @@ const GRADIENTS = [
   "bg-linear-to-br from-tile-purple to-tile-indigo",
 ];
 
-const TILE = FORM === "phone" ? "w-36" : "w-44";
-const AVATAR = FORM === "phone" ? "w-20" : "w-24";
-const IMAGE = FORM === "phone" ? "w-60" : "w-80";
+const tileWidthClass = () => (activeForm() === "phone" ? "w-36" : "w-44");
+const avatarWidthClass = () => (activeForm() === "phone" ? "w-20" : "w-24");
+const imageWidthClass = () => (activeForm() === "phone" ? "w-60" : "w-80");
 
 const FALLBACK_ICONS: IconName[] = ["film", "clapper", "tv", "sparkles", "globe", "heart"];
 const ICON_SET: ReadonlySet<string> = new Set(ICON_NAMES);
@@ -32,11 +32,12 @@ function lookOf(tile: Tile, i: number): TileLook {
 
 /** A row of colored category tiles, a tap opening the ranking the tile points at. */
 export function TileRow(props: { title: string; tiles: readonly Tile[]; onOpen: (tile: Tile) => void }) {
+  const tileClass = tileWidthClass();
   return (
     <ScrollRow title={props.title}>
       <Each of={props.tiles} key={(tile) => tile.list}>
         {(tile, i) => (
-          <CategoryTile title={tile().title} look={lookOf(tile(), i())} class={TILE} onPress={() => props.onOpen(tile())} />
+          <CategoryTile title={tile().title} look={lookOf(tile(), i())} class={tileClass} onPress={() => props.onOpen(tile())} />
         )}
       </Each>
     </ScrollRow>
@@ -59,13 +60,14 @@ export const hasPeopleAvatars = (people: readonly Person[]): boolean =>
  */
 export function PeopleRow(props: { title: string; people: readonly Person[]; referer: string | null }) {
   const hasAvatars = computed(() => hasPeopleAvatars(props.people));
+  const avatarClass = avatarWidthClass();
   return (
     <If
       when={hasAvatars()}
       else={
         <View testID="people-chips" class="gap-3">
           <SectionHeader title={props.title} />
-          <View class={`flex-row flex-wrap gap-2 ${GUTTER_X}`}>
+          <View class={`flex-row flex-wrap gap-2 ${gutterX()}`}>
             <Each of={props.people} key={(p, i) => `${p.name}-${i}`}>
               {(person, i) => (
                 <View
@@ -89,8 +91,8 @@ export function PeopleRow(props: { title: string; people: readonly Person[]; ref
         <ScrollRow title={props.title} gap="gap-4">
           <Each of={props.people} key={(p, i) => `${p.name}-${i}`}>
             {(person, i) => (
-              <View testID={`people-avatar-${i()}`} class={`${AVATAR} items-center ${GAP.compact}`}>
-                <Artwork src={person().avatar} referer={props.referer} ratio={1} class={`${AVATAR} rounded-full border border-border`} />
+              <View testID={`people-avatar-${i()}`} class={`${avatarClass} items-center ${GAP.compact}`}>
+                <Artwork src={person().avatar} referer={props.referer} ratio={1} class={`${avatarClass} rounded-full border border-border`} />
                 <View class={`w-full items-center ${LAYOUT_SPACE.titleLockup}`}>
                   <Text class="text-[13px] text-foreground text-center line-clamp-1">{person().name}</Text>
                   <Text class="text-[11px] text-muted-foreground text-center line-clamp-1">{person().role ?? " "}</Text>
@@ -107,6 +109,7 @@ export function PeopleRow(props: { title: string; people: readonly Person[]; ref
 /** A row of landscape images (16:9), each tapping through to the shared-bounds lightbox. */
 export function ImageRow(props: { title: string; images: readonly string[]; referer: string | null }) {
   const prefix = createLightboxPrefix();
+  const imageClass = imageWidthClass();
   return (
     <ScrollRow title={props.title}>
       <Each of={props.images} key={(src, i) => `${src}-${i}`}>
@@ -118,7 +121,7 @@ export function ImageRow(props: { title: string; images: readonly string[]; refe
             prefix={prefix}
             ratio={16 / 9}
             accessibilityLabel={t("sections.image_item", { title: props.title, index: i() + 1, total: props.images.length })}
-            class={IMAGE}
+            class={imageClass}
           />
         )}
       </Each>

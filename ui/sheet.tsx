@@ -10,8 +10,8 @@ import { Menu, type MenuItem as DesktopMenuItem } from "nsh/desktop";
 import { t } from "../lib/i18n";
 import { Button, IconButton } from "./button";
 import { ButtonRow } from "./button-row";
-import { TAP_THROUGH } from "./interaction";
-import { captionArea, FORM } from "./layout";
+import { focusRingClass, TAP_THROUGH } from "./interaction";
+import { captionArea, FORM, isTv } from "./layout";
 import { ENTER, EXIT } from "./motion";
 import { GAP, LAYOUT_SPACE, PAD_X } from "./spacing";
 
@@ -86,7 +86,7 @@ function DesktopPanelModal(props: {
           </Text>
           <IconButton icon="close" label={t("common.close")} variant="ghost" size="sm" onPress={() => props.onClose()} />
         </View>
-        <Scroll class="shrink" scrollbar keyboardShouldPersistTaps={TAP_THROUGH}>
+        <Scroll class="shrink" scrollbar={FORM === "desktop"} keyboardShouldPersistTaps={TAP_THROUGH}>
           <View class={`${LAYOUT_SPACE.pageSections} pt-1 pb-4`}>{props.children}</View>
         </Scroll>
       </View>
@@ -135,7 +135,7 @@ function DesktopRightSheet(props: {
           </Text>
           <IconButton icon="close" label={t("common.close")} variant="ghost" size="sm" onPress={() => props.onClose()} />
         </View>
-        <Scroll class="min-h-0 flex-1" scrollbar keyboardShouldPersistTaps={TAP_THROUGH}>
+        <Scroll class="min-h-0 flex-1" scrollbar={FORM === "desktop"} keyboardShouldPersistTaps={TAP_THROUGH}>
           <View class={`${LAYOUT_SPACE.pageSections} pt-2 pb-4`}>{props.children}</View>
         </Scroll>
       </View>
@@ -146,14 +146,14 @@ function DesktopRightSheet(props: {
 export function Panel(props: {
   open: boolean;
   onClose: () => void;
-  /** right is the right side (screen height) and bottom is a bottom sheet on phone/tablet or centered modal on desktop. */
+  /** right is the right side (screen height) and bottom is a bottom sheet on phone/tablet or centered modal on desktop/TV. */
   side: "right" | "bottom";
   title: string;
   children: JSX.Element;
 }) {
-  const desktop = FORM === "desktop";
+  const modalSurface = FORM === "desktop" || isTv();
   const bottom = () => props.side === "bottom";
-  if (desktop) {
+  if (modalSurface) {
     return (
       <If
         when={bottom()}
@@ -239,7 +239,7 @@ let nextConfirmId = 0;
  * - Desktop: handcrafted app-owned `<Dialog role="alertdialog">` hosted by `ConfirmDialogHost` in `App.tsx`.
  */
 export async function confirm(options: ConfirmOptions): Promise<boolean> {
-  if (FORM !== "desktop") {
+  if (FORM !== "desktop" && !isTv()) {
     const { action } = await AlertDialog.show({
       title: options.title,
       description: options.description,
@@ -336,10 +336,8 @@ function DesktopConfirmModal(props: { item: PendingConfirm; onClosed: (id: numbe
   );
 }
 
-/** Root desktop host for queued `confirm()` dialogs, mounted once in `App.tsx` beside `LightboxHost` and `ToastHost`. */
+/** Root desktop & TV host for queued `confirm()` dialogs, mounted once in `App.tsx` beside `LightboxHost` and `ToastHost`. */
 export function ConfirmDialogHost() {
-  if (FORM !== "desktop") return null;
-
   cleanup(() => {
     const pending = untracked(confirmQueue);
     confirmQueue.set([]);
@@ -409,7 +407,7 @@ export function HoldMenu(props: {
           <MenuItem
             disabled={action().disabled}
             onSelect={() => props.onSelect(action().id)}
-            class="min-h-[52px] justify-center px-4 active:bg-accent disabled:opacity-40"
+            class={`min-h-[52px] justify-center px-4 active:bg-accent ${isTv() ? `${focusRingClass()} focus-visible:bg-foreground/10` : ""} disabled:opacity-40`}
           >
             <Text class="text-[17px]" classList={{ "text-destructive": !!action().destructive, "text-foreground": !action().destructive }}>
               {action().label}

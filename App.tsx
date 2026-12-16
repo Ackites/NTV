@@ -2,28 +2,47 @@
 // language sync, deep links (`stremio://`, `magnet:`), OS file opening & `secondInstance` forwarding,
 // startup torrent config sync, throttled WebDAV auto-sync, mobile-only background torrent pause guard,
 // and native background-writer flush on quit / window close.
-import { appInfo, cleanup, effect, lifecycle, mount, signal, Text, untracked, UrlScheme, View } from "nsh";
+import { appInfo, batch, cleanup, effect, lifecycle, mount, signal, Text, untracked, UrlScheme, View } from "nsh";
 import { NavStack } from "nsh/base";
 import { Application, Window } from "nsh/desktop";
 import { maybeAutoSync } from "./lib/backup";
 import { t } from "./lib/i18n";
 import { flushPendingNativeWrites } from "./lib/native-flush";
 import { buildLocalMediaPlayRoute, classifyExternalArg, type ExternalTarget } from "./lib/open-external";
-import { desktopRoot, nav, paneStack, rootStack, type Route, settingsStack } from "./nav";
+import {
+  desktopRoot,
+  nav,
+  paneStack,
+  resetNavigationForFormFactor,
+  rootStack,
+  type Route,
+  settingsStack,
+} from "./nav";
 import { renderRoute } from "./pages/routes";
 import { castStatus } from "./store/cast";
 import { followLanguage } from "./store/language";
 import { syncConfigLoaded } from "./store/sync";
 import { activeTorrentHandle, applyTorrentConfig, pauseActiveTorrent, torrentSettingsLoaded } from "./store/torrent";
-import { ConfirmDialogHost, DESKTOP_TITLE_BAR_HEIGHT, FORM, Icon, LaunchCover, LightboxHost, ToastHost } from "./ui";
+import {
+  ConfirmDialogHost,
+  DESKTOP_TITLE_BAR_HEIGHT,
+  FORM,
+  formFactor,
+  type FormFactor,
+  Icon,
+  isTv,
+  LaunchCover,
+  LightboxHost,
+  ToastHost,
+} from "./ui";
 
 const LAUNCH_DEDUPE_MS = 250;
 
-/** Returns the topmost visible route across the root stack, pane stack, and desktop settings stack. */
+/** Returns the topmost visible route across the root stack, pane stack, and desktop/TV settings stack. */
 function currentTopRoute(): Route | undefined {
   const root = untracked(rootStack.routes);
   const top = root[root.length - 1];
-  if (FORM === "desktop" && top?.name === "main") {
+  if ((FORM === "desktop" || untracked(isTv)) && top?.name === "main") {
     const pane = untracked(paneStack.routes);
     if (pane.length > 1) return pane[pane.length - 1];
     const rootName = untracked(desktopRoot);
@@ -216,6 +235,19 @@ function App() {
 
   const draggingFile = signal(false);
 
+  // Atomically reset navigation stacks and remount the root NavStack when TV Mode changes live on non-desktop devices.
+  const shellForm = signal<FormFactor>(untracked(formFactor));
+  effect(() => {
+    const next = formFactor();
+    if (next === untracked(shellForm)) return;
+    untracked(() => {
+      batch(() => {
+        resetNavigationForFormFactor(next);
+        shellForm.set(next);
+      });
+    });
+  });
+
   /** Finds the first supported external target across dropped URIs and web links. */
   const findDroppedTarget = (uris: readonly string[], links: readonly string[]): ExternalTarget | null => {
     for (const raw of uris) {
@@ -249,9 +281,13 @@ function App() {
           : undefined
       }
     >
-      <NavStack state={rootStack} class="flex-1">
-        {(route) => renderRoute(route)}
-      </NavStack>
+      <Each of={[shellForm()]} key={(form) => form}>
+        {() => (
+          <NavStack state={rootStack} class="flex-1">
+            {(route) => renderRoute(route)}
+          </NavStack>
+        )}
+      </Each>
       <If when={draggingFile()}>
         <View
           testID="desktop-drop-overlay"

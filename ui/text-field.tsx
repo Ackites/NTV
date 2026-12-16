@@ -4,7 +4,7 @@ import { Input, type InputProps } from "nsh/base";
 import { IconButton } from "./button";
 import { Icon, type IconName } from "./icon";
 import { pressTransition } from "./interaction";
-import { FORM } from "./layout";
+import { FORM, isTv } from "./layout";
 import { LAYOUT_SPACE, PAD_X } from "./spacing";
 import { t } from "../lib/i18n";
 
@@ -43,6 +43,7 @@ export interface TextFieldProps {
  */
 export function TextField(props: TextFieldProps) {
   const desktop = FORM === "desktop";
+  const tv = isTv();
   return (
     <View class={`relative justify-center ${props.class ?? ""}`}>
       <Input
@@ -60,7 +61,7 @@ export function TextField(props: TextFieldProps) {
         autoCapitalize={props.autoCapitalize}
         autoCorrect={props.autoCorrect}
         accessibilityLabel={props.accessibilityLabel ?? props.placeholder}
-        class={`border bg-input ${PAD_X.element} ${desktop ? "text-[14px]" : "text-[17px]"} text-foreground caret-highlight placeholder:text-muted-foreground ${desktop ? "focus:bg-accent" : "focus:border-ring"}`}
+        class={`border bg-input ${PAD_X.element} ${desktop ? "text-[14px]" : "text-[17px]"} text-foreground caret-highlight placeholder:text-muted-foreground ${desktop ? "focus:bg-accent" : tv ? "focus:ring-[3px] focus:ring-foreground" : "focus:border-ring"}`}
         classList={{
           "rounded-full": props.icon === "search",
           "rounded-(--radius)": props.icon !== "search",

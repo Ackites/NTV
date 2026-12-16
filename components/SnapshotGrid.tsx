@@ -5,7 +5,7 @@ import { t } from "../lib/i18n";
 import { nav, openMedia } from "../nav";
 import { refererFor } from "../store/plugins";
 import { type MediaSnapshot, mediaKeyOf } from "../store/snapshot";
-import { Button, confirm, Empty, FORM, IconButton, type IconName, Page, PAGE_END, SPRING } from "../ui";
+import { Button, confirm, Empty, FORM, IconButton, type IconName, isTv, Page, PAGE_END, SPRING } from "../ui";
 import { PosterTile } from "./MediaTiles";
 import { PosterGrid } from "./PosterGrid";
 
@@ -26,6 +26,7 @@ export function SnapshotPage<T extends { media: MediaSnapshot }>(props: {
   emptyIcon: IconName;
   emptyTitle: string;
 }) {
+  const workspace = FORM === "desktop" || isTv();
   const editing = signal(false);
   const count = () => props.count ?? props.items.length;
   /** Deleting everything exits edit mode automatically. */
@@ -48,7 +49,7 @@ export function SnapshotPage<T extends { media: MediaSnapshot }>(props: {
           <If when={isEditing()}>
             <IconButton icon="trash" variant="ghost" tone="destructive" label={props.clearLabel} onPress={clear} />
           </If>
-          {FORM === "desktop" ? (
+          {workspace ? (
             <IconButton
               icon={isEditing() ? "check" : "edit"}
               variant="ghost"
@@ -92,8 +93,8 @@ export function SnapshotPage<T extends { media: MediaSnapshot }>(props: {
                   variant="glass"
                   size="sm"
                   onPress={() => {
-                    // Animate the gap closing on touch layouts; desktop swaps cleanly without motion.
-                    if (FORM !== "desktop") {
+                    // Animate the gap closing on touch layouts; desktop/TV swaps cleanly without motion.
+                    if (!workspace) {
                       LayoutAnimation.configureNext({
                         duration: 320,
                         update: { type: "spring", stiffness: SPRING.reflow.stiffness, damping: SPRING.reflow.damping },

@@ -10,7 +10,7 @@ import { primaryCatalog } from "../store/catalog";
 import { peekScrape, scrapeOf } from "../store/library-index";
 import { refererFor } from "../store/plugins";
 import type { ActiveInstance } from "../store/instances";
-import { Badge, createSelector, GUTTER_X, Spinner } from "../ui";
+import { Badge, createSelector, gutterX, isTv, Spinner } from "../ui";
 import { PosterTile } from "./MediaTiles";
 import { t, tn } from "../lib/i18n";
 
@@ -82,16 +82,18 @@ export function SourceSection(props: {
     return all().length > 0 ? <Badge label={t("match.no_match_of", { count: all().length })} /> : <Badge label={t("match.no_results")} />;
   };
 
+  const tv = isTv();
+
   return (
     <View class="gap-2">
-      <View class={`flex-row items-center gap-2 ${GUTTER_X}`}>
+      <View class={`flex-row items-center gap-2 ${gutterX()}`}>
         <Text class="flex-1 text-[17px] font-semibold text-foreground line-clamp-1">{props.source.instance.name}</Text>
         <If when={props.result?.state !== "pending"} else={<Spinner size="sm" />}>
           {status()}
         </If>
       </View>
       <If when={failure()}>
-        {(message) => <Text class={`text-[13px] text-muted-foreground line-clamp-2 ${GUTTER_X}`}>{message()}</Text>}
+        {(message) => <Text class={`text-[13px] text-muted-foreground line-clamp-2 ${gutterX()}`}>{message()}</Text>}
       </If>
       <If when={items().length > 0}>
         <List
@@ -99,8 +101,8 @@ export function SourceSection(props: {
           each={items()}
           keyExtractor={(item) => item.id}
           estimatedItemSize={124}
-          class="h-60"
-          contentClass={`gap-3 ${GUTTER_X}`}
+          class={tv ? "h-64" : "h-60"}
+          contentClass={tv ? `gap-4 ${gutterX()} py-3` : `gap-3 ${gutterX()}`}
           scrollbar={false}
         >
           {(item) => {

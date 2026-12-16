@@ -7,19 +7,27 @@ export { createFeedback, Feedback } from "./feedback";
 export { GlassBackdrop, GlassTint, setGlassLook } from "./glass";
 export { Icon, ICON_NAMES } from "./icon";
 export type { IconName } from "./icon";
-export { dismissKeyboard, Pressable, pressTransition, TAP_THROUGH } from "./interaction";
+export { dismissKeyboard, focusRingClass, Pressable, pressTransition, TAP_THROUGH, tvFocusStyle } from "./interaction";
 export { hideLaunchCover, LaunchCover } from "./launch-cover";
 export {
+  activeForm,
   canPullToRefresh,
   compactGrid,
   DESKTOP_TITLE_BAR_HEIGHT,
   FORM,
+  formFactor,
   type FormFactor,
+  gutter,
   GUTTER,
+  gutterMx,
   GUTTER_MX,
+  gutterX,
   GUTTER_X,
+  isTv,
+  NATIVE_FORM,
   PAGE_END,
   posterColumns,
+  readableClass,
   READABLE,
   wideLayout,
 } from "./layout";

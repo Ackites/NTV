@@ -4,7 +4,7 @@ import { Scroll, View } from "nsh";
 import { t } from "../../lib/i18n";
 import type { DiscoverableStremioCatalog } from "../../lib/stremio-catalog";
 import { formatStremioCatalogTitle, formatStremioType } from "../../lib/stremio-labels";
-import { Chip, GUTTER_X } from "../../ui";
+import { Chip, gutterX, isTv } from "../../ui";
 
 export interface StremioDiscoverFiltersProps {
   /** Distinct discoverable Stremio content types. */
@@ -30,10 +30,12 @@ export function StremioDiscoverFilters(props: StremioDiscoverFiltersProps) {
   const catalogLabel = (cat: DiscoverableStremioCatalog): string =>
     formatStremioCatalogTitle(cat, props.catalogs, { includeType: false });
 
+  const rowClass = isTv() ? `flex-row gap-2 ${gutterX()} py-2` : `flex-row gap-2 ${gutterX()}`;
+
   return (
     <View class="gap-2 pt-1 pb-3">
       <If when={props.types.length > 0}>
-        <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-2 ${GUTTER_X}`}>
+        <Scroll horizontal scrollbar={false} contentClass={rowClass}>
           <Each of={props.types} key={(item) => item}>
             {(item) => (
               <Chip
@@ -46,7 +48,7 @@ export function StremioDiscoverFilters(props: StremioDiscoverFiltersProps) {
         </Scroll>
       </If>
       <If when={props.catalogs.length > 0}>
-        <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-2 ${GUTTER_X}`}>
+        <Scroll horizontal scrollbar={false} contentClass={rowClass}>
           <Each of={props.catalogs} key={(cat) => cat.key}>
             {(cat) => (
               <Chip
@@ -59,7 +61,7 @@ export function StremioDiscoverFilters(props: StremioDiscoverFiltersProps) {
         </Scroll>
       </If>
       <If when={props.genres.length > 0}>
-        <Scroll horizontal scrollbar={false} contentClass={`flex-row gap-2 ${GUTTER_X}`}>
+        <Scroll horizontal scrollbar={false} contentClass={rowClass}>
           <If when={!props.genreRequired}>
             <Chip
               label={t("stremio.allGenres")}

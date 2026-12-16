@@ -34,13 +34,14 @@ import { libraryEntries, type LibraryEntry, peekScrape, trackScrapes } from "../
 import { libraryRoots } from "../store/library";
 import { refererFor } from "../store/plugins";
 import {
+  activeForm,
   Button,
+  canPullToRefresh,
   DividedList,
   Empty,
   createFeedback,
   Feedback,
-  FORM,
-  GUTTER_X,
+  gutterX,
   HoldMenu,
   Icon,
   IconButton,
@@ -70,14 +71,15 @@ async function readPickedBytes(file: File): Promise<Uint8Array> {
 }
 
 export function Library(props: { active?: boolean } = {}) {
-  if (FORM === "tablet") {
+  const form = activeForm();
+  if (form === "tablet") {
     return (
       <Page title={t("main.library")} onBack={() => nav.pop()}>
         <LibraryWall active={props.active ?? true} />
       </Page>
     );
   }
-  if (FORM === "desktop") {
+  if (form === "desktop" || form === "tv") {
     return (
       <Page
         title={t("main.library")}
@@ -293,16 +295,18 @@ function LibraryWall(props: { active: boolean }) {
     else correct(tile);
   };
 
+  const form = activeForm();
+  const workspace = form === "desktop" || form === "tv";
   const pick = () => nav.push({ name: "library-pick" });
 
   return (
     <View class="flex-1">
       <If when={hasRoots()}>
-        <View class={`flex-row items-center justify-between gap-2 ${FORM === "desktop" ? "pt-3 pb-2" : "pt-2 pb-1"} ${GUTTER_X}`}>
+        <View class={`flex-row items-center justify-between gap-2 ${workspace ? "pt-3 pb-2" : "pt-2 pb-1"} ${gutterX()}`}>
           <View class="min-w-0 flex-1 max-w-md flex-row">
             <SegmentedControl label={t("main.library")} items={kinds()} selected={kind()} onSelect={(id) => kind.set(id)} />
           </View>
-          <If when={FORM !== "desktop"}>
+          <If when={!workspace}>
             <IconButton icon="folder" label={t("library.folders")} variant="ghost" onPress={() => nav.push({ name: "library-folders" })} />
           </If>
         </View>
@@ -312,8 +316,8 @@ function LibraryWall(props: { active: boolean }) {
         aspect={gridAspect()}
         keyExtractor={(tile) => tile.key}
         contentClass={`pt-2 ${PAGE_END}`}
-        tabBar={FORM === "phone"}
-        onRefresh={rescan}
+        tabBar={form === "phone"}
+        onRefresh={canPullToRefresh() ? rescan : undefined}
         refreshing={scanning()}
         empty={
           <If
@@ -408,7 +412,7 @@ function LibraryWall(props: { active: boolean }) {
         }}
       </PosterGrid>
       <SourceSheet tile={choosing()} onClose={() => choosing.set(null)} onSelectUnscraped={launchUnscraped} />
-      <Feedback state={feedback} tabBar={FORM === "phone"} />
+      <Feedback state={feedback} tabBar={form === "phone"} />
     </View>
   );
 }

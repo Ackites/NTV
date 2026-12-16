@@ -135,7 +135,7 @@ export function CatalogBrowse(props: CatalogBrowseProps) {
                       </Centered>
                     }
                   >
-                    <Scroll class="flex-1" scrollbar={false} onRefresh={reload} refreshing={sections.loading()}>
+                    <Scroll class="flex-1" scrollbar={false} onRefresh={canPullToRefresh() ? reload : undefined} refreshing={sections.loading()}>
                       <View class={`${GAP.section} pt-3 ${PAGE_END}`}>
                         <Each of={loaded().rows} key={(row) => row.key}>
                           {(row) => (

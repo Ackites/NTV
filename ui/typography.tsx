@@ -3,8 +3,8 @@
 import { type JSX, Text, type TextStyle, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { Icon } from "./icon";
-import { FORM, GUTTER_X } from "./layout";
-import { pressTransition, touchSlop } from "./interaction";
+import { FORM, gutterX, isTv } from "./layout";
+import { focusRingClass, pressTransition, touchSlop } from "./interaction";
 import { GAP } from "./spacing";
 import { t } from "../lib/i18n";
 
@@ -31,7 +31,7 @@ export function SectionHeader(props: {
       {props.title}
     </Text>
   );
-  const desktop = FORM === "desktop";
+  const hugHeading = FORM === "desktop" || isTv();
   const heading = () => (
     <If when={props.onAction} else={title()}>
       {(onAction) => (
@@ -40,9 +40,9 @@ export function SectionHeader(props: {
           accessibilityLabel={t("common.label_value", { label: props.action ?? t("common.see_all"), value: props.title })}
           hitSlop={touchSlop(36)}
           class={
-            desktop
-              ? `min-h-9 max-w-full flex-row items-center ${GAP.compact} rounded-(--radius) pr-1 hover:opacity-80 active:opacity-60 focus-visible:ring-2 focus-visible:ring-ring`
-              : `min-h-9 flex-1 flex-row items-center justify-between ${GAP.compact} rounded-(--radius) hover:opacity-80 active:opacity-60 focus-visible:ring-2 focus-visible:ring-ring`
+            hugHeading
+              ? `min-h-9 max-w-full flex-row items-center ${GAP.compact} rounded-(--radius) pr-1 hover:opacity-80 active:opacity-60 ${focusRingClass()}`
+              : `min-h-9 flex-1 flex-row items-center justify-between ${GAP.compact} rounded-(--radius) hover:opacity-80 active:opacity-60 ${focusRingClass()}`
           }
           style={pressTransition()}
         >
@@ -53,7 +53,7 @@ export function SectionHeader(props: {
     </If>
   );
   return (
-    <View class={`min-h-9 flex-row items-center justify-between gap-2 ${GUTTER_X} ${props.class ?? ""}`}>
+    <View class={`min-h-9 flex-row items-center justify-between gap-2 ${gutterX()} ${props.class ?? ""}`}>
       <View class="min-w-0 flex-1 flex-row items-center">{heading()}</View>
       <If when={props.trailing}>{(trailing) => <View class="flex-none flex-row items-center gap-1">{trailing()}</View>}</If>
     </View>

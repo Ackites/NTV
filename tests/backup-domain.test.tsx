@@ -108,6 +108,7 @@ import {
 } from "../store/sync";
 import { resetTorrentSettings, torrentSettings, updateTorrentSettings } from "../store/torrent";
 import { clearImdbCache, getCachedImdbId, setCachedImdbId } from "../store/imdb-cache";
+import { setTvModePref, TV_MODE_STORAGE_KEY } from "../store/tv-mode";
 
 const flushMicrotasks = async () => {
   await Promise.resolve();
@@ -230,6 +231,7 @@ function resetAllSyncableState() {
   clearPersistedUpdatedAt();
   resetSyncConfig();
   clearImdbCache();
+  setTvModePref("auto");
 }
 
 // ---------------------------------------------------------------- 1. Reactive persist.ts registry
@@ -327,6 +329,8 @@ test("lib/backup-envelope: secret stripping scrubs WebDAV/SMB/TMDB/Quark/Debrid 
   try {
     // Seed device-local stores that must NEVER appear in backups.
     setCachedImdbId("douban:1292052", "tt0111161", Date.now());
+    setTvModePref("on");
+    expect(DEVICE_LOCAL_KEYS).toContain(TV_MODE_STORAGE_KEY);
     updateSyncConfig({
       enabled: true,
       url: "https://dav.private.example/sync",

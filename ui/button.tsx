@@ -4,7 +4,7 @@ import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { GlassBackdrop, GlassTint } from "./glass";
 import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
-import { dismissKeyboard, pressSink, pressTransition, touchSlop } from "./interaction";
+import { dismissKeyboard, focusRingClass, pressSink, pressTransition, touchSlop, tvFocusStyle } from "./interaction";
 import { FORM } from "./layout";
 import { DURATION } from "./motion";
 import { pending } from "./pending";
@@ -111,7 +111,6 @@ export interface ButtonProps {
 function busyIndicator(props: { busy?: boolean }) {
   return "busy" in props ? pending(() => !!props.busy, DURATION.press, 0) : NEVER_BUSY;
 }
-const CHIP_HIT_SLOP = touchSlop(36);
 const NEVER_BUSY = () => false;
 
 function ButtonChrome(props: { variant: ButtonVariant | IconButtonVariant }) {
@@ -147,9 +146,10 @@ export function Button(props: ButtonProps) {
         dismissKeyboard();
         props.onPress();
       }}
-      class={`flex-row items-center justify-center overflow-hidden rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${showBusy() ? "opacity-60" : ""} ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
+      class={`flex-row items-center justify-center overflow-hidden rounded-full ${focusRingClass()} disabled:opacity-40 ${showBusy() ? "opacity-60" : ""} ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
       style={pressTransition()}
       activeStyle={pressSink()}
+      focusVisibleStyle={tvFocusStyle("control")}
     >
       <ButtonChrome variant={variant()} />
       <If when={progress() > 0}>
@@ -212,9 +212,10 @@ export function IconButton(props: {
       }
       hitSlop={touchSlop(size().height)}
       onPress={() => !props.busy && props.onPress()}
-      class={`items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
+      class={`items-center justify-center rounded-full ${focusRingClass()} disabled:opacity-40 ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
       style={pressTransition()}
       activeStyle={pressSink()}
+      focusVisibleStyle={tvFocusStyle("control")}
     >
       <ButtonChrome variant={variant()} />
       <If when={!showBusy()} else={<Spinner size="sm" />}>
@@ -258,9 +259,10 @@ export function ActionButton(props: {
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       onPress={() => props.onPress()}
-      class={`${desktop ? "min-h-10 min-w-10 hover:bg-foreground/5 active:bg-foreground/9" : "min-h-12 min-w-12 hover:bg-secondary/60 active:bg-secondary"} max-w-24 flex-1 items-center justify-center gap-1 rounded-(--radius) py-1 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40`}
+      class={`${desktop ? "min-h-10 min-w-10 hover:bg-foreground/5 active:bg-foreground/9" : "min-h-12 min-w-12 hover:bg-secondary/60 active:bg-secondary"} max-w-24 flex-1 items-center justify-center gap-1 rounded-(--radius) py-1 ${focusRingClass()} disabled:opacity-40`}
       style={pressTransition()}
       activeStyle={pressSink()}
+      focusVisibleStyle={tvFocusStyle("control")}
     >
       <Icon name={props.icon} size="lg" />
       <Text class="max-w-full text-[13px] text-center text-muted-foreground line-clamp-1">{props.label}</Text>
@@ -282,15 +284,16 @@ export function Chip(props: {
       selected={props.selected}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
-      hitSlop={CHIP_HIT_SLOP}
+      hitSlop={touchSlop(36)}
       onPress={() => props.onPress()}
-      class={`${FORM === "desktop" ? `min-h-8 min-w-12 ${PAD_X.container} ${PAD_Y.tight}` : `min-h-9 min-w-12 ${PAD_X.container} ${PAD_Y.compact}`} items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35 ${props.class ?? ""}`}
+      class={`${FORM === "desktop" ? `min-h-8 min-w-12 ${PAD_X.container} ${PAD_Y.tight}` : `min-h-9 min-w-12 ${PAD_X.container} ${PAD_Y.compact}`} items-center justify-center rounded-full ${focusRingClass()} disabled:opacity-35 ${props.class ?? ""}`}
       classList={{
         "bg-primary hover:bg-primary/90 active:bg-primary/80": !!props.selected,
         "bg-secondary hover:bg-accent/80 active:bg-accent": !props.selected,
       }}
       style={pressTransition()}
       activeStyle={pressSink()}
+      focusVisibleStyle={tvFocusStyle("control")}
     >
       <Text
         class={`${FORM === "desktop" ? "text-[14px]" : "text-[15px]"} line-clamp-1`}

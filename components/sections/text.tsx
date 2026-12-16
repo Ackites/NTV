@@ -7,11 +7,14 @@ import { signal, Text, View } from "nsh";
 import type { Fact } from "ntv-native";
 import { t } from "../../lib/i18n";
 import {
+  activeForm,
   Card,
   DividedList,
   FORM,
-  GUTTER_MX,
-  GUTTER_X,
+  focusRingClass,
+  gutterMx,
+  gutterX,
+  isTv,
   LAYOUT_SPACE,
   PAD_X,
   PAD_Y,
@@ -23,12 +26,15 @@ import {
 /** Only beyond this many characters is `TextBlock` collapsed with "更多" showing. */
 const FOLD_LENGTH = 90;
 
-/** Default visible rows/cards before "更多" disclosure on desktop. */
+/** Default visible rows/cards before "更多" disclosure on desktop and TV. */
 const DESKTOP_FACTS_PREVIEW = 5;
 const DESKTOP_REVIEWS_PREVIEW = 3;
 
-/** Maximum reading measure for prose and structured fact cards (760pt desktop, 720pt tablet, full width phone). */
-const MEASURE = FORM === "phone" ? "" : FORM === "desktop" ? "max-w-[760px]" : "max-w-[720px]";
+/** Maximum reading measure for prose and structured fact cards (760pt desktop/TV, 720pt tablet, full width phone). */
+const measureClass = (): string => {
+  const f = activeForm();
+  return f === "phone" ? "" : f === "desktop" || f === "tv" ? "max-w-[760px]" : "max-w-[720px]";
+};
 
 /** Detects review-style entries whose label carries an author + star/metadata line (`"作者\n★★★★★"`). */
 function isReviewList(facts: readonly Fact[]): boolean {
@@ -61,7 +67,7 @@ function ExpandToggle(props: { expanded: boolean; onToggle: () => void; class?: 
       onPress={props.onToggle}
       hitSlop={10}
       accessibilityLabel={props.expanded ? t("common.less") : t("common.more")}
-      class={`self-start rounded-[8px] py-1 hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring ${props.class ?? ""}`}
+      class={`self-start rounded-[8px] py-1 hover:opacity-80 ${focusRingClass()} ${props.class ?? ""}`}
     >
       <Text class="text-[13px] font-medium text-muted-foreground">
         {props.expanded ? t("common.less") : t("common.more")}
@@ -80,7 +86,7 @@ export function TextBlock(props: { title?: string; text: string; flush?: boolean
   return (
     <View class="gap-3">
       <If when={props.title}>{(title) => <SectionHeader title={title()} />}</If>
-      <View class={`gap-1 ${props.flush ? "" : `${GUTTER_X} ${MEASURE}`}`}>
+      <View class={`gap-1 ${props.flush ? "" : `${gutterX()} ${measureClass()}`}`}>
         <Text
           class="text-[15px] leading-[22px] text-foreground"
           style={{ numberOfLines: expanded() ? 0 : (props.lines ?? 4) }}
@@ -93,7 +99,7 @@ export function TextBlock(props: { title?: string; text: string; flush?: boolean
             onPress={toggle}
             hitSlop={10}
             accessibilityLabel={expanded() ? t("common.less") : t("common.more")}
-            class="self-start rounded-(--radius) py-1 hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class={`self-start rounded-(--radius) py-1 hover:opacity-80 ${focusRingClass()}`}
           >
             <Text class="text-[15px] font-semibold text-muted-foreground">
               {expanded() ? t("common.less") : t("common.more")}
@@ -151,7 +157,7 @@ function DesktopFactList(props: { title: string; facts: readonly Fact[] }) {
     return (
       <View class="gap-3">
         <SectionHeader title={props.title} />
-        <View class={`gap-3 ${GUTTER_X} ${MEASURE}`}>
+        <View class={`gap-3 ${gutterX()} ${measureClass()}`}>
           <Each of={visible()} key={(f, i) => `${f.label}-${i}`}>
             {(fact) => <DesktopReviewCard fact={fact()} />}
           </Each>
@@ -170,7 +176,7 @@ function DesktopFactList(props: { title: string; facts: readonly Fact[] }) {
   return (
     <View class="gap-3">
       <SectionHeader title={props.title} />
-      <View class={`gap-2 ${GUTTER_X} ${MEASURE}`}>
+      <View class={`gap-2 ${gutterX()} ${measureClass()}`}>
         <Card testID="desktop-facts-card" class="py-1">
           <DividedList each={visible()} key={(f, i) => `${f.label}-${i}`}>
             {(fact) => {
@@ -202,15 +208,15 @@ function DesktopFactList(props: { title: string; facts: readonly Fact[] }) {
   );
 }
 
-/** A set of "name: value" pairs: adaptive desktop editorial layout, clean grouped list on phone/tablet. */
+/** A set of "name: value" pairs: adaptive desktop/TV editorial layout, clean grouped list on phone/tablet. */
 export function FactList(props: { title: string; facts: readonly Fact[] }) {
-  if (FORM === "desktop") {
+  if (FORM === "desktop" || isTv()) {
     return <DesktopFactList title={props.title} facts={props.facts} />;
   }
   return (
     <View class="gap-3">
       <SectionHeader title={props.title} />
-      <Card class={`${GUTTER_MX} ${MEASURE}`}>
+      <Card class={`${gutterMx()} ${measureClass()}`}>
         <DividedList each={props.facts} key={(f, i) => `${f.label}-${i}`}>
           {(fact) => (
             <View class={`min-h-11 ${PAD_X.container} flex-row ${LAYOUT_SPACE.rowColumns} ${PAD_Y.compact}`}>

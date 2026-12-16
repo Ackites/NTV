@@ -86,6 +86,8 @@ export function PlayerControls(props: {
   locked: boolean;
   /** Desktop layout: hides mobile touch lock, places transport in the bottom bar so the video center stays free for click/double-click. */
   desktop?: boolean;
+  /** Android TV 10-foot layout: overscan-safe bars, bottom transport row, no touch lock, no inline volume slider, and no fullscreen toggle. */
+  tv?: boolean;
   /** Desktop inline volume slider & mute button in the bottom bar (omitted on mobile/tablet). */
   volume?: number;
   muted?: boolean;
@@ -122,23 +124,25 @@ export function PlayerControls(props: {
   const chapterList = computed(() => props.chapters ?? []);
   const hasChapters = computed(() => seekable() && chapterList().length > 1);
   const markers = computed(() => chapterMarkers(chapterList()));
+  const compactBar = () => !!props.desktop || !!props.tv;
+  const topButtonSize = () => (props.tv ? "md" : "sm") as "md" | "sm";
   return (
-    <If when={!props.locked || !!props.desktop} else={<LockButton locked onPress={props.onToggleLock} />}>
+    <If when={!props.locked || compactBar()} else={<LockButton locked onPress={props.onToggleLock} />}>
       <View class="absolute inset-0" style={BOX_NONE}>
-        {/* Mobile/tablet touch lock only in full screen (hidden on desktop). */}
-        <If when={props.fullscreen && !props.desktop}>
+        {/* Mobile/tablet touch lock only in full screen (hidden on desktop and TV). */}
+        <If when={props.fullscreen && !compactBar()}>
           <LockButton locked={false} onPress={props.onToggleLock} />
         </If>
         <View class="absolute inset-x-0 top-0 bg-linear-to-b from-player/80 to-transparent pb-8" style={BOX_NONE}>
           <View
-            class="flex-row items-center gap-3"
-            classList={topBarInsets(props.fullscreen)}
+            class={props.tv ? "flex-row items-center gap-4 px-12 pt-8" : "flex-row items-center gap-3"}
+            classList={props.tv ? undefined : topBarInsets(props.fullscreen)}
             style={props.desktop ? undefined : BOX_NONE}
             onMouseEnter={props.onControlsHoverChange ? () => props.onControlsHoverChange?.(true) : undefined}
             onMouseLeave={props.onControlsHoverChange ? () => props.onControlsHoverChange?.(false) : undefined}
           >
             <If when={(props.back ?? "button") === "button"}>
-              <IconButton icon="back" label={t("common.back")} variant="video" size="sm" onPress={props.onBack} />
+              <IconButton icon="back" label={t("common.back")} variant="video" size={topButtonSize()} onPress={props.onBack} />
             </If>
             <If when={props.back === "slot"}>
               <View class="size-9" />
@@ -146,28 +150,32 @@ export function PlayerControls(props: {
             {/* Windowed desktop renders title/subtitle in the seamless window top bar; suppress duplicate inside the video frame. */}
             <If when={!props.desktop || props.fullscreen} else={<View class="flex-1" style={POINTER_NONE} />}>
               <View testID="player-overlay-title" class={`flex-1 ${LAYOUT_SPACE.titleLockup}`} style={POINTER_NONE}>
-                <Text class="text-[15px] font-semibold text-scrim-foreground line-clamp-1">{props.title}</Text>
-                <Text class="text-[13px] text-scrim-foreground/70 line-clamp-1">{props.subtitle}</Text>
+                <Text class={props.tv ? "text-[18px] font-semibold text-scrim-foreground line-clamp-1" : "text-[15px] font-semibold text-scrim-foreground line-clamp-1"}>
+                  {props.title}
+                </Text>
+                <Text class={props.tv ? "text-[14px] text-scrim-foreground/75 line-clamp-1" : "text-[13px] text-scrim-foreground/70 line-clamp-1"}>
+                  {props.subtitle}
+                </Text>
               </View>
             </If>
-            {/* Mobile/tablet fullscreen shows next episode in top bar; desktop places transport inline in the bottom bar. */}
-            <If when={!props.desktop && props.hasNext && props.fullscreen && !isLive()}>
+            {/* Mobile/tablet fullscreen shows next episode in top bar; desktop and TV place transport inline in the bottom bar. */}
+            <If when={!compactBar() && props.hasNext && props.fullscreen && !isLive()}>
               <IconButton icon="forward" label={t("player.next_episode")} variant="video" size="sm" onPress={props.onNext} />
             </If>
             <If when={props.onEpisodes}>
-              {(open) => <IconButton icon="list" label={t("player.episodes")} variant="video" size="sm" onPress={open()} />}
+              {(open) => <IconButton icon="list" label={t("player.episodes")} variant="video" size={topButtonSize()} onPress={open()} />}
             </If>
             {props.actions}
             <If when={!isLive() ? props.onDownload : undefined}>
-              {(open) => <IconButton icon="download" label={t("playback.download")} variant="video" size="sm" onPress={open()} />}
+              {(open) => <IconButton icon="download" label={t("playback.download")} variant="video" size={topButtonSize()} onPress={open()} />}
             </If>
-            <IconButton icon="gear" label={t("player.settings")} variant="video" size="sm" onPress={props.onSettings} />
+            <IconButton icon="gear" label={t("player.settings")} variant="video" size={topButtonSize()} onPress={props.onSettings} />
           </View>
         </View>
 
         <If when={!props.error}>
           <If
-            when={!props.desktop}
+            when={!compactBar()}
             else={
               <If when={props.buffering}>
                 <View class="absolute inset-0 items-center justify-center" style={POINTER_NONE}>
@@ -190,8 +198,8 @@ export function PlayerControls(props: {
 
         <View class="absolute inset-x-0 bottom-0 bg-linear-to-t from-player/80 to-transparent pt-8" style={BOX_NONE}>
           <View
-            class="gap-1"
-            classList={bottomBarInsets(props.fullscreen, true)}
+            class={props.tv ? "gap-2 px-12 pb-8" : "gap-1"}
+            classList={props.tv ? undefined : bottomBarInsets(props.fullscreen, true)}
             style={props.desktop ? undefined : BOX_NONE}
             onMouseEnter={props.onControlsHoverChange ? () => props.onControlsHoverChange?.(true) : undefined}
             onMouseLeave={props.onControlsHoverChange ? () => props.onControlsHoverChange?.(false) : undefined}
@@ -206,8 +214,8 @@ export function PlayerControls(props: {
               />
             </If>
             <View class={`flex-row items-center justify-end ${props.desktop ? "gap-2" : "gap-3"}`} style={BOX_NONE}>
-              <If when={props.desktop && !props.error}>
-                <View class={`flex-row items-center ${GAP.tight}`} style={BOX_NONE}>
+              <If when={compactBar() && !props.error}>
+                <View class={`flex-row items-center ${props.tv ? GAP.compact : GAP.tight}`} style={BOX_NONE}>
                   <IconButton
                     icon={props.paused ? "play" : "pause"}
                     label={props.paused ? t("playback.play") : t("player.pause")}
@@ -236,7 +244,7 @@ export function PlayerControls(props: {
               >
                 <If
                   when={seekable()}
-                  else={props.desktop ? <View class="flex-1" style={POINTER_NONE} /> : undefined}
+                  else={compactBar() ? <View class="flex-1" style={POINTER_NONE} /> : undefined}
                 >
                   <TimeBar
                     time={props.time}
@@ -267,12 +275,14 @@ export function PlayerControls(props: {
                   </View>
                 )}
               </If>
-              <IconButton
-                icon={props.fullscreen ? "fullscreen-exit" : "fullscreen"}
-                label={props.fullscreen ? t("player.exit_fullscreen") : t("player.fullscreen")}
-                size={props.desktop ? "md" : "sm"}
-                onPress={props.onToggleFullscreen}
-              />
+              <If when={!props.tv}>
+                <IconButton
+                  icon={props.fullscreen ? "fullscreen-exit" : "fullscreen"}
+                  label={props.fullscreen ? t("player.exit_fullscreen") : t("player.fullscreen")}
+                  size={props.desktop ? "md" : "sm"}
+                  onPress={props.onToggleFullscreen}
+                />
+              </If>
             </View>
           </View>
         </View>

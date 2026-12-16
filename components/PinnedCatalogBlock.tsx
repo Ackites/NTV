@@ -7,8 +7,8 @@ import { nav } from "../nav";
 import { fetchHome } from "../store/catalog";
 import { type Plugin, pluginById, pluginIdentity, provides } from "../store/plugins";
 import { isConfigured, pluginKey } from "../store/settings";
-import { Button, Empty, FORM, GUTTER_MX, GUTTER_X, PosterSkeleton, SectionHeader } from "../ui";
-import { POSTER_TILE } from "./MediaRow";
+import { Button, Empty, FORM, gutterMx, gutterX, isTv, PosterSkeleton, SectionHeader } from "../ui";
+import { posterTileClass } from "./MediaRow";
 import { SectionBlock } from "./sections/SectionBlock";
 
 const POSTER_SKELETONS = [0, 1, 2, 3] as const;
@@ -49,12 +49,13 @@ export function PinnedCatalogBlock(props: PinnedCatalogBlockProps) {
     nav.push({ name: "catalog-browse", catalog: p.manifest.id, title: p.manifest.name });
   };
 
+  const tileClass = posterTileClass();
   return (
     <If when={plugin()}>
       {(p) => (
         <View class="gap-4">
-          <If when={FORM !== "desktop"}>
-            <View class={`h-px bg-border ${GUTTER_MX}`} />
+          <If when={FORM !== "desktop" && !isTv()}>
+            <View class={`h-px bg-border ${gutterMx()}`} />
           </If>
           <SectionHeader
             title={p().manifest.name}
@@ -64,7 +65,7 @@ export function PinnedCatalogBlock(props: PinnedCatalogBlockProps) {
           <If
             when={!sections.error()}
             else={
-              <View class={GUTTER_X}>
+              <View class={gutterX()}>
                 <Empty mini icon="alert" title={t("common.load_failed")}>
                   <Button label={t("common.retry")} size="sm" variant="secondary" onPress={() => sections.refetch()} />
                 </Empty>
@@ -75,11 +76,11 @@ export function PinnedCatalogBlock(props: PinnedCatalogBlockProps) {
               when={sections()}
               else={
                 <View
-                  class={`flex-row gap-3 overflow-hidden ${GUTTER_X}`}
+                  class={`flex-row gap-3 overflow-hidden ${gutterX()}`}
                   accessibilityElementsHidden
                   style={{ pointerEvents: "none" }}
                 >
-                  <Each of={POSTER_SKELETONS}>{() => <PosterSkeleton class={POSTER_TILE} />}</Each>
+                  <Each of={POSTER_SKELETONS}>{() => <PosterSkeleton class={tileClass} />}</Each>
                 </View>
               }
             >
@@ -87,7 +88,7 @@ export function PinnedCatalogBlock(props: PinnedCatalogBlockProps) {
                 <If
                   when={loaded().length > 0}
                   else={
-                    <View class={GUTTER_X}>
+                    <View class={gutterX()}>
                       <Empty mini icon="film" title={t("stremio.noItems")} />
                     </View>
                   }

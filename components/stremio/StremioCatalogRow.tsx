@@ -13,8 +13,8 @@ import {
   pinnedCatalogKey,
   type PinnedStremioCatalog,
 } from "../../store/stremio-catalogs";
-import { Empty, GUTTER_X, PosterSkeleton, SectionHeader } from "../../ui";
-import { POSTER_TILE, ScrollRow } from "../MediaRow";
+import { Empty, gutterX, PosterSkeleton, SectionHeader } from "../../ui";
+import { posterTileClass, ScrollRow } from "../MediaRow";
 import { PosterTile } from "../MediaTiles";
 
 const POSTER_SKELETONS = [0, 1, 2, 3] as const;
@@ -121,6 +121,7 @@ export function StremioCatalogRow(props: StremioCatalogRowProps) {
   };
 
   const isEmpty = computed(() => !page.error() && page() !== undefined && page()!.items.length === 0);
+  const tileClass = posterTileClass();
 
   return (
     <If when={addon()?.enabled}>
@@ -129,7 +130,7 @@ export function StremioCatalogRow(props: StremioCatalogRowProps) {
         else={
           <View class="gap-3">
             <SectionHeader title={displayTitle()} action={t("stremio.more")} onAction={openDiscover} />
-            <View class={GUTTER_X}>
+            <View class={gutterX()}>
               <Empty mini icon="film" title={t("stremio.noItems")} />
             </View>
           </View>
@@ -142,14 +143,14 @@ export function StremioCatalogRow(props: StremioCatalogRowProps) {
           error={page.error()}
           onRetry={() => page.refetch()}
         >
-          <If when={page()} else={<Each of={POSTER_SKELETONS}>{() => <PosterSkeleton class={POSTER_TILE} />}</Each>}>
+          <If when={page()} else={<Each of={POSTER_SKELETONS}>{() => <PosterSkeleton class={tileClass} />}</Each>}>
             {(loaded) => (
               <Each of={loaded().items} key={(m) => m.id}>
                 {(media) => (
                   <PosterTile
                     media={media()}
                     referer={null}
-                    class={POSTER_TILE}
+                    class={tileClass}
                     onPress={() => openMedia(stremioCatalogKey(props.catalog.instanceId), media())}
                   />
                 )}

@@ -20,6 +20,7 @@ export function gestureState(deps: {
   const hud = signal<Hud | null>(null);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let seekBase: number | null = null;
+  let nudgeSeekBase: number | null = null;
   let lastSeekSec = Number.NaN;
   let lastSeekDeltaSec = Number.NaN;
   let levelBase: number | null = null;
@@ -28,11 +29,15 @@ export function gestureState(deps: {
 
   const show = (next: Hud) => {
     clearTimeout(hideTimer);
+    if (next.kind !== "seek") nudgeSeekBase = null;
     hud.set(next);
   };
   const linger = () => {
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => hud.set(null), HUD_LINGER);
+    hideTimer = setTimeout(() => {
+      nudgeSeekBase = null;
+      hud.set(null);
+    }, HUD_LINGER);
   };
   const clamp = (v: number, max: number) => Math.min(Math.max(v, 0), max);
 
@@ -85,6 +90,12 @@ export function gestureState(deps: {
       const value = Math.round(clamp(deps.levels()[kind] + delta, 1) * 100) / 100;
       deps.setLevel(kind, value);
       show({ kind, value });
+      linger();
+    },
+    /** One remote/keyboard seek step (Android TV hidden-controls D-pad Left/Right): accumulates delta across rapid presses. */
+    nudgeSeek(from: number, target: number, duration: number) {
+      if (nudgeSeekBase === null) nudgeSeekBase = from;
+      show({ kind: "seek", target, delta: target - nudgeSeekBase, duration });
       linger();
     },
     /** The long press speed up hint. */

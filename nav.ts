@@ -19,7 +19,7 @@ import type { PlayLine } from "ntv-native";
 import type { MatchTarget } from "./lib/match/target";
 import type { Binding } from "./store/bindings";
 import type { MediaRef, MediaSnapshot } from "./store/snapshot";
-import { FORM } from "./ui/layout";
+import { activeForm, FORM, type FormFactor, isTv } from "./ui/layout";
 
 /** Stremio, P2P BitTorrent, or Live playback metadata carried on a `player` route alongside `NTV.Source` playback. */
 export interface StremioPlayerContext {
@@ -166,10 +166,18 @@ const isPaneRoute = (route: Route): route is PaneRoute => PANE_ROUTES.has(route.
 /** The items of a tablet's "我的" left column, which are the only ones the column's first page can be. */
 const SIDEBAR_ROUTES: ReadonlySet<string> = new Set(SIDEBAR_ROUTE_NAMES);
 
-/** Top-level sidebar root destinations retained inside desktop `DesktopShell`. */
-export type DesktopRootName = "home" | "library" | "history" | "favorites" | "torrent-open" | "downloads" | "settings";
+/** Top-level sidebar root destinations retained inside desktop `DesktopShell` and TV `TvShell`. */
+export type DesktopRootName =
+  | "home"
+  | "search"
+  | "library"
+  | "history"
+  | "favorites"
+  | "torrent-open"
+  | "downloads"
+  | "settings";
 
-/** Core browse destinations represented directly in the desktop persistent sidebar. */
+/** Core browse destinations represented directly in the persistent workspace sidebar. */
 const DESKTOP_BROWSE_ROOTS: ReadonlySet<string> = new Set([
   "home",
   "library",
@@ -178,18 +186,22 @@ const DESKTOP_BROWSE_ROOTS: ReadonlySet<string> = new Set([
   "downloads",
 ]);
 
-/** Settings categories shown in the desktop two-column Settings hub. */
+/** Settings categories shown in the desktop/TV two-column Settings hub. */
 const DESKTOP_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(DESKTOP_SETTINGS_CATEGORY_NAMES);
 
-/** Routes owned by the desktop Settings right-column stack (`settingsStack`) when Settings is active. */
+/** Routes owned by the desktop/TV Settings right-column stack (`settingsStack`) when Settings is active. */
 const DESKTOP_SETTINGS_ROUTES: ReadonlySet<string> = new Set([
   ...DESKTOP_SETTINGS_CATEGORY_NAMES,
   ...SETTINGS_DETAIL_ROUTE_NAMES,
 ]);
 
-/** Reports whether `route` is a plain desktop browse sidebar root (excluding parameterized `torrent-open` deep links). */
+/** Whether the active form factor uses the persistent left-rail workspace shell (`DesktopShell` or `TvShell`). */
+const isWorkspaceForm = (): boolean => FORM === "desktop" || isTv();
+
+/** Reports whether `route` is a plain workspace browse sidebar root (excluding parameterized `torrent-open` deep links). */
 function isDesktopBrowseRoot(route: Route): boolean {
   if (route.name === "torrent-open") return !route.uri && !route.filePath;
+  if (route.name === "search") return isTv();
   return DESKTOP_BROWSE_ROOTS.has(route.name);
 }
 
@@ -211,10 +223,21 @@ export const rootStack = createNavStack<Route>([{ name: "main" }]);
  * - On desktop: index 0 stays pinned to `DESKTOP_ROOT_ROUTE` (hosting retained sidebar root panes); pushed search/detail/sub-pages sit at index >= 1.
  * - On tablet: the right column of `Settings`, rooted at the selected sidebar item (`{ name: "history" }` by default).
  */
-export const paneStack = createNavStack<Route>(FORM === "desktop" ? [DESKTOP_ROOT_ROUTE] : [{ name: "history" }]);
+export const paneStack = createNavStack<Route>(
+  FORM === "desktop" || FORM === "tv" ? [DESKTOP_ROOT_ROUTE] : [{ name: "history" }],
+);
 
-/** Desktop two-column Settings detail stack (right column of `DesktopSettings`), rooted at the active category. */
+/** Desktop & TV two-column Settings detail stack (right column of Settings), rooted at the active category. */
 export const settingsStack = createNavStack<Route>([{ name: "catalogs" }]);
+
+/** Resets all navigation stacks cleanly when toggling TV Mode live on Android without requiring a cold restart. */
+export function resetNavigationForFormFactor(form: FormFactor): void {
+  onDesktopSearchClear?.();
+  rootStack.setRoutes([{ name: "main" }]);
+  paneStack.setRoutes(form === "desktop" || form === "tv" ? [DESKTOP_ROOT_ROUTE] : [{ name: "history" }]);
+  settingsStack.setRoutes([{ name: "catalogs" }]);
+  activeDesktopRoot.set("home");
+}
 
 /** Whether the tablet Settings split page is on top of the root stack. */
 function tabletPaneShown(): boolean {
@@ -222,22 +245,22 @@ function tabletPaneShown(): boolean {
   return routes[routes.length - 1]?.name === "settings";
 }
 
-/** Whether the desktop shell (with its persistent `paneStack` content area) is currently visible on top. */
+/** Whether the desktop/TV workspace shell (with its persistent `paneStack` content area) is currently visible on top. */
 function desktopShellShown(): boolean {
-  if (FORM !== "desktop") return false;
+  if (!isWorkspaceForm()) return false;
   const routes = rootStack.routes();
   return routes[routes.length - 1]?.name === "main";
 }
 
-/** Whether the desktop two-column Settings hub is currently visible at the top of `DesktopShell`. */
+/** Whether the desktop/TV two-column Settings hub is currently visible at the top of the workspace shell. */
 export function desktopSettingsShown(): boolean {
   if (!desktopShellShown()) return false;
   return paneStack.routes().length === 1 && activeDesktopRoot() === "settings";
 }
 
-/** Reports whether the desktop workspace currently has a back destination across root, pane, or settings stacks. */
+/** Reports whether the desktop/TV workspace currently has a back destination across root, pane, or settings stacks. */
 export function canDesktopGoBack(): boolean {
-  if (FORM !== "desktop") return false;
+  if (!isWorkspaceForm()) return false;
   if (rootStack.routes().length > 1) return true;
   if (paneStack.routes().length > 1) return true;
   return desktopSettingsShown() && settingsStack.routes().length > 1;
@@ -257,9 +280,9 @@ export function setDesktopSearchClearHook(hook: (() => void) | null) {
 }
 
 export const nav = {
-  /** Opens a page using form-factor routing rules (desktop routes Settings sub-pages into `settingsStack` and others into `paneStack`). */
+  /** Opens a page using form-factor routing rules (desktop/TV route Settings sub-pages into `settingsStack` and others into `paneStack`). */
   push(route: Route) {
-    if (FORM === "desktop") {
+    if (isWorkspaceForm()) {
       if (route.name === "player") {
         rootStack.push(route);
         return;
@@ -293,12 +316,12 @@ export const nav = {
       return;
     }
     if (tabletPaneShown() && isPaneRoute(route)) paneStack.push(route);
-    else if (FORM === "tablet" && isPaneRoute(route) && SIDEBAR_ROUTES.has(route.name)) openSettings(route);
+    else if (activeForm() === "tablet" && isPaneRoute(route) && SIDEBAR_ROUTES.has(route.name)) openSettings(route);
     else rootStack.push(route);
   },
   /** Leaves the current page. */
   pop() {
-    if (FORM === "desktop") {
+    if (isWorkspaceForm()) {
       if (rootStack.routes().length > 1) {
         rootStack.pop();
       } else if (desktopSettingsShown() && settingsStack.routes().length > 1) {
@@ -312,13 +335,13 @@ export const nav = {
   },
   /** Replaces the current page with another in whichever stack holds it. */
   replace(route: Route) {
-    if (FORM === "desktop") {
+    if (isWorkspaceForm()) {
       if (route.name === "player") {
         if (rootStack.routes().length > 1) {
           rootStack.replace(route);
         } else {
           // Replacing an in-pane route (e.g. TorrentOpen auto-playing a single-file drop/deep link)
-          // must keep `{ name: "main" }` (DesktopShell) on rootStack: pop any transient pane route
+          // must keep `{ name: "main" }` (DesktopShell/TvShell) on rootStack: pop any transient pane route
           // deeper than root so Back returns cleanly to the prior workspace page, then push Player.
           if (paneStack.routes().length > 1) paneStack.pop();
           rootStack.push(route);
@@ -344,9 +367,9 @@ export const nav = {
   },
 };
 
-/** Opens "我的" (tablet) or the two-column Settings hub (desktop), optionally selecting a category. */
+/** Opens "我的" (tablet) or the two-column Settings hub (desktop/TV), optionally selecting a category. */
 export function openSettings(select?: PaneRoute) {
-  if (FORM === "desktop") {
+  if (isWorkspaceForm()) {
     onDesktopSearchClear?.();
     if (rootStack.routes().length > 1) rootStack.setRoutes([{ name: "main" }]);
     const target =
@@ -369,14 +392,14 @@ export function closeSettings() {
   if (routes[routes.length - 1]?.name === "settings") rootStack.pop();
 }
 
-/** Switches the active category in the desktop Settings hub, resetting any pushed sub-routes in the detail pane. */
+/** Switches the active category in the desktop/TV Settings hub, resetting any pushed sub-routes in the detail pane. */
 export function selectSettingsCategory(route: DesktopSettingsCategory) {
   settingsStack.setRoutes([route]);
 }
 
-/** Picks a top-level item in the left sidebar (tablet Settings or desktop shell), resetting the content pane to it. */
+/** Picks a top-level item in the left sidebar (tablet Settings, desktop shell, or TV shell), resetting the content pane to it. */
 export function selectPane(route: Route) {
-  if (FORM === "desktop") {
+  if (isWorkspaceForm()) {
     onDesktopSearchClear?.();
     if (rootStack.routes().length > 1) rootStack.setRoutes([{ name: "main" }]);
     if (route.name === "settings") {

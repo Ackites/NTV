@@ -5,25 +5,36 @@ import type { Media } from "ntv-native";
 import { t } from "../lib/i18n";
 import { openMedia } from "../nav";
 import { imageReferer, type Plugin } from "../store/plugins";
-import { BackdropSkeleton, Button, Empty, FORM, GUTTER, GUTTER_X, IconButton, PosterSkeleton, SectionHeader, wideLayout } from "../ui";
+import { activeForm, BackdropSkeleton, Button, Empty, FORM, gutter, gutterX, IconButton, isTv, PosterSkeleton, SectionHeader, wideLayout } from "../ui";
 import { BackdropTile, PosterTile } from "./MediaTiles";
 
-/** The poster width: w-28 on a phone, w-36 on a tablet, and w-40 on desktop (shared with SectionsSkeleton). */
-export const POSTER_TILE = FORM === "phone" ? "w-28" : FORM === "desktop" ? "w-40" : "w-36";
+/** The static poster width for baseline form factors (kept for external callers); prefer `posterTileClass()` for reactive TV mode. */
+export const POSTER_TILE = FORM === "phone" ? "w-28" : FORM === "tv" ? "w-44" : FORM === "desktop" ? "w-40" : "w-36";
 
-const SMALL_BACKDROP = FORM === "phone" ? "w-64" : "w-72";
+/** Reactive poster tile width: larger 10-foot `w-44` cards on TV for living-room readability. */
+export const posterTileClass = (): string => {
+  const f = activeForm();
+  return f === "phone" ? "w-28" : f === "tv" ? "w-44" : f === "desktop" ? "w-40" : "w-36";
+};
+
+const smallBackdropClass = (): string => (activeForm() === "phone" ? "w-64" : "w-72");
 const MAX_BACKDROPS = 10;
 const POSTER_SKELETONS = [0, 1, 2, 3] as const;
 const WHEEL_LINE_PX = 48;
 
 /** Width of a large landscape card (home hero & continue watching), showing the next card's edge. */
 export function wideWidth(): number {
-  if (FORM === "phone") return Math.round(windowSize().width * 0.82);
-  if (FORM === "desktop") {
-    const content = Math.max(480, windowSize().width - 240 - 2 * GUTTER);
+  const f = activeForm();
+  if (f === "phone") return Math.round(windowSize().width * 0.82);
+  if (f === "desktop") {
+    const content = Math.max(480, windowSize().width - 240 - 2 * gutter());
     return Math.min(460, Math.max(280, Math.round(content / (wideLayout() ? 2.4 : 1.35))));
   }
-  const available = windowSize().width - 2 * GUTTER;
+  if (f === "tv") {
+    const content = Math.max(480, windowSize().width - 208 - 2 * gutter());
+    return Math.min(440, Math.max(280, Math.round(content / 2.2)));
+  }
+  const available = windowSize().width - 2 * gutter();
   return Math.round(available / (wideLayout() ? 2.2 : 1.25));
 }
 
@@ -56,6 +67,7 @@ export function ScrollRow(props: {
   children: JSX.Element;
 }) {
   const desktop = FORM === "desktop";
+  const tv = isTv();
   let scrollRef: ScrollRef | undefined;
   let offsetX = 0;
   let contentWidth = 0;
@@ -132,7 +144,7 @@ export function ScrollRow(props: {
       <If
         when={!(props.error && props.onRetry)}
         else={
-          <View class={GUTTER_X}>
+          <View class={gutterX()}>
             <Empty mini icon="alert" title={t("sections.row_failed")}>
               <Button label={t("common.retry")} size="sm" variant="secondary" onPress={() => props.onRetry?.()} />
             </Empty>
@@ -153,11 +165,17 @@ export function ScrollRow(props: {
           }
           onScroll={desktop ? onScroll : undefined}
           onWheel={desktop ? onWheel : undefined}
-          contentClass={desktop ? "flex-row" : `flex-row ${props.gap ?? "gap-3"} ${GUTTER_X}`}
+          contentClass={
+            desktop
+              ? "flex-row"
+              : tv
+                ? `flex-row ${props.gap ?? "gap-4"} ${gutterX()} py-3`
+                : `flex-row ${props.gap ?? "gap-3"} ${gutterX()}`
+          }
         >
           {desktop ? (
             <View
-              class={`flex-row shrink-0 ${props.gap ?? "gap-3"} ${GUTTER_X}`}
+              class={`flex-row shrink-0 ${props.gap ?? "gap-3"} ${gutterX()}`}
               onLayout={(e) => {
                 contentWidth = e.bounds.size.width;
                 syncBounds();
@@ -186,16 +204,17 @@ interface MediaRowProps {
 /** Horizontal row of portrait posters; shows skeletons while `items` is undefined. */
 export function MediaRow(props: MediaRowProps) {
   const referer = computed(() => imageReferer(props.plugin));
+  const tileClass = posterTileClass();
   return (
     <ScrollRow title={props.title} onMore={props.onMore} error={props.error} onRetry={props.onRetry}>
-      <If when={props.items} else={<Each of={POSTER_SKELETONS}>{() => <PosterSkeleton class={POSTER_TILE} />}</Each>}>
+      <If when={props.items} else={<Each of={POSTER_SKELETONS}>{() => <PosterSkeleton class={tileClass} />}</Each>}>
         {(items) => (
           <Each of={items()} key={(m) => m.id}>
             {(media) => (
               <PosterTile
                 media={media()}
                 referer={referer()}
-                class={POSTER_TILE}
+                class={tileClass}
                 onPress={() => openMedia(props.plugin.manifest.id, media())}
               />
             )}
@@ -210,9 +229,10 @@ export function MediaRow(props: MediaRowProps) {
 export function BackdropRow(props: MediaRowProps & { wide?: boolean }) {
   const referer = computed(() => imageReferer(props.plugin));
   const wideStyle = computed(() => ({ width: wideWidth() }));
+  const smallClass = smallBackdropClass();
   const capped = computed(() => props.items?.slice(0, MAX_BACKDROPS) ?? []);
   const card = (child: () => JSX.Element) =>
-    props.wide ? <View style={wideStyle()}>{child()}</View> : <View class={SMALL_BACKDROP}>{child()}</View>;
+    props.wide ? <View style={wideStyle()}>{child()}</View> : <View class={smallClass}>{child()}</View>;
   return (
     <ScrollRow title={props.title} onMore={props.onMore} error={props.error} onRetry={props.onRetry}>
       <If when={props.items} else={card(() => <BackdropSkeleton />)}>

@@ -9,8 +9,8 @@ import { cleanup, reduceMotion, safeArea, signal, Text, untracked, View, type Vi
 import { Button as BaseButton, Toast, ToastStack, type ToastTransitionStatus } from "nsh/base";
 import { t } from "../lib/i18n";
 import { Icon } from "./icon";
-import { pressSink, pressTransition, touchSlop } from "./interaction";
-import { FORM } from "./layout";
+import { focusRingClass, pressSink, pressTransition, touchSlop } from "./interaction";
+import { activeForm } from "./layout";
 import { DURATION } from "./motion";
 
 /** Shared floating toast surface shared by Undo toasts (`ToastHost`) and page notices (`Feedback`). */
@@ -149,8 +149,8 @@ export function ToastHost() {
   return (
     <View
       class="absolute inset-x-0 bottom-0 items-center px-4"
-      // Clear of the gesture bar, and of the floating bottom navigation on a phone (none on tablet/desktop)
-      style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + (FORM === "phone" ? 88 : 24) }}
+      // Clear of the gesture bar, and of the floating bottom navigation on a phone (none on tablet/desktop/TV)
+      style={{ pointerEvents: "box-none", paddingBottom: safeArea().bottom + (activeForm() === "phone" ? 88 : 24) }}
     >
       <ToastStack
         placement="bottomCenter"
@@ -188,7 +188,7 @@ export function ToastHost() {
                     const { id, undo } = entry();
                     if (dismiss(id)) undo();
                   }}
-                  class="h-9 justify-center rounded-full px-3 active:bg-secondary"
+                  class={`h-9 justify-center rounded-full px-3 active:bg-secondary ${focusRingClass()}`}
                   style={pressTransition()}
                   activeStyle={pressSink()}
                 >

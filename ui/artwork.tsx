@@ -5,7 +5,7 @@
 // snapping reads as the page flickering while they trickle in. The fade is native, so hundreds of images cost no JS.
 import { computed, effect, Image, type JSX, reduceMotion, resource, View, type ViewStyle } from "nsh";
 import { cachedImageSource, imageSource } from "../lib/remote-image";
-import { FORM } from "./layout";
+import { FORM, isTv } from "./layout";
 import { DURATION, transition } from "./motion";
 
 const STYLE_COVER = { objectFit: "cover" } as const;
@@ -73,7 +73,7 @@ export function Artwork(props: {
       }
     });
   }
-  const fadeDuration = computed(() => (FORM === "desktop" || props.fade === false || reduceMotion() ? 0 : DURATION.enter));
+  const fadeDuration = computed(() => (FORM === "desktop" || isTv() || props.fade === false || reduceMotion() ? 0 : DURATION.enter));
   const desktopZoom = computed(() => FORM === "desktop" && !!props.hoverZoom && !reduceMotion());
   const imageStyle = computed(() => {
     const fit = props.fit ?? "cover";

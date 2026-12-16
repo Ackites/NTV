@@ -236,8 +236,8 @@ export function playerSession(deps: {
     save();
   };
 
-  /** Seeks to second `seconds` (the end of a drag and the seeks from the keyboard and the notification all come through here); `settle` marks a burst of skips handed over only once it stops. */
-  const seekTo = (seconds: number, settle = false) => {
+  /** Seeks to second `seconds` (the end of a drag and the seeks from the keyboard and the notification all come through here); `settle` marks a burst of skips handed over only once it stops, and `notify = false` skips waking full controls (used by TV remote quick-skips that show only `GestureHud`). */
+  const seekTo = (seconds: number, settle = false, notify = true) => {
     if (untracked(live)) return;
     seekTarget = seconds;
     batch(() => {
@@ -247,7 +247,7 @@ export function playerSession(deps: {
     clearTimeout(seekTimer);
     if (settle) seekTimer = setTimeout(flushSeek, SEEK_SETTLE);
     else flushSeek();
-    deps.onActivity();
+    if (notify) deps.onActivity();
   };
 
   /** Plays episode `e` of line `l` from the beginning, first recording the current episode's progress. */
@@ -309,13 +309,15 @@ export function playerSession(deps: {
     deps.onActivity();
   };
 
-  /** A relative seek (forward or back 10 seconds) kept within this episode, with no seek while live or the duration is unknown. */
-  const skipBy = (delta: number) => {
-    if (untracked(live)) return;
+  /** A relative seek (forward or back 10 seconds) kept within this episode, returning the clamped target or `null` while live / duration is unknown. */
+  const skipBy = (delta: number, options?: { silent?: boolean }): number | null => {
+    if (untracked(live)) return null;
     const d = duration();
-    if (d <= 0) return;
+    if (d <= 0) return null;
     const from = seekTarget ?? time();
-    seekTo(Math.min(Math.max(from + delta, 0), d), true);
+    const target = Math.min(Math.max(from + delta, 0), d);
+    seekTo(target, true, !options?.silent);
+    return target;
   };
 
   /** Selects or disables (`""`) the secondary dual-subtitle track on the native player. */

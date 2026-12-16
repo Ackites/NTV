@@ -2,7 +2,7 @@
 // Touch layouts stretch block buttons across the column (full width, or split evenly in a row) because a thumb needs
 // the target; a pointer does not, so desktop buttons hug their label and the group is placed the desktop way instead.
 import { type JSX, View } from "nsh";
-import { FORM } from "./layout";
+import { FORM, isTv } from "./layout";
 import { LAYOUT_SPACE } from "./spacing";
 
 /**
@@ -24,17 +24,17 @@ const JUSTIFY: Record<ButtonRowAlign, string> = {
  * nothing on desktop, where buttons keep their content width inside a `ButtonRow`.
  */
 export function touchFill(cls: string): string {
-  return FORM === "desktop" ? "" : cls;
+  return FORM === "desktop" || isTv() ? "" : cls;
 }
 
 /**
  * Lays out a group of block actions (one button or several).
- * - Desktop: one wrapping row of content-width buttons, aligned by `align`.
+ * - Desktop & TV: one wrapping row of content-width buttons, aligned by `align`.
  * - Phone/tablet: unchanged from the touch layout: a `View` with `touchClass` when given (the row or column the page
  *   used before), otherwise the buttons sit directly in their parent with no wrapper at all.
  */
 export function ButtonRow(props: { align: ButtonRowAlign; touchClass?: string; children: JSX.Element }) {
-  if (FORM !== "desktop") {
+  if (FORM !== "desktop" && !isTv()) {
     return (
       <If when={props.touchClass !== undefined} else={props.children}>
         <View class={props.touchClass}>{props.children}</View>
