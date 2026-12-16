@@ -400,6 +400,7 @@ build_abi() {
             --enable-parsers \
             --enable-bsfs \
             --enable-filters \
+            --enable-muxer=spdif \
             --enable-encoder=mjpeg,png \
             --enable-jni \
             --enable-mediacodec \

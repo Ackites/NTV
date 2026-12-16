@@ -115,6 +115,205 @@ pub(crate) fn audio_night_mode_af(enabled: bool) -> &'static str {
     if enabled { NIGHT_MODE_AUDIO_FILTER } else { "" }
 }
 
+/// Returns the effective `libmpv` `af` property value, bypassing software `dynaudnorm` whenever
+/// IEC 61937 bitstream passthrough (`audio-spdif`) is active so software audio filters never break passthrough.
+pub(crate) fn effective_audio_night_mode_af(night_mode: bool, spdif: &str) -> &'static str {
+    if !spdif.trim().is_empty() {
+        ""
+    } else {
+        audio_night_mode_af(night_mode)
+    }
+}
+
+/// Audio passthrough (IEC 61937 / HDMI bitstream) mode matching `store/player-prefs.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum AudioPassthroughMode {
+    /// Always decode audio to PCM.
+    #[default]
+    Off,
+    /// Pass through formats supported by the connected output sink (Android probed / Windows WASAPI negotiated).
+    Auto,
+    /// Pass through only the user-selected codec list.
+    Custom,
+}
+
+impl AudioPassthroughMode {
+    pub(crate) fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" => Self::Auto,
+            "custom" => Self::Custom,
+            _ => Self::Off,
+        }
+    }
+}
+
+/// Bitstream passthrough audio codec matching `store/player-prefs.ts` and libmpv `audio-spdif` tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum AudioPassthroughCodec {
+    Ac3,
+    Eac3,
+    Dts,
+    DtsHd,
+    TrueHd,
+}
+
+/// Canonical order for deduplicating, serializing, and displaying passthrough codecs.
+pub(crate) const ALL_PASSTHROUGH_CODECS: [AudioPassthroughCodec; 5] = [
+    AudioPassthroughCodec::Ac3,
+    AudioPassthroughCodec::Eac3,
+    AudioPassthroughCodec::Dts,
+    AudioPassthroughCodec::DtsHd,
+    AudioPassthroughCodec::TrueHd,
+];
+
+impl AudioPassthroughCodec {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "ac3" | "ac-3" => Some(Self::Ac3),
+            "eac3" | "e-ac3" | "e-ac-3" => Some(Self::Eac3),
+            "dts" => Some(Self::Dts),
+            "dts-hd" | "dtshd" => Some(Self::DtsHd),
+            "truehd" => Some(Self::TrueHd),
+            _ => None,
+        }
+    }
+
+    /// Returns the exact libmpv `audio-spdif` token for this codec.
+    pub(crate) fn mpv_token(self) -> &'static str {
+        match self {
+            Self::Ac3 => "ac3",
+            Self::Eac3 => "eac3",
+            Self::Dts => "dts",
+            Self::DtsHd => "dts-hd",
+            Self::TrueHd => "truehd",
+        }
+    }
+
+    /// Returns the conventional human-readable codec name for `StreamInfo.audioPassthroughCapabilities`.
+    pub(crate) fn display_name(self) -> &'static str {
+        match self {
+            Self::Ac3 => "AC-3",
+            Self::Eac3 => "E-AC-3",
+            Self::Dts => "DTS",
+            Self::DtsHd => "DTS-HD",
+            Self::TrueHd => "TrueHD",
+        }
+    }
+}
+
+/// Deduplicates and orders codecs according to [`ALL_PASSTHROUGH_CODECS`].
+pub(crate) fn normalize_passthrough_codecs(
+    codecs: impl IntoIterator<Item = AudioPassthroughCodec>,
+) -> Vec<AudioPassthroughCodec> {
+    let set: HashSet<AudioPassthroughCodec> = codecs.into_iter().collect();
+    ALL_PASSTHROUGH_CODECS
+        .iter()
+        .copied()
+        .filter(|codec| set.contains(codec))
+        .collect()
+}
+
+/// Parses a JSON array of passthrough codec tokens pushed by the Android HDMI capability probe.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn parse_passthrough_codec_list_json(json: &str) -> Vec<AudioPassthroughCodec> {
+    let raw: Vec<String> = serde_json::from_str(json).unwrap_or_default();
+    normalize_passthrough_codecs(raw.iter().filter_map(|s| AudioPassthroughCodec::parse(s)))
+}
+
+/// User audio passthrough preference matching `VideoPlayerProps["audioPassthrough"]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AudioPassthroughPref {
+    pub(crate) mode: AudioPassthroughMode,
+    pub(crate) codecs: Vec<AudioPassthroughCodec>,
+}
+
+impl Default for AudioPassthroughPref {
+    fn default() -> Self {
+        Self {
+            mode: AudioPassthroughMode::Off,
+            codecs: ALL_PASSTHROUGH_CODECS.to_vec(),
+        }
+    }
+}
+
+impl AudioPassthroughPref {
+    pub(crate) fn parse_json(json: &str) -> Self {
+        #[derive(Deserialize)]
+        struct Raw {
+            #[serde(default)]
+            mode: String,
+            #[serde(default)]
+            codecs: Option<Vec<String>>,
+        }
+        serde_json::from_str::<Raw>(json)
+            .map(|r| Self {
+                mode: AudioPassthroughMode::parse(&r.mode),
+                codecs: match r.codecs {
+                    Some(list) => normalize_passthrough_codecs(
+                        list.iter().filter_map(|s| AudioPassthroughCodec::parse(s)),
+                    ),
+                    None => ALL_PASSTHROUGH_CODECS.to_vec(),
+                },
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// Host-side HDMI/digital passthrough capability model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HostPassthroughSupport {
+    /// Host explicitly probes connected HDMI/ARC/eARC/digital sink encodings (Android `AudioManager`).
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    Probed(Vec<AudioPassthroughCodec>),
+    /// Host delegates bitstream negotiation directly to libmpv's audio output driver (Windows WASAPI).
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    NegotiatedByAo,
+}
+
+impl HostPassthroughSupport {
+    /// Display names of host-probed passthrough codecs for `StreamInfo.audioPassthroughCapabilities`.
+    pub(crate) fn display_capabilities(&self) -> Vec<String> {
+        match self {
+            Self::Probed(codecs) => normalize_passthrough_codecs(codecs.iter().copied())
+                .into_iter()
+                .map(|c| c.display_name().to_owned())
+                .collect(),
+            Self::NegotiatedByAo => Vec::new(),
+        }
+    }
+}
+
+fn join_passthrough_codecs(codecs: &[AudioPassthroughCodec]) -> String {
+    normalize_passthrough_codecs(codecs.iter().copied())
+        .into_iter()
+        .map(AudioPassthroughCodec::mpv_token)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Resolves the effective `libmpv` `audio-spdif` string from user preference, host capabilities, and playback rate.
+///
+/// Automatically falls back to PCM (`""`) whenever playback speed deviates from 1.0× so speed changes never go silent.
+pub(crate) fn resolve_audio_spdif(
+    pref: &AudioPassthroughPref,
+    host_support: &HostPassthroughSupport,
+    rate: f64,
+) -> String {
+    if !rate.is_finite() || (rate - 1.0).abs() > 0.001 {
+        return String::new();
+    }
+    match pref.mode {
+        AudioPassthroughMode::Off => String::new(),
+        AudioPassthroughMode::Auto => match host_support {
+            HostPassthroughSupport::Probed(codecs) => join_passthrough_codecs(codecs),
+            HostPassthroughSupport::NegotiatedByAo => {
+                join_passthrough_codecs(&ALL_PASSTHROUGH_CODECS)
+            }
+        },
+        AudioPassthroughMode::Custom => join_passthrough_codecs(&pref.codecs),
+    }
+}
+
 /// Preferred default audio track language matching `store/player-prefs.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum AudioLangPref {
@@ -607,6 +806,101 @@ mod tests {
         assert_eq!(
             audio_night_mode_af(true),
             "lavfi=[dynaudnorm=f=150:g=15:p=0.90:m=10]"
+        );
+        assert_eq!(effective_audio_night_mode_af(true, ""), NIGHT_MODE_AUDIO_FILTER);
+        assert_eq!(effective_audio_night_mode_af(true, "ac3,eac3"), "");
+        assert_eq!(effective_audio_night_mode_af(false, ""), "");
+        assert_eq!(effective_audio_night_mode_af(false, "ac3"), "");
+    }
+
+    #[test]
+    fn audio_passthrough_parsing_and_spdif_resolution() {
+        // Default and malformed JSON fall back to Off with all canonical codecs.
+        assert_eq!(AudioPassthroughPref::parse_json(""), AudioPassthroughPref::default());
+        assert_eq!(
+            AudioPassthroughPref::parse_json("not-json"),
+            AudioPassthroughPref::default()
+        );
+
+        // Shuffled/duplicate codecs normalize to canonical order; unknown tokens are dropped.
+        let custom = AudioPassthroughPref::parse_json(
+            r#"{"mode":"custom","codecs":["truehd","AC-3","dts","ac3","bogus","dts-hd"]}"#,
+        );
+        assert_eq!(custom.mode, AudioPassthroughMode::Custom);
+        assert_eq!(
+            custom.codecs,
+            vec![
+                AudioPassthroughCodec::Ac3,
+                AudioPassthroughCodec::Dts,
+                AudioPassthroughCodec::DtsHd,
+                AudioPassthroughCodec::TrueHd,
+            ]
+        );
+
+        // Explicit empty codec array stays empty (user unchecked all codecs in custom mode).
+        let custom_empty = AudioPassthroughPref::parse_json(r#"{"mode":"custom","codecs":[]}"#);
+        assert!(custom_empty.codecs.is_empty());
+
+        let auto_pref = AudioPassthroughPref::parse_json(r#"{"mode":"auto"}"#);
+        assert_eq!(auto_pref.mode, AudioPassthroughMode::Auto);
+        assert_eq!(auto_pref.codecs, ALL_PASSTHROUGH_CODECS.to_vec());
+
+        // Off mode always produces empty audio-spdif.
+        assert_eq!(
+            resolve_audio_spdif(
+                &AudioPassthroughPref::default(),
+                &HostPassthroughSupport::NegotiatedByAo,
+                1.0
+            ),
+            ""
+        );
+
+        // Auto + Android probed empty (speaker/Bluetooth) produces empty audio-spdif.
+        let probed_empty = HostPassthroughSupport::Probed(Vec::new());
+        assert_eq!(resolve_audio_spdif(&auto_pref, &probed_empty, 1.0), "");
+
+        // Auto + Android probed HDMI codecs joins them in canonical order.
+        let probed_hdmi = HostPassthroughSupport::Probed(
+            parse_passthrough_codec_list_json(r#"["dts","ac3","eac3","ac3","unknown"]"#),
+        );
+        assert_eq!(
+            resolve_audio_spdif(&auto_pref, &probed_hdmi, 1.0),
+            "ac3,eac3,dts"
+        );
+        assert_eq!(
+            probed_hdmi.display_capabilities(),
+            vec!["AC-3", "E-AC-3", "DTS"]
+        );
+
+        // Auto + Windows WASAPI negotiated enables full canonical codec list.
+        assert_eq!(
+            resolve_audio_spdif(&auto_pref, &HostPassthroughSupport::NegotiatedByAo, 1.0),
+            "ac3,eac3,dts,dts-hd,truehd"
+        );
+        assert!(HostPassthroughSupport::NegotiatedByAo.display_capabilities().is_empty());
+
+        // Custom mode honors selected codecs regardless of probed list, and empty produces "".
+        assert_eq!(
+            resolve_audio_spdif(&custom, &probed_empty, 1.0),
+            "ac3,dts,dts-hd,truehd"
+        );
+        assert_eq!(
+            resolve_audio_spdif(&custom_empty, &HostPassthroughSupport::NegotiatedByAo, 1.0),
+            ""
+        );
+
+        // Non-1.0x speed ALWAYS forces PCM fallback ("") so playback never goes silent.
+        assert_eq!(resolve_audio_spdif(&auto_pref, &probed_hdmi, 1.25), "");
+        assert_eq!(resolve_audio_spdif(&auto_pref, &probed_hdmi, 0.75), "");
+        assert_eq!(
+            resolve_audio_spdif(&custom, &HostPassthroughSupport::NegotiatedByAo, 2.0),
+            ""
+        );
+        assert_eq!(resolve_audio_spdif(&auto_pref, &probed_hdmi, f64::NAN), "");
+        // Within floating-point tolerance (<= 0.001) still allows passthrough.
+        assert_eq!(
+            resolve_audio_spdif(&auto_pref, &probed_hdmi, 1.0005),
+            "ac3,eac3,dts"
         );
     }
 

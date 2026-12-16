@@ -43,8 +43,23 @@ test("视频信息：各行按知道的写，不知道的不写", () => {
     { label: "视频解码", value: "c2.qti.hevc.decoder" },
     { label: "音频", value: "TrueHD · 7.1 · 48 kHz" },
     { label: "音频解码", value: "ffmpeg-6.0.1" },
+    { label: "音频输出", value: "PCM 解码" },
     { label: "丢帧", value: "3" },
     { label: "屏幕", value: "HDR10 / HLG" },
+  ]);
+  const passthroughFacts = infoFacts({
+    video: null,
+    audio: { codec: "TrueHD", channels: "7.1", sampleRate: 48000, bitrate: 0, decoder: "ad_spdif", passthrough: true },
+    droppedFrames: 0,
+    displayHdr: [],
+    audioPassthroughCapabilities: ["AC-3", "E-AC-3", "TrueHD"],
+  });
+  expect(passthroughFacts).toEqual([
+    { label: "音频", value: "TrueHD · 7.1 · 48 kHz" },
+    { label: "音频解码", value: "ad_spdif" },
+    { label: "音频输出", value: "源码直通" },
+    { label: "HDMI 直通", value: "AC-3 / E-AC-3 / TrueHD" },
+    { label: "屏幕", value: "SDR" },
   ]);
   // An episode just changed with no formats reported yet: only the screen line
   expect(infoFacts({ video: null, audio: null, droppedFrames: 0, displayHdr: [] })).toEqual([{ label: "屏幕", value: "SDR" }]);

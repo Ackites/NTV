@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::mpv::{
     ffi::{MpvApi, mpv_handle},
-    state::DecoderMode,
+    state::{DecoderMode, HostPassthroughSupport},
 };
 
 /// Lightweight playback state snapshot pushed to the host (e.g. Android `PlaybackSession`, desktop SMTC).
@@ -44,6 +44,11 @@ pub(crate) trait PlayerHost: Send + Sync {
 
     /// Platform `hwdec` property value used when `DecoderMode::Auto` is active.
     fn auto_hwdec(&self) -> &'static str;
+
+    /// Initial host audio passthrough capability model (probed on Android, AO-negotiated on Windows).
+    fn initial_passthrough_support(&self) -> HostPassthroughSupport {
+        HostPassthroughSupport::NegotiatedByAo
+    }
 
     /// Registers any host-managed custom `mpv_stream_cb` protocols after `mpv_initialize`.
     fn register_streams(&self, _api: &MpvApi, _ctx: *mut mpv_handle) -> Result<(), String> {

@@ -459,6 +459,7 @@ mkdir -p "${WORK_DIR}/build-ffmpeg"
         --enable-parsers \
         --enable-bsfs \
         --enable-filters \
+        --enable-muxer=spdif \
         --enable-encoder=mjpeg,png \
         --enable-d3d11va \
         --enable-dxva2 \

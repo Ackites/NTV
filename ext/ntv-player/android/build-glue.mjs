@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { javac } from "../../../tools/lib/java.mjs";
 import { isMain, main } from "../../../tools/lib/run.mjs";
-import { android, classesJar, compileClasspath, filesUnder, writeAar } from "./aar.mjs";
+import { android, classesJar, compileClasspath, dirEntries, filesUnder, writeAar } from "./aar.mjs";
 
 /** The committed glue library. */
 export const GLUE = path.join(android, "glue", "ntv-player-glue.aar");
@@ -25,7 +25,8 @@ export function buildGlue(out = GLUE) {
     const sources = filesUnder(java).filter((f) => f.endsWith(".java")).map((f) => path.join(java, f));
     const classes = path.join(work, "classes");
     javac({ sources, classpath: compileClasspath(work), out: classes, work });
-    return writeAar({ out, manifest: path.join(android, "AndroidManifest.xml"), classes: classesJar(classes) });
+    const extra = dirEntries(path.join(android, "res"), "res");
+    return writeAar({ out, manifest: path.join(android, "AndroidManifest.xml"), classes: classesJar(classes), extra });
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

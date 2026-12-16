@@ -22,7 +22,7 @@ use crate::{
         engine::MpvEngine,
         ffi::{MpvApi, mpv_handle},
         host::{PlaybackSnapshot, PlayerHost},
-        state::{ANDROID_AUTO_HWDEC, DecoderMode},
+        state::{ANDROID_AUTO_HWDEC, DecoderMode, HostPassthroughSupport},
         stream::StreamContext,
     },
 };
@@ -110,6 +110,10 @@ impl PlayerHost for AndroidPlayerHost {
 
     fn auto_hwdec(&self) -> &'static str {
         ANDROID_AUTO_HWDEC
+    }
+
+    fn initial_passthrough_support(&self) -> HostPassthroughSupport {
+        HostPassthroughSupport::Probed(Vec::new())
     }
 
     fn register_streams(&self, api: &MpvApi, ctx: *mut mpv_handle) -> Result<(), String> {

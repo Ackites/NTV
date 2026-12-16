@@ -98,6 +98,7 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
     private final Levels levels;
     private final PlaybackSession session;
     private final AudioFocusGuard audioFocus;
+    private final AudioPassthroughProbe passthroughProbe;
     private final TransferHub.RenewListener renewListener = key -> ui.post(() -> onExpired(key));
 
     /** The Rust NSH ComponentContext outlet; 0 once released. */
@@ -169,6 +170,10 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
             }
         });
         levels = new Levels(context);
+        passthroughProbe = new AudioPassthroughProbe(context, ui, codecsJson -> {
+            if (!released && mpvHandle != 0) nativeMpvSetHostPassthroughCodecs(mpvHandle, codecsJson);
+        });
+        if (mpvHandle != 0) passthroughProbe.start();
         ui.post(this::reportLevels);
         Http.hub().addRenewListener(renewListener);
     }
@@ -257,6 +262,10 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
 
     public void setAudioNightMode(boolean enabled) {
         if (mpvHandle != 0) nativeMpvSetAudioNightMode(mpvHandle, enabled);
+    }
+
+    public void setAudioPassthrough(String json) {
+        if (mpvHandle != 0) nativeMpvSetAudioPassthrough(mpvHandle, json == null ? "" : json);
     }
 
     public void setSession(String json) {
@@ -358,6 +367,7 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
         ui.removeCallbacks(flushLevels);
         surface.getHolder().removeCallback(this);
         Http.hub().removeRenewListener(renewListener);
+        passthroughProbe.release();
         audioFocus.release();
         session.release();
 
@@ -747,6 +757,8 @@ public final class NtvPlayerView extends FrameLayout implements SurfaceHolder.Ca
     private static native void nativeMpvSetSubtitleStyle(long mpvHandle, String json);
     private static native void nativeMpvSetTrackPrefs(long mpvHandle, String json);
     private static native void nativeMpvSetAudioNightMode(long mpvHandle, boolean enabled);
+    private static native void nativeMpvSetAudioPassthrough(long mpvHandle, String json);
+    private static native void nativeMpvSetHostPassthroughCodecs(long mpvHandle, String json);
     private static native void nativeMpvSeek(long mpvHandle, double seconds);
     private static native void nativeMpvSelectTrack(long mpvHandle, String type, String id);
     private static native void nativeMpvCaptureCover(long mpvHandle, String key, String tmpPath);

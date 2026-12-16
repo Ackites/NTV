@@ -1595,10 +1595,14 @@ pub(crate) struct InfoEmitter {
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl InfoEmitter {
-    pub(crate) fn new(display_hdr: Vec<String>) -> Self {
+    pub(crate) fn new(
+        display_hdr: Vec<String>,
+        audio_passthrough_capabilities: Vec<String>,
+    ) -> Self {
         Self {
             telemetry: StreamTelemetry {
                 display_hdr,
+                audio_passthrough_capabilities,
                 ..Default::default()
             },
             last_throttled_emit: None,
@@ -1692,6 +1696,7 @@ impl InfoEmitter {
 pub(crate) struct StreamTelemetry {
     pub(crate) video_params: Value,
     pub(crate) audio_params: Value,
+    pub(crate) audio_out_params: Value,
     pub(crate) video_codec: String,
     pub(crate) audio_codec_name: String,
     pub(crate) audio_codec_desc: String,
@@ -1702,13 +1707,15 @@ pub(crate) struct StreamTelemetry {
     pub(crate) audio_bitrate: f64,
     pub(crate) dropped_frames: i64,
     pub(crate) display_hdr: Vec<String>,
+    pub(crate) audio_passthrough_capabilities: Vec<String>,
 }
 
 impl StreamTelemetry {
-    /// Clears per-episode format fields while keeping the cached display HDR list.
+    /// Clears per-episode format fields while keeping host-level display HDR and passthrough capability lists.
     pub(crate) fn reset_for_episode(&mut self) {
         self.video_params = Value::Null;
         self.audio_params = Value::Null;
+        self.audio_out_params = Value::Null;
         self.video_codec.clear();
         self.audio_codec_name.clear();
         self.audio_codec_desc.clear();
@@ -1729,6 +1736,7 @@ impl StreamTelemetry {
             "audio": audio,
             "droppedFrames": self.dropped_frames.max(0),
             "displayHdr": self.display_hdr,
+            "audioPassthroughCapabilities": self.audio_passthrough_capabilities,
         })
     }
 
@@ -1794,14 +1802,34 @@ impl StreamTelemetry {
             0
         };
         let decoder = format_audio_decoder(&self.audio_codec_name, &self.audio_codec_desc);
+        let passthrough =
+            is_audio_passthrough_active(&self.audio_out_params, &self.audio_codec_desc);
         json!({
             "codec": codec,
             "channels": channels,
             "sampleRate": sample_rate.max(0),
             "bitrate": bitrate,
             "decoder": decoder,
+            "passthrough": passthrough,
         })
     }
+}
+
+/// Returns true when libmpv is actively outputting an IEC 61937 bitstream passthrough stream
+/// (`audio-out-params.format` starts with `"spdif-"` or `audio-codec` description mentions `"spdif"`).
+pub(crate) fn is_audio_passthrough_active(
+    audio_out_params: &Value,
+    audio_codec_desc: &str,
+) -> bool {
+    if let Some(fmt) = audio_out_params
+        .as_object()
+        .and_then(|m| m.get("format"))
+        .and_then(Value::as_str)
+        && fmt.trim().to_ascii_lowercase().starts_with("spdif-")
+    {
+        return true;
+    }
+    audio_codec_desc.to_ascii_lowercase().contains("spdif")
 }
 
 /// Conventional video codec name from FFmpeg/mpv codec identifier (`video-format` / `video-codec` / track `codec`).
@@ -2220,6 +2248,7 @@ mod tests {
                 "samplerate": 48000,
                 "channel-count": 6
             }),
+            audio_out_params: Value::Null,
             video_codec: "hevc (HEVC)".to_owned(),
             audio_codec_name: "eac3".to_owned(),
             audio_codec_desc: "ATSC A/52B".to_owned(),
@@ -2230,6 +2259,7 @@ mod tests {
             audio_bitrate: 640_000.0,
             dropped_frames: 2,
             display_hdr: vec!["HDR10".to_owned(), "HLG".to_owned()],
+            audio_passthrough_capabilities: Vec::new(),
         };
         let out = t.to_json();
         assert_eq!(out["video"]["width"], 3840);
@@ -2240,8 +2270,48 @@ mod tests {
         assert_eq!(out["audio"]["codec"], "E-AC-3");
         assert_eq!(out["audio"]["channels"], "5.1");
         assert_eq!(out["audio"]["decoder"], "FFmpeg (eac3)");
+        assert_eq!(out["audio"]["passthrough"], false);
         assert_eq!(out["droppedFrames"], 2);
         assert_eq!(out["displayHdr"], json!(["HDR10", "HLG"]));
+        assert_eq!(out["audioPassthroughCapabilities"], json!([]));
+    }
+
+    #[test]
+    fn telemetry_detects_spdif_passthrough_and_preserves_host_capabilities() {
+        let mut t = StreamTelemetry {
+            audio_params: json!({ "samplerate": 48000, "channel-count": 6 }),
+            audio_out_params: json!({ "format": "spdif-eac3", "samplerate": 192000 }),
+            audio_codec_name: "eac3".to_owned(),
+            audio_codec_desc: "ATSC A/52B".to_owned(),
+            display_hdr: vec!["HDR10".to_owned()],
+            audio_passthrough_capabilities: vec![
+                "AC-3".to_owned(),
+                "E-AC-3".to_owned(),
+                "DTS".to_owned(),
+            ],
+            ..Default::default()
+        };
+        let spdif_out = t.to_json();
+        assert_eq!(spdif_out["audio"]["passthrough"], true);
+        assert_eq!(
+            spdif_out["audioPassthroughCapabilities"],
+            json!(["AC-3", "E-AC-3", "DTS"])
+        );
+
+        // Fallback detection via `audio-codec` description mentioning `spdif`.
+        t.audio_out_params = json!({ "format": "floatp" });
+        assert_eq!(t.to_json()["audio"]["passthrough"], false);
+        t.audio_codec_desc = "spdif (ac3)".to_owned();
+        assert_eq!(t.to_json()["audio"]["passthrough"], true);
+
+        // Episode reset clears per-episode audio_out_params while retaining host capabilities.
+        t.reset_for_episode();
+        assert_eq!(t.audio_out_params, Value::Null);
+        assert_eq!(t.display_hdr, vec!["HDR10"]);
+        assert_eq!(
+            t.audio_passthrough_capabilities,
+            vec!["AC-3", "E-AC-3", "DTS"]
+        );
     }
 
     #[test]
@@ -2438,7 +2508,7 @@ mod tests {
 
     #[test]
     fn info_emitter_ignores_estimated_vf_fps_when_container_fps_is_present() {
-        let mut emitter = InfoEmitter::new(vec!["HDR10".to_owned()]);
+        let mut emitter = InfoEmitter::new(vec!["HDR10".to_owned()], Vec::new());
         let _ = emitter.emit_initial();
         emitter.telemetry.video_params = json!({ "w": 1920, "h": 1080 });
         emitter.telemetry.video_codec = "h264".to_owned();
@@ -2463,7 +2533,7 @@ mod tests {
 
     #[test]
     fn info_emitter_throttles_bitrate_and_keeps_structural_updates_immediate() {
-        let mut emitter = InfoEmitter::new(Vec::new());
+        let mut emitter = InfoEmitter::new(Vec::new(), Vec::new());
         let initial = emitter.emit_initial();
         let t0 = Instant::now();
 
@@ -2552,7 +2622,7 @@ mod tests {
 
     #[test]
     fn info_emitter_throttles_estimated_vf_fps_when_container_fps_is_absent() {
-        let mut emitter = InfoEmitter::new(Vec::new());
+        let mut emitter = InfoEmitter::new(Vec::new(), Vec::new());
         let _ = emitter.emit_initial();
         emitter.telemetry.video_codec = "h264".to_owned();
         assert!(emitter.emit_immediate().is_some());

@@ -236,6 +236,22 @@
     "en": "Audio decoder",
     "zh": "音频解码"
   },
+  "player.info.audio_output": {
+    "en": "Audio output",
+    "zh": "音频输出"
+  },
+  "player.info.audio_output_passthrough": {
+    "en": "Passthrough",
+    "zh": "源码直通"
+  },
+  "player.info.audio_output_pcm": {
+    "en": "PCM",
+    "zh": "PCM 解码"
+  },
+  "player.info.audio_output_capabilities": {
+    "en": "HDMI passthrough",
+    "zh": "HDMI 直通"
+  },
   "player.info.dropped": {
     "en": "Dropped frames",
     "zh": "丢帧"
@@ -307,6 +323,22 @@
   "player.audio_night_mode": {
     "en": "Night mode",
     "zh": "夜间模式"
+  },
+  "player.audio_passthrough": {
+    "en": "Audio passthrough",
+    "zh": "音频直通"
+  },
+  "player.audio_passthrough.off": {
+    "en": "Off",
+    "zh": "关"
+  },
+  "player.audio_passthrough.auto": {
+    "en": "Auto",
+    "zh": "自动"
+  },
+  "player.audio_passthrough.custom": {
+    "en": "Custom",
+    "zh": "自定义"
   },
   "player.chapters": {
     "en": "Chapters",

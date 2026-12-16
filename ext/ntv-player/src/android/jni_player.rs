@@ -348,6 +348,36 @@ pub extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvSetAudioNightM
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvSetAudioPassthrough<'local>(
+    mut env: JNIEnv<'local>,
+    _: JClass<'local>,
+    mpv_handle: jlong,
+    json: JString<'local>,
+) {
+    if let Some(android_engine) = unsafe { engine_ref(mpv_handle) }
+        && let Some(json) = jvm::read_string(&mut env, &json)
+    {
+        android_engine.engine().set_audio_passthrough(&json);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvSetHostPassthroughCodecs<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _: JClass<'local>,
+    mpv_handle: jlong,
+    json: JString<'local>,
+) {
+    if let Some(android_engine) = unsafe { engine_ref(mpv_handle) }
+        && let Some(json) = jvm::read_string(&mut env, &json)
+    {
+        android_engine.engine().set_host_passthrough_codecs(&json);
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_ntv_player_NtvPlayerView_nativeMpvSeek<'local>(
     _: JNIEnv<'local>,
     _: JClass<'local>,

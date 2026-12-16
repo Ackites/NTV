@@ -42,6 +42,16 @@ export function infoFacts(info: StreamInfo | null): InfoFact[] {
     ]);
     if (audio) facts.push({ label: t("player.info.audio"), value: audio });
     if (a.decoder) facts.push({ label: t("player.info.audio_decoder"), value: a.decoder });
+    facts.push({
+      label: t("player.info.audio_output"),
+      value: a.passthrough ? t("player.info.audio_output_passthrough") : t("player.info.audio_output_pcm"),
+    });
+  }
+  if (info.audioPassthroughCapabilities && info.audioPassthroughCapabilities.length > 0) {
+    facts.push({
+      label: t("player.info.audio_output_capabilities"),
+      value: info.audioPassthroughCapabilities.join(" / "),
+    });
   }
   if (v) facts.push({ label: t("player.info.dropped"), value: String(info.droppedFrames) });
   facts.push({ label: t("player.info.display"), value: info.displayHdr.length > 0 ? info.displayHdr.join(" / ") : "SDR" });

@@ -7,9 +7,13 @@ import { t } from "../../lib/i18n";
 import { formatDuration } from "../../lib/time";
 import {
   AUDIO_LANG_PREFS,
+  AUDIO_PASSTHROUGH_CODEC_LABELS,
+  AUDIO_PASSTHROUGH_CODECS,
+  AUDIO_PASSTHROUGH_MODES,
   type AudioLangPref,
   audioLang,
   audioNightMode,
+  audioPassthrough,
   DECODER_MODES,
   decoderMode,
   playbackRate,
@@ -22,6 +26,7 @@ import {
   secondarySubtitleLang,
   setAudioLang,
   setAudioNightMode,
+  setAudioPassthroughMode,
   setDecoderMode,
   setPlaybackRate,
   setQuality,
@@ -37,6 +42,7 @@ import {
   subtitleBox,
   subtitleLang,
   subtitleSize,
+  toggleAudioPassthroughCodec,
 } from "../../store/player-prefs";
 import { Button, Chip, createSelector, FORM, GAP, ListItem, PAD_Y, PanelSection, SelectRow, Separator, TABULAR, Toggle } from "../../ui";
 import type { StreamInfo, Track } from "../VideoPlayer";
@@ -203,6 +209,36 @@ export function PlayerSettings(props: {
         </Row>
       </If>
       <If when={!isCasting()}>
+        <PanelSection title={t("player.audio_passthrough")}>
+          <View class="gap-2 px-4">
+            <View class="flex-row flex-wrap gap-2">
+              <Each of={AUDIO_PASSTHROUGH_MODES} key={(m) => m.mode}>
+                {(m) => (
+                  <Chip
+                    label={m().label()}
+                    accessibilityLabel={`${t("player.audio_passthrough")}: ${m().label()}`}
+                    selected={audioPassthrough().mode === m().mode}
+                    onPress={() => setAudioPassthroughMode(m().mode)}
+                  />
+                )}
+              </Each>
+            </View>
+            <If when={audioPassthrough().mode === "custom"}>
+              <View class="flex-row flex-wrap gap-2">
+                <Each of={AUDIO_PASSTHROUGH_CODECS} key={(c) => c}>
+                  {(codec) => (
+                    <Chip
+                      label={AUDIO_PASSTHROUGH_CODEC_LABELS[codec()]}
+                      accessibilityLabel={`${t("player.audio_passthrough")}: ${AUDIO_PASSTHROUGH_CODEC_LABELS[codec()]}`}
+                      selected={audioPassthrough().codecs.includes(codec())}
+                      onPress={() => toggleAudioPassthroughCodec(codec())}
+                    />
+                  )}
+                </Each>
+              </View>
+            </If>
+          </View>
+        </PanelSection>
         <ListItem
           title={t("player.audio_night_mode")}
           trailing={

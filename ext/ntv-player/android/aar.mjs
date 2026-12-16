@@ -2,7 +2,7 @@
 //
 // nsh packaging only takes ready-made jar / aar / dex files and compiles no Java source, so these scripts compile with javac, pack the result
 // into an AAR (classes.jar, AndroidManifest.xml, an empty R.txt and, for native code, jni/<abi>/) and the AAR is committed.
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { androidJar } from "../../../tools/lib/java.mjs";
@@ -17,6 +17,12 @@ export function filesUnder(dir) {
     .filter((e) => e.isFile())
     .map((e) => path.relative(dir, path.join(e.parentPath ?? e.path, e.name)).replaceAll("\\", "/"))
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** Every file under `dir` (when present) as `{ name: "<prefix>/<rel>", data }` AAR entries in deterministic order. */
+export function dirEntries(dir, prefix) {
+  if (!existsSync(dir)) return [];
+  return filesUnder(dir).map((rel) => ({ name: `${prefix}/${rel}`, data: readFileSync(path.join(dir, rel)) }));
 }
 
 /**

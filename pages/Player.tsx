@@ -77,7 +77,7 @@ import { castPause, castPlay, castSeek, castStatus, castVolume } from "../store/
 import { fetchDetail } from "../store/catalog";
 import { completedDownloadFor, downloadedSourceName } from "../store/downloads";
 import { instanceById } from "../store/instances";
-import { audioNightMode, decoderMode, playbackRate, quality, resizeMode, setSkip, subtitleStyle, trackPrefs } from "../store/player-prefs";
+import { audioNightMode, audioPassthrough, decoderMode, playbackRate, quality, resizeMode, setSkip, subtitleStyle, trackPrefs } from "../store/player-prefs";
 import { imageReferer, pluginById } from "../store/plugins";
 import type { MediaSnapshot } from "../store/snapshot";
 import { addonByInstanceId, enabledStremioAddons } from "../store/stremio";
@@ -1293,6 +1293,7 @@ export function Player(props: {
                 audioDelay={audioDelay()}
                 trackPrefs={trackPrefs()}
                 audioNightMode={audioNightMode()}
+                audioPassthrough={audioPassthrough()}
                 session={mediaSession()}
                 cast={castInfo()}
                 style={FILL_ABSOLUTE}

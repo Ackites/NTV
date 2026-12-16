@@ -33,9 +33,9 @@ use self::{
     dirs::{PlayerDirs, resolve_player_dirs},
     host::WindowsPlayerHost,
     protocol::{
-        PendingProps, SubtitleQueue, merge_subtitles, parse_bool_arg, parse_capture_cover_key,
-        parse_level_arg, parse_media_prop, parse_number_prop, parse_quality_prop, parse_seek_arg,
-        parse_select_track_arg, unwrap_subtitle_list_arg,
+        PendingProps, SubtitleQueue, encode_object_prop, merge_subtitles, parse_bool_arg,
+        parse_capture_cover_key, parse_level_arg, parse_media_prop, parse_number_prop,
+        parse_quality_prop, parse_seek_arg, parse_select_track_arg, unwrap_subtitle_list_arg,
     },
     visual::VisualTree,
 };
@@ -154,6 +154,9 @@ impl WindowsPlayer {
                     engine.set_track_prefs(&self.props.track_prefs_json);
                 }
                 engine.set_audio_night_mode(self.props.audio_night_mode);
+                if !self.props.audio_passthrough_json.is_empty() {
+                    engine.set_audio_passthrough(&self.props.audio_passthrough_json);
+                }
                 engine.set_volume(self.props.volume);
                 engine.set_mute(self.props.muted);
 
@@ -455,18 +458,14 @@ impl NativeComponent for WindowsPlayer {
                 }
             }
             "subtitleStyle" => {
-                let json_str = value
-                    .filter(|v| v.is_object())
-                    .map_or_else(String::new, JsonValue::to_string);
+                let json_str = encode_object_prop(value);
                 self.props.subtitle_style_json = json_str.clone();
                 if let Some(engine) = self.engine.as_ref() {
                     engine.set_subtitle_style(&json_str);
                 }
             }
             "trackPrefs" => {
-                let json_str = value
-                    .filter(|v| v.is_object())
-                    .map_or_else(String::new, JsonValue::to_string);
+                let json_str = encode_object_prop(value);
                 self.props.track_prefs_json = json_str.clone();
                 if let Some(engine) = self.engine.as_ref() {
                     engine.set_track_prefs(&json_str);
@@ -477,6 +476,13 @@ impl NativeComponent for WindowsPlayer {
                 self.props.audio_night_mode = flag;
                 if let Some(engine) = self.engine.as_ref() {
                     engine.set_audio_night_mode(flag);
+                }
+            }
+            "audioPassthrough" => {
+                let json_str = encode_object_prop(value);
+                self.props.audio_passthrough_json = json_str.clone();
+                if let Some(engine) = self.engine.as_ref() {
+                    engine.set_audio_passthrough(&json_str);
                 }
             }
             // `session` and `cast` are Android media-session / DLNA features hidden on Windows v1.

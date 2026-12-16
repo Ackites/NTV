@@ -61,6 +61,35 @@ export interface TrackPrefs {
   secondarySubtitleLang: SecondarySubtitleLangPref;
 }
 
+/** Audio bitstream passthrough mode: off decodes to PCM, auto follows connected sink capabilities, custom uses selected codecs. */
+export type AudioPassthroughMode = "off" | "auto" | "custom";
+
+/** Selectable audio passthrough modes and their localized labels (read while rendering, so they follow the language). */
+export const AUDIO_PASSTHROUGH_MODES: { mode: AudioPassthroughMode; label: () => string }[] = [
+  { mode: "off", label: () => t("player.audio_passthrough.off") },
+  { mode: "auto", label: () => t("player.audio_passthrough.auto") },
+  { mode: "custom", label: () => t("player.audio_passthrough.custom") },
+];
+
+/** Supported IEC 61937 / HDMI audio passthrough codecs in canonical order. */
+export const AUDIO_PASSTHROUGH_CODECS = ["ac3", "eac3", "dts", "dts-hd", "truehd"] as const;
+export type AudioPassthroughCodec = (typeof AUDIO_PASSTHROUGH_CODECS)[number];
+
+/** Display labels for selectable audio passthrough codecs. */
+export const AUDIO_PASSTHROUGH_CODEC_LABELS: Record<AudioPassthroughCodec, string> = {
+  ac3: "AC-3",
+  eac3: "E-AC-3",
+  dts: "DTS",
+  "dts-hd": "DTS-HD",
+  truehd: "TrueHD",
+};
+
+/** Audio passthrough preference handed to the native player. */
+export interface AudioPassthrough {
+  mode: AudioPassthroughMode;
+  codecs: AudioPassthroughCodec[];
+}
+
 /** One media's skipping settings (seconds): the intro jumps from the start to intro and the end credits move on with outro seconds left; 0 for no skip. */
 export interface Skip {
   intro: number;
@@ -86,12 +115,18 @@ interface Prefs {
   secondarySubtitleLang: SecondarySubtitleLangPref;
   /** Enables dynamic range compression (`dynaudnorm`) for late-night listening. */
   audioNightMode: boolean;
+  /** Audio bitstream passthrough mode and custom codec selection. */
+  audioPassthrough: AudioPassthrough;
   /** A media key (showKeyOf, shared by the seasons of a multi-season show since the intro and credits rarely change) → the skipping settings. */
   skips: Record<string, Skip>;
 }
 
 /** The skipping settings are remembered for this many media at most (dropping the earliest beyond). */
 const MAX_SKIPS = 300;
+const DEFAULT_AUDIO_PASSTHROUGH: AudioPassthrough = {
+  mode: "off",
+  codecs: [...AUDIO_PASSTHROUGH_CODECS],
+};
 const DEFAULTS: Prefs = {
   rate: 1,
   resizeMode: "fit",
@@ -103,6 +138,7 @@ const DEFAULTS: Prefs = {
   subtitleLang: "auto",
   secondarySubtitleLang: "off",
   audioNightMode: false,
+  audioPassthrough: DEFAULT_AUDIO_PASSTHROUGH,
   skips: {},
 };
 const state = persisted<Prefs>("ntv.player.v1", DEFAULTS, parsePrefs);
@@ -131,6 +167,40 @@ export const setAudioLang = (lang: AudioLangPref) => setPref("audioLang", lang);
 export const setSubtitleLang = (lang: SubtitleLangPref) => setPref("subtitleLang", lang);
 export const setSecondarySubtitleLang = (lang: SecondarySubtitleLangPref) => setPref("secondarySubtitleLang", lang);
 export const setAudioNightMode = (on: boolean) => setPref("audioNightMode", on);
+
+/** Updates the global audio passthrough mode while preserving the user's custom codec selection. */
+export function setAudioPassthroughMode(mode: AudioPassthroughMode) {
+  state.update((p) =>
+    p.audioPassthrough.mode === mode
+      ? p
+      : { ...p, audioPassthrough: { mode, codecs: p.audioPassthrough.codecs } },
+  );
+}
+
+/** Toggles one codec in the custom audio passthrough codec list, keeping canonical order. */
+export function toggleAudioPassthroughCodec(codec: AudioPassthroughCodec) {
+  state.update((p) => {
+    const has = p.audioPassthrough.codecs.includes(codec);
+    const next = has
+      ? p.audioPassthrough.codecs.filter((c) => c !== codec)
+      : AUDIO_PASSTHROUGH_CODECS.filter((c) => c === codec || p.audioPassthrough.codecs.includes(c));
+    return { ...p, audioPassthrough: { mode: p.audioPassthrough.mode, codecs: next } };
+  });
+}
+
+/** Audio passthrough preference handed to the native player (memoized object reference). */
+export const audioPassthrough = computed<AudioPassthrough>((prev) => {
+  const cur = state.get().audioPassthrough;
+  if (
+    prev &&
+    prev.mode === cur.mode &&
+    prev.codecs.length === cur.codecs.length &&
+    prev.codecs.every((c, i) => c === cur.codecs[i])
+  ) {
+    return prev;
+  }
+  return { mode: cur.mode, codecs: [...cur.codecs] };
+});
 
 /** The subtitle style handed to the player: the font multiplier and whether the background is translucent (memoized object reference). */
 export const subtitleStyle = computed<{ scale: number; box: boolean }>((prev) => {
@@ -178,7 +248,25 @@ const isAudioLang = (v: unknown): v is AudioLangPref => (AUDIO_LANG_PREFS as rea
 const isSubtitleLang = (v: unknown): v is SubtitleLangPref => (SUBTITLE_LANG_PREFS as readonly unknown[]).includes(v);
 const isSecondarySubtitleLang = (v: unknown): v is SecondarySubtitleLangPref =>
   (SECONDARY_SUBTITLE_LANG_PREFS as readonly unknown[]).includes(v);
+const isAudioPassthroughMode = (v: unknown): v is AudioPassthroughMode =>
+  AUDIO_PASSTHROUGH_MODES.some((m) => m.mode === v);
+const isAudioPassthroughCodec = (v: unknown): v is AudioPassthroughCodec =>
+  (AUDIO_PASSTHROUGH_CODECS as readonly unknown[]).includes(v);
 const seconds = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+
+function parseAudioPassthrough(raw: unknown): AudioPassthrough {
+  if (typeof raw !== "object" || raw === null) {
+    return { mode: "off", codecs: [...AUDIO_PASSTHROUGH_CODECS] };
+  }
+  const obj = raw as Partial<Record<keyof AudioPassthrough, unknown>>;
+  const mode: AudioPassthroughMode = isAudioPassthroughMode(obj.mode) ? obj.mode : "off";
+  if (!Array.isArray(obj.codecs)) {
+    return { mode, codecs: [...AUDIO_PASSTHROUGH_CODECS] };
+  }
+  const selected = new Set(obj.codecs.filter(isAudioPassthroughCodec));
+  const codecs = AUDIO_PASSTHROUGH_CODECS.filter((c) => selected.has(c));
+  return { mode, codecs };
+}
 
 function parsePrefs(raw: unknown): Prefs | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -202,6 +290,7 @@ function parsePrefs(raw: unknown): Prefs | null {
     subtitleLang: isSubtitleLang(r.subtitleLang) ? r.subtitleLang : "auto",
     secondarySubtitleLang: isSecondarySubtitleLang(r.secondarySubtitleLang) ? r.secondarySubtitleLang : "off",
     audioNightMode: r.audioNightMode === true,
+    audioPassthrough: parseAudioPassthrough(r.audioPassthrough),
     skips,
   };
 }

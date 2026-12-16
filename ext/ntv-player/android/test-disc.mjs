@@ -19,10 +19,105 @@ function writeMedia3Stubs(root) {
 import java.io.File;
 public class Context {
     public static final String WIFI_SERVICE = "wifi";
+    public static final String AUDIO_SERVICE = "audio";
     public Context getApplicationContext() { return this; }
     public Object getSystemService(String name) { return null; }
     public File getCacheDir() { return new File(System.getProperty("java.io.tmpdir")); }
     public File getFilesDir() { return new File(System.getProperty("java.io.tmpdir")); }
+    public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) { return null; }
+    public void unregisterReceiver(BroadcastReceiver receiver) {}
+}
+`,
+    "android/content/Intent.java": `package android.content;
+public class Intent {
+    public String getAction() { return null; }
+    public int getIntExtra(String name, int defaultValue) { return defaultValue; }
+    public int[] getIntArrayExtra(String name) { return null; }
+}
+`,
+    "android/content/IntentFilter.java": `package android.content;
+public class IntentFilter {
+    public IntentFilter(String action) {}
+}
+`,
+    "android/content/BroadcastReceiver.java": `package android.content;
+public abstract class BroadcastReceiver {
+    public abstract void onReceive(Context context, Intent intent);
+}
+`,
+    "android/os/Handler.java": `package android.os;
+public class Handler {}
+`,
+    "android/media/AudioAttributes.java": `package android.media;
+public final class AudioAttributes {
+    public static final int USAGE_MEDIA = 1;
+    public static final int CONTENT_TYPE_MOVIE = 3;
+    public static final class Builder {
+        public Builder setUsage(int usage) { return this; }
+        public Builder setContentType(int contentType) { return this; }
+        public AudioAttributes build() { return new AudioAttributes(); }
+    }
+}
+`,
+    "android/media/AudioFormat.java": `package android.media;
+public final class AudioFormat {
+    public static final int ENCODING_PCM_16BIT = 2;
+    public static final int ENCODING_AC3 = 5;
+    public static final int ENCODING_E_AC3 = 6;
+    public static final int ENCODING_DTS = 7;
+    public static final int ENCODING_DTS_HD = 8;
+    public static final int ENCODING_IEC61937 = 13;
+    public static final int ENCODING_DOLBY_TRUEHD = 14;
+    public static final int ENCODING_E_AC3_JOC = 18;
+    public static final int ENCODING_DTS_UHD_P1 = 27;
+    public static final int ENCODING_DTS_HD_MA = 29;
+}
+`,
+    "android/media/AudioProfile.java": `package android.media;
+public class AudioProfile {
+    public static final int AUDIO_ENCAPSULATION_TYPE_IEC61937 = 1;
+    public int getFormat() { return 0; }
+    public int getEncapsulationType() { return 0; }
+}
+`,
+    "android/media/AudioDeviceInfo.java": `package android.media;
+import java.util.Collections;
+import java.util.List;
+public final class AudioDeviceInfo {
+    public static final int TYPE_BUILTIN_SPEAKER = 2;
+    public static final int TYPE_WIRED_HEADSET = 3;
+    public static final int TYPE_WIRED_HEADPHONES = 4;
+    public static final int TYPE_LINE_DIGITAL = 6;
+    public static final int TYPE_BLUETOOTH_A2DP = 8;
+    public static final int TYPE_HDMI = 9;
+    public static final int TYPE_HDMI_ARC = 10;
+    public static final int TYPE_USB_HEADSET = 22;
+    public static final int TYPE_HDMI_EARC = 29;
+    public int getType() { return 0; }
+    public int[] getEncodings() { return new int[0]; }
+    public List<AudioProfile> getAudioProfiles() { return Collections.emptyList(); }
+}
+`,
+    "android/media/AudioDeviceCallback.java": `package android.media;
+public abstract class AudioDeviceCallback {
+    public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {}
+    public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {}
+}
+`,
+    "android/media/AudioManager.java": `package android.media;
+import android.os.Handler;
+import java.util.Collections;
+import java.util.List;
+public class AudioManager {
+    public static final int GET_DEVICES_OUTPUTS = 2;
+    public static final String ACTION_HDMI_AUDIO_PLUG = "android.media.action.HDMI_AUDIO_PLUG";
+    public static final String EXTRA_AUDIO_PLUG_STATE = "android.media.extra.AUDIO_PLUG_STATE";
+    public static final String EXTRA_ENCODINGS = "android.media.extra.ENCODINGS";
+    public AudioDeviceInfo[] getDevices(int flags) { return new AudioDeviceInfo[0]; }
+    public List<AudioDeviceInfo> getAudioDevicesForAttributes(AudioAttributes attrs) { return Collections.emptyList(); }
+    public List<AudioProfile> getDirectProfilesForAttributes(AudioAttributes attrs) { return Collections.emptyList(); }
+    public void registerAudioDeviceCallback(AudioDeviceCallback callback, Handler handler) {}
+    public void unregisterAudioDeviceCallback(AudioDeviceCallback callback) {}
 }
 `,
     "android/net/wifi/WifiManager.java": `package android.net.wifi;
@@ -535,10 +630,12 @@ main(() => {
       path.join(android, "java", "com", "ntv", "player", "CastProxy.java"),
       path.join(android, "java", "com", "ntv", "player", "LocalMediaProxy.java"),
       path.join(android, "java", "com", "ntv", "player", "CoverExtractor.java"),
+      path.join(android, "java", "com", "ntv", "player", "AudioPassthroughProbe.java"),
       path.join(android, "test", "com", "ntv", "player", "ByteRangeTest.java"),
       path.join(android, "test", "com", "ntv", "player", "CastProxyTest.java"),
       path.join(android, "test", "com", "ntv", "player", "LocalMediaProxyTest.java"),
       path.join(android, "test", "com", "ntv", "player", "CoverExtractorTest.java"),
+      path.join(android, "test", "com", "ntv", "player", "AudioPassthroughProbeTest.java"),
     ];
     javac({ sources, out: classesDir, work });
     const fixtures = path.join(android, "..", "tests", "fixtures", "disc");
@@ -551,7 +648,8 @@ main(() => {
     const castStatus = run("com.ntv.player.CastProxyTest");
     const proxyStatus = run("com.ntv.player.LocalMediaProxyTest");
     const coverStatus = run("com.ntv.player.CoverExtractorTest");
-    process.exitCode = discStatus || dsStatus || textsStatus || rangeStatus || castStatus || proxyStatus || coverStatus;
+    const passthroughStatus = run("com.ntv.player.AudioPassthroughProbeTest");
+    process.exitCode = discStatus || dsStatus || textsStatus || rangeStatus || castStatus || proxyStatus || coverStatus || passthroughStatus;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

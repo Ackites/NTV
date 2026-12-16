@@ -11,13 +11,13 @@ use serde_json::json;
 use super::{
     shared::{
         DROPPED_NOTIFY_INTERVAL, EngineState, OBS_AUDIO_BITRATE, OBS_AUDIO_CODEC,
-        OBS_AUDIO_CODEC_NAME, OBS_AUDIO_PARAMS, OBS_CHAPTER_LIST, OBS_CONTAINER_FPS, OBS_CORE_IDLE,
-        OBS_DECODER_DROPPED, OBS_DISPLAY_SWAPCHAIN, OBS_DURATION, OBS_EOF_REACHED,
-        OBS_ESTIMATED_VF_FPS, OBS_HWDEC_CURRENT, OBS_PAUSE, OBS_PAUSED_FOR_CACHE,
-        OBS_SECONDARY_SID, OBS_SID, OBS_SPEED, OBS_TIME_POS, OBS_TRACK_LIST, OBS_VIDEO_BITRATE,
-        OBS_VIDEO_CODEC, OBS_VIDEO_PARAMS, OBS_VO_CONFIGURED, OBS_VO_DROPPED, PROGRESS_INTERVAL,
-        REPLY_RELOAD_VIDEO, REPLY_SET_HWDEC, Shared, apply_video_quality, emit_progress_to_host,
-        emit_to_host, ensure_disc_track_languages, notify_host_state,
+        OBS_AUDIO_CODEC_NAME, OBS_AUDIO_OUT_PARAMS, OBS_AUDIO_PARAMS, OBS_CHAPTER_LIST,
+        OBS_CONTAINER_FPS, OBS_CORE_IDLE, OBS_DECODER_DROPPED, OBS_DISPLAY_SWAPCHAIN,
+        OBS_DURATION, OBS_EOF_REACHED, OBS_ESTIMATED_VF_FPS, OBS_HWDEC_CURRENT, OBS_PAUSE,
+        OBS_PAUSED_FOR_CACHE, OBS_SECONDARY_SID, OBS_SID, OBS_SPEED, OBS_TIME_POS, OBS_TRACK_LIST,
+        OBS_VIDEO_BITRATE, OBS_VIDEO_CODEC, OBS_VIDEO_PARAMS, OBS_VO_CONFIGURED, OBS_VO_DROPPED,
+        PROGRESS_INTERVAL, REPLY_RELOAD_VIDEO, REPLY_SET_HWDEC, Shared, apply_video_quality,
+        emit_progress_to_host, emit_to_host, ensure_disc_track_languages, notify_host_state,
     },
     subtitles::execute_track_actions,
 };
@@ -140,6 +140,7 @@ fn handle_file_loaded(shared: &Arc<Shared>) {
     }
     let hwdec_current = api.get_prop_str(ctx, "hwdec-current").unwrap_or_default();
     let video_codec = api.get_prop_str(ctx, "video-codec");
+    let audio_out_params = api.get_prop_node_json(ctx, "audio-out-params");
 
     let (should_emit_load, tracks_json, chapters_json, info_json, chosen_vid, auto_actions) = {
         let mut st = shared.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -152,6 +153,9 @@ fn handle_file_loaded(shared: &Arc<Shared>) {
             && !vc.is_empty()
         {
             st.info.telemetry.video_codec = vc;
+        }
+        if let Some(aop) = audio_out_params {
+            st.info.telemetry.audio_out_params = aop;
         }
         if let Some(mut list) = parsed_tracks.take() {
             if let Some(langs) = st.disc_track_languages.as_ref() {
@@ -650,6 +654,16 @@ fn handle_property_change(shared: &Arc<Shared>, obs_id: u64, data: *mut c_void) 
         OBS_AUDIO_PARAMS if prop.format == MPV_FORMAT_NODE && !prop.data.is_null() => {
             let val = unsafe { node_to_json(&*(prop.data as *const mpv_node)) };
             update_info(shared, |st| st.info.telemetry.audio_params = val);
+        }
+        OBS_AUDIO_OUT_PARAMS => {
+            let val = if prop.format == MPV_FORMAT_NODE && !prop.data.is_null() {
+                unsafe { node_to_json(&*(prop.data as *const mpv_node)) }
+            } else if prop.format == MPV_FORMAT_NONE {
+                serde_json::Value::Null
+            } else {
+                return;
+            };
+            update_info(shared, |st| st.info.telemetry.audio_out_params = val);
         }
         OBS_HWDEC_CURRENT => {
             let next = if prop.format == MPV_FORMAT_STRING && !prop.data.is_null() {

@@ -35,8 +35,8 @@ use crate::{
         ffi::{self, MPV_ERROR_SUCCESS, MpvApi, mpv_handle},
         host::{LoadRequest, PlayerHost},
         state::{
-            self, DecoderMode, ExternalSub, QualityPref, ResizeMode, SubtitleStyle, TrackPrefs,
-            clamp_delay, clamp_rate,
+            self, AudioPassthroughPref, DecoderMode, ExternalSub, HostPassthroughSupport,
+            QualityPref, ResizeMode, SubtitleStyle, TrackPrefs, clamp_delay, clamp_rate,
         },
         tracks,
     },
@@ -72,6 +72,7 @@ impl MpvEngine {
         let sub_cache_dir = cache_dir.join("ntv-subs");
         let _ = fs::create_dir_all(&sub_cache_dir);
 
+        let initial_passthrough = host.initial_passthrough_support();
         let shared = Arc::new(Shared {
             api,
             handle: SendHandle(raw_handle),
@@ -86,7 +87,7 @@ impl MpvEngine {
                 }),
                 Condvar::new(),
             ),
-            state: Mutex::new(EngineState::new(display_hdr)),
+            state: Mutex::new(EngineState::new(display_hdr, initial_passthrough)),
         });
 
         let thread_shared = Arc::clone(&shared);
@@ -191,7 +192,8 @@ impl MpvEngine {
             paused,
             rate,
             decoder_mode,
-            audio_night_mode,
+            audio_spdif,
+            audio_af,
             sub_delay,
             audio_delay,
             reset_vo,
@@ -229,6 +231,14 @@ impl MpvEngine {
             st.quality_applied_for_load = false;
             st.last_selected_vid = None;
             st.video_reload_pending = 0;
+            let load_rate = if req.live { 1.0 } else { st.rate };
+            let spdif = state::resolve_audio_spdif(
+                &st.audio_passthrough,
+                &st.host_passthrough_support,
+                load_rate,
+            );
+            let af = st.effective_audio_af(&spdif);
+            st.applied_audio_spdif = spdif.clone();
             let info = st.info.emit_initial();
             let tr = tracks::build_tracks_event(&st.tracks, &st.external_subs).to_string();
             let ch = tracks::build_chapters_event(&st.chapters).to_string();
@@ -239,9 +249,10 @@ impl MpvEngine {
                 tr,
                 ch,
                 st.effective_paused(),
-                if req.live { 1.0 } else { st.rate },
+                load_rate,
                 st.decoder_mode,
-                st.audio_night_mode,
+                spdif,
+                af,
                 st.subtitle_delay,
                 st.audio_delay,
                 reset_vo,
@@ -273,11 +284,10 @@ impl MpvEngine {
                 "hwdec",
                 decoder_mode.mpv_hwdec_for(self.shared.host.auto_hwdec()),
             );
-            self.shared.api.set_prop_str_async(
-                ctx,
-                "af",
-                state::audio_night_mode_af(audio_night_mode),
-            );
+            self.shared
+                .api
+                .set_prop_str_async(ctx, "audio-spdif", &audio_spdif);
+            self.shared.api.set_prop_str_async(ctx, "af", audio_af);
             self.shared
                 .api
                 .set_prop_f64_async(ctx, "sub-delay", sub_delay);
@@ -470,14 +480,20 @@ impl MpvEngine {
     }
 
     pub(crate) fn set_rate(&self, rate: f64) {
+        if self.shared.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
         let clamped = clamp_rate(rate);
-        {
+        let spdif_update = {
             let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
             st.rate = clamped;
+            st.reconcile_audio_spdif()
+        };
+        let ctx = self.shared.handle.0;
+        self.shared.api.set_prop_f64_async(ctx, "speed", clamped);
+        if let Some((spdif, af, should_reload)) = spdif_update {
+            self.apply_audio_spdif_update(&spdif, af, should_reload);
         }
-        self.shared
-            .api
-            .set_prop_f64_async(self.shared.handle.0, "speed", clamped);
     }
 
     pub(crate) fn set_resize_mode(&self, mode: &str) {
@@ -637,18 +653,82 @@ impl MpvEngine {
     }
 
     pub(crate) fn set_audio_night_mode(&self, enabled: bool) {
-        {
+        if self.shared.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        let af = {
             let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.audio_night_mode == enabled {
                 return;
             }
             st.audio_night_mode = enabled;
+            st.effective_audio_af(&st.applied_audio_spdif)
+        };
+        self.shared
+            .api
+            .set_prop_str_async(self.shared.handle.0, "af", af);
+    }
+
+    /// Updates user audio passthrough preference (`{ mode, codecs }`), reconciling `audio-spdif` and `af`.
+    pub(crate) fn set_audio_passthrough(&self, json_str: &str) {
+        if self.shared.shutting_down.load(Ordering::Acquire) {
+            return;
         }
-        self.shared.api.set_prop_str_async(
-            self.shared.handle.0,
-            "af",
-            state::audio_night_mode_af(enabled),
-        );
+        let pref = AudioPassthroughPref::parse_json(json_str);
+        let spdif_update = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.audio_passthrough == pref {
+                return;
+            }
+            st.audio_passthrough = pref;
+            st.reconcile_audio_spdif()
+        };
+        if let Some((spdif, af, should_reload)) = spdif_update {
+            self.apply_audio_spdif_update(&spdif, af, should_reload);
+        }
+    }
+
+    /// Updates host-probed HDMI/digital passthrough codecs (Android `AudioPassthroughProbe`),
+    /// reconciling `audio-spdif`, `af`, and `StreamInfo.audioPassthroughCapabilities`.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) fn set_host_passthrough_codecs(&self, json_str: &str) {
+        if self.shared.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        let codecs = state::parse_passthrough_codec_list_json(json_str);
+        let next_support = HostPassthroughSupport::Probed(codecs);
+        let (spdif_update, info_opt) = {
+            let mut st = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            let caps = next_support.display_capabilities();
+            st.host_passthrough_support = next_support;
+            st.info.telemetry.audio_passthrough_capabilities = caps;
+            let spdif_update = st.reconcile_audio_spdif();
+            let info_opt = if st.has_media {
+                st.info.emit_immediate()
+            } else {
+                None
+            };
+            (spdif_update, info_opt)
+        };
+        if let Some((spdif, af, should_reload)) = spdif_update {
+            self.apply_audio_spdif_update(&spdif, af, should_reload);
+        }
+        if let Some(info) = info_opt {
+            emit_to_host(&self.shared, "info", &info);
+        }
+    }
+
+    fn apply_audio_spdif_update(&self, spdif: &str, af: &str, should_reload: bool) {
+        let ctx = self.shared.handle.0;
+        self.shared
+            .api
+            .set_prop_str_async(ctx, "audio-spdif", spdif);
+        self.shared.api.set_prop_str_async(ctx, "af", af);
+        if should_reload {
+            self.shared
+                .api
+                .command_async_args(ctx, &["audio-reload"]);
+        }
     }
 
     pub(crate) fn seek(&self, seconds: f64) {

@@ -19,8 +19,8 @@ use crate::mpv::{
     },
     host::{PlaybackSnapshot, PlayerHost},
     state::{
-        self, DecoderMode, ExternalSub, QualityPref, ResizeMode, SubtitleStyle, TrackPrefs,
-        subtitle_margin_y,
+        self, AudioPassthroughPref, DecoderMode, ExternalSub, HostPassthroughSupport, QualityPref,
+        ResizeMode, SubtitleStyle, TrackPrefs, subtitle_margin_y,
     },
     tracks::{AutoTrackState, Chapter, InfoEmitter, MpvTrack},
 };
@@ -56,6 +56,7 @@ pub(super) const OBS_SECONDARY_SID: u64 = 22;
 pub(super) const OBS_CHAPTER_LIST: u64 = 23;
 pub(super) const OBS_DISPLAY_SWAPCHAIN: u64 = 24;
 pub(super) const OBS_VO_CONFIGURED: u64 = 25;
+pub(super) const OBS_AUDIO_OUT_PARAMS: u64 = 26;
 
 // Async set_property reply_userdata tags (dispatched on MPV_EVENT_SET_PROPERTY_REPLY).
 pub(super) const REPLY_SET_HWDEC: u64 = 101;
@@ -82,6 +83,9 @@ pub(super) struct EngineState {
     pub(super) subtitle_style: SubtitleStyle,
     pub(super) track_prefs: TrackPrefs,
     pub(super) audio_night_mode: bool,
+    pub(super) audio_passthrough: AudioPassthroughPref,
+    pub(super) host_passthrough_support: HostPassthroughSupport,
+    pub(super) applied_audio_spdif: String,
     pub(super) subtitle_delay: f64,
     pub(super) audio_delay: f64,
     pub(super) subtitle_inset_px: f64,
@@ -123,8 +127,12 @@ pub(super) struct EngineState {
 }
 
 impl EngineState {
-    pub(super) fn new(display_hdr: Vec<String>) -> Self {
-        let info = InfoEmitter::new(display_hdr);
+    pub(super) fn new(
+        display_hdr: Vec<String>,
+        host_passthrough_support: HostPassthroughSupport,
+    ) -> Self {
+        let capabilities = host_passthrough_support.display_capabilities();
+        let info = InfoEmitter::new(display_hdr, capabilities);
         Self {
             user_paused: false,
             transient_paused: false,
@@ -138,6 +146,9 @@ impl EngineState {
             subtitle_style: SubtitleStyle::default(),
             track_prefs: TrackPrefs::default(),
             audio_night_mode: false,
+            audio_passthrough: AudioPassthroughPref::default(),
+            host_passthrough_support,
+            applied_audio_spdif: String::new(),
             subtitle_delay: 0.0,
             audio_delay: 0.0,
             subtitle_inset_px: 0.0,
@@ -189,6 +200,33 @@ impl EngineState {
         };
         let scale = if self.ducked { 0.2 } else { 1.0 };
         base * 100.0 * scale
+    }
+
+    /// Computes effective `audio-spdif` for the current passthrough pref, host capabilities, and rate.
+    pub(super) fn effective_audio_spdif(&self) -> String {
+        state::resolve_audio_spdif(
+            &self.audio_passthrough,
+            &self.host_passthrough_support,
+            self.rate,
+        )
+    }
+
+    /// Computes effective `af` (night-mode `dynaudnorm` bypassed whenever `spdif` is non-empty).
+    pub(super) fn effective_audio_af(&self, spdif: &str) -> &'static str {
+        state::effective_audio_night_mode_af(self.audio_night_mode, spdif)
+    }
+
+    /// Reconciles `applied_audio_spdif` against current state, returning `(spdif, af, should_reload)`
+    /// only when the effective `audio-spdif` string changed.
+    pub(super) fn reconcile_audio_spdif(&mut self) -> Option<(String, &'static str, bool)> {
+        let next_spdif = self.effective_audio_spdif();
+        if next_spdif == self.applied_audio_spdif {
+            return None;
+        }
+        self.applied_audio_spdif = next_spdif.clone();
+        let next_af = self.effective_audio_af(&next_spdif);
+        let should_reload = self.has_media && self.load_reported;
+        Some((next_spdif, next_af, should_reload))
     }
 
     /// Recomputes `sub-margin-y` from `subtitle_inset_px` and `view_height_px`, returning
@@ -357,6 +395,12 @@ pub(super) fn register_observers(api: &MpvApi, ctx: *mut mpv_handle, observe_vo:
     api.observe(ctx, OBS_TRACK_LIST, "track-list", MPV_FORMAT_NODE);
     api.observe(ctx, OBS_VIDEO_PARAMS, "video-params", MPV_FORMAT_NODE);
     api.observe(ctx, OBS_AUDIO_PARAMS, "audio-params", MPV_FORMAT_NODE);
+    api.observe(
+        ctx,
+        OBS_AUDIO_OUT_PARAMS,
+        "audio-out-params",
+        MPV_FORMAT_NODE,
+    );
     api.observe(ctx, OBS_HWDEC_CURRENT, "hwdec-current", MPV_FORMAT_STRING);
     api.observe(ctx, OBS_VIDEO_CODEC, "video-codec", MPV_FORMAT_STRING);
     api.observe(
@@ -534,7 +578,10 @@ mod tests {
 
     #[test]
     fn engine_state_is_playing_and_snapshot_semantics() {
-        let mut st = EngineState::new(vec!["HDR10".to_owned()]);
+        let mut st = EngineState::new(
+            vec!["HDR10".to_owned()],
+            HostPassthroughSupport::NegotiatedByAo,
+        );
         assert!(!st.is_playing());
         assert!(!st.effective_paused());
 
@@ -573,7 +620,7 @@ mod tests {
 
     #[test]
     fn effective_volume_combines_clamping_and_ducking() {
-        let mut st = EngineState::new(Vec::new());
+        let mut st = EngineState::new(Vec::new(), HostPassthroughSupport::NegotiatedByAo);
         assert_eq!(st.effective_volume_pct(), 100.0);
         st.ducked = true;
         assert_eq!(st.effective_volume_pct(), 20.0);
@@ -593,7 +640,7 @@ mod tests {
 
     #[test]
     fn recompute_sub_margin_y_tracks_initial_view_height_and_deduplicates() {
-        let mut st = EngineState::new(Vec::new());
+        let mut st = EngineState::new(Vec::new(), HostPassthroughSupport::NegotiatedByAo);
         // With uninitialized height (0), inset stays at baseline 22 (no change).
         st.subtitle_inset_px = 180.0;
         assert_eq!(st.recompute_sub_margin_y(), None);
@@ -608,5 +655,54 @@ mod tests {
         // Clearing inset returns back to baseline 22.
         st.subtitle_inset_px = 0.0;
         assert_eq!(st.recompute_sub_margin_y(), Some(22));
+    }
+
+    #[test]
+    fn reconcile_audio_spdif_handles_mode_hotplug_rate_and_night_mode() {
+        let mut st = EngineState::new(
+            Vec::new(),
+            HostPassthroughSupport::Probed(Vec::new()),
+        );
+        st.audio_night_mode = true;
+        st.has_media = true;
+        st.load_reported = true;
+
+        // Auto with no probed HDMI sink stays PCM ("") -> no change.
+        st.audio_passthrough = AudioPassthroughPref::parse_json(r#"{"mode":"auto"}"#);
+        assert_eq!(st.reconcile_audio_spdif(), None);
+
+        // HDMI hot-plug announces AC-3 + DTS -> engages spdif, bypasses night-mode af, triggers reload.
+        st.host_passthrough_support = HostPassthroughSupport::Probed(vec![
+            state::AudioPassthroughCodec::Ac3,
+            state::AudioPassthroughCodec::Dts,
+        ]);
+        assert_eq!(
+            st.reconcile_audio_spdif(),
+            Some(("ac3,dts".to_owned(), "", true))
+        );
+        // Reconciling again with identical effective value is a no-op.
+        assert_eq!(st.reconcile_audio_spdif(), None);
+
+        // Changing playback speed to 1.5x automatically drops spdif and restores night-mode af.
+        st.rate = 1.5;
+        assert_eq!(
+            st.reconcile_audio_spdif(),
+            Some((String::new(), state::NIGHT_MODE_AUDIO_FILTER, true))
+        );
+
+        // Returning speed to 1.0x re-engages spdif and suppresses night-mode af again.
+        st.rate = 1.0;
+        assert_eq!(
+            st.reconcile_audio_spdif(),
+            Some(("ac3,dts".to_owned(), "", true))
+        );
+
+        // Unplugging HDMI before media loads updates spdif without triggering audio-reload.
+        st.load_reported = false;
+        st.host_passthrough_support = HostPassthroughSupport::Probed(Vec::new());
+        assert_eq!(
+            st.reconcile_audio_spdif(),
+            Some((String::new(), state::NIGHT_MODE_AUDIO_FILTER, false))
+        );
     }
 }

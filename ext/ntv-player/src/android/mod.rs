@@ -105,11 +105,12 @@ impl NativeComponent for Player {
         }
         let view = self.view.as_obj();
         match name {
-            "media" | "subtitleStyle" | "trackPrefs" | "session" | "cast" => {
+            "media" | "subtitleStyle" | "trackPrefs" | "audioPassthrough" | "session" | "cast" => {
                 let method = match name {
                     "media" => "setMedia",
                     "subtitleStyle" => "setSubtitleStyle",
                     "trackPrefs" => "setTrackPrefs",
+                    "audioPassthrough" => "setAudioPassthrough",
                     "session" => "setSession",
                     _ => "setCast",
                 };

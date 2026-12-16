@@ -11,7 +11,7 @@
 // Subtitles are drawn natively (bitmap subtitles, the source's styling) and TSX only gives the height to keep clear (subtitleInset).
 import { nativeComponent } from "nsh";
 import type { CastState, PlayMedia } from "ntv-player";
-import type { DecoderMode, Quality, ResizeMode, TrackPrefs } from "../store/player-prefs";
+import type { AudioPassthrough, DecoderMode, Quality, ResizeMode, TrackPrefs } from "../store/player-prefs";
 
 export interface VideoPlayerProps {
   /** This episode; null stops it. */
@@ -36,6 +36,8 @@ export interface VideoPlayerProps {
   trackPrefs?: TrackPrefs;
   /** Enables dynamic range compression (`dynaudnorm`) for night-mode audio leveling; false by default. */
   audioNightMode?: boolean;
+  /** Audio bitstream passthrough preference (`off` / `auto` / `custom` with selected codecs). */
+  audioPassthrough?: AudioPassthrough;
   /** The now-playing information (shown in the media notification and on the lock screen); null means none, so the notification goes away and there is no background playback. */
   session?: PlaybackInfo | null;
   /** The casting TV's state, shown in the notification and on the lock screen and controlling the TV; null for local playback. */
@@ -124,10 +126,20 @@ export interface StreamInfo {
     bitrate: number;
     decoder: string;
   } | null;
-  audio: { codec: string; channels: string; sampleRate: number; bitrate: number; decoder: string } | null;
+  audio: {
+    codec: string;
+    channels: string;
+    sampleRate: number;
+    bitrate: number;
+    decoder: string;
+    /** Whether libmpv is actively outputting an IEC 61937 bitstream passthrough stream (`spdif-*`). */
+    passthrough?: boolean;
+  } | null;
   droppedFrames: number;
   /** The HDR the screen supports (Dolby Vision, HDR10, HLG, HDR10+); empty when none. */
   displayHdr: string[];
+  /** HDMI/digital passthrough codecs detected on the host (e.g. `["AC-3", "E-AC-3", "DTS"]`); empty when unavailable/unprobed. */
+  audioPassthroughCapabilities?: string[];
 }
 
 /** OpenSubtitles 64-bit hash of the current seekable single-file stream (first 64 KiB + last 64 KiB + byte length). */
@@ -178,6 +190,7 @@ export const VideoPlayer = nativeComponent<VideoPlayerProps, VideoPlayerEvents>(
     "subtitleStyle",
     "trackPrefs",
     "audioNightMode",
+    "audioPassthrough",
     "session",
     "cast",
   ],

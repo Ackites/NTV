@@ -24,6 +24,7 @@ pub(super) struct PendingProps {
     pub(super) subtitle_style_json: String,
     pub(super) track_prefs_json: String,
     pub(super) audio_night_mode: bool,
+    pub(super) audio_passthrough_json: String,
     pub(super) volume: f64,
     pub(super) muted: bool,
 }
@@ -43,6 +44,7 @@ impl Default for PendingProps {
             subtitle_style_json: String::new(),
             track_prefs_json: String::new(),
             audio_night_mode: false,
+            audio_passthrough_json: String::new(),
             volume: 1.0,
             muted: false,
         }
@@ -54,6 +56,14 @@ pub(super) fn parse_media_prop(value: Option<&JsonValue>) -> Option<PlayMedia> {
     let obj = value.filter(|v| v.is_object())?;
     let parsed: PlayMedia = serde_json::from_value(obj.clone()).ok()?;
     (!parsed.url.trim().is_empty()).then_some(parsed)
+}
+
+/// Encodes an optional JSON object prop (e.g. `subtitleStyle`, `trackPrefs`, `audioPassthrough`)
+/// into a JSON string, or an empty string when absent or non-object.
+pub(super) fn encode_object_prop(value: Option<&JsonValue>) -> String {
+    value
+        .filter(|v| v.is_object())
+        .map_or_else(String::new, JsonValue::to_string)
 }
 
 /// Parses the `quality` prop (`"auto"`, `"highest"`, or positive pixel height).
@@ -310,6 +320,19 @@ mod tests {
         assert_eq!(parse_level_arg(&json!([0.75])), Some(0.75));
         assert_eq!(parse_bool_arg(&json!([true])), Some(true));
         assert_eq!(parse_bool_arg(&json!({ "muted": false })), Some(false));
+
+        assert_eq!(encode_object_prop(None), "");
+        assert_eq!(encode_object_prop(Some(&json!(null))), "");
+        assert_eq!(encode_object_prop(Some(&json!("bad"))), "");
+        let encoded_passthrough = encode_object_prop(Some(&json!({
+            "mode": "custom",
+            "codecs": ["ac3", "dts"]
+        })));
+        assert_eq!(
+            serde_json::from_str::<JsonValue>(&encoded_passthrough).unwrap(),
+            json!({ "mode": "custom", "codecs": ["ac3", "dts"] })
+        );
+        assert!(PendingProps::default().audio_passthrough_json.is_empty());
     }
 
     #[test]
