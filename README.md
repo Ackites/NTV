@@ -9,16 +9,16 @@
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white">
   <img alt="Android TV" src="https://img.shields.io/badge/Android_TV-Leanback-0f9d58?style=flat-square&logo=android&logoColor=white">
   <img alt="Windows 10+" src="https://img.shields.io/badge/Windows-10%2B-0078d4?style=flat-square&logo=windows&logoColor=white">
-  <img alt="nsh 0.9.0" src="https://img.shields.io/badge/nsh-0.9.0-5ee37e?style=flat-square">
+  <img alt="nsh 0.10.0" src="https://img.shields.io/badge/nsh-0.10.0-5ee37e?style=flat-square">
 </p>
 
 <p align="center">
   English · <a href="README.zh-CN.md">中文</a>
 </p>
 
-A cross-platform media player and video-on-demand aggregator for **Android phones, tablets, Android TV / set-top boxes, and Windows desktop**. The app itself is a **minimal framework** (adaptive shells, the player, playback history and favorites, its own design system, the plugin runtime) and **the media library, playback sources, web play page resolution and UI themes are all provided by plugins**: the built-in Douban and TMDB (media library), Apple CMS, WebDAV and SMB shares (playback sources) and Liquid Glass (theme) are scripts just like third-party ones, alongside Stremio v3 addons and direct BitTorrent / link playback — subscribe by URL or paste a script without changing the app.
+A cross-platform media player and video-on-demand aggregator for **Android phones, tablets, Android TV / set-top boxes, and Windows desktop**. The app itself is a **minimal framework** (adaptive shells, the player, playback history and favorites, its own design system, the plugin runtime) and **the media library, playback sources, web play page resolution and UI themes are all extensible via plugins**: the built-in Douban and TMDB (media library) and Apple CMS, WebDAV and SMB shares (playback sources) are scripts just like third-party ones, alongside Stremio v3 addons and direct BitTorrent / link playback — subscribe by URL or paste a script without changing the app.
 
-Built on [Native Shell (NSH)](https://github.com/longbridge/nsh) **0.9.0 stable** in TSX + nshm (mixed) mode: the UI in TSX, the plugin runtime, SMB client, BitTorrent engine and unified LGPL `libmpv` player in Rust nshm. Plugins are JavaScript files executed in a QuickJS sandbox (the same engine nsh runs the UI with).
+Built on [Native Shell (NSH)](https://github.com/longbridge/nsh) **0.10.0 stable** in TSX + nshm (mixed) mode: the UI in TSX, the plugin runtime, SMB client, BitTorrent engine and unified LGPL `libmpv` player in Rust nshm. Plugins are JavaScript files executed in a QuickJS sandbox (the same engine nsh runs the UI with).
 
 ## Download
 
@@ -47,7 +47,7 @@ Media information from [Douban](https://movie.douban.com); the clip playing is [
 
 | | |
 |---|---|
-| **Plugins & Stremio** | The media library, playback sources, web page resolution and themes are plugins; subscribe by URL, plugin repository or paste a script (6 built in), plus native Stremio v3 addons (catalog, meta, stream, subtitle, and WebView configuration) |
+| **Plugins & Stremio** | The media library, playback sources, web page resolution and themes are plugins; subscribe by URL, plugin repository or paste a script (5 built in), plus native Stremio v3 addons (catalog, meta, stream, subtitle, and WebView configuration) |
 | **Unified `libmpv` & HDMI passthrough** | Cross-platform LGPL `libmpv` + `libplacebo` engine (hardware-first decode with `dav1d`/FFmpeg fallback and manual software toggle): 22 video containers, Blu-ray (`BDMV`, `.mpls` multi-clip ISOs) & unencrypted DVD ISOs, HDR10 / HLG / Dolby Vision, interactive chapter bar, dual subtitles (`libass`, PGS / VobSub / DVB, 9 external formats with CJK charset detection), and **HDMI / WASAPI audio passthrough** (`AC-3`, `E-AC-3`, `DTS`, `DTS-HD`, `TrueHD`) with hot-plug probing and automatic PCM fallback when speed ≠ 1× |
 | **BitTorrent & Open Link** | Play local files (drag & drop or picker), HTTP / HLS / DASH URLs, `.torrent` files and `magnet:` links directly via the embedded Rust BitTorrent engine or an external TorrServer |
 | **Your own storage & unified wall** | WebDAV directories and pure-Rust SMB shares as playback sources (multiple NAS boxes and accounts at once, automatic subtitle pairing), scraped into one unified poster wall across cloud drives, WebDAV and SMB; long-press fixes a wrong match |
@@ -68,7 +68,7 @@ NTV is a player and a plugin framework: it ships no video and points to no sourc
 Windows, macOS and Linux work alike; the whole environment (Rust, MSVC tools on Windows, Android SDK + JDK 17 for Android, Node 22+) is described in [docs/development.md](docs/development.md).
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh   # nsh 0.9.0 on macOS and Linux (Windows: docs/development.md)
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.10.0 sh   # nsh 0.10.0 on macOS and Linux (Windows: docs/development.md)
 nsh component add android                                       # its Android runtime (when targeting Android)
 
 node tools/rust-lock.mjs                 # pin .nsh/ build workspaces to Cargo.lock
@@ -115,7 +115,7 @@ NTV/
 └── ext/
     ├── ntv-i18n/            # the Rust crates' texts in the language the app shows (the language setting and a locales/ reader)
     ├── ntv-smb/             # the SMB client (pure Rust smb2): the connection pool shared by plugin directory listings and player file reads
-    ├── ntv-native/          # the plugin runtime nshm: manifests, extension points, the QuickJS sandbox and host capabilities; plugins/ holds the built-in plugins (Douban, TMDB, Liquid Glass, Apple CMS, WebDAV, SMB)
+    ├── ntv-native/          # the plugin runtime nshm: manifests, extension points, the QuickJS sandbox and host capabilities; plugins/ holds the built-in plugins (Douban, TMDB, Apple CMS, WebDAV, SMB)
     ├── ntv-torrent/         # embedded Rust BitTorrent streaming engine (local HTTP byte-range server for .torrent / magnet: playback)
     └── ntv-player/          # cross-platform player nshm (`ntv.player`): unified LGPL libmpv engine (Android SurfaceView + Windows D3D11 DirectComposition), HDMI / WASAPI audio passthrough, Android TV Leanback manifest & banner, ad stripping, background playback, Media3 offline downloads & cache, DLNA casting, parallel ranged transfer (transfer/)
 ```

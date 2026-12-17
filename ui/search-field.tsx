@@ -1,10 +1,10 @@
 // Search input shared by TabletHome (expandable frosted-glass capsule) and DesktopTitleBar
-// (borderless title-bar input with instant inline clear button and Ctrl+F / Ctrl+K focus; focus shows as a fill tone shift, never a ring).
+// (borderless title-bar input anchored on the left, expanding smoothly from 200px to 300px on focus/input via spring layout animation with instant inline clear button and Ctrl+F / Ctrl+K focus; focus shows as a fill tone shift, never a ring).
 import { effect, type InputRef, reduceMotion, untracked, View, type ViewRef } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "../lib/i18n";
 import { IconButton } from "./button";
-import { GlassBackdrop } from "./glass";
+import { glassSurfaceClass, glassSurfaceStyle } from "./glass";
 import { Icon } from "./icon";
 import { pressTransition } from "./interaction";
 import { FORM } from "./layout";
@@ -19,7 +19,7 @@ export function SearchField(props: {
   onSubmit: () => void;
   /** Optional inline clear handler (defaults to `onChange("")`); on desktop also exits active Search cleanly. */
   onClear?: () => void;
-  /** Tablet only: expanded fills the rest of its row and collapsed is a compact capsule. */
+  /** Expands width smoothly via spring layout animation (`200px ↔ 300px` on desktop; `144px ↔ flex-1` on tablet). */
   expanded: boolean;
   /** The user focused or tapped the field. */
   onExpand: () => void;
@@ -38,19 +38,17 @@ export function SearchField(props: {
   let input: InputRef | undefined;
   let first = true;
 
-  if (!desktop) {
-    effect(() => {
-      const expanded = props.expanded;
-      if (first) {
-        first = false;
-        return;
-      }
-      untracked(() => {
-        if (!reduceMotion()) frame?.animateLayout(EXPAND);
-        if (!expanded) input?.blur();
-      });
+  effect(() => {
+    const expanded = props.expanded;
+    if (first) {
+      first = false;
+      return;
+    }
+    untracked(() => {
+      if (!reduceMotion()) frame?.animateLayout(EXPAND);
+      if (!desktop && !expanded) input?.blur();
     });
-  }
+  });
 
   const showClear = () => (desktop ? !!props.value : props.expanded && !!props.value);
 
@@ -59,19 +57,18 @@ export function SearchField(props: {
       ref={(node) => (frame = node)}
       class={
         desktop
-          ? // Borderless 36pt capsule (4pt vertical breathing room inside 44pt top bar): rest, hover and focus are smooth fill steps.
-            "h-9 w-full justify-center rounded-full bg-input/80 hover:bg-input focus-within:bg-accent"
-          : "h-11 justify-center rounded-full"
+          ? // Borderless 36pt capsule (4pt vertical breathing room inside 44pt top bar): expands 200px -> 300px on focus/input, with smooth fill tone steps.
+            "h-9 justify-center rounded-full bg-input/80 hover:bg-input focus-within:bg-accent"
+          : `h-11 justify-center rounded-full ${glassSurfaceClass()}`
       }
       classList={{
+        "w-[200px]": desktop && !props.expanded,
+        "w-[300px]": desktop && props.expanded,
         "w-36": !desktop && !props.expanded,
         "flex-1": !desktop && props.expanded,
       }}
-      style={desktop ? pressTransition() : undefined}
+      style={desktop ? pressTransition() : glassSurfaceStyle({ interactive: true })}
     >
-      <If when={!desktop}>
-        <GlassBackdrop />
-      </If>
       <Input
         ref={(node) => {
           input = node;

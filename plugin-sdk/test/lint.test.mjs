@@ -126,7 +126,7 @@ test("a resolver's matched host is not reported as an unused @hosts", () => {
 const builtins = path.join(sdkDir, "..", "ext", "ntv-native", "plugins");
 const examples = path.join(sdkDir, "examples");
 for (const [dir, name] of [
-  ...["douban.js", "tmdb.js", "maccms.js", "webdav.js", "smb.js", "liquid-glass.js"].map((f) => [builtins, f]),
+  ...["douban.js", "tmdb.js", "maccms.js", "webdav.js", "smb.js"].map((f) => [builtins, f]),
   [path.join(examples, "quark", "src"), "index.js"],
 ]) {
   const file = path.join(dir, name);

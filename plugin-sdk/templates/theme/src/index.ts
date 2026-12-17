@@ -25,7 +25,7 @@ export const theme: NTV.Theme = {
         accent: "#0a84ff",
       },
       shape: { radius: 14, artworkRadius: 12 },
-      glass: { blur: 24 },
+      glass: { effect: "clear", interactive: true, blur: 24 },
     };
   },
 };

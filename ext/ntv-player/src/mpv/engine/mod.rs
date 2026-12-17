@@ -725,9 +725,7 @@ impl MpvEngine {
             .set_prop_str_async(ctx, "audio-spdif", spdif);
         self.shared.api.set_prop_str_async(ctx, "af", af);
         if should_reload {
-            self.shared
-                .api
-                .command_async_args(ctx, &["audio-reload"]);
+            self.shared.api.command_async_args(ctx, &["audio-reload"]);
         }
     }
 

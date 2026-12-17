@@ -30,7 +30,7 @@ interface ResolverSnapshot {
 
 let versionCounter = 0;
 
-const snapshot = computed<ResolverSnapshot>((prev) => {
+const snapshot = computed<ResolverSnapshot>((prev?: ResolverSnapshot) => {
   const prefs = state.get();
   const plugins = pluginsProviding("resolver");
   const disabledSet = new Set(prefs.disabled);

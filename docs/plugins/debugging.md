@@ -101,7 +101,7 @@ A plugin is purely functional ("give arguments, get JSON back"), which suits off
 | `src/infrastructure/script/host_tests.rs` | Host capabilities: `http.request`, redirects, body decoding (GBK), `util` (including `parseJson` with big integers), `storage` |
 | `src/application/source/maccms_tests.rs` | The built-in Apple CMS plugin against 18 real resource site samples: a fake resource site answering by `ac`, HTTP errors and network failures, GBK bodies |
 | `src/infrastructure/script/tests.rs` | The sandbox: functions inside the exported object are called with the object as `this`, config items are given by type, a missing export |
-| `src/application/builtins.rs` | The manifests of the built-in plugins; the Liquid Glass shader is checked with nsh's compiler |
+| `src/application/builtins.rs` | The manifests and behavior of the built-in plugins |
 
 To write a test for a new built-in plugin: save the real API responses into `tests/fixtures/<plugin>/`, write a `Fetcher` that answers by URL the way `source/webdav_tests.rs` does, and call the plugin through the use case functions such as `catalog::list` and `source::search`, asserting on the normalized result. Third-party plugins and the Quark example (`plugin-sdk/examples/quark/`) test offline against recorded fixtures with `ntvp test` (see `plugin-sdk/examples/quark/test/quark.test.mjs`).
 
@@ -113,8 +113,6 @@ cargo test                       # all host and built-in plugin tests
 **Type checking**: `node tools/check-plugins.mjs` checks the built-in plugins and the Quark example against [ntv-plugin.d.ts](../../plugin-sdk/ntv-plugin.d.ts) using `plugin-sdk/tsconfig.json` (with the native TypeScript compiler that `nsh check` downloads). When you change a host capability or a return value format, change `ntv-plugin.d.ts` too and this step tells you which plugins have to follow.
 
 **Headless UI tests**: `tests/*.test.tsx` use `open("../App.tsx", { storage, network })` (the entry relative to the test file) to preset subscriptions (`ntv.plugins.v1`), config items (`ntv.plugin-settings.v1`) and playback source instances (`ntv.instances.v1`), and to fake the network (keys are `"POST https://..."`, a bare URL is a GET), walking the whole flow from adding a plugin to playback. `nsh test` runs them too.
-
-**Shaders**: `nsh_core::shader::Shader::compile(source)` returns the compile error (line, column and reason), the same as on a device; the tests in `ext/ntv-native` already enable nsh-core's `shader` feature.
 
 ## Performance
 

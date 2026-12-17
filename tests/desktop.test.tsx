@@ -115,14 +115,11 @@ test("Desktop Settings hub & left-aligned headers: borderless two-column Setting
   await app.waitFor("label:搜索片名");
   const sidebarWidth = app.layout("id:desktop-sidebar")!.width;
 
-  // Library and History render titles in the top bar left aligned to the 32pt content gutter (no second title row below).
+  // Library root omits the redundant top-bar title while History renders its title on the top-bar left aligned to the 32pt content gutter.
   await app.press("片库");
   await app.waitFor("片库是空的");
   expect(app.count("role:button[返回]")).toBe(0);
-  const libHeader = app.layout("role:header[片库]");
-  expect(libHeader).not.toBeNull();
-  expect(libHeader!.x).toBe(sidebarWidth + 32);
-  expect(libHeader!.y).toBeLessThan(44);
+  expect(app.count("id:desktop-titlebar-title")).toBe(0);
 
   await app.press("播放历史");
   await app.waitFor("测试影片");
@@ -296,16 +293,13 @@ test("Desktop minimum window size (920x600) keeps sidebar and content layout int
   await app.waitFor("片库");
   await app.waitFor("设置");
   const sidebarBox = app.layout("id:desktop-sidebar");
-  const homeHeader = app.layout("role:header[首页]");
   const searchBox = app.layout("label:搜索片名");
   expect(sidebarBox).not.toBeNull();
-  expect(homeHeader).not.toBeNull();
   expect(searchBox).not.toBeNull();
   expect(sidebarBox!.width).toBeGreaterThanOrEqual(216);
-  // Title sits on the left of the top bar (32pt gutter) and SearchField sits cleanly on the right of the title.
-  expect(homeHeader!.x).toBe(sidebarBox!.width + 32);
-  expect(homeHeader!.y).toBeLessThan(44);
-  expect(searchBox!.x).toBeGreaterThan(homeHeader!.x + homeHeader!.width);
+  // Home omits the redundant top-bar title and anchors SearchField on the left (32pt content gutter) inside the 44pt top bar.
+  expect(app.count("id:desktop-titlebar-title")).toBe(0);
+  expect(searchBox!.x).toBe(sidebarBox!.width + 32);
   expect(searchBox!.y).toBeLessThan(44);
 });
 
@@ -660,7 +654,7 @@ test("Desktop sidebar root retention: Home -> Settings -> Library -> Home never 
 
   await app.waitFor("label:零闪烁影片");
   expect(homeFetchCount).toBe(1);
-  expect(app.layout("role:header[首页]")!.y).toBeLessThan(44);
+  expect(app.count("id:desktop-titlebar-title")).toBe(0);
 
   // Switch across Settings, Library, History, Favorites, Open Link and back to Home.
   await app.press("设置");
@@ -669,7 +663,7 @@ test("Desktop sidebar root retention: Home -> Settings -> Library -> Home never 
 
   await app.press("片库");
   await app.waitFor("片库是空的");
-  expect(app.layout("role:header[片库]")!.y).toBeLessThan(44);
+  expect(app.count("id:desktop-titlebar-title")).toBe(0);
 
   await app.press("打开链接");
   await app.waitFor("role:button[解析]");
@@ -678,11 +672,11 @@ test("Desktop sidebar root retention: Home -> Settings -> Library -> Home never 
   await app.press("首页");
   // Home stayed mounted: content is immediately present with zero extra home() fetch!
   expect(app.shows("label:零闪烁影片")).toBe(true);
-  expect(app.layout("role:header[首页]")!.y).toBeLessThan(44);
+  expect(app.count("id:desktop-titlebar-title")).toBe(0);
   expect(homeFetchCount).toBe(1);
 });
 
-test("Desktop top-bar title & trailing actions: shows on roots and pushed sub-pages, omitted on overlay MediaDetail", async () => {
+test("Desktop top-bar title & trailing actions: omitted on Home/Library roots and overlay MediaDetail, shown on other roots and pushed sub-pages", async () => {
   const app = await openApp({
     ...DESKTOP,
     storage: {
@@ -704,25 +698,37 @@ test("Desktop top-bar title & trailing actions: shows on roots and pushed sub-pa
   });
 
   await app.waitFor("label:肖申克的救赎");
-  // Home: title on left, SearchField on right inside the 44pt top bar.
-  const homeTitle = app.layout("id:desktop-titlebar-title");
+  const sidebarWidth = app.layout("id:desktop-sidebar")!.width;
+  // Home root: omits redundant top-bar title and places SearchField on the left aligned to the 32pt content spine.
+  expect(app.count("id:desktop-titlebar-title")).toBe(0);
   const searchBox = app.layout("label:搜索片名");
-  expect(homeTitle).not.toBeNull();
   expect(searchBox).not.toBeNull();
-  expect(homeTitle!.y).toBeLessThan(44);
-  expect(searchBox!.x).toBeGreaterThan(homeTitle!.x + homeTitle!.width);
+  expect(searchBox!.x).toBe(sidebarWidth + 32);
+  expect(searchBox!.y).toBeLessThan(44);
 
-  // Library with roots: title on left, SearchField + folder button on right inside the 44pt top bar.
+  // Library root with roots: SearchField sits on the left (32pt gutter), folder action stays on the right inside the 44pt top bar.
   await app.press("片库");
   await app.waitFor("role:button[片库目录]");
+  expect(app.count("id:desktop-titlebar-title")).toBe(0);
   const folderBtn = app.layout("role:button[片库目录]");
   const libSearch = app.layout("label:搜索片名");
   expect(folderBtn).not.toBeNull();
   expect(libSearch).not.toBeNull();
+  expect(libSearch!.x).toBe(sidebarWidth + 32);
   expect(folderBtn!.y).toBeLessThan(44);
-  expect(folderBtn!.x).toBeGreaterThan(libSearch!.x + libSearch!.width - 1);
+  expect(folderBtn!.x).toBeGreaterThan(libSearch!.x + libSearch!.width);
 
-  // Pushed LibraryFolders: [Back] + "片库目录" on top bar left, [+] on top bar right.
+  // Non-browse sidebar roots (e.g. Favorites) still display their top-bar title on the left.
+  await app.press("收藏");
+  await app.waitFor("还没有收藏");
+  const favTitle = app.layout("id:desktop-titlebar-title");
+  expect(favTitle).not.toBeNull();
+  expect(favTitle!.y).toBeLessThan(44);
+  expect(app.shows("role:header[收藏]")).toBe(true);
+
+  // Return to Library -> pushed LibraryFolders: [Back] + "片库目录" on top bar left, [+] on top bar right.
+  await app.press("片库");
+  await app.waitFor("role:button[片库目录]");
   await app.press("role:button[片库目录]");
   await app.waitFor("role:button[添加目录]");
   const backBtn = app.layout("id:desktop-titlebar-back");
@@ -792,9 +798,9 @@ test("Desktop sliding selection pills (native Tabs SidebarRail + hugging Segment
 
   // Settings rail shares its own native vertical `Tabs` indicator across both groups ("功能" and "其他");
   // CapabilityFilter & SegmentedControl hug their labels at 32pt height.
-  await desktop.press("role:tab[插件，6 个]");
+  await desktop.press("role:tab[插件，5 个]");
   await desktop.waitFor("role:tab[全部]");
-  expect(desktop.accessibility("role:tab[插件，6 个]")?.selected).toBe(true);
+  expect(desktop.accessibility("role:tab[插件，5 个]")?.selected).toBe(true);
   const allCapTab = desktop.layout("role:tab[全部]")!;
   expect(allCapTab.height).toBeGreaterThanOrEqual(30);
 
@@ -816,4 +822,16 @@ test("Desktop sliding selection pills (native Tabs SidebarRail + hugging Segment
   await reduced.press("role:tab[关于，版本 1.2.0]");
   await reduced.waitFor("开源许可");
   expect(reduced.accessibility("role:tab[关于，版本 1.2.0]")?.selected).toBe(true);
+});
+
+test("Desktop mouse back button (onAuxClick) pops pushed detail routes cleanly", async () => {
+  const app = await openApp({ ...DESKTOP, network: DOUBAN_NETWORK });
+  await app.waitFor("label:肖申克的救赎");
+
+  await app.press("label:肖申克的救赎");
+  await app.waitFor("id:desktop-titlebar-back");
+  // Auxiliary mouse Back button navigates back through DesktopShell's paneStack.
+  await app.press("id:desktop-titlebar", { button: "back" });
+  await app.waitFor("id:desktop-titlebar-back", { state: "gone" });
+  await app.waitFor("label:肖申克的救赎");
 });

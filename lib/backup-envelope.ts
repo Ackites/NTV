@@ -1,6 +1,6 @@
 // Versioned backup envelope creation, strict schema validation, secret stripping, and single-batch reactive restore.
 // Pure TypeScript domain module: imports every syncable store so the reactive registry in `store/persist.ts`
-// always knows all 16 syncable keys even before individual pages mount.
+// always knows all 17 syncable keys even before individual pages mount.
 import { batch, untracked } from "nsh";
 import { type PluginManifest, Plugins, Stremio } from "ntv-native";
 // Side-effect imports ensure every syncable store registers in `store/persist.ts` before snapshot/restore.
@@ -47,7 +47,7 @@ export const BACKUP_VERSION = 1 as const;
 /** Upper bound on accepted backup JSON payloads (matches native crypto/WebDAV 16 MiB cap). */
 export const MAX_BACKUP_JSON_BYTES = 16 * 1024 * 1024;
 
-/** Always-synced user data & configuration keys (13 keys). */
+/** Always-synced user data & configuration keys (14 keys). */
 export const ALWAYS_SYNCED_KEYS = [
   "ntv.history.v3",
   "ntv.favorites.v3",
@@ -59,6 +59,7 @@ export const ALWAYS_SYNCED_KEYS = [
   "ntv.catalog.v1",
   "ntv.resolvers.v1",
   "ntv.theme.v1",
+  "ntv.appearance.v1",
   "ntv.language.v1",
   "ntv.torrent-settings.v1",
   "ntv.library.v1",
@@ -71,7 +72,7 @@ export const SECRET_BEARING_KEYS = [
   "ntv.stremio-addons.v1",
 ] as const;
 
-/** Complete allowlist of all 16 syncable Storage keys. */
+/** Complete allowlist of all 17 syncable Storage keys. */
 export const SYNCABLE_STORE_KEYS = [...ALWAYS_SYNCED_KEYS, ...SECRET_BEARING_KEYS] as const;
 
 /** Device-local ephemeral keys that are NEVER exported or overwritten by backups. */

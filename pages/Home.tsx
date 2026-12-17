@@ -80,6 +80,7 @@ export function Home(props: { onReady?: () => void; topInset?: number }) {
             <Scroll
               horizontal
               scrollbar={false}
+              fadingEdgeLength={20}
               contentClass={tv ? `flex-row items-center gap-2 ${gutterX()} py-2` : `flex-row items-center gap-2 ${gutterX()}`}
             >
               <Each of={secondaryCatalogs()} key={(p) => p.manifest.id}>

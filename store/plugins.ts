@@ -59,7 +59,7 @@ const EMPTY_PLUGINS: Plugin[] = [];
  * Reuses existing third-party Plugin objects whenever `id`, `source`, and `url` match (O(1) pointer equality on source),
  * returning `prev` unchanged on metadata-only subscription updates (like `checkedAt`) so downstream computeds never fire.
  */
-const snapshot = computed<RegistrySnapshot>((prev) => {
+const snapshot = computed<RegistrySnapshot>((prev?: RegistrySnapshot) => {
   const lang = uiLanguage();
   const subs = allSubscriptions();
   const built = builtinsFor(lang);

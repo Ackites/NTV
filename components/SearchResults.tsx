@@ -387,7 +387,12 @@ function SearchSourceRow(props: {
           </View>
         }
       >
-        <Scroll horizontal scrollbar={false} contentClass={tv ? `flex-row gap-4 ${gutterX()} py-3` : `flex-row gap-3 ${gutterX()}`}>
+        <Scroll
+          horizontal
+          scrollbar={false}
+          fadingEdgeLength={24}
+          contentClass={tv ? `flex-row gap-4 ${gutterX()} py-3` : `flex-row gap-3 ${gutterX()}`}
+        >
           {props.children}
         </Scroll>
       </If>

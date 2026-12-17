@@ -659,10 +659,7 @@ mod tests {
 
     #[test]
     fn reconcile_audio_spdif_handles_mode_hotplug_rate_and_night_mode() {
-        let mut st = EngineState::new(
-            Vec::new(),
-            HostPassthroughSupport::Probed(Vec::new()),
-        );
+        let mut st = EngineState::new(Vec::new(), HostPassthroughSupport::Probed(Vec::new()));
         st.audio_night_mode = true;
         st.has_media = true;
         st.load_reported = true;

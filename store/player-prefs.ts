@@ -189,7 +189,7 @@ export function toggleAudioPassthroughCodec(codec: AudioPassthroughCodec) {
 }
 
 /** Audio passthrough preference handed to the native player (memoized object reference). */
-export const audioPassthrough = computed<AudioPassthrough>((prev) => {
+export const audioPassthrough = computed<AudioPassthrough>((prev?: AudioPassthrough) => {
   const cur = state.get().audioPassthrough;
   if (
     prev &&
@@ -203,14 +203,14 @@ export const audioPassthrough = computed<AudioPassthrough>((prev) => {
 });
 
 /** The subtitle style handed to the player: the font multiplier and whether the background is translucent (memoized object reference). */
-export const subtitleStyle = computed<{ scale: number; box: boolean }>((prev) => {
+export const subtitleStyle = computed<{ scale: number; box: boolean }>((prev?: { scale: number; box: boolean }) => {
   const { subtitleSize: size, subtitleBox: box } = state.get();
   const scale = SUBTITLE_SIZES.find((s) => s.size === size)?.scale ?? 1;
   return prev && prev.scale === scale && prev.box === box ? prev : { scale, box };
 });
 
 /** Track language auto-selection preferences handed to the native player (memoized object reference). */
-export const trackPrefs = computed<TrackPrefs>((prev) => {
+export const trackPrefs = computed<TrackPrefs>((prev?: TrackPrefs) => {
   const { audioLang: a, subtitleLang: s, secondarySubtitleLang: s2 } = state.get();
   return prev && prev.audioLang === a && prev.subtitleLang === s && prev.secondarySubtitleLang === s2
     ? prev

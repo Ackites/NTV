@@ -44,7 +44,7 @@ export function CapabilityFilter(props: {
       ...shown().map((c) => ({ id: c as string, label: capabilityLabel(c) })),
     ]);
     return (
-      <Scroll horizontal scrollbar={false} class="-m-1" contentClass="flex-row p-1">
+      <Scroll horizontal scrollbar={false} fadingEdgeLength={16} class="-m-1" contentClass="flex-row p-1">
         <SegmentedControl
           label={t("plugins.capability.filter")}
           hug
@@ -57,7 +57,7 @@ export function CapabilityFilter(props: {
     );
   }
   return (
-    <Scroll horizontal scrollbar={false} class="-mx-4" contentClass="flex-row gap-2 px-4">
+    <Scroll horizontal scrollbar={false} fadingEdgeLength={20} class="-mx-4" contentClass="flex-row gap-2 px-4">
       <Chip label={t("common.all")} selected={props.value === null} onPress={() => props.onChange(null)} />
       <Each of={shown()} key={(c) => c}>
         {(c) => <Chip label={capabilityLabel(c())} selected={props.value === c()} onPress={() => props.onChange(c())} />}

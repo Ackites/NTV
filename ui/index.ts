@@ -4,7 +4,7 @@ export { ActionButton, Button, Chip, IconButton, ReorderButtons } from "./button
 export { ButtonRow, type ButtonRowAlign, touchFill } from "./button-row";
 export { SegmentedControl, SelectRow, Toggle } from "./choice";
 export { createFeedback, Feedback } from "./feedback";
-export { GlassBackdrop, GlassTint, setGlassLook } from "./glass";
+export { GlassBackdrop, glassPressReactive, glassSurfaceClass, glassSurfaceStyle, GlassTint, setGlassLook } from "./glass";
 export { Icon, ICON_NAMES } from "./icon";
 export type { IconName } from "./icon";
 export { dismissKeyboard, focusRingClass, Pressable, pressTransition, TAP_THROUGH, tvFocusStyle } from "./interaction";

@@ -482,7 +482,7 @@ export function StremioAddonCatalog(props: {
           <If when={showSourceChips() || showTypeChips()}>
             <View class="gap-2">
               <If when={showSourceChips()}>
-                <Scroll horizontal scrollbar={false} class="-mx-4" contentClass="flex-row gap-2 px-4">
+                <Scroll horizontal scrollbar={false} fadingEdgeLength={20} class="-mx-4" contentClass="flex-row gap-2 px-4">
                   <Each of={groups()} key={(g) => g.key}>
                     {(group) => (
                       <Chip
@@ -495,7 +495,7 @@ export function StremioAddonCatalog(props: {
                 </Scroll>
               </If>
               <If when={showTypeChips()}>
-                <Scroll horizontal scrollbar={false} class="-mx-4" contentClass="flex-row gap-2 px-4">
+                <Scroll horizontal scrollbar={false} fadingEdgeLength={20} class="-mx-4" contentClass="flex-row gap-2 px-4">
                   <Each of={activeTypes()} key={(e) => e.key}>
                     {(entry) => (
                       <Chip

@@ -24,6 +24,7 @@ const MAX_SKIP_ENTRIES = 300;
 const SCALAR_LWW_KEYS: readonly SyncableStoreKey[] = [
   "ntv.resolvers.v1",
   "ntv.theme.v1",
+  "ntv.appearance.v1",
   "ntv.language.v1",
   "ntv.torrent-settings.v1",
 ];

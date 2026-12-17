@@ -2,7 +2,7 @@
 // The caller gives only the semantics (variant, size, state) and the content while `class` only serves the layout (width, flex, margins, alignment).
 import { Text, View } from "nsh";
 import { Button as BaseButton } from "nsh/base";
-import { GlassBackdrop, GlassTint } from "./glass";
+import { glassPressReactive, glassSurfaceClass, glassSurfaceStyle, GlassTint } from "./glass";
 import { Icon, type IconName, type IconSize, type IconTone } from "./icon";
 import { dismissKeyboard, focusRingClass, pressSink, pressTransition, touchSlop, tvFocusStyle } from "./interaction";
 import { FORM } from "./layout";
@@ -27,7 +27,7 @@ export type ButtonSize = "sm" | "md" | "lg";
 
 const SURFACE_FRAME = {
   secondary: "bg-secondary hover:bg-accent/80 active:bg-accent",
-  glass: "hover:bg-accent/60 active:bg-accent",
+  glass: "hover:bg-foreground/10 active:bg-foreground/15",
   // Pressing brightens it (translucent white) rather than using accent, which is an opaque dark grey in a dark theme and would look like a black flash over the video
   video: "hover:bg-scrim-foreground/15 active:bg-scrim-foreground/25",
   ghost: FORM === "desktop" ? "hover:bg-foreground/5 active:bg-foreground/9" : "hover:bg-secondary/60 active:bg-secondary",
@@ -115,15 +115,20 @@ const NEVER_BUSY = () => false;
 
 function ButtonChrome(props: { variant: ButtonVariant | IconButtonVariant }) {
   return (
-    <>
-      <If when={props.variant === "glass"}>
-        <GlassBackdrop />
-      </If>
-      <If when={props.variant === "video"}>
-        <GlassTint />
-      </If>
-    </>
+    <If when={props.variant === "video"}>
+      <GlassTint />
+    </If>
   );
+}
+
+/** Merges native interactive Liquid Glass style onto the control when `variant === "glass"`. */
+function buttonSurfaceStyle(isGlass: boolean) {
+  return isGlass ? { ...pressTransition(), ...glassSurfaceStyle({ interactive: true }) } : pressTransition();
+}
+
+/** Skips press-sink scaling when native interactive Liquid Glass owns the press swell on Android 13+ / iOS 26+. */
+function buttonActiveStyle(isGlass: boolean) {
+  return isGlass && glassPressReactive() ? undefined : pressSink();
 }
 
 /** A capsule button with text. */
@@ -146,9 +151,9 @@ export function Button(props: ButtonProps) {
         dismissKeyboard();
         props.onPress();
       }}
-      class={`flex-row items-center justify-center overflow-hidden rounded-full ${focusRingClass()} disabled:opacity-40 ${showBusy() ? "opacity-60" : ""} ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
-      style={pressTransition()}
-      activeStyle={pressSink()}
+      class={`flex-row items-center justify-center overflow-hidden rounded-full ${focusRingClass()} disabled:opacity-40 ${showBusy() ? "opacity-60" : ""} ${variant() === "glass" ? glassSurfaceClass() : ""} ${FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
+      style={buttonSurfaceStyle(variant() === "glass")}
+      activeStyle={buttonActiveStyle(variant() === "glass")}
       focusVisibleStyle={tvFocusStyle("control")}
     >
       <ButtonChrome variant={variant()} />
@@ -212,9 +217,9 @@ export function IconButton(props: {
       }
       hitSlop={touchSlop(size().height)}
       onPress={() => !props.busy && props.onPress()}
-      class={`items-center justify-center rounded-full ${focusRingClass()} disabled:opacity-40 ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
-      style={pressTransition()}
-      activeStyle={pressSink()}
+      class={`items-center justify-center rounded-full ${focusRingClass()} disabled:opacity-40 ${variant() === "glass" ? glassSurfaceClass() : ""} ${ICON_FRAME[variant()]} ${size().frame} ${props.class ?? ""}`}
+      style={buttonSurfaceStyle(variant() === "glass")}
+      activeStyle={buttonActiveStyle(variant() === "glass")}
       focusVisibleStyle={tvFocusStyle("control")}
     >
       <ButtonChrome variant={variant()} />

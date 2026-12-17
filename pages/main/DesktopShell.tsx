@@ -1,8 +1,8 @@
 // Desktop persistent workspace: borderless tonal left sidebar (`bg-card` vs `bg-background`, zero `border-r`)
 // with monochrome browse destinations and pinned bottom Settings, paired with one unified borderless 44pt
 // `DesktopTitleBar` (solid over standard pages, transparent with subtle top scrim over `bar="overlay"` pages like `MediaDetail`)
-// holding `[Back]` + `Page Title` on the left, draggable middle space, and contextual `SearchField` (Home, Library, Search only)
-// plus active page trailing actions on the right before the native Windows caption buttons.
+// holding `[Back]` + either contextual `SearchField` (Home, Library, Search) or active `Page Title` on the left,
+// draggable middle space, and active page trailing actions on the right before the native Windows caption buttons.
 // Visited sidebar root panes stay lazy-mounted inside `paneStack`'s pinned index-0 root switcher (`DesktopRootPanes`)
 // so switching sidebar items is instantaneous with zero unmount/remount flash and preserved scroll state.
 import {
@@ -56,7 +56,7 @@ import {
 import { Library } from "../Library";
 import { DesktopSearchContext, type DesktopSearchEntry } from "./DesktopSearch";
 
-/** Content-pane routes whose top bar carries the search field: the browsing roots and the results themselves. */
+/** Content-pane routes whose top bar places the contextual search field on the left in place of a redundant text title. */
 const SEARCH_FIELD_ROUTES: ReadonlySet<Route["name"]> = new Set(["home", "library", "search"]);
 
 export function DesktopShell(props: {
@@ -208,6 +208,7 @@ export function DesktopShell(props: {
   };
 
   const activeDraft = computed(() => searchState()?.search.draft() ?? pendingDraft());
+  const searchExpanded = computed(() => searchFocused() || activeDraft().length > 0);
 
   bindDesktopCommands({
     focusSearch,
@@ -231,6 +232,7 @@ export function DesktopShell(props: {
 
   const topInset = () => barMetrics().height;
   const activeTitle = computed(() => {
+    if (searchVisible()) return "";
     const header = activeHeader();
     return header && !header.overlay() ? header.title() : "";
   });
@@ -287,6 +289,7 @@ export function DesktopShell(props: {
           title={activeTitle()}
           actionsEntry={activeActionsEntry()}
           showSearch={searchVisible()}
+          searchExpanded={searchExpanded()}
           draft={activeDraft()}
           inputRef={attachSearchInput}
           onBack={() => nav.pop()}
@@ -492,8 +495,8 @@ function DesktopSidebar(props: {
 /**
  * Unified borderless top bar floating at the top of the content column:
  * - Solid `bg-background` over standard pages (zero `border-b`); transparent with subtle top contrast scrim over `bar="overlay"` (`MediaDetail`).
- * - Left: optional Back button (`canGoBack`) + active page title (`16px font-semibold`, draggable with empty middle space; omitted on overlay).
- * - Right (clear of native Windows caption buttons): contextual `SearchField` (Home, Library, Search only) + active page trailing actions.
+ * - Left: optional Back button (`canGoBack`) + either contextual `SearchField` (Home, Library, Search) or active page title (`16px font-semibold`, draggable with empty middle space; omitted on overlay).
+ * - Right (clear of native Windows caption buttons): active page trailing actions.
  */
 function DesktopTitleBar(props: {
   height: number;
@@ -503,6 +506,7 @@ function DesktopTitleBar(props: {
   title: string;
   actionsEntry: DesktopHeaderEntry | null;
   showSearch: boolean;
+  searchExpanded: boolean;
   draft: string;
   inputRef: (node: InputRef) => void;
   onBack: () => void;
@@ -540,7 +544,24 @@ function DesktopTitleBar(props: {
             />
           </View>
         </If>
-        <If when={!props.overlay && props.title}>
+        <If when={props.showSearch}>
+          <View testID="desktop-titlebar-search" desktop={{ windowDrag: false }} class="flex-none">
+            <SearchField
+              value={props.draft}
+              onChange={props.onChange}
+              onSubmit={props.onSubmit}
+              onClear={props.onClear}
+              expanded={props.searchExpanded}
+              onExpand={props.onFocus}
+              onBlur={props.onBlur}
+              inputRef={props.inputRef}
+              label={t("main.search")}
+              placeholder={t("search.placeholder")}
+              accessibilityLabel={t("search.label")}
+            />
+          </View>
+        </If>
+        <If when={!props.overlay && !props.showSearch && props.title}>
           <Text
             role="header"
             testID="desktop-titlebar-title"
@@ -550,29 +571,12 @@ function DesktopTitleBar(props: {
           </Text>
         </If>
         <View class="min-w-4 flex-1" />
-        <If when={props.showSearch || props.actionsEntry !== null}>
+        <If when={props.actionsEntry !== null}>
           <View
             testID="desktop-titlebar-actions"
             desktop={{ windowDrag: false }}
             class={`flex-none flex-row items-center ${LAYOUT_SPACE.actionRow}`}
           >
-            <If when={props.showSearch}>
-              <View class="w-[240px]">
-                <SearchField
-                  value={props.draft}
-                  onChange={props.onChange}
-                  onSubmit={props.onSubmit}
-                  onClear={props.onClear}
-                  expanded={false}
-                  onExpand={props.onFocus}
-                  onBlur={props.onBlur}
-                  inputRef={props.inputRef}
-                  label={t("main.search")}
-                  placeholder={t("search.placeholder")}
-                  accessibilityLabel={t("search.label")}
-                />
-              </View>
-            </If>
             <Each of={props.actionsEntry ? [props.actionsEntry] : []} key={(e) => e.id}>
               {(entry) => entry().renderActions()}
             </Each>

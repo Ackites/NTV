@@ -807,7 +807,10 @@ mod tests {
             audio_night_mode_af(true),
             "lavfi=[dynaudnorm=f=150:g=15:p=0.90:m=10]"
         );
-        assert_eq!(effective_audio_night_mode_af(true, ""), NIGHT_MODE_AUDIO_FILTER);
+        assert_eq!(
+            effective_audio_night_mode_af(true, ""),
+            NIGHT_MODE_AUDIO_FILTER
+        );
         assert_eq!(effective_audio_night_mode_af(true, "ac3,eac3"), "");
         assert_eq!(effective_audio_night_mode_af(false, ""), "");
         assert_eq!(effective_audio_night_mode_af(false, "ac3"), "");
@@ -816,7 +819,10 @@ mod tests {
     #[test]
     fn audio_passthrough_parsing_and_spdif_resolution() {
         // Default and malformed JSON fall back to Off with all canonical codecs.
-        assert_eq!(AudioPassthroughPref::parse_json(""), AudioPassthroughPref::default());
+        assert_eq!(
+            AudioPassthroughPref::parse_json(""),
+            AudioPassthroughPref::default()
+        );
         assert_eq!(
             AudioPassthroughPref::parse_json("not-json"),
             AudioPassthroughPref::default()
@@ -860,9 +866,9 @@ mod tests {
         assert_eq!(resolve_audio_spdif(&auto_pref, &probed_empty, 1.0), "");
 
         // Auto + Android probed HDMI codecs joins them in canonical order.
-        let probed_hdmi = HostPassthroughSupport::Probed(
-            parse_passthrough_codec_list_json(r#"["dts","ac3","eac3","ac3","unknown"]"#),
-        );
+        let probed_hdmi = HostPassthroughSupport::Probed(parse_passthrough_codec_list_json(
+            r#"["dts","ac3","eac3","ac3","unknown"]"#,
+        ));
         assert_eq!(
             resolve_audio_spdif(&auto_pref, &probed_hdmi, 1.0),
             "ac3,eac3,dts"
@@ -877,7 +883,11 @@ mod tests {
             resolve_audio_spdif(&auto_pref, &HostPassthroughSupport::NegotiatedByAo, 1.0),
             "ac3,eac3,dts,dts-hd,truehd"
         );
-        assert!(HostPassthroughSupport::NegotiatedByAo.display_capabilities().is_empty());
+        assert!(
+            HostPassthroughSupport::NegotiatedByAo
+                .display_capabilities()
+                .is_empty()
+        );
 
         // Custom mode honors selected codecs regardless of probed list, and empty produces "".
         assert_eq!(

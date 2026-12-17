@@ -1,0 +1,201 @@
+android: Make Liquid Glass luminance-adaptive on dark backdrops with specular bevel rim
+
+Upstream nsh 0.10.0's Glass.java calibrates its AGSL material against bright
+light-mode surfaces: `regular` mixes 52.5% near-white (`0.977`) with a 10 pt
+blur regardless of backdrop brightness, turning dark `#0e0f13` media screens
+into flat foggy `#898A8C` gray; `clear` lifts dark surfaces by `+0.103` with a
+darkened outer rim (`rimRaw * 0.90 - 0.03`) and subtle 6 pt refraction.
+
+Adapt `regular` and `clear` continuously by backdrop luminance (`smoothstep`
+over luma 0.22..0.72) so light themes stay faithful to upstream while dark
+surfaces remain deep and translucent instead of milky gray, tighten blur sigmas
+(`5.5 pt` regular / `1.6 pt` clear), increase convex edge refraction (`11 pt`)
+with subtle prismatic dispersion, add a 360-degree Fresnel specular glass rim
+with upper-left / lower-right directional highlights, and keep finger-tracking
+press illumination responsive across both `clear` and `regular`.
+---
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Glass.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Glass.java
+index eefc6e3..898a56e 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Glass.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Glass.java
+@@ -42,7 +42,7 @@ final class Glass implements View.OnAttachStateChangeListener {
+      * The material's blur deviation (pt): regular is the measured frost;
+      * clear is barely frosted. The rest of each style lives in the shader.
+      */
+-    private static final float REGULAR_SIGMA = 10, CLEAR_SIGMA = 3;
++    private static final float REGULAR_SIGMA = 5.5f, CLEAR_SIGMA = 1.6f;
+     /** How much a held interactive glass's longest side grows (pt), its shape kept. */
+     private static final float SWELL = 16;
+     /**
+@@ -69,33 +69,26 @@ final class Glass implements View.OnAttachStateChangeListener {
+             + "uniform float press;\n" // How far an interactive glass is held: 0 at rest, 1 held.
+             + "uniform float2 glow;\n" // Where the finger is (pt).
+             + "\n"
+-            // Refraction: the band inside the edge (pt) that bends, how far it bends (pt) and how
+-            // much it gathers what is behind it towards the center.
+-            + "const float EDGE = 12.0;\n"
+-            + "const float REFRACT = 6.0;\n"
+-            + "const float MAG = 0.15;\n"
+-            // Regular: what is behind mixed towards a near white, then resaturated.
++            // Refraction: curved optical lens edge band with subtle chromatic dispersion.
++            + "const float EDGE = 16.0;\n"
++            + "const float REFRACT = 11.0;\n"
++            + "const float MAG = 0.20;\n"
++            + "const float DISPERSION = 1.35;\n"
++            // Regular: luminance-adaptive frost (near-white on light content, deep smoked crystal on dark content).
+             + "const float REGULAR_WHITE = 0.977;\n"
+             + "const float REGULAR_TINT = 0.525;\n"
+-            + "const float REGULAR_SATURATION = 2.2;\n"
+-            // Clear: what is behind brightened, not whitened, and not resaturated. Regular and
+-            // clear both match the reference material on light and dark backgrounds.
+-            + "const float CLEAR_GAIN = 1.3;\n"
+-            + "const float CLEAR_LIFT = 0.103;\n"
+-            // Inner highlight strength.
+-            + "const float INNER = 0.02;\n"
+-            // Held, regular's body follows 1 - PRESS_TINT e^(-PRESS_CURVE c) of what is behind
+-            // (nearly white over light content, still in proportion over dark), keeps a little of
+-            // its hue and loses the boost of blue the curve gives dark blue content; a warm band
+-            // shows inside the top edge over warm content.
+-            + "const float PRESS_TINT = 0.51;\n"
+-            + "const float PRESS_CURVE = 3.69;\n"
+-            + "const float PRESS_HUE = 0.15;\n"
+-            + "const float PRESS_WARM = 0.75;\n"
+-            // How deep (pt) the edge terms reach: the refraction band (`EDGE`), the thickness shade,
+-            // the rim and the inner highlight all vanish past it, so deeper pixels are the body only.
+-            // Keep it at least `EDGE` and past the rim and highlight (under 2 pt).
+-            + "const float FLAT = 22.0;\n"
++            + "const float REGULAR_SATURATION = 2.0;\n"
++            + "const float3 DARK_REGULAR_BASE = float3(0.14, 0.145, 0.165);\n"
++            + "const float DARK_REGULAR_TINT = 0.32;\n"
++            + "const float DARK_REGULAR_SAT = 1.45;\n"
++            // Clear: crisp optical glass (gentle lift on light content, obsidian-clear with vibrant color on dark content).
++            + "const float CLEAR_GAIN = 1.18;\n"
++            + "const float CLEAR_LIFT = 0.065;\n"
++            + "const float DARK_CLEAR_GAIN = 1.14;\n"
++            + "const float DARK_CLEAR_LIFT = 0.022;\n"
++            + "const float DARK_CLEAR_SAT = 1.22;\n"
++            // How deep (pt) the edge terms reach: past it, pixels only evaluate the flat lens center.
++            + "const float FLAT = 24.0;\n"
+             + "const float3 LUMA = float3(0.2126, 0.7152, 0.0722);\n"
+             + "\n"
+             // The rounded box's signed distance (pt), each quadrant with its corner's radius (a
+@@ -120,32 +113,47 @@ final class Glass implements View.OnAttachStateChangeListener {
+             + "  return l < 1e-4 ? float2(0.0) : n / l;\n"
+             + "}\n"
+             + "\n"
+-            // The blurred backdrop at a point (pt), unpremultiplied.
++            // The blurred backdrop at a point (pt), clamped inside the node and unpremultiplied.
+             + "float3 behind(float2 pt) {\n"
+-            + "  half4 c = backdrop.eval(pt * density);\n"
++            + "  float2 lim = size / density;\n"
++            + "  half4 c = backdrop.eval(clamp(pt, float2(0.0), lim) * density);\n"
+             + "  return c.a > 0.0 ? float3(c.rgb) / float(c.a) : float3(0.0);\n"
+             + "}\n"
+             + "\n"
+-            // The body at a point (pt): regular mixes towards a near white and resaturates what is left;
+-            // clear brightens what is behind. `glassTintColor`: the tint, shaded by the body's
+-            // lightness, over the body by its alpha. Held, a faint glow under the finger.
++            // Refracted sample with subtle prismatic dispersion along the outer curved rim.
++            + "float3 sampleLens(float2 base, float2 n, float band) {\n"
++            + "  if (band <= 0.15) return behind(base);\n"
++            + "  float disp = band * band * DISPERSION;\n"
++            + "  float r = behind(base - n * disp).r;\n"
++            + "  float g = behind(base).g;\n"
++            + "  float b = behind(base + n * disp).b;\n"
++            + "  return float3(r, g, b);\n"
++            + "}\n"
++            + "\n"
++            // Luminance-adaptive glass body with optional `glassTintColor` and finger-tracking press glow.
+             + "float3 body(float3 col, float2 pt) {\n"
+-            + "  float3 regular = mix(col, float3(REGULAR_WHITE), REGULAR_TINT);\n"
+             + "  float bl = dot(col, LUMA);\n"
+-            + "  float blue = max(col.b - (col.r + col.g) * 0.5, 0.0);\n"
+-            + "  float3 held = float3(1.0) - PRESS_TINT * exp(-PRESS_CURVE * col) + (col - float3(bl)) * PRESS_HUE\n"
+-            + "      - float3(0.0, 0.0, 0.32 * (1.0 - bl) * (1.0 - bl) * blue);\n"
+-            + "  regular = mix(regular, held, press);\n"
+-            + "  float rl = dot(regular, LUMA);\n"
+-            + "  float saturation = mix(REGULAR_SATURATION, 1.0, press);\n"
+-            + "  regular = clamp(float3(rl) + (regular - float3(rl)) * saturation, 0.0, 1.0);\n"
+-            + "  float3 clear = clamp(col * CLEAR_GAIN + CLEAR_LIFT, 0.0, 1.0);\n"
++            + "  float lightBg = smoothstep(0.22, 0.72, bl);\n"
++            + "  float3 lightReg = mix(col, float3(REGULAR_WHITE), REGULAR_TINT);\n"
++            + "  float lrl = dot(lightReg, LUMA);\n"
++            + "  lightReg = clamp(float3(lrl) + (lightReg - float3(lrl)) * mix(REGULAR_SATURATION, 1.0, press), 0.0, 1.0);\n"
++            + "  float3 darkReg = mix(col * 1.12, DARK_REGULAR_BASE, DARK_REGULAR_TINT);\n"
++            + "  float drl = dot(darkReg, LUMA);\n"
++            + "  darkReg = clamp(float3(drl) + (darkReg - float3(drl)) * mix(DARK_REGULAR_SAT, 1.0, press), 0.0, 1.0);\n"
++            + "  float3 regular = mix(darkReg, lightReg, lightBg);\n"
++            + "  float3 lightClear = clamp(col * CLEAR_GAIN + CLEAR_LIFT, 0.0, 1.0);\n"
++            + "  float3 darkClear = clamp(col * DARK_CLEAR_GAIN + DARK_CLEAR_LIFT, 0.0, 1.0);\n"
++            + "  float dcl = dot(darkClear, LUMA);\n"
++            + "  darkClear = clamp(float3(dcl) + (darkClear - float3(dcl)) * DARK_CLEAR_SAT, 0.0, 1.0);\n"
++            + "  float3 clear = mix(darkClear, lightClear, lightBg);\n"
+             + "  col = mix(regular, clear, clearStyle);\n"
+             + "  float3 tinted = tint.rgb * (0.4 + 0.6 * dot(col, LUMA));\n"
+             + "  col = mix(col, tinted, tint.a);\n"
+-            + "  float sigma = max(size.x / density * 0.45, 8.0);\n"
++            + "  float sigma = max(size.x / density * 0.42, 10.0);\n"
+             + "  float2 dg = pt - glow;\n"
+-            + "  return col + press * 0.004 * exp(-dot(dg, dg) / (2.0 * sigma * sigma));\n"
++            + "  float spot = exp(-dot(dg, dg) / (2.0 * sigma * sigma));\n"
++            + "  float lift = mix(0.14, 0.07, lightBg);\n"
++            + "  return clamp(col + press * (0.035 + lift * spot), 0.0, 1.0);\n"
+             + "}\n"
+             + "\n"
+             + "half4 main(float2 fragCoord) {\n"
+@@ -165,33 +173,31 @@ final class Glass implements View.OnAttachStateChangeListener {
+             + "  float bend = band * band * REFRACT;\n"
+             + "  float pull = band * band * band;\n"
+             + "  float2 base = center + (pt - center) * (1.0 - MAG * pull) - n * bend;\n"
+-            + "  float3 col = body(behind(base), pt);\n"
++            + "  float3 col = body(sampleLens(base, n, band), pt);\n"
+             + "  float3 raw = behind(pt);\n"
+             + "  float rawLuma = dot(raw, LUMA);\n"
+-            // Held: regular's warm band inside the top edge.
+-            + "  float warm = smoothstep(3.5, 8.0, depth) * (1.0 - smoothstep(12.0, 18.0, depth)) * sqrt(max(-n.y, 0.0));\n"
+-            + "  float yellow = max((raw.r + raw.g) * 0.5 - raw.b, 0.0);\n"
+-            + "  col.b -= press * (1.0 - clearStyle) * PRESS_WARM * warm * rawLuma * rawLuma * yellow;\n"
+-            // Thickness: a faint shade inside the top edge and the ends, gone while held.
+-            + "  float dip = smoothstep(2.0, 4.0, depth) * (1.0 - smoothstep(5.0, FLAT, depth))\n"
++            + "  float rimLightBg = smoothstep(0.22, 0.72, rawLuma);\n"
++            // Thickness: a subtle shade just inside the top edge and ends, gone while held.
++            + "  float dip = smoothstep(2.0, 4.5, depth) * (1.0 - smoothstep(6.0, FLAT, depth))\n"
+             + "      * max(max(-n.y, 0.0), 0.5 * abs(n.x));\n"
+-            + "  col *= 1.0 - 0.025 * dip * (1.0 - press);\n"
+-            // The rim: the backdrop at the pixel, slightly desaturated and darkened, darker and
+-            // a little wider at the ends; held, it moves in and evens out.
+-            + "  float side = pow(abs(n.x), 3.0);\n"
+-            + "  float lineAt = 0.35 + 0.5 * press + 0.35 * side * (1.0 - press);\n"
+-            + "  float rim = 1.0 - smoothstep(lineAt - 0.25, lineAt + 0.1, depth);\n"
+-            + "  float3 rimRaw = mix(float3(rawLuma), raw, 0.8);\n"
+-            + "  float rimSlope = mix(0.90 + 0.05 * press, 0.70, side);\n"
+-            + "  float rimOffset = mix(0.03, 0.075, side);\n"
+-            + "  float3 rimCol = max(rimRaw * rimSlope - float3(rimOffset), float3(0.0));\n"
+-            + "  col = mix(col, rimCol, rim);\n"
+-            // The inner highlight just inside the rim, along the top and bottom, lifting darker
+-            // glass more (held, only darker glass) and taking some of the backdrop's hue.
+-            + "  float inner = smoothstep(lineAt, lineAt + 0.25, depth) * (1.0 - smoothstep(lineAt + 0.35, lineAt + 1.15, depth));\n"
+-            + "  float3 hue = clamp(raw / max(rawLuma, 0.02), 0.0, 2.0);\n"
+-            + "  col += inner * pow(abs(n.y), 3.0) * INNER * (float3(1.0 - press) + (12.0 + 8.0 * press) * (float3(1.0) - col))\n"
+-            + "      * mix(float3(1.0), hue, 0.5);\n"
++            + "  col *= 1.0 - 0.04 * dip * (1.0 - press);\n"
++            // Specular glass bevel: crisp 360-degree Fresnel edge plus directional upper-left key
++            // highlight and opposite lower-right bounce highlight, tinted gently by backdrop hue.
++            + "  float bevel = 1.0 - smoothstep(0.35, 1.45, depth);\n"
++            + "  float caustic = smoothstep(0.4, 1.8, depth) * (1.0 - smoothstep(2.0, 7.5, depth));\n"
++            + "  float2 keyDir = float2(-0.5547, -0.8321);\n"
++            + "  float keySpec = pow(max(dot(n, keyDir), 0.0), 1.5);\n"
++            + "  float oppSpec = pow(max(dot(n, -keyDir), 0.0), 2.0);\n"
++            + "  float3 hue = clamp(raw / max(rawLuma, 0.04), 0.35, 1.65);\n"
++            + "  float3 specTint = mix(float3(1.0), hue, 0.28);\n"
++            + "  float darkBoost = mix(1.0, 0.42, rimLightBg);\n"
++            + "  float pressBoost = 1.0 + 0.35 * press;\n"
++            + "  float rimStrength = (0.11 + 0.44 * keySpec + 0.22 * oppSpec) * bevel\n"
++            + "      + (0.04 + 0.14 * keySpec + 0.07 * oppSpec) * caustic;\n"
++            + "  col += specTint * rimStrength * darkBoost * pressBoost;\n"
++            // Subtle outer contrast hairline on light backdrops so bright glass separates cleanly.
++            + "  float outerEdge = 1.0 - smoothstep(0.0, 0.85, depth);\n"
++            + "  col = mix(col, col * 0.84, outerEdge * rimLightBg * 0.55);\n"
+             + "  col = clamp(col, 0.0, 1.0);\n"
+             + "  return half4(half3(col * inside), half(inside));\n"
+             + "}\n";

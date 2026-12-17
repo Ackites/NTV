@@ -156,7 +156,7 @@ function LibraryWall(props: { active: boolean }) {
 
   untracked(scrapePending);
   // Defer wall rebuilds while the Library tab is hidden; track entries + coarse scrapes + roots once and use untracked O(1) peekScrape per entry.
-  const allTiles = computed<WallTile[]>((prev) => {
+  const allTiles = computed<WallTile[]>((prev?: WallTile[]) => {
     if (!props.active && prev) return prev;
     const catalog = primaryCatalog().manifest.id;
     const roots = libraryRoots();

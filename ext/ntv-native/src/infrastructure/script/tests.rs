@@ -351,7 +351,8 @@ fn second_call_reuses_bytecode() {
 #[test]
 fn call_memory_limit_explains_why() {
     const HOG: &str = "export function hog() { const a = []; for (;;) a.push(new ArrayBuffer(1 << 20)); }\n\
-        export function count() { const a = []; try { for (;;) a.push(new ArrayBuffer(1 << 20)); } catch (e) { return a.length; } }\n\
+        export function caught_hog() { const a = []; try { for (;;) a.push(new ArrayBuffer(1 << 20)); } catch (e) { return a.length; } }\n\
+        export function allocate(mb) { const a = []; for (let i = 0; i < mb; i++) a.push(new ArrayBuffer(1 << 20)); return a.length; }\n\
         export function ok() { return 1; }";
     let sb = sandbox(
         "hog",
@@ -365,11 +366,18 @@ fn call_memory_limit_explains_why() {
             .to_string(),
         "插件的 hog 出错：内存不够用（一次调用最多 64 MB，同时运行的插件合计最多 256 MB）"
     );
-    let blocks = block_on(call(HOG, &sb, "count", &[]))
-        .unwrap()
-        .as_u64()
-        .unwrap();
-    assert!((50..64).contains(&blocks), "{blocks}");
+    // quickjs-jit 0.15+: OOM is uncatchable from JS, so a plugin cannot swallow the limit in try/catch.
+    assert_eq!(
+        block_on(call(HOG, &sb, "caught_hog", &[]))
+            .unwrap_err()
+            .to_string(),
+        "插件的 caught_hog 出错：内存不够用（一次调用最多 64 MB，同时运行的插件合计最多 256 MB）"
+    );
+    // Allocations comfortably under the 64 MB ceiling succeed, and subsequent calls recover cleanly.
+    assert_eq!(
+        block_on(call(HOG, &sb, "allocate", &[json!(48)])).unwrap(),
+        json!(48)
+    );
     assert_eq!(block_on(call(HOG, &sb, "ok", &[])).unwrap(), json!(1));
 }
 

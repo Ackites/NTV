@@ -1,4 +1,4 @@
-// Desktop search placement: the top-bar field sits on the right on Home, Library and the results route only,
+// Desktop search placement: the top-bar field sits on the left on Home, Library and the results route (replacing a redundant text title),
 // and Ctrl+F / Ctrl+K reach search from every other page by opening the results route with the field focused.
 import { expect, test } from "nsh/test";
 import { cmsWith, DESKTOP, DOUBAN, DOUBAN_NETWORK, HISTORY, openApp, openMine } from "./fixtures";
@@ -53,13 +53,19 @@ test("Desktop search field shows on Home, Library and results only", async () =>
   expect(backWrap).not.toBeNull();
   expect(backWrap!.width).toBeLessThanOrEqual(40);
 
-  // Home again, then the results route keeps the field on the right beside the "搜索" title on the left.
+  // Home again, then the results route keeps the field on the left beside [Back] with no redundant "搜索" title.
   await app.press("首页");
   await app.waitFor(FIELD);
+  const sidebarWidth = app.layout("id:desktop-sidebar")!.width;
+  expect(app.layout(FIELD)!.x).toBe(sidebarWidth + 32);
   await app.type(FIELD, "肖申克");
   await app.waitFor("label:搜索到的片");
   expect(app.count(FIELD)).toBe(1);
-  expect(app.shows("role:header[搜索]")).toBe(true);
+  expect(app.count("id:desktop-titlebar-title")).toBe(0);
+  const backOnSearch = app.layout("id:desktop-titlebar-back")!;
+  const fieldOnSearch = app.layout(FIELD)!;
+  expect(fieldOnSearch.x).toBeGreaterThan(backOnSearch.x + backOnSearch.width - 1);
+  expect(fieldOnSearch.x).toBeLessThan(sidebarWidth + 120);
 });
 
 test("Desktop MediaDetail hides the search field and title while Back and caption clearance remain", async () => {
@@ -89,10 +95,11 @@ test("Desktop Ctrl+F focuses the field in place on Home and Library", async () =
 
   await app.waitFor(FIELD);
   await app.keyboard.press("Control+f");
-  // The focused field takes the next keystroke; typing opens the results route.
+  // The focused field takes the next keystroke; typing opens the results route with [Back] beside the left search field.
   await app.keyboard.press("a");
   await app.waitUntil(() => app.value(FIELD) === "a");
-  await app.waitFor("role:header[搜索]");
+  await app.waitFor("id:desktop-titlebar-back");
+  expect(app.count("id:desktop-titlebar-title")).toBe(0);
 
   await app.press("片库");
   await app.waitFor("片库是空的");
@@ -112,7 +119,8 @@ test("Desktop Ctrl+K on a page without the field opens focused search, and Escap
 
   await app.keyboard.press("Control+k");
   await app.waitFor(FIELD);
-  await app.waitFor("role:header[搜索]");
+  await app.waitFor("id:desktop-titlebar-back");
+  expect(app.count("id:desktop-titlebar-title")).toBe(0);
   expect(app.count("role:button[返回]")).toBe(1);
   // History stays the selected sidebar root underneath the results route.
   expect(app.accessibility("role:tab[播放历史]")?.selected).toBe(true);

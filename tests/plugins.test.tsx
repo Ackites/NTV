@@ -678,19 +678,32 @@ test("网页解析：在我的 → 网页解析停用后，网页播放页线路
   await playShawshank(app, "没有找到匹配的播放源");
 });
 
-test("主题：在我的 → 主题选用内置的液态玻璃，插件列表标为使用中，可恢复默认", async () => {
-  const app = await openApp({ network: DOUBAN_NETWORK });
+test("主题：默认主题在主题页直接调玻璃质感与强调色；安装第三方主题插件后可切换、插件页标为使用中并可恢复默认", async () => {
+  const custom = makePlugin({
+    id: "obsidian",
+    name: "黑曜石",
+    provides: "theme",
+    body: 'export const theme = { get() { return { colors: { highlight: "#30d158" }, glass: { effect: "regular", tint: "#30d15838" } }; } };',
+  });
+  const app = await openApp({ storage: subscribed(custom, {}, "https://ext.example/obsidian.js"), network: DOUBAN_NETWORK });
   await app.press("role:tab[我的]");
   await app.waitFor("默认");
   await app.press("主题");
-  await app.press("液态玻璃");
+  // Built-in default theme exposes Glass Style & Accent Color directly on the Themes page.
+  await app.waitFor("玻璃质感");
+  await app.waitFor("强调色");
+  await app.press("磨砂液态玻璃");
+  await app.press("翠绿");
+  // Switching to an installed third-party theme plugin marks it "in use" in Plugins and hides default-only controls.
+  await app.press("黑曜石");
   await app.back();
-  await app.waitFor("液态玻璃");
+  await app.waitFor("黑曜石");
   await app.press("插件");
   await app.waitFor("使用中");
   await app.back();
   await app.press("主题");
   await app.press("默认");
+  await app.waitFor("玻璃质感");
   await app.back();
   await app.waitFor("默认");
 });
@@ -814,10 +827,8 @@ test("插件页按功能筛选：一个插件一行，副标题写提供的功�
   await app.waitFor("媒体库、主题 · 订阅 · 版本 1");
   await app.press("role:button[主题]");
   await app.waitFor("示例来源");
-  await app.waitFor("液态玻璃");
   expect(app.count("豆瓣")).toBe(0);
   await app.press("role:button[媒体库]");
   await app.waitFor("示例来源");
   await app.waitFor("豆瓣");
-  expect(app.count("液态玻璃")).toBe(0);
 });

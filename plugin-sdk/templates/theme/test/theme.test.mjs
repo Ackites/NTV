@@ -1,5 +1,5 @@
 // A theme needs no network, so no fixtures: the host normalizes and validates what it returns
-// (colors by format, radii by range, a shader by compiling it).
+// (colors and glass tint by hex format, radii and blur by range, glass effect by variant).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { plugin } from "ntv-plugin-sdk/harness";

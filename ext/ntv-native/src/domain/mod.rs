@@ -26,4 +26,4 @@ pub use source::{
     BrowsePage, Episode, MAX_CONNECTIONS, PlayLine, SourceDetail, SourceFolder, SourceItem,
     SourceKind, SourcePage,
 };
-pub use theme::{Appearance, GlassSpec, ShapeSpec, ThemeSpec};
+pub use theme::{Appearance, GlassEffect, GlassSpec, ShapeSpec, ThemeSpec};

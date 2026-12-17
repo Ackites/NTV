@@ -155,6 +155,7 @@ export function ScrollRow(props: {
           ref={desktop ? (node) => (scrollRef = node) : undefined}
           horizontal
           scrollbar={false}
+          fadingEdgeLength={24}
           onLayout={
             desktop
               ? (e) => {

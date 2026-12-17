@@ -77,7 +77,7 @@ import {
 } from "../store/persist";
 import { playbackRate, setPlaybackRate, setSkip, skipOf } from "../store/player-prefs";
 import { pluginById } from "../store/plugins";
-import { activeTheme } from "../store/theme";
+import { activeTheme, appearancePrefs } from "../store/theme";
 import { removeSettings, setSetting, settingsOf } from "../store/settings";
 import type { MediaSnapshot } from "../store/snapshot";
 import {
@@ -226,6 +226,7 @@ function resetAllSyncableState() {
     "ntv.catalog.v1": { primary: null, pinned: [] },
     "ntv.resolvers.v1": { order: [], disabled: [] },
     "ntv.theme.v1": { plugin: null },
+    "ntv.appearance.v1": { glass: "clear", accent: "blue" },
     "ntv.library.v1": { roots: [], scannedAt: null },
   });
   clearPersistedUpdatedAt();
@@ -239,10 +240,10 @@ function resetAllSyncableState() {
 test("store/persist: snapshotPersistedKeys clones state & restorePersistedMap validates and commits in one batch()", async () => {
   resetAllSyncableState();
   try {
-    // All 16 syncable keys are registered automatically once backup-envelope is imported.
-    expect(ALWAYS_SYNCED_KEYS.length).toBe(13);
+    // All 17 syncable keys are registered automatically once backup-envelope is imported.
+    expect(ALWAYS_SYNCED_KEYS.length).toBe(14);
     expect(SECRET_BEARING_KEYS.length).toBe(3);
-    expect(SYNCABLE_STORE_KEYS.length).toBe(16);
+    expect(SYNCABLE_STORE_KEYS.length).toBe(17);
     for (const key of SYNCABLE_STORE_KEYS) {
       expect(hasPersistedKey(key)).toBe(true);
     }
@@ -793,7 +794,8 @@ test("lib/backup-merge: deterministic, commutative (including equal timestamps),
             },
             "ntv.catalog.v1": { primary: "tmdb" },
             "ntv.resolvers.v1": { order: ["r1"], disabled: [] },
-            "ntv.theme.v1": { plugin: "liquid-glass" },
+            "ntv.theme.v1": { plugin: "custom-theme" },
+            "ntv.appearance.v1": { glass: "regular", accent: "emerald" },
             "ntv.language.v1": "en",
             "ntv.torrent-settings.v1": {
               mode: "embedded",
@@ -1070,7 +1072,8 @@ test("lib/backup-envelope: applyBackupPayload merge adopts past remote prefs on 
       includeCredentials: false,
       stores: {
         "ntv.language.v1": "en",
-        "ntv.theme.v1": { plugin: "liquid-glass" },
+        "ntv.theme.v1": { plugin: null },
+        "ntv.appearance.v1": { glass: "regular", accent: "emerald" },
         "ntv.player.v1": {
           rate: 1.5,
           resizeMode: "fill",
@@ -1095,13 +1098,14 @@ test("lib/backup-envelope: applyBackupPayload merge adopts past remote prefs on 
 
     applyBackupPayload(untouchedRemote, "merge", { now });
     expect(languageChoice()).toBe("en");
-    expect(activeTheme()?.manifest.id).toBe("liquid-glass");
+    expect(activeTheme()).toBeNull();
+    expect(appearancePrefs()).toEqual({ glass: "regular", accent: "emerald" });
     expect(playbackRate()).toBe(1.5);
     expect(torrentSettings().cacheMaxMb).toBe(4096);
     // Restored timestamps match remote's past timestamp (NOT `now`!), so untouched stores stay at 0!
-    const afterUntouchedMeta = snapshotPersistedUpdatedAt(["ntv.language.v1", "ntv.theme.v1", "ntv.bindings.v2"]);
+    const afterUntouchedMeta = snapshotPersistedUpdatedAt(["ntv.language.v1", "ntv.appearance.v1", "ntv.bindings.v2"]);
     expect(afterUntouchedMeta["ntv.language.v1"]).toBe(pastRemoteTs);
-    expect(afterUntouchedMeta["ntv.theme.v1"]).toBe(pastRemoteTs);
+    expect(afterUntouchedMeta["ntv.appearance.v1"]).toBe(pastRemoteTs);
     expect(afterUntouchedMeta["ntv.bindings.v2"]).toBe(0);
 
     // 2. Device A with older local credentials + a brand-new history play at `now` (history-only touch)
@@ -1174,7 +1178,7 @@ test("lib/backup-envelope: applyBackupPayload merge adopts past remote prefs on 
           },
         ],
         "ntv.language.v1": "en",
-        "ntv.theme.v1": { plugin: "liquid-glass" },
+        "ntv.appearance.v1": { glass: "regular", accent: "emerald" },
       },
       manualMatches: {
         [`${dav.id}|rem-1`]: makeManual("movie/remote", "Remote Manual"),
@@ -1204,7 +1208,7 @@ test("lib/backup-envelope: applyBackupPayload merge adopts past remote prefs on 
     expect(settingsOf(tmdb).TMDB_TOKEN).toBe("LOCAL_TMDB_KEY");
     expect(stremioAddons().map((a) => a.manifest.id).sort()).toEqual(["com.linvo.cinemeta", "com.stremio.torrentio"]);
     expect(languageChoice()).toBe("en");
-    expect(activeTheme()?.manifest.id).toBe("liquid-glass");
+    expect(appearancePrefs()).toEqual({ glass: "regular", accent: "emerald" });
     expect(exportManualMatches()[`${dav.id}|rem-1`]?.media.title).toBe("Remote Manual");
     expect(manualMatchesUpdatedAt()).toBe(pastRemoteTs);
 
@@ -1595,7 +1599,7 @@ test("lib/direct-torrent: buildDirectTorrentRoute emits catalog='direct' with se
 test("lib/backup-envelope + lib/backup-merge: non-catalog history/favorites, LibraryRoot.scrape=false, and ntv.catalog.v1 pinned[] merge commutatively and idempotently", () => {
   resetAllSyncableState();
   try {
-    expect(SYNCABLE_STORE_KEYS.length).toBe(16);
+    expect(SYNCABLE_STORE_KEYS.length).toBe(17);
     const t = 1_850_000_000_000;
     const srcSnap = (id: string, title: string): MediaSnapshot => ({
       catalog: sourceCatalogKey("nas-1"),

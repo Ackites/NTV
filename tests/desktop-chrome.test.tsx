@@ -80,12 +80,18 @@ test("Desktop text inputs: focus shifts the fill to the accent tone; phone keeps
   expect(phone.viewStyle(FIELD)?.backgroundColor).toBe(INPUT);
 });
 
-test("Desktop top bar: 240x36 SearchField and monochrome edit/check icon buttons in SnapshotGrid (phone keeps text)", async () => {
+test("Desktop top bar: SearchField expands 200->300px on focus (collapses on Escape) and SnapshotGrid uses monochrome edit/check icon buttons (phone keeps text)", async () => {
   const desktop = await openApp({ ...DESKTOP, storage: HISTORY, network: DOUBAN_NETWORK });
   await desktop.waitFor("label:搜索片名");
-  const search = desktop.layout("label:搜索片名")!;
-  expect(search.height).toBe(36);
-  expect(search.width).toBe(240);
+  const restingSearch = desktop.layout("label:搜索片名")!;
+  expect(restingSearch.height).toBe(36);
+  expect(restingSearch.width).toBe(200);
+
+  // Focusing the search field expands it cleanly from 200px to 300px; Escape collapses it back to 200px.
+  await desktop.keyboard.press("Control+f");
+  await desktop.waitUntil(() => desktop.layout("label:搜索片名")?.width === 300);
+  await desktop.keyboard.press("Escape");
+  await desktop.waitUntil(() => desktop.layout("label:搜索片名")?.width === 200);
 
   await desktop.press("播放历史");
   await desktop.waitFor("测试影片");

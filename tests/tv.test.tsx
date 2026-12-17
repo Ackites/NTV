@@ -189,6 +189,8 @@ test("Manual TV Mode toggle: switches live on phone, persists under ntv.tv-mode.
   await phone.waitFor("自动");
   await phone.waitFor("开启");
   await phone.waitFor("关闭");
+  // Selected TV Mode row uses colored IconTile + trailing checkmark only (no selected row fill, matching theme rows above).
+  expect(phone.viewStyle("role:button[自动]")?.backgroundColor).toBe(phone.viewStyle("role:button[开启]")?.backgroundColor);
 
   // Switching to On immediately remounts into TvShell without restart and persists under ntv.tv-mode.v1.
   await phone.press("开启");
@@ -218,13 +220,15 @@ test("Manual TV Mode toggle: switches live on phone, persists under ntv.tv-mode.
   expect(box.shows("id:tv-sidebar")).toBe(true);
   expect(box.count("role:tab[我的]")).toBe(0);
 
-  // 3. Desktop never renders the Android TV Mode section in Themes.
+  // 3. Desktop shows built-in accent color in Themes, while hiding mobile-only Glass Style and Android TV Mode sections.
   const desktop = await openApp({ ...DESKTOP, network: DOUBAN_NETWORK });
   await desktop.waitFor("设置");
   await desktop.press("设置");
   await desktop.waitFor("id:desktop-settings-nav");
   await desktop.press("主题");
-  await desktop.waitFor("液态玻璃");
+  await desktop.waitFor("强调色");
+  await desktop.waitFor("默认蓝");
+  expect(desktop.count("玻璃质感")).toBe(0);
   expect(desktop.count("电视模式")).toBe(0);
 });
 

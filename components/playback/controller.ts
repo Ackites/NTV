@@ -235,7 +235,7 @@ export function createPlaybackController(source: {
       const d = direct();
       if (!d?.detail || !d.detail.lines.some(lineCanPlay)) return null;
       return {
-        state: "ready",
+        state: "ready" as const,
         source: { instance: { id: d.instanceId, name: d.instanceName } },
         detail: d.detail,
         matched: false,

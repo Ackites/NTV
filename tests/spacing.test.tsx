@@ -92,9 +92,9 @@ test("Desktop rendered geometry: sidebar alignment spine, Settings spines, conce
   expect(Math.abs(firstRow.width - expectedCardWidth)).toBeLessThanOrEqual(1);
 
   // Check ListSection header-to-card (`gap-2` = 8pt) + ListItem top padding (`py-2` = 8pt) on Plugins.
-  await app.press("role:tab[插件，6 个]");
-  await app.waitFor("role:header[6 个]");
-  const pluginHeader = box(app, "role:header[6 个]");
+  await app.press("role:tab[插件，5 个]");
+  await app.waitFor("role:header[5 个]");
+  const pluginHeader = box(app, "role:header[5 个]");
   expect(Math.abs(pluginHeader.x - settingsContentLeft)).toBeLessThanOrEqual(1);
   const doubanTitle = box(app, "text:豆瓣 >> nth=1");
   expect(doubanTitle.y - (pluginHeader.y + pluginHeader.height)).toBeGreaterThanOrEqual(SPACE.compact + SPACE.compact);

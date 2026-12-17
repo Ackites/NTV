@@ -1,8 +1,8 @@
 # 主题 `theme`
 
-主题插件改界面的四样东西：**深浅**（深色或浅色）、**颜色 token**、**圆角**与**玻璃材质**（底部导航、返回钮、播放钮、右上角工具组这些浮在画面上的控件背后的那层）。框架的组件只从 token 取颜色与圆角，所以改 token 就改了整个界面；玻璃默认是毛玻璃，主题可以换成着色器，比如内置的液态玻璃。卡片上的播放钮成排出现，着色器主题下也只用毛玻璃（模糊半径、底色与亮边仍跟主题）。
+主题插件改界面的四样东西：**深浅**（深色或浅色）、**颜色 token**、**圆角**与**玻璃材质**（底部导航、返回钮、悬浮玻璃按钮与平板搜索胶囊这些浮在内容上的控件材质）。框架的组件只从 token 取颜色与圆角，所以改 token 就改了整个界面；浮层玻璃控件默认启用 NSH 原生液态玻璃（Android 13+ / iOS 26+ / macOS 26+ 下为 `glassEffect: "clear interactive"`，更早系统与桌面端自动回退毛玻璃 `backdropFilter`），主题插件可以定制玻璃材质（`"clear"`、`"regular"` 或 `"none"` 纯毛玻璃）、按压反馈、玻璃色调与模糊半径。卡片上的播放钮成排出现，始终保持轻量毛玻璃（模糊半径、底色与细边仍跟主题）。
 
-真实的例子是内置的液态玻璃 `ext/ntv-native/plugins/liquid-glass.js`（WGSL 着色器、uniform、配色）；下文的片段可以直接拼成一个插件。
+内置默认主题已在「主题」页（`pages/Themes.tsx`）直接提供原生液态玻璃质感与强调色设置；下文的片段可直接拼成一个第三方主题插件（例如浅色主题或自定义配色、圆角与玻璃材质）。
 
 用户在「我的 → 主题」点选主题插件：宿主先调用一次 `theme.get()` 并套用，成功了才记下；失败时显示“主题套用失败：原因”，界面保持原样。选“默认”回到应用自带的主题。主题插件的配置项（强调色等）在它的插件页改。应用启动时自动套用记下的主题；插件更新、配置项变了会重新套用。
 
@@ -95,74 +95,30 @@ token 名 → 颜色。只写要改的，其余沿用 `appearance` 对应的那�
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `blur` | 24 | 背景模糊半径（点），0～64。毛玻璃用它；也是着色器不可用时的退路 |
-| `shader` | 无 | WGSL 着色器源码（最多 64 KB）；没有时就是毛玻璃 |
-| `uniforms` | 无 | 着色器 `struct Uniforms` 各成员的值，按名称 |
+| `effect` | `"clear"` | NSH 原生液态玻璃质感：`"clear"`（清透透镜，默认）、`"regular"`（标准磨砂液态玻璃）或 `"none"`（仅纯毛玻璃 `backdropFilter`） |
+| `interactive` | `true` | 在 Android 13+ / iOS 26+ / macOS 27+ 上开启原生按压膨胀与跟手高光（`effect` 为 `"none"` 时不生效） |
+| `tint` | 无 | 可选的十六进制着色（`#rgb`、`#rgba`、`#rrggbb`、`#rrggbbaa`），传给原生 `glassTintColor`；不写用系统默认 |
+| `blur` | 24 | 配套的 `backdropFilter` 模糊半径（点，0～64），在 `effect: "none"` 以及 Android ≤ 12 / 桌面端自动回退时使用 |
 
-毛玻璃 = 背后画面模糊 `blur` 点 + `glass` 底色 + `glass-border` 细边。着色器玻璃 = 一层不模糊的 `glass` 底色 + 着色器画出的整块 + `glass-border` 细边。
+- **原生渲染**：Android 13+（API 33+）上由 NSH 在 `RenderThread` 用原生 AGSL `RuntimeShaderEffect` 直接在 hwui 模糊背景上绘制折射、高光斜边与交互效果（零 GPU→CPU 回读）；iOS / macOS 26+ 直接使用系统液态玻璃。在这些平台上控件底色与平直描边保持透明，把边缘完整交给原生玻璃高光边表达。
+- **自动回退**：Android ≤ 12、Windows、Linux 或主题设为 `effect: "none"` 时，自动绘制 `backdropFilter: blur(<blur>px)` + `glass` 底色 + `glass-border`。
+- **玻璃上的选中块**：底部导航的滑动选中胶囊使用 `glass-active`（深色默认半透明 `#ffffff26`，在液态玻璃下呈现通透的亮玻璃效果）。
 
-底色在着色器下面，所以：
-
-- 着色器读到的“背后的画面”也包含这层底色。着色器主题的 `glass` 宜很淡（液态玻璃是 `#ffffff0f`），着色交给着色器自己混；
-- 刚挂上的头几帧，nsh 还没取到背后的画面，`sample_backdrop` 返回透明。**着色器应按背后画面的透明度输出**（见下面的示例），这几帧露出的就是底色；总输出不透明的着色器这几帧会是黑块。
-- 背后的画面会算上祖先的透明度（祖先在做透明度动画时采到的是半透明的画面），着色器的结果也比画面晚一两帧。宿主自己的动画因此不改含玻璃控件的页面的透明度。
-
-**退路**：宿主取主题时先用 nsh 的着色器编译器检查一遍，编译不过就丢掉着色器（日志里写原因），玻璃退回毛玻璃；设备不支持着色器（拿不到 GPU）时也是毛玻璃。不会出现透明、看不清的玻璃。
-
-### 写着色器
-
-着色器是一段 WGSL（WebGPU 的着色语言），定义一个函数：
-
-```wgsl
-fn shade(uv: vec2f) -> vec4f
+```js
+export const theme = {
+  get() {
+    return {
+      colors: { highlight: "#30d158", ring: "#30d158", "glass-active": "#ffffff2e" },
+      glass: { effect: "regular", interactive: true, tint: "#30d15838", blur: 28 },
+    };
+  },
+};
 ```
-
-- `uv` 是控件里的点，左上角 `(0, 0)`、右下角 `(1, 1)`；
-- 返回这一点的颜色：sRGB，直通 alpha，各分量 0～1；
-- 控件都是胶囊或圆形（圆角半径为短边一半），着色器画在圆角之内。
-
-可以读：
-
-| 名称 | 类型 | 值 |
-|---|---|---|
-| `nsh.size` | `vec2f` | 控件大小（点）；`uv * nsh.size` 是点坐标 |
-| `nsh.time` | `f32` | 出现以来的秒数。**读了它就每帧重画**，玻璃一般不需要 |
-| `nsh.scale` | `f32` | 每点多少像素 |
-| `sample_backdrop(uv)` | `vec4f` | **控件背后的画面**（未模糊）在 `uv` 处的颜色；超出控件的点透明 |
-| `uniforms.名称` | 按声明 | `struct Uniforms` 的成员，值来自 `glass.uniforms` |
-
-`uniforms` 的值：`f32` 写数字，`vec2f` 写两个数的数组，`vec3f` / `vec4f` 写颜色字符串（`"#ffffff10"`）或数字数组。`struct Uniforms` 最多 4096 字节；源码里还可以写辅助函数、常量与 `var<private>` 变量。
-
-一个最小的“磨砂 + 着色”。`sample_backdrop` 返回直通 alpha 的颜色，几次采样按**预乘**累加（透明的采样不会把颜色拉黑），最后输出背后画面的透明度：
-
-```wgsl
-struct Uniforms { tint: vec4f }
-
-fn tap(uv: vec2f, weight: f32) -> vec4f {
-  let s = sample_backdrop(uv);
-  return vec4f(s.rgb * s.a, s.a) * weight;
-}
-
-fn shade(uv: vec2f) -> vec4f {
-  let px = vec2f(2.0, 2.0) / max(nsh.size, vec2f(1.0, 1.0));
-  var acc = tap(uv, 0.2);
-  acc = acc + tap(uv + vec2f(px.x, 0.0), 0.2);
-  acc = acc + tap(uv - vec2f(px.x, 0.0), 0.2);
-  acc = acc + tap(uv + vec2f(0.0, px.y), 0.2);
-  acc = acc + tap(uv - vec2f(0.0, px.y), 0.2);
-  if (acc.a <= 0.001) { return vec4f(0.0); }  // 还没有背后的画面：露出底色
-  return vec4f(mix(acc.rgb / acc.a, uniforms.tint.rgb, uniforms.tint.a), acc.a);
-}
-```
-
-液态玻璃（内置 `liquid-glass.js`）的思路：按到胶囊边缘的距离算出“边缘程度”，越靠近边缘，采样点越往中心收（像透镜一样折射背后的画面）；再做轻微的五点模糊、混一点底色，最后在边缘加一圈迎光更亮的高光。
-
-在 JS 里写 WGSL 时用模板字符串，注意其中的 `` ` `` 与 `${` 要转义。着色器能不能编译，可以照 `ext/ntv-native/src/application/builtins.rs` 的测试用 `nsh_core::shader::Shader::compile` 检查（见[调试与测试](debugging.md#自动测试)）。
 
 ## 建议
 
 - 只改强调色就只写 `highlight`（和要配套的 `ring`）；不必把所有 token 都抄一遍。
-- 想给用户几种配色或效果，用 `@setting` 的 `select` / `bool`（见[清单 · 配置项](manifest.md#配置项settingfieldoption)），在 `get()` 里按 `config` 返回不同的值。
+- 想给用户几种配色或玻璃质感，用 `@setting` 的 `select` / `bool`（见[清单 · 配置项](manifest.md#配置项settingfieldoption)），在 `get()` 里按 `config` 返回不同的值。
 - 改了深浅关系（比如把 `background` 改成浅色）要把对应的 `*-foreground` 一起改，保证文字看得清。
-- 着色器每个像素都要跑：采样次数控制在十次以内，不要读 `nsh.time`（除非真要动画）。
+- `glass.tint` 宜采用低不透明度十六进制色（如 `#rrggbb30`～`#rrggbb48`），既能染色又保留背后画面与边缘折射质感。
 - 主题插件通常不需要联网，不写 `@hosts`；用户添加时看到“不联网”会更放心。

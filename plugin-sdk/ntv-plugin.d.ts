@@ -295,12 +295,14 @@ declare namespace NTV {
       artworkRadius?: number | null;
     };
     glass?: {
-      /** 0 to 64 points, 24 by default. */
+      /** Native Liquid Glass material (`"clear"` by default, `"regular"`, or `"none"` for plain frosted blur). */
+      effect?: Loose<"none" | "regular" | "clear"> | null;
+      /** Enables interactive press swell & highlight on Android 13+ / iOS 26+ / macOS 27+; `true` by default. */
+      interactive?: boolean | null;
+      /** Optional hex tint color (`#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa`) for native Liquid Glass (`glassTintColor`). */
+      tint?: string | null;
+      /** Paired `backdropFilter` blur radius (0 to 64 points, 24 by default) used when `effect` is `"none"` or as fallback. */
       blur?: number | null;
-      /** WGSL defining `fn shade(uv: vec2f) -> vec4f`; 64 KB at most. */
-      shader?: string | null;
-      /** The value of each member of `struct Uniforms`: a number, an array of numbers or a color string. */
-      uniforms?: Record<string, number | number[] | string> | null;
     };
   }
 

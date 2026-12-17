@@ -210,7 +210,7 @@ test("桌面应用更新：启动同步 ARP 版本、渲染双语更新日志，
         },
       },
       "nsh/updater": {
-        shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.9.0", packages: false },
+        shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.10.0", packages: false },
         checkForUpdate: async (opts?: { locale?: string | null }) => {
           const loc = opts?.locale ?? "en";
           checkedLocales.push(loc);
@@ -275,7 +275,7 @@ test("桌面应用更新：只读目录打开下载页、跳过版本、下载�
       "ntv-player": { "Update.abi": "" },
       "ntv-native": { "DesktopInstall.syncDisplayVersion": () => false },
       "nsh/updater": {
-        shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.9.0", packages: false },
+        shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.10.0", packages: false },
         checkForUpdate: async () => ({
           version: "1.4.0",
           notes: "- Portable build",
@@ -311,7 +311,7 @@ test("桌面应用更新：只读目录打开下载页、跳过版本、下载�
         "LibraryFiles.flushAll": () => {},
       },
       "nsh/updater": {
-        shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.9.0", packages: false },
+        shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.10.0", packages: false },
         checkForUpdate: async () => ({
           version: "1.4.0",
           notes: "",
@@ -354,7 +354,7 @@ test("桌面开发模式（shellInfo 无 version）：关于页隐藏应用更�
     modules: {
       "ntv-player": { "Update.abi": "" },
       "nsh/updater": {
-        shellInfo: { version: null, build: null, nshVersion: "0.9.0", packages: false },
+        shellInfo: { version: null, build: null, nshVersion: "0.10.0", packages: false },
       },
     },
     network: DOUBAN_NETWORK,

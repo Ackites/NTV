@@ -6,7 +6,7 @@ Windows、macOS、Linux 都可以开发，命令相同。文档里的命令按 P
 
 | 工具 | 版本 | 说明 |
 |---|---|---|
-| nsh | 严格 0.9.0 | CLI、它的运行时（`android` 组件、自带的 Windows 宿主）与 nsh 的 crate 版本必须一致（见下） |
+| nsh | 严格 0.10.0 | CLI、它的运行时（`android` 组件、自带的 Windows 宿主）与 nsh 的 crate 版本必须一致（见下） |
 | Rust | 由 `rust-toolchain.toml` 锁定 | 装好 [rustup](https://rustup.rs) 即可：在仓库里第一次运行 cargo 时会自动装上这个工具链，连同 rustfmt、clippy 和三个 Android 目标（Windows 上同时使用本机 MSVC 目标） |
 | MSVC 生成工具 | Visual Studio 2022 C++ 工具集 | Windows 上编译本地桌面宿主与运行器（`x86_64-pc-windows-msvc`）时需要 |
 | WebView2 运行时 | Windows 10/11 预装 | Windows 上 NSH 网页视图（如 Stremio 扩展配置页）使用 |
@@ -18,11 +18,11 @@ Windows、macOS、Linux 都可以开发，命令相同。文档里的命令按 P
 | nsh-maven | | 仅更换 Android 依赖时需要：`cargo install nsh-maven` |
 | Meson、Ninja、CMake、NASM、autotools、bash | | 仅在 Linux/macOS/WSL 从源码自编 LGPL `libmpv` 时需要：Android AAR（`ext/ntv-player/android/mpv/build.mjs`、`.github/workflows/mpv.yml`）或 Windows `libmpv-2.dll`（`tools/mpv-windows/build.mjs`、`.github/workflows/mpv-windows.yml`，会自动拉取 `llvm-mingw`） |
 
-安装 nsh 0.9.0 与它的 Android 运行时（Linux 上预编译的 CLI 需要 glibc 2.39，即 Ubuntu 24.04 及以上）：
+安装 nsh 0.10.0 与它的 Android 运行时（Linux 上预编译的 CLI 需要 glibc 2.39，即 Ubuntu 24.04 及以上）：
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh                          # macOS、Linux
-# Windows 的 PowerShell：$env:NSH_VERSION = 'v0.9.0'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.10.0 sh                          # macOS、Linux
+# Windows 的 PowerShell：$env:NSH_VERSION = 'v0.10.0'; irm https://nsh.dev/install.ps1 | iex; Remove-Item Env:NSH_VERSION
 nsh component add android
 ```
 
@@ -44,7 +44,7 @@ nsh run                                 # Windows：启动桌面开发宿主（�
 nsh package --target windows            # Windows：打桌面运行器与 bundle（正式包用 tools/release-windows.mjs 附带 libmpv-2.dll）
 ```
 
-CI（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）在每次推送和每个 PR 上把这些都跑一遍：在 `ubuntu-24.04` 上跑各 crate 的 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、crate 测试、`nsh check`、`nsh test`、翻译/插件/SDK 检查、`build-glue.mjs --check` 与 JVM 测试；在 `windows-latest` 上跑 `node tools/rust-lock.mjs`、`nsh check`、`nsh test`、`node tools/rust-lock.mjs --check` 与 `ntv-i18n` / `ntv-smb` 的 Rust 测试；PR 要先通过这些再审。
+CI（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）在每次推送和每个 PR 上把这些都跑一遍：在 `ubuntu-24.04` 上跑各 crate 的 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、crate 测试、`nsh check`、`nsh build`、`nsh test`、翻译/插件/SDK 检查、`build-glue.mjs --check` 与 JVM 测试；在 `windows-latest` 上跑 `node tools/rust-lock.mjs`、`nsh check`、`nsh test`、`node tools/rust-lock.mjs --check` 与 `ntv-i18n` / `ntv-smb` 的 Rust 测试；PR 要先通过这些再审。
 
 `nsh check` 与 `nsh build` 互补，两个都要过。`.nsh/` 是生成目录，可随时删除重建；删了之后，先跑 `node tools/rust-lock.mjs` 再跑 nsh 的命令（见「应用的 Rust 锁文件」）。
 
@@ -52,15 +52,15 @@ CI（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）在每次推送
 
 CLI、宿主与 crate 必须是同一版本：
 
-- `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 写成 `=0.9.0` 严格锁定；
-- `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.9.0 与 0.8.x、0.7.2 一样是 `=0.14.2`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
-- CI 通过官方 `native-shell/setup-nsh` Action 安装 CLI（在 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 中按 commit SHA 锁定并固定 `version: v0.9.0`，自动校验上游 `.sha256`；`release.yml` 另设 `cache: "false"` 与 `components: android` 保证发布签名环境始终干净拉取），`rust-toolchain.toml` 锁定 Rust 版本（不低于 nsh-core 的 `rust-version`）：两处都随 nsh 一起改；
+- `ext/*/Cargo.toml` 中 `nsh-core`、`nsh-platform-android` 与 `nsh-platform-windows` 写成 `=0.10.0` 严格锁定；
+- `ext/ntv-native` 的插件运行时用的 `rquickjs`（即 `quickjs-jit`）必须与 nsh 的 `nsh-js` 依赖的版本**完全相同**（0.10.0 为 `=0.15.0`）：版本一致时构建图里只有一份 QuickJS；不一致就会链接两份 C 库。升级时到 `~/.cargo/registry/src/*/nsh-js-<版本>/Cargo.toml` 查 `quickjs-jit` 的版本一起改；
+- CI 通过官方 `native-shell/setup-nsh` Action 安装 CLI（在 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 中按 commit SHA 锁定并固定 `version: v0.10.0`，自动校验上游 `.sha256`；`release.yml` 另设 `cache: "false"` 与 `components: android` 保证发布签名环境始终干净拉取），`rust-toolchain.toml` 锁定 Rust 版本（不低于 nsh-core 的 `rust-version`）：两处都随 nsh 一起改；
 - 升级时先装新 CLI（`nsh upgrade stable`，或用安装脚本指定 `NSH_VERSION`），再把上面这些版本一起改掉，各 crate 里 `cargo update`，更新应用的锁文件（`node tools/rust-lock.mjs`、`nsh check`、`node tools/rust-lock.mjs --save`：Cargo 只挪 nsh 的 crate 和它们要求的依赖，其余版本不变），然后跑一遍检查、测试和真机回归（见 testing.md）。
 - 0.6.x 正式版的 `#[native_components]` 不支持 `android`，所以最低 0.7.0。
 
 ## 应用的 Rust 锁文件
 
-nsh 把 `nsh.json` `"rust"` 里的 crate 放进它在 `.nsh/` 生成的 Cargo 工作区里编译（`nsh check`、`nsh build`、`nsh package` 用 `.nsh/rust-describe/`，`nsh test`、`nsh dev`、`nsh run` 用 `.nsh/rust/`），应用构建与打包进去的每个 Rust 依赖是什么版本，由各自工作区的 `Cargo.lock` 决定。各 crate 自己的 `ext/*/Cargo.lock` 只在单独编那个 crate 时（`cargo test`、`clippy`）才算数：Cargo 只认它正在编的工作区的锁文件。没有这些锁文件时（刚 clone、删了 `.nsh/`、CI 每次运行），nsh 会按最新的兼容版本重新解析，于是编出来的包可能带着没人测过的依赖，同一个版本打两次也可能不一样：删过一次 `.nsh/`，打进应用的依赖就有 38 个换了新版本。nsh 0.9.0 没有这方面的设置，也不读 `nsh.json` 旁边的 `Cargo.lock`，所以这份锁文件放在仓库根目录的 `Cargo.lock`，去掉了 nsh 自己的运行器包（`nsh-app-*`，Cargo 会自动补回），由 `tools/rust-lock.mjs` 放到位：
+nsh 把 `nsh.json` `"rust"` 里的 crate 放进它在 `.nsh/` 生成的 Cargo 工作区里编译（`nsh check`、`nsh build`、`nsh package` 用 `.nsh/rust-describe/`，`nsh test`、`nsh dev`、`nsh run` 用 `.nsh/rust/`），应用构建与打包进去的每个 Rust 依赖是什么版本，由各自工作区的 `Cargo.lock` 决定。各 crate 自己的 `ext/*/Cargo.lock` 只在单独编那个 crate 时（`cargo test`、`clippy`）才算数：Cargo 只认它正在编的工作区的锁文件。没有这些锁文件时（刚 clone、删了 `.nsh/`、CI 每次运行），nsh 会按最新的兼容版本重新解析，于是编出来的包可能带着没人测过的依赖，同一个版本打两次也可能不一样：删过一次 `.nsh/`，打进应用的依赖就有 38 个换了新版本。nsh 0.10.0 没有这方面的设置，也不读 `nsh.json` 旁边的 `Cargo.lock`，所以这份锁文件放在仓库根目录的 `Cargo.lock`，去掉了 nsh 自己的运行器包（`nsh-app-*`，Cargo 会自动补回），由 `tools/rust-lock.mjs` 放到位：
 
 - `node tools/rust-lock.mjs`：把它复制到 `.nsh/rust-describe/` 和 `.nsh/rust/`，nsh 之后就沿用里面的版本。刚 clone 或删了 `.nsh/` 之后、跑 nsh 的命令之前运行一次；CI 和发布工作流在 `nsh check` 之前会跑。那里已经是这些版本时它什么也不做。
 - `node tools/rust-lock.mjs --check`：任一已存在工作区的 `Cargo.lock` 与仓库根目录 `Cargo.lock` 不同时报错，并列出差别。CI 在测试之后跑，`tools/release-android.mjs` 在打包前后各跑一次。
@@ -70,17 +70,14 @@ nsh 把 `nsh.json` `"rust"` 里的 crate 放进它在 `.nsh/` 生成的 Cargo �
 
 nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 nsh 安装目录的 `runtime/android/{release,dev}`（与 `bin/` 并列）。等不及上游发版的修复放在 `tools/nsh-patches/`（按 nsh 仓库的路径写的 diff，开头是提给上游的说明），由 `tools/nsh-runtime.mjs` 打进去：
 
-- 取 cargo 缓存里同版本 `nsh-platform-android` 的 Java 源码（与预编译的 `classes.dex` 是同一份，脚本会先核对：不打补丁编出来，声明的类、方法与字段必须与 `dexdump` 列出的预编译版完全一致，0.9.0 上共 4480 项，编译器为 lambda 生成的部分不算，否则停下），打上补丁，`javac` + `d8`（min-api 26）编成 `classes.dex`；`libnsh.so` 原样复制。补丁不能改 JNI 调用的类名与方法签名。
+- 取 cargo 缓存里同版本 `nsh-platform-android` 的 Java 源码（与预编译的 `classes.dex` 是同一份，脚本会先核对：不打补丁编出来，声明的非合成类、方法与字段必须与 `dexdump` 列出的预编译版完全一致，否则停下），打上补丁，`javac` + `d8`（min-api 26）编成 `classes.dex`；`libnsh.so` 原样复制。补丁不能改 JNI 调用的类名与方法签名。
 - 输出 `.nsh/nsh-runtime`，打包时设成 `NSH_RUNTIME`：`NSH_RUNTIME=$(node tools/nsh-runtime.mjs) nsh package …`（PowerShell：`$env:NSH_RUNTIME = node tools/nsh-runtime.mjs`）。`tools/release-android.mjs` 已经这样做；自己打调试包时也要设，否则打进去的是 nsh 上次复制的那份运行时（刚检出的仓库里是原版的）。nsh 版本与补丁没变时直接用上次的结果。
 - nsh 在 `.nsh/rust-describe/android-<profile>/` 里留着自己复制的一份运行时 `classes.dex`，只用更新的文件替换它（0.7.2 上实测），所以沿用的结果可能比那里的原版旧，打出的包就悄悄不带补丁：脚本每次调用都把结果的 `classes.dex` 标成当前时间，`tools/release-android.mjs` 也逐字节核对每个 APK 的 `classes.dex` 是打过补丁的那份。要和原版运行时对比，把 `NSH_RUNTIME` 指向 nsh 的 `runtime` 目录新复制的一份（复制出来的文件是当前时间）。
 - 升级 nsh 时脚本先拿新源码核对新的预编译 `classes.dex`（对不上说明 crate 与运行时不是同一个版本），再按新源码打补丁，打不上就报错：上游已经修了就删掉那个补丁，没修就按新源码重做。全部补丁都删了以后，删掉 `tools/nsh-runtime.mjs` 与打包脚本里设 `NSH_RUNTIME` 的几行。
-- 现有补丁：`0001-box-backdrop-only-on-screen.patch`：着色器读背后画面（`sample_backdrop`，液态玻璃主题）的控件在屏幕外时也逐帧取画面（`Box.takePictures`），首页每张横版卡上的玻璃播放钮滑出屏幕后照样在算；改成与毛玻璃（`Backdrop`）一样只在看得见时取。
-- `0002-backdrop-off-ui-thread-half-resolution.patch`：看得见的控件原先在 UI 线程上同步等背后画面画完、读回（`Pictures.take` 的 `setWaitForPresent(true)`），每帧都等渲染线程与 GPU；改成交给渲染线程去画（`Pictures.takeLater`），画好后由 `ImageReader` 的回调交给 libnsh，通常在下一帧渲染着色器之前就到（手机上每秒 150～230 次里只有 2～7 次遇上上一张还没画完）。同时按控件一半的分辨率取（不低于每点一像素），着色器按比例坐标线性采样，读回与上传的像素只剩 1/4。
-- `0003-backdrop-after-window-sync.patch`：取背后画面的 `HardwareRenderer` 也要画背后那些视图的渲染节点，谁先同步节点谁拿走它的改动；原先在窗口这一帧之前取，窗口那边看不到改动、不标脏区，屏幕只局部重画（Adreno 等的 EGL partial update）时，只在那里动的东西（搜索页的加载圈）就停住了。改成这一帧交给渲染线程之后再取（`post`）。
-- `0004-response-bodies-at-most-64-mib.patch`：`fetch` 把响应体逐块交给内核，Rust 任务发的请求（插件的每个请求）由内核攒成完整的一份直到请求结束；图片加载也把整张图读进内存；两处都没有上限，所以超大或不会结束的响应（插件请求的地址、资源站给的海报）会让应用一直涨到被系统杀掉：MuMu 上插件对一个不会结束的响应发一次请求，超时前的 15 秒收了 1.7 GB，Native Heap 超过 1 GB。现在响应体超过 64 MiB 的请求直接失败：Content-Length 已经声明超出的立即失败（HEAD、204、304 的回应除外），否则收到这么多时失败；`fetch` 报「the response body is larger than 64 MiB」（插件的请求前面是「网络错误：」），图片不显示。真机按 testing.md「响应大小上限」验证。
-- `0005-box-no-shader-window.patch`：nsh 0.9.0 把 `FILL` 着色器直接呈现到 `TextureView` 的 `Surface`（`Box.windowShader`），在走 OpenGL ES / EGL 后端的 Android 设备与模拟器（MuMu Android 15、PowerVR Rogue 回退路径）上会触发 `EGL_BAD_ALLOC`（`BufferQueueProducer: connect: already connected`），而 `nsh-engine` 的 `configure_window` 未检查 `Surface::configure` 验证错误，紧接着 `get_current_texture()` 触发 panic 导致进程 `SIGABRT`（开启液态玻璃后每次启动即崩）。跳过 `windowShader`，让填充着色器继续走其他着色器角色与 nsh 0.8.1 已验证稳定的回读位图路径。
-- `0006-blur-downsample-and-decode-pool.patch`：将 `Images.POOL` 拆分为 `IO_POOL`（网络/文件读取）与 `DECODE_POOL`（位图/SVG 解码与模糊），避免慢网络下载饿死本地/缓存/blob 解码；当 `blurPx > 8`（如 `AmbientBackdrop` 的 `blur=40`）时，在 `BitmapFactory` 解码期降采样（`inSampleSize` + `inMutable`）并将直接 CPU StackBlur 半径上限封在 12 px（模糊前按长边至少保留 96 px 缩放，`ImageBox` 绘制自带双线性过滤），大幅降低模糊耗时与瞬时内存。
-- `0007-shader-backdrop-dirty-tracking.patch`：用 `Box.backdropShaders` 追踪活跃的 `BACKDROP` 着色器容器，经 `onDescendantInvalidated` / `changedAnywhere` 标脏（跳过自身及子节点变化、对 `FILL` 的 `shaderFrame` 经 `invalidateInside` 界定范围、`shaderOverflow` 变化时标脏、detach 时取消排队中的 `askBackdrop` 回调），在 API 29+ 上对齐 `Backdrop.java` 的脏追踪语义，避免背后画面未变时逐帧重抓背景；同时复用 `ImageBox`、`Backdrop`、`Box` 与 `Pictures` 的逐帧临时对象。
+- 现有补丁（升级到 nsh 0.10.0 并换用原生 `glassEffect` 与上游 `Images.POOL` / `Images.READS` 池拆分后共 3 个）：
+  - `0001-response-bodies-at-most-64-mib.patch`：`fetch` 与图片加载原先没有响应体大小上限，超大或无限响应会让进程涨到被系统杀掉。现在超过 64 MiB 直接失败（`Content-Length` 声明超出的立即失败，`HEAD`/`204`/`304` 除外；否则收到 64 MiB 时失败）。
+  - `0002-blur-downsample.patch`：当 `blurPx > 8`（如播放器全屏 `AmbientBackdrop` 的 `blur=40`）时，在 `BitmapFactory` 解码期降采样（`inSampleSize` + `inMutable`）并将直接 CPU StackBlur 半径上限封在 12 px（模糊前按长边至少保留 96 px 缩放，`ImageBox` 绘制自带双线性过滤），大幅降低模糊耗时与瞬时内存。
+  - `0003-android-dark-glass.patch`：为 nsh 0.10.0 原生 `Glass.java` AGSL 着色器补充按背景亮度自适应的暗色材质校准（亮底保持上游观感，暗色影院界面不再被硬混 52.5% 近白变成雾灰 `#898A8C`），收紧模糊半径（`regular` `5.5 pt` / `clear` `1.6 pt`）、增强边缘凸透镜折射（`11 pt`）与轻微色散、加入 360° 菲涅尔高光斜边（左上主高光 + 右下反射光），并让 `clear` 与 `regular` 均支持清晰的跟手按压微光。
 
 ## 播放器（Java 胶水与 Android 依赖）
 
@@ -88,7 +85,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 - 胶水打成 AAR 而不是 jar：nsh 会把 AAR 清单里的 `<service>`、`<provider>`、权限合并进应用清单（下载的前台服务、启动初始化）；清单里可用 `${applicationId}`。nsh.json 本身只能配权限。
 - Media3 等 AAR/JAR 在 `ext/ntv-player/android/maven/`，由 nsh-maven 维护并列在 `Cargo.toml` 的 `[package.metadata.nsh.android] libraries`；前两项是本 crate 自己的 Java 胶水（`android/glue/ntv-player-glue.aar`）与 LGPL `libmpv` AAR（`android/mpv/ntv-libmpv.aar`）（`nsh-maven add` 会删掉库清单上方的说明注释，记得补回，也要确认这两项还在）。直接添加的是 `media3-exoplayer`、`media3-exoplayer-hls`、`media3-exoplayer-dash` 与 `media3-datasource-okhttp`（仅保留用于离线 `DownloadManager`、`SimpleCache`、`HlsDownloader`/`DashDownloader`/`ProgressiveDownloader` 与 `DataSource` 管道；HTTP 用 OkHttp，见 architecture.md），`android/maven/maven.json` 共解析出 23 个 Maven 文件。
 - 改了 `ext/ntv-smb` 在它的目录下跑 `cargo test`（有能登录的共享时设上 `NTV_SMB_TEST` 等环境变量，见 testing.md）；它不是 nsh 模块，只是 ntv-native 与 ntv-player 的路径依赖。`ext/ntv-i18n`（Rust crate 的文字）也一样。
-- 改了 `android/java/com/ntv/player/disc/`、`LocalMediaProxy.java`、`Texts.java` 或 `ByteRange.java` 跑 `node ext/ntv-player/android/test-disc.mjs`（在桌面 JVM 上编译测试 M2TS、UDF、ISO-9660 回退、蓝光 MPLS、`SectorCache`、`DiscLayout`、`DiscDataSource`、基于轻量内存 Media3/Uri 桩的 `LocalMediaProxy` keep-alive / Range / 预取测试、`Texts` 与 `ByteRange`）；`transfer/` 同理跑 `test-transfer.mjs`。
+- 改了 `android/java/com/ntv/player/disc/`、`LocalMediaProxy.java`、`AudioPassthroughProbe.java`、`Texts.java` 或 `ByteRange.java` 跑 `node ext/ntv-player/android/test-disc.mjs`（在桌面 JVM 上编译测试 M2TS、UDF、ISO-9660 回退、蓝光 MPLS、`SectorCache`、`DiscLayout`、`DiscDataSource`、基于轻量内存 Media3/Uri 桩的 `LocalMediaProxy` keep-alive / Range / 预取测试、`AudioPassthroughProbe` HDMI 能力探测测试、`Texts` 与 `ByteRange`）；`transfer/` 同理跑 `test-transfer.mjs`。
 - 脚本只用 Node 自带的模块（Node 22 及以上）；共用的部分（找 JDK、Android SDK 与 nsh，确定性的 ZIP 打包）在 `tools/lib/`，打 AAR 的在 `android/aar.mjs`。
 - **LGPL `libmpv` Android AAR**（`ext/ntv-player/android/mpv/ntv-libmpv.aar`）：把严格非 GPL（LGPL）的自包含单库 `libmpv.so` 按 NSH 打包的全部三种 Android ABI（`arm64-v8a`、`armeabi-v7a`、`x86_64`）打进一个 AAR，保证 16 KB ELF `PT_LOAD` 页对齐（`-Wl,-z,max-page-size=16384`）、单一 `SONAME: libmpv.so`、`DT_NEEDED` 仅依赖 Android 系统库（无 `libc++_shared.so` 或单独的 `libav*.so`），并导出 `av_jni_set_java_vm` / `mpv_lavc_set_java_vm`。跑 `node ext/ntv-player/android/mpv/pack-aar.mjs --check` 即可审计已提交的 AAR（ABI 完整性、元数据、16 KB 对齐、符号导出与非 GPL 合规）。两条可复现管线产出完全相同的 AAR 结构（内嵌 `META-INF/ntv-mpv-metadata.json` 供 `tools/licenses.mjs` 读取）：
   - **已审计 LGPL 预编包**（`node ext/ntv-player/android/mpv/pack-aar.mjs --prebuilt`）：拉取校验过 SHA-256 的 `media-kit/libmpv-android-video-build` `v1.1.11` `full` 变体（`mpv` API 2.2 LGPL-2.1+、`FFmpeg n6.0` 经 `--disable-gpl --disable-nonfree --enable-version3` 为 LGPL-3.0+、`dav1d`、`libass`、`libxml2`、`mbedTLS`；剔除 `libmediakitandroidhelper.so`），用于立即可用的本地打包与模拟器测试。走 `vo=gpu` OpenGL ES + BT.2390 色调映射，外挂字幕 CJK 转 UTF-8 由 Rust 侧负责。
@@ -109,7 +106,7 @@ nsh 的 Android 运行时（Java 部分）是预编译的 `classes.dex`，在 ns
 ## 插件
 
 - 插件的写法、约定与示例见 [plugins/README.md](plugins/README.md)。
-- 内置脚本插件在 `ext/ntv-native/plugins/`（`douban.js`、`tmdb.js`、`liquid-glass.js`、`maccms.js`、`webdav.js`、`smb.js`），由 `application/builtins.rs` 的 `include_str!` 编进应用；新增内置插件时加到那里的 `SCRIPTS`，并补测试（参考 `application/catalog/tests.rs`、`application/source/maccms_tests.rs`）。
+- 内置脚本插件在 `ext/ntv-native/plugins/`（`douban.js`、`tmdb.js`、`maccms.js`、`webdav.js`、`smb.js`），由 `application/builtins.rs` 的 `include_str!` 编进应用；新增内置插件时加到那里的 `SCRIPTS`，并补测试（参考 `application/catalog/tests.rs`、`application/source/maccms_tests.rs`）。
 - 内置插件的 id 不能被订阅的插件占用；改内置插件时同样要增大 `@version`（订阅判断、主题重新套用都看它）。
 - 内置插件（`ext/ntv-native/plugins/`）的测试在 `application/catalog/`、`application/source/`、`builtins.rs`；唯一的示例插件 `plugin-sdk/examples/quark/src/index.js` 经插件 SDK 测试（`plugin-sdk/examples/quark/test/quark.test.mjs` 与 `plugin-sdk/test/example-quark.test.mjs`）。改了宿主能力或约定，内置插件、示例与文档要一起改。
 - 宿主新增能力或改了约定：改 `@api` 版本要慎重（`@api` 必须与应用一致，旧插件会被拒绝安装）；只新增可选的能力时不改版本。
@@ -128,7 +125,7 @@ README 的图片在 `docs/images/`：`logo.svg`（应用标志：把自适应图
 ## 约定
 
 - `"rust"` 里的每个 crate 都要有 `#[native_module]`；`ntv-player` 只注册原生组件，导出一个空的 UI 集。
-- 页面只从 `ui/` 引入控件；新控件先在 `ui/` 实现。浮在画面上的控件用 `GlassBackdrop` 做背后的玻璃，不要自己写模糊与底色（主题插件要能换）。
+- 页面只从 `ui/` 引入控件；新控件先在 `ui/` 实现。可交互浮层玻璃控件直接使用 `glassSurfaceClass()` + `glassSurfaceStyle({ interactive: true })`（NSH 原生 `glassEffect` + 毛玻璃回退），卡片播放钮用 `<GlassBackdrop frosted />`，视频上方控件用 `<GlassTint />`，不要自己写模糊与底色（主题插件要能换）。
 - **平板适配**：边距、可读宽度、宽屏判断与网格列数只从 `ui/layout.ts` 取（`GUTTER_X`、`READABLE`、`wideLayout()`、`posterColumns` 等，见 [architecture.md](architecture.md#界面)），不在页面里判断设备或写死 `px-4`；列表、表单类页面的正文用 `PageBody`。
 - **导航**：页面只用 `nav.push / pop / replace`（`nav.ts`），不直接碰 `rootStack` / `paneStack`；新增“我的”里的页面时把路由名加进 `nav.ts` 的 `PANE_ROUTE_NAMES`（左栏的项还要加进 `SIDEBAR_ROUTES` 与 `pages/mine/entries.ts`），并在 `pages/routes.tsx` 里接上页面。页面的最外层必须是 `Page`（`NavStack` 要求每个路由渲染出来的最外层就是 `NavPage`）。
 - **键盘与点按**：装着输入框、或与输入框同屏的滚动视图设 `keyboardShouldPersistTaps={TAP_THROUGH}`（`ui/interaction.tsx`；`PageBody`、`Panel`、海报网格已设）。nsh 默认的 `"never"` 让键盘弹出时第一下点按只收起键盘，表单要点两次“保存”。`Button`、`Pressable` 按下时先收起键盘。

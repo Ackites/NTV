@@ -15,7 +15,7 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 | [媒体库 `catalog`](catalog.md) | 首页榜单、影视详情、搜索；首页怎么排 |
 | [播放源 `source`](source.md) | 播放源实例、按片名匹配、线路与选集、播放请求头、外挂字幕；网盘、WebDAV、SMB 与片库 |
 | [网页解析 `resolver`](resolver.md) | 把网页播放页换成媒体地址 |
-| [主题 `theme`](theme.md) | 颜色与玻璃材质（毛玻璃、液态玻璃着色器） |
+| [主题 `theme`](theme.md) | 颜色、圆角与原生液态玻璃材质（`glassEffect`、色调、毛玻璃回退） |
 | [扫码登录 `@login`](login.md) | “扫码登录”：二维码、查询结果，登录得到的凭据写进配置项；插件级（插件页）或实例级（每个播放源各登各的） |
 | [发布、订阅与更新](publishing.md) | 托管插件文件、版本与权限确认、插件仓库（索引） |
 | [调试与测试](debugging.md) | 在电脑上用命令行跑插件、在真机上试、看日志、写自动测试、常见错误 |
@@ -35,7 +35,7 @@ NTV 本身只是一个框架：导航、播放器、播放历史与收藏、设�
 
 插件级配置项（`@setting`）的测试连接是顶层导出的 `validate()`（可选）。一个插件可以同时提供几个扩展点，每个扩展点一个导出对象，同名函数互不冲突（见[清单](manifest.md#字段)）。
 
-插件**不能**画自己的界面：界面全部由框架用自己的组件画，插件给的是数据（首页与详情页由哪些区块组成、每块用哪种排布，主题颜色与着色器这类描述）。这样外观统一，插件也碰不到界面以外的东西。
+插件**不能**画自己的界面：界面全部由框架用自己的组件画，插件给的是数据（首页与详情页由哪些区块组成、每块用哪种排布，主题颜色与原生玻璃材质这类描述）。这样外观统一，插件也碰不到界面以外的东西。
 
 插件能用的只有宿主提供的几个全局对象（见[宿主能力](host-api.md)）：联网（只能访问清单声明的域名）、工具函数、插件自己的存储、日志、用户填写的配置项。没有文件系统、没有其他插件的数据。
 
@@ -151,5 +151,5 @@ const headers = () => ({ Authorization: `Bearer ${config.API_KEY}` });
 | `ext/ntv-native/src/domain/plugin.rs` | 清单解析与校验 |
 | `ext/ntv-native/src/infrastructure/script/` | 沙箱运行时（QuickJS）与宿主能力 |
 | `ext/ntv-native/src/domain/{media,source,resolve,theme}.rs` | 各扩展点返回值的格式与整理规则 |
-| `ext/ntv-native/plugins/` | 内置插件，也是各扩展点的真实例子：`douban.js`、`tmdb.js`（媒体库：首页与详情页区块、相关推荐、多季）、`maccms.js`（播放源：GBK、XML、大整数 id、接口回退、播放串容错）、`webdav.js`、`smb.js`（存储类播放源：认片与配字幕交给 `media.classify`、片库 `browse`、认证头）、`liquid-glass.js`（主题：WGSL 着色器） |
+| `ext/ntv-native/plugins/` | 内置插件，也是各扩展点的真实例子：`douban.js`、`tmdb.js`（媒体库：首页与详情页区块、相关推荐、多季）、`maccms.js`（播放源：GBK、XML、大整数 id、接口回退、播放串容错）、`webdav.js`、`smb.js`（存储类播放源：认片与配字幕交给 `media.classify`、片库 `browse`、认证头） |
 | `plugin-sdk/examples/quark/src/index.js` | 示例插件：网盘（私有接口、扫码登录、`source.resolve` 换签名直链、转码线路） |

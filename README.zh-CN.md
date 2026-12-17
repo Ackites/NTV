@@ -9,16 +9,16 @@
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white">
   <img alt="Android TV" src="https://img.shields.io/badge/Android_TV-Leanback-0f9d58?style=flat-square&logo=android&logoColor=white">
   <img alt="Windows 10+" src="https://img.shields.io/badge/Windows-10%2B-0078d4?style=flat-square&logo=windows&logoColor=white">
-  <img alt="nsh 0.9.0" src="https://img.shields.io/badge/nsh-0.9.0-5ee37e?style=flat-square">
+  <img alt="nsh 0.10.0" src="https://img.shields.io/badge/nsh-0.10.0-5ee37e?style=flat-square">
 </p>
 
 <p align="center">
   中文 · <a href="README.md">English</a>
 </p>
 
-适配 **Android 手机、平板、电视/盒子与 Windows 桌面端**的跨平台影视点播聚合与媒体播放器。应用本身是一个**极简框架**（多形态导航壳、播放器、播放历史与收藏、自有的设计系统、插件运行时），**媒体库、播放源、播放网页解析、界面主题都由插件提供**：内置豆瓣、TMDB（媒体库）、苹果 CMS、WebDAV、SMB 共享（播放源）与液态玻璃（主题），和第三方插件一样都是脚本，同时支持 Stremio v3 插件以及种子/磁力/直链直接播放；按地址订阅第三方插件或插件仓库（或直接粘贴脚本）即可扩展，无需改应用。
+适配 **Android 手机、平板、电视/盒子与 Windows 桌面端**的跨平台影视点播聚合与媒体播放器。应用本身是一个**极简框架**（多形态导航壳、播放器、播放历史与收藏、自有的设计系统、插件运行时），**媒体库、播放源、播放网页解析、界面主题都可通过插件扩展**：内置豆瓣、TMDB（媒体库）与苹果 CMS、WebDAV、SMB 共享（播放源），和第三方插件一样都是脚本，同时支持 Stremio v3 插件以及种子/磁力/直链直接播放；按地址订阅第三方插件或插件仓库（或直接粘贴脚本）即可扩展，无需改应用。
 
-基于 [Native Shell（NSH）](https://github.com/longbridge/nsh) **0.9.0 正式版**的 TSX + nshm（mixed）模式：界面用 TSX，插件运行时、SMB 客户端、BitTorrent 引擎与统一 LGPL `libmpv` 播放器用 Rust nshm。插件是 JavaScript 文件，在 QuickJS 沙箱里执行（与 nsh 运行界面的是同一份引擎）。
+基于 [Native Shell（NSH）](https://github.com/longbridge/nsh) **0.10.0 正式版**的 TSX + nshm（mixed）模式：界面用 TSX，插件运行时、SMB 客户端、BitTorrent 引擎与统一 LGPL `libmpv` 播放器用 Rust nshm。插件是 JavaScript 文件，在 QuickJS 沙箱里执行（与 nsh 运行界面的是同一份引擎）。
 
 ## 下载
 
@@ -47,7 +47,7 @@
 
 | | |
 |---|---|
-| **插件与 Stremio** | 媒体库、播放源、网页解析、主题都是插件；按地址订阅插件/仓库或直接粘贴脚本（内置 6 个），并原生支持 Stremio v3 插件（片库、详情、流、字幕及原生 WebView 配置页） |
+| **插件与 Stremio** | 媒体库、播放源、网页解析、主题都是插件；按地址订阅插件/仓库或直接粘贴脚本（内置 5 个），并原生支持 Stremio v3 插件（片库、详情、流、字幕及原生 WebView 配置页） |
 | **统一 `libmpv` 与 HDMI 源码直通** | 跨 Android 与 Windows 的统一 LGPL `libmpv` + `libplacebo` 引擎（硬解优先并自动回退 `dav1d`/FFmpeg 软解，支持手动纯软解）：22 种视频容器、蓝光原盘（`BDMV`、多片段 `.mpls` ISO）与未加密 DVD 原盘、HDR10 / HLG / 杜比视界、交互式章节条、双语字幕（`libass`、PGS / VobSub / DVB 及 9 种外挂格式，支持中日韩编码自动识别），以及 **HDMI / WASAPI 音频源码直通**（`AC-3`、`E-AC-3`、`DTS`、`DTS-HD`、`TrueHD`），支持热插拔探测与非 1× 倍速自动回退 PCM |
 | **BitTorrent 与打开链接** | 支持本地文件（拖放或选择）、HTTP / HLS / DASH 直链、`.torrent` 种子与 `magnet:` 磁力链直接播放，由内置 Rust BitTorrent 引擎或外部 TorrServer 驱动 |
 | **自有存储与统一海报墙** | WebDAV 目录与纯 Rust SMB 共享直接作为播放源（支持多台 NAS、多账号并行与字幕自动配对），并可将网盘、WebDAV、SMB 目录刮削拼成一面统一海报墙；匹配有误长按即可纠正 |
@@ -68,7 +68,7 @@ NTV 是播放器和插件框架：本身不带任何影视内容，也不指向�
 Windows、macOS、Linux 都可以开发；完整的环境（Rust、Windows 上的 MSVC 生成工具、Android 构建所需的 Android SDK 与 JDK 17、Node 22+）见 [docs_zh/development.md](docs_zh/development.md)。
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.9.0 sh   # 在 macOS、Linux 上安装 nsh 0.9.0（Windows 见 docs_zh/development.md）
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.10.0 sh   # 在 macOS、Linux 上安装 nsh 0.10.0（Windows 见 docs_zh/development.md）
 nsh component add android                                       # 它的 Android 运行时（构建 Android 时需要）
 
 node tools/rust-lock.mjs                 # 将 .nsh/ 构建工作区锁定到 Cargo.lock
@@ -95,7 +95,7 @@ NTV/
 ├── App.tsx                  # 入口：根导航栈、响应式形态切换重挂与启动遮罩
 ├── tests/                   # 无头流程测试：按功能分文件（手机形态）、tablet.test.tsx、desktop*.test.tsx、tv.test.tsx、audio-passthrough.test.tsx，共用夹具在 fixtures.ts
 ├── nav.ts                   # 导航：根导航栈、平板/桌面/TV 设置右栏导航栈、按路由分流的 nav 与路由类型
-├── pages/                   # 页面：routes、Main（手机三 Tab / main/TabletHome / main/TvShell / main/DesktopShell）、Home、Search、Mine、Settings、
+├── pages/                   # 页面：routes、Main（手机四 Tab / main/TabletHome / main/TvShell / main/DesktopShell）、Home、Search、Mine、Settings、
 │                            #       MediaList、MediaDetail、Match、Player、OpenLink、TorrentOpen、History、Favorites、Downloads、DownloadDetail、
 │                            #       Plugins、PluginDetail、PluginAdd、PluginIndex、Stremio*、Catalogs、Themes、Resolvers、Sources、SourceAdd、SourceEdit、BackupSync、About、AppUpdate、Licenses
 ├── components/              # 懂业务数据的组件：影视卡片与海报网格、首页与详情页的区块（sections/）、详情页播放区、播放器控制层、播放源结果分组、配置项表单、VideoPlayer
@@ -115,7 +115,7 @@ NTV/
 └── ext/
     ├── ntv-i18n/            # Rust crate 的文字，按应用显示的语言（语言设置与 locales/ 读取）
     ├── ntv-smb/             # SMB 客户端（纯 Rust 的 smb2）：插件列目录与播放器读文件共用的连接池
-    ├── ntv-native/          # 插件运行时 nshm：清单、各扩展点、QuickJS 沙箱与宿主能力；plugins/ 是内置插件（豆瓣、TMDB、液态玻璃、苹果 CMS、WebDAV、SMB）
+    ├── ntv-native/          # 插件运行时 nshm：清单、各扩展点、QuickJS 沙箱与宿主能力；plugins/ 是内置插件（豆瓣、TMDB、苹果 CMS、WebDAV、SMB）
     ├── ntv-torrent/         # 内置 Rust BitTorrent 边下边播引擎（为 .torrent / magnet: 提供本地 HTTP Range 服务）
     └── ntv-player/          # 跨平台播放器 nshm（`ntv.player`）：统一 LGPL libmpv 引擎（Android SurfaceView 与 Windows D3D11 DirectComposition）、HDMI / WASAPI 音频直通、Android TV Leanback 清单与横幅、去广告、后台播放、Media3 离线下载与缓存、DLNA 投屏、分段并发传输（transfer/）
 ```

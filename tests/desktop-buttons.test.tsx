@@ -48,7 +48,7 @@ function desktopUpdateApp() {
     modules: {
       "ntv-player": { "Update.abi": "" },
       "nsh/updater": {
-        shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.9.0", packages: false },
+        shellInfo: { version: "1.2.0", build: 3, nshVersion: "0.10.0", packages: false },
         checkForUpdate: async () => ({
           version: "1.3.0",
           notes: "### 新增\n\n- **Windows 桌面版**",

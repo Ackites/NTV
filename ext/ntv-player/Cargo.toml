@@ -48,7 +48,7 @@ opt-level = 2
 [dependencies]
 form_urlencoded = "1.2.3"
 # Exactly the same version as the stable nsh CLI (the CLI, the host and the crates must come from one source); change it together when upgrading the CLI
-nsh-core = "=0.9.0"
+nsh-core = "=0.10.0"
 roxmltree = "0.21"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -62,13 +62,13 @@ flate2 = "1.1"
 
 # The Android backend: a dependency on Android only, used to register the native components (JNI) and dlopen libmpv
 [target.'cfg(target_os = "android")'.dependencies]
-nsh-platform-android = { version = "=0.9.0", default-features = false }
+nsh-platform-android = { version = "=0.10.0", default-features = false }
 libc = "0.2.191"
 
 # The Windows backend: dynamically loads `libmpv-2.dll` with restricted DLL search flags.
 [target.'cfg(target_os = "windows")'.dependencies]
 libloading = "0.8.9"
-nsh-platform-windows = { version = "=0.9.0", default-features = false }
+nsh-platform-windows = { version = "=0.10.0", default-features = false }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 getrandom = "0.4"

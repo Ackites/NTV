@@ -28,7 +28,7 @@ Before building, the workflow runs `node tools/check-release.mjs <tag>`: the tag
 
 | File | For |
 |---|---|
-| `NTV-<version>-arm64-v8a.apk` | Almost every Android phone and tablet |
+| `NTV-<version>-arm64-v8a.apk` | Almost every Android phone, tablet, and Android TV / set-top box |
 | `NTV-<version>-armeabi-v7a.apk` | Old 32-bit Android phones |
 | `NTV-<version>-x86_64.apk` | Android emulators |
 | `NTV-<version>-windows-x86_64-setup.exe` | Windows 10 1809+ (64-bit) per-user installer (`%LOCALAPPDATA%\Programs\NTV`, zero UAC, clean uninstall) |

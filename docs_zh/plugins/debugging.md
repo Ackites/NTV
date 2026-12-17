@@ -101,7 +101,7 @@ ntv.plugin: 插件的 detail 出错：用户名或密码不对
 | `src/infrastructure/script/host_tests.rs` | 宿主能力：`http.request`、重定向、正文编码（GBK）、`util`（含 `parseJson` 大整数）、`storage` |
 | `src/application/source/maccms_tests.rs` | 内置苹果 CMS 插件跑在 18 份真实资源站样本上：按 `ac` 应答的假资源站、HTTP 错误与网络失败、GBK 正文 |
 | `src/infrastructure/script/tests.rs` | 沙箱：导出对象里的函数以对象为 `this` 调用、配置项按类型给出、缺少导出 |
-| `src/application/builtins.rs` | 内置插件的清单；液态玻璃着色器用 nsh 的编译器检查 |
+| `src/application/builtins.rs` | 内置插件的清单与行为 |
 
 写一个新内置插件的测试：把接口的真实响应存进 `tests/fixtures/<插件>/`，照 `source/webdav_tests.rs` 写一个按地址返回样本的 `Fetcher`，用 `catalog::list` / `source::search` 等用例函数调用插件、断言整理后的结果。第三方插件与夸克示例（`plugin-sdk/examples/quark/`）用 `ntvp test` 对着录制样本做离线测试（见 `plugin-sdk/examples/quark/test/quark.test.mjs`）。
 
@@ -113,8 +113,6 @@ cargo test                       # 全部宿主与内置插件测试
 **类型检查**：`node tools/check-plugins.mjs` 用 `plugin-sdk/tsconfig.json` 把内置插件与夸克示例按 [ntv-plugin.d.ts](../../plugin-sdk/ntv-plugin.d.ts) 检查一遍（用 `nsh check` 下载的 TypeScript 原生编译器）。改了宿主能力或返回值格式时同时改 `ntv-plugin.d.ts`，这一步会告诉你哪些插件跟着要改。
 
 **无头界面测试**：`tests/*.test.tsx` 用 `open("../App.tsx", { storage, network })`（入口相对测试文件） 预置订阅（`ntv.plugins.v1`）、配置项（`ntv.plugin-settings.v1`）、播放源实例（`ntv.instances.v1`），伪造网络（键为 `"POST https://…"`，裸地址是 GET），从添加插件到播放走完整流程。`nsh test` 一起跑。
-
-**着色器**：`nsh_core::shader::Shader::compile(源码)` 返回编译错误（行列与原因），与设备上一致；`ext/ntv-native` 的测试已打开 nsh-core 的 `shader` 特性。
 
 ## 性能
 

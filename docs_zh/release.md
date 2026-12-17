@@ -28,7 +28,7 @@
 
 | 文件 | 用途 |
 |---|---|
-| `NTV-<版本>-arm64-v8a.apk` | 几乎所有 Android 手机和平板 |
+| `NTV-<版本>-arm64-v8a.apk` | 几乎所有 Android 手机、平板与电视/盒子 |
 | `NTV-<版本>-armeabi-v7a.apk` | 老的 32 位 Android 手机 |
 | `NTV-<版本>-x86_64.apk` | Android 模拟器 |
 | `NTV-<版本>-windows-x86_64-setup.exe` | Windows 10 1809+（64 位）当前用户安装程序（`%LOCALAPPDATA%\Programs\NTV`，免 UAC，支持彻底卸载） |

@@ -1,8 +1,8 @@
 # Theme `theme`
 
-A theme plugin changes four things about the UI: **light or dark**, the **color tokens**, the **corner radii** and the **glass material** (the layer behind the controls that float over the picture: the bottom navigation, the back button, the play button, the tool group in the top right). The framework's components take colors and radii only from tokens, so changing tokens changes the whole UI; the glass is frosted by default and a theme may replace it with a shader, as the built-in Liquid Glass does. Play buttons on cards appear in rows, so even under a shader theme they use plain frosted glass (the blur radius, base color and bright edge still follow the theme).
+A theme plugin changes four things about the UI: **light or dark**, the **color tokens**, the **corner radii** and the **glass material** (the layer behind the controls that float over content: the bottom navigation bar, the back button, floating glass actions and the tablet search capsule). The framework's components take colors and radii only from tokens, so changing tokens changes the whole UI; floating glass controls use NSH's native Liquid Glass (`glassEffect: "clear interactive"`) by default on Android 13+ / iOS 26+ / macOS 26+ (falling back automatically to frosted `backdropFilter` blur on earlier systems and Windows), and a theme plugin can customize the glass style (`"clear"`, `"regular"`, or `"none"` for plain frosted blur), press reaction, tint color, and blur radius. Play buttons on cards appear in rows, so they stay plain frosted glass (blur radius, base color and edge still follow the theme).
 
-The real example is the built-in Liquid Glass `ext/ntv-native/plugins/liquid-glass.js` (WGSL shader, uniforms, colors); the snippets below can be assembled into a plugin directly.
+The built-in default theme already provides configurable native Liquid Glass styles and accent colors directly under **Theme** (`pages/Themes.tsx`); the snippets below show how to assemble a third-party theme plugin (e.g. a light theme or custom palette/radii/glass).
 
 The user picks a theme plugin under "Mine → Theme": the host calls `theme.get()` once and applies it, and only records it when that succeeds; on failure it shows "applying the theme failed: reason" and the UI stays as it was. Picking "Default" returns to the app's own theme. A theme plugin's config items (the accent color and so on) are changed on its plugin page. The recorded theme is applied automatically at startup and re-applied when the plugin is updated or its config items change.
 
@@ -95,74 +95,30 @@ The unit is points, 0 to 24 (out-of-range values are clamped); what is not writt
 
 | Field | Default | Description |
 |---|---|---|
-| `blur` | 24 | The background blur radius in points, 0 to 64. Frosted glass uses it, and it is the fallback when a shader is unavailable |
-| `shader` | none | WGSL shader source (at most 64 KB); without it the glass is frosted |
-| `uniforms` | none | The values of the members of the shader's `struct Uniforms`, by name |
+| `effect` | `"clear"` | NSH native Liquid Glass material: `"clear"` (translucent lens, default), `"regular"` (frostier standard material), or `"none"` (plain frosted `backdropFilter` blur only) |
+| `interactive` | `true` | Enables native press swell & trailing highlight on Android 13+ / iOS 26+ / macOS 27+ (ignored when `effect` is `"none"`) |
+| `tint` | none | Optional hex tint color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) passed to `glassTintColor`; omitted uses the native material default |
+| `blur` | 24 | Paired `backdropFilter` blur radius in points (0 to 64), used when `effect` is `"none"` and as the automatic fallback on Android ≤ 12 and desktop |
 
-Frosted glass = the backdrop blurred by `blur` points + the `glass` base color + a thin `glass-border` edge. Shader glass = one non-blurred `glass` base color + the whole block drawn by the shader + a thin `glass-border` edge.
+- **Native rendering**: On Android 13+ (API 33+), NSH draws `glassEffect` on the RenderThread via an AGSL `RuntimeShaderEffect` directly over hwui's blurred backdrop (zero GPU-to-CPU readback), and iOS/macOS 26+ use native Liquid Glass. The container leaves its fill transparent on those platforms so `bg-glass` never obscures the refraction; only `glass-border` frames the shape.
+- **Automatic fallback**: On Android ≤ 12, Windows, Linux, or whenever `effect: "none"` is selected, floating controls draw `backdropFilter: blur(<blur>px)` + the `glass` base color + `glass-border`.
+- **Selection on glass**: The sliding selected pill in the bottom navigation bar uses `glass-active` (translucent `#ffffff26` by default in dark mode so it reads as lit glass).
 
-The base color sits under the shader, so:
-
-- The "backdrop" the shader reads includes that base color. A shader theme's `glass` should be very light (Liquid Glass uses `#ffffff0f`) and the coloring is left to the shader;
-- In the first few frames after being mounted nsh has not grabbed the backdrop yet and `sample_backdrop` returns transparent. **A shader should output the backdrop's alpha** (see the example below) so those frames show the base color; a shader that always outputs an opaque color shows black blocks there.
-- The backdrop includes the ancestors' opacity (while an ancestor animates its opacity the shader samples a translucent picture) and the shader's result arrives one or two frames late. The host's own animations therefore never change the opacity of a page containing glass controls.
-
-**Fallback**: when taking a theme the host first checks it with nsh's shader compiler and drops a shader that does not compile (writing the reason to the log), falling back to frosted glass; on a device without shader support (no GPU available) it is frosted glass too. Transparent, unreadable glass never happens.
-
-### Writing a shader
-
-A shader is a piece of WGSL (WebGPU's shading language) defining one function:
-
-```wgsl
-fn shade(uv: vec2f) -> vec4f
+```js
+export const theme = {
+  get() {
+    return {
+      colors: { highlight: "#30d158", ring: "#30d158", "glass-active": "#ffffff2e" },
+      glass: { effect: "regular", interactive: true, tint: "#30d15838", blur: 28 },
+    };
+  },
+};
 ```
-
-- `uv` is a point inside the control, `(0, 0)` at the top left and `(1, 1)` at the bottom right;
-- It returns the color of that point: sRGB, straight alpha, each component 0 to 1;
-- Controls are always capsules or circles (the corner radius is half the short side) and the shader draws inside the rounded shape.
-
-It can read:
-
-| Name | Type | Value |
-|---|---|---|
-| `nsh.size` | `vec2f` | The control's size in points; `uv * nsh.size` are point coordinates |
-| `nsh.time` | `f32` | Seconds since it appeared. **Reading it redraws every frame**, which glass normally does not need |
-| `nsh.scale` | `f32` | Pixels per point |
-| `sample_backdrop(uv)` | `vec4f` | The color of the **backdrop** (unblurred) at `uv`; points outside the control are transparent |
-| `uniforms.name` | as declared | A member of `struct Uniforms`, its value from `glass.uniforms` |
-
-The values of `uniforms`: write a number for `f32`, an array of two numbers for `vec2f`, and a color string (`"#ffffff10"`) or an array of numbers for `vec3f` / `vec4f`. `struct Uniforms` is at most 4096 bytes; the source may also contain helper functions, constants and `var<private>` variables.
-
-A minimal "frosted + tinted" shader. `sample_backdrop` returns a straight-alpha color, the samples are accumulated **premultiplied** (transparent samples do not pull the color towards black) and the output carries the backdrop's alpha:
-
-```wgsl
-struct Uniforms { tint: vec4f }
-
-fn tap(uv: vec2f, weight: f32) -> vec4f {
-  let s = sample_backdrop(uv);
-  return vec4f(s.rgb * s.a, s.a) * weight;
-}
-
-fn shade(uv: vec2f) -> vec4f {
-  let px = vec2f(2.0, 2.0) / max(nsh.size, vec2f(1.0, 1.0));
-  var acc = tap(uv, 0.2);
-  acc = acc + tap(uv + vec2f(px.x, 0.0), 0.2);
-  acc = acc + tap(uv - vec2f(px.x, 0.0), 0.2);
-  acc = acc + tap(uv + vec2f(0.0, px.y), 0.2);
-  acc = acc + tap(uv - vec2f(0.0, px.y), 0.2);
-  if (acc.a <= 0.001) { return vec4f(0.0); }  // no backdrop yet: show the base color
-  return vec4f(mix(acc.rgb / acc.a, uniforms.tint.rgb, uniforms.tint.a), acc.a);
-}
-```
-
-The idea behind Liquid Glass (the built-in `liquid-glass.js`): compute an "edgeness" from the distance to the capsule's edge and, the closer to the edge, pull the sample points further towards the center (refracting the backdrop like a lens); then apply a slight five-tap blur, mix in a bit of the base color and finally add a brighter highlight ring along the edge that catches the light.
-
-When writing WGSL inside JS use a template literal and escape its `` ` `` and `${`. Whether a shader compiles can be checked with `nsh_core::shader::Shader::compile` as the test in `ext/ntv-native/src/application/builtins.rs` does (see [debugging and testing](debugging.md#automated-tests)).
 
 ## Advice
 
 - To change only the accent color write only `highlight` (and the matching `ring`); there is no need to copy every token.
-- To offer the user a few color schemes or effects use `select` / `bool` `@setting` items (see [manifest · config items](manifest.md#config-items-setting-field-option)) and return different values from `get()` according to `config`.
+- To offer the user a few color schemes or glass styles use `select` / `bool` `@setting` items (see [manifest · config items](manifest.md#config-items-setting-field-option)) and return different values from `get()` according to `config`.
 - When you flip light and dark (turning `background` light, say) change the matching `*-foreground` too so text stays readable.
-- A shader runs for every pixel: keep the number of samples under ten and do not read `nsh.time` unless you really want an animation.
+- Use translucent alpha (`#rrggbb30`–`#rrggbb48`) for `glass.tint` so the underlying content and edge refraction remain legible.
 - A theme plugin usually needs no network, so write no `@hosts`; users are reassured by "no network" when adding it.

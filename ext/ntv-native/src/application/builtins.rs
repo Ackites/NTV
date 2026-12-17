@@ -9,7 +9,6 @@ use crate::domain::PluginManifest;
 const SCRIPTS: &[&str] = &[
     include_str!("../../plugins/douban.js"),
     include_str!("../../plugins/tmdb.js"),
-    include_str!("../../plugins/liquid-glass.js"),
     include_str!("../../plugins/maccms.js"),
     include_str!("../../plugins/webdav.js"),
     include_str!("../../plugins/smb.js"),
@@ -50,45 +49,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn liquid_glass_theme() {
-        use crate::{
-            application::theme,
-            infrastructure::script::{Services, block_on},
-            test_support::builtin,
-        };
-        let t = block_on(theme::theme(
-            &builtin("liquid-glass", &[]),
-            Services::offline(),
-        ))
-        .unwrap();
-        let shader = t.glass.shader.unwrap();
-        assert!(
-            shader.contains("fn shade(uv: vec2f) -> vec4f") && shader.contains("sample_backdrop")
-        );
-        // Checked with nsh's own shader compiler (the same as on the device), so a shader that does not compile does not wait for a real device to show up
-        if let Err(e) = nsh_core::shader::Shader::compile(&shader) {
-            panic!("液态玻璃着色器编译失败：{e}");
-        }
-        assert!(
-            nsh_core::shader::Shader::compile("fn shade(uv: vec2f) -> vec4f { return nope; }")
-                .is_err()
-        );
-        assert_eq!(t.colors["glass"], "#ffffff0f");
-        assert_eq!(t.glass.uniforms["strength"], 8);
-    }
-
-    #[test]
     fn builtin_manifests_are_valid_and_unique() {
         let mut ids = Vec::new();
         for source in SCRIPTS {
             let m = PluginManifest::parse(source).unwrap_or_else(|e| panic!("{e}"));
             ids.push(m.id);
         }
-        assert_eq!(
-            ids,
-            ["douban", "tmdb", "liquid-glass", "maccms", "webdav", "smb"]
-        );
-        assert_eq!(all("en").len(), 6);
-        assert_eq!(all("zh").len(), 6);
+        assert_eq!(ids, ["douban", "tmdb", "maccms", "webdav", "smb"]);
+        assert_eq!(all("en").len(), 5);
+        assert_eq!(all("zh").len(), 5);
     }
 }

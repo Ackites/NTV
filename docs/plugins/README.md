@@ -15,7 +15,7 @@ A plugin is **a single JavaScript file** (an ES module) with a declaration block
 | [Media library `catalog`](catalog.md) | Home lists, media detail, search; how the home page is laid out |
 | [Playback source `source`](source.md) | Playback source instances, matching by title, lines and episodes, playback request headers, external subtitles; cloud drives, WebDAV, SMB and the library |
 | [Web resolver `resolver`](resolver.md) | Turn a web play page into a media URL |
-| [Theme `theme`](theme.md) | Colors and the glass material (frosted glass, liquid glass shaders) |
+| [Theme `theme`](theme.md) | Colors, corner radii, and native Liquid Glass material (`glassEffect`, tint, frosted fallback) |
 | [QR code login `@login`](login.md) | "Sign in with a QR code": the code, polling the result, the credentials written into a config item; plugin level (on the plugin page) or instance level (each playback source signs in on its own) |
 | [Publishing, subscribing and updates](publishing.md) | Hosting the plugin file, versions and permission confirmation, plugin repositories (indexes) |
 | [Debugging and testing](debugging.md) | Run plugins from the command line on a computer, try them on a device, read logs, write automated tests, common errors |
@@ -35,7 +35,7 @@ A plugin provides one or several **extension points** (the manifest's `@provides
 
 Testing a plugin-level config item (`@setting`) is the optionally exported top-level `validate()`. A plugin can provide several extension points at once, one exported object each, so same-named functions do not collide (see the [manifest](manifest.md#fields)).
 
-A plugin **cannot** draw its own UI: every screen is drawn by the framework with its own components and the plugin supplies data (which sections the home and detail pages consist of, which layout each uses, theme colors and shaders and similar descriptions). That keeps the look consistent, and plugins never touch anything outside the UI.
+A plugin **cannot** draw its own UI: every screen is drawn by the framework with its own components and the plugin supplies data (which sections the home and detail pages consist of, which layout each uses, theme colors and native glass options and similar descriptions). That keeps the look consistent, and plugins never touch anything outside the UI.
 
 A plugin can only use the few globals the host provides (see [host capabilities](host-api.md)): the network (only the hosts declared in the manifest), utility functions, the plugin's own storage, logging and the config items the user filled in. No file system, no other plugins' data.
 
@@ -151,5 +151,5 @@ Put the file anywhere reachable over http(s) (a GitHub repository, object storag
 | `ext/ntv-native/src/domain/plugin.rs` | Manifest parsing and validation |
 | `ext/ntv-native/src/infrastructure/script/` | The sandbox runtime (QuickJS) and host capabilities |
 | `ext/ntv-native/src/domain/{media,source,resolve,theme}.rs` | The format and normalization rules of each extension point's return values |
-| `ext/ntv-native/plugins/` | Built-in plugins, also the real examples of each extension point: `douban.js`, `tmdb.js` (media library: home and detail sections, related recommendations, multiple seasons), `maccms.js` (playback source: GBK, XML, big integer ids, API fallback, lenient play string parsing), `webdav.js`, `smb.js` (storage-like playback sources: media recognition and subtitle pairing come from `media.classify`, library `browse`, auth headers), `liquid-glass.js` (theme: WGSL shader) |
+| `ext/ntv-native/plugins/` | Built-in plugins, also the real examples of each extension point: `douban.js`, `tmdb.js` (media library: home and detail sections, related recommendations, multiple seasons), `maccms.js` (playback source: GBK, XML, big integer ids, API fallback, lenient play string parsing), `webdav.js`, `smb.js` (storage-like playback sources: media recognition and subtitle pairing come from `media.classify`, library `browse`, auth headers) |
 | `plugin-sdk/examples/quark/src/index.js` | The example plugin: a cloud drive (private API, QR code login, `source.resolve` turning out a signed direct link, transcoded lines) |

@@ -43,8 +43,8 @@ use nsh_core::prelude::*;
 pub use application::{builtins::BuiltinPlugin, runtime::PluginRef, web_meta::PageMeta};
 pub use domain::{
     Appearance, BrowsePage, BuiltinSection, Capability, ConfigField, ConfigLevel, ConfigOption,
-    Episode, Fact, FieldKind, GlassSpec, LoginKind, LoginPoll, LoginSpec, LoginStatus, Media,
-    MediaDetail, MediaKind, MediaPage, Person, PlayLine, PluginManifest, QrLogin, QrMatrix,
+    Episode, Fact, FieldKind, GlassEffect, GlassSpec, LoginKind, LoginPoll, LoginSpec, LoginStatus,
+    Media, MediaDetail, MediaKind, MediaPage, Person, PlayLine, PluginManifest, QrLogin, QrMatrix,
     Resolved, Season, Section, SectionLayout, ShapeSpec, SourceDetail, SourceFolder, SourceItem,
     SourceKind, SourcePage, ThemeSpec, Tile,
 };

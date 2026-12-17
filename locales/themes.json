@@ -3,5 +3,45 @@
   "themes.apply_failed": {
     "en": "Applying the theme failed: %{reason}",
     "zh": "主题套用失败：%{reason}"
+  },
+  "themes.section.installed": {
+    "en": "Theme plugins",
+    "zh": "主题插件"
+  },
+  "themes.section.glass": {
+    "en": "Glass style",
+    "zh": "玻璃质感"
+  },
+  "themes.glass.clear": {
+    "en": "Clear Liquid Glass",
+    "zh": "清透液态玻璃"
+  },
+  "themes.glass.regular": {
+    "en": "Frosted Liquid Glass",
+    "zh": "磨砂液态玻璃"
+  },
+  "themes.glass.frosted": {
+    "en": "Classic Frosted",
+    "zh": "纯毛玻璃"
+  },
+  "themes.section.accent": {
+    "en": "Accent color",
+    "zh": "强调色"
+  },
+  "themes.accent.blue": {
+    "en": "Default Blue",
+    "zh": "默认蓝"
+  },
+  "themes.accent.emerald": {
+    "en": "Emerald",
+    "zh": "翠绿"
+  },
+  "themes.accent.amber": {
+    "en": "Warm Amber",
+    "zh": "暖琥珀"
+  },
+  "themes.accent.purple": {
+    "en": "Violet",
+    "zh": "紫罗兰"
   }
 }

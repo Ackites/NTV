@@ -10,6 +10,7 @@ import { t } from "./lib/i18n";
 import { flushPendingNativeWrites } from "./lib/native-flush";
 import { buildLocalMediaPlayRoute, classifyExternalArg, type ExternalTarget } from "./lib/open-external";
 import {
+  canDesktopGoBack,
   desktopRoot,
   nav,
   paneStack,
@@ -277,6 +278,13 @@ function App() {
           ? (e) => {
               draggingFile.set(false);
               openExternalTarget(findDroppedTarget(e.uris, e.links));
+            }
+          : undefined
+      }
+      onAuxClick={
+        FORM === "desktop"
+          ? (e) => {
+              if (e.button === "back" && canDesktopGoBack()) nav.pop();
             }
           : undefined
       }
