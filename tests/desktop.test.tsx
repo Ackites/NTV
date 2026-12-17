@@ -1,6 +1,7 @@
 // Windows desktop shell, borderless chrome, minimal sidebar + pinned Settings hub,
 // integrated Search route, widescreen MediaDetail action bar, left-aligned content,
 // keyboard shortcuts, native context menu, drag-and-drop, and lifecycle tests.
+import { appInfo } from "nsh";
 import { expect, test } from "nsh/test";
 import { nextHorizontalWheelOffset } from "../components/MediaRow";
 import { buildLocalMediaPlayRoute, classifyExternalArg, normalizeLocalPath, resolveExternalPath } from "../lib/open-external";
@@ -819,9 +820,10 @@ test("Desktop sliding selection pills (native Tabs SidebarRail + hugging Segment
   await reduced.press("role:tab[设置]");
   await reduced.waitFor("id:desktop-settings-rail");
   expect(reduced.accessibility("role:tab[设置]")?.selected).toBe(true);
-  await reduced.press("role:tab[关于，版本 1.2.0]");
+  const aboutTab = `role:tab[关于，版本 ${appInfo().version}]`;
+  await reduced.press(aboutTab);
   await reduced.waitFor("开源许可");
-  expect(reduced.accessibility("role:tab[关于，版本 1.2.0]")?.selected).toBe(true);
+  expect(reduced.accessibility(aboutTab)?.selected).toBe(true);
 });
 
 test("Desktop mouse back button (onAuxClick) pops pushed detail routes cleanly", async () => {
