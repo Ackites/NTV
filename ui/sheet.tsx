@@ -4,7 +4,7 @@
 //   and centered `<Dialog>` modals for `Panel side="bottom"` (matching `bg-popover` surface, zero swipe drag pill),
 //   while `Panel side="right"` (player right drawer) keeps the right-edge `<Sheet>` clearing `captionArea().height`
 //   and `HoldMenu` opens native right-click `Menu.popup`.
-import { cleanup, createMotion, effect, type JSX, reduceMotion, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, createMotion, effect, type JSX, keyboardFrame, reduceMotion, safeArea, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import { AlertDialog, ContextMenu, Dialog, MenuItem, Sheet } from "nsh/base";
 import { Menu, type MenuItem as DesktopMenuItem } from "nsh/desktop";
 import { t } from "../lib/i18n";
@@ -13,7 +13,7 @@ import { ButtonRow } from "./button-row";
 import { focusRingClass, TAP_THROUGH } from "./interaction";
 import { captionArea, FORM, isTv } from "./layout";
 import { ENTER, EXIT } from "./motion";
-import { GAP, LAYOUT_SPACE, PAD_X } from "./spacing";
+import { GAP, LAYOUT_SPACE, PAD_X, SPACE } from "./spacing";
 
 /** The scrim behind a mobile sheet or panel. */
 export const SHEET_BACKDROP = "bg-scrim/60";
@@ -33,11 +33,47 @@ const BOTTOM_SHEET = `rounded-t-[20px] bg-card pb-[calc(env(safe-area-inset-bott
  */
 export const BOTTOM_LIST = `pt-5 ${BOTTOM_SHEET}`;
 
+export interface BottomPanelLayout {
+  /** Bottom padding (points) inside `<Sheet side="bottom">` so content clears both safe area and IME without double-lifting. */
+  paddingBottom: number;
+  /** Optional max-height cap (points) while the software keyboard is up so the lifted sheet stays clear below the top safe area. */
+  maxHeight?: number;
+}
+
+/**
+ * Computes mobile bottom `Panel` popup padding and max-height cap.
+ *
+ * `nsh/base`'s `<Sheet side="bottom">` already lifts the popup by `lift = max(0, keyboardHeight - safeBottom)`
+ * (docking its bottom `safeBottom` behind the keyboard's top edge). Pairing `paddingBottom = safeBottom + 12`
+ * cancels `safeBottom` identically whenever the keyboard is visible, giving exact `max(safeBottom, keyboardHeight) + 12`
+ * screen-bottom clearance with zero double-padding even if an OEM dialog window reports `env(safe-area-inset-bottom) = 0`.
+ */
+export function bottomPanelLayout(
+  windowHeight: number,
+  safeTop: number,
+  safeBottom: number,
+  keyboardHeight: number,
+): BottomPanelLayout {
+  const safeTopClamped = Math.max(0, safeTop);
+  const safeBottomClamped = Math.max(0, safeBottom);
+  const kb = Math.max(0, keyboardHeight);
+  const paddingBottom = safeBottomClamped + SPACE.element;
+  if (kb <= 0) {
+    return { paddingBottom };
+  }
+  const lift = Math.max(0, kb - safeBottomClamped);
+  const room = Math.max(0, windowHeight - safeTopClamped - lift);
+  const capped = room > SPACE.element ? room - SPACE.element : room;
+  const maxHeight = windowHeight > 0 ? Math.min(windowHeight * 0.8, capped) : capped;
+  return { paddingBottom, maxHeight };
+}
+
 /** Centered desktop modal for `Panel side="bottom"` (BackupSync import, Library choose source, Stremio streams, QrLogin). */
 function DesktopPanelModal(props: {
   open: boolean;
   onClose: () => void;
   title: string;
+  testID?: string;
   children: JSX.Element;
 }) {
   const cardMotion = createMotion({ initial: { opacity: 1, scale: 1 } });
@@ -63,7 +99,7 @@ function DesktopPanelModal(props: {
 
   return (
     <Dialog
-      testID="desktop-panel-dialog"
+      testID={props.testID ?? "desktop-panel-dialog"}
       open={props.open}
       animation={reduceMotion() ? "none" : "fade"}
       closeOnEscape
@@ -99,12 +135,13 @@ function DesktopRightSheet(props: {
   open: boolean;
   onClose: () => void;
   title: string;
+  testID?: string;
   children: JSX.Element;
 }) {
   const windowed = () => captionArea().right > 0;
   return (
     <Sheet
-      testID="desktop-right-panel"
+      testID={props.testID ? undefined : "desktop-right-panel"}
       open={props.open}
       side="right"
       closeOnSwipe={false}
@@ -121,7 +158,7 @@ function DesktopRightSheet(props: {
       }
     >
       <View
-        testID="desktop-right-panel-card"
+        testID={props.testID ?? "desktop-right-panel-card"}
         style={windowed() ? { pointerEvents: "auto" } : undefined}
         class={
           windowed()
@@ -149,6 +186,8 @@ export function Panel(props: {
   /** right is the right side (screen height) and bottom is a bottom sheet on phone/tablet or centered modal on desktop/TV. */
   side: "right" | "bottom";
   title: string;
+  /** Optional test identifier targeting the presented panel surface while open. */
+  testID?: string;
   children: JSX.Element;
 }) {
   const modalSurface = FORM === "desktop" || isTv();
@@ -158,12 +197,12 @@ export function Panel(props: {
       <If
         when={bottom()}
         else={
-          <DesktopRightSheet open={props.open} onClose={props.onClose} title={props.title}>
+          <DesktopRightSheet open={props.open} onClose={props.onClose} title={props.title} testID={props.testID}>
             {props.children}
           </DesktopRightSheet>
         }
       >
-        <DesktopPanelModal open={props.open} onClose={props.onClose} title={props.title}>
+        <DesktopPanelModal open={props.open} onClose={props.onClose} title={props.title} testID={props.testID}>
           {props.children}
         </DesktopPanelModal>
       </If>
@@ -184,17 +223,24 @@ export function Panel(props: {
           ? `max-h-[80%] ${BOTTOM_SHEET}`
           : "h-full w-96 max-w-[85%] rounded-l-[20px] bg-card pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)]"
       }
+      popupStyle={
+        bottom()
+          ? bottomPanelLayout(windowSize().height, safeArea().top, safeArea().bottom, keyboardFrame().height)
+          : undefined
+      }
     >
-      {/* The drag handle only hints that a swipe down closes the sheet: it takes no taps */}
-      <If when={bottom()}>
-        <View class="mt-2 h-[5px] w-9 self-center rounded-full bg-muted-foreground/40" style={{ pointerEvents: "none" }} />
-      </If>
-      <Text role="header" class="px-4 pt-4 text-[17px] font-semibold text-foreground line-clamp-1">
-        {props.title}
-      </Text>
-      <Scroll class="shrink" scrollbar={false} keyboardShouldPersistTaps={TAP_THROUGH}>
-        <View class={`${LAYOUT_SPACE.pageSections} pt-3 pb-2`}>{props.children}</View>
-      </Scroll>
+      <View testID={props.testID} class={bottom() ? "min-h-0 shrink" : "min-h-0 flex-1"}>
+        {/* The drag handle only hints that a swipe down closes the sheet: it takes no taps */}
+        <If when={bottom()}>
+          <View class="mt-2 h-[5px] w-9 self-center rounded-full bg-muted-foreground/40" style={{ pointerEvents: "none" }} />
+        </If>
+        <Text role="header" class="px-4 pt-4 text-[17px] font-semibold text-foreground line-clamp-1">
+          {props.title}
+        </Text>
+        <Scroll class={bottom() ? "min-h-0 shrink" : "min-h-0 flex-1"} scrollbar={false} keyboardShouldPersistTaps={TAP_THROUGH}>
+          <View class={`${LAYOUT_SPACE.pageSections} pt-3 pb-2`}>{props.children}</View>
+        </Scroll>
+      </View>
     </Sheet>
   );
 }

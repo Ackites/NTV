@@ -9,13 +9,13 @@
 // - TV (`isTv()`): locks Android orientation to `["landscape"]`, hides the system status bar, omits mobile top-bar safe-area
 //   padding inside `TvShell`, and renders a clean 10-foot `TvPageHeader` (optional focusable Back + bold title + actions)
 //   for standard pages and an overscan-safe floating Back button on overlay pages.
-import { type Accessor, cleanup, context, type JSX, Scroll, Text, untracked, View } from "nsh";
+import { type Accessor, cleanup, context, type JSX, keyboardFrame, Scroll, Text, untracked, View } from "nsh";
 import { NavPage } from "nsh/base";
 import { t } from "../lib/i18n";
 import { IconButton } from "./button";
 import { TAP_THROUGH } from "./interaction";
-import { FORM, GUTTER_X, gutterX, isTv, PAGE_END, READABLE, readableClass } from "./layout";
-import { GAP, LAYOUT_SPACE, PAD_X } from "./spacing";
+import { activeForm, FORM, type FormFactor, GUTTER_X, gutterX, isTv, PAGE_END, READABLE, readableClass } from "./layout";
+import { GAP, LAYOUT_SPACE, PAD_X, SPACE } from "./spacing";
 
 const TV_ORIENTATIONS: ("portrait" | "landscape")[] = ["landscape"];
 const TV_STATUS_BAR = { hidden: true, foreground: "light" as const };
@@ -281,9 +281,20 @@ function TopBar(props: { overlay?: boolean; title?: string; onBack?: () => void;
 }
 
 /**
+ * Reactive bottom keyboard clearance (points) for `<PageBody>`'s `<Scroll>` viewport.
+ * Desktop and 10-foot TV never shrink for a soft keyboard; phone and tablet move `<Scroll>`'s
+ * bottom edge to the top of the IME so Android's `Mounter.keyboardSettled()` measures zero
+ * remaining overlap (zero double-padding) while bottom form fields and buttons scroll cleanly clear.
+ */
+export function pageBodyKeyboardInset(form: FormFactor, keyboardHeight: number): number {
+  if (form === "desktop" || form === "tv") return 0;
+  return Math.max(0, keyboardHeight);
+}
+
+/**
  * Scrollable body for list and form pages:
  * - Desktop & TV: left-aligned (`max-w-[760px]`) sharing the exact content gutter spine (`px-6 pt-2` inside Settings, `gutterX() pt-3` otherwise).
- * - Phone/tablet: 16pt horizontal padding centered into at most 720pt on tablet.
+ * - Phone/tablet: 16pt horizontal padding centered into at most 720pt on tablet, lifting its scroll viewport above the soft keyboard.
  */
 export function PageBody(props: { children: JSX.Element; class?: string; keyboardDismiss?: boolean }) {
   const desktop = FORM === "desktop";
@@ -299,14 +310,21 @@ export function PageBody(props: { children: JSX.Element; class?: string; keyboar
         : `${gutterX()} pt-3`
       : `${PAD_X.container} pt-4`;
   const widthClass = desktop ? READABLE : readableClass();
+  const keyboardInset = () => (desktop ? 0 : pageBodyKeyboardInset(activeForm(), keyboardFrame().height));
   return (
     <Scroll
       class="flex-1"
+      style={keyboardInset() > 0 ? { marginBottom: keyboardInset() } : undefined}
       scrollbar={desktop}
       keyboardShouldPersistTaps={TAP_THROUGH}
       keyboardDismissMode={props.keyboardDismiss ? "on-drag" : undefined}
     >
-      <View class={`${widthClass} ${padClass} ${PAGE_END} ${props.class ?? LAYOUT_SPACE.pageSections}`}>{props.children}</View>
+      <View
+        class={`${widthClass} ${padClass} ${PAGE_END} ${props.class ?? LAYOUT_SPACE.pageSections}`}
+        style={keyboardInset() > 0 ? { paddingBottom: SPACE.section } : undefined}
+      >
+        {props.children}
+      </View>
     </Scroll>
   );
 }
